@@ -5,8 +5,74 @@ import { CustomerInvoiceHistory } from "./CustomerInvoiceHistory";
 // W-1468: the customer page's invoice history is server-paged, server-filtered and server-sorted.
 const useInvoices = jest.fn();
 const refetch = jest.fn();
+/**
+ * R-581: the PDF hook behaves as TanStack Query v5's useMutation does. Each download is a promise the test settles;
+ * `mutateAsync` returns it, while `mutate`'s per-call callbacks fire ONLY for the latest call (each mutate() detaches
+ * the observer from the one before), so a flat mock can't hide a lost first download.
+ */
+type Download = {
+  id: string;
+  resolve: (v: { url: string; blob: Blob }) => void;
+  reject: (e: unknown) => void;
+};
+const downloads: Download[] = [];
+let latestMutate: object | null = null;
+const startDownload = (id: string) =>
+  new Promise<{ url: string; blob: Blob }>((resolve, reject) =>
+    downloads.push({ id, resolve, reject }),
+  );
 jest.mock("@/lib/api/invoices", () => ({
   useInvoices: (...a: unknown[]) => useInvoices(...a),
+  useDownloadInvoicePdf: () => ({
+    mutate: (
+      id: string,
+      cbs?: {
+        onSuccess?: (v: { url: string; blob: Blob }) => void;
+        onError?: (e: unknown) => void;
+      },
+    ) => {
+      const mine = {};
+      latestMutate = mine;
+      startDownload(id).then(
+        (v) => latestMutate === mine && cbs?.onSuccess?.(v),
+        (e) => latestMutate === mine && cbs?.onError?.(e),
+      );
+    },
+    mutateAsync: (id: string) => startDownload(id),
+    isPending: false,
+  }),
+}));
+const settle = (i: number, how: "ok" | "fail") =>
+  act(async () => {
+    if (how === "ok") downloads[i].resolve({ url: "u", blob: new Blob(["%PDF"]) });
+    else downloads[i].reject(new Error("boom"));
+  });
+/** Anchor clicks, by the file name each anchor saved. */
+function captureSaves() {
+  const saved: string[] = [];
+  const realCreate = document.createElement.bind(document);
+  const spy = jest.spyOn(document, "createElement").mockImplementation((tag: string) => {
+    const el = realCreate(tag);
+    if (tag === "a")
+      (el as HTMLAnchorElement).click = () => saved.push((el as HTMLAnchorElement).download);
+    return el;
+  });
+  Object.assign(URL, { createObjectURL: jest.fn(() => "blob:x"), revokeObjectURL: jest.fn() });
+  return { saved, restore: () => spy.mockRestore() };
+}
+const apiGet = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: (...a: unknown[]) => apiGet(...a) },
+}));
+const downloadCsv = jest.fn();
+jest.mock("@/lib/export", () => ({
+  ...jest.requireActual("@/lib/export"),
+  downloadCsv: (...a: unknown[]) => downloadCsv(...a),
+}));
+const toast = jest.fn();
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: (...a: unknown[]) => toast(...a) }),
 }));
 const print = jest.fn();
 jest.mock("@/lib/use-print-invoice", () => ({
@@ -22,6 +88,20 @@ jest.mock("next/link", () => ({
       {children}
     </a>
   ),
+}));
+
+// IF-9b: rows per page come from the list kit (the person's choice, else the business default, else 20).
+let mockLimit = 20;
+const mockSetLimit = jest.fn((n: number) => {
+  mockLimit = n;
+});
+jest.mock("@/components/list-kit/useListPageSize", () => ({
+  useListPageSize: () => ({
+    limit: mockLimit,
+    setLimit: (n: number) => mockSetLimit(n),
+    limits: [10, 20, 50, 100],
+    ready: true,
+  }),
 }));
 
 const row = (id: string, over: Record<string, unknown> = {}) => ({
@@ -47,6 +127,13 @@ beforeEach(() => {
   useInvoices.mockReset();
   refetch.mockReset();
   print.mockReset();
+  downloads.length = 0;
+  latestMutate = null;
+  apiGet.mockReset();
+  downloadCsv.mockReset();
+  toast.mockReset();
+  mockLimit = 20;
+  mockSetLimit.mockClear();
   rows = [row("1")];
   total = 1;
   isError = false;
@@ -80,21 +167,21 @@ const view = () =>
   );
 
 describe("T10 paging", () => {
-  it("starts on page 1 of 25 newest first and pages through the server", () => {
+  it("starts on page 1 of 20 newest first (IF-9b: was 25) and pages through the server", () => {
     total = 60;
     view();
     expect(useInvoices.mock.calls[0][0]).toEqual({
       customerId: "c1",
       page: 1,
-      limit: 25,
+      limit: 20,
       sortBy: "issueDate",
       sortOrder: "desc",
     });
-    expect(screen.getByText("Showing 1–25 of 60")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–20 of 60 invoices")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(lastParams().page).toBe(2);
-    expect(screen.getByText("Showing 26–50 of 60")).toBeInTheDocument();
+    expect(screen.getByText("Showing 21–40 of 60 invoices")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(lastParams().page).toBe(3);
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
@@ -117,7 +204,7 @@ describe("T10 paging", () => {
       />,
     );
     expect(lastParams().page).toBe(2);
-    expect(screen.getByText("Showing 26–30 of 30")).toBeInTheDocument();
+    expect(screen.getByText("Showing 21–30 of 30 invoices")).toBeInTheDocument();
   });
 
   it("hides the footer when there are no invoices", () => {
@@ -125,6 +212,55 @@ describe("T10 paging", () => {
     total = 0;
     view();
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument();
+  });
+});
+
+describe("IF-9b rows per page", () => {
+  it("125 invoices at 100 per page: page 1 holds 100, page 2 the other 25, no invoice twice", () => {
+    mockLimit = 100;
+    const all = Array.from({ length: 125 }, (_, i) => row(String(i + 1)));
+    total = 125;
+    useInvoices.mockImplementation((params: { page: number; limit: number }) => ({
+      data: {
+        data: all.slice((params.page - 1) * params.limit, params.page * params.limit),
+        meta: {
+          total,
+          page: params.page,
+          limit: params.limit,
+          totalPages: Math.ceil(total / params.limit),
+        },
+      },
+      isLoading: false,
+      isError: false,
+      refetch,
+    }));
+    view();
+    expect(lastParams().limit).toBe(100);
+    const seen = new Set<string>();
+    const pageOne = screen.getAllByRole("link", { name: /^INV-\d+$/ }).map((a) => a.textContent!);
+    expect(pageOne).toHaveLength(100);
+    pageOne.forEach((n) => seen.add(n));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(lastParams()).toEqual(expect.objectContaining({ page: 2, limit: 100 }));
+    const pageTwo = screen.getAllByRole("link", { name: /^INV-\d+$/ }).map((a) => a.textContent!);
+    expect(pageTwo).toHaveLength(25);
+    pageTwo.forEach((n) => {
+      expect(seen.has(n)).toBe(false);
+      seen.add(n);
+    });
+    expect(seen.size).toBe(125);
+  });
+
+  it("a pick in the kit pager is kept and goes back to page 1", () => {
+    total = 60;
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(lastParams().page).toBe(2);
+    fireEvent.change(screen.getByRole("combobox", { name: /Rows per page/ }), {
+      target: { value: "50" },
+    });
+    expect(mockSetLimit).toHaveBeenCalledWith(50);
+    expect(lastParams()).toEqual(expect.objectContaining({ page: 1, limit: 50 }));
   });
 });
 
@@ -245,5 +381,135 @@ describe("states", () => {
     fireEvent.click(screen.getByRole("button", { name: "Paid" }));
     expect(screen.getByText("No invoices match")).toBeInTheDocument();
     expect(screen.queryByText("Create Invoice")).not.toBeInTheDocument();
+  });
+
+  // LT-4 (backlog row 02 follow-up): download one invoice's PDF from its row, and export the history as CSV.
+  it("downloads that row's PDF through the shared hook, named by its invoice number", async () => {
+    rows = [row("1"), row("2")];
+    total = 2;
+    view();
+    const cap = captureSaves();
+    fireEvent.click(screen.getByRole("button", { name: "Download invoice INV-2 as PDF" }));
+    expect(downloads.map((d) => d.id)).toEqual(["2"]);
+    await settle(0, "ok");
+    expect(cap.saved).toEqual(["INV-2.pdf"]);
+    cap.restore();
+  });
+
+  it("R-581: two overlapping downloads both save, and each spinner clears [mutate's callbacks: INV-1 lost, stuck]", async () => {
+    rows = [row("1"), row("2")];
+    total = 2;
+    view();
+    const cap = captureSaves();
+    const button = (n: string) =>
+      screen.getByRole("button", { name: `Download invoice INV-${n} as PDF` });
+    fireEvent.click(button("1"));
+    fireEvent.click(button("2"));
+    expect(downloads.map((d) => d.id)).toEqual(["1", "2"]);
+    expect(button("1")).toBeDisabled();
+    expect(button("2")).toBeDisabled();
+    await settle(0, "ok");
+    expect(cap.saved).toEqual(["INV-1.pdf"]);
+    expect(button("1")).not.toBeDisabled();
+    expect(button("2")).toBeDisabled();
+    await settle(1, "ok");
+    expect(cap.saved).toEqual(["INV-1.pdf", "INV-2.pdf"]);
+    expect(button("2")).not.toBeDisabled();
+    cap.restore();
+  });
+
+  it("R-581: the first of two overlapping downloads failing still says so and clears its spinner", async () => {
+    rows = [row("1"), row("2")];
+    total = 2;
+    view();
+    const button = (n: string) =>
+      screen.getByRole("button", { name: `Download invoice INV-${n} as PDF` });
+    fireEvent.click(button("1"));
+    fireEvent.click(button("2"));
+    await settle(0, "fail");
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Couldn't download the PDF" }),
+    );
+    expect(button("1")).not.toBeDisabled();
+  });
+
+  it("a failed PDF says so instead of failing silently", async () => {
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Download invoice INV-1 as PDF" }));
+    await settle(0, "fail");
+    expect(toast).toHaveBeenCalledWith(
+      // SA-C 7285813529: the house "Couldn't …" / "Try again." pattern, no "Please".
+      expect.objectContaining({
+        title: "Couldn't download the PDF",
+        description: "Try again.",
+        variant: "error",
+      }),
+    );
+  });
+
+  it("exports the CSV with the view's own filters from page 1 [only the page on screen: 25 rows]", async () => {
+    rows = [row("1")];
+    total = 30;
+    apiGet.mockResolvedValue({
+      data: {
+        data: [
+          row("1", {
+            invoiceNumber: "INV-9",
+            isOverdue: true,
+            dueDate: "2026-11-19T00:00:00.000Z",
+          }),
+        ],
+        meta: { total: 30 },
+      },
+    });
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Overdue" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    });
+    expect(apiGet).toHaveBeenCalledWith("/invoices", {
+      params: expect.objectContaining({ customerId: "c1", isOverdue: true, page: 1, limit: 1000 }),
+    });
+    expect(downloadCsv).toHaveBeenCalledTimes(1);
+    const [filename, headers, csvRows] = downloadCsv.mock.calls[0];
+    expect(filename).toMatch(/^customer-invoices-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(headers[0]).toBe("Invoice #");
+    expect(csvRows[0][0]).toBe("INV-9");
+    expect(headers[8]).toBe("Days overdue");
+    expect(csvRows[0][8]).toBe(10);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("over 1,000 rows it exports the first 1,000 and says how many were left", async () => {
+    apiGet.mockResolvedValue({ data: { data: [row("1")], meta: { total: 1250 } } });
+    view();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    });
+    expect(toast).toHaveBeenCalledWith(
+      // SA-C 7285813529: a thousands separator, and how to get the rest.
+      expect.objectContaining({
+        title: "Exported the first 1,000 invoices",
+        description: "Narrow the filters to export the rest.",
+        variant: "warning",
+      }),
+    );
+  });
+
+  it("a failed export says so", async () => {
+    apiGet.mockRejectedValue(new Error("network"));
+    view();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    });
+    expect(downloadCsv).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(
+      // SA-C 7285813529: say what failed (an export, not a load), never a bare "failed".
+      expect.objectContaining({
+        title: "Couldn't export the CSV",
+        description: "Try again.",
+        variant: "error",
+      }),
+    );
   });
 });

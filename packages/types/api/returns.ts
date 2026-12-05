@@ -17,7 +17,7 @@ export interface CreateReturnItemDto {
   /**
    * SA-1042 B9b: the ORDER LINE this item returns. With it the item is a LINE item: it is capped on that line and credited
    * at that line's own price. Without it the item is POOLED (every line of the product), exactly as before. The wire names a
-   * line, never a unit (SA-158 (a)).
+   * line, never a unit (SA-158 (a)), except for a product with no live line (below).
    */
   orderItemId?: string;
   /**
@@ -26,6 +26,28 @@ export interface CreateReturnItemDto {
    */
   boxes?: number;
   pieces?: number;
+  /**
+   * B1531b (amends SA-158 (a) in this one place): a pooled item of a product with NO live line on the order (dropped from the
+   * draft) counts `qty` in pieces and must say so; without it the server answers 409 `RETURN_UNIT_REQUIRED`. Sent for a
+   * product that has a live line it is the same 409.
+   */
+  unit?: "PIECES";
+}
+
+/** B1531b: why a product with no live line cannot come back on a return here (its row is shown disabled with the reason). */
+export type ReturnableUnresolvedReason = "NO_STOCK_RECORD" | "UNIT_NOT_STORED";
+
+/**
+ * B1531b: one row of `GET /returns/returnable?orderId=` (staff only): a product of the order with NO live line, the pieces
+ * that may still come back (booked out by the order, less prior returns, less pieces charged on a creditable invoice), and
+ * its cancelled line's own pack, the only one a client may convert with. `returnablePieces` is 0 when `unresolvedReason` is set.
+ */
+export interface ReturnableProduct {
+  productId: string;
+  name: string;
+  returnablePieces: number;
+  packSnapshot: { unitsPerBox: number | null; unitLabel: string | null };
+  unresolvedReason: ReturnableUnresolvedReason | null;
 }
 
 /**
@@ -34,7 +56,7 @@ export interface CreateReturnItemDto {
  */
 export type CreateReturnLineItemDto = Omit<
   CreateReturnItemDto,
-  "qty" | "orderItemId" | "boxes" | "pieces"
+  "qty" | "orderItemId" | "boxes" | "pieces" | "unit"
 > & {
   orderItemId: string;
 } & (
@@ -50,4 +72,18 @@ export interface UnbilledReturnItem {
   name: string;
   qty: number;
   message: string;
+}
+
+/**
+ * SA-1553 r1 (W-1494, row 28): what a STANDARD return's store-credit refund applied to its own source invoice. `processRefund`
+ * returns it as `creditApplied`, null when nothing was applied (a paid, void, draft or missing source, or the apply refused).
+ * `applied` is the credit that lowered the invoice; `balanceDue` is what that invoice still owes after it. Money, rounded.
+ * W-1575 D: `kept` is the note's own credit left after the apply (amount less amountUsed, read on the server), the figure the
+ * toast says was "kept as credit"; clients never work it out from the refund amount.
+ */
+export interface RefundCreditApplied {
+  invoiceNumber: string;
+  applied: number;
+  balanceDue: number;
+  kept: number;
 }

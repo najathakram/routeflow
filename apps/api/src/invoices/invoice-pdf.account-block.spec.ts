@@ -59,6 +59,9 @@ async function render(opts: {
   others?: { total: number }[];
   handed?: InvoiceAccountBalance;
   customer?: Record<string, unknown>;
+  zone?: string;
+  /** Runs inside the account block's open-set query (a slow render's clock moving on). */
+  duringAccountRead?: () => void;
 }) {
   mockCapturedInvoice = null;
   const prisma = createMockPrisma();
@@ -66,17 +69,22 @@ async function render(opts: {
     ...INVOICE,
     customer: { ...INVOICE.customer, ...(opts.customer ?? {}) },
   } as any);
-  prisma.invoice.findMany.mockResolvedValue(
-    (opts.others ?? []).map((o, i) => ({
+  prisma.invoice.findMany.mockImplementation((async () => {
+    opts.duringAccountRead?.();
+    return (opts.others ?? []).map((o, i) => ({
       customerId: "cust-1",
       total: o.total,
       status: "SENT",
       dueDate: null,
       payments: [],
       id: `other-${i}`,
-    })) as any,
-  );
-  prisma.tenantConfig.findUnique.mockResolvedValue(null as any);
+    }));
+  }) as any);
+  // The mock answers only the invoice's own tenant: a read aimed at any other tenant finds no config (M3).
+  prisma.tenantConfig.findUnique.mockImplementation((async (args: any) =>
+    args?.where?.tenantId === INVOICE.tenantId && opts.zone
+      ? { timezone: opts.zone }
+      : null) as any);
   const systemConfig = {
     get: jest.fn(async () => null),
     getAll: jest.fn(async () => opts.config ?? {}),
@@ -97,7 +105,11 @@ async function render(opts: {
   }).compile();
   const service = module.get(InvoicePdfService);
   await service.getOrGenerate("inv-1", opts.handed ? { account: opts.handed } : undefined);
-  return { props: mockCapturedInvoice, findMany: prisma.invoice.findMany };
+  return {
+    props: mockCapturedInvoice,
+    findMany: prisma.invoice.findMany,
+    configReads: prisma.tenantConfig.findUnique,
+  };
 }
 
 const ON = { "invoice.showAccountBalance": "true" };
@@ -138,11 +150,112 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
       others: 12,
       thisInvoice: 50,
       openBalance: 62,
-      asOf: "2026-11-20",
+      asOf: "2026-11-21",
+      asOfAt: "2026-11-21T22:46:00.000Z",
+      zone: "America/Chicago",
     };
     const { props, findMany } = await render({ config: ON, others: [{ total: 30 }], handed });
     expect(findMany).not.toHaveBeenCalled();
     expect(props.accountRows.find((r: any) => r.kind === "openBalance").amount).toBe(62);
+  });
+
+  it("D3-7: a handed read keeps its own time when the PDF is built a day later (a cached PDF's time)", async () => {
+    const handed: InvoiceAccountBalance = {
+      show: true,
+      others: 30,
+      thisInvoice: 50,
+      openBalance: 80,
+      asOf: "2026-11-21",
+      asOfAt: "2026-11-21T22:46:00.000Z",
+      zone: "America/Chicago",
+    };
+    const { props } = await render({ config: ON, handed });
+    expect(props.accountRows[0].label).toBe(
+      "Customer account balance as of Nov 21, 2026, 4:46 PM CST",
+    );
+  });
+
+  it("item 10: a reprint with no handed read prints today's balance, read at the reprint's own clock", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      jest.setSystemTime(new Date("2026-11-21T22:46:00.000Z"));
+      const first = await render({ config: ON, others: [{ total: 30 }], zone: "America/Chicago" });
+      // the next day 20 of the other invoice is paid: the reprint reads the balance as it is now
+      jest.setSystemTime(new Date("2026-11-22T16:05:00.000Z"));
+      const reprint = await render({
+        config: ON,
+        others: [{ total: 10 }],
+        zone: "America/Chicago",
+      });
+      expect(first.props.accountRows[0].label).toBe(
+        "Customer account balance as of Nov 21, 2026, 4:46 PM CST",
+      );
+      expect(reprint.props.accountRows[0].label).toBe(
+        "Customer account balance as of Nov 22, 2026, 10:05 AM CST",
+      );
+      const open = (rows: { label: string; amount?: number }[]) =>
+        rows.find((r) => r.label === "Open balance")?.amount;
+      expect([open(first.props.accountRows), open(reprint.props.accountRows)]).toEqual([80, 60]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("one render, one clock: a slow render prints the same minute on the account line and the Generated stamp", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      jest.setSystemTime(new Date("2026-11-21T22:46:30.000Z"));
+      // the render spans a minute boundary (barcodes, logo): the clock moves on during the account read's query
+      const { props } = await render({
+        config: ON,
+        others: [{ total: 30 }],
+        zone: "America/Chicago",
+        duringAccountRead: () => jest.setSystemTime(new Date("2026-11-21T22:47:31.000Z")),
+      });
+      expect(props.accountRows[0].label).toBe(
+        "Customer account balance as of Nov 21, 2026, 4:46 PM CST",
+      );
+      expect(new Date(props.generatedAt).toISOString()).toBe("2026-11-21T22:46:30.000Z");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("L4 (R-32, R-536): each render reads the zone once, through the one reader, and hands it to the account line", async () => {
+    // with the account block on too. The zone comes from resolveZone (SA-738r: the one reader), whose read selects the
+    // zone and nothing else; the letterhead read never selects it. The account reader takes the zone handed to it; the
+    // item 10 test above pins that by its label (this mock has no ambient tenant, so a reader-side read would print UTC).
+    const { configReads, props } = await render({
+      config: ON,
+      others: [{ total: 30 }],
+      zone: "America/Chicago",
+    });
+    expect(props.accountRows.length).toBeGreaterThan(0);
+    const selects = configReads.mock.calls.map(([args]: any[]) => args.select);
+    expect(selects.filter((s: any) => s?.timezone)).toEqual([{ timezone: true }]);
+    expect(configReads).toHaveBeenCalledTimes(2);
+  });
+
+  it("D3-8: the template gets the tenant's zone for the Generated stamp; no zone falls back to UTC", async () => {
+    expect((await render({ zone: "America/Chicago" })).props.tenantZone).toBe("America/Chicago");
+    expect((await render({})).props.tenantZone).toBe("UTC");
+  });
+
+  it("D3-8b: a stored zone the runtime does not know prints UTC on the stamp and the account line, never a 500", async () => {
+    const { props } = await render({ config: ON, others: [{ total: 30 }], zone: "Not/AZone" });
+    expect(props.tenantZone).toBe("UTC");
+    expect(props.accountRows[0].label).toMatch(/ UTC$/);
+  });
+
+  it("D3-9: the zone read is scoped to the invoice's own tenant (M3: tenant isolation)", async () => {
+    const { configReads } = await render({ zone: "America/Chicago" });
+    const zoneReads = configReads.mock.calls
+      .map(([args]: any[]) => args)
+      .filter((args: any) => args?.select?.timezone === true);
+    expect(zoneReads).toHaveLength(1);
+    expect(zoneReads[0].where).toEqual({ tenantId: "tenant-1" });
+    for (const [args] of configReads.mock.calls)
+      expect((args as any).where.tenantId).toBe("tenant-1");
   });
 
   it("T3b: a handed { show: false } is honoured, never re-read", async () => {

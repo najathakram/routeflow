@@ -200,8 +200,42 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
     renderWithProviders(
       <Harness stored={{ ...ON, hideBalanceDue: true, showAccountBalance: true } as typeof ON} />,
     );
-    expect(within(preview()).getByText(/^Open balance on /)).toBeInTheDocument();
+    expect(
+      within(preview()).getByText("Open balance on Nov 21, 2026, 4:46 PM CST"),
+    ).toBeInTheDocument();
     expect(within(preview()).queryByText("Other unpaid invoices")).toBeNull();
     expect(within(preview()).queryByText("This invoice")).toBeNull();
+  });
+
+  it("D3-12 preview: the heading carries a sample time and zone (America/Chicago until /settings names one)", () => {
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    expect(
+      within(preview()).getByText("Customer account balance as of Nov 21, 2026, 4:46 PM CST"),
+    ).toBeInTheDocument();
+  });
+});
+
+// R-32 L5 / R-33 L4: the preview prints the zone the real block would print. /settings answering with no zone, or with a
+// zone the browser does not know, means UTC (as the API reads it), never America/Chicago and never a RangeError.
+describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", () => {
+  const { apiClient } = jest.requireMock("@/lib/api-client") as { apiClient: { get: jest.Mock } };
+  afterEach(() => apiClient.get.mockReset());
+
+  it.each([
+    ["no zone set", null, "Customer account balance as of Nov 21, 2026, 10:46 PM UTC"],
+    [
+      "a zone Intl does not know",
+      "Not/AZone",
+      "Customer account balance as of Nov 21, 2026, 10:46 PM UTC",
+    ],
+    [
+      "the business's own zone",
+      "America/New_York",
+      "Customer account balance as of Nov 21, 2026, 5:46 PM EST",
+    ],
+  ])("%s", async (_name, timezone, heading) => {
+    apiClient.get.mockResolvedValue({ data: { timezone } });
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    expect(await within(preview()).findByText(heading)).toBeInTheDocument();
   });
 });

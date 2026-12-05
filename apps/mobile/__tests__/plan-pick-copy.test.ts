@@ -16,7 +16,15 @@ describe("planPickCopy", () => {
       API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
       "Your account has its own price, so plan changes go through us. Contact us to change your plan.",
     ],
-    [API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK, "To pay for a new plan, ask us for a payment link."],
+    // AUTOPAY-1 W2.7 (ruling 11/12): no refusal sends the business for a link
+    [
+      API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK,
+      "Your plan can't be changed here yet. Contact us to change your plan.",
+    ],
+    [
+      API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN,
+      "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.",
+    ],
     [
       API_ERROR_CODES.CHECKOUT_PAYMENT_IN_PROGRESS,
       "A payment for your plan is still going through. Try again in a few minutes.",

@@ -5,28 +5,30 @@ Multi-tenant delivery / route-management SaaS. **npm + Turbo monorepo**: NestJS 
 > Full original text (rationale, history, runbooks) is in [`docs/runbooks/claude-md-details.md`](docs/runbooks/claude-md-details.md); section names below are its headings.
 > Read [`CLAUDE_SESSION_PREAMBLE.md`](CLAUDE_SESSION_PREAMBLE.md) before any DB/backend work (production-safety checklist, destructive scripts).
 
+Standing owner rules (same on every machine, loaded at start): @.claude/STANDING-RULES.md
+
 ## Tech Stack
 
 - npm workspaces (`apps/*`, `packages/*`) + **Turbo**; npm 11.9, Node >= 18 (CI 24).
 - **API** (`apps/api`): NestJS 11, Prisma 7 + Postgres, Redis (Socket.io), Passport JWT. Jest `*.spec.ts`.
 - **Web** (`apps/web`): Next.js 15.5 / React 19 App Router, golden reference for flows/DTOs. Radix + Tailwind, TanStack Query, RHF + zod. Jest+RTL `*.test.tsx`, Playwright `e2e/*.spec.ts`.
-- **Mobile** (`apps/mobile`): Expo 55 / RN 0.83, expo-router, multi-role. Jest pure-logic `__tests__/*.test.ts`.
+- **Mobile** (`apps/mobile`): Expo 55 / RN 0.83, expo-router, multi-role. Jest pure-logic `__tests__/*.test.ts`. Paused: standing rule 22.
 - **Shared** `packages/*`: `types`, `ui`, `pricing`, configs.
 - ESLint flat config per workspace (lint via `npm run lint`) + Prettier. Deploy: Railway Docker.
 
 ## Run Commands (repo root)
 
-| Command                   | What it does                              |
-| ------------------------- | ----------------------------------------- |
-| `npm run dev`             | `turbo run dev`, all apps                 |
-| `npm run build`           | `turbo run build`                         |
-| `npm run lint`            | eslint per workspace                      |
-| `npm run check-types`     | `tsc --noEmit` per workspace              |
-| `npm run test`            | Jest (api, web, mobile)                   |
-| `npm run test:e2e`        | Playwright (web)                          |
-| `npm run format`          | Prettier write                            |
-| `npm run db:up` / `:down` | docker-compose Postgres + Redis           |
-| `npm run verify`          | check-types/lint/test; run before pushing |
+| Command                   | What it does                                       |
+| ------------------------- | -------------------------------------------------- |
+| `npm run dev`             | `turbo run dev`, all apps                          |
+| `npm run build`           | `turbo run build`                                  |
+| `npm run lint`            | eslint per workspace                               |
+| `npm run check-types`     | `tsc --noEmit` per workspace                       |
+| `npm run test`            | Jest (api, web, mobile)                            |
+| `npm run test:e2e`        | Playwright (web)                                   |
+| `npm run format`          | Prettier write                                     |
+| `npm run db:up` / `:down` | docker-compose Postgres + Redis                    |
+| `npm run verify`          | full suite, on CI; locally run required tests only |
 
 API runs from compiled `dist` (`nest build`, `node dist/main.js`; `nest start --watch` broken), `:3000`, prefix `/api/v1`, health `/api/v1/health`. Web `:3001`. Mobile `expo start`.
 
@@ -64,7 +66,7 @@ Modules: tenancy/identity, domain (customers, orders, routes, products, inventor
 
 - Tests: `Test.createTestingModule`, mock at module boundary, `class-validator` DTOs. **No snapshot tests.**
 - Commits: Conventional Commits (commitlint): `feat|fix|test|ci|refactor|docs|chore|perf|revert|build|style`.
-- Mobile mirrors web: same endpoints/DTOs/flows, only UI differs.
+- Mobile app work is paused until the owner asks (standing rule 22 in `.claude/STANDING-RULES.md`); phones use the web app.
 - Shared DTOs/enums identical between web and mobile live in `packages/types/api/*.ts` (`@routeflow/types`); never redeclare. Prisma-enum mirrors live in `packages/types/api/enums.ts` (one `X_VALUES` const + derived type per enum), pinned to `@prisma/client` by `apps/api/src/common/enum-parity.spec.ts`; never hand-type a local mirror (L-072).
 - Prettier: semicolons, double quotes, `printWidth` 100, trailing commas.
 

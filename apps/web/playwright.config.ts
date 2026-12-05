@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "path";
+import { e2eRunOptions } from "./lib/e2e-run-options";
 import { requireBaseUrl } from "./lib/e2e-setup-guard";
 import { isLocalOnlyLane } from "./lib/local-fulfilment-guard";
 import { selectSuite, suiteFromEnv } from "./lib/e2e-suites";
@@ -31,6 +32,9 @@ import { selectSuite, suiteFromEnv } from "./lib/e2e-suites";
 // lib/e2e-setup-guard.ts (the setup project additionally vets locality + tenant).
 const BASE_URL = requireBaseUrl();
 
+// Workers, retries, trace and the @quarantine skip (LT-5): defaults unchanged; see lib/e2e-run-options.ts.
+const RUN = e2eRunOptions(process.env);
+
 // Path to the pre-authenticated storage state files created by the setup project
 const AUTH_DIR = path.join(__dirname, "e2e/setup/.auth");
 
@@ -43,8 +47,11 @@ const config = defineConfig({
   globalSetup: SUITE === "marketing" ? undefined : "./e2e/setup/global.setup.ts",
   fullyParallel: false, // sequential within a spec; specs run in parallel
   forbidOnly: !!process.env.CI,
-  retries: 2, // Railway can have cold-start latency; always retry twice
-  workers: process.env.CI ? 1 : 2,
+  retries: RUN.retries, // default 2: Railway can have cold-start latency
+  workers: RUN.workers, // default 1 on CI, 2 locally
+  // The gate skips @quarantine titles (each listed in e2e/quarantine.json with a 14-day expiry);
+  // E2E_INCLUDE_QUARANTINE=1 runs them (nightly).
+  grepInvert: RUN.grepInvert,
 
   timeout: 60_000, // 60 s per test (Railway cold-start latency)
   expect: { timeout: 15_000 }, // 15 s per assertion
@@ -64,7 +71,7 @@ const config = defineConfig({
     headless: !process.env.PLAYWRIGHT_HEADED,
     screenshot: "only-on-failure",
     video: "retain-on-failure",
-    trace: "retain-on-failure",
+    trace: RUN.trace,
     actionTimeout: 20_000,
     navigationTimeout: 30_000,
   },
@@ -418,6 +425,16 @@ const config = defineConfig({
       testMatch: /22-payment-truth\.spec\.ts/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
+    },
+
+    // ── History panel (W-1504 T37, spec 97) ─────────────────────────────────────
+    // A credit-note void shows in its History panel by label and reason. Writes one throwaway customer and one 1.00
+    // note on the e2e seed tenant. WITHOUT THIS ENTRY THE SPEC NEVER RUNS - see 22-payment-truth's precedent.
+    {
+      name: "audit-history-panel",
+      testMatch: /97-audit-history-panel\.spec\.ts/,
+      dependencies: ["setup"],
+      use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "tenant-admin.json") },
     },
 
     // ── Run-settlement visibility (F05, spec 23) ───────────────────────────────
@@ -1310,6 +1327,17 @@ const config = defineConfig({
           {
             name: "return-by-line",
             testMatch: /77-return-by-line\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
+          // B1660 PR-3b: a product credit memo in 7 actions from the credit screen. It CREATES a product, a customer and a
+          // delivered order, so it is local lane only like 77.
+          {
+            name: "credit-memo-product",
+            testMatch: /credit-memo-product\.spec\.ts/,
             dependencies: ["setup"],
             use: {
               ...devices["Desktop Chrome"],

@@ -30,7 +30,13 @@ describe("ReturnsController#findAll — holdReason query whitelist (SA-1060 PR-1
 
   beforeEach(() => {
     findAllForUser.mockClear();
-    controller = new ReturnsController({ findAllForUser } as any, {} as any, {} as any, {} as any);
+    controller = new ReturnsController(
+      { findAllForUser } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
   });
 
   it("omitted holdReason is not passed on", async () => {

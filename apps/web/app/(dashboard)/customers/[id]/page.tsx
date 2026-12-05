@@ -96,7 +96,7 @@ import {
   useUpdateCustomerAddress,
   useDeleteCustomerAddress,
   useCustomerStatement,
-  useCustomerAdvancePayments,
+  useCustomerAdvanceHistory,
   useCreateAdvancePayment,
   useCustomerPrices,
   useUpsertCustomerPrice,
@@ -125,7 +125,7 @@ import {
   useUploadCustomerDocuments,
   useDeleteCustomerDocument,
   type CustomerDocument,
-  type AdvancePayment,
+  type AdvancePaymentHistoryRow,
   type CustomerPrice,
   type ContactPerson,
   type CustomerTag,
@@ -141,7 +141,7 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { MSRP_ADDON, SALES_AGENTS_ADDON, useFleetAccess, useRoutesAccess } from "@/lib/api/addons";
 import { OrderStatusBadge, useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { AssignedRoutesCard } from "./_components/AssignedRoutesCard";
-import { RecordReturnAction } from "../../returns/_components/RecordReturnAction";
+import { CustomerHeaderActions } from "./customer-header-actions";
 import {
   useCustomerCurrentAgent,
   useSalesAgents,
@@ -1882,6 +1882,18 @@ function DocumentsTab({ customerId }: { customerId: string }) {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
+/**
+ * B1397: shown on a history row the server flags `available: false`, by the reason it sends (SA-C 7316766137). A
+ * pending payment waits to clear (the statement's own word); a voided one never will, so it never says so.
+ */
+const ADVANCE_UNAVAILABLE: Record<
+  NonNullable<AdvancePaymentHistoryRow["unavailableReason"]>,
+  string
+> = {
+  pending: `${STATEMENT_COPY.waitingToClear}. It can be applied once the payment clears.`,
+  void: "Its payment was voided, so it can't be applied.",
+};
+
 function CustomerDetailPageInner({ id }: { id: string }) {
   const tenantDay = useTenantToday(); // row 325: the business's own day (undefined until the zone is known)
   const { setTitle } = usePageTitle();
@@ -1934,7 +1946,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const generateOrder = useGenerateTemplateOrderAction(); // row 510 Q2: a manual Generate is judged for the clicker
 
   const { data: statement, isError: statementFailed } = useCustomerStatement(id);
-  const { data: advancePayments } = useCustomerAdvancePayments(id);
+  const { data: advancePayments } = useCustomerAdvanceHistory(id);
   const createAdvance = useCreateAdvancePayment();
   const queryClient = useQueryClient();
 
@@ -2331,28 +2343,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2.5">
-          {!isRemoved && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<Pencil className="h-3.5 w-3.5" />}
-              onClick={() => setIsEditOpen(true)}
-            >
-              Edit
-            </Button>
-          )}
-          <WriteButton
-            variant="secondary"
-            size="sm"
-            leftIcon={<FileText className="h-3.5 w-3.5" />}
-            href={`/invoices/new?customerId=${id}`}
-          >
-            New Invoice
-          </WriteButton>
-          <ReadOnlyHint className="basis-full text-xs text-slate-600" />
-          <RecordReturnAction customerId={id} customerName={customer.businessName} />
-        </div>
+        <CustomerHeaderActions
+          customerId={id}
+          customerName={customer.businessName}
+          isRemoved={isRemoved}
+          onEdit={() => setIsEditOpen(true)}
+          onRecordPayment={() => setIsRecordPaymentOpen(true)}
+        />
       </div>
 
       {/* Tabs */}
@@ -2403,6 +2400,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               statement={statement}
               statementFailed={statementFailed}
               onViewInvoices={() => setActiveTab("invoices")}
+              onViewBilling={() => setActiveTab("billing")}
             />
 
             {/* New fields & tags row */}
@@ -3575,14 +3573,14 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               {(advancePayments ?? []).length > 0 && (
                 <Card title="Advance payments">
                   <ul className="-mx-6 -mb-6 divide-y divide-surface-border">
-                    {(advancePayments ?? []).map((ap: AdvancePayment) => (
+                    {(advancePayments ?? []).map((ap: AdvancePaymentHistoryRow) => (
                       <li key={ap.id} className="px-6 py-3">
                         <div className="flex items-center justify-between">
                           <span className="text-sm font-semibold text-navy">
                             {fmt(Number(ap.amount))}
                           </span>
                           <span
-                            className={`text-xs font-medium ${Number(ap.balance) > 0 ? "text-success" : "text-navy/70"}`}
+                            className={`text-xs font-medium ${Number(ap.balance) > 0 && ap.available !== false ? "text-success" : "text-navy/70"}`}
                           >
                             {fmt(Number(ap.balance))} left
                           </span>
@@ -3592,6 +3590,11 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           {ap.reference ? ` \u00b7 ${ap.reference}` : ""} {"\u00b7"}{" "}
                           {fmtDate(ap.createdAt)}
                         </p>
+                        {ap.available === false && (
+                          <p className="mt-0.5 text-xs text-amber-700">
+                            {ADVANCE_UNAVAILABLE[ap.unavailableReason ?? "void"]}
+                          </p>
+                        )}
                         <ReviewFlagNotice notes={ap.notes} role={user?.role} compact />
                       </li>
                     ))}
@@ -3606,20 +3609,6 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               statementFailed={statementFailed}
             />
           </div>
-
-          {isRecordPaymentOpen && (
-            <CustomerRecordPaymentModal
-              customerId={id}
-              customerName={customer.businessName}
-              onClose={() => setIsRecordPaymentOpen(false)}
-              // useRecordPaymentStandalone only invalidates ["invoices"]; the Open
-              // Balance headline and the advance list on this tab live under
-              // ["customers", id, …] and would otherwise stay stale.
-              onSuccess={() => {
-                void queryClient.invalidateQueries({ queryKey: ["customers", id] });
-              }}
-            />
-          )}
 
           <Modal
             open={isAdvanceOpen}
@@ -3751,6 +3740,20 @@ function CustomerDetailPageInner({ id }: { id: string }) {
       </Tabs.Root>
 
       {/* Modals */}
+      {/* W-1474 R1: page level, so the header button opens it on every tab (it was inside Billing). */}
+      {isRecordPaymentOpen && (
+        <CustomerRecordPaymentModal
+          customerId={id}
+          customerName={customer.businessName}
+          onClose={() => setIsRecordPaymentOpen(false)}
+          // useRecordPaymentStandalone only invalidates ["invoices"]; the Open
+          // Balance headline and the advance list on the Billing tab live under
+          // ["customers", id, …] and would otherwise stay stale.
+          onSuccess={() => {
+            void queryClient.invalidateQueries({ queryKey: ["customers", id] });
+          }}
+        />
+      )}
       <CustomerFormModal
         isOpen={isEditOpen}
         onClose={() => setIsEditOpen(false)}

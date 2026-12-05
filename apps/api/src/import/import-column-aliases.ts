@@ -14,7 +14,7 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   {
     field: "pricePerUnit",
     canonical: "Rate",
-    aliases: ["Rate", "Sales Rate", "Price", "Sales Price", "Selling Price"],
+    aliases: ["Rate", "Sales Rate", "Price", "Sales Price", "Selling Price", "Price per unit"],
   },
   {
     field: "priceTier2",
@@ -39,7 +39,7 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   {
     field: "unitsPerBox",
     canonical: "Units Per Box",
-    aliases: ["Units Per Box", "Pack Size", "Case Qty", "Units/Box"],
+    aliases: ["Units Per Box", "Pack Size", "Case Qty", "Units/Box", "Units per case"],
   },
   { field: "category", canonical: "Category", aliases: ["Category", "Item Category"] },
   {
@@ -72,6 +72,28 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
     field: "variantName",
     canonical: "Variant Name",
     aliases: ["Variant Name", "Variant", "Variant Label"],
+  },
+];
+
+/** B1562 PR-1: the stock levels import's columns (mirror of `INVENTORY_IMPORT_COLUMNS`). */
+export const INVENTORY_IMPORT_COLUMNS: ImportColumnAlias[] = [
+  { field: "id", canonical: "Product ID", aliases: ["Product ID", "RouteFlow ID"] },
+  { field: "name", canonical: "Item Name", aliases: ["Item Name", "Name", "Product Name"] },
+  { field: "sku", canonical: "SKU", aliases: ["SKU", "Item Code"] },
+  { field: "barcode", canonical: "Barcode", aliases: ["Barcode", "UPC", "EAN"] },
+  {
+    field: "stock",
+    canonical: "Closing Stock",
+    aliases: [
+      "Closing Stock",
+      "Closing Qty",
+      "Stock",
+      "Stock On Hand",
+      "Quantity On Hand",
+      "Qty On Hand",
+      "On Hand",
+      "Current Stock",
+    ],
   },
 ];
 

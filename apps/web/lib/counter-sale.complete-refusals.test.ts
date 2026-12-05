@@ -53,6 +53,16 @@ describe("pickupCompleteErrorCopy: Complete at counter refusals (I-120)", () => 
       expect(complete(code)).not.toMatch(/pick(ed)? ?up/i);
   });
 
+  it("B1659 A-21: an out-of-step invoice says nothing was charged and where to fix it", () => {
+    const err = refusal(409, { code: "ORDER_INVOICES_NEED_REVIEW", invoiceId: "inv-1" });
+    expect(pickupCompleteErrorCopy(err)).toBe(
+      "The invoice doesn't match this order. Nothing was charged or sent. Open the invoice to fix it, then complete the pickup.",
+    );
+    expect(pickupCompleteErrorCopy(err, undefined, true)).toBe(
+      "The invoice doesn't match this order. Nothing was charged or sent. Open the invoice to fix it, then complete the order.",
+    );
+  });
+
   it("the hand-over keeps its own words", () => {
     expect(pickupCompleteErrorCopy(refusal(409, { code: "PICKUP_NOT_READY" }))).toBe(
       "This order isn't ready for pickup yet. Confirm it and mark it ready first.",

@@ -4,6 +4,7 @@
  * Tests use the standard createMockPrisma() helper so no real DB is needed.
  */
 
+jest.mock("./backsync-stock-settle", () => ({ settleBackSyncStock: jest.fn() })); // B1530: db spec
 // Prevent Jest from traversing ESM-only dependencies
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
@@ -46,6 +47,25 @@ import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { fillSparseCasBasis } from "./testing/sparse-line-fixtures";
 import { tillCalls, TILL_ADMIN } from "../testing/till-user";
+import { REVISION_LINE_SELECT } from "./invoice-audit";
+
+/** What `invoice.update({ data: { items: { create } }, include: { items: true } })` returns: the created lines as rows. */
+const rowsOf = (items: any) =>
+  (items?.create ?? []).map((l: any, i: number) => ({ id: `item-${i + 1}`, ...l }));
+
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
 
 const mockCompressDocument = compressDocument as jest.Mock;
 
@@ -1347,7 +1367,8 @@ describe("InvoicesService", () => {
       prisma.customer.findFirst.mockResolvedValue({ isTaxExempt: false });
       prisma.invoiceItem.deleteMany.mockResolvedValue({});
       prisma.invoice.update.mockImplementation((args: any) =>
-        Promise.resolve({ id: "inv-dep", ...args.data }),
+        // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+        Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
       );
       prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
       prisma.orderItem.update.mockResolvedValue({});
@@ -1371,6 +1392,17 @@ describe("InvoicesService", () => {
       expect("depositDueDate" in data).toBe(false);
       // Payments are read (for the status recompute) but never written here.
       expect("payments" in data).toBe(false);
+    });
+
+    it("IF-2b: the mirror's lines are read with every revision field (the audit row's `before` is not blank)", async () => {
+      armDepositReconcile();
+
+      await service.reconcileOrderDraftInvoice("o-dep", { basis: "order" });
+
+      const prior = prisma.invoiceItem.findMany.mock.calls.find(
+        ([a]: any[]) => a?.where?.invoiceId === "inv-dep",
+      );
+      expect(prior?.[0].select).toMatchObject(REVISION_LINE_SELECT);
     });
 
     it("B1098: an edited total BELOW what is already paid is held out of PAID (balance floors at 0)", async () => {
@@ -1571,6 +1603,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
         depositPercent: 30,
@@ -1590,6 +1623,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
       });
@@ -3008,7 +3042,8 @@ describe("InvoicesService", () => {
       prisma.invoice.aggregate.mockResolvedValue({ _sum: { shippingFee: 0 } });
       prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
       prisma.invoice.update.mockImplementation((args: any) =>
-        Promise.resolve({ id: "inv-dep", ...args.data }),
+        // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+        Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
       );
 
       await service.reconcileOrderDraftInvoice("o-dep", { basis: "order" });
@@ -3047,6 +3082,8 @@ describe("InvoicesService", () => {
     it("REG-B314 a VOID-only payment history no longer blocks the manual revert-to-Draft action", async () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "inv-1",
+        tenantId: "t-1", // W-1504 PR-2: the invoice.reverted-to-draft row names its tenant
+        total: 30,
         status: InvoiceStatus.SENT,
         payments: [{ status: "VOID" }], // the locked re-read: the bounced row is not live
       });
@@ -3150,7 +3187,14 @@ describe("InvoicesService", () => {
         status: "VOID",
         orderId: "ord-1",
       });
-      prisma.invoice.update.mockResolvedValue({ id: "inv-1", status: "DRAFT" });
+      // W-1504 PR-2: the restored row feeds the invoice.unvoided row (tenant, order, total)
+      prisma.invoice.update.mockResolvedValue({
+        id: "inv-1",
+        tenantId: "t-1",
+        orderId: "ord-1",
+        total: 40,
+        status: "DRAFT",
+      });
       prisma.invoiceItem.findMany.mockResolvedValue([
         { productId: "p1", qty: 4, orderItemId: "oi-1" },
       ]);
@@ -3216,9 +3260,18 @@ describe("InvoicesService", () => {
         invoice: prisma.invoice,
         invoicePayment: prisma.invoicePayment,
         advancePayment: prisma.advancePayment,
+        auditLog: prisma.auditLog,
         $executeRaw: jest.fn().mockResolvedValue(0),
       };
       prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));
+      // W-1503 H-3: the delete voids through voidPaymentInTx, which reads the row again under the lock
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-del-lock",
+        invoiceId: "inv-del-lock",
+        amount: 50,
+        status: "PAID",
+        method: "CASH",
+      });
 
       await delPay("inv-del-lock", "pay-del-lock");
 
@@ -3255,6 +3308,7 @@ describe("InvoicesService", () => {
         invoice: prisma.invoice,
         invoicePayment: prisma.invoicePayment,
         advancePayment: prisma.advancePayment,
+        auditLog: prisma.auditLog, // W-1503 H-2: the payment.* row
         $executeRaw: jest.fn().mockResolvedValue(0),
       };
       prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));
@@ -3275,6 +3329,9 @@ describe("InvoicesService", () => {
     it("two concurrent voidInvoice calls on one SENT invoice: exactly one succeeds, invoicedQty releases exactly once", async () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "inv-race",
+        tenantId: "t-1", // W-1504 PR-2: the winning void writes its invoice.voided row
+        invoiceNumber: "INV-RACE",
+        total: 30,
         status: InvoiceStatus.SENT,
         orderId: "ord-race",
         payments: [],
@@ -3304,6 +3361,20 @@ describe("InvoicesService", () => {
         { productId: "p-race", qty: 3, orderItemId: "oi-race" },
       ]);
       prisma.orderItem.findMany.mockImplementation(async () => [{ ...orderItemRow }]);
+      // F2: the release re-derives from the invoices that are left: another live invoice still bills 7 of the 10 units
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          items: [
+            {
+              orderItemId: "oi-race",
+              qty: 7,
+              productId: "p-race",
+              description: "p",
+              systemKind: null,
+            },
+          ],
+        },
+      ]);
       prisma.orderItem.update.mockImplementation(async (args: any) => {
         if (args?.where?.id === "oi-race") orderItemRow.invoicedQty = args.data.invoicedQty;
         return { ...orderItemRow };
@@ -3320,8 +3391,9 @@ describe("InvoicesService", () => {
       // status filter at all, so BOTH calls succeed — red now (fulfilled has 2).
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      // Exactly one release of this invoice line's 3 units (10 -> 7). Today's
-      // unconditional double-void releases it twice (10 -> 4).
+      // Exactly one release of this invoice line's 3 units (10 -> 7: the other live invoice still bills 7).
+      // The re-derive is idempotent, so the claim-count asserts above carry "once"; the exact-counter oracle for
+      // concurrent voids is F2-T5 in invoice-void-delete-invoicedqty.db.spec.ts (real Postgres).
       expect(orderItemRow.invoicedQty).toBe(7);
     });
   });
@@ -3564,6 +3636,7 @@ describe("InvoicesService", () => {
         invoice: prisma.invoice,
         invoicePayment: prisma.invoicePayment,
         invoiceItem: prisma.invoiceItem,
+        auditLog: prisma.auditLog, // W-1503 H-2: the payment.* row
         $executeRaw: jest.fn().mockResolvedValue(0),
       };
       prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));
@@ -4090,9 +4163,15 @@ describe("InvoicesService", () => {
         total: 100,
       });
 
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-A",
+        invoiceId: "inv-1",
+        amount: 30,
+        status: "PAID",
+      }); // W-1503 H-3: the delete voids through voidPaymentInTx
       await delPay("inv-1", "pay-A");
 
-      // Remaining real paid = 0 (pay-A deleted, VOID pay-B ignored) → NOT PAID.
+      // Remaining real paid = 0 (pay-A voided, VOID pay-B ignored) → NOT PAID.
       // Without the fix, VOID's 100 would recompute to PAID and hide a $100 debt.
       const updateArg = prisma.invoice.update.mock.calls[0][0];
       expect(updateArg.data.status).not.toBe(InvoiceStatus.PAID);
@@ -4112,6 +4191,13 @@ describe("InvoicesService", () => {
         dueDate: null,
         payments: [{ id: "pay-cn", amount: 40, status: "PAID", method: "CREDIT_NOTE" }],
       });
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-cn",
+        invoiceId: "inv-1",
+        amount: 40,
+        status: "PAID",
+        method: "CREDIT_NOTE",
+      }); // W-1503 H-3: the delete voids through voidPaymentInTx, which refuses a credit note
 
       await expect(delPay("inv-1", "pay-cn")).rejects.toThrow(BadRequestException);
       await expect(delPay("inv-1", "pay-cn")).rejects.toThrow(/un-apply/i);
@@ -4132,182 +4218,6 @@ describe("InvoicesService", () => {
     });
   });
 
-  // WP1 — an ADVANCE InvoicePayment debits AdvancePayment.balance when applied
-  // (customers.service.applyAdvancePaymentToInvoice). Deleting/voiding that
-  // application must restore the balance inline, in the same tx, or the
-  // customer's advance wallet is silently understated while the invoice
-  // re-opens. Advances have no status machinery, so a plain increment is the
-  // complete inverse — unlike CREDIT_NOTE, which is refused outright above.
-  describe("WP1 — ADVANCE payment balance restore on delete/void", () => {
-    it("deletePayment restores AdvancePayment.balance when deleting an ADVANCE application", async () => {
-      prisma.invoice.findUnique.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        status: InvoiceStatus.PARTIAL,
-        total: 100,
-        dueDate: null,
-        payments: [
-          {
-            id: "pay-adv",
-            amount: 40,
-            status: "PAID",
-            method: "ADVANCE",
-            advancePaymentId: "ap-1",
-          },
-        ],
-      });
-      prisma.invoice.update.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        total: 100,
-      });
-
-      await delPay("inv-1", "pay-adv");
-
-      expect(prisma.advancePayment.update).toHaveBeenCalledWith({
-        where: { id: "ap-1" },
-        data: { balance: { increment: 40 } },
-      });
-      expect(prisma.invoicePayment.delete).toHaveBeenCalledWith({ where: { id: "pay-adv" } });
-    });
-
-    it("deletePayment does not re-restore an already-VOID ADVANCE payment (voidPayment already did)", async () => {
-      prisma.invoice.findUnique.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        status: InvoiceStatus.SENT,
-        total: 100,
-        dueDate: null,
-        payments: [
-          {
-            id: "pay-adv",
-            amount: 40,
-            status: "VOID",
-            method: "ADVANCE",
-            advancePaymentId: "ap-1",
-          },
-        ],
-      });
-      prisma.invoice.update.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        total: 100,
-      });
-
-      await delPay("inv-1", "pay-adv");
-
-      expect(prisma.advancePayment.update).not.toHaveBeenCalled();
-      expect(prisma.invoicePayment.delete).toHaveBeenCalledWith({ where: { id: "pay-adv" } });
-    });
-
-    it("voidPayment restores AdvancePayment.balance when voiding an ADVANCE application", async () => {
-      prisma.invoicePayment.findFirst.mockResolvedValue({
-        id: "pay-adv",
-        invoiceId: "inv-1",
-        status: "PAID",
-        method: "ADVANCE",
-        amount: 25.5,
-        advancePaymentId: "ap-2",
-      });
-      prisma.invoice.findUnique.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        status: InvoiceStatus.PARTIAL,
-        total: 100,
-        dueDate: null,
-        paidAt: null,
-        payments: [],
-      });
-
-      await voidPay("inv-1", "pay-adv");
-
-      expect(prisma.advancePayment.update).toHaveBeenCalledWith({
-        where: { id: "ap-2" },
-        data: { balance: { increment: 25.5 } },
-      });
-      expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
-        where: { id: "pay-adv" },
-        data: { status: "VOID" },
-      });
-    });
-
-    it("deletePayment does not touch AdvancePayment for non-ADVANCE methods", async () => {
-      prisma.invoice.findUnique.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        status: InvoiceStatus.PARTIAL,
-        total: 100,
-        dueDate: null,
-        payments: [{ id: "pay-cash", amount: 40, status: "PAID", method: "CASH" }],
-      });
-      prisma.invoice.update.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        total: 100,
-      });
-
-      await delPay("inv-1", "pay-cash");
-
-      expect(prisma.advancePayment.update).not.toHaveBeenCalled();
-    });
-
-    it("voidPayment does not touch AdvancePayment for non-ADVANCE methods", async () => {
-      prisma.invoicePayment.findFirst.mockResolvedValue({
-        id: "pay-cash",
-        invoiceId: "inv-1",
-        status: "PAID",
-        method: "CASH",
-        amount: 40,
-      });
-      prisma.invoice.findUnique.mockResolvedValue({
-        id: "inv-1",
-        invoiceNumber: "INV-1",
-        customerId: "cust-1",
-        status: InvoiceStatus.PARTIAL,
-        total: 100,
-        dueDate: null,
-        paidAt: null,
-        payments: [],
-      });
-
-      await voidPay("inv-1", "pay-cash");
-
-      expect(prisma.advancePayment.update).not.toHaveBeenCalled();
-    });
-
-    it("deletePayment still refuses a CREDIT_NOTE payment without touching AdvancePayment", async () => {
-      prisma.invoice.findUnique.mockResolvedValue({
-        id: "inv-1",
-        status: InvoiceStatus.PARTIAL,
-        total: 100,
-        dueDate: null,
-        payments: [{ id: "pay-cn", amount: 40, status: "PAID", method: "CREDIT_NOTE" }],
-      });
-
-      await expect(delPay("inv-1", "pay-cn")).rejects.toThrow(BadRequestException);
-      expect(prisma.advancePayment.update).not.toHaveBeenCalled();
-    });
-
-    it("voidPayment still refuses a CREDIT_NOTE payment without touching AdvancePayment", async () => {
-      prisma.invoicePayment.findFirst.mockResolvedValue({
-        id: "pay-cn",
-        invoiceId: "inv-1",
-        status: "PAID",
-        method: "CREDIT_NOTE",
-      });
-
-      await expect(voidPay("inv-1", "pay-cn")).rejects.toThrow(BadRequestException);
-      expect(prisma.advancePayment.update).not.toHaveBeenCalled();
-    });
-  });
-
   // ─── Driver at-door payment — server resolves the invoice by orderId ─────────
   // The mobile client cannot supply an invoiceId (Order has no such scalar), so
   // recordDeliveryPaymentInTx resolves/ensures the invoice server-side and records
@@ -4323,6 +4233,8 @@ describe("InvoicesService", () => {
       total: 100,
       status: InvoiceStatus.SENT,
       dueDate: null,
+      issueDate: new Date("2026-11-01T00:00:00Z"),
+      createdAt: new Date("2026-11-01T00:00:00Z"),
       invoiceNumber: "INV-1",
       customerId: "cust-1",
       payments: [],
@@ -4389,8 +4301,8 @@ describe("InvoicesService", () => {
       prisma.invoice.findFirst.mockResolvedValue({ id: "inv-1" });
       prisma.invoice.findMany.mockResolvedValue([inv({ total: 130 })]);
       stubPaymentReads([
-        { id: "pay-confirmed", amount: 80, status: "PAID" },
-        { id: "pay-draft", amount: 50, status: "DRAFT" },
+        { id: "pay-confirmed", amount: 80, status: "PAID", invoiceId: "inv-1" },
+        { id: "pay-draft", amount: 50, status: "DRAFT", invoiceId: "inv-1" },
       ]);
 
       const res = await payInTx(["ord-1"], 50, "CASH");
@@ -4461,7 +4373,7 @@ describe("InvoicesService", () => {
     it("caps at the invoice's remaining and books the residual as a single-customer advance (T-B83 / R4 / REG-B83)", async () => {
       prisma.invoice.findFirst.mockResolvedValue({ id: "inv-1" });
       prisma.invoice.findMany.mockResolvedValue([inv()]);
-      prisma.invoicePayment.findMany.mockResolvedValue([{ amount: 30 }]); // prior paid → remaining 70
+      prisma.invoicePayment.findMany.mockResolvedValue([{ invoiceId: "inv-1", amount: 30 }]); // prior paid → remaining 70
 
       const res = await payInTx(["ord-1"], 100, "CASH", {
         runId: "run-1",
@@ -5013,6 +4925,23 @@ describe("InvoicesService", () => {
       const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
       expect(res).toBeNull();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
+    });
+
+    it("B1607 follow-up: a WRITTEN_OFF invoice bails with null, writes nothing, and the bail logs the order and invoice ids", async () => {
+      const warn = jest.spyOn((service as any).logger, "warn").mockImplementation(() => undefined);
+      prisma.invoice.findMany.mockResolvedValue([
+        inv({ id: "inv-wo", status: InvoiceStatus.WRITTEN_OFF, invoiceNumber: "INV-B1607-NUM" }),
+      ] as any);
+      const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      expect(res).toBeNull();
+      expect(prisma.invoice.update).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(warn.mock.calls[0]);
+      expect(logged).toContain("B1607");
+      expect(logged).toContain("ord-1");
+      expect(logged).toContain("inv-wo");
+      expect(logged).not.toContain("INV-B1607-NUM"); // ids only, never the invoice number
+      warn.mockRestore();
     });
 
     it("rebuilds a SENT invoice at the edited order qty, keeps the payment, recomputes to PARTIAL", async () => {
@@ -5601,7 +5530,7 @@ describe("InvoicesService", () => {
 
   // ─── Payment image attachment (clone of the expense-receipt pattern) ──────
   // uploadPaymentImage/getPaymentImageUrl/deletePaymentImage + recordPayment's
-  // createdPaymentId + deletePayment's best-effort storage cleanup.
+  // createdPaymentId. (A staff delete keeps the image since W-1503 H-3.)
   describe("Payment image attachment", () => {
     describe("uploadPaymentImage", () => {
       it("solo payment: uploads under payments/<id>/image.<ext>, updates the row by id, returns the presigned url", async () => {
@@ -5726,84 +5655,7 @@ describe("InvoicesService", () => {
       });
     });
 
-    describe("deletePayment — best-effort payment-image cleanup", () => {
-      const invoiceWithImagedPayment = (paymentId: string, imageKey: string) => ({
-        id: "inv-img",
-        status: InvoiceStatus.PARTIAL,
-        total: 100,
-        dueDate: null,
-        payments: [
-          {
-            id: paymentId,
-            amount: 40,
-            status: "PAID",
-            method: "CASH",
-            imageKey,
-          },
-        ],
-      });
-
-      it("deletes the stored object when no sibling payment still references it (count 0)", async () => {
-        prisma.invoice.findUnique.mockResolvedValue(
-          invoiceWithImagedPayment("pay-img-1", "payments/grp-3/image.jpg"),
-        );
-        prisma.invoice.update.mockResolvedValue({
-          id: "inv-img",
-          invoiceNumber: "INV-IMG",
-          customerId: "cust-1",
-          total: 100,
-        });
-        prisma.invoicePayment.count.mockResolvedValue(0);
-
-        await delPay("inv-img", "pay-img-1");
-
-        expect(prisma.invoicePayment.count).toHaveBeenCalledWith({
-          where: { imageKey: "payments/grp-3/image.jpg" },
-        });
-        expect(mockStorage.delete).toHaveBeenCalledWith("payments/grp-3/image.jpg");
-      });
-
-      it("keeps the stored object when a sibling payment still references it (count 1)", async () => {
-        prisma.invoice.findUnique.mockResolvedValue(
-          invoiceWithImagedPayment("pay-img-2", "payments/grp-4/image.jpg"),
-        );
-        prisma.invoice.update.mockResolvedValue({
-          id: "inv-img",
-          invoiceNumber: "INV-IMG",
-          customerId: "cust-1",
-          total: 100,
-        });
-        prisma.invoicePayment.count.mockResolvedValue(1);
-
-        await delPay("inv-img", "pay-img-2");
-
-        expect(prisma.invoicePayment.count).toHaveBeenCalledWith({
-          where: { imageKey: "payments/grp-4/image.jpg" },
-        });
-        expect(mockStorage.delete).not.toHaveBeenCalled();
-      });
-
-      it("skips the storage lookup entirely when the deleted payment carried no image", async () => {
-        prisma.invoice.findUnique.mockResolvedValue({
-          id: "inv-1",
-          status: InvoiceStatus.PARTIAL,
-          total: 100,
-          dueDate: null,
-          payments: [{ id: "pay-plain", amount: 40, status: "PAID", method: "CASH" }],
-        });
-        prisma.invoice.update.mockResolvedValue({
-          id: "inv-1",
-          invoiceNumber: "INV-1",
-          customerId: "cust-1",
-          total: 100,
-        });
-
-        await delPay("inv-1", "pay-plain");
-
-        expect(prisma.invoicePayment.count).not.toHaveBeenCalled();
-        expect(mockStorage.delete).not.toHaveBeenCalled();
-      });
-    });
+    // W-1503 H-3: a staff delete is a void and keeps the receipt image (payment-delete-as-void.spec.ts).
 
     describe("recordPayment — createdPaymentId", () => {
       it("returns createdPaymentId alongside the updated invoice", async () => {
@@ -6362,6 +6214,7 @@ describe("InvoicesService", () => {
           const tx = {
             invoice: prisma.invoice,
             invoicePayment: prisma.invoicePayment,
+            auditLog: prisma.auditLog, // W-1503 H-2: the payment.* row
             $executeRaw: jest.fn().mockResolvedValue(0),
           };
           prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));
@@ -7146,6 +6999,8 @@ describe("InvoicesService", () => {
     id: string;
     amount: number;
     status: string;
+    /** W-1503 A4: the stop writer reads every candidate's payments in one query and groups them by invoice. */
+    invoiceId?: string;
     // B421: optional so every pre-existing fixture (status-only) stays valid;
     // set on rows that need to exercise the method-aware split.
     method?: string;
@@ -8410,6 +8265,8 @@ describe("InvoicesService", () => {
 
     // ─── WP3 note (item 6 of this package): updateTerms ────────────────────
     describe("updateTerms — narrow post-issue correction", () => {
+      // W-1487 item 22: after issue only an admin changes the terms or due date (invoice-terms-edit.admin.spec.ts).
+      const ADMIN = { sub: "u-admin", role: "TENANT_ADMIN" };
       it("rejects a VOID invoice", async () => {
         prisma.invoice.findUnique.mockResolvedValue({
           id: "inv-void",
@@ -8421,7 +8278,7 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.updateTerms("inv-void", { paymentTermsLabel: "Net 45" }),
+          service.updateTerms("inv-void", { paymentTermsLabel: "Net 45" }, ADMIN),
         ).rejects.toBeInstanceOf(BadRequestException);
         expect(prisma.invoice.update).not.toHaveBeenCalled();
       });
@@ -8437,7 +8294,7 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.updateTerms("inv-wo", { paymentTermsLabel: "Net 45" }),
+          service.updateTerms("inv-wo", { paymentTermsLabel: "Net 45" }, ADMIN),
         ).rejects.toBeInstanceOf(BadRequestException);
       });
 
@@ -8452,10 +8309,10 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-paid", status: InvoiceStatus.PAID });
 
-        await service.updateTerms("inv-paid", { paymentTermsLabel: "Net 45 (corrected)" });
+        await service.updateTerms("inv-paid", { paymentTermsLabel: "Net 60" }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
-        expect(data.paymentTermsLabel).toBe("Net 45 (corrected)");
+        expect(data.paymentTermsLabel).toBe("Net 60");
         expect(data.status).toBe(InvoiceStatus.PAID);
       });
 
@@ -8471,7 +8328,7 @@ describe("InvoicesService", () => {
         prisma.invoice.update.mockResolvedValue({ id: "inv-over", status: InvoiceStatus.SENT });
 
         const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
-        await service.updateTerms("inv-over", { dueDate: future });
+        await service.updateTerms("inv-over", { dueDate: future }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.status).toBe(InvoiceStatus.SENT);
@@ -8489,7 +8346,7 @@ describe("InvoicesService", () => {
         prisma.invoice.update.mockResolvedValue({ id: "inv-sent", status: InvoiceStatus.OVERDUE });
 
         const past = new Date(Date.now() - 5 * 86_400_000).toISOString();
-        await service.updateTerms("inv-sent", { dueDate: past });
+        await service.updateTerms("inv-sent", { dueDate: past }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.status).toBe(InvoiceStatus.OVERDUE);
@@ -8506,7 +8363,7 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-note" });
 
-        await service.updateTerms("inv-note", { dueDate: "2026-07-01" });
+        await service.updateTerms("inv-note", { dueDate: "2026-07-01" }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.internalNotes).toContain("existing note");
@@ -8528,7 +8385,7 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-order-linked" });
 
-        await service.updateTerms("inv-order-linked", { referenceNumber: "PO-42" });
+        await service.updateTerms("inv-order-linked", { referenceNumber: "PO-42" }, ADMIN);
 
         expect(resyncSpy).not.toHaveBeenCalled();
       });
@@ -8546,11 +8403,15 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-clear" });
 
-        await service.updateTerms("inv-clear", {
-          paymentTermsLabel: "",
-          referenceNumber: "",
-          subject: "",
-        });
+        await service.updateTerms(
+          "inv-clear",
+          {
+            paymentTermsLabel: "",
+            referenceNumber: "",
+            subject: "",
+          },
+          ADMIN,
+        );
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.paymentTermsLabel).toBeNull();

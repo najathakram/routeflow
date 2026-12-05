@@ -27,6 +27,7 @@ import { InvoicePdfService } from "../invoices/invoice-pdf.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { ReturnsService } from "../returns/returns.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
+import { ReturnUndoService } from "../returns/return-undo";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -71,6 +72,7 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
   let creditNotes: CreditNotesService;
   let returns: ReturnsService;
   let inline: InlineReturnsService;
+  let undoSvc: ReturnUndoService;
   let ledger: RegulatedLedgerService;
   let tenantId = "";
   let customerId = "";
@@ -98,6 +100,7 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
         CreditNotesService,
         ReturnsService,
         InlineReturnsService,
+        ReturnUndoService,
         {
           provide: SellingRestrictionsService,
           useValue: { assertLinesSellable: jest.fn().mockResolvedValue(undefined) },
@@ -158,13 +161,20 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
         entitlementAuthorityFromEntitlements,
         { provide: CommissionEngineService, useValue: commission },
         { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(true) } },
-        { provide: InlineReturnsQuoteService, useValue: { priceInlineReturn: jest.fn() } },
+        {
+          provide: InlineReturnsQuoteService,
+          useValue: {
+            gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+            priceInlineReturn: jest.fn(),
+          },
+        },
         { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
       ],
     }).compile();
     invoices = mod.get(InvoicesService);
     creditNotes = mod.get(CreditNotesService);
     returns = mod.get(ReturnsService);
+    undoSvc = mod.get(ReturnUndoService);
     inline = mod.get(InlineReturnsService);
 
     const slug = assertTestTenant(`qa-sa839-${RUN}`, "sa839-void-unvoid-undo.db.spec.ts");
@@ -489,6 +499,47 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
     });
     expect(counters.length).toBeGreaterThan(0);
     expect(counters.every((c) => c.periodBucket !== "2026-09")).toBe(true);
+  });
+
+  it("B1660 PR-2a test 15 (B687): a STANDARD return refunded to credit, undone in a FILED month: the line nets to the pre-return figure, counter-entries book now", async () => {
+    const s = await seedSale();
+    const r1 = await seedReturn(s);
+    await as(() => returns.processRefund(r1));
+    expect((await prisma.return.findUnique({ where: { id: r1 } }))?.status).toBe("REFUNDED");
+    // the return's reversal was booked in 2026-08, a month whose filing is already GENERATED
+    await prisma.regulatedSalesLedger.updateMany({
+      where: { returnId: r1 },
+      data: { periodBucket: "2026-08", soldAt: new Date("2026-08-20T00:00:00Z") },
+    });
+    await prisma.regulatedFiling.create({
+      data: {
+        tenantId,
+        trackedCategoryId: categoryId,
+        reportTemplate: "GENERIC",
+        periodKey: "2026-08",
+        periodStart: new Date("2026-08-01T00:00:00Z"),
+        periodEnd: new Date("2026-09-01T00:00:00Z"),
+        status: "GENERATED",
+        rows: [],
+      } as any,
+    });
+    const filed = await prisma.regulatedSalesLedger.findMany({ where: { returnId: r1 } });
+    const res: any = await as(() => undoSvc.undo(r1, operator()));
+    expect(res.status).toBe("CANCELLED");
+    expect(res.amendedPeriod).toMatchObject({ periodKey: "2026-08", status: "GENERATED" });
+    expect(await lineSum(s.itemId)).toEqual(FULL);
+    // the filed rows are never edited; the counter-entries book now, never into the filed month
+    const after = await prisma.regulatedSalesLedger.findMany({
+      where: { id: { in: filed.map((r) => r.id) } },
+    });
+    expect(after.map((r) => [r.id, r.periodBucket, Number(r.qty)])).toEqual(
+      filed.map((r) => [r.id, r.periodBucket, Number(r.qty)]),
+    );
+    const counters = await prisma.regulatedSalesLedger.findMany({
+      where: { returnId: r1, correctsEntryId: { not: null } },
+    });
+    expect(counters.length).toBeGreaterThan(0);
+    expect(counters.every((c) => c.periodBucket !== "2026-08")).toBe(true);
   });
 
   it("R14: a credit-note void AFTER the invoice void (the note capped APPLIED by the void) leaves the line at 0", async () => {

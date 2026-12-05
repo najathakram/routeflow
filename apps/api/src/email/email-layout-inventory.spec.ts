@@ -26,6 +26,8 @@ const FILES: Record<string, Role> = {
   "billing/addon-invariant.job.ts": "layout",
   "billing/billing-notification.templates.ts": "layout",
   "billing/billing.service.ts": "layout",
+  "billing/fee-change-notice.ts": "layout",
+  "billing/payment-due-notice.ts": "layout",
   "buyer/buyer-auth.service.ts": "layout",
   "crm/gohighlevel/gohighlevel-poll.service.ts": "layout",
   "demo-booking/demo-booking.service.ts": "layout",
@@ -42,6 +44,8 @@ const FILES: Record<string, Role> = {
   "customers/portal-invite-email.ts": "layout",
   "documents/render-order-receipt.ts": "layout",
   "email/email.service.ts": "layout",
+  "inventory/purchase-order-send-email.ts": "layout",
+  "invoices/out-of-step-report.job.ts": "layout", // routeflowNotice: RouteFlow's own platform alert
   "messaging/providers/email-notification-template.ts": "layout",
   "messaging/staff-order-email.ts": "layout",
   "orders/counter-sale/day-close/z-report-email.ts": "layout",

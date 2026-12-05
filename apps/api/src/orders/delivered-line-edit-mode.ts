@@ -15,12 +15,18 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  - CORRECT(basis): an admin may restate the delivery (quantity, box split, price, take-off); never a substitution, a
  *    product change or a unit-label change (guards in delivered-line-lock.ts). The basis says what evidence moves with
  *    it: NONE (no rows: the column only), OFFICE (the office's rows, restated in place), ROUTE (PR-1c).
+ *  - BILL_ONLY (IF-1S): only on an invoice-led sale, for a caller who may correct the invoice but may not restock (the
+ *    business limited restocking to admins, `mayRestock`). The bill may be cut below what shipped and nothing goes back
+ *    on the shelf (the engine is IF-1S PR 2; until then the guards treat it like any line that is not CORRECT).
  *  - LOCKED(reason): refused. The reasons are separate and named so a later ruling turns one into CORRECT by changing
  *    this function (and adding its rules), never by rewriting a guard. PR-1c flips ROUTE (case 6) and RETURN (case 7).
  *
  * Cases, first hit wins:
- *  1 not a live delivered line: EDIT   2 unit line: UNIT   3 not a tenant admin / no tenant: ROLE
- *  4 DELIVERED: REOPEN_FIRST; any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
+ *  1 not a live delivered line: EDIT   2 unit line: UNIT (not on an invoice-led sale, IF-1S PR 6)
+ *  3 not a tenant admin / no tenant: ROLE
+ *  3b (IF-1S) invoice-led, a caller who may correct the invoice but is not an admin, where an admin would get CORRECT:
+ *     CORRECT (owner box 1), or BILL_ONLY when the business limits restocking to admins; otherwise ROLE
+ *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
  *  7 a live return: RETURN   8 partly invoiced: SPLIT_BILL   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
@@ -31,6 +37,7 @@ export const LINE_EDIT_MODES = [
   "EDIT",
   "CORRECT",
   "LOCKED",
+  "BILL_ONLY",
 ] as const satisfies readonly LineEditMode[];
 export const LOCKED_REASONS = [
   "ROLE",
@@ -88,6 +95,15 @@ export interface DeliveredLineFacts {
   writtenOffInvoiceNumber: string | null;
   /** A bills-at-shipment order the carrier holds (`carrierEditGuard().withCarrier`). */
   shipmentBilled: boolean;
+  /** IF-1S: the tenant's sales are invoice-led (`isInvoiceLed`, api/invoices/invoice-led.ts). Off by default. */
+  invoiceLed: boolean;
+  /** IF-1S: the caller may correct an issued invoice (`isAdminInTenant`, the invoice edit policy's own predicate). */
+  mayCorrectIssued: boolean;
+  /**
+   * IF-1S owner box 1 (decision section 12): "back in stock" is open to anyone who may correct invoices unless the
+   * business limits it to admins. This is that limit. false until the settings row lands (a later IF-1S slice).
+   */
+  restockAdminOnly: boolean;
 }
 
 export interface DeliveredModeLine {
@@ -100,6 +116,8 @@ export interface DeliveredModeLine {
 export type LineEditDecision =
   | { mode: "EDIT" }
   | { mode: "CORRECT"; basis: CorrectionBasis }
+  /** IF-1S: invoice-led, a caller who may correct the invoice but not restock: the bill may drop, the shelf does not move. */
+  | { mode: "BILL_ONLY" }
   | {
       mode: "LOCKED";
       reason: LineLockedReason;
@@ -121,6 +139,16 @@ export function isAdminForCorrection(role: string | undefined, hasTenant: boolea
   return role === UserRole.TENANT_ADMIN && hasTenant;
 }
 
+/**
+ * IF-1S owner box 1 (decision section 12): who may answer "it came back, put it on the shelf". Anyone who may correct
+ * the invoice, unless the business limits it to admins (`restockAdminOnly`); "admin" stays `isAdminForCorrection`.
+ */
+export function mayRestock(facts: DeliveredLineFacts): boolean {
+  return facts.restockAdminOnly
+    ? isAdminForCorrection(facts.role, facts.hasTenant)
+    : facts.mayCorrectIssued;
+}
+
 const locked = (reason: LineLockedReason, more: object = {}): LineEditDecision => ({
   mode: "LOCKED",
   reason,
@@ -132,7 +160,9 @@ export function deliveredLineEditMode(
   facts: DeliveredLineFacts,
 ): LineEditDecision {
   if (!isLiveDeliveredLine(line)) return { mode: "EDIT" }; // 1
-  if (typeof line.unitLabel === "string" && line.unitLabel.trim() !== "") return locked("UNIT"); // 2
+  // 2 (IF-1S PR 6): an invoice-led sale corrects a unit line like any other, in pieces through its own pack snapshot.
+  const unitLine = typeof line.unitLabel === "string" && line.unitLabel.trim() !== "";
+  if (unitLine && !facts.invoiceLed) return locked("UNIT");
   if (!isAdminForCorrection(facts.role, facts.hasTenant)) {
     // 3: today's guards apply unchanged; an operator is also told who can correct, when an admin could.
     const asAdmin = deliveredLineEditMode(line, {
@@ -140,12 +170,19 @@ export function deliveredLineEditMode(
       role: UserRole.TENANT_ADMIN,
       hasTenant: true,
     });
+    // 3b IF-1S: on an invoice-led sale, a caller who may correct the invoice gets what an admin could do here (owner
+    // box 1), or only its bill-only half when the business limits restocking to admins; never what an admin could not.
+    if (facts.invoiceLed && facts.mayCorrectIssued && asAdmin.mode === "CORRECT")
+      return mayRestock(facts) ? asAdmin : { mode: "BILL_ONLY" };
     return locked("ROLE", {
       operatorNote: facts.role === UserRole.OPERATOR && asAdmin.mode === "CORRECT",
     });
   }
-  if (facts.orderStatus === OrderStatus.DELIVERED) return locked("REOPEN_FIRST"); // 4
-  if (!CORRECTABLE_STATUSES.includes(facts.orderStatus))
+  // 4 (IF-1S): an invoice-led sale is corrected from its invoice after delivery, so DELIVERED is correctable there.
+  const invoiceLedDelivered = facts.invoiceLed && facts.orderStatus === OrderStatus.DELIVERED;
+  if (facts.orderStatus === OrderStatus.DELIVERED && !invoiceLedDelivered)
+    return locked("REOPEN_FIRST");
+  if (!invoiceLedDelivered && !CORRECTABLE_STATUSES.includes(facts.orderStatus))
     return locked("STATUS", { status: facts.orderStatus });
   if (facts.onRun) return locked("ON_RUN"); // 5
   const office = facts.officeLineIds.has(line.id);
@@ -178,8 +215,8 @@ export function lineEditFields(d: LineEditDecision) {
 }
 
 /**
- * The facts a unit line needs (none): `deliveredLineEditMode` answers UNIT before it reads any of them. The unit-line
- * writer (unit-line-edit.ts) consults the decider with this, so its floor is judged by the same function.
+ * The facts of no order: `invoiceLed` false, so `deliveredLineEditMode` answers UNIT for a unit line before it reads any
+ * other. The unit-line writer (unit-line-edit.ts) falls back to it when its caller hands no per-line decisions.
  */
 export const NO_ORDER_FACTS: DeliveredLineFacts = {
   role: undefined,
@@ -195,6 +232,9 @@ export const NO_ORDER_FACTS: DeliveredLineFacts = {
   partlyInvoiced: false,
   writtenOffInvoiceNumber: null,
   shipmentBilled: false,
+  invoiceLed: false,
+  mayCorrectIssued: false,
+  restockAdminOnly: false,
 };
 
 /** True when `isDeliveredLine` holds but the line is not live (a struck-off delivered line, legacy data). */

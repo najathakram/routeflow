@@ -18,6 +18,7 @@ import * as path from "path";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { CustomersService } from "../customers/customers.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { receivablesFromFindMany } from "../testing/receivables-raw-rows";
 
 const SRC_ROOT = path.resolve(__dirname, "..");
 const norm = (p: string) => path.relative(SRC_ROOT, p).split(path.sep).join("/");
@@ -69,6 +70,8 @@ const OTHER_READERS: Record<string, string> = {
     "advance-apply status write: OVERDUE only when newPaid == 0 (already balance-aware); the statements moved to customer-statement.ts",
   "authorizations/licence-validity.ts":
     "licence expiry day-grace: applies the same date rule to a licence's expiry date, not to an invoice (no balance involved)",
+  "legacy-import/post/opening-post-plan.ts":
+    "IF-3b dry run: counts staged open items (not invoices) due before today, to say how many will be Overdue on posting",
 };
 
 /**
@@ -87,10 +90,11 @@ const FOLLOW_UP_READERS: Record<string, string> = {
  * which invoices count is unchanged). The spec asserts the clamp is still in the source.
  */
 const BALANCE_CLAMPED: Record<string, { clamp: RegExp; reason: string; method?: string }> = {
-  "bookkeeping/bookkeeping.service.ts": {
-    clamp: /confirmedBalance\(inv\.total, inv\.payments\)/g,
-    method: "getCustomerBalanceSummary",
-    reason: "per-customer aging (getCustomerBalanceSummary) `overdue`",
+  // SA-1551 R2: bookkeeping's per-customer `overdue` (and every aging figure) sums the reader's clamped row balance
+  "receivables/receivables-reader.ts": {
+    clamp: /\bbalance: confirmedBalance\(total, /g,
+    reason:
+      "each row's balance is confirmedBalance (clamped at 0); every receivables figure sums those rows",
   },
 };
 
@@ -102,15 +106,20 @@ function methodSource(src: string, name: string): string {
   return src.slice(start, next < 0 ? undefined : next);
 }
 
-/** Every bookkeeping reader that shows a receivable / aging / balance figure: each must call confirmedBalance. */
-const BOOKKEEPING_BALANCE_READERS = [
+/** Bookkeeping readers that still compute a per-invoice balance themselves: each must call confirmedBalance. */
+const BOOKKEEPING_BALANCE_READERS = ["getInvoiceDetailsReport", "getBadDebtsReport"];
+
+/**
+ * SA-1551 R2: the bookkeeping readers that moved to the one receivables reader (its rows carry the clamped
+ * confirmedBalance). Each calls readReceivables and computes no balance of its own; the class pin is
+ * receivables/receivables-readers.inventory.spec.ts.
+ */
+const BOOKKEEPING_RECEIVABLES_READERS = [
   "getSummary",
   "getMobileDashboard",
   "getFinanceDashboard",
   "getArAgingInvoices",
   "getCustomerBalanceSummary",
-  "getInvoiceDetailsReport",
-  "getBadDebtsReport",
   "getArAgingDetails",
 ];
 
@@ -190,6 +199,21 @@ describe("SA-770 — every overdue-cutoff reader is balance-aware or accounted f
     // the raw, unclamped accumulations are gone
     expect(src).not.toMatch(/overdue\s*\+=\s*bal\b/);
   });
+
+  it.each(BOOKKEEPING_RECEIVABLES_READERS)(
+    "bookkeeping %s reads balances through readReceivables (no balance of its own)",
+    (name) => {
+      const src = stripComments(
+        fs.readFileSync(path.join(SRC_ROOT, "bookkeeping/bookkeeping.service.ts"), "utf8"),
+      );
+      const body = methodSource(src, name);
+      expect(body).toMatch(/\breadReceivables\(/);
+      expect(body).not.toMatch(/\b(confirmedBalance|signedBalance)\(/);
+      expect(body).not.toMatch(
+        /Number\((inv|i|invoice)\.total\)\s*-\s*(paid|inv\.payments|sumConfirmed)/,
+      );
+    },
+  );
 
   it.each(BOOKKEEPING_BALANCE_READERS)(
     "bookkeeping %s computes its balance through confirmedBalance (no inline total - paid)",
@@ -373,6 +397,9 @@ describe("SA-770 — BALANCE_CLAMPED readers behave (overpaid adds 0; a genuinel
   it("bookkeeping: the per-customer aging overdue figure", async () => {
     const prisma = createMockPrisma();
     prisma.tenantConfig.findUnique.mockResolvedValue(null);
+    jest.spyOn(prisma, "getTenantId").mockReturnValue("t1");
+    // SA-1551 R2: the per-customer overdue comes from the receivables reader's statement (same fixtures)
+    prisma.$queryRaw.mockImplementation(receivablesFromFindMany(prisma) as any);
     const svc = Object.create(BookkeepingService.prototype) as BookkeepingService;
     (svc as any).prisma = prisma;
     const cust = { id: "c1", businessName: "Acme", contactName: null, phone: null };

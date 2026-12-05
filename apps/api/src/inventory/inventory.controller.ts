@@ -20,6 +20,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { InventoryService } from "./inventory.service";
@@ -35,6 +36,9 @@ import { ListMovementsDto } from "./dto/list-movements.dto";
 import { ListPurchaseOrdersDto } from "./dto/list-purchase-orders.dto";
 import { StockPositionQueryDto } from "./dto/stock-position-query.dto";
 import { UpdatePurchaseOrderDto } from "./dto/update-purchase-order.dto";
+import { SendPurchaseOrderDto } from "./dto/send-purchase-order.dto";
+import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
+import { PurchaseOrderSendEmailService } from "./purchase-order-send-email";
 import { CreateSupplierDto } from "./dto/create-supplier.dto";
 import { UpdateSupplierDto } from "./dto/update-supplier.dto";
 import { SetCostBasisDto } from "./dto/set-cost-basis.dto";
@@ -57,13 +61,16 @@ export class InventoryController {
   constructor(
     private readonly inventoryService: InventoryService,
     private readonly movementsExporter: InventoryMovementsExportService,
+    private readonly poPdf: PurchaseOrderPdfService,
+    private readonly poSendEmail: PurchaseOrderSendEmailService,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get("overview")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  getStockOverview() {
-    return this.inventoryService.getStockOverview();
+  // Every role above reads the stock rows; the service fills the cost figures only for a cost viewer.
+  getStockOverview(@CurrentUser() user: JwtPayload) {
+    return this.inventoryService.getStockOverview(user);
   }
 
   /** W-1478: stock position for the PO screens (declared before any `:id` route). */
@@ -180,7 +187,8 @@ export class InventoryController {
   commitStockCountSession(
     @Param("id") id: string,
     @Body() dto: CommitStockCountSessionDto,
-    @CurrentUser() user: { sub: string },
+    // W-1504 R9 (PR-5c): a count's cost correction names a support session's operator on its cost row.
+    @CurrentUser() user: { sub: string; impersonatedBy?: string | null },
   ) {
     return this.inventoryService.commitStockCountSession(id, dto, user);
   }
@@ -202,15 +210,18 @@ export class InventoryController {
   setCostBasis(
     @Param("id") id: string,
     @Body() dto: SetCostBasisDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
   ) {
-    return this.inventoryService.setCostBasis(id, dto, user.id);
+    return this.inventoryService.setCostBasis(id, dto, user.id, user.impersonatedBy ?? null);
   }
 
   @RequirePermission("PRICING")
   @Post("cost-basis/bulk")
-  bulkSetCostBasis(@Body() dto: BulkSetCostBasisDto, @CurrentUser() user: { id: string }) {
-    return this.inventoryService.bulkSetCostBasis(dto, user.id);
+  bulkSetCostBasis(
+    @Body() dto: BulkSetCostBasisDto,
+    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
+  ) {
+    return this.inventoryService.bulkSetCostBasis(dto, user.id, user.impersonatedBy ?? null);
   }
 
   // B562 PR-3 (SA-136 §4): TENANT_ADMIN only (platform admin included), dry run by default. The
@@ -275,9 +286,20 @@ export class InventoryController {
     return this.inventoryService.updatePurchaseOrder(id, dto, user.id);
   }
 
+  // W-1477 S3a: no body marks the PO sent; `email: true` emails it to the supplier first (PDF attached) and marks it
+  // sent only when the email is delivered.
   @Post("purchase-orders/:id/send")
-  sendPO(@Param("id") id: string) {
-    return this.inventoryService.sendPurchaseOrder(id);
+  sendPO(@Param("id") id: string, @Body() dto: SendPurchaseOrderDto = {}) {
+    return dto?.email
+      ? this.poSendEmail.send(id, dto.to)
+      : this.inventoryService.sendPurchaseOrder(id);
+  }
+
+  // W-1477 S3a: the PO as a PDF (any status), a signed URL that downloads without a JWT.
+  @Get("purchase-orders/:id/pdf")
+  async getPOPdf(@Param("id") id: string) {
+    const url = await this.poPdf.generate(id);
+    return { url };
   }
 
   @Post("purchase-orders/:id/receive")
@@ -292,6 +314,12 @@ export class InventoryController {
   @Post("purchase-orders/:id/close")
   closePO(@Param("id") id: string) {
     return this.inventoryService.closePurchaseOrder(id);
+  }
+
+  /** W-1477 S2b: cancel a DRAFT or SENT PO with nothing received and no live bill (400 otherwise). */
+  @Post("purchase-orders/:id/cancel")
+  cancelPO(@Param("id") id: string) {
+    return this.inventoryService.cancelPurchaseOrder(id);
   }
 
   // ── Forecasting ── gated on flag.forecasting; everything else on this controller is core inventory.

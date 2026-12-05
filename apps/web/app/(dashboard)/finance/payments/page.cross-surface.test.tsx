@@ -6,6 +6,7 @@ import {
   PAYMENT_STATUS_COPY,
 } from "@routeflow/types/payment-submit-key";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
 
 /**
@@ -27,11 +28,16 @@ jest.mock("next/navigation", () => ({
 const mockPost = jest.fn();
 const mockGet = jest.fn();
 const mockResolve = jest.fn();
+const mockPreview = jest.fn(previewRoute(() => [])); // W-1503 A5: the customer dialog's plan
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (...a: unknown[]) => mockGet(...a),
     post: (url: string, ...a: unknown[]) =>
-      url.includes("/payments/by-key/") ? mockResolve(url, ...a) : mockPost(url, ...a),
+      url.includes("/payments/by-key/")
+        ? mockResolve(url, ...a)
+        : url === "/invoices/payments/preview"
+          ? mockPreview(url, ...a)
+          : mockPost(url, ...a),
   },
 }));
 
@@ -56,12 +62,13 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: /^Save as 
 const checkBtn = () => screen.queryByRole("button", { name: "Check payment status" });
 const amountField = () => screen.getAllByPlaceholderText("0.00")[0];
 
-async function openPaymentsPage(customer = "cust-1") {
+async function openPaymentsPage(customer = "cust-1", { planned = true } = {}) {
   const view = renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
   await screen.findAllByRole("option", { name: /Acme Foods/ });
   fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: customer } });
   fireEvent.change(amountField(), { target: { value: "50" } });
+  if (planned) await planReady(); // W-1503 A5c: the page's dialog saves only the plan of what is typed
   return view;
 }
 
@@ -95,10 +102,11 @@ describe("one payment target, one holder, whichever dialog is open (SA-824)", ()
       <CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />,
     );
     fireEvent.change(amountField(), { target: { value: "50" } });
+    await planReady();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     modal.unmount();
-    await openPaymentsPage("cust-1");
+    await openPaymentsPage("cust-1", { planned: false }); // Save stays off: no plan wait
     expect(checkBtn()).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Save as paid$/i })).toBeDisabled();
     expect(mockPost).toHaveBeenCalledTimes(1);

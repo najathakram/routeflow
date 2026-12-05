@@ -16,6 +16,10 @@
 //   3. The caller runs the worker and releases (the lock is also released on exit or a signal).
 // Not in CI (one job per runner) and not with RF_API_TYPECHECK_GATE=off. RF_LOCKS_DIR moves the lock (tests). Past RF_API_TYPECHECK_MAX_WAIT_MIN (default 180) the check FAILS with
 // exit 75; it never skips.
+// The RAM wait in step 2 is bounded on its own: RF_API_TYPECHECK_RAM_WAIT_MIN (default 10). The gate runs inside a heavy slot, so an
+// unbounded RAM wait held the slot and starved every queued job (Mac 12-02: 39 min, 4.4 GB free under a 6.4 GB floor, 7 jobs
+// queued, 2 pushes). Past the bound it FAILS loud with exit 75. A ratchet that takes its own slot first waits for RAM with
+// waitForRamBeforeSlot (holding nothing, up to the max wait), so the in-slot bound only catches a race.
 import os from "node:os";
 import path from "node:path";
 import {
@@ -37,6 +41,8 @@ export const LIMITS_KEY = "typecheckMinFreeGb";
 export const WAIT_LINE_MS = 30_000;
 export const POLL_MS = 2_000;
 export const DEFAULT_MAX_WAIT_MIN = 180;
+export const DEFAULT_RAM_WAIT_MIN = 10;
+export const RAM_WAIT_ENV = "RF_API_TYPECHECK_RAM_WAIT_MIN";
 export const GATE_TIMEOUT_EXIT_CODE = 75;
 export const GATE_LABEL = Object.freeze({
   prefix: "api-typecheck",
@@ -78,6 +84,86 @@ export function freeFloor({
 export function maxWaitMs(env = process.env) {
   const n = Number(env.RF_API_TYPECHECK_MAX_WAIT_MIN);
   return (Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_WAIT_MIN) * 60_000;
+}
+
+/** The longest the gate waits for free RAM once it holds the lock: RF_API_TYPECHECK_RAM_WAIT_MIN when a positive number, else 10 min. */
+export function ramWaitMs(env = process.env) {
+  const n = Number(env[RAM_WAIT_ENV]);
+  return (Number.isFinite(n) && n > 0 ? n : DEFAULT_RAM_WAIT_MIN) * 60_000;
+}
+
+/**
+ * Polls until free RAM reaches `floor` or `deadline` passes. Resolves { ok: true } or the loud exit-75 failure.
+ * `what` names the wait in its progress line; `knob` names the env var that bounds it.
+ */
+async function waitForFloor({
+  floor,
+  floorSource,
+  deadline,
+  start,
+  now,
+  sleep,
+  log,
+  free,
+  pollMs,
+  waitLineMs,
+  what,
+  knob,
+}) {
+  let lastLine = -Infinity;
+  const waited = () => Math.round((now() - start) / 1000);
+  for (let f = free(); f < floor; f = free()) {
+    if (now() >= deadline)
+      return {
+        ok: false,
+        code: GATE_TIMEOUT_EXIT_CODE,
+        reason:
+          `api-typecheck: not enough free RAM for api check-types: ${gb(f)} GB < floor ${gb(floor)} GB (${floorSource}) ` +
+          `after ${waited()} s; the type check did NOT run (exit ${GATE_TIMEOUT_EXIT_CODE}). Free some RAM and re-run; ` +
+          `the wait bound is ${knob}, the floor ${FLOOR_ENV} or "${LIMITS_KEY}" in ${LIMITS_FILE}.`,
+      };
+    if (now() - lastLine >= waitLineMs) {
+      log(
+        `api-typecheck: waiting for free RAM${what}: ${gb(f)} GB free, the floor is ${gb(floor)} GB (${floorSource}). Waited ${waited()} s.`,
+      );
+      lastLine = now();
+    }
+    await sleep(pollMs);
+  }
+  return { ok: true };
+}
+
+/**
+ * Before a heavy slot is taken (apps/api/scripts/check-types-ratchet.mjs, outside any slot): wait for the RAM floor while
+ * holding nothing, up to the gate's max wait. Resolves { ok: true } (also when the gate does not apply) or the exit-75 failure.
+ */
+export async function waitForRamBeforeSlot({
+  env = process.env,
+  now = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  log = (line) => console.error(line),
+  free = () => freeBytes(),
+  floorInfo = () => freeFloor({ env }),
+  pollMs = POLL_MS,
+  waitLineMs = WAIT_LINE_MS,
+} = {}) {
+  if (!needsGate(env)) return { ok: true };
+  const { bytes: floor, source: floorSource } = floorInfo();
+  const start = now();
+  return waitForFloor({
+    floor,
+    floorSource,
+    deadline: start + maxWaitMs(env),
+    start,
+    now,
+    sleep,
+    log,
+    free,
+    pollMs,
+    waitLineMs,
+    what: " before taking a heavy slot",
+    knob: "RF_API_TYPECHECK_MAX_WAIT_MIN",
+  });
 }
 
 function readOwner(lockPath) {
@@ -157,19 +243,30 @@ export async function enterApiTypecheckGate({
   }
   const release = () => releaseLock(lockPath, undefined, GATE_LABEL);
 
-  lastLine = -Infinity;
-  for (let f = free(); f < floor; f = free()) {
-    if (now() >= deadline) {
-      release();
-      return timedOut(`${gb(floor)} GB of free RAM`);
-    }
-    if (due()) {
-      log(
-        `api-typecheck: waiting for free RAM: ${gb(f)} GB free, the floor is ${gb(floor)} GB (${floorSource}). Waited ${waited()} s.`,
-      );
-      lastLine = now();
-    }
-    await sleep(pollMs);
+  // Bounded on its own: this runs inside a heavy slot, and every queued job waits while it does.
+  let ram;
+  try {
+    ram = await waitForFloor({
+      floor,
+      floorSource,
+      deadline: Math.min(deadline, now() + ramWaitMs(env)),
+      start,
+      now,
+      sleep,
+      log,
+      free,
+      pollMs,
+      waitLineMs,
+      what: "",
+      knob: RAM_WAIT_ENV,
+    });
+  } catch (e) {
+    release();
+    throw e;
+  }
+  if (!ram.ok) {
+    release();
+    return ram;
   }
   return { ok: true, release };
 }

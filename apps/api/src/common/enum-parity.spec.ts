@@ -50,6 +50,8 @@ const SHARED = readSharedEnums();
 const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
   ["ESTIMATE_STATUS_VALUES", "EstimateStatus"],
   ["COUNTER_DRAWER_EVENT_KIND_VALUES", "CounterDrawerEventKind"],
+  ["SURFACE_KIND_VALUES", "SurfaceKind"],
+  ["SURFACE_SCOPE_VALUES", "SurfaceScope"],
   ["EXPENSE_STATUS_VALUES", "ExpenseStatus"],
   ["INVOICE_STATUS_VALUES", "InvoiceStatus"],
   ["RETURN_STATUS_VALUES", "ReturnStatus"],

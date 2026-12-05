@@ -39,6 +39,7 @@ import { verifyGithubSignature } from "./lib/webhooks.mjs";
 import { withMergedDeploys } from "./lib/collector.mjs";
 import { buildFreshness, freshnessAlarms, readFreshnessInputs } from "./lib/freshness.mjs";
 import { createIntake, parseTesters, routeScope } from "./lib/intake.mjs";
+import { makeIntakePullStep } from "./lib/intake-pull.mjs";
 import { isStrongSecret } from "./lib/cloud.mjs";
 import { servingCommit } from "./lib/github-truth.mjs";
 import { execFileSync } from "node:child_process";
@@ -736,6 +737,16 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     });
   } else {
     const cfg = await import("./lib/config.mjs");
+    if (shouldRunRegisterSync(opts)) {
+      // one views writer per ops home: two on one specs clone fight for its lock (12-02 07:31Z)
+      const { claimViewsInstance } = await import("./lib/single-instance.mjs");
+      const seat = claimViewsInstance({
+        file: join(cfg.opsHome(env), "views-writer.json"),
+        now: Date.now() - process.uptime() * 1000, // the process's own start, as Get-Process reads it
+      });
+      if (!seat.claim) throw new StartupError(seat.line);
+      process.once("exit", seat.release);
+    }
     const { createCollector, mergeDeploys } = await import("./lib/collector.mjs");
     const { buildSnapshot } = await import("./lib/snapshot.mjs");
     const { exec } = await import("./lib/store.mjs");
@@ -961,6 +972,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         onDone: (res) => say(`register sync appended ${res.appended} event(s)`),
         log: say,
       });
+      // Tester reports from the Ops inbox become triage drafts in the same pass, when the pull token
+      // file exists in the ops home (no file: skipped quietly). A pull error is one log line.
+      const intakeStep = makeSpecsPassStep({
+        firstMs: 75_000,
+        intervalMs: REGISTER_SYNC_MS,
+        run: makeIntakePullStep({ dir: specs, home, env, log: say }),
+        onDone: (res) => say(`intake pull wrote ${res.appended} draft(s)`),
+        log: (m) => say(m.replace("register sync", "intake pull")),
+      });
       say(
         `register sync on: inside the specs pass (holds the specs lock already), first in ${REGISTER_SYNC_FIRST_MS / 1000} s, then every ${REGISTER_SYNC_MS / 60000} min`,
       );
@@ -992,6 +1012,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         steps: [
           { name: "status", run: statusStep },
           { name: "register", run: registerStep },
+          { name: "intake", run: intakeStep },
           { name: "auto-status", run: autoStatusStep },
         ],
         log: say,

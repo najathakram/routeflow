@@ -12,9 +12,10 @@ import { seesBillingMoney } from "./subscription-billing-extras";
  * SA-1547 PR-3 (ruling 2026-11-26, section 2): WHO IS OFFERED "Pay now" - the one pure helper every surface and the
  * checkout route read. It returns a coded reason, never a bare boolean.
  *
- * Live: an invited LITE business that is not ACTIVE (today's behaviour), and a trial-expired READ_ONLY business
- * (`trial_expired`, `trial_cancelled`). Not live: a TRIAL with days left (B1, owner-final 2026-11-24), ACTIVE with no card
- * (until owner box Q4), a dunning READ_ONLY (keeps the Pay invoice strip), externalPayment (keeps the catch-up banner),
+ * Live: an invited LITE business that is not ACTIVE (today's behaviour), a trial-expired READ_ONLY business
+ * (`trial_expired`, `trial_cancelled`), a TRIAL past its end whose expiry the rollout pause holds (AUTOPAY-1 PR-E,
+ * the caller's `trialEnded` fact), and ACTIVE with no card while billing.activeNoCardPayNow is on and no RouteFlow
+ * invoice is open (AUTOPAY-1 PR-A1). Not live: a TRIAL with days left (B1, owner-final 2026-11-24), a dunning READ_ONLY (keeps the Pay invoice strip), externalPayment (keeps the catch-up banner),
  * a full coupon, a $0 or unpriceable plan.
  *
  * Built from `paymentReinstatable`, `externalPayment`, "no Stripe subscription", `linkPending`, `isPayingRow` and a server
@@ -30,6 +31,7 @@ const REASON_SET: Record<SelfPayReason, true> = {
   lite_payment_due: true,
   trial_active: true,
   active_no_card: true,
+  invoiced: true,
   not_self_pay_state: true,
   not_reinstatable: true,
   external_payment: true,
@@ -64,6 +66,12 @@ export interface SelfCheckoutFacts {
   linkPending: boolean;
   /** The server price (the quoted fee, else the catalog): null when it cannot be priced. */
   monthly: number | null;
+  /** AUTOPAY-1 PR-E: `trialEndsAt <= now` on the caller's one captured `now`, billing-status's rule (no clock here). */
+  trialEnded: boolean;
+  /** AUTOPAY-1 PR-A1: billing.activeNoCardPayNow as the caller read it (unknown = false). */
+  activeNoCardPayNow: boolean;
+  /** AUTOPAY-1 PR-A1: the tenant has an OPEN RouteFlow invoice (the caller's one findFirst). */
+  openRfInvoice: boolean;
 }
 
 export interface SelfCheckoutVerdict {
@@ -74,9 +82,30 @@ export interface SelfCheckoutVerdict {
 const no = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: false, reason });
 const yes = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: true, reason });
 
-/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`). */
-const isTrialLock = (status: string, reason: string | null) =>
+/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`); PR-N2's walk reads it too. */
+export const isTrialLock = (status: string, reason: string | null) =>
   status === READ_ONLY_STATUS && (reason === "trial_expired" || reason === "trial_cancelled");
+
+/**
+ * R-1483: the tenants a rollout-pause self-cancel claim can apply to. A TRIAL, or the `trial_expired` lock the
+ * ordinary expiry gives that same trial once auto-locks are unpaused (the pause leaves `trialEndsAt` alone).
+ */
+export const pauseCancelCanApply = (status: string, reason: string | null) =>
+  status === "TRIAL" || (status === READ_ONLY_STATUS && reason === "trial_expired");
+
+/**
+ * #4963 M1 (owner: "Don't email them"): a trial the business cancelled itself, for the plan-notice pre-filter only
+ * (Pay and `isTrialLock` are unchanged). Either its own lock, or a trial cancelled while auto-locks were paused:
+ * a `pauseCancelCanApply` tenant whose `AUTO_LOCK_PAUSED:trial_cancelled` claim is keyed by its current trial end
+ * (`pauseClaimForTrialEnd`, read in a batch).
+ */
+export const isSelfCancelledTrial = (
+  status: string,
+  reason: string | null,
+  pauseClaimForTrialEnd: boolean,
+) =>
+  (status === READ_ONLY_STATUS && reason === "trial_cancelled") ||
+  (pauseClaimForTrialEnd && pauseCancelCanApply(status, reason));
 
 export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdict {
   // A lock an admin set (or any state a payment may not lift) never takes money we cannot honour (SA-832).
@@ -105,9 +134,17 @@ export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdi
       ? yes("lite_payment_due")
       : no("not_self_pay_state");
   }
+  // A TRIAL past its end (the expiry held by the rollout pause) pays like a trial-expired lock; days left is B1.
+  if (f.status === "TRIAL" && f.trialEnded) return yes("trial_expired");
   if (f.status === "TRIAL") return { eligible: SELF_PAY_DURING_TRIAL, reason: "trial_active" };
   if (isTrialLock(f.status, f.readOnlyReason)) return yes("trial_expired");
-  if (f.status === "ACTIVE") return no("active_no_card");
+  // AUTOPAY-1 PR-A1: ACTIVE with no card pays the plan it holds, behind its dark switch; an open RouteFlow invoice is
+  // paid as that invoice, never by a second charge here. Every reason above keeps its order (B1517).
+  if (f.status === "ACTIVE") {
+    if (!f.activeNoCardPayNow) return no("active_no_card");
+    if (f.openRfInvoice) return no("invoiced");
+    return yes("active_no_card");
+  }
   return no("not_self_pay_state");
 }
 
@@ -121,7 +158,11 @@ export function selfPayForViewer<T extends SelfPayView<unknown>>(
   viewer: { role: string | null | undefined; impersonated: boolean },
 ): T {
   if (!view.eligible) return view;
-  if (viewer.impersonated) return { ...view, eligible: false, reason: "support_session" };
-  if (!seesBillingMoney(viewer.role)) return { ...view, eligible: false, reason: "not_admin" };
+  // W1 fix 1 (S5): a masked verdict keeps the business's reason, so staff are told who can pay (never offered it).
+  const offerReason = view.reason;
+  if (viewer.impersonated)
+    return { ...view, eligible: false, reason: "support_session", offerReason };
+  if (!seesBillingMoney(viewer.role))
+    return { ...view, eligible: false, reason: "not_admin", offerReason };
   return view;
 }

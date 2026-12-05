@@ -167,6 +167,22 @@ describe("BillingSettingsPage — READ_ONLY / TRIAL visibility (RO-1)", () => {
     expect(screen.queryByText(/goes read-only/i)).not.toBeInTheDocument();
   });
 
+  // AUTOPAY-1 PR-D (D.6): the trial line reads the trial-expiry flag, falling back to autoLockHeld on an older server.
+  it.each([
+    [{ trialLockHeld: true, autoLockHeld: false }, false],
+    [{ trialLockHeld: false, autoLockHeld: true }, true],
+    [{ autoLockHeld: true }, false],
+  ])("D.6: the trial line with %p shows the read-only sentence: %p", async (flags, shows) => {
+    const trial = {
+      status: "TRIAL" as const,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+    };
+    mockSubscriptionView = { ...subscriptionView(trial), ...flags } as SubscriptionView;
+    renderWithProviders(<BillingSettingsPage />);
+    expect(await screen.findByText(/Trial ends in/i)).toBeInTheDocument();
+    expect(screen.queryByText(/goes read-only/i) !== null).toBe(shows);
+  });
+
   // Regression guard: an ACTIVE tenant keeps today's Cancel affordance. GREEN today.
   it("RO-1 an active tenant still sees Cancel", async () => {
     mockSubscriptionView = subscriptionView({ status: "ACTIVE", cancelAtPeriodEnd: false });
@@ -257,6 +273,117 @@ describe("BillingSettingsPage — READ_ONLY / TRIAL visibility (RO-1)", () => {
     expect(await screen.findByRole("button", { name: /change plan/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /end trial/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/workspace is currently in read-only mode/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("AUTOPAY-1 W1.9: Pay now on the billing page follows selfPay.eligible", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAuthUser = { role: "TENANT_ADMIN" };
+  });
+  const SELF_PAY = {
+    eligible: true,
+    reason: "trial_expired" as const,
+    planKey: "STARTER",
+    planName: "Starter",
+    monthly: 99,
+    addons: [],
+    checkoutLines: [{ name: "Starter", quantity: 1, monthly: 99 }],
+    checkoutTotal: 99,
+    firstFullChargeAt: "2027-01-01T12:00:00.000Z",
+  };
+  const pastEnd = (over: Partial<SubscriptionView> = {}) =>
+    subscriptionView({
+      status: "TRIAL",
+      trialEndsAt: "2026-11-20T12:00:00.000Z",
+      paymentRequired: false,
+      selfPay: SELF_PAY,
+      ...over,
+    });
+
+  it("W1.9 a TRIAL past its end (selfPay eligible, paymentRequired false) shows Pay now on the billing page", async () => {
+    mockSubscriptionView = pastEnd();
+    renderWithProviders(<BillingSettingsPage />);
+    expect(await screen.findByRole("button", { name: "Pay now" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Complete payment" })).toBeNull();
+  });
+
+  it("Pay now opens the confirm first; only Continue to payment posts the shown terms", async () => {
+    mockSubscriptionView = pastEnd();
+    // fix 1 S2: Continue waits for the business's zone (the first full month's day)
+    jest.requireMock("@/lib/api-client").apiClient.get.mockImplementation(async (url: string) => ({
+      data: url === "/settings" ? { timezone: "America/New_York" } : {},
+    }));
+    renderWithProviders(<BillingSettingsPage />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Pay now" }));
+    expect(mockCheckoutMutate).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Continue to payment" }));
+    expect(mockCheckoutMutate).toHaveBeenCalledTimes(1);
+    expect(mockCheckoutMutate.mock.calls[0][0]).toEqual({
+      shown: {
+        monthly: 99,
+        firstFullChargeAt: "2027-01-01T12:00:00.000Z",
+        checkoutLines: [{ name: "Starter", quantity: 1, monthly: 99 }],
+      },
+    });
+  });
+
+  /** What the server sends a non-admin for an eligible business (S5): masked, with the business's reason. */
+  const STAFF_PAY = {
+    ...SELF_PAY,
+    eligible: false,
+    reason: "not_admin" as const,
+    offerReason: "trial_expired" as const,
+  };
+
+  it("staff (the server's not_admin view) see the ask line and no pay control", async () => {
+    mockAuthUser = { role: "OPERATOR" };
+    mockSubscriptionView = pastEnd({ selfPay: STAFF_PAY });
+    renderWithProviders(<BillingSettingsPage />);
+    expect(await screen.findByText("Ask your account admin to pay.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pay now" })).toBeNull();
+  });
+
+  it("F10: an OPERATOR on a READ_ONLY business that must pay sees the plan/price line and the ask line, no button", async () => {
+    mockAuthUser = { role: "OPERATOR" };
+    mockSubscriptionView = subscriptionView({
+      status: "READ_ONLY",
+      readOnlyReason: "trial_expired",
+      paymentRequired: true,
+      monthlyPrice: 99,
+      selfPay: STAFF_PAY,
+    });
+    renderWithProviders(<BillingSettingsPage />);
+    expect(await screen.findByText("Starter · $99/mo")).toBeInTheDocument();
+    expect(screen.getAllByText("Ask your account admin to pay.").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Only a workspace admin can complete payment.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Complete payment" })).toBeNull();
+  });
+
+  it("F11: an admin, READ_ONLY trial_expired and offered Pay now, sees exactly one Pay now and no Choose a plan", async () => {
+    mockSubscriptionView = subscriptionView({
+      status: "READ_ONLY",
+      readOnlyReason: "trial_expired",
+      paymentRequired: true,
+      selfPay: SELF_PAY,
+    });
+    renderWithProviders(<BillingSettingsPage />);
+    await screen.findByText(/workspace is currently in read-only mode/i);
+    expect(screen.getAllByRole("button", { name: "Pay now" })).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: /choose a plan/i })).toBeNull();
+  });
+
+  it("selfPay not eligible: no Pay now, even with paymentRequired (the server's verdict wins)", async () => {
+    mockSubscriptionView = pastEnd({
+      paymentRequired: true,
+      selfPay: { ...SELF_PAY, eligible: false, reason: "trial_active" },
+    });
+    renderWithProviders(<BillingSettingsPage />);
+    await screen.findByText("Starter");
+    expect(screen.queryByRole("button", { name: "Pay now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Complete payment" })).toBeNull();
   });
 });
 
@@ -629,20 +756,22 @@ describe("BillingSettingsPage — add-on and cancel confirmations", () => {
     expect(dialog.queryByText(CHECKOUT_GATE_LINE)).toBeNull();
   });
 
-  it("NON-trial (preview.trial false) + UNBILLED: the neutral copy only — no trial wording, no gate line", async () => {
+  it("W1.7 (B1142) NON-trial (preview.trial false) + UNBILLED: no 'account manager' line, no trial wording, no gate line", async () => {
     withPreview({ billing: "UNBILLED", billed: false, proratedToday: null, trial: false });
     const { dialog } = await openEnableSheet();
-    expect(dialog.getByText(NOT_BILLED_COPY)).toBeInTheDocument();
+    expect(dialog.queryByText(NOT_BILLED_COPY)).toBeNull();
+    expect(dialog.queryByText(/account manager/i)).toBeNull();
     expect(dialog.queryByText(TRIAL_BILLED_LINE)).toBeNull();
     expect(dialog.queryByText(CHECKOUT_GATE_LINE)).toBeNull();
     expect(dialog.queryByText(/free during your trial/i)).toBeNull();
   });
 
-  it("the preview's trial flag wins over the subscription status (trial false on a TRIAL view reads neutral)", async () => {
+  it("the preview's trial flag wins over the subscription status (trial false on a TRIAL view: no trial line)", async () => {
     mockSubscriptionView = trialSubscription();
     withPreview({ billing: "UNBILLED", billed: false, proratedToday: null, trial: false });
     const { dialog } = await openEnableSheet();
-    expect(dialog.getByText(NOT_BILLED_COPY)).toBeInTheDocument();
+    expect(dialog.queryByText(NOT_BILLED_COPY)).toBeNull();
+    expect(dialog.queryByText(/free during your trial/i)).toBeNull();
     expect(dialog.queryByText(TRIAL_BILLED_LINE)).toBeNull();
   });
 
@@ -659,10 +788,11 @@ describe("BillingSettingsPage — add-on and cancel confirmations", () => {
     expect(dialog.queryByText(CHECKOUT_GATE_LINE)).toBeNull();
   });
 
-  it("ACTIVE + UNBILLED (no Stripe subscription): neutral 'Not billed online yet' copy and no amount", async () => {
+  it("W1.7 (B1142) ACTIVE + UNBILLED (no Stripe subscription): no 'account manager' line and no amount", async () => {
     withPreview({ billing: "UNBILLED", billed: false, proratedToday: null, monthly: 55 });
     const { dialog } = await openEnableSheet();
-    expect(dialog.getByText(NOT_BILLED_COPY)).toBeInTheDocument();
+    expect(dialog.queryByText(NOT_BILLED_COPY)).toBeNull();
+    expect(dialog.queryByText(/account manager/i)).toBeNull();
     expect(dialog.queryByText(/\$\d|free during your trial|no charge|card|invoice/i)).toBeNull();
     expect(dialog.getByRole("button", { name: "Enable add-on" })).toBeEnabled();
   });
@@ -691,14 +821,16 @@ describe("BillingSettingsPage — add-on and cancel confirmations", () => {
     expect(screen.queryByText(/50\.00/)).toBeNull();
   });
 
-  it("UNBILLED on an ACTIVE tenant: the success toast uses the neutral copy", async () => {
+  it("W1.7 (B1142) UNBILLED on an ACTIVE tenant: the success toast has no 'account manager' line", async () => {
     withPreview({ billing: "UNBILLED", billed: false });
     mockEnableMutate.mockImplementation((_v: unknown, o: any) =>
       o?.onSuccess?.({ proratedNow: 0, billing: "UNBILLED" }),
     );
     const { user, dialog } = await openEnableSheet();
     await user.click(dialog.getByRole("button", { name: "Enable add-on" }));
-    expect(await screen.findByText(NOT_BILLED_COPY)).toBeInTheDocument();
+    expect(await screen.findByText(/ enabled$/)).toBeInTheDocument();
+    expect(screen.queryByText(NOT_BILLED_COPY)).toBeNull();
+    expect(screen.queryByText(/account manager/i)).toBeNull();
   });
 
   it('the word "pilot" is never rendered, in any billing mode, or left in the billing sources', async () => {

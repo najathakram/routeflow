@@ -3,12 +3,18 @@
 // Run by each machine's scheduler (never per commit, never from a git hook).
 //
 //   node scripts/graph-refresh.mjs [--host <graph host dir>] [--dry-run] [--force] [--min-behind 20]
+//   node scripts/graph-refresh.mjs --incremental [--host <dir>] [--min-behind 1]
 //   node scripts/graph-refresh.mjs --pull <ssh-host> [--remote-host <dir>] [--host <dir>] [--dry-run]
 //
 // Build path (items 8-11): fetch, skip when < 20 commits behind, then inside the heavy slot:
 //   git checkout -f --detach origin/master  -> re-apply the overlay (code-only
 //   .graphifyignore + "source" export condition) -> `graphify update <host>` (3600 s cap, never --force)
 //   -> canary -> BUILT_AT -> prune old dated backup folders -> restart + warm the MCP server.
+// Incremental path (--incremental, 2026-12-01, near-realtime): same checkout + overlay, but graphify
+//   re-extracts ONLY the files changed between BUILT_AT's sha and origin/master (graphify.watch._rebuild_code
+//   with changed_paths, the same call its own post-commit hook makes; AST only, no LLM), then canary, BUILT_AT
+//   (mode "incremental", durationMs, lastFullAt carried over) and the server restart. It does not take the heavy
+//   slot (measured well under the 2 min bar); a full rebuild still does. No BUILT_AT sha = a full rebuild.
 // Pull path (item 12): scp graph.json from another machine's host into graph.json.tmp, check the host
 //   out at the SAME sha, then rename. A refused/failed update keeps the old graph and writes
 //   graphify-out/REFRESH-ALERT.txt for the lead (orient shows it); success removes it.
@@ -20,18 +26,21 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { findPython, probePort } from "./graph.mjs";
+import { PATIENT } from "./lib/graph-python.mjs";
+import { buildTimeoutMs, MCP_CALL_MS, slotRun, STEP_TIMEOUT_MS } from "./lib/graph-limits.mjs";
+import { stampGraph } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("./lib/graph-core.cjs");
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-const BUILD_TIMEOUT_MS = 3600 * 1000;
 const SIDECARS = [".graphify_labels.json", ".graphify_labels.json.sig", ".graphify_root"];
 
 export const USAGE = `graph-refresh.mjs: refresh the machine's graph host
 
   node scripts/graph-refresh.mjs [--host <dir>] [--dry-run] [--force] [--min-behind N]
+  node scripts/graph-refresh.mjs --incremental [--host <dir>] [--min-behind N]   (changed files only, no slot)
   node scripts/graph-refresh.mjs --pull <ssh-host> [--remote-host <dir>] [--host <dir>] [--dry-run]
 
 host must be given: --host <dir>, else GRAPHIFY_HOST, else a directory that already holds
@@ -49,6 +58,7 @@ export function parseCli(argv, env = process.env) {
     pull: null,
     remoteHost: null,
     inSlot: false,
+    incremental: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -61,6 +71,7 @@ export function parseCli(argv, env = process.env) {
     else if (a === "--dry-run") o.dryRun = true;
     else if (a === "--force") o.force = true;
     else if (a === "--in-slot") o.inSlot = true;
+    else if (a === "--incremental") o.incremental = true;
     else if (a === "--host") o.host = need();
     else if (a === "--pull") o.pull = need();
     else if (a === "--remote-host") o.remoteHost = need();
@@ -89,7 +100,7 @@ function git(host, ...args) {
       stdout: execFileSync("git", ["-C", host, ...args], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
-        timeout: 600_000,
+        timeout: STEP_TIMEOUT_MS,
       }),
     };
   } catch (e) {
@@ -266,7 +277,7 @@ async function warmServer(port) {
       method: "POST",
       headers: { ...headers, ...extra },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(MCP_CALL_MS),
     });
   const init = await post({
     jsonrpc: "2.0",
@@ -329,6 +340,22 @@ async function restartServer(host, graph, { port = core.DEFAULT_MCP_PORT } = {})
   return true;
 }
 
+/**
+ * After an incremental update: graphify's server hot-reloads graph.json when its mtime/size change (serve.py
+ * GraphCache.load), so a running server is only warmed (the first call pays the reload) and lanes never see
+ * it drop every 5 min. A server that is down is started the normal way.
+ */
+async function reloadServer(host, graph, { port = core.DEFAULT_MCP_PORT } = {}) {
+  if (!(await probePort(core.DEFAULT_MCP_HOST, port))) return restartServer(host, graph, { port });
+  try {
+    await warmServer(port);
+    log("MCP server warmed on the new graph (hot reload, no restart)");
+  } catch (e) {
+    log(`MCP server is up but the warm-up call failed: ${e.message}`);
+  }
+  return true;
+}
+
 function nodeCount(graph) {
   try {
     const g = JSON.parse(fs.readFileSync(graph, "utf8"));
@@ -343,7 +370,7 @@ function runCanary(host, graph) {
     cwd: host,
     encoding: "utf8",
     env: { ...process.env, GRAPHIFY_GRAPH: graph, GRAPHIFY_OFF: "" },
-    timeout: 600_000,
+    timeout: STEP_TIMEOUT_MS,
     maxBuffer: 16 * 1024 * 1024,
   });
   try {
@@ -357,13 +384,19 @@ function runCanary(host, graph) {
   }
 }
 
-function writeBuiltAt(host, graph, sha, canary) {
+function writeBuiltAt(host, graph, sha, canary, run = {}) {
+  const now = new Date().toISOString();
   const rec = {
     sha,
-    builtAt: new Date().toISOString(),
+    builtAt: now,
     nodes: nodeCount(graph),
     canary: canary.label,
     canaryDetail: canary.detail,
+    mode: run.mode || "full",
+    durationMs: run.durationMs ?? null,
+    changedFiles: run.changedFiles ?? null,
+    // the last FULL rebuild's time: the fleet job runs one nightly and after a failed incremental canary
+    lastFullAt: run.mode === "incremental" ? (run.prevLastFullAt ?? null) : now,
   };
   if (canary.label !== "pass") rec["cross-package"] = "blind";
   fs.writeFileSync(
@@ -401,26 +434,60 @@ function assess(o) {
   log(
     `host ${host}: built ${built ? built.sha.slice(0, 9) : "none"}, origin/master ${target.slice(0, 9)}, ${verdict.why}`,
   );
-  return verdict.go ? { host, graph, target } : { code: 0 };
+  return verdict.go ? { host, graph, target, built } : { code: 0 };
 }
 
-/** The build path (runs inside the heavy slot). Returns the process exit code. */
+/** Run the graphify update step: incremental over `files`, or the full `graphify update`. */
+function runUpdate(py, host, files) {
+  const env = { ...process.env, GRAPHIFY_FORCE: "" };
+  if (!files) {
+    return spawnSync(py, ["-I", "-X", "utf8", "-m", "graphify", "update", host], {
+      cwd: host,
+      stdio: "inherit",
+      timeout: buildTimeoutMs(false),
+      env,
+    });
+  }
+  const list = path.join(os.tmpdir(), `graph-changed-${process.pid}.json`);
+  fs.writeFileSync(list, JSON.stringify(files));
+  try {
+    return spawnSync(py, ["-I", "-X", "utf8", "-c", core.INCREMENTAL_PY, host, list], {
+      cwd: host,
+      stdio: "inherit",
+      timeout: buildTimeoutMs(true),
+      env,
+    });
+  } finally {
+    fs.rmSync(list, { force: true });
+  }
+}
+
+/** The build path (full: inside the heavy slot; --incremental: outside it). Returns the process exit code. */
 async function refreshBuild(o) {
   const a = assess(o);
   if (a.code !== undefined) return a.code;
-  const { host, graph, target } = a;
-  const py = findPython();
+  const { host, graph, target, built } = a;
+  const incremental = o.incremental && !!built?.sha;
+  const py = findPython(process.env, PATIENT);
   const steps = [
     `git -C ${host} checkout -f --detach ${target.slice(0, 9)}`,
     "re-apply the overlay (.graphifyignore code-only list + source export condition)",
-    `${py || "<graphify python NOT FOUND>"} -m graphify update ${host}   (timeout ${BUILD_TIMEOUT_MS / 1000} s, no --force)`,
-    "canary: graph.mjs canary (getTierPrice RequireAddon decrementStockForSale >= 80% of grep's non-test files)",
+    incremental
+      ? `${py || "<graphify python NOT FOUND>"} graphify.watch._rebuild_code(changed_paths = git diff ${built.sha.slice(0, 9)}..${target.slice(0, 9)})   (no slot, no --force)`
+      : `${py || "<graphify python NOT FOUND>"} -m graphify update ${host}   (timeout ${buildTimeoutMs(false) / 1000} s, no --force)`,
+    "canary: graph.mjs canary (getTierPrice RequireAddon decrementStockForSale >= 80% of grep's non-test code files)",
     "write graphify-out/BUILT_AT (sha, time, nodes, canary); a failed canary also writes cross-package: blind",
     "prune every dated backup folder except the newest",
-    "restart + warm the MCP server",
+    incremental
+      ? "warm the running MCP server (it hot-reloads graph.json on mtime change; started only if down)"
+      : "restart + warm the MCP server",
   ];
   if (o.dryRun) {
-    log("dry run, the plan (inside `heavy-slot.mjs run --label graph-refresh`):");
+    log(
+      incremental
+        ? `dry run, the plan (incremental, no heavy slot; ${(core.changedFiles(host, built.sha, target, git) || []).length} changed files):`
+        : "dry run, the plan (inside `heavy-slot.mjs run --label graph-refresh`):",
+    );
     steps.forEach((s, i) => log(`  ${i + 1}. ${s}`));
     log(`  overlay would change: ${applyOverlay(host, { dryRun: true }).join(", ") || "nothing"}`);
     log(
@@ -440,12 +507,20 @@ async function refreshBuild(o) {
     return 1;
   }
   log(`overlay changed: ${applyOverlay(host).join(", ") || "nothing"}`);
-  const up = spawnSync(py, ["-I", "-X", "utf8", "-m", "graphify", "update", host], {
-    cwd: host,
-    stdio: "inherit",
-    timeout: BUILD_TIMEOUT_MS,
-    env: { ...process.env, GRAPHIFY_FORCE: "" },
-  });
+  let files = null;
+  if (incremental) {
+    files = core.changedFiles(host, built.sha, target, git);
+    if (!files) {
+      writeAlert(host, `git diff ${built.sha.slice(0, 9)}..${target.slice(0, 9)} failed`);
+      log("git diff failed; alert written");
+      return 1;
+    }
+    log(`incremental: ${files.length} changed files since ${built.sha.slice(0, 9)}`);
+  }
+  const t0 = Date.now();
+  const up = files && files.length === 0 ? { status: 0 } : runUpdate(py, host, files);
+  const durationMs = Date.now() - t0;
+  log(`update (${incremental ? "incremental" : "full"}) took ${(durationMs / 1000).toFixed(1)} s`);
   if (up.status !== 0) {
     const why =
       up.error?.code === "ETIMEDOUT"
@@ -456,13 +531,25 @@ async function refreshBuild(o) {
     return 1;
   }
   const canary = runCanary(host, graph);
-  const rec = writeBuiltAt(host, graph, target, canary);
+  const rec = writeBuiltAt(host, graph, target, canary, {
+    mode: incremental ? "incremental" : "full",
+    durationMs,
+    changedFiles: files ? files.length : null,
+    prevLastFullAt: built?.lastFullAt ?? built?.builtAt ?? null,
+  });
   log(
     `BUILT_AT: ${rec.sha.slice(0, 9)}, ${rec.nodes ?? "?"} nodes, canary ${rec.canary}${rec.canary !== "pass" ? " (cross-package: blind, keep the @routeflow/* grep rule)" : ""}`,
   );
+  const stamp = stampGraph(graph, target);
+  log(
+    stamp === "absent"
+      ? "WARNING: graph.json has no built_at_commit stamp; the MCP server cannot report this graph's sha"
+      : `graph stamp: ${stamp} (${target.slice(0, 9)})`,
+  );
   log(`pruned backups: ${pruneBackups(host).join(", ") || "none"}`);
   clearAlert(host);
-  await restartServer(host, graph);
+  if (incremental) await reloadServer(host, graph);
+  else await restartServer(host, graph);
   return 0;
 }
 
@@ -558,26 +645,17 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   if (o.pull) return refreshPull(o);
-  // the build runs inside the machine-wide heavy slot (nested use under a scheduler's wrapper is a
+  // a full build runs inside the machine-wide heavy slot (an incremental one is too small to queue for) (nested use under a scheduler's wrapper is a
   // no-op there); the skip check runs first so a no-op refresh never queues
-  if (!o.inSlot && !o.dryRun) {
+  if (!o.inSlot && !o.dryRun && !o.incremental) {
     const pre = assess(o);
     if (pre.code !== undefined) return pre.code;
-    const r = spawnSync(
-      process.execPath,
-      [
-        path.join(SCRIPT_DIR, "heavy-slot.mjs"),
-        "run",
-        "--label",
-        "graph-refresh",
-        "--",
-        process.execPath,
-        fileURLToPath(import.meta.url),
-        ...argv,
-        "--in-slot",
-      ],
-      { stdio: "inherit" },
-    );
+    // slotRun carries the hold cap that covers the patient probe + the 3 h build (R-1353)
+    const r = slotRun({
+      heavySlot: path.join(SCRIPT_DIR, "heavy-slot.mjs"),
+      self: fileURLToPath(import.meta.url),
+      argv,
+    });
     return r.status ?? 1;
   }
   return refreshBuild(o);

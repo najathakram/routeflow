@@ -61,6 +61,14 @@ describe("rf-invoice constants parity", () => {
     );
   });
 
+  it("B1250: the issue-failed notice is registered with its label", () => {
+    expect(RF_INVOICE_AUDIT_ACTIONS.ISSUE_FAILED).toBe("RF_INVOICE_ISSUE_FAILED");
+    expect(AdminAuditAction.RF_INVOICE_ISSUE_FAILED).toBe("RF_INVOICE_ISSUE_FAILED");
+    expect(ADMIN_AUDIT_ACTION_LABELS.RF_INVOICE_ISSUE_FAILED).toBe(
+      "RouteFlow invoice not issued (issue failed)",
+    );
+  });
+
   it("the partly-covered activation notice is registered with its label", () => {
     expect(AdminAuditAction.RF_INVOICE_PARTLY_COVERED).toBe("RF_INVOICE_PARTLY_COVERED");
     expect(ADMIN_AUDIT_ACTION_LABELS.RF_INVOICE_PARTLY_COVERED).toBe(

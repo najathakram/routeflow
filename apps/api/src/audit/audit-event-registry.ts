@@ -1,0 +1,248 @@
+import type {
+  AuditArea,
+  AuditEntityType,
+  AuditEventRule,
+  AuditReadAccess,
+  AuditVia,
+} from "@routeflow/types";
+import { BRAND } from "../common/brand";
+
+/**
+ * W-1504 PR-1: the API's literal copy of `packages/types/api/audit-events.ts` (the audited-action registry). The API
+ * never value-imports `@routeflow/types` at runtime (`no-runtime-workspace-imports.spec.ts`), so the values live here
+ * too; `audit-event-registry.spec.ts` pins every exported value equal to the shared one. Edit both files together.
+ */
+export type { AuditEventRule } from "@routeflow/types";
+
+export const AUDIT_VIA_VALUES = [
+  "STAFF",
+  "DRIVER",
+  "COUNTER",
+  "BUYER_ONLINE",
+  "IMPORT",
+  "SYSTEM",
+] as const satisfies readonly AuditVia[]; // compile-time half of the parity pin
+
+export const AUDIT_AREA_VALUES = [
+  "PAYMENTS",
+  "INVOICES",
+  "CREDIT",
+  "REFUNDS",
+  "SUPPLIER_BILLS",
+  "COST",
+  "STOCK",
+  "PEOPLE",
+  "SETTINGS",
+] as const satisfies readonly AuditArea[]; // compile-time half of the parity pin
+
+export const AUDIT_ENTITY_TYPE_VALUES = [
+  "invoice",
+  "CreditNote",
+  "advance",
+  "VendorBill",
+  "Supplier",
+  "SupplierCredit",
+  "Return",
+  "Product",
+  "User",
+  "SystemConfig",
+  "tenant",
+  "payment",
+  "CustomerRefund",
+  "StaffRole",
+] as const satisfies readonly AuditEntityType[]; // compile-time half of the parity pin
+
+/** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
+export const AUDIT_REASON_MAX = 500;
+
+/** W-1504 PR-7 (R12): History and Activity page sizes (the shared copies in @routeflow/types; parity-pinned). */
+export const AUDIT_HISTORY_PAGE = 25;
+export const AUDIT_HISTORY_PAGE_MAX = 50;
+/** An invoice's history reads at most this many of its payments and applied credit notes. */
+export const AUDIT_HISTORY_CHILD_MAX = 200;
+/** The Activity feed reads the last this-many days when no `from` is sent (SA-Q7). */
+export const AUDIT_ACTIVITY_DEFAULT_DAYS = 30;
+/**
+ * A row written under impersonation shows this actor (SA-Q9), never the platform user's name. `{brand}` is the product
+ * name from the one brand constant (SA-C 7324815241), so the name lives in one place.
+ */
+export const AUDIT_SUPPORT_ACTOR_TEMPLATE = "{brand} support";
+export const AUDIT_SUPPORT_ACTOR_NAME = AUDIT_SUPPORT_ACTOR_TEMPLATE.split("{brand}").join(
+  BRAND.name,
+);
+
+/**
+ * Credential words. A stored meta key (anywhere: before, after, extra, refs, any depth) is refused when, lowercased
+ * with `_`, `-` and `.` removed, it CONTAINS one of these (`smtpPassword`, `client_secret`, `refreshToken`,
+ * `api-key`), and so is a `{ key }` object whose key names one while it still carries a value.
+ */
+export const AUDIT_SECRET_WORDS = ["password", "secret", "token", "apikey"] as const;
+
+/** Refused only as the whole normalised key (`pinned` and `spinner` are ordinary keys). */
+export const AUDIT_SECRET_EXACT_KEYS = ["pin", "pinhash"] as const;
+
+type Reason = AuditEventRule["reason"];
+/** One registry row in a table: [id, reason, label, overrides]. The stored action is the id unless overridden. */
+type Row = readonly [
+  id: string,
+  reason: Reason,
+  label: string,
+  opts?: { action?: string; entityType?: AuditEntityType; status?: "reserved" },
+];
+
+/** Builds one area's rows; the ids stay literal types, so a writer naming an unknown id fails to compile. */
+function area<const R extends readonly Row[]>(
+  areaName: AuditArea,
+  entityType: AuditEntityType,
+  readAccess: AuditReadAccess,
+  rows: R,
+): { [K in R[number][0]]: AuditEventRule } {
+  const out: Record<string, AuditEventRule> = {};
+  for (const [id, reason, label, opts] of rows)
+    out[id] = {
+      action: opts?.action ?? id,
+      entityType: opts?.entityType ?? entityType,
+      area: areaName,
+      readAccess,
+      reason,
+      label,
+      status: opts?.status ?? "live",
+    };
+  return out as { [K in R[number][0]]: AuditEventRule };
+}
+
+const FINANCE = { group: "FINANCE" } as const;
+const CATALOG = { group: "CATALOG" } as const;
+const TENANT_ADMIN = { role: "TENANT_ADMIN" } as const;
+const RESERVED = { status: "reserved" } as const;
+
+export const AUDIT_EVENT_REGISTRY = {
+  ...area("INVOICES", "invoice", FINANCE, [
+    ["invoice.voided", "optional", "Invoice voided"],
+    ["invoice.unvoided", "optional", "Void undone"],
+    ["invoice.reverted-to-draft", "optional", "Invoice returned to draft"],
+    ["invoice.reopened", "optional", "Invoice reopened"],
+    ["invoice.deleted", "optional", "Invoice deleted"],
+    ["invoice.written_off", "required", "Invoice written off"],
+    ["invoice.terms-changed", "none", "Payment terms changed"],
+  ]),
+  // Credit notes: the adopted rows keep SA-442's stored words.
+  ...area("CREDIT", "CreditNote", FINANCE, [
+    ["credit-note.created", "optional", "Credit note created"],
+    ["credit-note.applied", "optional", "Credit note applied"],
+    ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
+    ["credit-note.cancelled", "optional", "Credit note cancelled"],
+    ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
+    ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
+    ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],
+    ["credit-note.superseded", "none", "Credit note replaced", { action: "SUPERSEDED" }],
+  ]),
+  // Customer credit (advance payments), SA-1549's entity type.
+  ...area("CREDIT", "advance", FINANCE, [
+    ["customer-credit.created", "none", "Customer credit added"],
+    ["customer-credit.applied", "none", "Customer credit applied"],
+    ["customer-credit.released", "none", "Customer credit released"],
+    ["customer-credit.reversed", "none", "Customer credit reversed"],
+    ["customer-credit.recredited", "none", "Customer credit given back"],
+  ]),
+  ...area("SUPPLIER_BILLS", "VendorBill", FINANCE, [
+    ["supplier-bill.voided", "optional", "Supplier bill voided"],
+    ["supplier-bill.reverted", "optional", "Supplier bill returned to draft"],
+    ["supplier-bill.deleted", "optional", "Supplier bill deleted"],
+    ["supplier-bill.payment-recorded", "optional", "Supplier bill payment recorded"],
+    [
+      "supplier-payment.recorded",
+      "optional",
+      "Supplier payment recorded",
+      { entityType: "Supplier" },
+    ],
+    [
+      "supplier-credit.applied",
+      "optional",
+      "Supplier credit applied",
+      { entityType: "SupplierCredit" },
+    ],
+    [
+      "supplier-credit.refunded",
+      "optional",
+      "Supplier credit refunded",
+      { entityType: "SupplierCredit" },
+    ],
+    ["vendor-bill.payment-moved-to-credit", "none", "Bill payment moved to supplier credit"],
+    ["vendor-bill.void-without-receipt", "none", "Supplier bill voided without receipt records"],
+  ]),
+  ...area("REFUNDS", "Return", FINANCE, [
+    ["return.refund-recorded", "optional", "Refund recorded"],
+  ]),
+  ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
+  // People: never a credential in the stored meta (AUDIT_SECRET_WORDS).
+  ...area("PEOPLE", "User", TENANT_ADMIN, [
+    ["user.created", "none", "Staff member added"],
+    ["user.role-changed", "none", "Role changed"],
+    ["user.permissions-changed", "none", "Permissions changed"],
+    ["user.status-changed", "none", "Status changed"],
+    ["user.admin-changed", "none", "Admin access changed"],
+    ["user.driver-permit-changed", "none", "Driving permission changed"],
+    ["user.unlocked", "none", "Account unlocked"],
+    ["user.password-reset", "none", "Password reset"],
+  ]),
+  ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
+    ["settings.changed", "none", "Setting changed"],
+    ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
+    // W-1504 PR-5b: W-1499 S1 (#4660) writes these two itself, never-throw as built (SA-Q2); registered so the reader
+    // renders them. Same stored strings, same entity type.
+    ["settings.navLayout.update", "none", "Sidebar layout changed"],
+    ["settings.navLayout.reset", "none", "Sidebar layout reset"],
+  ]),
+  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded waits for H-5. Reserved: SA-1552
+  // the refund rows, W-1496 T3c/T4 the role rows.
+  ...area("PAYMENTS", "payment", FINANCE, [
+    ["payment.edited", "none", "Payment edited"],
+    ["payment.voided", "none", "Payment voided"],
+    ["payment.bounced", "none", "Payment bounced"],
+    ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support", RESERVED],
+  ]),
+  ...area("REFUNDS", "CustomerRefund", FINANCE, [
+    ["refund.requested", "optional", "Refund requested", RESERVED],
+    ["refund.decided", "optional", "Refund decided", RESERVED],
+    ["refund.paid", "optional", "Refund paid", RESERVED],
+    ["refund.voided", "optional", "Refund voided", RESERVED],
+  ]),
+  ...area("PEOPLE", "StaffRole", TENANT_ADMIN, [
+    ["staff-role.created", "none", "Role created", RESERVED],
+    ["staff-role.updated", "none", "Role updated", RESERVED],
+    ["staff-role.deleted", "none", "Role deleted", RESERVED],
+    [
+      "user.capabilities-changed",
+      "none",
+      "Capabilities changed",
+      { entityType: "User", status: "reserved" },
+    ],
+  ]),
+};
+
+export type AuditEventId = keyof typeof AUDIT_EVENT_REGISTRY;
+
+/**
+ * The registry's own rules (T4), as a pure function so its spec can watch a doctored registry fail: each
+ * (entityType, action) pair belongs to one row, and every row has a known area and entity type, a label and read access.
+ */
+export function auditRegistryProblems(registry: Record<string, AuditEventRule>): string[] {
+  const problems: string[] = [];
+  const pairs = new Map<string, string>();
+  const areas = new Set<string>(AUDIT_AREA_VALUES);
+  const types = new Set<string>(AUDIT_ENTITY_TYPE_VALUES);
+  for (const [id, r] of Object.entries(registry)) {
+    const pair = `(${r.entityType}, ${r.action})`;
+    const owner = pairs.get(pair);
+    if (owner) problems.push(`${id}: ${pair} is also registry row "${owner}"`);
+    else pairs.set(pair, id);
+    if (!areas.has(r.area)) problems.push(`${id}: area ${r.area} is not an AUDIT_AREA value`);
+    if (!types.has(r.entityType))
+      problems.push(`${id}: entity type ${r.entityType} is not an AUDIT_ENTITY_TYPE value`);
+    if (!r.label?.trim()) problems.push(`${id}: no label`);
+    const access = r.readAccess as { group?: string; role?: string } | undefined;
+    if (!access?.group && !access?.role) problems.push(`${id}: no read access`);
+  }
+  return problems;
+}

@@ -5,19 +5,23 @@
  * Pure: no jest, no network (the parity input is injected).
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   LANES,
+  turboLaneArgs,
+  LANE_WORKFLOWS,
   NOT_IN_VERIFY,
   OUT_OF_VERIFY_LANES,
   TURBO_TEST,
   expectedMatrix,
+  lockfilePathProblems,
   matrixCheck,
   matrixFromWorkflow,
   mergeCampaignReports,
+  outOfVerifyCiProblems,
   outOfVerifyCoverage,
   parityCheck,
   repoTruthCoverage,
@@ -92,7 +96,29 @@ check(
 );
 
 // -- the lane table --------------------------------------------------------------------------------
-check("LT1 eight lanes, ids unique", [LANES.length, new Set(LANES.map((l) => l.id)).size], [8, 8]);
+check("LT1 nine lanes, ids unique", [LANES.length, new Set(LANES.map((l) => l.id)).size], [9, 9]);
+// B4 (infra review 2026-12-01): web was the longest lane (14-19 min on green runs; the next is chain at 11-15), so
+// it runs as two jest shards. Each shard lane runs web's test and test:repo-truth with --shard=k/2; both write
+// web.json, so the final Verify unions them and calls it whole only when both uploaded (MC1/MC2 rules).
+const webLanes = LANES.filter((l) => l.turbo?.includes("@routeflow/web"));
+check(
+  "WS1 web runs as two shard lanes, each passing its own --shard to jest after the worker cap",
+  [
+    webLanes.map((l) => l.id),
+    webLanes.map((l) => turboLaneArgs(l).slice(-3).join(" ")),
+    webLanes.every((l) => l.campaign?.includes("web")),
+  ],
+  [
+    ["web-1/2", "web-2/2"],
+    ["-- --maxWorkers=2 --shard=1/2", "-- --maxWorkers=2 --shard=2/2"],
+    true,
+  ],
+);
+check(
+  "WS2 an unsharded turbo lane's argv is unchanged (mobile+packages)",
+  turboLaneArgs(LANES.find((l) => l.id === "mobile+packages")).slice(-2),
+  ["--", "--maxWorkers=2"],
+);
 check(
   "LT2 one chain lane, three api-unit shards of 3",
   [
@@ -180,6 +206,103 @@ check(
   dbWorkflow.some((l) => l.trim() === `run: ${dbLane.ci.run}`),
   true,
 );
+// W-1561: the smtp lane had `ci: null`, so its spec counted as covered (ND3) yet never ran in CI. Every
+// out-of-Verify lane now runs in a workflow that runs its command, or says why not (`noCi`).
+check(
+  "ND3g every out-of-Verify lane runs in CI (its workflow runs its command) or names why not",
+  outOfVerifyCiProblems(),
+  [],
+);
+const wf = (text) => () => text;
+check(
+  "ND3h probes: ci null with no reason, a blank reason, a workflow without the command, a missing workflow, are red",
+  [
+    outOfVerifyCiProblems([{ id: "x", ci: null }]),
+    outOfVerifyCiProblems([{ id: "x", ci: null, noCi: "  " }]),
+    outOfVerifyCiProblems([
+      { id: "x", ci: null, noCi: "needs a GPU; runs on the lab box nightly" },
+    ]),
+    outOfVerifyCiProblems(
+      [{ id: "x", ci: { workflow: "w.yml", run: "npm run t" } }],
+      wf("      - run: npm run other\n      # run: npm run t\n"),
+    ),
+    outOfVerifyCiProblems([{ id: "x", ci: { workflow: "w.yml", run: "npm run t" } }], () => {
+      throw new Error("ENOENT");
+    }),
+  ],
+  [
+    ["lane x has ci: null and no noCi reason"],
+    ["lane x has ci: null and no noCi reason"],
+    [],
+    ['lane x: w.yml does not run "npm run t"'],
+    ["lane x: workflow w.yml not found"],
+  ],
+);
+// W-1561 follow-up (R-538): a lane workflow with a `paths:` filter must list package-lock.json, or a
+// dependency-only bump that changes behaviour (nodemailer, prisma, pg) runs none of its specs.
+check(
+  "ND3i every lane workflow is listed (each out-of-Verify lane's, plus control.yml), and each path-filtered one lists package-lock.json",
+  [
+    OUT_OF_VERIFY_LANES.every((l) => l.ci == null || LANE_WORKFLOWS.includes(l.ci.workflow)),
+    LANE_WORKFLOWS.includes(".github/workflows/control.yml"),
+    lockfilePathProblems(),
+  ],
+  [true, true, []],
+);
+const filtered = (...entries) =>
+  wf(
+    `on:\n  pull_request:\n    paths:\n${entries.map((e) => `      - ${e}\n`).join("")}  workflow_dispatch:\n`,
+  );
+check(
+  "ND3j probes: a paths filter without the lockfile (or with it only in a comment, or in one of two blocks) is red; no filter, or the lockfile quoted either way, is green",
+  [
+    lockfilePathProblems(["w.yml"], filtered('"apps/api/**"')),
+    lockfilePathProblems(["w.yml"], filtered('"apps/api/**"', '# "package-lock.json"')),
+    lockfilePathProblems(
+      ["w.yml"],
+      wf(
+        'on:\n  push:\n    paths:\n      - "package-lock.json"\n  pull_request:\n    paths:\n      - "apps/**"\n',
+      ),
+    ),
+    lockfilePathProblems(["w.yml"], wf("on:\n  pull_request:\n  workflow_dispatch:\n")),
+    lockfilePathProblems(["w.yml"], filtered('"apps/api/**"', '"package-lock.json"')),
+    lockfilePathProblems(["w.yml"], filtered("'package-lock.json'")),
+    lockfilePathProblems(["w.yml"], filtered("package-lock.json")),
+    lockfilePathProblems(["w.yml"], () => {
+      throw new Error("ENOENT");
+    }),
+  ],
+  [
+    [
+      "w.yml: its paths filter does not list package-lock.json (a dependency-only bump would skip it)",
+    ],
+    [
+      "w.yml: its paths filter does not list package-lock.json (a dependency-only bump would skip it)",
+    ],
+    [
+      "w.yml: its paths filter does not list package-lock.json (a dependency-only bump would skip it)",
+    ],
+    [],
+    [],
+    [],
+    [],
+    ["workflow w.yml not found"],
+  ],
+);
+// The real two lane workflows were red before this change (the class, not one file).
+check(
+  "ND3k probe: the smtp and db workflows with their lockfile line removed are red, by name",
+  ["smtp-specs.yml", "db-migrations.yml"].map(
+    (f) =>
+      lockfilePathProblems([f], () =>
+        readFileSync(path.join(ROOT, ".github", "workflows", f), "utf8").replace(
+          /^ +- "package-lock\.json"\r?\n/m,
+          "",
+        ),
+      ).length,
+  ),
+  [1, 1],
+);
 
 // -- ci.yml wiring: a parity job BESIDE today's single Verify, nothing else moved ------------------
 const job = (name) => {
@@ -195,14 +318,16 @@ check(
   [true, true],
 );
 // PR-2 (2026-11-30): the final `Verify` job is the desk's gate. It needs the lanes, runs even when one
-// failed (always()), and is green only on a lanes result of exactly "success".
+// failed (!cancelled(): a run cancelled as superseded drops its Verify, 12-03), and is green only on
+// a lanes result of exactly "success".
 const verifyJob = job("verify");
 check(
-  "WI2 the final job is `verify:` named exactly Verify, needs lanes, always(), red unless success",
+  "WI2 the final job is `verify:` named exactly Verify, needs lanes, !cancelled(), red unless success",
   [
     /^\s{4}name: Verify\s*$/m.test(verifyJob),
     /^\s{4}needs: lanes\s*$/m.test(verifyJob),
-    /always\(\) && \(/.test(verifyJob),
+    /^\s{6}!cancelled\(\) && \(/m.test(verifyJob) &&
+      !/always\(\)/.test(verifyJob.replace(/^\s*#.*$/gm, "")),
     /LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/.test(verifyJob),
     /if \[ "\$LANES_RESULT" != "success" \]; then/.test(verifyJob) && /exit 1/.test(verifyJob),
     /npm (ci|run verify)/.test(verifyJob),
@@ -309,10 +434,11 @@ const allApi = Object.fromEntries(
 );
 const whole = mergeCampaignReports({
   ...allApi,
-  web: { "web.json": rep("abc", 7, { partial: false }) },
+  "web-1/2": { "web.json": rep("abc", 7, { partial: false }) },
+  "web-2/2": { "web.json": rep("abc", 9, { partial: false }) },
 });
 check(
-  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt), web.json as-is",
+  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt); both web shards: one web.json",
   [
     whole.problems,
     whole.files["api.json"].partial,
@@ -320,8 +446,9 @@ check(
     whole.files["api.json"].numTotalTests,
     whole.files["api.json"].generatedAt,
     whole.files["web.json"].generatedAt,
+    whole.files["web.json"].partial,
   ],
-  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z"],
+  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z", false],
 );
 const noShard = { ...allApi };
 delete noShard["api-unit-2/3"];
@@ -333,14 +460,15 @@ check(
 );
 check(
   "MC3 a one-writer report keeps its own partial flag (never laundered)",
-  mergeCampaignReports({ web: { "web.json": rep("abc", 7) } }).files["web.json"].partial,
+  mergeCampaignReports({ "mobile+packages": { "mobile.json": rep("abc", 7) } }).files["mobile.json"]
+    .partial,
   true,
 );
 check(
   "MC4 an unknown lane, a report its lane does not list, and lanes on different commits are problems",
   [
     mergeCampaignReports({ nope: {} }).problems.length,
-    mergeCampaignReports({ web: { "api.json": rep("abc", 1) } }).problems.length > 0,
+    mergeCampaignReports({ "web-1/2": { "api.json": rep("abc", 1) } }).problems.length > 0,
     mergeCampaignReports({ ...allApi, "api-scripts": { "api.json": rep("zzz", 4) } })
       .problems.join("|")
       .includes("different commits"),
@@ -364,6 +492,105 @@ check(
     /RF_VERIFY_LANE/.test(verifyText),
   ],
   [true, true, true, true, false],
+);
+// -- runner switch: dispatch runner=self-hosted-lanes runs the 9 PR lanes on the laptop pool ----------
+// The pool's runners carry [self-hosted, Linux, X64, routeflow-lane, laptop] (#4608); a job lands on a
+// runner holding every label it asks for, so the lanes ask for the four the whole pool shares.
+/**
+ * The lanes job's runs-on, read as { <runner input>: labels, default: label }; null if unreadable. An arm
+ * that keeps one lane off its runner (`&& matrix.lane != 'chain'`, R-556) is listed in `offRunner`.
+ */
+const runsOnMap = (text) => {
+  const line = /^ {4}runs-on: \$\{\{ (.+) \}\}\s*$/m.exec(text)?.[1];
+  if (!line) return null;
+  const out = {};
+  const offRunner = {};
+  const arms = line.split(" || ");
+  for (const arm of arms.slice(0, -1)) {
+    const m =
+      /^inputs\.runner == '([\w-]+)'(?: && matrix\.lane != '([\w+/-]+)')? && fromJSON\('(\[[^']*\])'\)$/.exec(
+        arm,
+      );
+    if (!m) return null;
+    out[m[1]] = JSON.parse(m[3]);
+    if (m[2]) offRunner[m[1]] = m[2];
+  }
+  if (Object.keys(offRunner).length) Object.defineProperty(out, "offRunner", { value: offRunner });
+  const d = /^'([\w-]+)'$/.exec(arms.at(-1));
+  if (!d) return null;
+  out.default = d[1];
+  return out;
+};
+const runnerOptions = (text) =>
+  /^ {8}options: \[([^\]]*)\]\s*$/m
+    .exec(text)?.[1]
+    .split(",")
+    .map((s) => s.trim()) ?? null;
+const lanesOf = (text) =>
+  text
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+check(
+  "MX12 runs-on: self-hosted = the ephemeral runner, self-hosted-lanes = the routeflow-lane pool",
+  runsOnMap(lanesJob),
+  {
+    "self-hosted": ["self-hosted", "routeflow-ephemeral"],
+    "self-hosted-lanes": ["self-hosted", "Linux", "X64", "routeflow-lane"],
+    default: "ubuntu-latest",
+  },
+);
+check(
+  "MX12b the dispatch input offers exactly hosted + every runs-on runner; self-hosted-lanes gets the PR list (9 lanes)",
+  [
+    runnerOptions(ciCode.join("\n")),
+    // the matrix keys `full` on the exact value, so self-hosted-lanes falls through to the 9 PR lanes
+    /^ {8}lane: \$\{\{ fromJSON\(inputs\.runner == 'self-hosted' && '\["full"\]' \|\|/m.test(
+      lanesJob,
+    ),
+    matrixFromWorkflow(ci).pr.length,
+  ],
+  [["hosted", ...Object.keys(runsOnMap(lanesJob) ?? {}).filter((k) => k !== "default")], true, 9],
+);
+check(
+  "MX12c no token persisted on either self-hosted runner; neither self-hosted dispatch starts E2E",
+  [
+    /persist-credentials: \$\{\{ !startsWith\(inputs\.runner, 'self-hosted'\) \}\}/.test(lanesJob),
+    /\(github\.event_name == 'workflow_dispatch' && !startsWith\(inputs\.runner, 'self-hosted'\)\)/.test(
+      job("e2e-gate"),
+    ),
+  ],
+  [true, true],
+);
+const noLaneLabel = lanesOf(ci).replace(`"X64","routeflow-lane"]`, `"X64"]`);
+const lanesToHosted = lanesOf(ci).replace(
+  `inputs.runner == 'self-hosted-lanes' && matrix.lane != 'chain' && fromJSON('["self-hosted","Linux","X64","routeflow-lane"]') || `,
+  "",
+);
+check(
+  "MX12d probes: a pool label dropped, or the switch removed, is red; an unreadable runs-on is null",
+  [
+    noLaneLabel !== lanesOf(ci) &&
+      JSON.stringify(runsOnMap(noLaneLabel)) !== JSON.stringify(runsOnMap(lanesJob)),
+    lanesToHosted !== lanesOf(ci) && runsOnMap(lanesToHosted)["self-hosted-lanes"] === undefined,
+    runsOnMap("    runs-on: ${{ inputs.runner == self-hosted-lanes || 'ubuntu-latest' }}"),
+  ],
+  [true, true, null],
+);
+// R-556: the chain lane's api type check peaks at about 12.3 GB (W-1570) and the pool runners are 9 GB
+// containers, so a self-hosted-lanes dispatch keeps chain on ubuntu-latest; only the 7 other lanes go
+// to the pool. The ephemeral self-hosted runner (16 GB, runs `full`) keeps every lane.
+const chainOnPool = lanesOf(ci).replace(" && matrix.lane != 'chain'", "");
+check(
+  "MX12e a self-hosted-lanes dispatch keeps the chain lane off the pool (it falls through to ubuntu-latest)",
+  [
+    runsOnMap(lanesJob)?.offRunner,
+    runsOnMap(lanesJob)?.default,
+    matrixFromWorkflow(ci).pr.includes("chain"),
+    // probe: the exception removed sends chain to the pool again, and is red
+    chainOnPool !== lanesOf(ci) && runsOnMap(chainOnPool)?.offRunner,
+  ],
+  [{ "self-hosted-lanes": "chain" }, "ubuntu-latest", true, undefined],
 );
 // -- W-1570: the chain lane runs turbo serially, with a named step timeout ----------------------------
 // The api type check (a 12 GB heap) beside api's type-aware lint and web tsc/lint starved the 16 GB
@@ -460,6 +687,30 @@ check(
   ],
   [false, false, false],
 );
+// A5 (infra review 2026-12-01): web's `tsc --noEmit` has no heap flag of its own and died at node's ~2 GB default
+// (exit 134, "heap out of memory") in the chain lane: 4 chain runs in 12 h, 2 of them on master. The chain lane
+// exports a default heap of min(CHECK_TYPES_HEAP_MB, 4096) for every other node in its (serial) verify; the api
+// type check still passes its own flag after NODE_OPTIONS, so its heap is unchanged.
+const nodeHeapFacts = (step) => {
+  const lines = step.split("\n");
+  const open = lines.findIndex((l) => /^ {10}if \[ "\$LANE" = chain \]; then$/.test(l));
+  const close = lines.findIndex((l, i) => i > open && /^ {10}fi$/.test(l));
+  const exp = lines.findIndex((l) => /^ {12}export CHECK_TYPES_HEAP_MB$/.test(l));
+  const node = lines.findIndex((l) =>
+    /^ {12}export NODE_OPTIONS="--max-old-space-size=\$\(\( CHECK_TYPES_HEAP_MB < 4096 \? CHECK_TYPES_HEAP_MB : 4096 \)\)"$/.test(
+      l,
+    ),
+  );
+  return open >= 0 && exp > open && node > exp && node < close;
+};
+check(
+  "MX14c the chain lane exports a node default heap of min(api heap, 4096) MB inside its chain block (web tsc OOM)",
+  [
+    nodeHeapFacts(verifyLane),
+    nodeHeapFacts(verifyLane.replace(/^ {12}export NODE_OPTIONS=.*\n/m, "")),
+  ],
+  [true, false],
+);
 check(
   "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",
   TURBO_TEST.slice(0, 4),
@@ -485,6 +736,29 @@ check(
   [/draft != true/.test(job("parity")), /dependabot\[bot\]/.test(job("parity"))],
   [true, true],
 );
+
+// REG-CISCOPE-7 (CI-SCOPE-1): the gates name jobs that exist. fleet requiredChecks are ci.yml jobs; master-green's
+// REQUIRED names are jobs in some workflow (light-check and tool-tests have their own). Red if Parity is ever folded.
+{
+  const jobNames = (text) => [...text.matchAll(/^ {4}name: (.+?)\s*$/gm)].map((m) => m[1]);
+  const wfDir = path.join(ROOT, ".github", "workflows");
+  const anyWorkflow = readdirSync(wfDir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .flatMap((f) => jobNames(readFileSync(path.join(wfDir, f), "utf8")));
+  const fleet = JSON.parse(
+    readFileSync(path.join(ROOT, "scripts", "fleet", "config.json"), "utf8"),
+  );
+  const { REQUIRED } = await import("./ci/master-green.mjs");
+  check(
+    "REG-CISCOPE-7 required check names exist as jobs (requiredChecks in ci.yml, master-green REQUIRED in a workflow)",
+    [
+      fleet.requiredChecks.filter((n) => !jobNames(ci).includes(n)),
+      REQUIRED.filter((n) => !anyWorkflow.includes(n)),
+      fleet.requiredChecks.length > 0 && REQUIRED.includes("Parity"),
+    ],
+    [[], [], true],
+  );
+}
 
 console.log(`ci-lanes self-test: ${total - failures} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

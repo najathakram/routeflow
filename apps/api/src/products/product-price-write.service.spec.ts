@@ -422,6 +422,59 @@ describe("ProductPriceWriteService.save", () => {
       expect(res.revision).toBe(4);
     });
 
+    describe("REG-B1581 a stale tier-2 Auto bit (an outside writer typed 30.00 and left the bit)", () => {
+      const staleWorld = (): Partial<World> => ({
+        product: {
+          ...makeWorld().product!,
+          unit: "Case",
+          unitsPerBox: 24,
+          pricePerUnit: "36.00",
+          priceTier2: "30.00",
+          priceTier3: "0.00",
+          priceTier4: "0.00",
+          priceTier5: "0.00",
+          packAuto: 2,
+        },
+        units: [],
+      });
+
+      it("a customer-only Save keeps priceTier2 30.00 and clears the bit", async () => {
+        const { world, service, grid } = build(staleWorld());
+        const r = await req(grid, {
+          patches: [],
+          customerMoves: [{ customerId: "c1", ref: "pack", tier: 1, from: 12, to: 13 }],
+        });
+        const res = await service.save(PRODUCT_ID, r, null);
+        expect(world.cups[0].price).toBe(13);
+        // today: 0.00 and 30 (the typed 30.00 became Retail)
+        expect(world.product!.priceTier2).toBe("30.00");
+        expect(world.product!.packAuto).toBe(28);
+        expect(res.revision).toBe(4);
+      });
+
+      it("edit tier 3 then Undo leaves tier 2 at 30.00", async () => {
+        const { world, service, grid } = build(staleWorld());
+        const saved = await service.save(PRODUCT_ID, await req(grid), "user-1");
+        expect(world.product!.priceTier3).toBe("10.50");
+        const g = await grid.get(PRODUCT_ID);
+        await service.undo(
+          PRODUCT_ID,
+          {
+            auditId: saved.auditId,
+            expectedRevision: g.revision,
+            expectedPriceState: g.priceState,
+          },
+          "user-1",
+        );
+        expect(world.product!.priceTier2).toBe("30.00");
+        expect(cellOf(await grid.get(PRODUCT_ID), "Case", 2)).toEqual({
+          tier: 2,
+          source: "set",
+          value: 30,
+        });
+      });
+    });
+
     it("a customer cell that moved since it was read is 409 and NOTHING is written", async () => {
       const { world, service, grid } = build();
       const r = await req(grid, {

@@ -434,7 +434,8 @@ export async function renderPlatformMails(): Promise<Out> {
   await (
     buyer as never as { issueVerificationEmail(a: unknown): Promise<unknown> }
   ).issueVerificationEmail({ id: "b1", email: "b@acme.test" });
-  await buyer.requestPasswordReset("b@acme.test");
+  // B1326: `requestPasswordReset` only queues the job; the job body `issuePasswordReset` renders the reset mail.
+  await buyer.issuePasswordReset("b@acme.test");
   buyerSent.forEach((s, i) => put(out, `buyer-${i}`, s));
 
   await renderLaneB1bMails(out);

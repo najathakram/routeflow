@@ -56,6 +56,8 @@ export const AdminAuditAction = {
   ADDON_CHECKOUT_ITEM_UNUSABLE: "ADDON_CHECKOUT_ITEM_UNUSABLE",
   /** A PAID checkout was refused because no Stripe customer / subscription row exists to verify it against. */
   STRIPE_PAID_CHECKOUT_NOT_APPLIED: "STRIPE_PAID_CHECKOUT_NOT_APPLIED",
+  /** B1153: a settled card checkout turned a manual-pay (bank transfer) business's manual invoicing off. */
+  STRIPE_CARD_REPLACED_MANUAL_PAY: "STRIPE_CARD_REPLACED_MANUAL_PAY",
   /** A checkout's bank debit (ACH) FAILED after the tenant was linked to its subscription: it was never activated by it. */
   STRIPE_ASYNC_PAYMENT_FAILED: "STRIPE_ASYNC_PAYMENT_FAILED",
   /** A checkout listed add-on SKUs that no recognised Stripe item carries: not billed, no second item created. */
@@ -113,6 +115,8 @@ export const AdminAuditAction = {
   RF_INVOICE_ISSUED: "RF_INVOICE_ISSUED",
   RF_INVOICE_NEEDS_PRICE: "RF_INVOICE_NEEDS_PRICE",
   RF_INVOICE_STALE_PERIOD: "RF_INVOICE_STALE_PERIOD",
+  // B1250: an issue attempt threw (a read or write failed); one notice per tenant per period.
+  RF_INVOICE_ISSUE_FAILED: "RF_INVOICE_ISSUE_FAILED",
   // Manual invoices due (PR2): the office's actions on an invoice, written in the action's transaction.
   RF_INVOICE_MARKED_PAID: "RF_INVOICE_MARKED_PAID",
   RF_INVOICE_REOPENED: "RF_INVOICE_REOPENED",
@@ -143,6 +147,9 @@ export const AdminAuditAction = {
   // R-2 (SA-1297): a super admin recorded a staff refund of a tenant's yearly payment (a record only; nothing moved). Written in
   // the same transaction as the refund.staff BillingEvent; meta = { invoiceId, providerRef, refundDate, message }.
   TENANT_STAFF_REFUND_RECORDED: "TENANT_STAFF_REFUND_RECORDED",
+  // B1659 link guard P1 (R-1649): the daily order/invoice check ran; ONE platform row per run (tenantId null), the job's memory
+  // for "new / still open / fixed". meta = ids and counts only, never a name or an amount.
+  OUT_OF_STEP_REPORT_RUN: "OUT_OF_STEP_REPORT_RUN",
 } as const;
 
 export type AdminAuditActionCode = (typeof AdminAuditAction)[keyof typeof AdminAuditAction];
@@ -173,6 +180,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   STRIPE_DUPLICATE_CHECKOUT: "Duplicate checkout (refund needed)",
   ADDON_CHECKOUT_ITEM_UNUSABLE: "Checkout add-on not billed (no usable quantity)",
   STRIPE_PAID_CHECKOUT_NOT_APPLIED: "Paid checkout not applied (reconcile in Stripe)",
+  STRIPE_CARD_REPLACED_MANUAL_PAY: "Card payment replaced manual invoicing (check open invoices)",
   STRIPE_ASYNC_PAYMENT_FAILED: "Bank debit failed (checkout not paid)",
   ADDON_CHECKOUT_ITEMS_UNRECOGNISED: "Checkout add-on items not recognised (check Stripe)",
   STRIPE_SUBSCRIPTION_NOT_FOUND: "Stripe subscription not found (check account/mode)",
@@ -186,6 +194,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   ADDON_MANUAL_INVOICE_STOP: "Add-on to stop invoicing manually",
   ADDON_NOT_BILLED_CATALOG_INVALID: "Add-on not billed (catalog setting invalid)",
   ADDON_INVARIANT_BROKEN: "Add-on invariant broken (check the tenant's add-ons)",
+  OUT_OF_STEP_REPORT_RUN: "Daily order and invoice check ran (ids and counts only)",
   ADDON_PRICED_NOT_BILLED: "Add-on priced but not billed by card (set up its billing)",
   ADDON_STRANDED_ITEM_REMOVED: "Stranded add-on card item removed (customer credited)",
   ADDON_STRANDED_ITEM_STUCK: "Stranded add-on card item not removed (reconcile in Stripe)",
@@ -211,6 +220,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   RF_INVOICE_ISSUED: "RouteFlow invoice issued",
   RF_INVOICE_NEEDS_PRICE: "RouteFlow invoice not issued (no price)",
   RF_INVOICE_STALE_PERIOD: "RouteFlow invoice not issued (stale period)",
+  RF_INVOICE_ISSUE_FAILED: "RouteFlow invoice not issued (issue failed)",
   RF_INVOICE_MARKED_PAID: "RouteFlow invoice marked paid",
   RF_INVOICE_REOPENED: "RouteFlow invoice reopened",
   RF_INVOICE_VOIDED: "RouteFlow invoice voided",

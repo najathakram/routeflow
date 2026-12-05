@@ -17,7 +17,7 @@
 // scripts/verify-turbo.self-test.mjs is the proof.
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { scrubbedGitEnv } from "./check-git-hooks.mjs";
 
 // The campaign ledger folder. Exported so other classifiers (scripts/lib/verify-chain.mjs) name it through
@@ -271,16 +271,45 @@ export const FAST_VERIFY_BANNER =
 
 const TRUNK = new Set(["master", "main", "HEAD"]);
 
+/**
+ * R-1410 (#4949): the branch a verify run is judged by. A detached fleet tree reads "HEAD"; the pre-push hook exports the
+ * branch it is PUSHING as RF_VERIFY_BRANCH (verify-mode-current.mjs), and only a detached checkout takes it. A named
+ * checkout keeps its own name, and a pushed trunk name stays trunk (full). Never under CI, so CI cannot be narrowed by it.
+ */
+export function resolveVerifyBranch(branch, env = process.env) {
+  if (branch !== "HEAD" || env.CI) return branch;
+  const pushed = String(env.RF_VERIFY_BRANCH ?? "").trim();
+  return pushed && pushed !== "HEAD" ? pushed : branch;
+}
+
 export function wantsFastVerify({ env = process.env, branch } = {}) {
   if (env.CI) return false;
   if (env.FULL_VERIFY === "1") return false;
-  if (!branch || TRUNK.has(branch)) return false;
+  const b = resolveVerifyBranch(branch, env);
+  if (!b || TRUNK.has(b)) return false;
   return true;
 }
 
 export function isFastMode(env = process.env) {
   return env.RF_VERIFY_MODE === "fast" && !env.CI && env.FULL_VERIFY !== "1";
 }
+
+/**
+ * STATIC VERIFY (B1, owner box 2026-12-01 "Should Jest move to CI ... keeping type checks and lint in the local check?"
+ * -> "Yes, move to CI"). The switch the hook exports from scripts/verify-mode.mjs on a feature branch: check-types
+ * (api's IS the spec type ratchet) and lint for the affected scope, no Jest at all; CI runs every suite and a merge
+ * still needs every CI check green. Exactly RF_VERIFY_MODE=static, never under CI or FULL_VERIFY=1, like isFastMode.
+ */
+export function isStaticMode(env = process.env) {
+  return env.RF_VERIFY_MODE === "static" && !env.CI && env.FULL_VERIFY !== "1";
+}
+
+export const STATIC_VERIFY_BANNER =
+  "STATIC VERIFY (owner 2026-12-01): type checks + lint for affected workspaces, plus every *.pin.spec and the named walkers (no-bare-cron, REPO_WIDE_PINS); every other Jest suite, other repo-scan tripwires included, runs in CI only. FULL_VERIFY=1 runs everything; RF_VERIFY_JEST=1 adds the related tests.";
+
+/** The last line of a static run (and of the hook's skip line): a types+lint pass is not a merge-ready claim. */
+export const STATIC_NOT_PROOF_LINE =
+  "static: not proof (type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI, which must be green before a merge)";
 
 /**
  * "A fast push is not proof" (lead ruling 2026-10-28). Three PRs passed a fast push while red on a
@@ -545,29 +574,50 @@ export function changedFilesSince(root, base = "origin/master") {
  * run). CI, master/main and a detached HEAD are always full, and so is any diff that cannot be
  * computed. `probe` ({ branch, files }) is a test seam for those two git reads — plain
  * parameters, never environment, so there is no ambient switch that can quietly narrow a run.
+ * CI-SCOPE-1: `input.prBase` (40-hex; only the chain lane's pull_request run passes it, via prScopeInput) is the
+ * one explicit CI input. It skips the CI and branch rules, diffs prBase..HEAD (the tested merge; right for a
+ * stacked PR) and skips stale widening (that lane runs no jest). FULL_PATTERNS and PULLS_IN still apply.
  */
-export function decideScope(root, env = process.env, probe = {}) {
+export function decideScope(root, env = process.env, probe = {}, input = {}) {
   if (env.FULL_VERIFY === "1") return { mode: "full", reason: "FULL_VERIFY=1" };
-  if (env.CI) return { mode: "full", reason: "CI" };
-  // `in`, not `??`: an explicit probe value of null/undefined MEANS "uncomputable" (the S6e case) —
-  // `??` treated it as "not supplied" and fell through to the real repo's diff.
-  const branch =
-    "branch" in probe ? probe.branch : git(root, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
-  if (!branch || branch === "master" || branch === "main" || branch === "HEAD") {
-    return { mode: "full", reason: `branch ${branch || "unknown"}` };
+  const prBase = SHA40.test(input.prBase ?? "") ? input.prBase : null;
+  if (!prBase) {
+    if (env.CI) return { mode: "full", reason: "CI" };
+    // `in`, not `??`: an explicit probe value of null/undefined MEANS "uncomputable" (the S6e case) —
+    // `??` treated it as "not supplied" and fell through to the real repo's diff.
+    const branch = resolveVerifyBranch(
+      "branch" in probe ? probe.branch : git(root, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim(),
+      env,
+    );
+    if (!branch || branch === "master" || branch === "main" || branch === "HEAD") {
+      return { mode: "full", reason: `branch ${branch || "unknown"}` };
+    }
   }
-  const files = "files" in probe ? probe.files : changedFilesSince(root);
-  if (files === null) return { mode: "full", reason: "cannot diff against origin/master" };
+  const files =
+    "files" in probe
+      ? probe.files
+      : prBase
+        ? gitLines(git(root, ["diff", "--name-only", "--no-renames", prBase, "HEAD"]))
+        : changedFilesSince(root);
+  if (files === null)
+    return { mode: "full", reason: `cannot diff against ${prBase ?? "origin/master"}` };
   const workspaces = loadWorkspaces(root);
-  const scope = chooseScope(root, env, probe, files, workspaces);
+  const scope = withImporters(
+    root,
+    chooseScope(root, env, probe, files, workspaces, prBase),
+    files,
+    workspaces,
+  );
   // Only a scoped decision can use the answer (a full run already covers every workspace), so a
   // diff that tripped a FULL pattern never pays the spawn. `probe.stale` is the same kind of test
   // seam as branch/files: the workspaces whose campaign report is refused (see staleWorkspaces).
   if (scope.mode !== "scoped") return scope;
+  if (prBase) return { ...withStale(scope, []), prBase };
   // FAST VERIFY (isFastMode): local runs execute related tests only, and campaign-check defers report
   // coverage to CI, so a stale report is no reason to widen the run — and the --print-stale spawn is
   // skipped outright. Outside fast mode this is exactly the previous behaviour.
-  if (isFastMode(env)) return withStale(scope, []);
+  // STATIC VERIFY runs no scoped jest at all (only the repo-wide scan pins), so the same holds.
+  if (isFastMode(env) || isStaticMode(env)) return withStale(scope, []);
   const stale = "stale" in probe ? probe.stale : staleWorkspaces(root, workspaces);
   return withStale(scope, stale);
 }
@@ -578,12 +628,12 @@ export function decideScope(root, env = process.env, probe = {}) {
  * list, so it cannot answer for invented files). Otherwise Turbo's affected filter against the merge-base, with one
  * printed line naming the source.
  */
-function chooseScope(root, env, probe, files, workspaces) {
+function chooseScope(root, env, probe, files, workspaces, prBase) {
   if (usesOldScope(env))
     return withSource(computeScope(files, workspaces), `old graph (${OLD_SCOPE_ENV}=1)`);
   if ("affected" in probe) return scopeFromAffected(files, workspaces, probe.affected);
   if ("files" in probe) return computeScope(files, workspaces);
-  const base = mergeBaseSha(root);
+  const base = prBase ?? mergeBaseSha(root);
   const scope = scopeFromAffected(files, workspaces, turboAffected(root, { base }));
   if (scope.mode === "scoped")
     console.log(
@@ -591,6 +641,58 @@ function chooseScope(root, env, probe, files, workspaces) {
         `${OLD_SCOPE_ENV}=1 uses the old graph until 2026-12-14.`,
     );
   return scope;
+}
+
+const SHA40 = /^[0-9a-f]{40}$/;
+const gitLines = (out) => (out === null ? null : out.split("\n").filter(Boolean));
+const IMPORT_EXT = /\.(d\.ts|[cm]?[jt]sx?)$/;
+
+/** CI-SCOPE-1: the PR input, read once by verify-turbo. Honoured only under CI and only as a 40-hex sha. */
+export function prScopeInput(env) {
+  const base = env.RF_VERIFY_PR_BASE ?? "";
+  return env.CI && SHA40.test(base) ? { prBase: base } : {};
+}
+
+/**
+ * A workspace that imports a changed file by a RELATIVE path from outside that file's workspace (an api spec importing
+ * ../../../web/lib/payment-due) joins a scoped run: no package graph sees that edge. One `git grep` over imports that
+ * climb two or more levels; an unreadable answer fails closed (full).
+ */
+export function withImporters(root, scope, files, workspaces) {
+  if (scope.mode !== "scoped" || !files.length) return scope;
+  const r = spawnSync(
+    "git",
+    ["grep", "-I", "-o", "-E", "['\"](\\.\\./){2,}[^'\"]+['\"]", "--", "apps", "packages"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: cleanGitEnv(),
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  if (r.error || r.status > 1) return { mode: "full", reason: "cannot read relative imports" };
+  const wsOf = (p) => workspaces.find((w) => p.startsWith(`${w.dir}/`))?.name;
+  const stems = new Set();
+  for (const f of files) {
+    const stem = f.replace(/\\/g, "/").replace(IMPORT_EXT, "");
+    stems.add(stem);
+    if (stem.endsWith("/index")) stems.add(stem.slice(0, -"/index".length));
+  }
+  const added = new Set();
+  for (const line of r.stdout.split("\n")) {
+    const m = /^([^:]+):['"](.+)['"]$/.exec(line);
+    if (!m) continue;
+    const target = posix.join(posix.dirname(m[1]), m[2]).replace(IMPORT_EXT, "");
+    const from = wsOf(m[1]);
+    if (from && stems.has(target) && wsOf(target) !== from && !scope.workspaces.includes(from))
+      added.add(from);
+  }
+  if (!added.size) return scope;
+  return {
+    ...scope,
+    workspaces: [...scope.workspaces, ...added].sort(),
+    importedBy: [...added].sort(),
+  };
 }
 
 const withSource = (scope, source) => (scope.mode === "scoped" ? { ...scope, source } : scope);

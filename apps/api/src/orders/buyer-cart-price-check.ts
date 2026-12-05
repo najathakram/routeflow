@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
-import { effectiveBuyerPrice, getTierPrice } from "@routeflow/pricing";
+import { buyerShownPrice } from "./units-prices-v2";
 
 /**
  * RF-198 price-race check, lifted VERBATIM out of `OrdersService.create()` (units_v1 step 4b-2b
@@ -35,13 +35,12 @@ export function assertBuyerCartPricesCurrent(args: {
       const tierForProduct = cpMap.get(item.productId) ?? defaultTier;
       // Compare against the customer's EFFECTIVE price (tier or sticky upsell) so
       // a legitimately-upsold cart doesn't 409 at checkout.
-      const currentPrice =
-        args.layerOf?.(item.productId)?.price ??
-        effectiveBuyerPrice(
-          Number(getTierPrice(product, tierForProduct)),
-          Number(product.pricePerUnit),
-          priceHistory[item.productId]?.stickyPrice ?? null,
-        );
+      const currentPrice = buyerShownPrice(
+        args.layerOf?.(item.productId),
+        product,
+        tierForProduct,
+        priceHistory,
+      );
       if (Math.abs(currentPrice - item.unitPrice) > 0.01) {
         changedItems.push({
           productId: item.productId,

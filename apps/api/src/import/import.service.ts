@@ -12,6 +12,7 @@ import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportSkippedColumn,
+  InventoryImportResult,
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -53,10 +54,16 @@ import {
 } from "./import-payment-status";
 import { parseImportMoney, parseImportNumber } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
-import { ImportEntityType, InvoiceStatus, MovementType, Prisma, UserRole } from "@prisma/client";
-import { STOCK_TX_OPTIONS } from "../common/product-locks";
-import { applyStockMovements, type LockedStock } from "../inventory/stock-movements";
-import { retryStockTx } from "../common/tx-retry";
+import { ImportEntityType, InvoiceStatus, UserRole } from "@prisma/client";
+import { importInventory, type InventoryImportOptions } from "./inventory-import";
+import {
+  PRICE_PACK_CHANGED_WARNING,
+  isPackAnchoredPrice,
+  packChangedSinceExport,
+  splitReadOnlyColumns,
+} from "./product-export-round-trip";
+import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
+import * as ladder from "./import-price-ladder";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -120,13 +127,6 @@ export interface ImportRowPlan {
   family?: ImportFamilyRowInfo;
 }
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
-import {
-  assertBarcodeAvailable,
-  lockBarcodeCodes,
-  mapBarcodeUniqueViolation,
-  syncProductBarcodesFromLegacy,
-} from "../products/product-catalog-sync";
-import { claimCodes, codeClaims } from "../products/product-code-release";
 import { writeRestrictedLinesAudit } from "../selling-restrictions/restricted-lines-flag";
 import {
   markImportedRestrictedLines,
@@ -134,13 +134,9 @@ import {
   type ImportRestrictedLine,
 } from "./import-restriction-marker";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { costAbovePiecePrice } from "../products/pack-intro-cost-check";
-import {
-  PACK_COST_ABOVE_PIECE_WARNING,
-  packCostAbovePieceCount,
-  withImportPackReading,
-} from "./import-pack-reading";
+import { packCostAbovePieceCount, withImportPackReading } from "./import-pack-reading";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { skipDeniedGatedColumns } from "./import-gated-columns";
@@ -1615,6 +1611,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: existing.id },
                 data: { status, dueDate, paidAt },
@@ -1707,6 +1706,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: prior.id },
                 data: { status, dueDate, paidAt },
@@ -2568,6 +2570,8 @@ export class ImportService {
       fileName?: string;
       /** The HTTP apply sets this: a regrouping apply over IMPORT_FAMILY_SYNC_MAX_ROWS is queued instead of run inline. */
       allowBackground?: boolean;
+      /** W-1504 R9: the platform admin running the import under impersonation; carried onto its audit rows. */
+      impersonatedBy?: string | null;
       /** Rows walked so far / total (the background job reports it as progress). */
       onProgress?: (
         done: number,
@@ -2595,6 +2599,7 @@ export class ImportService {
     queued?: { jobId: string; rows: number };
   }> {
     const dryRun = !!opts?.dryRun;
+    const impersonatedBy = opts?.impersonatedBy ?? null;
     const rawRows = this.parseCsv(buffer);
     const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
     // ── SA-1193 K1: file-level entitlement gates — BEFORE any write-capable query, identical in dryRun and real. Every
@@ -2657,7 +2662,10 @@ export class ImportService {
     const errors: string[] = [];
     const rowPlans: ImportRowPlan[] = [];
     const skippedRows: { row: number; label: string; reason: string }[] = [];
-    const warnings: string[] = [];
+    // B1567 PR-3 (Q5-O2): the export's read-only columns are named once, never as unknown.
+    const { unknownColumns, readOnlyWarning } = splitReadOnlyColumns(resolved.unknownColumns);
+    const warnings: string[] = readOnlyWarning ? [readOnlyWarning] : [];
+    const priceAnchored = isPackAnchoredPrice(resolved.byField.pricePerUnit);
     let packCostAbovePiece = 0;
 
     // Parse every row up front so an in-file name-ambiguity pre-scan can run before matching.
@@ -2690,6 +2698,7 @@ export class ImportService {
     ) {
       const { jobId } = await this.productImportJobs.enqueue({
         userId,
+        impersonatedBy,
         fileName: opts.fileName,
         buffer,
       });
@@ -2703,7 +2712,7 @@ export class ImportService {
         rows: [],
         skippedRows: [],
         warnings: [],
-        unknownColumns: resolved.unknownColumns,
+        unknownColumns,
         skippedColumns,
         dryRun: false,
         queued: { jobId, rows: famCellCount },
@@ -2781,6 +2790,8 @@ export class ImportService {
     const claimedKeys = new Map<string, number>();
     const claimedNames = new Map<string, { row: number; sku: string | null }>();
     const claimedProductIds = new Map<string, number>();
+    const catalog = productsImportCatalog(this.prisma);
+    const familyTiers = new Map<string, Record<string, unknown> | null>(); // B1580: a family's tiers, read once
     // new families this file creates, by lower-cased name: the name is claimed once, for the family's own rows
     const claimedFamilies = new Set<string>();
     let anyWrite = false;
@@ -2810,6 +2821,7 @@ export class ImportService {
       if (!dryRun && this.familyImport) {
         await this.familyImport.recordApplied({
           actorId: userId,
+          impersonatedBy,
           fileName: opts?.fileName,
           counts: { created, updated, unchanged, skipped },
           summary,
@@ -2882,12 +2894,10 @@ export class ImportService {
 
         for (const k of rowKeys) claimedKeys.set(k, rowNumber);
 
-        // Matching: exact trimmed SKU → exact barcode → normalized name.
-        // SKU and barcode are unique per tenant as stored (case-sensitive), so they match exactly.
+        // B1567 PR-3 (C10): Product ID, then SKU / barcode (case-insensitive), then name, on the one resolver
+        // (products-import-match.ts). SA-823: a Family row was matched in the planner (a name never regroups).
         let existing: any = null;
-        // SA-823: a Family row was matched by id / SKU / barcode in the planner (a name never regroups); a Product ID
-        // cell is the strongest key on any row. Either way the SKU / barcode / name fallbacks below are bypassed.
-        let keyMatched = false;
+        let keep = { keepName: false, keepSku: false };
         if (fam) {
           if (fam.skip !== undefined) {
             skipRow(fam.skip);
@@ -2905,58 +2915,28 @@ export class ImportService {
             claimedFamilies.add(familyKey);
           }
           existing = fam.existing;
-          keyMatched = true;
-        } else if (famCell.id) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { id: famCell.id } });
-          if (!existing) {
-            skipRow(
-              "That Product ID isn't in this business. Check the Product ID column, or use the SKU.",
-            );
-            continue;
-          }
-          keyMatched = true;
-        }
-        if (!keyMatched && sku) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { sku } });
-        }
-        if (!keyMatched && !existing && barcode) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { barcode } });
-          // W1 (mirrors I1): the row's SKU missed, and the product its barcode found carries a
-          // DIFFERENT SKU — rewriting it would be an identity change, never an import update.
-          if (existing && sku && existing.sku && existing.sku !== sku) {
-            skipRow(
-              "SKU differs from the product matched by barcode; change SKUs in the product editor",
-            );
-            continue;
-          }
-        }
-        if (!keyMatched && !existing && name) {
-          const claimedName = claimedNames.get(normalizeNameKey(name));
-          if (claimedName) {
-            if (sku && claimedName.sku && claimedName.sku !== sku) {
-              skipRow(`SKU ${sku} not found; name matches a product with SKU ${claimedName.sku}`);
-            } else {
-              skipRow(`duplicate of row ${claimedName.row}`);
+        } else {
+          let found = matchByKeys(await catalog(), { id: famCell.id, sku, barcode });
+          if (found.kind === "none" && name) {
+            const claimedName = claimedNames.get(normalizeNameKey(name));
+            if (claimedName) {
+              if (sku && claimedName.sku && claimedName.sku !== sku) {
+                skipRow(`SKU ${sku} not found; name matches a product with SKU ${claimedName.sku}`);
+              } else {
+                skipRow(`duplicate of row ${claimedName.row}`);
+              }
+              continue;
             }
+            found = matchByName(await catalog(), name, sku);
+          }
+          if (found.kind === "skip") {
+            skipRow(found.reason);
             continue;
           }
-          // A name is only a key when exactly one product carries it (variants can share one).
-          const byName = await this.prisma.forTenant().product.findMany({
-            where: { name: { equals: name, mode: "insensitive" } },
-            take: 2,
-          });
-          if (byName.length > 1) {
-            skipRow(`ambiguous name (${byName.length}+ products match)`);
-            continue;
+          if (found.kind === "match") {
+            existing = await this.prisma.forTenant().product.findFirst({ where: { id: found.id } });
+            keep = found;
           }
-          const nameMatch = byName[0] ?? null;
-          // I1: a row whose SKU is present but unmatched must NOT silently rewrite a DIFFERENT
-          // product's SKU via a name fallback — that is an identity change, not an update.
-          if (nameMatch && sku && nameMatch.sku && nameMatch.sku !== sku) {
-            skipRow(`SKU ${sku} not found; name matches a product with SKU ${nameMatch.sku}`);
-            continue;
-          }
-          existing = nameMatch;
         }
 
         if (existing) {
@@ -2972,7 +2952,7 @@ export class ImportService {
             const key = value ? `${kind}:${String(value).toLowerCase()}` : null;
             if (key && !claimedKeys.has(key)) claimedKeys.set(key, rowNumber);
           }
-          const nameAfter = fam ? fam.label : name || existing.name;
+          const nameAfter = fam ? fam.label : (!keep.keepName && name) || existing.name;
           if (nameAfter) {
             claimedNames.set(normalizeNameKey(nameAfter), {
               row: rowNumber,
@@ -2989,12 +2969,7 @@ export class ImportService {
             if (field === "unitsPerBox") {
               const existingVal = existing.unitsPerBox;
               if (existingVal === null || existingVal === undefined) {
-                changes.unitsPerBox = newVal;
-                // SA-961 R1 (informational, nothing written): a cost above price / N was entered per box.
-                if (costAbovePiecePrice(existing, Number(newVal))) {
-                  rowWarnings.push(PACK_COST_ABOVE_PIECE_WARNING);
-                  packCostAbovePiece += 1;
-                }
+                changes.unitsPerBox = newVal; // SA-961 R1: what it keeps is said after the loop (S2)
               } else if (Number(existingVal) !== Number(newVal)) {
                 // SA-284 (d): a differing pack size skips the WHOLE row, never a partial update.
                 packSkipReason = "pack changes are made in the product editor";
@@ -3050,8 +3025,20 @@ export class ImportService {
             skipRow(packSkipReason);
             continue;
           }
+          if (
+            priceAnchored &&
+            "pricePerUnit" in changes &&
+            packChangedSinceExport(
+              parsed.values.unitsPerBox,
+              changes.unitsPerBox ?? existing.unitsPerBox,
+            ) // R-1128: pack after this row
+          ) {
+            delete changes.pricePerUnit; // the price only; the row's other cells still apply
+            rowWarnings.push(PRICE_PACK_CHANGED_WARNING);
+          }
           // SA-823: on a Family row the variant label (not the Item Name cell) is what the name becomes.
-          if (fam) delete changes.name;
+          if (fam || keep.keepName) delete changes.name;
+          if (keep.keepSku) delete changes.sku;
           const regroup =
             !!fam &&
             !(
@@ -3059,6 +3046,16 @@ export class ImportService {
               existing.parentProductId === fam.target.id &&
               existing.name === fam.label
             );
+          // SA-961 R1, S2, B1580 (informational, nothing written): a pack kept as is, tiers moved or left above the Rate
+          const notes = await ladder.updateRowNotes(this.prisma, {
+            existing,
+            changes,
+            values: parsed.values,
+            regroup,
+            flagged: await this.productsService.unitsPricesFlagged?.(),
+          });
+          rowWarnings.push(...notes.warnings);
+          if (notes.costAbove) packCostAbovePiece += 1;
 
           for (const w of rowWarnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
           const withWarnings = rowWarnings.length > 0 ? { warnings: rowWarnings } : {};
@@ -3104,6 +3101,7 @@ export class ImportService {
           for (const [field, to] of Object.entries(changes)) {
             plannedChanges[field] = { from: (existing as any)[field] ?? null, to };
           }
+          Object.assign(plannedChanges, notes.moved); // B1580: every tier the Rate write moves
           if (fam && regroup) {
             if (existing.name !== fam.label) {
               plannedChanges.name = { from: existing.name ?? null, to: fam.label };
@@ -3145,6 +3143,7 @@ export class ImportService {
               await this.productsService.assignToParent(existing.id, familyId, fam.label, {
                 via: "import",
                 actorId: userId,
+                impersonatedBy,
                 suppressEmit: true,
                 extraChanges: withImportPackReading(changes),
               });
@@ -3158,6 +3157,11 @@ export class ImportService {
                   packPrecondition: "internal",
                   reparentVia: "import",
                   suppressEmit: true,
+                  // W-1504 R9: a cost cell that changes the product writes its product.cost-changed row (via IMPORT)
+                  // in this product's update transaction, naming the importing user.
+                  actorId: userId,
+                  impersonatedBy,
+                  costVia: "IMPORT",
                 },
               );
               anyWrite = true;
@@ -3210,11 +3214,20 @@ export class ImportService {
           if (to !== undefined) createdPlan[field] = { from: null, to };
         }
         if (fam) createdPlan.family = { from: null, to: fam.target.name };
+        const createNotes = await ladder.createRowNotes(this.prisma, {
+          familyId: fam ? fam.target.id : null,
+          dto,
+          families: familyTiers,
+        });
+        if (createNotes.costAbove) packCostAbovePiece += 1;
+        Object.assign(createdPlan, createNotes.inherited);
+        for (const w of createNotes.warnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
           label: name || createName,
           action: "create",
           changes: createdPlan,
+          ...(createNotes.warnings.length > 0 ? { warnings: createNotes.warnings } : {}),
           ...(fam ? { family: fam.info } : {}),
         };
         rowPlans.push(createPlan);
@@ -3283,206 +3296,29 @@ export class ImportService {
       rows: rowPlans,
       skippedRows,
       warnings,
-      unknownColumns: resolved.unknownColumns,
+      unknownColumns,
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),
     };
   }
 
-  /**
-   * Import stock levels from Zoho Stock Summary Report CSV.
-   * Columns: Item Name, SKU, Opening Stock, Quantity In, Quantity Out, Closing Stock
-   *
-   * For each row:
-   *  - Find product by barcode (SKU) or name
-   *  - Create product if not found (using Closing Stock as initial stock)
-   *  - Update currentStock to Closing Stock value
-   */
-  async importInventory(
+  /** Stock levels import (preview with `dryRun`, then commit); the logic lives in inventory-import.ts. */
+  importInventory(
     buffer: Buffer,
     userId: string,
-  ): Promise<{ updated: number; created: number; skipped: number; errors: string[] }> {
-    const rows = this.parseCsv(buffer);
-    let updated = 0,
-      created = 0,
-      skipped = 0;
-    const errors: string[] = [];
-
-    for (const row of rows) {
-      const name = (row["Item Name"] || "").trim();
-      if (!name) {
-        skipped++;
-        continue;
-      }
-
-      // Skip summary/header rows (e.g. "Purchase Invoice" with comma-formatted numbers)
-      const rawSku = (row["SKU"] || "").trim();
-      // If SKU contains commas it's a formatted number (not a real barcode) — skip
-      if (rawSku.includes(",")) {
-        skipped++;
-        continue;
-      }
-
-      // Parse closing stock — handle comma-formatted values like "2,100.00"
-      const closingStock = parseImportNumber(row["Closing Stock"] || "0");
-      if (isNaN(closingStock)) {
-        skipped++;
-        continue;
-      }
-
-      // Detect summary rows: names like "Purchase Invoice" with no barcode and big stock numbers
-      const lowerName = name.toLowerCase();
-      if (
-        !rawSku &&
-        (lowerName.includes("invoice") ||
-          lowerName.includes("purchase") ||
-          lowerName.includes("account"))
-      ) {
-        skipped++;
-        continue;
-      }
-
-      try {
-        // Try to find existing product by barcode first, then by name
-        let product = rawSku
-          ? await this.prisma
-              .forTenant()
-              .product.findFirst({ where: { OR: [{ barcode: rawSku }, { sku: rawSku }] } })
-          : null;
-
-        if (!product) {
-          product = await this.prisma.forTenant().product.findFirst({
-            where: { name: { equals: name, mode: "insensitive" } },
-          });
-        }
-
-        if (product) {
-          // B568: the counter move and its ADJUSTMENT row are ONE stock transaction, taken under the Product row
-          // lock, from the LOCKED stock (a sale that committed after the pre-read above must survive: the delta is
-          // `closing - locked`, written as an increment). A movement failure rolls the counter back with it.
-          // Positive deltas still open no StockLot (unchanged; filed as a follow-up).
-          const productId = product.id;
-          const syncTenantId = this.prisma.getTenantId();
-          await retryStockTx("import.importInventory", () =>
-            this.prisma.tenantTransaction(async (tx: any) => {
-              // SA-927: lock, locked read and the ADJUSTMENT row are the one writer's job. The delta is
-              // `closing - locked` (computed from the locked counter, so a sale that committed after
-              // the pre-read above survives); a zero delta writes nothing. A movement failure rolls the
-              // counter back with it. Positive deltas still open no StockLot (unchanged).
-              await applyStockMovements(
-                tx,
-                syncTenantId as string,
-                (lockedRows) => [
-                  {
-                    productId,
-                    type: MovementType.ADJUSTMENT,
-                    quantity: new Prisma.Decimal(closingStock).minus(
-                      (lockedRows.get(productId) as LockedStock).currentStock,
-                    ),
-                    average: "keep",
-                    notes: "Zoho stock sync",
-                    performedById: userId,
-                  },
-                ],
-                { productIds: [productId] },
-              );
-            }, STOCK_TX_OPTIONS),
-          );
-          updated++;
-        } else {
-          // B964-2: a NEW product's name is written here; a formula-led one rejects THIS row (a matched existing product
-          // only has its stock updated above, so a legacy name never blocks a sync).
-          const nameViolation = productNameViolation({ name });
-          if (nameViolation) {
-            skipped++;
-            errors.push(`${name}: ${nameViolation}`);
-            continue;
-          }
-          // Create new product with this stock level. B562 follow-up: writing
-          // the opening balance straight onto currentStock with no
-          // StockMovement would permanently "gap" this product's ledger —
-          // inventory.service.ts's replayProduct has no record of where the
-          // stock came from, so it would refuse EVERY future backdated
-          // purchase/adjustment on it. Model the opening stock as a PURCHASE
-          // movement instead (like a real recordPurchase would), atomically
-          // with the product create, so the replay treats it as a legitimate
-          // baseline rather than a gap. No cost column exists in this CSV, so
-          // the movement carries no unitCost — it fixes the quantity gap only.
-          const tenantIdForZoho = this.prisma.getTenantId();
-          if (!tenantIdForZoho) throw new BadRequestException("No tenant context");
-          const zohoBarcode = rawSku || null;
-          await this.prisma.tenantTransaction(async (tx: any) => {
-            // #2717 M1 (SA-572b Q4/Q6): lock+check BEFORE the create, same pattern as
-            // products.service.ts create().
-            if (zohoBarcode) {
-              await lockBarcodeCodes(tx, tenantIdForZoho, [zohoBarcode]);
-              // SA-603a: lock -> claim -> check -> create. A code an INACTIVE product still holds is released here
-              // (audited); an ACTIVE holder is a 409. (barcode and sku are the same code on this path.)
-              await claimCodes(tx, {
-                tenantId: tenantIdForZoho,
-                productId: null,
-                actorId: null,
-                codes: codeClaims({ barcode: zohoBarcode, sku: zohoBarcode }, null),
-              });
-              await assertBarcodeAvailable(tx, {
-                tenantId: tenantIdForZoho,
-                productId: null,
-                code: zohoBarcode,
-              });
-            }
-            let createdProduct: { id: string };
-            try {
-              createdProduct = await tx.product.create({
-                data: {
-                  name,
-                  barcode: zohoBarcode,
-                  sku: rawSku || null,
-                  // currentStock keeps its default 0; the helper books the opening row (SA-927).
-                  pricePerUnit: 0,
-                  unit: "unit",
-                  isActive: true,
-                },
-              });
-            } catch (e) {
-              mapBarcodeUniqueViolation(e, zohoBarcode ?? "");
-            }
-            if (closingStock !== 0) {
-              // SA-927a: the opening PURCHASE row goes through the one writer, which stamps
-              // stockAfter = closingStock. No unitCost and "keep" average, so avgCostAfter / unitCost /
-              // Product.averageCost stay NULL (this CSV has no cost column).
-              await applyStockMovements(
-                tx,
-                tenantIdForZoho,
-                [
-                  {
-                    productId: createdProduct.id,
-                    type: MovementType.PURCHASE,
-                    quantity: closingStock,
-                    average: "keep",
-                    notes: "Opening stock (Zoho import)",
-                    performedById: userId,
-                  },
-                ],
-                { productIds: [createdProduct.id] },
-              );
-            }
-            await syncProductBarcodesFromLegacy(tx, {
-              tenantId: tenantIdForZoho,
-              productId: createdProduct.id,
-              barcode: zohoBarcode,
-              unitsPerBox: null,
-            });
-          });
-          created++;
-        }
-      } catch (e: any) {
-        this.pushRowError(errors, name, e);
-        skipped++;
-      }
-    }
-
-    return { updated, created, skipped, errors };
+    opts: InventoryImportOptions = {},
+  ): Promise<InventoryImportResult> {
+    return importInventory(
+      {
+        prisma: this.prisma,
+        parseCsv: (b) => this.parseCsv(b),
+        pushRowError: (errors, label, e) => this.pushRowError(errors, label, e),
+      },
+      buffer,
+      userId,
+      opts,
+    );
   }
 
   /**

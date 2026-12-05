@@ -104,7 +104,7 @@ describeDb(
     /** An order on a started run (so a change request is allowed) with one clean line, plus the driver's run/stop. */
     async function seedDoorOrder() {
       const route = await raw.route.create({
-        data: { name: `r-${RUN}-${randomUUID().slice(0, 4)}`, tenantId: w.tenantId } as any,
+        data: { name: `r-${RUN}-${randomUUID()}`, tenantId: w.tenantId } as any,
       });
       const routeStop = await raw.routeStop.create({
         data: {

@@ -9,7 +9,8 @@
  * 25/465/587/2525 (never mailpit's 1025), and `requireTLS` (port 587 only) is not exercised.
  *
  * Collected only by `jest.smtp.config.js` (`.smtp.spec.ts$`); run it with `npm run
- * local:test:smtp` (also chained into `npm run local:validate:features`). A run that cannot reach
+ * local:test:smtp` (also chained into `npm run local:validate:features`). In CI it runs in
+ * .github/workflows/smtp-specs.yml against its own mailpit (W-1561). A run that cannot reach
  * mailpit FAILS — there is no skip path — and `requireLocalSmtp()` refuses any non-local target.
  * Every message uses a unique subject token so parallel local runs never read each other's mail;
  * `afterEach` deletes exactly the messages this file created.
@@ -83,6 +84,10 @@ function makeService(
       findFirst: () => Promise.resolve({ businessName: BUSINESS, customerEmail: REPLY_TO }),
     },
     user: { findFirst: () => Promise.resolve(null) },
+    // The mail wall (#4551) reads the request's business class for a non-platform send with tenantId null.
+    // An ordinary business: the wall lets it through. Without this the read throws, the send is held, and
+    // every delivery case fails; the lane had no CI run (W-1561), so that went unseen.
+    tenant: { findUnique: () => Promise.resolve({ class: "PRODUCTION" }) },
   } as never;
   const encryption = { decrypt: (v: string) => v } as never;
   const mailboxSend = {

@@ -12,7 +12,9 @@
  * collects, per file, every string-literal GROUP that reads as a set of statuses:
  *   - an array literal (so `new Set([...])`, `[...] as const` and `.includes` receivers are all seen),
  *   - an `||` chain of `x === "STATUS"` comparisons,
- *   - a run of `case "STATUS":` clauses that fall through to one body.
+ *   - a run of `case "STATUS":` clauses that fall through to one body,
+ *   - an object literal's keys set to `true` (a `Record<InvoiceStatus, boolean>` table; R-854).
+ * packages/types is scanned too (R-854), except enums.ts itself, the open set's home.
  * A group that holds at least THREE of the four open statuses is a copy (a superset of the open set, or
  * the open set less one) unless it is allow-listed below WITH a reason. The open set itself is read from
  * `enums.ts` with the same parser, never typed here a second time (L-072).
@@ -35,6 +37,7 @@ const SCAN_ROOTS = [
   "apps/mobile/app",
   "apps/mobile/components",
   "apps/mobile/lib",
+  "packages/types",
 ];
 
 /** A group with at least this many of the open statuses is a copy of the open set. */
@@ -70,6 +73,12 @@ const ALLOWED: Array<{ file: string; members: string; reason: string }> = [
     reason:
       "the invoice report's status filter chips: a list of every status to FILTER by (with the empty All chip), not an openness test",
   },
+  {
+    file: "packages/types/invoice-send-state.ts",
+    members: "OVERDUE,PAID,PARTIAL,SENT,VIEWED",
+    reason:
+      "EMAIL_AGAIN_STATUSES: every status already sent once (PAID included) offers Email again; not an openness test",
+  },
 ];
 
 /** The open set, read from the shared enums file (the single source), never re-typed. */
@@ -104,7 +113,7 @@ function readOpenSet(): string[] {
 
 interface OpenSetCopy {
   line: number;
-  kind: "array" | "chain" | "case";
+  kind: "array" | "chain" | "case" | "record";
   /** Sorted, comma-joined string literals of the group (the allow-list key). */
   members: string;
 }
@@ -182,6 +191,16 @@ function findOpenSetCopies(
       const lits = new Set<string>();
       chainLiterals(n, lits);
       record(n, "chain", lits);
+    } else if (ts.isObjectLiteralExpression(n)) {
+      // R-854: `{ SENT: true, VIEWED: true, ... }`, the keys set to true are the group
+      const keys = n.properties.flatMap((p) =>
+        ts.isPropertyAssignment(p) &&
+        unwrap(p.initializer).kind === ts.SyntaxKind.TrueKeyword &&
+        (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))
+          ? [p.name.text]
+          : [],
+      );
+      record(n, "record", keys);
     } else if (ts.isCaseBlock(n)) {
       let run: string[] = [];
       let first: ts.Node | null = null;
@@ -230,7 +249,7 @@ function walk(dir: string, out: string[] = []): string[] {
 const OPEN = readOpenSet();
 
 describe("row 326 — no web/mobile file hand-types the open invoice status set", () => {
-  const files = SCAN_ROOTS.flatMap((r) => walk(join(REPO_ROOT, r)));
+  const files = SCAN_ROOTS.flatMap((r) => walk(join(REPO_ROOT, r))).filter((f) => f !== ENUMS_FILE);
   const rel = (f: string) => relative(REPO_ROOT, f).split(sep).join("/");
 
   it("reads the open set from the shared enums file (the scan has something to compare against)", () => {
@@ -294,6 +313,14 @@ describe("row 326 — the detector goes RED on a re-introduced hand-typed list (
       "a fall-through switch",
       `function f(s: string) { switch (s) { case "SENT": case "VIEWED": case "PARTIAL": case "OVERDUE": return 1; default: return 0; } }`,
     ],
+    [
+      "a boolean Record (R-854)",
+      `const O: Record<InvoiceStatus, boolean> = { DRAFT: false, SENT: true, VIEWED: true, PARTIAL: true, PAID: false, OVERDUE: true };`,
+    ],
+    [
+      "a boolean Record with VIEWED flipped (R-854 probe)",
+      `const O = { SENT: true, VIEWED: false, PARTIAL: true, OVERDUE: true };`,
+    ],
   ])("flags %s", (_name, src) => {
     expect(find(src).length).toBeGreaterThanOrEqual(1);
   });
@@ -313,6 +340,10 @@ describe("row 326 — the detector goes RED on a re-introduced hand-typed list (
       `switch (s) { case "PAID": return 1; case "SENT": return 2; case "VIEWED": return 3; case "OVERDUE": return 4; }`,
     ],
     ["unrelated strings", `const A = ["a", "b", "c", "d"];`],
+    [
+      "a status-to-label Record",
+      `const L = { SENT: "Sent", VIEWED: "Viewed", PARTIAL: "Partial", OVERDUE: "Overdue" };`,
+    ],
   ])("does not flag %s", (_name, src) => {
     expect(find(src)).toEqual([]);
   });

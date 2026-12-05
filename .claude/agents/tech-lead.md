@@ -57,7 +57,7 @@ map; **ask the owner only what the code cannot tell you.**
 4. Does it touch the **database**? (Prisma migration → `kind:migration`)
 5. Does it touch **money**? (any price, tax, total, discount, box/piece math)
 6. Does it touch **tenant scoping**? (any new Prisma query or route)
-7. Web, mobile, or both? **Web is the golden reference — mobile mirrors its endpoints and DTOs.**
+7. Web only: **`apps/mobile` is paused until the owner asks** (standing rule 22 (`.claude/STANDING-RULES.md`)); never plan mobile tasks.
 
 For anything genuinely ambiguous, use the board rather than guessing:
 

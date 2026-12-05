@@ -23,6 +23,7 @@
  *     explicit RF_VERIFY_MODE=fast, and the mode-suffixed verified-tree marker.
  */
 import { readEffectiveVerify } from "./lib/verify-chain.mjs";
+import { diffFiles as chainDiffFiles } from "./verify-chain.mjs";
 import {
   existsSync,
   mkdirSync,
@@ -46,7 +47,10 @@ import {
   currentBranch,
   decideScope,
   fastStampLine,
+  prScopeInput,
   isFastMode,
+  isStaticMode,
+  STATIC_NOT_PROOF_LINE,
   loadScriptSpecs,
   loadWorkspaces,
   mergeBaseSha,
@@ -60,6 +64,7 @@ import {
 } from "./lib/verify-scope.mjs";
 import { resolveVerifyMode } from "./verify-mode.mjs";
 import { describeMissing, importClosure, relativeImports } from "./lib/import-closure.mjs";
+import { cleanVerifyEnv, IDENT, stubMain } from "./lib/verify-turbo-fixture.mjs";
 // Pure builders only — never `main`, which is side-effecting. Safe to import: verify-turbo.mjs's
 // direct-execution guard means importing it does NOT spawn turbo or call process.exit.
 import {
@@ -86,7 +91,16 @@ import {
   planFsReadSpecs,
   planPins,
   planTurboCalls,
+  planStaticPins,
+  listPinSpecs,
+  STATIC_SCAN_SPECS,
+  PIN_SPEC_PATTERN,
+  STATIC_PIN_WORKERS,
+  staticPinWorkers,
+  staticPinsLine,
+  makePinJest,
   laneRefusal,
+  localLane,
 } from "./verify-turbo.mjs";
 import {
   PHASE0_PREBUILD,
@@ -197,23 +211,13 @@ function isUnder(root, p, pathImpl = path) {
 }
 
 // The env every spawned verify script (the real main(), verify-mode, campaign-check) starts from.
-// This file runs INSIDE the pre-push hook, which exports RF_VERIFY_MODE=fast (and a held heavy-slot
-// token), and a developer may have FULL_VERIFY / CI / VERIFY_EXCLUDE / JEST_MAX_WORKERS set: any of
-// them would silently change the plan a fixture's main() runs. So no ambient verify knob reaches a
-// spawned script; a case sets what it needs explicitly on top. The W-1045 gate exports its nonce, result path and tree
-// key around the whole chain too: a nested main() that inherited them would write the pass stage with the REAL nonce
-// before the real verify-turbo runs (proven on Linux, where these cases run).
-const AMBIENT_VERIFY_KNOBS =
-  /^(CI|RF_VERIFY_FAIL_FAST|FULL_VERIFY|RF_VERIFY_MODE|RF_VERIFY_LANE|RF_VERIFY_RESULT_FILE|RF_VERIFY_NONCE|RF_VERIFY_TREE_KEY|VERIFY_EXCLUDE|VERIFY_CONCURRENCY|JEST_MAX_WORKERS|RF_HEAVY_SLOT.*|CAMPAIGN_CHECK_.*)$/;
-const cleanVerifyEnv = (base = scrubbedGitEnv()) =>
-  Object.fromEntries(Object.entries(base).filter(([k]) => !AMBIENT_VERIFY_KNOBS.test(k)));
-
+// AMBIENT_VERIFY_KNOBS / cleanVerifyEnv / IDENT / stubMain: scripts/lib/verify-turbo-fixture.mjs.
+// Defined here, not in the shared lib: fixture-git-env-scrub.spec.ts trusts only a scrub it sees in this file.
 const fixtureEnv = () => ({
   ...scrubbedGitEnv(),
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
 });
-const IDENT = ["-c", "user.name=verify-scope-fixture", "-c", "user.email=fixture@invalid"];
 
 function runMoveFixture() {
   const tmpRoot = realpathSync(tmpdir());
@@ -309,6 +313,7 @@ function runMoveFixture() {
 }
 
 const gitRoot = ROOT;
+const ciYmlText = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
 const someFiles = ["apps/web/lib/a.ts"];
 check(
   "S6a FULL_VERIFY=1 is the only override -> full",
@@ -343,6 +348,68 @@ check(
   decideScope(gitRoot, { VERIFY_SCOPE: "full" }, { branch: "feat/x", files: someFiles, stale: [] })
     .mode,
   "scoped",
+);
+
+// ---- REG-CISCOPE (CI-SCOPE-1, panel decision 2026-12-03-ci-capacity) --------------------------
+// The chain lane's pull_request run passes resolve's base sha as an explicit input: that path skips the CI and
+// detached-HEAD full rules and stale widening (the static lane runs no jest), and nothing else ever narrows CI.
+const PR_IN = { prBase: "1a2b3c4d5e".repeat(4) };
+const ALL_STALE = ["@routeflow/api", "@routeflow/mobile", "@routeflow/pricing", "@routeflow/web"];
+const prRun = (files) =>
+  decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files, stale: ALL_STALE }, PR_IN);
+const cs1 = prRun(["apps/web/app/x.tsx"]);
+check(
+  "REG-CISCOPE-1 PR input scopes the tested merge (CI, branch HEAD and stale widening passed)",
+  [cs1.mode, cs1.workspaces?.map(shortName), cs1.prBase],
+  ["scoped", ["pricing", "web"], PR_IN.prBase],
+);
+check(
+  "REG-CISCOPE-2 no PR input (or an empty one): CI stays full",
+  [
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles, stale: [] }),
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles }, { prBase: "" }),
+  ],
+  [
+    { mode: "full", reason: "CI" },
+    { mode: "full", reason: "CI" },
+  ],
+);
+check(
+  "REG-CISCOPE-3 push and dispatch never narrow: only the chain lane's pull_request run sets the input, only CI reads it",
+  [
+    ciYmlText
+      .split("\n")
+      .filter((l) => l.includes("RF_VERIFY_PR_BASE:"))
+      .map((l) => l.trim()),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: PR_IN.prBase }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "" }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "master" }),
+    prScopeInput({ RF_VERIFY_PR_BASE: PR_IN.prBase }),
+  ],
+  [
+    [
+      "RF_VERIFY_PR_BASE: ${{ github.event_name == 'pull_request' && matrix.lane == 'chain' && needs.resolve.outputs.base || '' }}",
+    ],
+    PR_IN,
+    {},
+    {},
+    {},
+  ],
+);
+check(
+  "REG-CISCOPE-4 relative-import reverse dependency selects api (api spec imports apps/web/lib/payment-due)",
+  prRun(["apps/web/lib/payment-due.ts"]).workspaces?.includes("@routeflow/api"),
+  true,
+);
+check(
+  "REG-CISCOPE-5 FULL_PATTERNS beat the PR input",
+  [prRun([".github/workflows/ci.yml"]).mode, prRun(["package-lock.json"]).mode],
+  ["full", "full"],
+);
+check(
+  "REG-CISCOPE-6 scripts/** selects api under the PR input",
+  prRun(["scripts/x.mjs"]).workspaces?.includes("@routeflow/api"),
+  true,
 );
 
 // ---- SP: stale campaign reports pull their workspace into an AFFECTED-scope run ----------------
@@ -1108,64 +1175,12 @@ check(
   );
 }
 
-// End to end: the REAL main() with a stub `npx` first on PATH that records its argv. CI=1 makes
-// the scope FULL without touching git; JEST_MAX_WORKERS selects the split path. POSIX only (the
-// stub is a shell script; Windows' npx is a .cmd and `shell: true`).
+// End to end: the REAL main() with a stub `npx` first on PATH (stubMain). CI=1 makes the scope FULL without touching
+// git. POSIX only. The AFFECTED cases against a fixture repo live in verify-turbo-affected.self-test.mjs (C2).
 if (process.platform !== "win32") {
   const stubDir = mkdtempSync(join(tmpdir(), "verify-turbo-stub-"));
   try {
-    const log = join(stubDir, "calls.log");
-    const counter = join(stubDir, "count");
-    // The stub records its argv, then exits with the Nth status of STUB_EXIT_SEQ ("0,3,5": call 1
-    // exits 0, call 2 exits 3, call 3 exits 5; calls past the list, or no list, exit 0).
-    writeFileSync(
-      join(stubDir, "npx"),
-      [
-        "#!/bin/sh",
-        `printf '%s\\n' "$*" >> "${log}"`,
-        `n=$(cat "${counter}" 2>/dev/null || echo 0)`,
-        "n=$((n + 1))",
-        `echo "$n" > "${counter}"`,
-        "IFS=,",
-        "set -- $STUB_EXIT_SEQ",
-        'eval "code=\\${$n:-0}"',
-        'exit "$code"',
-        "",
-      ].join("\n"),
-      { mode: 0o755 },
-    );
-    // `opts.script` / `opts.cwd` aim the real main() at a fixture repo (the AFFECTED cases below);
-    // `opts.ci === false` leaves CI unset so decideScope reads the fixture's git diff.
-    const runMain = (extraEnv, opts = {}) => {
-      writeFileSync(log, "");
-      writeFileSync(counter, "0");
-      const env = {
-        ...cleanVerifyEnv(),
-        PATH: `${stubDir}:${process.env.PATH}`,
-        // The AFFECTED cases below run without CI and so really take the heavy-job slot: keep it in
-        // a throwaway dir, never the host's real ~/.routeflow/heavy-slot.
-        RF_HEAVY_SLOT_DIR: join(stubDir, "slot"),
-        CI: "1",
-        ...extraEnv,
-      };
-      if (opts.ci === false) delete env.CI;
-      if (!("STUB_EXIT_SEQ" in extraEnv)) delete env.STUB_EXIT_SEQ;
-      const r = spawnSync(
-        process.execPath,
-        [opts.script ?? join(ROOT, "scripts", "verify-turbo.mjs")],
-        {
-          cwd: opts.cwd ?? ROOT,
-          encoding: "utf8",
-          env,
-        },
-      );
-      return {
-        status: r.status,
-        out: r.stdout,
-        err: r.stderr,
-        calls: readFileSync(log, "utf8").split("\n").filter(Boolean),
-      };
-    };
+    const runMain = stubMain(stubDir, ROOT);
     const off = runMain({});
     check(
       "VX19 main(): VERIFY_EXCLUDE unset = one turbo call, no negative filter, no banner",
@@ -1302,232 +1317,6 @@ if (process.platform !== "win32") {
     } finally {
       rmSync(stageDir, { recursive: true, force: true });
     }
-
-    // AFFECTED needs a real scoped decision, so main() runs from a scratch repo that holds a copy of
-    // the script and its lib, a feature branch one apps/api file ahead of origin/master, and no
-    // campaign-check (staleWorkspaces fails open to []). Same B420 discipline as runMoveFixture:
-    // GIT_*-free env, identity as -c flags, and nothing is written before the toplevel is proven.
-    const fixDir = realpathSync(mkdtempSync(join(tmpdir(), "verify-affected-")));
-    try {
-      const fgit = (...args) =>
-        spawnSync("git", [...IDENT, ...args], { cwd: fixDir, encoding: "utf8", env: fixtureEnv() });
-      const init = fgit("init", "-q", "-b", "master");
-      const top = fgit("rev-parse", "--show-toplevel").stdout.trim();
-      if (init.status !== 0 || realpathSync(top) !== fixDir) {
-        check("VX25 fixture repo resolves to the scratch dir (refusing to write)", top, fixDir);
-      } else {
-        const put = (rel, text) => {
-          mkdirSync(dirname(join(fixDir, rel)), { recursive: true });
-          writeFileSync(join(fixDir, rel), text);
-        };
-        // The copy list is the script plus everything it imports, derived (VC); a file it imports that is
-        // missing fails here by name instead of as an unexplained fixture crash.
-        const closure = importClosure(ROOT, "scripts/verify-turbo.mjs");
-        check("VX25a the fixture copy list is complete", describeMissing(closure.missing), "");
-        for (const rel of ["scripts/verify-turbo.mjs", ...closure.files]) {
-          put(rel, readFileSync(join(ROOT, rel), "utf8"));
-        }
-        // The report step's stub: it records its argv and whether the slot is held, then exits with
-        // STUB_REPORTS_EXIT. The real script would force real test runs in this fixture.
-        put(
-          "scripts/campaign-check.mjs",
-          [
-            'import { appendFileSync } from "node:fs";',
-            'if (!process.argv.includes("--reports-only")) process.exit(0);',
-            "const held = process.env.RF_HEAVY_SLOT_TOKEN ? 'held' : 'free';",
-            "appendFileSync(process.env.STUB_REPORTS_LOG, `--reports-only ${held}\\n`);",
-            "process.exit(Number(process.env.STUB_REPORTS_EXIT || 0));",
-            "",
-          ].join("\n"),
-        );
-        for (const [dir, name] of [
-          ["apps/api", "@routeflow/api"],
-          ["apps/control", "@routeflow/control"],
-          ["packages/pricing", "@routeflow/pricing"],
-        ]) {
-          // main() discovers the repo-truth workspaces from package.json (cross-workspace-lane.spec):
-          // the root declares the workspace globs and api carries the lane script, as in the real repo.
-          const scripts = dir === "apps/api" ? { "test:repo-truth": "jest" } : undefined;
-          put(`${dir}/package.json`, JSON.stringify({ name, scripts }));
-        }
-        put("package.json", JSON.stringify({ workspaces: ["apps/*", "packages/*"] }));
-        // The Prisma freshness preflight runs here too (CI is unset, api is in the plan), so the
-        // fixture carries a schema folder and a generated client that is FRESH for it, resolved the
-        // way apps/api finds its own (@prisma/client -> .prisma/client). Same text on both sides is
-        // fresh by prisma-fresh's block comparison; no preflight seam exists or is needed.
-        const FIX_SCHEMA = "model Probe {\n  id String @id\n}\n";
-        const genDir = "apps/api/node_modules/.prisma/client";
-        // File name `prisma generate` writes into the generated client. Assembled from parts so this
-        // file never spells the retired single-source-schema path the no-single-schema-path spec
-        // scans for (this stub is the CLIENT'S copy, never a source schema).
-        const GENERATED_COPY = ["schema", "prisma"].join(".");
-        put("apps/api/prisma/schema/_base.prisma", FIX_SCHEMA);
-        put(
-          "apps/api/node_modules/@prisma/client/package.json",
-          JSON.stringify({ name: "@prisma/client" }),
-        );
-        put(`${genDir}/package.json`, JSON.stringify({ name: ".prisma/client" }));
-        put(`${genDir}/${GENERATED_COPY}`, FIX_SCHEMA);
-        fgit("add", "-A", "-f");
-        fgit("commit", "-q", "-m", "base");
-        fgit("update-ref", "refs/remotes/origin/master", "HEAD");
-        fgit("checkout", "-q", "-b", "feat/x");
-        put("apps/api/src/x.ts", "export const x = 1;\n");
-        fgit("add", "-A");
-        fgit("commit", "-q", "-m", "change");
-        const reportsLog = join(stubDir, "reports.log");
-        const aff = (extraEnv) =>
-          runMain(
-            { STUB_REPORTS_LOG: reportsLog, ...extraEnv },
-            {
-              ci: false,
-              cwd: fixDir,
-              script: join(fixDir, "scripts", "verify-turbo.mjs"),
-            },
-          );
-        const reportRuns = (extraEnv) => {
-          writeFileSync(reportsLog, "");
-          const r = aff(extraEnv);
-          return [r.status, readFileSync(reportsLog, "utf8").split("\n").filter(Boolean)];
-        };
-        check(
-          "RS1 main(): a green plan settles its reports once, inside the slot",
-          reportRuns({ JEST_MAX_WORKERS: "" }),
-          [0, ["--reports-only held"]],
-        );
-        check(
-          "RS2 main(): a report step that fails fails the verify with its status",
-          reportRuns({ JEST_MAX_WORKERS: "", STUB_REPORTS_EXIT: "9" }),
-          [9, ["--reports-only held"]],
-        );
-        check(
-          "RS3 main(): a red plan forces no tests",
-          reportRuns({ JEST_MAX_WORKERS: "", STUB_EXIT_SEQ: "3" }),
-          [3, []],
-        );
-        const affUnsplit = aff({ STUB_EXIT_SEQ: "3,5", JEST_MAX_WORKERS: "" });
-        check(
-          "VX25 main() AFFECTED unsplit: the scope is really AFFECTED, 2 calls ran, first non-zero (3) wins",
-          [/AFFECTED SCOPE/.test(affUnsplit.out), affUnsplit.calls.length, affUnsplit.status],
-          [true, 2, 3],
-        );
-        const affSplit = aff({ STUB_EXIT_SEQ: "0,3,5", JEST_MAX_WORKERS: "2" });
-        check(
-          "VX26 main() AFFECTED split: all 3 calls ran, first non-zero (3, not the last 5) wins",
-          [/AFFECTED SCOPE/.test(affSplit.out), affSplit.calls.length, affSplit.status],
-          [true, 3, 3],
-        );
-        // VX28: the pre-push hook exports RF_VERIFY_MODE=fast around this whole file, and a developer
-        // may have the other knobs set. None of it may reach the fixture's main(): with every one
-        // polluted in the OUTER environment the AFFECTED fixture still runs the AFFECTED plan.
-        const polluted = {
-          RF_VERIFY_MODE: "fast",
-          FULL_VERIFY: "1",
-          CI: "1",
-          VERIFY_EXCLUDE: "@routeflow/control",
-          JEST_MAX_WORKERS: "2",
-          RF_HEAVY_SLOT_TOKEN: "inherited",
-        };
-        const savedOuter = Object.fromEntries(
-          Object.keys(polluted).map((k) => [k, process.env[k]]),
-        );
-        Object.assign(process.env, polluted);
-        let affPolluted;
-        try {
-          affPolluted = aff({ STUB_EXIT_SEQ: "3,5", JEST_MAX_WORKERS: "" });
-        } finally {
-          for (const [k, v] of Object.entries(savedOuter)) {
-            if (v === undefined) delete process.env[k];
-            else process.env[k] = v;
-          }
-        }
-        check(
-          "VX28 main() AFFECTED ignores ambient RF_VERIFY_MODE/FULL_VERIFY/CI/VERIFY_EXCLUDE/JEST_MAX_WORKERS",
-          [/AFFECTED SCOPE/.test(affPolluted.out), affPolluted.calls.length, affPolluted.status],
-          [true, 2, 3],
-        );
-        // VX27: the same faithful run with a generated client that predates the schema folder is
-        // refused by the preflight BEFORE the slot and before any turbo call (the preflight is not
-        // weakened by the fixture; VX25/26 pass because the client above really is fresh).
-        put(`${genDir}/${GENERATED_COPY}`, "model Probe {\n  id String @id\n  old Int\n}\n");
-        const affStale = aff({ STUB_EXIT_SEQ: "0" });
-        check(
-          "VX27 main() AFFECTED with a stale Prisma client: exit 1, STALE message, no turbo call",
-          [affStale.status, /STALE Prisma client/.test(affStale.err), affStale.calls.length],
-          [1, true, 0],
-        );
-        // VX29 (#4116 review): the original hole, through the REAL main(). A diff that changes ONLY a page a
-        // source pin reads: --changedSince never reaches that pin, so the by-path call is the only thing that
-        // can see it. A red pin must fail the run and write no token. The mutant `fsRead = null` drops the
-        // call, so the by-path call is asserted present and the exit non-zero, never just a status.
-        put(`${genDir}/${GENERATED_COPY}`, FIX_SCHEMA); // VX27 left the client stale on purpose
-        fgit("checkout", "-q", "-b", "feat/page-base", "refs/remotes/origin/master");
-        put("apps/web/package.json", JSON.stringify({ name: "@routeflow/web" }));
-        put("apps/web/app/x/page.tsx", "export default function Page() {\n  return null;\n}\n");
-        put(
-          "apps/web/app/x/page.test.tsx",
-          [
-            'import { readFileSync } from "node:fs";',
-            'import { join } from "node:path";',
-            'it("pins the page", () => {',
-            '  readFileSync(join(__dirname, "page.tsx"), "utf8");',
-            "});",
-            "",
-          ].join("\n"),
-        );
-        fgit("add", "-A", "-f");
-        fgit("commit", "-q", "-m", "web base");
-        fgit("update-ref", "refs/remotes/origin/master", "HEAD");
-        fgit("checkout", "-q", "-b", "feat/page-only");
-        put("apps/web/app/x/page.tsx", "export default function Page() {\n  return 1;\n}\n");
-        fgit("add", "-A");
-        fgit("commit", "-q", "-m", "page only");
-        const tokenFile29 = join(stubDir, "vx29-token");
-        const stage29 = `${tokenFile29}.turbo`;
-        const fast = (seq) => {
-          rmSync(stage29, { force: true });
-          const r = aff({
-            RF_VERIFY_MODE: "fast",
-            JEST_MAX_WORKERS: "",
-            RF_VERIFY_RESULT_FILE: tokenFile29,
-            RF_VERIFY_NONCE: "nonce-29",
-            RF_VERIFY_TREE_KEY: "tree-29",
-            STUB_EXIT_SEQ: seq,
-          });
-          return { ...r, token: existsSync(stage29) };
-        };
-        const byPathAt = (calls) => calls.findIndex((c) => /--runTestsByPath/.test(c));
-        const greenFast = fast("0");
-        const at29 = byPathAt(greenFast.calls);
-        check(
-          "VX29a main() FAST, page-only diff, green pin: the by-path call runs (capped, naming the pin) and the pass is staged",
-          [
-            greenFast.status,
-            greenFast.calls[at29],
-            greenFast.calls.length - 1 === at29,
-            greenFast.token,
-          ],
-          [
-            0,
-            "jest --passWithNoTests --maxWorkers=4 --runTestsByPath app/x/page.test.tsx",
-            true,
-            true,
-          ],
-        );
-        const redFast = fast(
-          Array.from({ length: greenFast.calls.length }, (_, i) => (i === at29 ? "7" : "0")).join(
-            ",",
-          ),
-        );
-        check(
-          "VX29 main() FAST, page-only diff, RED pin: exit non-zero, the by-path call ran, NO token written",
-          [redFast.status, byPathAt(redFast.calls) === at29 && at29 >= 0, redFast.token],
-          [7, true, false],
-        );
-      }
-    } finally {
-      rmSync(fixDir, { recursive: true, force: true });
-    }
   } finally {
     rmSync(stubDir, { recursive: true, force: true });
   }
@@ -1545,6 +1334,13 @@ check(
       KEEP_ME: "1",
     }),
   ),
+  ["KEEP_ME"],
+);
+// VT0b (12-03, after CI-SCOPE-1 #4983): the chain lane exports RF_VERIFY_PR_BASE on every pull_request run. A nested
+// main() that inherited it took the PR-scoped path, so VX19-VX24 and VT2 saw scoped calls instead of one full call.
+check(
+  "VT0b cleanVerifyEnv drops RF_VERIFY_PR_BASE (the chain lane's PR input)",
+  Object.keys(cleanVerifyEnv({ RF_VERIFY_PR_BASE: "a".repeat(40), KEEP_ME: "1" })),
   ["KEEP_ME"],
 );
 
@@ -1654,7 +1450,7 @@ check(
   [false, false, false, true, false, false],
 );
 check(
-  "FV1f verify-mode: fast needs the policy AND a merge-base; anything else is full",
+  "FV1f verify-mode (B1, owner 2026-12-01): a feature-branch push is STATIC (no Jest); CI / FULL_VERIFY=1 / master are full",
   [
     resolveVerifyMode({ env: {}, branch: "feat/x", mergeBase: SHA }),
     resolveVerifyMode({ env: {}, branch: "feat/x", mergeBase: null }),
@@ -1662,7 +1458,22 @@ check(
     resolveVerifyMode({ env: { FULL_VERIFY: "1" }, branch: "feat/x", mergeBase: SHA }),
     resolveVerifyMode({ env: {}, branch: "master", mergeBase: SHA }),
   ],
-  ["fast", "full", "full", "full", "full"],
+  ["static", "static", "full", "full", "full"],
+);
+check(
+  "FV1f2 verify-mode: RF_VERIFY_JEST=1 opts back into the related-tests run (fast needs a merge-base; never under CI/FULL)",
+  [
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "1" }, branch: "feat/x", mergeBase: SHA }),
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "1" }, branch: "feat/x", mergeBase: null }),
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "1", CI: "1" }, branch: "feat/x", mergeBase: SHA }),
+    resolveVerifyMode({
+      env: { RF_VERIFY_JEST: "1", FULL_VERIFY: "1" },
+      branch: "feat/x",
+      mergeBase: SHA,
+    }),
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "yes" }, branch: "feat/x", mergeBase: SHA }),
+  ],
+  ["fast", "full", "full", "full", "static"],
 );
 {
   // the real CLI, with the ambient switches stripped (this file runs inside the pre-push hook)
@@ -1675,14 +1486,35 @@ check(
     }).stdout.trim();
   const canFast = mergeBaseSha(ROOT) !== null;
   check(
-    "FV1g CLI: feature branch -> fast (when origin/master resolves); FULL_VERIFY=1 / CI / master -> full",
+    "FV1g CLI: feature branch -> static; RF_VERIFY_JEST=1 -> fast (when origin/master resolves); FULL_VERIFY=1 / CI / master -> full",
     [
       cli({}, "--branch", "feat/x"),
+      cli({ RF_VERIFY_JEST: "1" }, "--branch", "feat/x"),
       cli({ FULL_VERIFY: "1" }, "--branch", "feat/x"),
       cli({ CI: "true" }, "--branch", "feat/x"),
       cli({}, "--branch", "master"),
     ],
-    [canFast ? "fast" : "full", "full", "full", "full"],
+    ["static", canFast ? "fast" : "full", "full", "full", "full"],
+  );
+  // 12-03: a detached tree (branch "HEAD") is judged by the branch it PUSHES (--refs-stdin).
+  const sha = "a".repeat(40);
+  const zero = "0".repeat(40);
+  const cliRefs = (refs, ...argv) =>
+    spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
+      { cwd: ROOT, encoding: "utf8", input: refs, env: baseEnv },
+    ).stdout.trim();
+  check(
+    "FV1i CLI: detached + a pushed feature ref -> static; + a pushed master ref -> full; detached with no pushed ref -> full; a delete line is not a push",
+    [
+      cliRefs(`HEAD ${sha} refs/heads/fix/y ${zero}\n`, "--branch", "HEAD"),
+      cliRefs(`HEAD ${sha} refs/heads/master ${zero}\n`, "--branch", "HEAD"),
+      cliRefs("", "--branch", "HEAD"),
+      cliRefs(`(delete) ${zero} refs/heads/fix/y ${sha}\n`, "--branch", "HEAD"),
+      cliRefs(`HEAD ${sha} refs/heads/fix/y ${zero}\n`, "--branch", "feat/named"),
+    ],
+    ["static", "full", "full", "full", "static"],
   );
 }
 {
@@ -1956,31 +1788,34 @@ check(
 // marker carries the mode (a fast pass can never satisfy FULL_VERIFY=1, nor the reverse).
 {
   const at = (needle) => hook.indexOf(needle);
+  const call = at("node scripts/verify-mode-current.mjs");
   check(
-    "FV7a hook asks scripts/verify-mode.mjs, before the marker comparison and before `npm run verify`",
-    at("scripts/verify-mode.mjs") > -1 &&
-      at("scripts/verify-mode.mjs") < at('[ -f "$marker" ]') &&
-      at("scripts/verify-mode.mjs") < at("scripts/verify-gate.mjs run"),
+    "FV7a hook asks the always-current copy (scripts/verify-mode-current.mjs), before the marker comparison and before `npm run verify`",
+    call > -1 && call < at('[ -f "$marker" ]') && call < at("scripts/verify-gate.mjs run"),
     true,
   );
   check(
-    "FV7b hook exports RF_VERIFY_MODE=fast on `fast`, unsets it otherwise, fails to full",
+    "FV7b (owner 12-03) hook pipes the pushed refs, unsets RF_VERIFY_MODE only on an explicit full, and fails to static (never full)",
     [
-      hook.includes(
-        'if [ "$verify_mode" = "fast" ]; then export RF_VERIFY_MODE=fast; else unset RF_VERIFY_MODE; fi',
+      /verify_mode="\$\(printf '%s\\n' "\$refs" \| node scripts\/verify-mode-current\.mjs[^\n]*\|\| verify_mode=static/.test(
+        hook,
       ),
-      /verify_mode="\$\(node scripts\/verify-mode\.mjs[^\n]*\|\| verify_mode=full/.test(hook),
+      hook.includes("  fast) export RF_VERIFY_MODE=fast ;;"),
+      hook.includes("  full) unset RF_VERIFY_MODE ;;"),
+      hook.includes("  *) verify_mode=static; export RF_VERIFY_MODE=static ;;"),
+      /verify_mode=full/.test(hook),
     ],
-    [true, true],
+    [true, true, true, true, false],
   );
   check(
-    "FV7c marker keys present: <tree>:fast, <tree>:affected (S7b), bare <tree> for FULL_VERIFY=1",
+    "FV7c marker keys present: <tree>:fast, <tree>:static (B1), <tree>:affected (S7b), bare <tree> for FULL_VERIFY=1",
     [
       hook.includes('tree_key="$tree:fast"'),
+      hook.includes('tree_key="$tree:static"'),
       hook.includes('tree_key="$tree:affected"'),
       hook.includes('else tree_key="$tree"; fi'),
     ],
-    [true, true, true],
+    [true, true, true, true],
   );
 }
 {
@@ -1996,9 +1831,403 @@ check(
     return r.status === 0 ? r.stdout : `sh failed: ${r.stderr}`;
   };
   check(
-    "FV7d the marker block, executed: fast / FULL_VERIFY=1 / CI-shaped keys are pairwise distinct",
-    [keyFor("fast", ""), keyFor("full", "1"), keyFor("full", "")],
-    ["abc123:fast", "abc123", "abc123:affected"],
+    "FV7d the marker block, executed: fast / static / FULL_VERIFY=1 / CI-shaped keys are pairwise distinct",
+    [keyFor("fast", ""), keyFor("static", ""), keyFor("full", "1"), keyFor("full", "")],
+    ["abc123:fast", "abc123:static", "abc123", "abc123:affected"],
+  );
+}
+// SV: STATIC VERIFY (B1, owner box 2026-12-01 "Yes, move to CI"). A feature-branch push keeps type checks (api's
+// check-types IS the spec type ratchet) and lint; Jest runs only in CI, and a merge still needs every CI check green.
+{
+  check(
+    "SV1 the switch: only an exact RF_VERIFY_MODE=static, never under CI / FULL_VERIFY=1",
+    [
+      isStaticMode({}),
+      isStaticMode({ RF_VERIFY_MODE: "fast" }),
+      isStaticMode({ RF_VERIFY_MODE: "STATIC" }),
+      isStaticMode({ RF_VERIFY_MODE: "static" }),
+      isStaticMode({ RF_VERIFY_MODE: "static", CI: "true" }),
+      isStaticMode({ RF_VERIFY_MODE: "static", FULL_VERIFY: "1" }),
+      isFastMode({ RF_VERIFY_MODE: "static" }),
+    ],
+    [false, false, false, true, false, false, false],
+  );
+  check(
+    "SV2 localLane: static on a feature branch; CI's RF_VERIFY_LANE wins; master / FULL_VERIFY=1 / no switch plan everything",
+    [
+      localLane({ RF_VERIFY_MODE: "static" }, "feat/x"),
+      localLane({ RF_VERIFY_LANE: "static", CI: "1" }, "feat/x"),
+      localLane({ RF_VERIFY_MODE: "static" }, "master"),
+      localLane({ RF_VERIFY_MODE: "static", FULL_VERIFY: "1" }, "feat/x"),
+      localLane({ RF_VERIFY_MODE: "fast" }, "feat/x"),
+      localLane({}, "feat/x"),
+    ],
+    ["static", "static", "", "", "", ""],
+  );
+  const svScope = decideScope(
+    gitRoot,
+    { RF_VERIFY_MODE: "static" },
+    { branch: "feat/x", files: ["apps/api/src/a.ts"], stale: [] },
+  );
+  const sv = planTurboCalls({
+    scope: svScope,
+    excluded: [],
+    splitJest: true,
+    lane: localLane({ RF_VERIFY_MODE: "static" }, "feat/x"),
+  });
+  check(
+    "SV3 the static plan: check-types + lint only, no jest call, no test task",
+    [
+      sv.calls.length > 0,
+      sv.calls.every((c) => !c.jest && !c.pins && !c.fsRead),
+      sv.calls.every((c) => c.args.includes("check-types") && c.args.includes("lint")),
+      sv.calls.some((c) => c.args.includes("test") || c.args.includes("test:repo-truth")),
+      sv.calls.some((c) => c.args.includes("--filter=@routeflow/api")),
+    ],
+    [true, true, true, false, true],
+  );
+  // R-1410 (#4949): a detached fleet tree reads its branch as "HEAD". The hook exports the branch it PUSHES
+  // (RF_VERIFY_BRANCH, from verify-mode-current.mjs), and every reader judges by that, so a detached push of fix/y plans
+  // static, not planAll. A pushed trunk name, or no resolved branch, stays full; a named checkout ignores the variable.
+  const dEnv = { RF_VERIFY_MODE: "static", RF_VERIFY_BRANCH: "fix/y" };
+  const dScope = decideScope(gitRoot, dEnv, {
+    branch: "HEAD",
+    files: ["apps/api/src/a.ts"],
+    stale: [],
+  });
+  const dPlan = planTurboCalls({
+    scope: dScope,
+    excluded: [],
+    splitJest: true,
+    lane: localLane(dEnv, "HEAD"),
+  });
+  check(
+    "SV3b detached + resolved branch fix/y: lane static, scope not full, plan has no jest; HEAD alone / a pushed master stay full",
+    [
+      localLane(dEnv, "HEAD"),
+      dScope.mode === "full",
+      dPlan.calls.length > 0 && dPlan.calls.every((c) => !c.jest && !c.pins && !c.fsRead),
+      dPlan.calls.some((c) => c.args.includes("test") || c.args.includes("test:repo-truth")),
+      localLane({ RF_VERIFY_MODE: "static" }, "HEAD"),
+      localLane({ RF_VERIFY_MODE: "static", RF_VERIFY_BRANCH: "master" }, "HEAD"),
+      decideScope(gitRoot, { RF_VERIFY_MODE: "static" }, { branch: "HEAD", files: [], stale: [] })
+        .mode,
+      wantsFastVerify({ env: { RF_VERIFY_BRANCH: "fix/y" }, branch: "HEAD" }),
+      wantsFastVerify({ env: { RF_VERIFY_BRANCH: "fix/y", CI: "1" }, branch: "HEAD" }),
+      chainDiffFiles(gitRoot, {
+        branch: "HEAD",
+        files: ["a.ts"],
+        env: { RF_VERIFY_BRANCH: "fix/y" },
+      }),
+      chainDiffFiles(gitRoot, { branch: "HEAD", files: ["a.ts"], env: {} }),
+      chainDiffFiles(gitRoot, {
+        branch: "HEAD",
+        files: ["a.ts"],
+        env: { RF_VERIFY_BRANCH: "main" },
+      }),
+    ],
+    ["static", false, true, false, "", "", "full", true, false, ["a.ts"], null, null],
+  );
+  check(
+    "SV4 a static run never settles campaign reports (it ran no jest)",
+    [
+      settlesReports({ fast: false, staticRun: true, status: 0, env: {} }),
+      settlesReports({ fast: false, staticRun: false, status: 0, env: {} }),
+    ],
+    [false, true],
+  );
+  const lines = (o) => {
+    const out = [];
+    finishRun({ ...o, status: 0, log: (l) => out.push(l) });
+    return out;
+  };
+  check(
+    "SV5 a static run ends with its own not-proof line; fast keeps its line; full prints nothing new",
+    [lines({ fast: false, staticRun: true }), lines({ fast: true }), lines({ fast: false })],
+    [[STATIC_NOT_PROOF_LINE], [FAST_NOT_PROOF_LINE], []],
+  );
+  check(
+    "SV5b the static stamp says what was skipped and where it runs",
+    // R-662: exactly what runs (*.pin.spec + the named walkers), never "repo-scan pins" (most tripwires are not .pin).
+    STATIC_NOT_PROOF_LINE.includes(
+      "type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI",
+    ) && !/repo-scan pins/.test(STATIC_NOT_PROOF_LINE),
+    true,
+  );
+  const files = ["apps/web/lib/a.ts"];
+  const stale = ["@routeflow/api"];
+  check(
+    "SV6 static, like fast, does not widen the scope for stale campaign reports (no jest runs locally)",
+    decideScope(gitRoot, { RF_VERIFY_MODE: "static" }, { branch: "feat/x", files, stale })
+      .workspaces,
+    decideScope(gitRoot, { RF_VERIFY_MODE: "fast" }, { branch: "feat/x", files, stale }).workspaces,
+  );
+  const vtSrc = readFileSync(join(ROOT, "scripts", "verify-turbo.mjs"), "utf8");
+  check(
+    "SV7 main() wires the static run: lane from localLane, settle + finish carry staticRun",
+    [
+      /const lane = localLane\(process\.env, currentBranch\(ROOT\)\)/.test(vtSrc) &&
+        /^ {4}lane,$/m.test(vtSrc),
+      /settlesReports\(\{ fast: runMode\.fast, staticRun,/.test(vtSrc),
+      /finishRun\(\{ fast: runMode\.fast, staticRun,/.test(vtSrc),
+      /laneRefusal\(process\.env\.RF_VERIFY_LANE/.test(vtSrc),
+    ],
+    [true, true, true, true],
+  );
+  check(
+    "SV8 the hook carries the exact static stamp (skip line and after-pass line)",
+    hook.includes(`fast_stamp="${STATIC_NOT_PROOF_LINE}"`),
+    true,
+  );
+  const dir = mkdtempSync(join(tmpdir(), "static-verify-cc-"));
+  try {
+    const status = join(dir, "status");
+    const runs = join(dir, "runs");
+    mkdirSync(status);
+    mkdirSync(runs);
+    writeFileSync(
+      join(status, "F01.jsonl"),
+      JSON.stringify({ id: "B1", batch: "F01", tier: "T1", state: "proven" }) + "\n",
+    );
+    const env = { ...cleanVerifyEnv(), CAMPAIGN_CHECK_STATUS_DIR: status };
+    const run = (extra) =>
+      spawnSync(
+        process.execPath,
+        [join(ROOT, "scripts", "campaign-check.mjs"), "--runs-dir", runs],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...env, ...extra },
+        },
+      );
+    const ok = run({ RF_VERIFY_MODE: "static" });
+    check(
+      "SV9a campaign-check, static: a T1 claim with NO report passes; coverage deferred to CI (static verify)",
+      [
+        ok.status,
+        ok.stdout.includes("campaign-check: report coverage deferred to CI (static verify)"),
+      ],
+      [0, true],
+    );
+    const ignored = run({ RF_VERIFY_MODE: "static", CI: "true" });
+    check(
+      "SV9b RF_VERIFY_MODE=static under CI prints the ignored notice (never silently honoured)",
+      /RF_VERIFY_MODE=static ignored/.test(ignored.stderr),
+      true,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+{
+  // SV10 (lead 2026-12-01): a broken pre-push blocks every push, so the hook's verify section is RUN, not read. Its real
+  // text from the marker line to the end, in sh, in a throwaway repo, with `node` stubbed: verify-mode answers
+  // `static`, and verify-gate fails the way it does when a static check (tsc / eslint) fails. The hook must exit
+  // non-zero, must not print the skip line, and the gate must have seen RF_VERIFY_MODE=static and the :static key.
+  const repo = mkdtempSync(join(tmpdir(), "sv10-hook-"));
+  try {
+    const git = (...a) =>
+      spawnSync("git", a, { cwd: repo, encoding: "utf8", env: cleanVerifyEnv(scrubbedGitEnv()) });
+    git("init", "-q", "-b", "feat/x");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git("add", "a.txt");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "a");
+    const from = hook.indexOf('marker="$(git rev-parse --git-dir)/rf-verified"');
+    const section = hook.slice(from);
+    const run = (gateExit) => {
+      const stub =
+        `node() { case "$1" in\n` +
+        `  scripts/verify-mode.mjs) echo static ;;\n` +
+        `  scripts/verify-gate.mjs) echo "GATE mode=$RF_VERIFY_MODE key=$6"; return ${gateExit} ;;\n` +
+        `  *) return 0 ;;\nesac; }\nbranch=feat/x\n`;
+      return spawnSync("sh", ["-c", stub + section], {
+        cwd: repo,
+        encoding: "utf8",
+        env: cleanVerifyEnv(scrubbedGitEnv()),
+      });
+    };
+    const red = run(1);
+    const green = run(0);
+    check(
+      "SV10 the hook, executed: a failing static check exits non-zero (push refused); a passing one exits 0 with the static stamp",
+      [
+        from > -1,
+        red.status,
+        /GATE mode=static key=[0-9a-f]+:static/.test(red.stdout),
+        /already passed/.test(red.stdout),
+        green.status,
+        green.stdout.includes(STATIC_NOT_PROOF_LINE),
+      ],
+      [true, 1, true, false, 0, true],
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
+// SPIN: STATIC PINS (B1 follow-up, lead 2026-12-01). #4724 went red in CI on pricing's no-hand-rolled-money-rounding and
+// #4730 on api's fixture-git-env-scrub: both SCAN the repo, so a static push (no Jest) never ran them. Every repo-scan
+// spec now runs on a local static push, one call per workspace; CI's chain lane (lane "static", no staticPins) is
+// unchanged because its jest lanes run these already.
+{
+  const workspaces = [
+    { name: "@routeflow/api", dir: "apps/api" },
+    { name: "@routeflow/pricing", dir: "packages/pricing" },
+    { name: "web", dir: "apps/web" },
+  ];
+  const pinFiles = [
+    "packages/pricing/src/no-hand-rolled-money-rounding.pin.spec.ts",
+    "apps/api/src/billing/plan-key-writers.pin.spec.ts",
+    "apps/api/src/billing/plan-key-writers.pin.spec.ts",
+  ];
+  const calls = planStaticPins({ pinFiles, workspaces });
+  const paths = (c) => c.argv.slice(c.argv.indexOf("--") + 1);
+  const flags = (c) => c.argv.slice(0, c.argv.indexOf("--"));
+  const serialApi = paths(calls[1]);
+  check(
+    "SPIN1 per workspace (sorted): pins as ONE pattern in parallel (4 workers); other scan specs by path, in band",
+    [
+      calls.map((c) => [c.cwd, c.pins, c.staticPins]),
+      calls.map(flags),
+      calls.map((c) => paths(c).filter((p) => p === PIN_SPEC_PATTERN).length),
+      serialApi.includes("src/common/no-bare-cron.spec.ts"),
+      REPO_WIDE_PINS.every((p) => serialApi.includes(p.file.replace(/^apps\/api\//, ""))),
+      calls.some((c) => paths(c).some((p) => p.includes("plan-key-writers"))),
+      [STATIC_SCAN_SPECS, STATIC_PIN_WORKERS],
+      // spec FILES per call (a duplicate pin path counts once; the pattern is never counted as a spec)
+      calls.map((c) => c.specCount),
+    ],
+    [
+      [
+        ["apps/api", true, true],
+        ["apps/api", true, true],
+        ["packages/pricing", true, true],
+      ],
+      [
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=4"],
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--runInBand"],
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=4"],
+      ],
+      [1, 0, 1],
+      true,
+      true,
+      false,
+      [["apps/api/src/common/no-bare-cron.spec.ts"], 4],
+      [1, serialApi.length, 1],
+    ],
+  );
+  check(
+    "SPIN2 VERIFY_EXCLUDE drops a workspace's pin call; a file outside every workspace is ignored",
+    planStaticPins({
+      pinFiles: [...pinFiles, "tools/x/y.pin.spec.ts"],
+      workspaces,
+      excluded: ["@routeflow/api"],
+    }).map((c) => c.cwd),
+    ["packages/pricing"],
+  );
+  const scope = { mode: "scoped", workspaces: ["@routeflow/api"], changed: [] };
+  const local = planTurboCalls({ scope, lane: "static", staticPins: calls });
+  const ci = planTurboCalls({ scope, lane: "static" });
+  check(
+    "SPIN3 the LOCAL static plan = tsc/eslint calls + the pin calls; CI's chain lane (no staticPins) has no pin call",
+    [
+      local.calls.filter((c) => c.staticPins).length,
+      local.calls.filter((c) => !c.pins).map((c) => c.args),
+      ci.calls.some((c) => c.pins || c.jest),
+      planTurboCalls({ scope, staticPins: calls }).calls.some((c) => c.staticPins),
+    ],
+    [3, ci.calls.map((c) => c.args), false, false],
+  );
+  const real = listPinSpecs(ROOT);
+  check(
+    "SPIN4 listPinSpecs reads the real tracked set: only *.pin.spec.ts(x), and it includes the pin #4724 tripped",
+    [
+      real.length > 0 && real.every((f) => /\.pin\.spec\.tsx?$/.test(f)),
+      real.includes("packages/pricing/src/no-hand-rolled-money-rounding.pin.spec.ts"),
+      existsSync(join(ROOT, STATIC_SCAN_SPECS[0])),
+      // cmd.exe caps a command line at 8191 chars (npx runs through it on Windows): the real plan stays far below.
+      planStaticPins({ pinFiles: real, workspaces: loadWorkspaces(ROOT) }).every(
+        (c) => c.argv.join(" ").length < 3000,
+      ),
+      new RegExp(PIN_SPEC_PATTERN).test("C:\\r\\apps\\api\\src\\x\\a.pin.spec.ts") &&
+        !new RegExp(PIN_SPEC_PATTERN).test("apps/api/src/x/a.spec.ts"),
+    ],
+    [true, true, true, true, true],
+  );
+  const src = readFileSync(join(ROOT, "scripts", "verify-turbo.mjs"), "utf8");
+  check(
+    "SPIN5 main() plans the pins only for a LOCAL static run and hands them to planTurboCalls",
+    [
+      /const staticPins = staticRun\s*\?\s*planStaticPins\(\{\s*pinFiles: listPinSpecs\(ROOT\)/.test(
+        src,
+      ),
+      /planTurboCalls\(\{[^}]*\bstaticPins,/.test(src),
+    ],
+    [true, true],
+  );
+  // R-662 LOW: the pins honour the low-memory jest cap (chooseVerifyDefaults' JEST_MAX_WORKERS=2 below 24 GB).
+  check(
+    "SPIN6 pin workers: a numeric JEST_MAX_WORKERS below 4 lowers them (low-memory 2); unset / higher / a percentage keep 4",
+    [
+      ["", "2", "1", "8", "50%", "0", undefined].map(staticPinWorkers),
+      flags(planStaticPins({ pinFiles, workspaces, workers: 2 })[0]),
+      chooseVerifyDefaults({ totalMemBytes: 16 * 1024 ** 3, env: {} }).jestMaxWorkers,
+      /workers: staticPinWorkers\(JEST_MAX_WORKERS\)/.test(src),
+    ],
+    [
+      [4, 2, 1, 4, 4, 4, 4],
+      ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=2"],
+      "2",
+      true,
+    ],
+  );
+  // R-662 LOW: a failing pin call refuses the push. main()'s pin runner is makePinJest; its status goes to executePlan,
+  // whose non-zero result writes no pass token (stageRun). A runner that drops the status would let a red pin through.
+  const statusOf = async (status) => {
+    const seen = [];
+    const runPin = makePinJest({
+      root: "/r",
+      jestMaxWorkers: "",
+      spawn: async (cmd, argv, opts) => {
+        seen.push([cmd, argv, opts.cwd]);
+        return { status: argv.includes(PIN_SPEC_PATTERN) ? status : 0 };
+      },
+    });
+    return {
+      st: await executePlan(
+        local.calls.filter((c) => c.staticPins),
+        runPin,
+      ),
+      seen,
+    };
+  };
+  const red = await statusOf(1);
+  const killed = await statusOf(null);
+  const green = await statusOf(0);
+  check(
+    "SPIN7 a failing pin call refuses the push: the runner's status reaches executePlan (1 -> 1, a signal's null -> 1, 0 -> 0)",
+    [
+      red.st,
+      killed.st,
+      green.st,
+      red.seen.map(([cmd, , cwd]) => [cmd, cwd.replace(/\\/g, "/")]),
+      /const pinJest = makePinJest\(\{ root: ROOT, jestMaxWorkers: JEST_MAX_WORKERS \}\)/.test(src),
+    ],
+    [
+      1,
+      1,
+      0,
+      [
+        ["npx", "/r/apps/api"],
+        ["npx", "/r/apps/api"],
+        ["npx", "/r/packages/pricing"],
+      ],
+      true,
+    ],
+  );
+  check(
+    "SPIN8 the STATIC PINS line counts spec files and names its scope (*.pin.spec + named walkers; the rest in CI)",
+    staticPinsLine(calls),
+    `+ STATIC PINS: ${2 + serialApi.length} specs (*.pin.spec + named walkers) run in apps/api, packages/pricing; other repo-scan tripwires run in CI.`,
   );
 }
 // FP: a fast push is not proof (lead ruling 2026-10-28). Every fast run says so, and a diff that can
