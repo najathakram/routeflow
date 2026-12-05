@@ -135,6 +135,15 @@ describe("IF-5b Customer statements page", () => {
     expect(screen.getByText("As of today or a calendar month")).toBeInTheDocument();
   });
 
+  it("T13: the shown columns tighten their padding below sm so the sort chevron fits at 390 px", () => {
+    renderWithProviders(<StatementsPage />);
+    const heads = screen.getAllByRole("columnheader");
+    for (const th of heads.filter((h) => !/credit/i.test(h.textContent ?? ""))) {
+      expect(th.className).toContain("px-2");
+      expect(th.className).toContain("sm:px-4");
+    }
+  });
+
   it("T8: the pager counts customers 100 at a time", () => {
     DATA.meta = { total: 250, page: 1, limit: 100, totalPages: 3 };
     renderWithProviders(<StatementsPage />);

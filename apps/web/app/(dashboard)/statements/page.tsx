@@ -73,9 +73,13 @@ function ViewStatementCell({ customer }: { customer: Customer }) {
 /** The customers list hides Credit below sm the same way, so the table does not scroll sideways at 390 px. */
 const HIDE_BELOW_SM = { className: "hidden sm:table-cell" };
 
+/** At 390 px the sort chevron made the table 13 px too wide; 8 px less padding per cell below sm gives it back. */
+const TIGHT_BELOW_SM = { className: "px-2 sm:px-4" };
+
 const COLUMNS: ColumnDef<Customer, unknown>[] = [
   {
     id: "customer",
+    meta: TIGHT_BELOW_SM,
     // An accessor is what lets the header sort (getCanSort); the list is fetched and sorted by businessName
     accessorKey: "businessName",
     header: "Customer",
@@ -95,6 +99,7 @@ const COLUMNS: ColumnDef<Customer, unknown>[] = [
   },
   {
     id: "balance",
+    meta: TIGHT_BELOW_SM,
     header: () => <span className="block text-right">Open balance</span>,
     cell: ({ row }) => <BalanceCell customer={row.original} />,
   },
@@ -110,6 +115,7 @@ const COLUMNS: ColumnDef<Customer, unknown>[] = [
   },
   {
     id: "action",
+    meta: TIGHT_BELOW_SM,
     header: () => <span className="sr-only">Statement</span>,
     cell: ({ row }) => <ViewStatementCell customer={row.original} />,
   },
