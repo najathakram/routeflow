@@ -3,14 +3,20 @@
  * (lib/invoice-terms.ts) — previously duplicated in invoices/new.tsx and
  * SplitInvoiceScreen.tsx with no coverage.
  */
+import { readFileSync } from "fs";
+import { join } from "path";
 import {
   DEFAULT_TERMS,
   ISO_DATE,
   TERM_CHIPS,
+  afterDueDateTyped,
+  dueDateAfterIssueChange,
   commitCustomDays,
   customDaysBlocksCreate,
   customTermsFromInput,
   daysForTerms,
+  defaultTermsFor,
+  plainInvoiceTermsFields,
   TERM_OPTIONS,
   dueDateFor,
   clearCustomFor,
@@ -258,5 +264,88 @@ describe("R-345d N1/N3: Create sends the settled drafts, and a typed due date dr
     expect(submit).toContain(
       "for (const d of settled.changed) updateDraft(d.id, { terms: d.terms, dueDate: d.dueDate });",
     );
+  });
+});
+
+// C-9 (invoice parity audit 11b): the standalone composer opened on a hard-coded Net 30 and sent the label as `terms`
+// (the long-form Terms & Conditions), so a Net 15 customer was billed Net 30 and the tenant's T&C text was replaced.
+describe("C-9: a new standalone invoice's payment terms (B1551, B1552)", () => {
+  const issue = "2026-12-01";
+
+  it("REG-B1551: a Net 15 customer's invoice is due 15 days after issue, labelled Net 15", () => {
+    const terms = defaultTermsFor("Net 15", "Net 30");
+    const fields = plainInvoiceTermsFields(terms, dueDateFor(issue, terms));
+    expect(fields.dueDate).toBe("2026-12-16"); // today: 2026-12-31 (Net 30)
+    expect(fields).toEqual({ dueDate: "2026-12-16", paymentTermsLabel: "Net 15" });
+  });
+
+  it("REG-B1552: the label is sent as paymentTermsLabel, never as `terms` (the business T&C stays)", () => {
+    expect(plainInvoiceTermsFields("Net 30", "2026-12-31")).not.toHaveProperty("terms");
+  });
+
+  it("the server's own default rule: the customer's term, else the business default, else Net 30", () => {
+    expect(defaultTermsFor(null, "Net 15")).toBe("Net 15");
+    expect(defaultTermsFor(undefined, undefined)).toBe("Net 30");
+    expect(defaultTermsFor("Due on Receipt", "Net 30")).toBe("Due on Receipt");
+  });
+
+  it("a term nothing can date is skipped, as on web (the next default applies)", () => {
+    expect(defaultTermsFor("whenever", "Net 15")).toBe("Net 15");
+    expect(defaultTermsFor("whenever", "someday")).toBe("Net 30");
+  });
+
+  it("a hand-typed due date with no term sends no label", () => {
+    expect(plainInvoiceTermsFields("", "2026-12-20")).toEqual({ dueDate: "2026-12-20" });
+  });
+});
+
+// R-855 (review of C-9): a hand-typed due date must drop the term that derived it, as web does (page.tsx, setTerms("")).
+// Otherwise a seeded "Net 15" rides out as paymentTermsLabel beside a date that is not issue + 15, and the PDF prints it.
+describe("R-855: a hand-typed due date supersedes the seeded term", () => {
+  const issue = "2026-12-01";
+
+  it("R-855-MED: seeded Net 15 then a typed date sends the date with no label", () => {
+    const seeded = defaultTermsFor("Net 15", "Net 30");
+    const after = afterDueDateTyped("2026-12-20");
+    expect(after).toEqual({ terms: "", dueDate: "2026-12-20" });
+    expect(seeded).toBe("Net 15");
+    expect(plainInvoiceTermsFields(after.terms, after.dueDate)).toEqual({ dueDate: "2026-12-20" });
+  });
+
+  it("R-855-issue: an issue-date change re-anchors a term's due date but keeps a hand-typed one", () => {
+    expect(dueDateAfterIssueChange("2026-12-05", "Net 15", "2026-12-16")).toBe("2026-12-20");
+    expect(dueDateAfterIssueChange("2026-12-05", "", "2026-12-20")).toBe("2026-12-20");
+    expect(dueDateAfterIssueChange("2026-12", "Net 15", "2026-12-16")).toBe("2026-12-16"); // not a date yet
+    expect(issue).toBe("2026-12-01");
+  });
+
+  // R-855 LOW: the composer's wiring. Each pin goes red if new.tsx reverts to master's shape.
+  describe("the composer wires these in (invoices/new.tsx)", () => {
+    const src = readFileSync(
+      join(__dirname, "..", "app", "(operator)", "(tabs)", "invoices", "new.tsx"),
+      "utf8",
+    );
+    const body = (name: string) => {
+      const start = src.indexOf(`const ${name} = (`);
+      expect(start).toBeGreaterThan(-1);
+      return src.slice(start, src.indexOf("\n  };", start));
+    };
+    const plainCreate = src.slice(
+      src.indexOf("createMut.mutate("),
+      src.indexOf("onSuccess:", src.indexOf("createMut.mutate(")),
+    );
+
+    it("PIN-R855-create: the standalone create sends plainInvoiceTermsFields, never a bare `terms`", () => {
+      expect(plainCreate).toContain("...plainInvoiceTermsFields(terms, dueDate)");
+      expect(plainCreate).not.toMatch(/^\s*(terms|dueDate),\s*$/m);
+    });
+
+    it("PIN-R855-due: a typed due date goes through afterDueDateTyped (clears the term)", () => {
+      expect(body("onDueDateChange")).toContain("afterDueDateTyped(v)");
+    });
+
+    it("PIN-R855-issue: an issue-date change goes through dueDateAfterIssueChange", () => {
+      expect(body("onIssueDateChange")).toContain("dueDateAfterIssueChange(");
+    });
   });
 });

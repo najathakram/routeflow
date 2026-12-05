@@ -4,3 +4,4 @@
 
 - `apps/web/components/billing/EmbeddedCheckoutHost.tsx`: `EmbeddedCheckoutHost()`
 - `apps/web/components/billing/EmbeddedCheckoutPanel.tsx`: `EmbeddedCheckoutPanel({…})`
+- `apps/web/components/billing/PayNowConfirm.tsx`: `PAY_NOW_COPY`, `PayNowConfirm({…})`

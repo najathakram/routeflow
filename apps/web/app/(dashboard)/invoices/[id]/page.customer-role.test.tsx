@@ -154,3 +154,37 @@ describe("REG-B1 invoice page by role", () => {
     expect(screen.queryByTestId("customer-due-line")).toBeNull();
   });
 });
+
+/**
+ * W-1470 PR-2 (lead ruling 7210882888, Q1): a CUSTOMER keeps master's ribbon and header badge exactly. Staff get the
+ * shared tone (page.status-tone.test.tsx). Probe: send the customer through the staff branch and these go red.
+ */
+describe("REG-B1 the customer's ribbon and badge are master's", () => {
+  it.each([
+    ["SENT", "bg-teal-500", "Sent", /bg-warning-bg/],
+    ["VOID", "bg-red-500", "Void", /bg-sunken/],
+    ["VIEWED", "bg-purple-500", "Viewed", /bg-info-bg/],
+    ["PARTIAL", "bg-yellow-500", "Partial", /bg-warning-bg/],
+  ])(
+    "a CUSTOMER's %s ribbon is %s and the badge is master's Badge",
+    (status, ribbonBg, word, badge) => {
+      seedSession("CUSTOMER");
+      mockInvoice = invoice({ status, dueDate: "2099-10-01" });
+      renderWithProviders(<InvoiceDetailPage />);
+      const ribbon = screen.getByTestId("invoice-status-ribbon");
+      expect(ribbon.className).toContain(ribbonBg);
+      expect(ribbon.className).toContain("text-white");
+      expect(ribbon).toHaveTextContent(word);
+      const header = screen.getByTestId("invoice-status-badge");
+      expect(header.className).toMatch(badge);
+      expect(header).toHaveTextContent(word);
+    },
+  );
+
+  it("a CUSTOMER's draft has no ribbon", () => {
+    seedSession("CUSTOMER");
+    mockInvoice = invoice({ status: "DRAFT" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.queryByTestId("invoice-status-ribbon")).toBeNull();
+  });
+});

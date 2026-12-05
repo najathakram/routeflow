@@ -35,48 +35,48 @@ see the Run Commands table in the root `CLAUDE.md`.
 
 Every row here is a pointer, not a description — open the linked file for the real content.
 
-| Need / symptom                                                 | Start at                                                                                                             |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Tenant isolation engine                                        | [`api`](api.md) → `src/prisma/prisma.service.ts` `forTenant()`                                                       |
-| Global guard wiring (Throttler/Tenant)                         | [`api`](api.md) → `src/app.module.ts`                                                                                |
-| Startup, CORS, helmet, secrets                                 | [`api`](api.md) → `src/main.ts` `assertSecrets()`                                                                    |
-| Env config & secret derivation                                 | [`api`](api.md) → `src/config/configuration.ts`                                                                      |
+| Need / symptom | Start at                                                                                                             |
+| --- | --- |
+| Tenant isolation engine | [`api`](api.md) → `src/prisma/prisma.service.ts` `forTenant()`                                                       |
+| Global guard wiring (Throttler/Tenant) | [`api`](api.md) → `src/app.module.ts`                                                                                |
+| Startup, CORS, helmet, secrets | [`api`](api.md) → `src/main.ts` `assertSecrets()`                                                                    |
+| Env config & secret derivation | [`api`](api.md) → `src/config/configuration.ts`                                                                      |
 | Auth (server) | [`api`](api.md) → `src/auth/` |
-| Auth (web client, tokens, tenant cookie)                       | [`web`](web.md) → `lib/api-client.ts`, `lib/auth.ts`, `lib/tenant-cookie.ts`                                         |
-| Auth (mobile, SecureStore)                                     | [`mobile`](mobile.md) → `lib/api-client.ts`, `lib/auth.ts`                                                           |
-| A domain end-to-end (e.g. invoices)                            | api `src/invoices/` → web `app/(dashboard)/invoices/` → mobile `lib/api/invoices.ts`                                 |
-| Money / line totals (round, boxed)                             | [`packages`](packages.md) → `pricing` (`computeLineSubtotal`/`normalizeBoxesPieces`/`roundMoney`)                    |
+| Auth (web client, tokens, tenant cookie) | [`web`](web.md) → `lib/api-client.ts`, `lib/auth.ts`, `lib/tenant-cookie.ts`                                         |
+| Auth (mobile, SecureStore) | [`mobile`](mobile.md) → `lib/api-client.ts`, `lib/auth.ts`                                                           |
+| A domain end-to-end (e.g. invoices) | api `src/invoices/` → web `app/(dashboard)/invoices/` → mobile `lib/api/invoices.ts`                                 |
+| Money / line totals (round, boxed) | [`packages`](packages.md) → `pricing` (`computeLineSubtotal`/`normalizeBoxesPieces`/`roundMoney`)                    |
 | Invoice↔Order sync (both directions) | api `invoices.service.ts` `reconcileOrderDraftInvoice` (fwd), `recomputeOrderFromInvoices` (back; stock: `backsync-stock-settle.ts`) |
-| Delivered/billable basis for coverage (evidence, not status)    | `api/catchup-2026-09-21-src.md#invoices` — `invoices/delivered-basis-by-line.ts`                                     |
-| MSRP / suggested retail on invoices                            | in-flight branch, NOT on master — see `api/where-to-find.md`                                                         |
-| Duplicate purchase-invoice detection                           | [`api`](api/feature-modules-6.md) → `import/duplicate-match.service.ts`                                              |
-| Supplier-statement reconciliation (AI)                         | [`api`](api/feature-modules-5.md) → `src/supplier-statements/`                                                       |
-| Backdating an order (business date)                            | api `orders.service.ts` `parseOrderDate` (staff-only)                                                                |
-| Sales agents & commissions (flag-gated)                        | [`api`](api/feature-modules-6.md) → `src/sales-agents/` (dark until `SALES_AGENTS` addon)                            |
+| Delivered/billable basis for coverage (evidence, not status) | `api/catchup-2026-09-21-src.md#invoices` — `invoices/delivered-basis-by-line.ts`                                     |
+| MSRP / suggested retail on invoices | in-flight branch, NOT on master — see `api/where-to-find.md`                                                         |
+| Duplicate purchase-invoice detection | [`api`](api/feature-modules-6.md) → `import/duplicate-match.service.ts`                                              |
+| Supplier-statement reconciliation (AI) | [`api`](api/feature-modules-5.md) → `src/supplier-statements/`                                                       |
+| Backdating an order (business date) | api `orders.service.ts` `parseOrderDate` (staff-only)                                                                |
+| Sales agents & commissions (flag-gated) | [`api`](api/feature-modules-6.md) → `src/sales-agents/` (dark until `SALES_AGENTS` addon)                            |
 | Lite invite-only plan / newly-enforced plan flags (2026-09-15) | [`api`](api/lite-plan.md) — cross-cutting, split out of `feature-modules-4.md`'s cap                                 |
-| "When did the money land" on a payment                         | api `InvoicePayment.settledAt` vs `paidAt`; `bookkeeping.service.ts` `settledDateFilter`                             |
-| Mobile scan-to-order (split view)                              | mobile `ScanOrderSheet.tsx` + `ScanTray.tsx` + `lib/scan-tray.ts`                                                    |
-| Smoke / pre-push verify                                        | `npm run verify`/`smoke`/`post-deploy-check`; `smoke-check` skill                                                    |
-| Root tooling, campaign infra, bug registry, Plane harness      | [`api`](api/root-tooling-campaign-infrastructure.md)                                                                 |
-| Production data-integrity forensics                            | [`api`](api/root-tooling-campaign-infrastructure.md) → `data-integrity-report.mjs` + `repair-integrity.mjs`          |
-| Test-tenant policy guard (allowlist)                           | `scripts/lib/test-tenants.cjs` `assertTestTenant`; policy in CLAUDE.md                                               |
-| E2E Playwright                                                 | `apps/web/e2e/` — 6 spec files; `06-critical-paths.spec.ts` = money-math guard                                       |
-| Autonomous regression (CI/CD)                                  | `.github/workflows/{ci,nightly,post-deploy}.yml`; `/regression` skill                                                |
-| Routes / driver runs / POD                                     | api `src/routes/` → web `routes/`+`deliveries/` → mobile `(driver)/route/`                                           |
-| Ad-hoc order trips / Deliveries                                | [`api`](api/feature-modules-3/trips.md) → `src/trips/` → web `deliveries/` → mobile `(operator)/trips/`              |
-| Returns / RMA (incl. Returns Inside Order Creation)            | STANDARD flow: [`api`](api/feature-modules-3/returns.md) `returns/`. INLINE (PR-1a+): [`api`](api/returns-inline.md) |
-| Developer mode (in-dev surfaces only)                          | [`web`](web.md)/[`mobile`](mobile.md) → `useDeveloperMode()`; addon-only since 2026-08-28                            |
-| Recurring routes / order delivery split (2026-08-25)           | `RECURRING_ROUTES_ADDON`/`ORDER_DELIVERY_ADDON` — [`api`](api/feature-modules-3/routes.md)                           |
-| Shared DTOs / enums                                            | [`packages`](packages.md) → `packages/types/index.ts`                                                                |
-| Shared UI components / tokens                                  | [`packages`](packages.md) → `packages/ui/src/{web,mobile}/`                                                          |
-| Security headers / CSP                                         | [`web`](web.md) → `next.config.mjs`                                                                                  |
-| File uploads & signed URLs                                     | [`api`](api.md) → `src/uploads/`                                                                                     |
-| Realtime (Socket.io)                                           | api `src/gateways/` → web `lib/socket.ts` → mobile `hooks/useSocket.ts`                                              |
-| Inventory cost recompute / averageCost drift (B562)            | [`api`](api/feature-modules-4/inventory.md) → `replayProduct` gap detection; recompute UI hidden (#931)              |
-| Deploy / Dockerfile / health                                   | per-app `Dockerfile` + `railway.toml`; `debug-deploy` skill                                                          |
-| Product capability model (problem → P0/P1/P2)                  | [`docs/product/`](../../docs/product/README.md) — 15 domains                                                         |
-| Marketing docs (product doc, strategy, content pack)           | [`docs/marketing/`](../../docs/marketing/README.md)                                                                  |
-| Wholesaler onboarding (demo → live, 8 gated stages)            | [`docs/runbooks/wholesaler-onboarding.md`](../../docs/runbooks/wholesaler-onboarding.md)                             |
+| "When did the money land" on a payment | api `InvoicePayment.settledAt` vs `paidAt`; `bookkeeping.service.ts` `settledDateFilter`                             |
+| Mobile scan-to-order (split view) | mobile `ScanOrderSheet.tsx` + `ScanTray.tsx` + `lib/scan-tray.ts`                                                    |
+| Smoke / pre-push verify | `npm run verify`/`smoke`/`post-deploy-check`; `smoke-check` skill                                                    |
+| Root tooling, campaign infra, bug registry, Plane harness | [`api`](api/root-tooling-campaign-infrastructure.md)                                                                 |
+| Production data-integrity forensics | [`api`](api/root-tooling-campaign-infrastructure.md) → `data-integrity-report.mjs` + `repair-integrity.mjs`          |
+| Test-tenant policy guard (allowlist) | `scripts/lib/test-tenants.cjs` `assertTestTenant`; policy in CLAUDE.md                                               |
+| E2E Playwright | `apps/web/e2e/` — 6 spec files; `06-critical-paths.spec.ts` = money-math guard                                       |
+| Autonomous regression (CI/CD) | `.github/workflows/{ci,nightly,post-deploy}.yml`; `/regression` skill                                                |
+| Routes / driver runs / POD | api `src/routes/` → web `routes/`+`deliveries/` → mobile `(driver)/route/`                                           |
+| Ad-hoc order trips / Deliveries | [`api`](api/feature-modules-3/trips.md) → `src/trips/` → web `deliveries/` → mobile `(operator)/trips/`              |
+| Returns / RMA (incl. Returns Inside Order Creation) | STANDARD flow: [`api`](api/feature-modules-3/returns.md) `returns/`. INLINE (PR-1a+): [`api`](api/returns-inline.md) |
+| Developer mode (in-dev surfaces only) | [`web`](web.md)/[`mobile`](mobile.md) → `useDeveloperMode()`; addon-only since 2026-08-28                            |
+| Recurring routes / order delivery split (2026-08-25) | `RECURRING_ROUTES_ADDON`/`ORDER_DELIVERY_ADDON` — [`api`](api/feature-modules-3/routes.md)                           |
+| Shared DTOs / enums | [`packages`](packages.md) → `packages/types/index.ts`                                                                |
+| Shared UI components / tokens | [`packages`](packages.md) → `packages/ui/src/{web,mobile}/`                                                          |
+| Security headers / CSP | [`web`](web.md) → `next.config.mjs`                                                                                  |
+| File uploads & signed URLs | [`api`](api.md) → `src/uploads/`                                                                                     |
+| Realtime (Socket.io) | api `src/gateways/` → web `lib/socket.ts` → mobile `hooks/useSocket.ts`                                              |
+| Inventory cost recompute / averageCost drift (B562) | [`api`](api/feature-modules-4/inventory.md) → `replayProduct` gap detection; recompute UI hidden (#931)              |
+| Deploy / Dockerfile / health | per-app `Dockerfile` + `railway.toml`; `debug-deploy` skill                                                          |
+| Product capability model (problem → P0/P1/P2) | [`docs/product/`](../../docs/product/README.md) — 15 domains                                                         |
+| Marketing docs (product doc, strategy, content pack) | [`docs/marketing/`](../../docs/marketing/README.md)                                                                  |
+| Wholesaler onboarding (demo → live, 8 gated stages) | [`docs/runbooks/wholesaler-onboarding.md`](../../docs/runbooks/wholesaler-onboarding.md)                             |
 | Selling restrictions (Lane R), units_v1 order lines | [`api`](api/catchup-2026-09-21-src.md) → `selling-restrictions/`, `orders/unit-line-build.ts` → web `settings/restrictions/` |
 | Product labels/categories, credit-limit guard | [`api`](api/catchup-2026-09-21-src.md) → `product-labels/`, `orders/credit-limit-guard.ts` |
 | Tenant config snapshots (restore on re-upgrade) | [`api`](api/catchup-2026-09-21-src.md) → `billing/tenant-config-snapshot*.ts` → web admin `ConfigSnapshotsTab` |
@@ -130,6 +130,13 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Written-off invoice never restated by an order edit (B1607) | [`api`](api/landing-2026-12-03-w59.md) → `src/invoices/written-off-rule.ts` |
 | Unit runner: no test ran in either lane fails (B1619) | [`api`](api/landing-2026-12-03-w59.md) → `apps/api/scripts/run-unit-tests.mjs` |
 | Start a session in a fresh tree | [`api`](api/landing-2026-12-03-w59.md) → `scripts/fleet/session-tree.mjs` |
+| Check number is the reference on staff payments (W-1474 R2) | [`api`](api/landing-2026-12-04-w1474-r2.md) → `src/invoices/payment-check-fields.ts` |
+| Update a draft invoice from its order (B1659 C1) | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `invoices/update-from-order.ts` |
+| Undo an inline return's credit memo (B1660) | [`web`](web/landing-2026-12-04-b1659-b1660.md) → `returns/_components/UndoReturnSheet.tsx` |
+| Credit memo vs return drift checks (B1660) | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `scripts/data-integrity-report.mjs` |
+| One "invoice line bills an order line" test | [`packages`](packages/landing-2026-12-04-b1659-b1660.md) → `orderLineTest` |
+| Undo a standard return refunded to credit (B1660 PR-2a) | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `returns/return-undo.ts` |
+| Read tree at a PR head | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `session-tree.mjs --at` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →

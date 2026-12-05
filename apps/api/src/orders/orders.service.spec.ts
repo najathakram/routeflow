@@ -8684,6 +8684,7 @@ describe("OrdersService", () => {
       prisma.product.findFirst.mockResolvedValue(catalogProduct); // pre-tx regulated guard read
       prisma.orderItem.findMany
         .mockResolvedValueOnce([]) // getCustomerPriceHistory (hoisted, pre-tx)
+        .mockResolvedValueOnce([]) // B1659: the door reach check reads the held lines (no invoice: NO_INVOICE)
         .mockResolvedValueOnce([]) // WP1/F2 in-tx held snapshot — held 0
         .mockResolvedValue([
           {
@@ -8735,6 +8736,7 @@ describe("OrdersService", () => {
       );
       prisma.order.findUnique.mockResolvedValue(baseOrder([line]));
       prisma.orderItem.findMany
+        .mockResolvedValueOnce([]) // B1659: the door reach check reads the held lines (no invoice: NO_INVOICE)
         .mockResolvedValueOnce([
           // WP1/F2 in-tx held snapshot (post order-row lock, pre-mutation).
           { productId: "prod-1", qty: 12, deliveredQty: 0, status: "PENDING" },
@@ -8861,6 +8863,7 @@ describe("OrdersService", () => {
 
       expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
+        shortDraftIsPartial: false, // B1659 (R9): nothing invoiced yet: a mirror the door made short is rebuilt (SA-923)
       });
       expect(prisma.orderRevision.create).toHaveBeenCalledWith(
         expect.objectContaining({

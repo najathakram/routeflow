@@ -1,6 +1,7 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
+import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -33,8 +34,9 @@ import {
   Clock,
   Wallet,
 } from "lucide-react";
-import { Badge, Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
+import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
+import { InvoiceStatusBadge } from "@/lib/invoice-status-display";
 import {
   useInvoice,
   useSendInvoice,
@@ -63,7 +65,7 @@ import {
   type InvoicePayment,
   type CheckStatus,
 } from "@/lib/api/invoices";
-import { isPendingMirrorInvoice, pendingMirrorCopy } from "@/lib/invoice-pending-mirror";
+import { isPendingMirrorInvoice, pendingMirrorBannerTail } from "@/lib/invoice-pending-mirror";
 import { InvoicePreviewToggle } from "./InvoicePreviewToggle";
 import { StatusRibbon } from "./StatusRibbon";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
@@ -130,6 +132,7 @@ import {
   useTenantTimeZone,
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
+import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
@@ -138,9 +141,10 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { voidFailureDescription } from "@/lib/invoice-void-copy";
+import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { GiveCreditAction } from "./GiveCreditAction";
 import {
   PAYMENT_PHOTO_LATER_COPY,
   finishFoundPayment,
@@ -1447,11 +1451,11 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice();
-  const sendInvoiceEmail = useSendInvoiceEmail();
+  const sendInvoice = useSendInvoice({ localErrorToast: isSendOutOfStep });
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isSendOutOfStep });
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
-  const voidInvoice = useVoidInvoice();
+  const voidInvoice = useVoidInvoice({ localErrorToast: true });
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
   const { duplicate: duplicateInvoice, dialog: duplicateDialog } = useDuplicateInvoiceAction();
@@ -1483,7 +1487,6 @@ export default function InvoiceDetailPage() {
       : fulfilmentCapability == null
         ? null
         : isStoreOnly(fulfilmentCapability);
-  const mirrorCopy = pendingMirrorCopy(orderStoreOnly);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
@@ -1728,6 +1731,7 @@ export default function InvoiceDetailPage() {
         },
         onError: (e: any) => {
           if (credit.caught(e)) return;
+          if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
@@ -1774,6 +1778,7 @@ export default function InvoiceDetailPage() {
       },
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
+        if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
         toast({ title: "Failed", description: e.message, variant: "error" });
       },
     });
@@ -1841,11 +1846,7 @@ export default function InvoiceDetailPage() {
         // The server explains exactly what's in the way (e.g. "$80.00 in
         // cash/check/card payments — reverse or refund those first"). Swallowing
         // it behind "Please try again" left the operator with no way forward.
-        toast({
-          title: "Couldn't void this invoice",
-          description: voidFailureDescription(err),
-          variant: "error",
-        });
+        toast(voidFailureToast(err, (href) => router.push(href)));
       },
     });
   };
@@ -2177,7 +2178,7 @@ export default function InvoiceDetailPage() {
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
             </h1>
-            <Badge status={status} />
+            <InvoiceStatusBadge status={status} staff={isStaff} />
             {user?.role !== "CUSTOMER" && <ToCollectChip state={invoice.toCollect} />}
             <TenantInvoiceRevisionMarks
               revisedAt={invoice.revisedAt}
@@ -2215,7 +2216,7 @@ export default function InvoiceDetailPage() {
                 Edit
               </Button>
             )}
-
+            <UpdateFromOrderAction invoice={invoice} status={status} />
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
             {((status === "DRAFT" && !isPendingMirror) ||
@@ -2353,6 +2354,9 @@ export default function InvoiceDetailPage() {
               />
             )}
 
+            {/* B1660 PR-3c: credit against this invoice */}
+            <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
+
             {/* Adjust prices — operator-only. Match backend gate exactly:
               PAID/VOID/WRITTEN_OFF reject with "Cannot adjust prices on a
               ${status} invoice. Issue a credit note instead." Hiding the
@@ -2459,15 +2463,14 @@ export default function InvoiceDetailPage() {
         <div className="flex items-start gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
           <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
           <div className="text-sm text-navy/80">
-            This invoice mirrors{" "}
+            This invoice follows{" "}
             <Link
               href={`/orders/${invoice.orderId}`}
               className="font-semibold text-brand-700 hover:underline"
             >
               order #{invoice.order?.orderNumber ?? ""}
-            </Link>{" "}
-            and updates automatically until it&apos;s {orderStoreOnly ? "handed over" : "delivered"}
-            . To change what&apos;s billed, edit the order — {mirrorCopy.note}
+            </Link>
+            {pendingMirrorBannerTail(orderStoreOnly)}
           </div>
         </div>
       )}
@@ -2477,7 +2480,7 @@ export default function InvoiceDetailPage() {
         <div className="lg:col-span-2">
           <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-8 shadow-card">
             {/* Status ribbon */}
-            <StatusRibbon status={status} />
+            <StatusRibbon status={status} staff={isStaff} />
 
             {/* Invoice letterhead */}
             <div className="mb-6 flex items-start justify-between gap-4">
@@ -2777,7 +2780,7 @@ export default function InvoiceDetailPage() {
             />
           )}
 
-          {/* Payment history */}
+          <span id="payment-history" className="block scroll-mt-24" />
           <Card title="Payment History">
             {payments.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-6 text-center">

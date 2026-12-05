@@ -9,7 +9,7 @@
 - `apps/api/src/legacy-import/adapters/group-documents.ts`: `interface GroupedLine`, `type DocumentKind`, `interface GroupedDocument`, `interface GroupResult`, `interface DroppedRow`, `groupDocuments(lines, opts)`
 - `apps/api/src/legacy-import/adapters/read-sales-file.ts`: `interface SalesFileResult`, `readSalesFile(source, opts)`
 - `apps/api/src/legacy-import/adapters/sales-lines-sample.ts`: `SALES_LINES_SAMPLE_ADAPTER`
-- `apps/api/src/legacy-import/adapters/sign-class.ts`: `type SignClass`, `signClassOf(net)`, `buildFallbackSourceKey(signClass, docNumber)`
+- `apps/api/src/legacy-import/adapters/sign-class.ts`: `type SignClass`, `signClassOf(net)`, `normaliseDocNumber(docNumber)`, `docNumberProbe(docNumber)`, `buildFallbackSourceKey(signClass, docNumber)`
 - `apps/api/src/legacy-import/bind/customer-score.ts`: `NEAR_CUSTOMER_THRESHOLD`, `compareCodePoint(a, b)`, `normalizeCustomerName(raw)`, `customerNameScore(a, b)`, `suggestCustomers(name, customers, limit)`
 - `apps/api/src/legacy-import/bind/index.ts`: `* from ./types`, `{parseCustomerName} from ./parse-customer-name`, `{customerNameScore, normalizeCustomerName, suggestCustomers, NEAR_CUSTOMER_THRESHOLD} from ./customer-score`, `{resolveCustomerBinding} from ./resolve-customer`
 - `apps/api/src/legacy-import/bind/parse-customer-name.ts`: `parseCustomerName(raw)`
@@ -23,16 +23,22 @@
 - `apps/api/src/legacy-import/match/resolve-item.ts`: `resolveItem(name, catalog, aliases)`
 - `apps/api/src/legacy-import/match/types.ts`: `interface CatalogItemRow`, `interface ItemAliasRow`, `interface ItemSuggestion`, `type ItemMatchKind`, `interface ItemMatchResult`, `interface NearNameGroup`
 - `apps/api/src/legacy-import/opening-balance/open-items-profile.ts`: `OPEN_ITEM_ISSUE_CODES`, `interface OpenItem`, `interface SourceAmount`, `interface OpenItemsRead`, `readCalendarDay(raw)`, `readOpenItems(bytes, opts)`
-- `apps/api/src/legacy-import/opening-balance/open-items-reconcile.ts`: `interface SideTotals`, `interface ReconcileSide`, `interface CustomerReconcile`, `interface OpenItemsReconcile`, `reconcileOpenItems(source, staged)`
+- `apps/api/src/legacy-import/opening-balance/open-items-reconcile.ts`: `interface SideTotals`, `interface ReconcileSide`, `interface CustomerReconcile`, `interface OpenItemsReconcile`, `signedCents(n)`, `reconcileOpenItems(source, staged)`
 - `apps/api/src/legacy-import/opening-balance/open-items-rows.ts`: `interface OpenItemPlacement`, `txnSpaceOf(source)`, `openItemContentHash(i)`, `toOpenItemRow(i, at)`
+- `apps/api/src/legacy-import/opening-balance/opening-items.controller.ts`: `MAX_OPEN_ITEMS_BYTES`, `UploadOpeningItemsDto`, `OpeningItemsController{upload(dto, file, user), current(), get(id)}`
+  - routes: `POST /legacy-import/opening-items upload`, `GET /legacy-import/opening-items/current current`, `GET /legacy-import/opening-items/:id get`
+- `apps/api/src/legacy-import/opening-balance/opening-items.service.ts`: `OPENING_BALANCES_FEATURE`, `OPENING_ITEMS_NOTICE`, `interface OpeningItemsView`, `OpeningItemsService{upload(userId, input, file), summary(batchId), current()}`
 - `apps/api/src/legacy-import/parse/decode-stream.ts`: `type LegacySource`, `interface DecodeOptions`, `decodeLegacyBytes(source, opts)`
 - `apps/api/src/legacy-import/parse/legacy-issue.ts`: `type LegacyIssueCode`, `interface LegacyIssue`, `type LegacyParseErrorCode`, `LegacyParseError`
 - `apps/api/src/legacy-import/parse/parse-legacy-csv.ts`: `interface CsvRecord`, `type CsvEvent`, `parseLegacyCsv(source, opts)`, `interface CollectedCsv`, `collectLegacyCsv(source, opts)`
 - `apps/api/src/legacy-import/parse/parse-money.ts`: `type NumberRefusal`, `type NumberParse`, `MONEY_TOTAL_LIMIT`, `MONEY_UNIT_PRICE_LIMIT`, `parseMoney(raw, limit)`, `QUANTITY_DECIMALS`, `QUANTITY_MAGNITUDE_LIMIT`, `parseQuantity(raw)`
+- `apps/api/src/legacy-import/post/opening-dry-run.ts`: `renderDryRunText(plan, businessName)`, `renderDryRunCsv(plan)`
+- `apps/api/src/legacy-import/post/opening-marker.ts`: `openingMarker(row)`, `markerCandidates(row)`
+- `apps/api/src/legacy-import/post/opening-post-plan.ts`: `type OpeningHoldCode`, `interface OpeningPlanItem`, `interface OpeningPlanCustomer`, `interface OpeningPlan`, `interface OpeningPlanRow`, `interface OpeningPlanInput`, `planOpeningPost(input)`
 - `apps/api/src/legacy-import/stage/document-hash.ts`: `documentContentHash(doc)`, `documentLinesTotal(doc)`, `interface StagedSnapshot`, `describeChange(staged, next)`
 - `apps/api/src/legacy-import/stage/issues-csv.ts`: `ISSUE_CSV_HEADER`, `interface IssueCsvRow`, `csvCell(value)`, `issueCsvHeaderLine()`, `issueCsvLine(r)`
 - `apps/api/src/legacy-import/stage/legacy-batch.service.ts`: `cleanFileName(name)`, `hashFileOnDisk(path)`, `interface BatchView`, `LegacyBatchService{create(userId, input), list(), view(id), addFile(batchId, file), start(batchId), issues(batchId, q), issueCsv(batchId), confirm(batchId), remove(batchId)}`
-- `apps/api/src/legacy-import/stage/legacy-import-switch.ts`: `LEGACY_IMPORT_SWITCH_ENV`, `legacyImportEnabled(env)`, `LegacyImportSwitchGuard{canActivate()}`
+- `apps/api/src/legacy-import/stage/legacy-import-switch.ts`: `LEGACY_IMPORT_SWITCH_ENV`, `legacyImportEnabled(env)`, `LegacyImportSwitchGuard{canActivate()}`, `LEGACY_IMPORT_MODE_ENV`, `LEGACY_IMPORT_MODES`, `type LegacyImportMode`, `legacyImportMode(env)`
 - `apps/api/src/legacy-import/stage/legacy-import.controller.ts`: `CreateLegacyBatchDto`, `LegacyImportController{create(dto, user), list(), get(id), addFile(id, file), start(id), issues(id, cursor?, severity?, fileId?), issuesCsv(id, res), confirm(id), remove(id)}`
   - routes: `POST /legacy-import/batches create`, `GET /legacy-import/batches list`, `GET /legacy-import/batches/:id get`, `POST /legacy-import/batches/:id/files addFile`, `POST /legacy-import/batches/:id/start start`, `GET /legacy-import/batches/:id/issues issues`, `GET /legacy-import/batches/:id/issues.csv issuesCsv`, `POST /legacy-import/batches/:id/confirm confirm`, `DELETE /legacy-import/batches/:id remove`
 - `apps/api/src/legacy-import/stage/read-stored-file.ts`: `interface StoredFileRead`, `readStoredSalesFile(open)`

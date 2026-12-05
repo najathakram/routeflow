@@ -73,13 +73,17 @@ const SURFACES: { file: string; label: string; figure: RegExp; tag?: string }[] 
   },
 ];
 
-/** Files that read the figure but do not print it for staff, with the reason. */
+/** Files that read the figure but do not print it for staff, or print it plainly by a cited SA ruling, with the reason. */
 const PLAIN_ON_PURPOSE: Record<string, string> = {
   "components/account-statement/AccountStatementSheet.tsx": "the statement view itself",
   "app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx":
     "settings preview: a fixed sample, no customer", // SA-1197 A3-2
   "components/InvoiceAccountRows.tsx":
     "the shared account-row renderer; the staff page wraps the tap through its figure prop (SA-1228 D5)",
+  "app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx":
+    "prints the open balance plainly in the memo's confirm sentence; a statement tap would take the clerk out of an unfinished confirm (SA plan-w1504 R-1525, A3/A4; lead GO 12-04)",
+  "app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx":
+    "reads the customer's open balance only to hand it to the amount pane's confirm step (B1660 PR-3b); prints none",
   "app/buyer/portal/[seller]/invoices/[id]/page.tsx":
     "buyer portal: prints the server's rows, the buyer gets no staff statement tap (SA-1228 D5)",
 };

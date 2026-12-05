@@ -19,7 +19,8 @@ import {
 } from "@/lib/api/invoices";
 import { useInvoices } from "@/lib/api/invoices";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
-import { waterfallAllocations, allocationTotals } from "@/lib/api/supplier-payments";
+import { invoiceAllocationTarget, planAllocation } from "@routeflow/pricing";
+import { allocationTotals } from "@/lib/api/supplier-payments";
 import { clampAllocationInput } from "@/lib/payment-allocation";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
@@ -145,20 +146,28 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       );
   }, [customerId, invoicesData]);
 
-  // When customer changes, reset allocations and pre-fill greedily. The
-  // waterfall/clamp/remainder arithmetic lives in ONE place
-  // (`@/lib/api/supplier-payments`) shared with CustomerRecordPaymentModal and
-  // RecordSupplierPaymentModal — don't re-derive it here.
+  // When customer changes, reset allocations and pre-fill greedily through the ONE payment planner
+  // (`@routeflow/pricing` planAllocation; W-1503 A5b deleted the web waterfall copy). A5c moves this dialog
+  // onto the server preview. issueDate is NOT NULL on Invoice; the `?? createdAt` only satisfies the web type.
   React.useEffect(() => {
     if (!customerId || !customerInvoices.length) {
       setAllocations([]);
       return;
     }
-    const { allocations: prefill } = waterfallAllocations(
-      parseFloat(totalAmount) || 0,
-      customerInvoices.map((inv) => ({ id: inv.id, amountDue: inv.balanceDue ?? 0 })),
-    );
-    const byId = new Map(prefill.map((a) => [a.id, a.amount]));
+    const plan = planAllocation({
+      total: Math.max(0, parseFloat(totalAmount) || 0),
+      targets: customerInvoices.map((inv) =>
+        invoiceAllocationTarget({
+          id: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          issueDate: inv.issueDate ?? inv.createdAt,
+          createdAt: inv.createdAt,
+          balanceDue: inv.balanceDue ?? 0,
+        }),
+      ),
+      fillRest: true,
+    });
+    const byId = new Map(plan.ok ? plan.rows.map((r) => [r.id, r.amount]) : []);
     setAllocations(
       customerInvoices.map((inv) => ({
         invoiceId: inv.id,

@@ -171,3 +171,23 @@ export async function lockCreditsForSend(
         WHERE i."orderId" = ${orderId} AND p."creditNoteId" IS NOT NULL
     )) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) ORDER BY id FOR NO KEY UPDATE`;
 }
+
+/**
+ * B1660 PR-3d (R-1616): ONE new memo spread over several invoices, locked in ONE pass in the SA-214 order: the Orders the
+ * invoices sit on, then the Invoices (each set in id order), then the CreditNote (FOR NO KEY UPDATE, as every spender).
+ * The caller selects the covering prefix of open invoices first, then locks exactly that set here, then re-reads every
+ * balance. Two memos saved at once take the same ids in the same order, so neither can hold what the other needs next.
+ * No advisory lock and no second in-process lock.
+ */
+export async function lockMemoSpread(
+  tx: LockTx,
+  tenantId: string | null,
+  args: { invoiceIds: readonly string[]; creditNoteId: string },
+): Promise<void> {
+  const ids = [...new Set(args.invoiceIds)].sort();
+  if (ids.length > 0) {
+    await tx.$executeRaw`SELECT id FROM "Order" WHERE id IN (SELECT "orderId" FROM "Invoice" WHERE id IN (${Prisma.join(ids)}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId})) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) ORDER BY id FOR UPDATE`;
+    await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id IN (${Prisma.join(ids)}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) ORDER BY id FOR UPDATE`;
+  }
+  await lockCreditNotes(tx, tenantId, [args.creditNoteId]);
+}

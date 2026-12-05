@@ -34,6 +34,17 @@ npm run local:e2e         # the allow-list below, ≤ 10 min
 npm run local:e2e:all     # every project, no --project filter (report only — see below)
 ```
 
+**One stack per machine (I-191).** `docker-compose.yml` pins the project name `routeflow`, so every
+checkout and worktree drives the SAME stack: `local:down` or `local:up --build` from one lane stops
+or replaces the containers another lane is validating, and `local:reset` from any folder wipes the
+one shared database. `db:down`, `local:down` and `local:reset` run only when the stack is provably
+this folder's. They refuse (exit 2) when a container was started from another folder (its
+`com.docker.compose.project.working_dir` label), when the owner is unknown (docker not answering,
+a container with no label), or, for `local:reset`, when no container is left but the project's
+volumes are. Add `-- --force` to act on it anyway. Take the stack only when no other lane holds it. If you ran `local:up` from a
+worktree before this pin, remove those containers once with `docker compose -p <that folder> down`
+(their `<folder>_postgres_data` volume is orphaned; re-seed).
+
 Both scripts run through `node scripts/local-env.mjs --e2e -- "..."` (the `--e2e` flag), which
 sets `PLAYWRIGHT_BASE_URL=http://localhost:3001`, `SMOKE_BASE_URL=http://localhost:3000`,
 `PLAYWRIGHT_TENANT_SLUG=e2e-routeflow`, `E2E_SEED_DATABASE_URL=<the compose Postgres URL>`,
@@ -93,6 +104,7 @@ Every check is appended to `local-assets/proof-stack.jsonl`.
 | `create-order-customer-keyboard` | `68-create-order-customer-keyboard.spec.ts` | Create Order (PKG-4): keyboard-only customer pick, Tab parity, Escape closes only the list, Change customer + Undo; 1440 + 390. Read-only (never dismisses a started order).                                                                                             |
 | `settings-search`                | `settings-search.spec.ts`                   | Settings hub search by the user's words (carrier, low stock) at 1440 and 390: answer row, deep link to the notifications tab, Clear Search, no horizontal scroll. Read-only.                                                                                             |
 | `return-by-line`                 | `77-return-by-line.spec.ts`                 | A return counted by line (SA-1042): 1 Case through the form reads 200 pcs (1 Case) and credits 45.00; no sideways swipe at 1280 or 390. Local lane only, it leaves its documents behind.                                                                                 |
+| `credit-memo-product`            | `credit-memo-product.spec.ts`               | B1660 PR-3b: a product credit memo in 7 actions from the credit screen (New credit memo, customer, product, reason, Give credit). Local lane only, it leaves its documents behind.                                                                                       |
 | `pdf-preview`                    | `80-pdf-preview-touch.spec.ts`              | W-1064: the PDF preview scrolls on phone settings, the worker loads with no CSP error, desktop keeps its iframe                                                                                                                                                          |
 | `menu-dialog-freeze`             | `81-menu-dialog-freeze.spec.ts`             | SA-1073 PR-2: a dialog opened from a menu (Restrict…, the till's user menu, the two link doors) leaves the page taking clicks, and Keep selling keeps the cart                                                                                                           |
 | `ios-zoom`                       | `81-ios-zoom-touch.spec.ts`                 | SA-1071 A-2: every field reads 16px on touch, desktop keeps its sizes, boxes and pieces hold 3 digits clear of Rate                                                                                                                                                      |
