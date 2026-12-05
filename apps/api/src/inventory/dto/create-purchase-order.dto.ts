@@ -1,4 +1,8 @@
 import {
+  PURCHASE_ORDER_CHARGE_BASIS_VALUES,
+  type PurchaseOrderChargeBasisValue,
+} from "@routeflow/types";
+import {
   IsArray,
   IsDateString,
   IsIn,
@@ -131,6 +135,8 @@ export class ReceivePurchaseOrderDto {
 export class CreatePoChargeDto {
   @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) amount: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) taxAmount?: number;
-  @IsOptional() @IsIn(["VALUE", "QUANTITY", "MANUAL"]) basis?: "VALUE" | "QUANTITY" | "MANUAL";
+  @IsOptional()
+  @IsIn([...PURCHASE_ORDER_CHARGE_BASIS_VALUES])
+  basis?: PurchaseOrderChargeBasisValue;
   @IsOptional() @IsString() @MaxLength(120) label?: string;
 }
