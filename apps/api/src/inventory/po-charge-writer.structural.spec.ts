@@ -53,6 +53,8 @@ describe("po charge writer sites", () => {
   it("C5: the key check comes after the PO row lock in createPoCharge", () => {
     const svc = strip(read("inventory.service.ts"));
     const body = svc.slice(svc.indexOf("async createPoCharge"), svc.indexOf("async voidPoCharge"));
+    expect(body.indexOf("lockPurchaseOrder(")).toBeGreaterThan(-1);
+    expect(body.indexOf("acquireLock(")).toBeGreaterThan(-1);
     expect(body.indexOf("lockPurchaseOrder(")).toBeLessThan(body.indexOf("acquireLock("));
   });
 });
