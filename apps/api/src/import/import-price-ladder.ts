@@ -33,9 +33,10 @@ export const tierAboveRateWarning = (col: string, tier: number, rate: number) =>
 
 /**
  * S19b: the pack's tier N as the price grid and the units_prices_v2 resolver read it (buildLadderView, rules at their 0%
- * default): a set price is itself; a blank, 0 or Auto-flagged cell (its `packAuto` bit set, even when it holds a number
- * materialized at an older Rate, SA-795 P8) follows the Rate. Never `getTierPrice`, which reads that stale number. A
- * product's own list price for an office preview: no customer is priced here.
+ * default): a set price is itself; a blank or 0 cell follows the Rate, and so does an Auto-flagged cell (its `packAuto`
+ * bit set) once the write path is complete (SA-795 P8); until then (B1581 S1 amendment 1) a number under the bit that is
+ * not a copy of Retail is what the grid bills and reads as set. The one reading, not `getTierPrice`. A product's own list
+ * price for an office preview: no customer is priced here.
  */
 const packTierPrice = (row: Row, tier: PriceTier): number =>
   ladderPrice(
