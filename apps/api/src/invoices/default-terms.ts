@@ -2,6 +2,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import type { SystemConfigService } from "../system-config/system-config.service";
 import { effectiveDepositPercent } from "@routeflow/pricing";
 import { termDays } from "./payment-terms";
+import { calendarFieldStamp } from "../common/calendar-date";
 
 /** What `resolveDefaultTermsFor` returns (InvoicesService.resolveDefaultTerms's shape, unchanged). */
 export interface DefaultTerms {
@@ -99,4 +100,26 @@ export async function plainCreateDeposit(
  */
 export function newInvoiceText<T>(sent: string | null | undefined, fallback: T): string | null | T {
   return sent == null ? fallback : sent.trim() || null;
+}
+
+/**
+ * The deposit keys an order-built invoice carries: an explicit per-invoice percent wins (its due date, else the issue date),
+ * else the effective default due on the issue date, else NO keys (the create payload stays byte-identical to before).
+ * Moved out of InvoicesService (size ratchet; the two order-invoice paths shared this block verbatim).
+ */
+export function orderDepositFields<D>(
+  overrides: { depositPercent?: number | null; depositDueDate?: string } | undefined,
+  effectiveDeposit: number | null,
+  issueDate: D,
+): Record<string, any> {
+  if (overrides?.depositPercent != null)
+    return {
+      depositPercent: overrides.depositPercent,
+      depositDueDate: overrides.depositDueDate
+        ? calendarFieldStamp(overrides.depositDueDate, "depositDueDate")
+        : issueDate,
+    };
+  return effectiveDeposit != null
+    ? { depositPercent: effectiveDeposit, depositDueDate: issueDate }
+    : {};
 }

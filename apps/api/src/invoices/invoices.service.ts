@@ -234,6 +234,7 @@ import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/c
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
 import {
   newInvoiceText,
+  orderDepositFields,
   plainCreateDeposit,
   resolveDefaultTermsFor,
   type DefaultTerms,
@@ -688,17 +689,7 @@ export class InvoicesService {
     // the terms-label dueDate resolved above. computeDepositFields does all the read-time math —
     // nothing derived is stored here. No effective deposit leaves these keys OUT of
     // extraInvoiceData entirely, so the create payload is byte-identical to before this change.
-    const depositFields: Record<string, any> =
-      overrides?.depositPercent != null
-        ? {
-            depositPercent: overrides.depositPercent,
-            depositDueDate: overrides.depositDueDate
-              ? calendarFieldStamp(overrides.depositDueDate, "depositDueDate")
-              : issueDate,
-          }
-        : effectiveDeposit != null
-          ? { depositPercent: effectiveDeposit, depositDueDate: issueDate }
-          : {};
+    const depositFields = orderDepositFields(overrides, effectiveDeposit, issueDate);
 
     const extraInvoiceData: Record<string, any> = {
       dueDate,
@@ -2452,17 +2443,7 @@ export class InvoicesService {
     const effectiveDeposit = effectiveDepositPercent(customerDepositPercent, tenantDepositPercent);
     // Explicit overrides.depositPercent wins; no effective deposit leaves these keys
     // out entirely (byte-identical to before).
-    const depositFields: Record<string, any> =
-      overrides?.depositPercent != null
-        ? {
-            depositPercent: overrides.depositPercent,
-            depositDueDate: overrides.depositDueDate
-              ? calendarFieldStamp(overrides.depositDueDate, "depositDueDate")
-              : issueDate,
-          }
-        : effectiveDeposit != null
-          ? { depositPercent: effectiveDeposit, depositDueDate: issueDate }
-          : {};
+    const depositFields = orderDepositFields(overrides, effectiveDeposit, issueDate);
     const extraInvoiceData: Record<string, any> = {
       dueDate,
       terms: overrideTerms ?? tenantTerms ?? defaultTerms,
