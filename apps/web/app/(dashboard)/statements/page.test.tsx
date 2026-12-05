@@ -9,6 +9,7 @@ import StatementsPage from "./page";
 let lastListParams: any = {};
 let mockMay = true;
 let DATA: any;
+const mockReplace = jest.fn();
 
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -23,9 +24,9 @@ jest.mock("@/lib/auth-context", () => ({
   useOptionalAuth: () => ({ user: { id: "u1", username: "x", role: "TENANT_ADMIN" } }),
 }));
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: mockReplace }),
   usePathname: () => "/statements",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -53,6 +54,7 @@ const row = (over: Record<string, unknown>) => ({
 });
 
 beforeEach(() => {
+  mockReplace.mockClear();
   lastListParams = {};
   mockMay = true;
   DATA = {
@@ -137,5 +139,20 @@ describe("IF-5b Customer statements page", () => {
     DATA.meta = { total: 250, page: 1, limit: 100, totalPages: 3 };
     renderWithProviders(<StatementsPage />);
     expect(screen.getByText("Showing 1–100 of 250 customers")).toBeInTheDocument();
+  });
+  it("T11 (D1): the Customer header sorts; a click puts Z to A in the URL", async () => {
+    renderWithProviders(<StatementsPage />);
+    const th = screen.getByRole("columnheader", { name: /^customer/i });
+    expect(th).toHaveAttribute("aria-sort", "ascending");
+    await userEvent.click(th);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalled());
+    expect(String(mockReplace.mock.calls[0][0])).toMatch(/dir=desc|sortDir=desc|desc/);
+  });
+
+  it("T12 (D2): a page past the last one steps back to the last page, not an empty list", async () => {
+    window.history.replaceState(null, "", "/statements?page=2");
+    DATA.meta = { total: 1, page: 1, limit: 100, totalPages: 1 };
+    renderWithProviders(<StatementsPage />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/statements", { scroll: false }));
   });
 });

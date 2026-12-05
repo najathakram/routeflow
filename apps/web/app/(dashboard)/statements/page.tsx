@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { PageHeader, EmptyState, cn } from "@routeflow/ui/web";
+import { useClampPage } from "@/lib/hooks/useUrlPage";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useCustomers, type Customer } from "@/lib/api/customers";
 import { useMayOpenStatement } from "@/lib/api/account-statement";
@@ -75,6 +76,8 @@ const HIDE_BELOW_SM = { className: "hidden sm:table-cell" };
 const COLUMNS: ColumnDef<Customer, unknown>[] = [
   {
     id: "customer",
+    // An accessor is what lets the header sort (getCanSort); the list is fetched and sorted by businessName
+    accessorKey: "businessName",
     header: "Customer",
     cell: ({ row }) => {
       const c = row.original;
@@ -136,6 +139,8 @@ export default function StatementsPage() {
   const meta = query.data?.meta;
   const rowIds = React.useMemo(() => query.data?.data?.map((c: Customer) => c.id), [query.data]);
   useDropStatementParamNotOnPage(rowIds);
+  // A page past the last one (a search from page 2 with fewer hits) steps back instead of showing an empty list
+  useClampPage(kit.setPage, kit.page, meta?.totalPages);
 
   return (
     <div className="space-y-5 p-4 md:p-6">
