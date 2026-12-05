@@ -5,6 +5,8 @@
  *
  * Sale: one order and one DRAFT invoice linked by orderItemId: a base line of 1,505.00 and a boxed target line (pack 5, 8.50
  * a piece, so 42.50 a box). The creation SALE rows are booked as a real sale's creation books them.
+ * An undelivered sale sits in PARTIALLY_DELIVERED with PENDING lines: an order-linked DRAFT on a not-yet-delivered order is a locked
+ * "pending mirror" (400), and this order status is the one the existing partial-bill specs use for an editable draft.
  *
  * Collected only by jest.db.config.js. SAFETY: throwaway `qa-b1659w-<run>-<n>` tenants approved by `assertTestTenant`;
  * `afterAll` deletes exactly the rows this run created, in FK order.
@@ -110,13 +112,13 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
     const order = await prisma.order.create({
       data: {
         customerId: customer.id,
-        status: opts.delivered ? "DELIVERED" : "CONFIRMED",
+        status: opts.delivered ? "DELIVERED" : "PARTIALLY_DELIVERED",
         subtotal: BASE_PRICE + targetSub,
         total: BASE_PRICE + targetSub,
         tenantId,
       },
     });
-    const status = opts.delivered ? "DELIVERED" : "CONFIRMED";
+    const status = opts.delivered ? "DELIVERED" : "PENDING";
     const baseLine = await prisma.orderItem.create({
       data: {
         tenantId,
@@ -406,14 +408,20 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
       data: { name: `B ${slug}`, unit: "ea", pricePerUnit: 5, tenantId },
     });
     const order = await prisma.order.create({
-      data: { customerId: customer.id, status: "CONFIRMED", subtotal: 70, total: 70, tenantId },
+      data: {
+        customerId: customer.id,
+        status: "PARTIALLY_DELIVERED",
+        subtotal: 70,
+        total: 70,
+        tenantId,
+      },
     });
     const lineA = await prisma.orderItem.create({
       data: {
         tenantId,
         orderId: order.id,
         productId: pA.id,
-        status: "CONFIRMED",
+        status: "PENDING",
         qty: 4,
         invoicedQty: 4,
         unitPrice: 10,
@@ -425,7 +433,7 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
         tenantId,
         orderId: order.id,
         productId: pB.id,
-        status: "CONFIRMED",
+        status: "PENDING",
         qty: 6,
         invoicedQty: 6,
         unitPrice: 5,
