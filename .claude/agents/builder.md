@@ -91,8 +91,8 @@ nobody reviews properly.
 3. **Entitlement gates.** Before adding `@RequireAddon` or `@RequirePlanFlag`, answer: which UI
    grants this key, does SKU/plan activation write _exactly_ this key, and what happens to existing
    tenants on deploy day? A gate with no writer is a 403 outage for everyone.
-4. **Web/mobile divergence.** Mobile mirrors web's endpoints, DTOs and flows. Changing one without
-   the other is a defect even when both compile.
+4. **No mobile app work.** `apps/mobile` is paused until the owner asks; see standing rule 22 (`.claude/STANDING-RULES.md`).
+   Build web only; a CI-red mobile check gets only the smallest fix that keeps CI green.
 5. **Duplicated logic.** Before writing a helper, search for an existing one and import it.
    Re-inlining rules that already live in a shared module is how the login page broke.
 
