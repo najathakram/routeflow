@@ -4,7 +4,7 @@
  * ("came back": one SALE row returns the pieces), a DELIVERED line with no delivered figure is refused, and DELIVERED joins
  * the correction lock class when the decider can answer CORRECT there (R-681).
  *
- * The switch (`invoices.editMovesStock`) is on through the orders service's own `featureConfig` read (no registry row: the
+ * The switch (`invoice_edit_moves_stock`) is on through the orders service's own `featureConfig` read (no registry row: the
  * owner's v1 hold), per tenant; the "switch off" cases read "unset", which is what every live tenant reads today.
  *
  * Every case ends with the per-order parity the ledger script cannot see: Σ the order's SALE rows (`ORDER:<orderId>`) per

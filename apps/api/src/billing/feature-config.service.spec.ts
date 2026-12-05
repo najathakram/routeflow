@@ -8,6 +8,7 @@ import { FeatureOverrideService } from "./feature-override.service";
 import { FeatureConfigStore } from "./feature-config.store";
 import { FeatureConfigService } from "./feature-config.service";
 import { FeatureConfigController } from "./feature-config.controller";
+import { isInvoiceLed } from "../invoices/invoice-led";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
 import { GUARDS_METADATA } from "@nestjs/common/constants";
 
@@ -58,6 +59,23 @@ describe("FeatureConfigService", () => {
     }).compile();
 
     service = module.get(FeatureConfigService);
+  });
+
+  describe("set: invoice_edit_moves_stock (IF-1S switch)", () => {
+    it("stores 'on' and the switch reads true; an unknown mode is a 400", async () => {
+      await service.set("tenant-a", "invoice_edit_moves_stock", "on", "pilot", "admin-1");
+      expect(prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(1);
+      store.getMode.mockResolvedValue({ value: "on", source: "TENANT" });
+      expect(await isInvoiceLed(service, "tenant-a")).toBe(true);
+      await expect(
+        service.set("tenant-a", "invoice_edit_moves_stock", "maybe", "pilot", "admin-1"),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it("no stored row: the switch is off", async () => {
+      store.getMode.mockResolvedValue(null);
+      expect(await isInvoiceLed(service, "tenant-a")).toBe(false);
+    });
   });
 
   describe("set", () => {
