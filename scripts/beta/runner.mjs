@@ -5,12 +5,14 @@ import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs"
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BETA_WIDTHS } from "./config.mjs";
-import { assertLocalBase } from "./capture.mjs";
+import { assertLocalBase, assertLogin } from "./capture.mjs";
+import { createCollector } from "./flow.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 async function run({ rows, outDir, baseUrl, slug, user, pass }) {
   assertLocalBase(baseUrl);
+  assertLogin({ BETA_LOGIN_USER: user, BETA_LOGIN_PASS: pass });
   const { chromium } = createRequire(path.join(HERE, "..", "..", "apps", "web", "package.json"))(
     "@playwright/test",
   );
@@ -27,14 +29,13 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
         extraHTTPHeaders: { "x-tenant-slug": slug },
       });
       const page = await ctx.newPage();
-      const consoleErrors = [];
-      const failedRequests = [];
+      const col = createCollector();
       page.on("console", (m) => {
-        if (m.type() === "error") consoleErrors.push(m.text().slice(0, 200));
+        if (m.type() === "error") col.consoleErrors.push(m.text().slice(0, 200));
       });
       page.on("response", (r) => {
         if (r.status() >= 400)
-          failedRequests.push({ status: r.status(), url: new URL(r.url()).pathname });
+          col.failedRequests.push({ status: r.status(), url: new URL(r.url()).pathname });
       });
       const note = (step, ok, t0) =>
         appendFileSync(
@@ -45,8 +46,7 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
             step,
             ok,
             ms: Date.now() - t0,
-            consoleErrors: [...consoleErrors],
-            failedRequests: [...failedRequests],
+            ...col.snapshot(),
           }) + "\n",
         );
       let rowOk = true;
@@ -57,6 +57,7 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
         await page.getByPlaceholder("Enter your password").fill(pass);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
         await page.waitForURL("**/dashboard", { timeout: 30_000 });
+        col.reset(); // a row is judged from its own goto onward
         note("login", true, t);
         t = Date.now();
         await page.goto(row.path);

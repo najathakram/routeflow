@@ -1,16 +1,16 @@
 // One tick: next PR -> (carry | capture -> judge) -> post -> tear down. Scheduling a tick is host setup, not in this PR.
 // Env on the host: BETA_LOGIN_USER / BETA_LOGIN_PASS (the local seed's test admin), BETA_SEED_MAP (default local-assets/beta/seed-map.json).
 import { spawnSync } from "node:child_process";
-import { readFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, appendFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LABELS, REPO, BETA_JUDGE_MODEL } from "./config.mjs";
 import { parseRows, validateRows } from "./rows.mjs";
-import { capture } from "./capture.mjs";
+import { capture, assertLogin } from "./capture.mjs";
 import { judge } from "./judge.mjs";
 import { runLine, carryLine, post } from "./post.mjs";
-import { carryDecision } from "./queue.mjs";
+import { carryOrRerun } from "./queue.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -31,32 +31,63 @@ function lastBetaPass(comments, n) {
   return hits.at(-1) ?? null;
 }
 
-export function tick(host) {
-  const n = must(
-    sh("node", [path.join(ROOT, "scripts/beta/queue.mjs"), "next", "--host", host]),
-    "queue next",
-  ).trim();
+/** opts: { dryRun, pr }. A dry run captures and judges one named PR and prints the would-be comment; it never labels or comments. */
+export function tick(host, opts = {}) {
+  assertLogin(process.env); // MF4: before any claim, so a missing login posts nothing and holds nothing
+  const n = opts.dryRun
+    ? String(opts.pr)
+    : must(
+        sh("node", [path.join(ROOT, "scripts/beta/queue.mjs"), "next", "--host", host]),
+        "queue next",
+      ).trim();
   if (!n) return { ran: false };
+  try {
+    return runPr(n, host, opts);
+  } catch (e) {
+    // MF3: a tick that throws after claiming must not hold the claim until the TTL.
+    if (!opts.dryRun)
+      gh([
+        "pr",
+        "edit",
+        n,
+        "-R",
+        REPO,
+        "--remove-label",
+        `${LABELS.running}${host}`,
+        "--add-label",
+        LABELS.queued,
+      ]);
+    throw e;
+  }
+}
+
+function runPr(n, host, opts) {
+  const dry = !!opts.dryRun;
   const info = JSON.parse(
     must(gh(["pr", "view", n, "-R", REPO, "--json", "headRefOid,body,comments"]), "pr view"),
   );
   const head = info.headRefOid;
   const unclaim = () =>
-    gh(["pr", "edit", n, "-R", REPO, "--remove-label", `${LABELS.running}${host}`]);
+    dry ? null : gh(["pr", "edit", n, "-R", REPO, "--remove-label", `${LABELS.running}${host}`]);
   const requeue = () =>
-    gh([
-      "pr",
-      "edit",
-      n,
-      "-R",
-      REPO,
-      "--remove-label",
-      `${LABELS.running}${host}`,
-      "--add-label",
-      LABELS.queued,
-    ]);
+    dry
+      ? null
+      : gh([
+          "pr",
+          "edit",
+          n,
+          "-R",
+          REPO,
+          "--remove-label",
+          `${LABELS.running}${host}`,
+          "--add-label",
+          LABELS.queued,
+        ]);
   const comment = (t) =>
-    must(gh(["pr", "comment", n, "-R", REPO, "--body-file", "-"], t), "comment");
+    dry
+      ? console.log(`--- dry run: would post on #${n} ---
+${t}`)
+      : must(gh(["pr", "comment", n, "-R", REPO, "--body-file", "-"], t), "comment");
   const leak = (t) => {
     const f = path.join(os.tmpdir(), `beta-leak-${process.pid}.txt`);
     sh("node", ["-e", `require("fs").writeFileSync(process.argv[1], process.argv[2])`, f, t]);
@@ -72,10 +103,18 @@ export function tick(host) {
 
   const old = lastBetaPass(info.comments, n);
   if (old) {
-    const files = must(sh("git", ["diff", "--name-only", old, head], { cwd: ROOT }), "diff")
-      .split("\n")
-      .filter(Boolean);
-    if (carryDecision(files) === "carry")
+    // MF2: the host checkout has neither commit yet; carryOrRerun fetches first and re-runs on any failure.
+    const how = carryOrRerun(
+      { n, old, head },
+      {
+        fetch: (ref) => sh("git", ["fetch", "-q", "origin", ref], { cwd: ROOT }).status === 0,
+        diff: (a, b) =>
+          must(sh("git", ["diff", "--name-only", a, b], { cwd: ROOT }), "diff")
+            .split("\n")
+            .filter(Boolean),
+      },
+    );
+    if (how === "carry")
       return {
         ran: true,
         ...post({ n, head, line1: carryLine({ n, head, old }), findings: [] }, deps),
@@ -84,15 +123,23 @@ export function tick(host) {
   }
   const rawRows = parseRows(info.body);
   if (!rawRows.length) {
-    gh(["pr", "edit", n, "-R", REPO, "--add-label", LABELS.missing]);
+    if (!dry) gh(["pr", "edit", n, "-R", REPO, "--add-label", LABELS.missing]);
     unclaim();
     return { ran: true, posted: false, reason: "no beta-captures block" };
   }
   const seedFile = process.env.BETA_SEED_MAP ?? path.join(ROOT, "local-assets/beta/seed-map.json");
-  const rows = validateRows(
-    rawRows,
-    existsSync(seedFile) ? JSON.parse(readFileSync(seedFile, "utf8")) : {},
-  );
+  let rows;
+  try {
+    rows = validateRows(
+      rawRows,
+      existsSync(seedFile) ? JSON.parse(readFileSync(seedFile, "utf8")) : {},
+    );
+  } catch (e) {
+    // An unknown seed token (or any bad row) is the PR author's to fix: label it, release the claim, name it in runs.jsonl.
+    if (!dry) gh(["pr", "edit", n, "-R", REPO, "--add-label", LABELS.missing]);
+    unclaim();
+    return { ran: true, posted: false, reason: `bad rows: ${String(e.message).slice(0, 200)}` };
+  }
   const treeName = `beta-${n}-${head.slice(0, 10)}`;
   const tree = path.resolve(ROOT, "..", "wt", treeName);
   const outDir = path.join(ROOT, "local-assets/beta", n, head);
@@ -146,7 +193,7 @@ export function tick(host) {
       .filter(Boolean)
       .map((l) => JSON.parse(l));
     const manifest = { head, host, rows: rows.map((r) => r.name) };
-    appendFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest));
+    writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest));
     const prompt = readFileSync(path.join(ROOT, "scripts/beta/judge-prompt.md"), "utf8");
     const spawn = (model, input) =>
       must(
@@ -175,10 +222,13 @@ export function tick(host) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const host = process.argv[process.argv.indexOf("--host") + 1];
+  const arg = (k) => process.argv[process.argv.indexOf(k) + 1];
+  const host = arg("--host");
+  const dryRun = process.argv.includes("--dry-run");
   let out;
   try {
-    out = tick(host);
+    if (dryRun && !arg("--pr")) throw new Error("--dry-run needs --pr <N>");
+    out = tick(host, { dryRun, pr: arg("--pr") });
   } catch (e) {
     out = { ran: true, error: String(e.message ?? e).slice(0, 300) };
   }

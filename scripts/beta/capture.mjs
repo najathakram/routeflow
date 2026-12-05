@@ -8,6 +8,11 @@ export function assertLocalBase(url) {
   if (!/^http:\/\/localhost(:\d+)?(\/|$)/.test(url ?? ""))
     throw new Error(`PLAYWRIGHT_BASE_URL must be http://localhost:*, got ${url ?? "(unset)"}`);
 }
+/** MF4: without a login nothing can be judged; refuse before any stack starts and post nothing. */
+export function assertLogin(env) {
+  for (const k of ["BETA_LOGIN_USER", "BETA_LOGIN_PASS"])
+    if (!env[k]) throw new Error(`${k} is not set; refusing to run a beta (nothing was posted)`);
+}
 export function assertTenant(slug) {
   require("../lib/test-tenants.cjs").assertTestTenant(slug, "beta capture");
 }

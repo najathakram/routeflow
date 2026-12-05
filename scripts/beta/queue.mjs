@@ -21,7 +21,37 @@ const UI_RES = UI_GLOBS.map(globToRe);
 export const touchesUi = (files) => files.some((f) => UI_RES.some((r) => r.test(f)));
 export const carryDecision = (filesSinceLastBeta) =>
   touchesUi(filesSinceLastBeta) ? "rerun" : "carry";
-export const shouldMark = ({ v, ciGreen, files }) => v >= BETA_MIN_V && ciGreen && touchesUi(files);
+export const shouldMark = ({ v, ciGreen, files, betaAtHead = false }) =>
+  !betaAtHead && v >= BETA_MIN_V && ciGreen && touchesUi(files);
+
+/** MF1: any BETA line (PASS or FAIL) at this exact head means it was already run; never queue it again. */
+export const hasBetaAtHead = (comments, n, head) =>
+  comments.some((c) => (c.body ?? "").startsWith(`BETA · #${n} at ${head}`));
+
+/**
+ * MF2: carry only when the diff since the last BETA is readable. The host checkout has neither commit, so fetch the PR head
+ * and the old sha first; anything that cannot be fetched or diffed re-runs instead of throwing (a throw held the claim).
+ * deps: { fetch(ref) -> bool, diff(old, head) -> string[] }.
+ */
+export function carryOrRerun({ n, old, head }, deps) {
+  try {
+    if (!deps.fetch(`pull/${n}/head`) || !deps.fetch(old)) return "rerun";
+    return carryDecision(deps.diff(old, head));
+  } catch {
+    return "rerun";
+  }
+}
+
+/** MF3: the claim/queue time is the newest `labeled` event for one of these labels, never the PR's updatedAt. */
+export function labelTimeOf(events, names) {
+  const hits = events.filter((e) => e.event === "labeled" && names.includes(e.label?.name));
+  return (
+    hits
+      .map((e) => e.created_at)
+      .sort()
+      .at(-1) ?? null
+  );
+}
 
 const minutes = (iso, now) => (now - Date.parse(iso)) / 60000;
 const runningLabel = (labels) => labels.find((l) => l.startsWith(LABELS.running));
@@ -68,7 +98,14 @@ export function gateState(n) {
   ]);
   if (r.status !== 0) throw new Error(r.stderr);
   const line = r.stdout.trim();
-  return { line, v: Number(/ v=(\d+)/.exec(line)?.[1] ?? 0), ciGreen: / open= red=0 /.test(line) };
+  const head = line.split(" ")[1];
+  const full = ghJson(["pr", "view", String(n), "-R", REPO, "--json", "headRefOid,comments"]);
+  return {
+    line,
+    v: Number(/ v=(\d+)/.exec(line)?.[1] ?? 0),
+    ciGreen: / open= red=0 /.test(line),
+    betaAtHead: hasBetaAtHead(full.comments, n, full.headRefOid || head),
+  };
 }
 const filesOf = (n) =>
   ghJson(["pr", "view", String(n), "-R", REPO, "--json", "files"]).files.map((f) => f.path);
@@ -102,11 +139,25 @@ function main(argv) {
       "--state",
       "open",
       "--json",
-      "number,labels,updatedAt",
+      "number,labels",
       "--limit",
       "100",
     ])
-      .map((p) => ({ number: p.number, labels: p.labels.map((l) => l.name), labelAt: p.updatedAt }))
+      .map((p) => {
+        const labels = p.labels.map((l) => l.name);
+        const events = ghJson([
+          "api",
+          `repos/${REPO}/issues/${p.number}/events`,
+          "--paginate",
+          "--slurp",
+        ]).flat();
+        const names = labels.filter((l) => l === LABELS.queued || l.startsWith(LABELS.running));
+        return {
+          number: p.number,
+          labels,
+          labelAt: labelTimeOf(events, names) ?? new Date(0).toISOString(),
+        };
+      })
       .filter((p) => p.labels.some((l) => l === LABELS.queued || l.startsWith(LABELS.running)));
     const pick = pickNext(host, prs);
     if (!pick) return;
