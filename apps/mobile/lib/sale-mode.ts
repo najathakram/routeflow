@@ -1,4 +1,5 @@
 import { computeInvoiceTotals, type InvoiceTotalsLine } from "./invoice-totals";
+import { newDocumentDiscountBase } from "./discount-tax-base";
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 
 /**
@@ -129,6 +130,8 @@ export function saleModeGate(input: SaleGateInput): SaleGateResult {
     discount: input.invDiscount,
     shippingFee: input.shippingFee,
     isTaxExempt: input.isTaxExempt,
+    // A sale is a new document: the same base the builder's footer previews with.
+    discountBase: newDocumentDiscountBase(),
   });
   if (Math.round(predicted.total * 100) !== Math.round(previewed.total * 100)) {
     reasons.push("the totals would not match");
