@@ -395,6 +395,15 @@ describe("FEATURE_REGISTRY (feature grants PR-1)", () => {
     expect(bad).toEqual([]);
   });
 
+  it("invoice_edit_moves_stock: a mode-only off/on row, no override, no plan grant (IF-1S switch)", () => {
+    const f = featureDefByKey("invoice_edit_moves_stock");
+    expect(f).toBeDefined();
+    expect(f!.grant).toMatchObject({ override: false, plan: false, mode: true });
+    expect(f!.config?.fallbackMode).toBe("off");
+    expect(Object.keys(f!.config!.modes).sort()).toEqual(["off", "on"]);
+    expect(f!.defaultGranted).toBe(false);
+  });
+
   it("requires/conflicts reference real keys and requires.allOf/anyOf never cycles back", () => {
     const keys = new Set(FEATURE_REGISTRY.map((f) => f.key));
     const badRefs: string[] = [];

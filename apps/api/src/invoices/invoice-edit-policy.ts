@@ -555,8 +555,14 @@ export async function invoiceStaffDetailFields(
           )?.isTaxExempt,
         )
       : null;
+  // IF-2.13: the switch itself, so the web can open the issued editor only where the save agrees.
+  const issuedEditOn =
+    inv.status !== InvoiceStatus.DRAFT &&
+    !!prisma.getTenantId() &&
+    (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
   return {
     ...send,
+    issuedEditOn,
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,

@@ -219,6 +219,7 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     returnItem: { count: jest.fn().mockResolvedValue(0) },
     order: { findUnique: jest.fn() },
     customer: { findFirst: jest.fn().mockResolvedValue({ isTaxExempt: false }) },
+    systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
     ...over,
   });
   const inv = (over: Record<string, any> = {}) => ({
@@ -323,6 +324,28 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
         invoiceStaffDetailFields(prisma, featureConfig, actor as JwtPayload, inv(over) as any),
     };
   };
+
+  it("staff detail carries issuedEditOn = the correctIssued switch", async () => {
+    const on = dbOf({
+      systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "true" }) },
+    });
+    expect((await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", on).run()).issuedEditOn).toBe(
+      true,
+    );
+    const off = dbOf({ systemConfig: { findFirst: jest.fn().mockResolvedValue(null) } });
+    expect((await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", off).run()).issuedEditOn).toBe(
+      false,
+    );
+  });
+
+  it("a non-admin operator still gets issuedEditOn = true, so the disabled item can show", async () => {
+    const on = dbOf({
+      systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "true" }) },
+    });
+    const out = await fieldsFor({ role: UserRole.OPERATOR }, "t1", on).run();
+    expect(out.issuedEditOn).toBe(true);
+    expect(out.editAction).toBeNull();
+  });
 
   it("a tenantless super admin is refused NOT_ADMIN before any read", async () => {
     const db = dbOf();

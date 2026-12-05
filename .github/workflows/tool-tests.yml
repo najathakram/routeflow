@@ -17,6 +17,8 @@ on:
     paths:
       - "tools/**"
       - "scripts/fleet/**"
+      - "scripts/beta/**"
+      - "scripts/lib/test-tenants.cjs"
       - "scripts/ci/**"
       - "scripts/brief/**"
       - ".claude/skills/model-routing/**"
@@ -113,6 +115,6 @@ jobs:
 
       - name: Fleet, CI, brief and cost-reader script tests (node --test)
         run: |
-          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs' '.claude/hooks/*.test.mjs')
+          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/beta/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs' '.claude/hooks/*.test.mjs')
           if [ -z "$files" ]; then echo "no test files"; exit 0; fi
           node --test $files

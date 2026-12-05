@@ -38,6 +38,7 @@ describeDb("W-1504 PR-3a: customer credit (advance) audit rows", () => {
       await prisma.invoicePayment.deleteMany(where).catch(swallow);
       await prisma.advancePayment.deleteMany(where).catch(swallow);
       await prisma.invoice.deleteMany(where).catch(swallow);
+      await prisma.order.deleteMany(where).catch(swallow);
       await prisma.customer.deleteMany(where).catch(swallow);
       await prisma.user.deleteMany(where).catch(swallow);
       await prisma.tenantConfig.deleteMany(where).catch(swallow);
@@ -189,6 +190,47 @@ describeDb("W-1504 PR-3a: customer credit (advance) audit rows", () => {
     });
     expect(await balance(w.advanceId)).toBe(100);
     expect((await rows(w.advanceId)).map((r) => r.action)).toEqual(["customer-credit.created"]);
+  });
+
+  it("T15d (R-1473 LOW-1): a driver at-door over-collection books its advance through the door: customer-credit.created (after 25), refs run and stop, via DRIVER", async () => {
+    const tenantId = await seed.tenant("t15d");
+    const customerId = await seed.customer(tenantId);
+    // no payable invoice on the order: the whole $25.00 is the excess, booked as one advance for the order's customer
+    const orderId = await seed.order(tenantId, customerId, "DELIVERED", 25);
+    const invoices = Object.assign(Object.create(InvoicesService.prototype), {
+      prisma,
+    }) as InvoicesService;
+    const res = await tenantCtx.run(tenantId, () =>
+      prisma.tenantTransaction((tx) =>
+        invoices.recordDeliveryPaymentInTx(
+          tx,
+          new AfterCommit(),
+          [orderId],
+          25,
+          "CASH",
+          null,
+          null,
+          {
+            runId: "run-t15d",
+            stopId: "stop-t15d",
+          },
+        ),
+      ),
+    );
+    expect(res.advancePaymentId).not.toBeNull();
+    expect(await balance(res.advancePaymentId!)).toBe(25);
+    expect(await rows(res.advancePaymentId!)).toEqual([
+      {
+        action: "customer-credit.created",
+        before: null,
+        after: { balance: 25 },
+        refs: ["RouteRun:run-t15d", "RouteRunStop:stop-t15d"],
+      },
+    ]);
+    const [row] = await prisma.auditLog.findMany({
+      where: { entityType: "advance", entityId: res.advancePaymentId! },
+    });
+    expect((row.meta as any).via).toBe("DRIVER");
   });
 
   it("T16: the run reversal of a $35.00 RUN:r:STOP:s advance writes one customer-credit.reversed 35 -> 0, refs run and stop", async () => {

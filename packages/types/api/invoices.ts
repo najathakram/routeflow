@@ -114,6 +114,8 @@ export interface InvoiceEditFields {
    * DRAFT, an order-linked invoice, or when the stored tax already reproduces. One source for both screens.
    */
   restampRate: number | null;
+  /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
+  issuedEditOn?: boolean;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -244,6 +246,10 @@ export interface InvoiceRevisionEntry {
   at: string;
   /** The user who saved the edit (null for a system writer). */
   byUserId: string | null;
+  /** IF-2.13: the editor's name from one tenant-scoped read; null for a removed user or another tenant's id. */
+  byName?: string | null;
+  /** IF-2.13: true when the edit was made under a support session (the support user is never named). */
+  bySupport?: boolean;
   /** The support user, when the edit was made under a support session. */
   impersonatedBy: string | null;
   source: InvoiceRevisionSource;

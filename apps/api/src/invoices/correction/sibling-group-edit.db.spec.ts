@@ -5,7 +5,7 @@
  * one live invoice (partial bill, delivery batch, remainder bill, mixed or missing group) keeps the typed refusal.
  *
  * After PR 3 and before PR 8 every grouped case below is 409 INVOICE_SALE_HAS_SIBLINGS. The switch
- * (`invoices.editMovesStock`) reads "on" only for the tenants a case seeds with it.
+ * (`invoice_edit_moves_stock`) reads "on" only for the tenants a case seeds with it.
  *
  * Every write case ends with the per-order parity: Σ the order's SALE rows (`ORDER:<orderId>`) per product =
  * -Σ pieces of max(qty, deliveredQty) over its lines.

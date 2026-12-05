@@ -32,6 +32,7 @@ export const OPERATOR_PATH_PREFIXES = [
   "/insights",
   "/bookkeeping",
   "/drivers",
+  "/statements",
 ] as const;
 
 export function isOperatorPath(pathname: string): boolean {

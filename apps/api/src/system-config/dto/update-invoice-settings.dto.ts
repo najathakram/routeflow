@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsBoolean, IsNumber, Min, Max } from "class-validator";
+import { IsOptional, IsString, IsBoolean, IsIn, IsNumber, Min, Max } from "class-validator";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
@@ -45,6 +45,12 @@ export class UpdateInvoiceSettingsDto {
   @IsOptional()
   @IsBoolean()
   showAccountBalance?: boolean;
+
+  // IF-4b: SystemConfig `invoice.accountBalanceMode`. `owed` (default) prints the other unpaid invoices and the open balance;
+  // `account` prints the statement's own figures, credit available and balance after credit included.
+  @IsOptional()
+  @IsIn(["owed", "account"])
+  accountBalanceMode?: "owed" | "account";
 
   // WP-D1: tenant-wide deposit policy. Absent/0 = no tenant deposit default (a
   // customer's own defaultDepositPercent, or no deposit at all, still applies via
