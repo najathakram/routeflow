@@ -235,13 +235,13 @@ describeDb("B1580: a products-import Rate write and the tiers it leaves (real Po
   it("flag.units_prices_v2 ON, Rate changed: the preview lists the tiers as the write stores them (Auto, 0.00), never 22 over a stored 0.00", async () => {
     const fam = `${RUN} Vape D`;
     await family(fam);
-    await newVariant(fam, "Mango", `${RUN}-MANGO`, "30.00");
-    const mango = await bySku(`${RUN}-MANGO`);
+    await newVariant(fam, "Mango", `${RUN}-MANGO-FLAG`, "30.00");
+    const mango = await bySku(`${RUN}-MANGO-FLAG`);
     unitsV2On = true;
     (productsService as any).unitsPricesV2 = new UnitsPricesV2FlagCache(); // the flag read is cached per tenant
     try {
       const file = `SKU,Rate
-${RUN}-MANGO,22.00
+${RUN}-MANGO-FLAG,22.00
 `;
       const preview = await run(file, true);
       await run(file);
@@ -253,6 +253,8 @@ ${RUN}-MANGO,22.00
         priceTier5: Number(after.priceTier5),
       };
       expect(Number(after.pricePerUnit)).toBe(22);
+      // the flag took effect: the tier that follows the Rate is stored blank (Auto), not at 22
+      expect(stored.priceTier3).toBe(0);
       const shown = preview.rows[0].changes as Record<string, { to: number }>;
       const moved = Object.keys(shown).filter((c) => c !== "pricePerUnit");
       expect(moved.length).toBeGreaterThan(0);

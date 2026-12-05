@@ -17,6 +17,7 @@ import {
   Receipt,
   RotateCcw,
   ScanSearch,
+  ScrollText,
   Settings,
   ShoppingCart,
   Truck,
@@ -114,6 +115,8 @@ export const OPERATOR_NAV: NavEntry[] = [
         icon: LayoutDashboard,
       },
       { kind: "leaf", label: "Invoices", href: "/invoices", icon: FileText },
+      // IF-5b (AZ-005): one click from the menu to a customer's statement.
+      { kind: "leaf", label: "Customer statements", href: "/statements", icon: ScrollText },
       { kind: "leaf", label: "Payments", href: "/finance/payments", icon: CreditCard },
       {
         kind: "leaf",
@@ -199,6 +202,7 @@ export const SALES_FIRST_NAV: NavEntry[] = [
     ...classicGroup("finance"),
     children: [
       "/invoices",
+      "/statements",
       "/finance/payments",
       "/finance/payment-requests",
       "/credit-notes",

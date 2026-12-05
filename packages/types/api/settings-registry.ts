@@ -139,6 +139,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("invoice.hideAmountPaid", "/settings?tab=invoicing"),
   cfg("invoice.hideBalanceDue", "/settings?tab=invoicing"),
   cfg("invoice.showAccountBalance", "/settings?tab=invoicing"), // SA-1197
+  cfg("invoice.accountBalanceMode", "/settings?tab=invoicing"), // IF-4b
   cfg("invoice.depositDefaultPercent", "/settings?tab=invoicing"),
   {
     key: "invoice.depositCollectAtOrder",

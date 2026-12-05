@@ -270,7 +270,23 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
     return cn as { id: string; creditNoteNumber: string };
   }
 
-  const run = (tenantId: string, id: string, dto: any, key: string, actor = randomUUID()) => {
+  /** Every audit row on a note, oldest first. */
+  const allAudits = (tenantId: string, entityId: string) =>
+    prisma.auditLog.findMany({
+      where: { tenantId, entityType: "CreditNote", entityId },
+      orderBy: { createdAt: "asc" },
+    });
+  // W-1504 PR-3c (R-1475 LOW-2): the note's audit rows just before its FIRST reissue call. Its trail is the rows written
+  // after that, so the seed's own rows (mint, apply) never count, and a wrong row the reissue writes always does. Set
+  // synchronously, so of two racing calls the first one's mark wins.
+  const reissueMarks = new Map<string, Promise<Set<string>>>();
+  const run = async (tenantId: string, id: string, dto: any, key: string, actor = randomUUID()) => {
+    if (!reissueMarks.has(id))
+      reissueMarks.set(
+        id,
+        allAudits(tenantId, id).then((rows) => new Set(rows.map((r) => r.id))),
+      );
+    await reissueMarks.get(id);
     idemHashes.push(idempotency.hashFor(key, tenantId, `creditNoteReissue:${id}`));
     return tenantCtx.run(tenantId, () => reissue.reissue(id, dto, key, actor));
   };
@@ -278,8 +294,11 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
     prisma.invoicePayment.findMany({
       where: { creditNoteId, method: "CREDIT_NOTE", status: { not: "VOID" } },
     });
-  const audits = (tenantId: string, entityId: string) =>
-    prisma.auditLog.findMany({ where: { tenantId, entityType: "CreditNote", entityId } });
+  /** The rows a reissue wrote on a note: every row after the note's mark (all of them for a note never reissued). */
+  const audits = async (tenantId: string, entityId: string) => {
+    const before = (await reissueMarks.get(entityId)) ?? new Set<string>();
+    return (await allAudits(tenantId, entityId)).filter((a) => !before.has(a.id));
+  };
   const counter = (tenantId: string) =>
     prisma.numberingSequence.findFirst({ where: { tenantId, docType: "CREDIT_NOTE" } });
 
@@ -366,6 +385,7 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
     expect((await prisma.invoice.findUnique({ where: { id: invPay } }))?.status).toBe("PARTIAL");
     mockLedger.reverseCreditNoteEntries.mockClear();
     const actor = randomUUID();
+    const [applied] = await livePayments(old.id);
 
     const res = await run(tenantId, old.id, { amount: 20, reason: "Price fix" }, "k-1", actor);
 
@@ -396,10 +416,45 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
       "SUPERSEDED",
       "VOIDED",
     ]);
-    const [reissued] = await audits(tenantId, fresh!.id);
-    expect(reissued.action).toBe("REISSUED");
+    const freshRows = await allAudits(tenantId, fresh!.id);
+    expect(freshRows.map((a) => a.action).sort()).toEqual(["REISSUED", "credit-note.created"]);
+    const reissued = freshRows.find((a) => a.action === "REISSUED")!;
+    // W-1504 PR-3b: the successor's own created row refs its source invoice and the note it replaces
+    expect(freshRows.find((a) => a.action === "credit-note.created")!.meta).toMatchObject({
+      before: null,
+      after: { status: "ISSUED", amount: 20, amountUsed: 0, remaining: 20 },
+      refs: [
+        { type: "Invoice", id: invSrc },
+        { type: "CreditNote", id: old.id },
+      ],
+    });
     expect(reissued.userId).toBe(actor);
-    expect(reissued.meta).toMatchObject({ replaces: old.id, replacesNumber: old.creditNoteNumber });
+    // W-1504 PR-3c: the three reissue rows are v1 envelope rows; each adopted row keeps its old meta keys in extra.
+    expect(reissued.meta).toMatchObject({
+      v: 1,
+      refs: [{ type: "CreditNote", id: old.id }],
+      extra: { replaces: old.id, replacesNumber: old.creditNoteNumber },
+    });
+    const oldRows = await audits(tenantId, old.id);
+    const voidedRow = oldRows.find((a) => a.action === "VOIDED")!;
+    expect(voidedRow.userId).toBe(actor);
+    expect(voidedRow.meta).toMatchObject({
+      v: 1,
+      before: { status: "APPLIED", amount: 30, amountUsed: 30, remaining: 0 },
+      after: { status: "VOID", amount: 30, amountUsed: 0, remaining: 30 },
+      refs: [
+        { type: "Invoice", id: invPay },
+        { type: "InvoicePayment", id: applied.id },
+      ],
+      extra: { reversed: [expect.objectContaining({ invoiceId: invPay, amount: 30 })] },
+    });
+    expect(oldRows.find((a) => a.action === "SUPERSEDED")!.meta).toMatchObject({
+      v: 1,
+      before: { status: "VOID", amountUsed: 0 },
+      after: { status: "VOID", amountUsed: 0 },
+      refs: [{ type: "CreditNote", id: fresh!.id }],
+      extra: { replacedById: fresh!.id, replacedByNumber: fresh!.creditNoteNumber },
+    });
 
     // Ledger: the old note's entries are counter-entered once, on the reissue's transaction.
     expect(mockLedger.settleRegulatedLedger).toHaveBeenCalledTimes(1);
