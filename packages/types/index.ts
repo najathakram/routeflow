@@ -189,6 +189,8 @@ export * from "./api/decimal";
 export * from "./api/buyer";
 export * from "./api/misc";
 export * from "./api/invoices";
+export * from "./api/update-from-order";
+export * from "./api/order-edit-invoice-out-of-step";
 export * from "./api/crm";
 export * from "./api/checks";
 export * from "./api/features";
@@ -221,6 +223,7 @@ export * from "./api/counter-quick-keys";
 export * from "./api/nav-layout";
 export * from "./api/list-screens"; // SA-1300: list kit registry and stored column choice
 export * from "./api/list-page-size"; // IF-9b: rows per page (person, then business default, then 20)
+export * from "./api/invoice-start-mode"; // IF-1b: how a new invoice starts (chooser or sale)
 export * from "./api/import";
 export * from "./api/analytics-insights";
 export * from "./api/fulfilment-methods";
@@ -314,6 +317,7 @@ export * from "./api/stock-availability";
 export * from "./api/stock-position";
 export * from "./stop-completion-key";
 export * from "./api/discount-tax-base";
+export * from "./api/invoice-text-field"; // B1579: a cleared prefilled note or terms sends ""
 export * from "./api/product-name";
 
 // SA-1551 (row 38): the one receivables reader shared contract (kinds, aging buckets, row and summary DTOs).

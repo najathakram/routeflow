@@ -35,6 +35,7 @@ import {
   fastStampLine,
   isFastMode,
   isStaticMode,
+  prScopeInput,
   STATIC_NOT_PROOF_LINE,
   STATIC_VERIFY_BANNER,
   loadScriptSpecs,
@@ -753,7 +754,7 @@ export async function main() {
 
   const pinJest = makePinJest({ root: ROOT, jestMaxWorkers: JEST_MAX_WORKERS });
 
-  const scope = decideScope(ROOT);
+  const scope = decideScope(ROOT, process.env, {}, prScopeInput(process.env));
   // FAST VERIFY: the explicit switch (hook-exported RF_VERIFY_MODE=fast) + the branch policy + a
   // computable merge-base. Anything else is the unchanged plan.
   const runMode = chooseRunMode({
@@ -788,6 +789,16 @@ export async function main() {
         `always-run tripwires: @routeflow/pricing tests, @routeflow/api test:repo-truth). ` +
         `FULL_VERIFY=1 runs everything.`,
     );
+    if (scope.prBase) {
+      console.log(
+        `scope: ${scope.workspaces.join(", ")} (pull_request, base ${scope.prBase.slice(0, 7)}); full on push/train`,
+      );
+    }
+    if (scope.importedBy?.length) {
+      console.log(
+        `+ RELATIVE IMPORTERS: ${scope.importedBy.join(", ")} import a changed file by path.`,
+      );
+    }
     if (scope.stale?.length) {
       console.log(
         `+ STALE REPORTS: ${scope.stale.join(", ")} — campaign-check would refuse their report, so ` +

@@ -20,9 +20,12 @@ import type {
   OrderCancelBlockedReason,
   BuyerEditClosedReason,
   LineEditModeFields,
+  UpdateFromOrderInvoiceBlock,
+  InvoiceOutOfStep,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
+  FulfillPath,
   OrderEditRevertsSentField,
   OverrideStampView,
   RestrictionAck,
@@ -49,6 +52,8 @@ export type {
 export interface Order {
   id: string;
   orderNumber: string;
+  /** B1659 N3: present on an edit response whose invoice could not be brought along (never on a plain read). */
+  invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. */
   discountTaxBase?: DiscountTaxBaseValue;
   /** Row 372: the latest edit revision (GET /orders/:id); the edit save sends it back as `expectedRevisionNumber`. */
@@ -71,7 +76,7 @@ export interface Order {
   status:
     "DRAFT" | "PENDING" | "CONFIRMED" | "OUT_FOR_DELIVERY" | "DELIVERED" | "REFUSED" | "CANCELLED";
   /** ROUTE = dispatched on a delivery route (default); SHIP = supplier/carrier-shipped, excluded from trip/route dispatch; PICKUP = order ahead, picked up at the store. */
-  fulfillPath: "ROUTE" | "SHIP" | "PICKUP";
+  fulfillPath: FulfillPath;
   /** Walk-in counter sale (PICKUP + counterSale). Never a POS-mode order: see `isPosOrder` (pos-orders.ts). */
   counterSale?: boolean | null;
   /** Row 342, STAFF reads only (absent on a buyer read / older API): the register the order was handed over at. */
@@ -489,7 +494,7 @@ export function useUninvoicedOrders(customerId: string | null | undefined) {
 export function useActiveOrderForCustomer(
   customerId: string | null | undefined,
   /** The path the order being built is on: the merge preview must look for the same target create would. */
-  fulfillPath?: "ROUTE" | "SHIP" | "PICKUP",
+  fulfillPath?: FulfillPath,
 ) {
   return useQuery<ActiveOrderSummary | null>({
     queryKey: ["orders", "active", customerId, fulfillPath],
@@ -592,6 +597,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       expectedRevisionNumber?: number;
       /** B1372 N2: the staff confirmed the edit turns a sent invoice back into a draft (else 409 ORDER_EDIT_REVERTS_SENT_INVOICE). */
       ackSentRevert?: boolean;
+      /** B1659 PR-C2: "Update invoice and save" (the order edit and the invoice update, all or nothing). */
+      invoiceUpdate?: UpdateFromOrderInvoiceBlock;
     } & RestrictionAck
   >({
     meta: {
@@ -628,6 +635,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       // #2406: this write carried an inline return — refresh the order-detail "Returns on
       // this order" panel (GET /returns?orderId=), which reads the server's own figures.
       if (variables.inlineReturn) qc.invalidateQueries({ queryKey: ["returns"] });
+      // B1659 MF1: "Update invoice and save" changed the invoice too; refresh what shows it.
+      if (variables.invoiceUpdate) qc.invalidateQueries({ queryKey: ["invoices"] });
     },
   });
 }
@@ -759,11 +768,7 @@ export function usePatchOrderCommissionRate() {
 
 export function usePatchOrderFulfillPath(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<
-    Order,
-    Error,
-    { id: string; fulfillPath: "ROUTE" | "SHIP" | "PICKUP" } & RestrictionAck
-  >({
+  return useMutation<Order, Error, { id: string; fulfillPath: FulfillPath } & RestrictionAck>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ id, fulfillPath, ...ack }) =>
       apiClient.patch(`/orders/${id}/fulfill-path`, { fulfillPath, ...ack }).then((r) => r.data),

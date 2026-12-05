@@ -129,6 +129,11 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
   },
   { file: "invoices/invoice-unit-line.ts", count: 1, note: "buildInvoiceUnitLine — stamps" },
   {
+    file: "invoices/update-from-order.ts",
+    count: 1,
+    note: "B1659 C1: a KEPT draft row's own stored amount and trio copied verbatim into the totals input (no derivation); the one column write is an exempt customer's zeroed levy, and a new line comes whole from InvoicesService.buildInvoiceItemData",
+  },
+  {
     file: "invoices/partial-price-follow.ts",
     count: 5,
     note: "SA-760 Q-760-1 price follow (the fingerprint also counts the member reads f.categoryTaxAmount / it.categoryTaxAmount): copies the amount and the trio verbatim from the shared builder's output for a stale DRAFT-partial line (categoryTaxType et al. in the same write); no derivation of its own",
@@ -172,8 +177,8 @@ describe("category tax trio callsites — every categoryTaxAmount writer enumera
     expect(offenders).toEqual([]);
   });
 
-  it("total categoryTaxAmount writes across apps/api/src is exactly 29", () => {
+  it("total categoryTaxAmount writes across apps/api/src is exactly 30", () => {
     const total = FILES.reduce((n, f) => n + writeCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(29);
+    expect(total).toBe(30);
   });
 });

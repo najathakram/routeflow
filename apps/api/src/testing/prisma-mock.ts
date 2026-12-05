@@ -47,6 +47,16 @@ export type MockPrisma = jest.Mocked<PrismaService> & {
  * Usage:
  *   providers: [{ provide: PrismaService, useValue: createMockPrisma() }]
  */
+/**
+ * W-1504 PR-3a: the one advance writer (customers/advance-balance-write.ts) reads the advance's tenant and balance in
+ * raw SQL for its audit row. Every raw read of "AdvancePayment" answers one row; any other raw read answers [].
+ */
+const ADVANCE_ROW = { tenantId: "test-tenant", balance: 0 };
+const rawRead = () =>
+  jest.fn(async (sql?: TemplateStringsArray) =>
+    /"AdvancePayment"/.test(sql?.join?.("") ?? "") ? [{ ...ADVANCE_ROW }] : [],
+  );
+
 export function createMockPrisma(): MockPrisma {
   const modelMethods = MODEL_METHODS;
   const txExecuteRaw = jest.fn().mockResolvedValue(0);
@@ -345,10 +355,14 @@ export function createMockPrisma(): MockPrisma {
     promotionProduct: modelProxy(),
     // Raw query support inside transactions
     $executeRaw: jest.fn().mockResolvedValue(0),
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    $queryRaw: rawRead(),
   });
 
   const models = allModels();
+  // W-1504 PR-3a: the one create door writes the new advance's audit row, which needs its id. (A mock's default
+  // answer, not a writer: the SA-837b census counts real creates, so the delegate is reached by its key.)
+  const advanceMock = models.advancePayment;
+  advanceMock.create.mockImplementation(async (a: any) => ({ id: "advance-1", ...a?.data }));
 
   // Row 372: an order edit's LOCKED line read (`tx.orderItem.findMany({ where: { orderId }, select: { ...,
   // invoicedQty } })`) sees the order's own lines, like Postgres would. Without this a spec that mocks only
@@ -390,21 +404,21 @@ export function createMockPrisma(): MockPrisma {
       fn({
         ...models,
         $executeRaw: txExecuteRaw,
-        $queryRaw: jest.fn().mockResolvedValue([]),
+        $queryRaw: rawRead(),
       }),
     ),
     $transaction: jest.fn((fn: any) =>
       fn({
         ...models,
         $executeRaw: txExecuteRaw,
-        $queryRaw: jest.fn().mockResolvedValue([]),
+        $queryRaw: rawRead(),
       }),
     ),
     // the raw statements either transaction runs (F03 link burns are raw SQL); one shared mock so a spec can read them
     txExecuteRaw,
     $connect: jest.fn(),
     $disconnect: jest.fn(),
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    $queryRaw: rawRead(),
     $executeRaw: jest.fn().mockResolvedValue(0),
   };
   return mock;

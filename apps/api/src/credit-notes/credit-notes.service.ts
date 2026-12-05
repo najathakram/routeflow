@@ -1,3 +1,4 @@
+import type { MemoAutoApplyResult } from "@routeflow/types";
 import { computeCreditNoteSummary } from "./credit-note-summary";
 import { numberYear } from "../common/number-year";
 import { isSettleAdjustedPayment } from "../invoices/settle-adjusted-payment";
@@ -8,6 +9,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
@@ -34,6 +36,7 @@ import {
   lockCreditNotes,
   lockCustomerCreditsForSweep,
   lockInvoiceForCredit,
+  lockMemoSpread,
   lockOrderCreditSettle,
 } from "./credit-note-locks";
 import {
@@ -58,8 +61,23 @@ import {
   CREDIT_NOT_APPLICABLE,
   CREDIT_SETTLE_EXCLUDED,
   CREDIT_SOURCE_EXCLUDED,
+  OPEN_INVOICE_STATUSES,
 } from "../invoices/invoice-status-sets";
 import { bumpInvoiceRowVersions, ledgerDocumentTargets } from "../regulated/ledger-locks";
+import { IdempotencyService } from "../common/idempotency.service";
+import { assertInvoiceCurrent } from "../invoices/invoice-current";
+import {
+  CREDIT_NOTE_CREATE_SCOPE,
+  creditNoteApplyScope,
+  creditNoteReplay,
+} from "./credit-note-replay";
+
+/** IF-2c0: the optional request guards of POST /credit-notes/:id/apply. */
+export interface CreditApplyGuards {
+  idempotencyKey?: string;
+  /** The invoice's updatedAt as the caller last saw it; a mismatch under the lock is 409 INVOICE_STALE. */
+  expectedInvoiceUpdatedAt?: string;
+}
 
 @Injectable()
 export class CreditNotesService {
@@ -69,6 +87,7 @@ export class CreditNotesService {
     private readonly ledger: RegulatedLedgerService,
     private readonly commissionEngine: CommissionEngineService,
     private readonly numbering: NumberingService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   private readonly logger = new Logger(CreditNotesService.name);
@@ -574,6 +593,8 @@ export class CreditNotesService {
       items?: Array<{ invoiceItemId: string; amount: number; qty?: number }>;
       /** P5-13: optional ISO date after which this credit is excluded from the wallet and can never apply. */
       expiresAt?: string;
+      /** IF-2c0: the source invoice's updatedAt as the caller saw it; a mismatch is 409 INVOICE_STALE. */
+      expectedInvoiceUpdatedAt?: string;
     },
     internal: {
       ledgerReversedByReturn?: boolean;
@@ -584,6 +605,8 @@ export class CreditNotesService {
       refundTax?: number;
       refundCategoryTax?: Array<{ invoiceItemId: string; categoryTax: number }>;
     } = {},
+    /** IF-2c0: the request's optional Idempotency-Key (see credit-note-replay.ts). */
+    request: { idempotencyKey?: string } = {},
   ) {
     if (!dto.amount || dto.amount <= 0)
       throw new BadRequestException("Amount must be greater than 0");
@@ -610,6 +633,20 @@ export class CreditNotesService {
     // tenant's invoice figures in a 400 body before the reservation's own tenant
     // check fired.
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
+    if (dto.expectedInvoiceUpdatedAt != null && !dto.invoiceId)
+      throw new BadRequestException("expectedInvoiceUpdatedAt needs an invoiceId");
+
+    // IF-2c0: a committed replay of this key answers before anything is read or reserved.
+    const replay = creditNoteReplay<{ creditNoteId: string }>(
+      this.idempotency,
+      tenantId,
+      request.idempotencyKey,
+      CREDIT_NOTE_CREATE_SCOPE,
+      dto,
+      "That Idempotency-Key was already used for a different credit note.",
+    );
+    const committed = await replay.before(this.prisma);
+    if (committed) return this.loadCreatedCreditNote(committed.creditNoteId);
 
     // REG-B267-E: the customer summary the response carries is read HERE, ahead
     // of the reservation, through the tenant-scoped `findFirst` — `findFirst` is
@@ -629,6 +666,14 @@ export class CreditNotesService {
     // a rejected request burns none of the tenant's CREDIT_NOTE series. Runs on
     // `forTenant()`, never `tx` — nothing is open yet.
     await this.validateAndBuildCnItems(this.prisma.forTenant(), dto, internal);
+    // IF-2c0: a stale token is answered here too, so it burns no number; the transaction re-checks it under the lock.
+    if (dto.invoiceId && dto.expectedInvoiceUpdatedAt != null) {
+      const seen = await this.prisma.forTenant().invoice.findFirst({
+        where: { id: dto.invoiceId },
+        select: { id: true, updatedAt: true },
+      });
+      assertInvoiceCurrent(seen ?? {}, dto.expectedInvoiceUpdatedAt);
+    }
 
     // Hoisted ABOVE the SERIALIZABLE tx below (never `{ tx }`): under
     // SERIALIZABLE a blocked counter UPDATE ABORTS (P2034) rather than waiting,
@@ -681,6 +726,17 @@ export class CreditNotesService {
             if (dto.invoiceId) {
               await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${dto.invoiceId} AND "tenantId" = ${tenantId} FOR UPDATE`;
             }
+            // IF-2c0: after this writer's own locks, the key (a twin that committed meanwhile is the answer), then the
+            // invoice token against the LOCKED row.
+            const twin = await replay.inTx(tx);
+            if (twin) return { twinId: twin.creditNoteId };
+            if (dto.invoiceId && dto.expectedInvoiceUpdatedAt != null) {
+              const locked = await tx.invoice.findUnique({
+                where: { id: dto.invoiceId },
+                select: { id: true, updatedAt: true },
+              });
+              assertInvoiceCurrent(locked ?? {}, dto.expectedInvoiceUpdatedAt);
+            }
             const cnItemsData = await this.validateAndBuildCnItems(tx, dto, internal);
 
             // REG-B267-E: the customer summary the response carries comes from the
@@ -709,11 +765,28 @@ export class CreditNotesService {
             // B947: a lump-sum refund is attributed to its product only THROUGH its Return's link, so the link is written in
             // the SAME transaction as the note: a credit note item that reads the pool after the commit can never see the
             // lump with no return (and a crash between the mint and a later link cannot leave it uncounted).
-            if (internal.returnId)
-              await tx.return.updateMany({
-                where: { id: internal.returnId, creditNoteId: null },
+            // B1660 (PR-2a test 19): never onto a CANCELLED or REJECTED return (the Return is locked above), so a
+            // cancelled return can never carry a live memo; refusing rolls the note back with this transaction.
+            if (internal.returnId) {
+              const linked = await tx.return.updateMany({
+                where: {
+                  id: internal.returnId,
+                  creditNoteId: null,
+                  status: { notIn: ["CANCELLED", "REJECTED"] },
+                },
                 data: { creditNoteId: created.id },
               });
+              if (
+                linked.count === 0 &&
+                (await tx.return.count({
+                  where: { id: internal.returnId, status: { in: ["CANCELLED", "REJECTED"] } },
+                })) > 0
+              )
+                throw new ConflictException(
+                  "This return was cancelled, so no credit memo can be made for it.",
+                );
+            }
+            await replay.save(tx, { creditNoteId: created.id });
             return created;
           },
           { isolationLevel: "Serializable" },
@@ -752,6 +825,9 @@ export class CreditNotesService {
       );
       throw new ConflictException("Concurrent credit note for this invoice, please retry");
     }
+    // IF-2c0: a twin under the same key committed first. Its note is the answer; this request's reserved number is
+    // the gap the B100 trade already accepts, and the twin's own request emits its event.
+    if (cn?.twinId) return this.loadCreatedCreditNote(cn.twinId);
 
     this.gateway.emitCreditNoteCreated(this.prisma.getTenantId(), {
       creditNoteId: cn.id,
@@ -760,6 +836,16 @@ export class CreditNotesService {
       amount: Number(cn.amount),
     });
 
+    return cn;
+  }
+
+  /** IF-2c0: a replayed create answers with the note as POST /credit-notes returned it (row + customer summary). */
+  private async loadCreatedCreditNote(id: string) {
+    const cn = await this.prisma.forTenant().creditNote.findFirst({
+      where: { id },
+      include: { customer: { select: { id: true, businessName: true } } },
+    });
+    if (!cn) throw new NotFoundException("Credit note not found");
     return cn;
   }
 
@@ -1066,8 +1152,166 @@ export class CreditNotesService {
     return { applied: totalApplied, invoiceStatus };
   }
 
-  async applyToInvoice(creditNoteId: string, invoiceId: string, amount?: number) {
+  /**
+   * B1660 PR-3d (R-1616 / R-1652): QuickBooks' "Automatically apply credits" on a memo SAVE. A SECOND transaction, after
+   * the memo (and, for a products memo, its own settle) has committed: with the tenant's setting ON it applies what is
+   * left of this ONE note to the customer's open invoices, oldest first (issue date, then invoice number), only through
+   * `applyCreditInTx`. The note is taken only if `sweepableCredits(..., onlyCreditNoteId)` returns it (the ONE predicate:
+   * setting, open balance, excluded, walk-in, expired, VOID, and the reserved inline-return note), plus the separate
+   * guard that a standard return's refund note is never applied. A refused or review-held invoice is SKIPPED, never a
+   * `break`. Locks once, in the SA-214 order (Orders, Invoices, then the note). The memo always saved: a failed pass
+   * leaves the credit on the account (`failed: true`) and never throws.
+   */
+  async autoApplyMemoAcrossInvoices(creditNoteId: string): Promise<MemoAutoApplyResult> {
+    const result: MemoAutoApplyResult = {
+      enabled: false,
+      applications: [],
+      remaining: 0,
+      noUnpaidInvoices: false,
+      held: false,
+    };
+    try {
+      const tz = await tenantTimeZone(this.prisma);
+      return await retryCreditTx(`memo auto-apply cn=${creditNoteId}`, () =>
+        this.prisma.tenantTransaction(
+          async (tx) => {
+            const tenantId = this.prisma.getTenantId();
+            const out: MemoAutoApplyResult = { ...result, applications: [] };
+            out.enabled = await creditAutoApplyOnSend(tx, tenantId);
+            const first = await tx.creditNote.findUnique({ where: { id: creditNoteId } });
+            if (!first) return out;
+            out.remaining = roundMoney(Number(first.amount) - Number(first.amountUsed));
+            if (!out.enabled) return out;
+            // A standard return's refund note is a refund, never store credit to spread (an INLINE return's note is
+            // the products memo: the sweepable predicate below decides whether it is still reserved).
+            if (
+              (await tx.return.findFirst({
+                where: { creditNoteId, kind: { not: "INLINE" } },
+                select: { id: true },
+              })) != null
+            )
+              return out;
+            const eligible = async () =>
+              (
+                await sweepableCredits(tx, {
+                  tenantId,
+                  customerId: first.customerId,
+                  now: new Date(),
+                  onlyCreditNoteId: creditNoteId,
+                })
+              )[0] ?? null;
+            if (!(await eligible())) {
+              // held = reserved for its carrying order (a products memo whose order is not met yet) AND credit is
+              // still open: a note settle already spent in full is used, not kept.
+              out.held =
+                out.remaining > 0.001 &&
+                (await tx.return.findFirst({
+                  where: { creditNoteId, kind: "INLINE" },
+                  select: { id: true },
+                })) != null;
+              return out;
+            }
+            // The covering prefix of receivable invoices, oldest first.
+            const open = await tx.invoice.findMany({
+              where: {
+                customerId: first.customerId,
+                status: { in: [...OPEN_INVOICE_STATUSES] },
+              },
+              orderBy: [{ issueDate: "asc" }, { invoiceNumber: "asc" }],
+              include: { payments: true },
+            });
+            // R-1654: the covering prefix is taken over the invoices the loop below would NOT skip, so a review-held
+            // or operator-blocked invoice never uses up the "enough room" budget and leaves the credit unapplied.
+            const withRoom = open.filter(
+              (inv: any) => remainingCapacity(Number(inv.total), inv.payments) > 0.001,
+            );
+            if (withRoom.length === 0) {
+              out.noUnpaidInvoices = true;
+              return out;
+            }
+            const blocked = await blockedPairs(
+              tx,
+              withRoom.map((inv: any) => inv.id),
+            ); // an operator's unapply is remembered (SA-436a): a replay never undoes it
+            const prefix: string[] = [];
+            let covered = 0;
+            for (const inv of withRoom) {
+              if (blocked.has(pairKey(creditNoteId, inv.id))) continue;
+              if (inv.orderId && (await hasOpenReviewBlock(tx, inv.orderId))) continue;
+              prefix.push(inv.id);
+              covered = roundMoney(covered + remainingCapacity(Number(inv.total), inv.payments));
+              if (covered >= out.remaining - 0.001) break;
+            }
+            if (prefix.length === 0) return out; // unpaid invoices exist, none may take it now: it stays on account
+            await lockMemoSpread(tx, tenantId, { invoiceIds: prefix, creditNoteId });
+            for (const invoiceId of prefix) {
+              const cn = await eligible(); // fresh balance under the lock; null once spent or held
+              if (!cn) break;
+              // race guard: a block written since the candidate read still holds
+              if ((await blockedPairs(tx, [invoiceId])).has(pairKey(creditNoteId, invoiceId)))
+                continue;
+              const inv = await tx.invoice.findUnique({
+                where: { id: invoiceId },
+                include: { payments: true },
+              });
+              if (!inv || !(OPEN_INVOICE_STATUSES as readonly string[]).includes(inv.status))
+                continue;
+              const res = await this.applyCreditInTx(tx, tz, cn, inv, undefined, {
+                autoApplied: true,
+                tenantId,
+                skipWhenUnreviewed: true,
+              });
+              if (res.applied > 0)
+                out.applications.push({
+                  invoiceId,
+                  invoiceNumber: inv.invoiceNumber,
+                  applied: res.applied,
+                });
+              // a refused or held invoice is skipped: the next one may still take the credit
+            }
+            const last = await tx.creditNote.findUnique({ where: { id: creditNoteId } });
+            out.remaining = last
+              ? roundMoney(Number(last.amount) - Number(last.amountUsed))
+              : out.remaining;
+            return out;
+          },
+          { isolationLevel: "Serializable" },
+        ),
+      );
+    } catch (err: any) {
+      // The memo is already saved; the credit stays on the account and the form says so.
+      this.logger.warn(
+        `Memo auto-apply left cn=${creditNoteId} on account: ${err?.message ?? err}`,
+      );
+      return { ...result, enabled: true, failed: true };
+    }
+  }
+
+  async applyToInvoice(
+    creditNoteId: string,
+    invoiceId: string,
+    amount?: number,
+    guards: CreditApplyGuards = {},
+  ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: once per call, before any loop
+    // IF-2c0: keyed per credit note; a replay of the same request answers with the invoice, applying nothing.
+    const replay = creditNoteReplay<{ invoiceId: string }>(
+      this.idempotency,
+      this.prisma.getTenantId() ?? null,
+      guards.idempotencyKey,
+      creditNoteApplyScope(creditNoteId),
+      { invoiceId, amount, expectedInvoiceUpdatedAt: guards.expectedInvoiceUpdatedAt },
+      "That Idempotency-Key was already used for a different apply of this credit note.",
+    );
+    const readResult = (tx: any) =>
+      tx.invoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          customer: { select: { id: true, businessName: true } },
+          items: true,
+          payments: { orderBy: { createdAt: "desc" } },
+        },
+      });
     // SA-392 (#2201): the WHOLE Serializable tx re-runs on a 40001/40P01 conflict (bounded); the
     // body is DB-only and idempotent, and the in-tx commission sync now rethrows a conflict.
     return retryCreditTx(`credit apply cn=${creditNoteId} inv=${invoiceId}`, () =>
@@ -1077,6 +1321,17 @@ export class CreditNotesService {
           const tenantId = this.prisma.getTenantId();
           await lockInvoiceForCredit(tx, tenantId, invoiceId);
           await lockCreditNotes(tx, tenantId, [creditNoteId]);
+          // IF-2c0: after the locks, the key first (the first apply moved the invoice on, so its retry must replay
+          // before the token is read), then the token against the LOCKED invoice.
+          if (await replay.inTx(tx)) return readResult(tx);
+          if (guards.expectedInvoiceUpdatedAt != null) {
+            const locked = await tx.invoice.findUnique({
+              where: { id: invoiceId },
+              select: { id: true, updatedAt: true },
+            });
+            if (!locked) throw new NotFoundException("Invoice not found");
+            assertInvoiceCurrent(locked, guards.expectedInvoiceUpdatedAt);
+          }
           const cn = await tx.creditNote.findUnique({ where: { id: creditNoteId } });
           if (!cn || cn.status === "APPLIED" || cn.status === "VOID")
             throw cnBad(
@@ -1113,15 +1368,9 @@ export class CreditNotesService {
             );
           // SA-436: explicit human intent wins, so a manual apply lifts this pair's block.
           await clearApplyBlocks(tx, creditNoteId, [invoiceId]);
+          await replay.save(tx, { invoiceId });
 
-          return tx.invoice.findUnique({
-            where: { id: invoiceId },
-            include: {
-              customer: { select: { id: true, businessName: true } },
-              items: true,
-              payments: { orderBy: { createdAt: "desc" } },
-            },
-          });
+          return readResult(tx);
         },
         { isolationLevel: "Serializable" },
       ),
@@ -1185,7 +1434,11 @@ export class CreditNotesService {
     if (!cn) return { restored };
     if (cn.status === "VOID") return { restored };
     if (Number(cn.amountUsed) > 0.001) {
-      throw new BadRequestException("RETURN_CREDIT_CONSUMED");
+      // B1660: coded, so the web "Undo" shows fixed copy; the message is unchanged (pinned as a substring).
+      throw new BadRequestException({
+        code: API_ERROR_CODES.RETURN_CREDIT_CONSUMED,
+        message: API_ERROR_CODES.RETURN_CREDIT_CONSUMED,
+      });
     }
 
     const flipped = await tx.creditNote.updateMany({
@@ -1332,6 +1585,12 @@ export class CreditNotesService {
       restoresTotal: roundMoney(invoices.reduce((s, i) => s + i.amount, 0)),
       invoices,
       ...(await this.previewRefusal(db, cn, payments)),
+      // B1660: the live return this note backs (the void's own filter), so the screen can offer its undo. Read-only.
+      backingReturn:
+        (await db.return.findFirst({
+          where: { creditNoteId: cn.id, status: { notIn: ["CANCELLED", "REJECTED"] } },
+          select: { id: true, returnNumber: true, kind: true, status: true },
+        })) ?? null,
     };
   }
 
@@ -1633,10 +1892,19 @@ export class CreditNotesService {
     // keeps its pre-existing (id-only) behaviour rather than silently updating zero rows.
     // W-1556: the same capped statement, now in the one advance writer, which also refuses a reversed advance
     // (coded 409, the order-edit tx rolls back) instead of returning money onto it.
-    await creditAdvanceBalanceInTx(tx, payment.advancePaymentId, restore, {
-      capAtAmount: true,
-      tenantId,
-    });
+    await creditAdvanceBalanceInTx(
+      tx,
+      payment.advancePaymentId,
+      restore,
+      { capAtAmount: true, tenantId },
+      {
+        action: "customer-credit.released",
+        refs: [
+          { type: "Invoice", id: payment.invoiceId },
+          { type: "InvoicePayment", id: payment.id },
+        ],
+      },
+    );
 
     const inv = await tx.invoice.findUnique({
       where: { id: payment.invoiceId },

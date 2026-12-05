@@ -19,6 +19,11 @@ export interface ChangeStatusOpts {
   silent?: boolean;
   /** What the till takes now, for the B585 delivery gate (`creditProjectedTotal`): the S1 netting. */
   creditPaidNow?: (total: number) => number;
+  /**
+   * B1659 (decision F3): the DELIVERED hand-over refuses (409 ORDER_INVOICES_NEED_REVIEW, status unchanged) when the
+   * order's invoices are out of step, judged inside the status transaction under the billing lock, before the write.
+   */
+  requireInvoiceInStep?: boolean;
 }
 
 /**

@@ -27,7 +27,7 @@ describeDb(
     const account = async (tag: string) => {
       const a = await prisma.buyerAccount.create({
         data: {
-          email: `qa-merge-${tag}-${run}-${randomUUID().slice(0, 4)}@example.test`,
+          email: `qa-merge-${tag}-${run}-${randomUUID()}@example.test`,
           passwordHash: "x",
           name: `QA ${tag}`,
         } as never,

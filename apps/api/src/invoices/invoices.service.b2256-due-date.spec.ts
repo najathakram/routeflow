@@ -259,6 +259,8 @@ describe("InvoicesService — #2256 due dates are the literal calendar day", () 
   });
 
   describe("updateTerms()", () => {
+    // W-1487: a post-issue due-date change is admin-only (isAdminInTenant), so these date-parsing cases run as one.
+    const ADMIN = { sub: "u-admin", role: "TENANT_ADMIN" };
     const issued = {
       id: "inv-2256t",
       status: InvoiceStatus.SENT,
@@ -272,7 +274,7 @@ describe("InvoicesService — #2256 due dates are the literal calendar day", () 
       prisma.invoice.findUnique.mockResolvedValue(issued);
       prisma.invoice.update.mockResolvedValue({ id: issued.id });
 
-      await service.updateTerms(issued.id, { dueDate: raw });
+      await service.updateTerms(issued.id, { dueDate: raw }, ADMIN);
 
       const data = prisma.invoice.update.mock.calls[0][0].data;
       expect(data.dueDate).toEqual(day25);
@@ -281,9 +283,9 @@ describe("InvoicesService — #2256 due dates are the literal calendar day", () 
 
     it("a dueDate that names no real day is a 400 before any write", async () => {
       prisma.invoice.findUnique.mockResolvedValue(issued);
-      await expect(service.updateTerms(issued.id, { dueDate: "2026-02-31" })).rejects.toThrow(
-        "dueDate must be a calendar date (YYYY-MM-DD)",
-      );
+      await expect(
+        service.updateTerms(issued.id, { dueDate: "2026-02-31" }, ADMIN),
+      ).rejects.toThrow("dueDate must be a calendar date (YYYY-MM-DD)");
       expect(prisma.invoice.update).not.toHaveBeenCalled();
     });
   });

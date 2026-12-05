@@ -113,3 +113,21 @@ describe("PaymentDetailPage — UX guide B6 paid-in-advance chip", () => {
     expect(screen.queryByText(/paid in advance/i)).not.toBeInTheDocument();
   });
 });
+
+/** W-1470 PR-2, R-356 F4: this screen is staff-only, so the invoice status reads the shared staff tone (Sent is blue). */
+describe("PaymentDetailPage — the invoice status reads the one staff tone (F4)", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it.each([
+    ["SENT", /bg-info-bg/, "Sent"],
+    ["VOID", /bg-sunken/, "Void"],
+    ["PARTIAL", /bg-warning-bg/, "Partial"],
+  ])("a %s invoice shows the staff badge", async (status, cls, word) => {
+    useInvoiceMock.mockReturnValue({ data: { status, total: 100, balanceDue: 100 } });
+    renderWithProviders(<PaymentDetailPage />);
+    await screen.findByText("PAY-000009");
+    const badge = screen.getByTestId("invoice-status-badge");
+    expect(badge.className).toMatch(cls);
+    expect(badge).toHaveTextContent(word);
+  });
+});

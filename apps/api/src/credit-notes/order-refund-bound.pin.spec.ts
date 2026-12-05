@@ -41,7 +41,8 @@ describe("SA-1091 (RR-12): each value-giver calls the one order-wide bound", () 
   it("the inline return reads it for every source order of its chunks (quote, refund and store credit)", () => {
     const body = bodyOf(
       read("returns/inline-returns.service.ts"),
-      /private async assertWithinLineHeadroom\(/,
+      // B1660 PR-3c: the checks live in lineHeadroomRefusal (the capture's assertWithinLineHeadroom throws its result)
+      /private async lineHeadroomRefusal\(/,
     );
     expect(body).toContain("loadOrderRefundRoom(");
     expect(body).toContain("orderRoomRefusal(");

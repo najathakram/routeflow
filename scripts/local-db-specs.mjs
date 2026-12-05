@@ -150,6 +150,14 @@ export async function runSpecCommand({ tokens, env, spawn = spawnAsync, cwd = pr
       );
       return 1;
     }
+    // B1616: `ran` (tests that were not skipped or todo) is absent from an older report.
+    if (report.ran !== undefined && !(report.ran > 0)) {
+      console.error(
+        `${TAG}: run-db-tests.mjs skipped all ${report.tests} collected tests (cwd ${report.cwd}); ` +
+          `none ran. A DB run where nothing ran is not a pass.`,
+      );
+      return 1;
+    }
     if (!(report.tests > 0) || !(report.suites > 0)) {
       console.error(
         `${TAG}: run-db-tests.mjs collected ${report.tests} tests in ${report.suites} suites ` +

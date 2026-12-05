@@ -3,7 +3,11 @@ import { Reflector } from "@nestjs/core";
 import { OperatorPermissionGroup, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { Roles } from "../decorators/roles.decorator";
-import { PermissionBase, RequirePermission } from "../permissions/permission.decorators";
+import {
+  PermissionBase,
+  RequireAllPermissions,
+  RequirePermission,
+} from "../permissions/permission.decorators";
 import { OperatorPermissionsService } from "../permissions/operator-permissions.service";
 import { RolesGuard } from "./roles.guard";
 
@@ -35,6 +39,29 @@ class Ctl {
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   @RequirePermission("ORDERS")
   shared() {
+    return 1;
+  }
+  @Roles(UserRole.OPERATOR)
+  @RequireAllPermissions("ORDERS", "FINANCE")
+  both() {
+    return 1;
+  }
+}
+
+@RequireAllPermissions("ORDERS", "FINANCE")
+class AllOfCtl {
+  @Roles(UserRole.OPERATOR)
+  inherits() {
+    return 1;
+  }
+  @Roles(UserRole.OPERATOR)
+  @RequirePermission("FINANCE")
+  anyOverride() {
+    return 1;
+  }
+  @Roles(UserRole.OPERATOR)
+  @PermissionBase("a lookup")
+  baseOverride() {
     return 1;
   }
 }
@@ -272,6 +299,110 @@ describe("RolesGuard + operator permission groups", () => {
   it("constructed without the service (every older spec) the guard behaves exactly as before", () => {
     const bare = new RolesGuard(new Reflector());
     expect(bare.canActivate(ctxFor("orders", OPERATOR))).toBe(true);
+  });
+
+  describe("RequireAllPermissions (B1660, SA Lens ruling 2026-12-04): every named group, not any one", () => {
+    const denied = async (method: keyof Ctl, user: Record<string, unknown> = OPERATOR) =>
+      (await Promise.resolve(guard.canActivate(ctxFor(method, user))).catch(
+        (e) => e,
+      )) as HttpException;
+
+    beforeEach(() => {
+      mode = "live";
+    });
+
+    it.each([["FINANCE"], ["ORDERS"], ["CATALOG"], []] as OperatorPermissionGroup[][])(
+      "LIVE: an operator holding only %p is 403 PERMISSION_DENIED naming both groups",
+      async (...only) => {
+        held = only as OperatorPermissionGroup[];
+        const err = await denied("both");
+        expect(err).toBeInstanceOf(HttpException);
+        expect(err.getStatus()).toBe(403);
+        expect(err.getResponse()).toMatchObject({
+          code: API_ERROR_CODES.PERMISSION_DENIED,
+          groups: ["ORDERS", "FINANCE"],
+        });
+      },
+    );
+
+    it("LIVE: an operator holding both passes (and more than both)", async () => {
+      held = ["ORDERS", "FINANCE"];
+      await expect(guard.canActivate(ctxFor("both", OPERATOR))).resolves.toBe(true);
+      held = Object.values(OperatorPermissionGroup);
+      await expect(guard.canActivate(ctxFor("both", OPERATOR))).resolves.toBe(true);
+    });
+
+    it("an any-of route is unchanged: Finance alone still opens ORDERS|FINANCE", async () => {
+      held = ["FINANCE"];
+      await expect(guard.canActivate(ctxFor("orders", OPERATOR))).resolves.toBe(true);
+    });
+
+    it("TENANT_ADMIN and SUPER_ADMIN pass an all-of handler with no lookup; a DRIVER-role user is never checked", () => {
+      held = [];
+      for (const role of [UserRole.TENANT_ADMIN, UserRole.SUPER_ADMIN]) {
+        expect(guard.canActivate(ctxFor("both", { sub: "a", tenantId: "t1", role }))).toBe(true);
+      }
+      expect(effective).not.toHaveBeenCalled();
+    });
+
+    it("SHADOW: a Finance-only operator is ALLOWED and one would-deny line names the groups", async () => {
+      mode = "shadow";
+      held = ["FINANCE"];
+      await expect(guard.canActivate(ctxFor("both", OPERATOR))).resolves.toBe(true);
+      const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => /would-deny/.test(l));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/groups=ORDERS\|FINANCE/);
+      expect(lines[0]).toMatch(/handler=Ctl\.both/);
+    });
+
+    it("SHADOW: a failed lookup is logged and ALLOWED", async () => {
+      mode = "shadow";
+      effective.mockRejectedValue(new Error("db down"));
+      const error = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+      await expect(guard.canActivate(ctxFor("both", OPERATOR))).resolves.toBe(true);
+      expect(String(error.mock.calls[0][0])).toMatch(/lookup failed \(shadow, allowed\)/);
+    });
+
+    it("LIVE: a failed lookup FAILS CLOSED (the error propagates)", async () => {
+      const boom = new Error("db down");
+      effective.mockRejectedValue(boom);
+      await expect(Promise.resolve(guard.canActivate(ctxFor("both", OPERATOR)))).rejects.toBe(boom);
+    });
+
+    it("an unknown mode on a deny is refused, like any-of", async () => {
+      mode = "enforce";
+      held = ["FINANCE"];
+      jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+      const err = await denied("both");
+      expect(err.getStatus()).toBe(403);
+    });
+
+    describe("class-level all-of with method overrides (nearest metadata wins)", () => {
+      const ctx = (m: keyof AllOfCtl) =>
+        ({
+          getHandler: () => AllOfCtl.prototype[m],
+          getClass: () => AllOfCtl,
+          switchToHttp: () => ({ getRequest: () => ({ user: OPERATOR }) }),
+        }) as unknown as ExecutionContext;
+
+      it("a handler inherits the class all-of (Finance alone is refused)", async () => {
+        held = ["FINANCE"];
+        const err: any = await Promise.resolve(guard.canActivate(ctx("inherits"))).catch((e) => e);
+        expect(err.getResponse().groups).toEqual(["ORDERS", "FINANCE"]);
+        held = ["ORDERS", "FINANCE"];
+        await expect(guard.canActivate(ctx("inherits"))).resolves.toBe(true);
+      });
+
+      it("a method any-of overrides the class all-of", async () => {
+        held = ["FINANCE"];
+        await expect(guard.canActivate(ctx("anyOverride"))).resolves.toBe(true);
+      });
+
+      it("PermissionBase on the method overrides the class all-of: any operator", () => {
+        held = [];
+        expect(guard.canActivate(ctx("baseOverride"))).toBe(true);
+      });
+    });
   });
 
   describe("class-level metadata with method overrides", () => {
