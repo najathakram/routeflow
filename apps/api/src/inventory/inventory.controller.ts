@@ -13,6 +13,7 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
+import { normalizeReceiptKey } from "./po-receipt-writer";
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { UserRole } from "@prisma/client";
@@ -307,8 +308,14 @@ export class InventoryController {
     @Param("id") id: string,
     @Body() dto: ReceivePurchaseOrderDto,
     @CurrentUser() user: { id: string },
+    @Headers("Idempotency-Key") rawIdempotencyKey?: string,
   ) {
-    return this.inventoryService.receivePurchaseOrder(id, dto, user.id);
+    return this.inventoryService.receivePurchaseOrder(
+      id,
+      dto,
+      user.id,
+      normalizeReceiptKey(rawIdempotencyKey),
+    );
   }
 
   @Post("purchase-orders/:id/close")
