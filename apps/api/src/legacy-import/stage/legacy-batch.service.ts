@@ -324,6 +324,13 @@ export class LegacyBatchService {
     const batch = await this.batchOrThrow(batchId);
     if (batch.status !== "STAGED") throw wrongState("Only a staged import can be confirmed.");
     const t = this.prisma.forTenant();
+    if ((await t.legacyImportFile.count({ where: { batchId, kind: "OPEN_ITEMS" } })) > 0) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.LEGACY_IMPORT_OPENING_BATCH,
+        message:
+          "This import holds opening balances. They are posted from opening items, not confirmed here.",
+      });
+    }
     const stored = await t.legacySalesDocument.count({ where: { batchId } });
     if (stored === 0) {
       throw new ConflictException({

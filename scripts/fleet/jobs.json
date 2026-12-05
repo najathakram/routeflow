@@ -25,6 +25,13 @@
       "machine": "win32"
     },
     {
+      "id": "tree-prune",
+      "command": ["node", "scripts/fleet/prune-queue.mjs", "run"],
+      "everyMinutes": 15,
+      "timeoutSec": 600,
+      "machine": "win32"
+    },
+    {
       "id": "watchdog-alive",
       "command": [
         "node",

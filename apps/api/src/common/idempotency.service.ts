@@ -167,4 +167,30 @@ export class IdempotencyService {
       }
     }
   }
+
+  /**
+   * `save`, FAILING CLOSED (IF-2c0), for a writer whose transaction is SERIALIZABLE (or REPEATABLE READ) and has
+   * no domain backstop against a duplicate. Such a transaction takes its snapshot at its first statement, which is
+   * BEFORE `acquireLock` waits, so a twin that commits the same key during that wait is invisible to `check`. The
+   * twin's row then makes this upsert raise 40001 ("could not serialize access due to concurrent update"): `save`
+   * would swallow it and commit a second write; here it propagates, the writer's own conflict retry starts a fresh
+   * snapshot, and `check` finds the twin. No savepoint: any error aborts the caller's transaction, by design.
+   */
+  async saveOrThrow(
+    key: string,
+    tenantId: string | null,
+    scopeSuffix: string,
+    response: unknown,
+    tx: any,
+  ): Promise<void> {
+    const hash = this.keyHash(key, this.scopeFor(tenantId, scopeSuffix));
+    const responseJson = JSON.stringify(response);
+    await tx.$executeRaw`
+      INSERT INTO "IdempotencyKey" ("id", "keyHash", "response", "createdAt")
+      VALUES (gen_random_uuid(), ${hash}, ${responseJson}, now())
+      ON CONFLICT ("keyHash") DO UPDATE
+        SET response   = EXCLUDED.response,
+            "createdAt" = now()
+    `;
+  }
 }

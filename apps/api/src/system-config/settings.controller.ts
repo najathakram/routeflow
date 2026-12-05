@@ -47,6 +47,8 @@ import {
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import { INVOICE_LAYOUT_KEYS, readInvoiceLayout } from "../invoices/invoice-layout";
+import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
+import { INVOICE_START_MODE_CONFIG_KEY, parseInvoiceStartMode } from "./invoice-start-mode";
 // RF-213: serve under both /settings and /tenant/settings so the frontend
 // calling the latter doesn't get a 404 while the operator app uses /settings.
 @Controller(["settings", "tenant/settings"])
@@ -150,6 +152,11 @@ export class SettingsController {
       quickKeys: this.quickKeys.fromAll(all),
       // SA-1209: the sidebar layout, defaults filled; a missing or corrupt value is the default. Every staff role reads it here.
       navLayout: parseNavLayoutSettings(all[NAV_LAYOUT_CONFIG_KEY]),
+      // IF-9b: the business's default rows per page on lists; null when unset or not an allowed size (lists use 20).
+      listDefaultPageSize: parseListPageSize(await this.svc.get(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY)),
+      // IF-1b: what web /invoices/new opens on; `chooser` when unset or not a known mode.
+      invoiceStartMode:
+        parseInvoiceStartMode(await this.svc.get(INVOICE_START_MODE_CONFIG_KEY)) ?? "chooser",
     };
   }
 
@@ -224,6 +231,39 @@ export class SettingsController {
       receiptFooter = sanitizeReceiptFooter(dto.receiptFooter);
     }
 
+    // IF-9b: the list page size default is one of the allowed sizes, checked before ANY write, and only ever lands
+    // in the caller's own business (with no tenant context SystemConfigService.set would write an unscoped row).
+    let listDefaultPageSize: number | undefined;
+    if (dto.listDefaultPageSize !== undefined) {
+      if (!this.prisma.getTenantId()) {
+        throw new ForbiddenException(
+          "listDefaultPageSize is saved per business; no business is selected",
+        );
+      }
+      const size = parseListPageSize(dto.listDefaultPageSize);
+      if (size === null) {
+        throw new BadRequestException("listDefaultPageSize must be one of 10, 20, 50, 100");
+      }
+      listDefaultPageSize = size;
+    }
+
+    // IF-1b: the invoice start mode is a tenant admin's choice (403 for anyone else), `chooser` or `sale` (400 for
+    // anything else), and only ever lands in the caller's own business; all checked before ANY write.
+    let invoiceStartMode: string | undefined;
+    if (dto.invoiceStartMode !== undefined) {
+      if (user?.role !== UserRole.TENANT_ADMIN && user?.role !== UserRole.SUPER_ADMIN) {
+        throw new ForbiddenException("Only a tenant admin can choose how a new invoice starts");
+      }
+      if (!this.prisma.getTenantId()) {
+        throw new ForbiddenException(
+          "invoiceStartMode is saved per business; no business is selected",
+        );
+      }
+      const mode = parseInvoiceStartMode(dto.invoiceStartMode);
+      if (mode === null) throw new BadRequestException("invoiceStartMode must be chooser or sale");
+      invoiceStartMode = mode;
+    }
+
     // ownerName, customerEmail, and address fields are stored in TenantConfig
     const tenantId = this.prisma.getTenantId();
     if (tenantId) {
@@ -291,6 +331,10 @@ export class SettingsController {
       await this.svc.set(`settings.${k}`, String(dto[k]));
     // SA-762r F6: the receipt footer (validated above) follows taxRate/logoUrl.
     if (receiptFooter !== undefined) await this.svc.set("settings.receiptFooter", receiptFooter);
+    if (listDefaultPageSize !== undefined)
+      await this.svc.set(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, String(listDefaultPageSize));
+    if (invoiceStartMode !== undefined)
+      await this.svc.set(INVOICE_START_MODE_CONFIG_KEY, invoiceStartMode);
     // SA-747: the quick keys are settings JSON too, so they follow the TenantConfig save as well.
     if (quickKeys) await this.quickKeys.save(quickKeys);
 

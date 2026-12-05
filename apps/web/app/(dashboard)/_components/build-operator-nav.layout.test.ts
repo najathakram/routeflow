@@ -234,10 +234,15 @@ describe("F-2: hidden and order are applied (SA-1228)", () => {
     expect(loaded[0]).toMatchObject({ kind: "group", id: "dispatch" });
   });
 
-  it("R8 every group has a unique id from NAV_GROUP_ID_VALUES and every id is used", () => {
-    const ids = buildOperatorNav(full()).flatMap((e) => (e.kind === "group" ? [e.id] : []));
-    expect(new Set(ids).size).toBe(ids.length);
-    expect([...ids].sort()).toEqual([...NAV_GROUP_ID_VALUES].sort());
+  it("R8 every group has a unique id from NAV_GROUP_ID_VALUES and every id is used (across both groupings)", () => {
+    const groupIds = (nav: NavEntry[]) => nav.flatMap((e) => (e.kind === "group" ? [e.id] : []));
+    const classic = groupIds(buildOperatorNav(full()));
+    // W-1500: the Sales / Purchasing / Finance preset names `sales` and `purchasing`.
+    const preset = groupIds(
+      buildOperatorNav(full({ navLayout: layout([], { preset: "sales-purchasing-finance" }) })),
+    );
+    for (const ids of [classic, preset]) expect(new Set(ids).size).toBe(ids.length);
+    expect([...new Set([...classic, ...preset])].sort()).toEqual([...NAV_GROUP_ID_VALUES].sort());
   });
 
   it("G1 Settings can never be hidden", () => {

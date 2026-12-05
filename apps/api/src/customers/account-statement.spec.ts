@@ -95,6 +95,28 @@ describe("SA-1078 account statement (PR-1)", () => {
     expect(q.take).toBeUndefined();
   });
 
+  it("W-1503 A5-tail: a tie lists in the one allocation order (issue date, created, number, id), not fetch order", async () => {
+    // What the DB can hand back today: issue date and created time in order, the ties in any order.
+    const at = (row: ReturnType<typeof inv>, createdAt: string, invoiceNumber: string) => ({
+      ...row,
+      createdAt: new Date(createdAt),
+      invoiceNumber,
+    });
+    arrange({
+      invoices: [
+        at(inv("e", 100, [], { issue: "2026-08-15" }), "2026-08-15T10:00:00.000Z", "INV-0010"),
+        at(inv("b", 100, [], { issue: "2026-09-01" }), "2026-09-01T09:00:00.000Z", "INV-0009"),
+        at(inv("x1", 100, [], { issue: "2026-09-01" }), "2026-09-01T10:00:00.000Z", "INV-0005"),
+        at(inv("x0", 100, [], { issue: "2026-09-01" }), "2026-09-01T10:00:00.000Z", "INV-0005"),
+        at(inv("c", 100, [], { issue: "2026-09-01" }), "2026-09-01T10:00:00.000Z", "INV-0004"),
+      ],
+    });
+    const res = await read();
+    // same issue day: the earlier created first (b); same created: number by code unit (INV-0004 < INV-0005);
+    // same number too: id by code unit (x0 < x1). The order a payment fills in (@routeflow/pricing).
+    expect(res.openInvoices.map((r) => r.id)).toEqual(["e", "b", "c", "x0", "x1"]); // today: e, b, x1, x0, c
+  });
+
   it("S5: a DRAFT payment and a VOID payment are not money", async () => {
     arrange({
       invoices: [inv("a", 100, [pay(40, "CASH", "DRAFT"), pay(30, "CASH", "VOID")])],
@@ -131,8 +153,8 @@ describe("SA-1078 account statement (PR-1)", () => {
     arrange({
       invoices: [
         inv("sent", 100),
-        inv("dd", 60, [pay(10)], { status: "DRAFT" }),
-        inv("paid-draft", 40, [pay(40)], { status: "DRAFT" }),
+        inv("dd", 60, [pay(10)], { status: "DRAFT", issue: "2026-09-02" }),
+        inv("paid-draft", 40, [pay(40)], { status: "DRAFT", issue: "2026-09-03" }),
       ],
     });
     const res = await read();
@@ -146,7 +168,7 @@ describe("SA-1078 account statement (PR-1)", () => {
   it("S6d (F1): a DRAFT whose due date is past is not late: daysLate 0, while an issued row with the same date is late", async () => {
     arrange({
       invoices: [
-        inv("sent", 100, [], { due: "2026-09-01" }),
+        inv("sent", 100, [], { issue: "2026-07-01", due: "2026-09-01" }),
         inv("dd", 60, [], { status: "DRAFT", issue: "2026-08-01", due: "2026-09-01" }),
       ],
     });
@@ -159,7 +181,9 @@ describe("SA-1078 account statement (PR-1)", () => {
   });
 
   it("S6c (D3b): only the DRAFT row carries notSentYet, so the buyer screens can say so; issued rows never carry the key", async () => {
-    arrange({ invoices: [inv("sent", 100), inv("dd", 60, [], { status: "DRAFT" })] });
+    arrange({
+      invoices: [inv("sent", 100), inv("dd", 60, [], { status: "DRAFT", issue: "2026-09-02" })],
+    });
     const res = await read();
     expect(res.openInvoices.map((r) => [r.invoiceNumber, r.notSentYet])).toEqual([
       ["SENT", undefined],

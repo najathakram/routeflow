@@ -24,6 +24,7 @@ describe("deleteInvoice: refuses a cash-refunded sale before any write", () => {
   let self: any;
   const inv = {
     id: "inv-1",
+    tenantId: "t1",
     orderId: "ord-1",
     status: "PAID",
     total: 10,
