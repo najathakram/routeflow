@@ -50,4 +50,23 @@ describe("po receipt writer sites", () => {
     const src = fs.readFileSync(path.join(API_SRC, "inventory", "po-receipt-writer.ts"), "utf8");
     expect(src).not.toMatch(/po-charge-writer/);
   });
+
+  it("W-1482 B: the receive posts accepted, and re-apply reads accepted (not qtyReceived alone)", () => {
+    const src = strip(
+      fs.readFileSync(path.join(API_SRC, "inventory", "inventory.service.ts"), "utf8"),
+    );
+    const recv = src.slice(
+      src.indexOf("async receivePurchaseOrder"),
+      src.indexOf("private async receiveResolveError"),
+    );
+    expect(recv).toContain("acceptedQty(actualQty, damaged)");
+    const rev = src.slice(
+      src.indexOf("private async reversePoReceipts"),
+      src.indexOf("private async reversePoReceipts") + 9000,
+    );
+    expect(rev).toContain("acceptedQty(i.qtyReceived, damaged.get(i.id))");
+    const edit = src.slice(src.indexOf("async updatePurchaseOrder"));
+    expect(edit).toContain("need = l.accepted");
+    expect(edit).not.toContain("need = l.qtyReceived");
+  });
 });

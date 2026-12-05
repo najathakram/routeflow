@@ -119,3 +119,27 @@ export function derivedCaseCost(
   }
   return roundUnitCost((Number(unitCost) || 0) * pack);
 }
+
+export interface POLineValueInput {
+  /** The line's stored document total (2 dp). */
+  totalCost: number;
+  /** Pieces ordered. */
+  qtyOrdered: number;
+  /** Per-piece cost (4 dp). */
+  unitCost: number;
+  /** Non-null marks a case line: its total is the entered figure, so a part is prorated from it. */
+  packSize: number | null;
+}
+
+/**
+ * W-1482 B: the money value of `qty` pieces of one PO line (the damaged value, shown live from the line's stored cost).
+ * A case line prorates from its stored total (12 pieces at 60.00, 2 pieces = 10.00, never the 4 dp piece cost times 2
+ * re-rounded); a per-piece line is qty x unitCost. Always rounded to cents.
+ */
+export function poLineValueOf(line: POLineValueInput, qty: number): number {
+  if (!(qty > 0)) return 0;
+  if (line.packSize != null && line.qtyOrdered > 0) {
+    return roundMoney((line.totalCost * qty) / line.qtyOrdered);
+  }
+  return roundMoney(qty * line.unitCost);
+}

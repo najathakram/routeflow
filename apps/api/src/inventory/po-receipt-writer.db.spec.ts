@@ -180,4 +180,43 @@ describeDb("W-1482 PR A: the durable receipt writer (real Postgres)", () => {
     expect(m.receiptLineId).toBe(r.lines[0].id);
     expect(await stockOf(productId)).toBe("10");
   }, 60_000);
+
+  it("damaged 2 of 10: stock and lot rise by 8, qtyReceived 10, the receipt line holds qtyDamaged 2", async () => {
+    const { po, itemId, productId } = await sentPo();
+    await receive(po.id, { items: [{ itemId, receivedQty: 10, damagedQty: 2 }] }, "dmg-1");
+    expect(await stockOf(productId)).toBe("8");
+    const item = await prisma.purchaseOrderItem.findUniqueOrThrow({ where: { id: itemId } });
+    expect(String(item.qtyReceived)).toBe("10");
+    const line = await prisma.purchaseOrderReceiptLine.findFirstOrThrow({
+      where: { tenantId, purchaseOrderItemId: itemId },
+    });
+    expect(String(line.qtyDamaged)).toBe("2");
+    const lot = await prisma.stockLot.findFirstOrThrow({ where: { tenantId, productId } });
+    expect(String(lot.qty)).toBe("8");
+  }, 60_000);
+
+  it("damaged above arriving is 400 and writes nothing", async () => {
+    const { po, itemId, productId } = await sentPo();
+    await expect(
+      receive(po.id, { items: [{ itemId, receivedQty: 10, damagedQty: 11 }] }, "dmg-2"),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await stockOf(productId)).toBe("0");
+    expect(await prisma.purchaseOrderReceipt.count({ where: { tenantId, poId: po.id } })).toBe(0);
+  }, 60_000);
+
+  it("PO edit after a damaged receipt re-applies accepted only (no 400, no re-post of the damaged pieces)", async () => {
+    const { po, itemId, productId } = await sentPo();
+    await receive(po.id, { items: [{ itemId, receivedQty: 10, damagedQty: 2 }] }, "dmg-3");
+    await ctx.run(tenantId, () =>
+      inventory.updatePurchaseOrder(
+        po.id,
+        {
+          reapplyInventory: true,
+          items: [{ id: itemId, productId, qtyOrdered: 40, unitCost: 2 }],
+        } as never,
+        userId,
+      ),
+    );
+    expect(await stockOf(productId)).toBe("8");
+  }, 60_000);
 });

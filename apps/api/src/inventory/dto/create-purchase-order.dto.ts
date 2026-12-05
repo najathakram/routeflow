@@ -113,6 +113,13 @@ export class ReceivePurchaseOrderItemDto {
   @IsOptional() @IsNumber() @Min(0) qtyReceived?: number;
   @IsOptional() @IsInt() @Min(0) boxes?: number;
   @IsOptional() @IsInt() @Min(0) pieces?: number;
+  /**
+   * W-1482 B: pieces that arrived broken (never stock). Same shapes as the arriving quantity: pieces, or
+   * `damagedBoxes` + `damagedPieces`. The server refuses damaged above arriving.
+   */
+  @IsOptional() @IsNumber() @Min(0) damagedQty?: number;
+  @IsOptional() @IsInt() @Min(0) damagedBoxes?: number;
+  @IsOptional() @IsInt() @Min(0) damagedPieces?: number;
 
   @Validate(HasReceiveIdentifierAndQuantityConstraint)
   private readonly _hasIdentifierAndQuantity?: never;
