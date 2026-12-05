@@ -124,6 +124,13 @@ check("CLI unknown flag exits 2", cli(["--nope"]).status, 2);
   check("a cued short sha is still checked", hitsOf("pushed commit 940f31e6 to origin"), [
     "940f31e6",
   ]);
+  check("uncued short sha is still checked (MF2)", hitsOf("fixed in 9486fbd"), ["9486fbd"]);
+  check("open-for-review branch claim still warns (MF1)", hitsOf("feat/x-1 is open for review"), [
+    "feat/x-1",
+  ]);
+  check("next-step branch claim still warns (MF1)", hitsOf("next: feat/x-1 is ready"), [
+    "feat/x-1",
+  ]);
   check("a long hex run is still checked", hitsOf("it is at 940f31e6a1"), ["940f31e6a1"]);
   check("branch to create is not a hit", hitsOf("branch chore/new-thing-1, worktree C:/wt/x"), []);
   check("new branch is not a hit", hitsOf("start new branch chore/new-thing-1 now"), []);
