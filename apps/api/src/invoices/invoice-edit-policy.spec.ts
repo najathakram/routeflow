@@ -405,7 +405,7 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
       });
       const featureConfig = {
         getEffectiveMode: jest.fn(async (_t: string, key: string) =>
-          key === "invoices.editMovesStock" ? editMovesStock : "unset",
+          key === "invoice_edit_moves_stock" ? editMovesStock : "unset",
         ),
       };
       const prisma = { getTenantId: () => "t1", forTenant: jest.fn(() => db) };
