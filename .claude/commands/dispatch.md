@@ -9,7 +9,7 @@ checkout, never touch another session's worktree.
    the owner the branch already exists (name a different slug or reuse it by hand; never delete/reset it
    yourself). Otherwise: `node scripts/fleet/session-tree.mjs <slug> --branch <type>/<slug> --role builder`. It
    fetches master, makes the tree under the `wt` folder beside this checkout (`C:/ClaudeCode/wt/<slug>` on the PC),
-   installs from the shared hardlink store (never a hand `git worktree add` plus `npm ci`, never a junction), and
+   installs from the shared hardlink store (no hand `git worktree add` plus `npm ci` while `session-tree.mjs` works, never a junction), and
    ensures the git hooks. Then, in the new tree, run `node scripts/check-git-hooks.mjs`; it must print `ok`. STOP
    if it does not (B642). `--no-install` is for a tree that only reads or edits text. Fallback only when
    `session-tree.mjs` is unavailable: in the tree, run `npm ci --ignore-scripts`, then
