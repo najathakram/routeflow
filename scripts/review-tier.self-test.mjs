@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { REVIEW_TIER_MODE, main, tierOf } from "./review-tier.mjs";
+import { REVIEW_TIER_MODE, fastLane, main, tierOf } from "./review-tier.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let passed = 0;
@@ -153,6 +153,58 @@ check(
   "P1 imports classifyMax and countLines, no second tier rule",
   [/\bclassifyMax\b/.test(own), /\bcountLines\b/.test(own), /\bWARN_AT\b/.test(own), definers],
   [true, true, true, ["review-tier.mjs"]],
+);
+
+// FAST lane: <= 40 lines, no risky path, no screen file.
+const fastOf = async (rows) => {
+  const r = await run(["--json"], { git: fakeGit(rows) });
+  return JSON.parse(r.out || "{}");
+};
+const f1 = await fastOf([src(30, "scripts/lib/helper.mjs")]);
+check("F1 30 lines in scripts is FAST (tier 2)", [f1.fast, f1.tier], [true, 2]);
+const f2 = await fastOf([src(41, "scripts/lib/helper.mjs")]);
+check("F2 41 lines is not FAST", f2.fast, false);
+check(
+  "F3 lockfile lines are not counted",
+  fastLane([src(40, "scripts/lib/helper.mjs"), src(900, "package-lock.json")]).counted,
+  40,
+);
+for (const [n, path_] of [
+  ["packages", "packages/pricing/src/a.ts"],
+  ["invoices", "apps/api/src/invoices/a.ts"],
+  ["credit-notes", "apps/api/src/credit-notes/a.ts"],
+  ["vendor-bills", "apps/api/src/vendor-bills/a.ts"],
+  ["estimates", "apps/api/src/estimates/a.ts"],
+  ["billing", "apps/api/src/billing/a.ts"],
+  ["payments", "apps/api/src/payments/a.ts"],
+  ["ledger", "apps/api/src/ledger/a.ts"],
+  ["orders money", "apps/api/src/orders/order-totals.ts"],
+  ["auth", "apps/api/src/auth/a.ts"],
+  ["permissions", "apps/api/src/permissions/a.ts"],
+  ["tenancy", "apps/api/src/tenancy/a.ts"],
+  ["prisma schema", "apps/api/prisma/schema/finance.prisma"],
+  ["migration", "apps/api/prisma/migrations/2026_x/migration.sql"],
+  ["workflow", ".github/workflows/ci.yml"],
+  ["prod guard hook", ".claude/hooks/stop.mjs"],
+]) {
+  const r = await fastOf([src(5, path_)]);
+  check("F4 risky path is not FAST: " + n, r.fast, false);
+}
+for (const [n, path_] of [
+  ["web app", "apps/web/app/(x)/page.tsx"],
+  ["web components", "apps/web/components/x.tsx"],
+  ["mobile", "apps/mobile/app/x.tsx"],
+]) {
+  const r = await fastOf([src(5, path_)]);
+  check("F5 screen file is not FAST: " + n, r.fast, false);
+}
+const f6 = await run(["12"], {
+  gh: () => JSON.stringify({ files: [{ path: "scripts/a.mjs", additions: 3, deletions: 1 }] }),
+});
+check(
+  "F6 positional PR number reads gh and prints FAST",
+  /review-tier: 2 — FAST/.test(f6.out),
+  true,
 );
 
 console.log(`review-tier self-test: ${passed} passed, ${failed} failed`);

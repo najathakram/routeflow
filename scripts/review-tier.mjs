@@ -13,8 +13,45 @@ import { classifyMax, diffSince, loadBaseLib } from "./risk-class.mjs";
 export const REVIEW_TIER_MODE = "dark";
 const RED_SHOWN = 5;
 const CODE_ROOT = /^(?:apps|packages|scripts|\.github)\//;
+// FAST lane (owner, 2026-12-05): a small change off every risky path and off every screen takes one Sonnet review.
+export const FAST_MAX_LINES = 40;
+export const FAST_RISKY_PATHS = [
+  /^packages\/pricing\//,
+  /(?:^|\/)(?:invoices?|credit-?notes?|vendor-?bills?|estimates?|billing|payments?)(?:\/|[.-])/i,
+  /(?:^|\/)(?:ledger|regulated)(?:\/|[.-])/i,
+  /^apps\/api\/src\/orders\/.*(?:pric|money|total|tax|invoic|amount|subtotal)/i,
+  /(?:^|\/)(?:auth|permissions?|tenancy|tenant)(?:\/|[.-])/i,
+  /^apps\/api\/prisma\//,
+  /(?:^|\/)schema\.prisma$/,
+  /\.sql$/,
+  /^\.github\/workflows\//,
+  /^\.husky\//,
+  /^\.claude\/hooks\/(?:guard|stop|start-gate|assign-guard)/,
+  /^scripts\/(?:guard|prod-|visibility-watchdog)/,
+];
+export const FAST_SCREEN_PATHS = [/^apps\/web\/(?:app|components)\//, /^apps\/mobile\//];
+const LOCKFILE = /(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
+
+/** Pure: FAST when <= FAST_MAX_LINES adds+dels (lockfiles out), no risky path, no screen file. */
+export function fastLane(rows) {
+  const counted = rows
+    .filter((r) => !LOCKFILE.test(r.path))
+    .reduce((n, r) => n + r.added + r.deleted, 0);
+  const risky = rows
+    .filter((r) => FAST_RISKY_PATHS.some((re) => re.test(r.path)))
+    .map((r) => r.path);
+  const screens = rows
+    .filter((r) => FAST_SCREEN_PATHS.some((re) => re.test(r.path)))
+    .map((r) => r.path);
+  const why = [];
+  if (counted > FAST_MAX_LINES) why.push(`${counted} changed lines > ${FAST_MAX_LINES}`);
+  if (risky.length) why.push(`risky path: ${risky.slice(0, RED_SHOWN).join(", ")}`);
+  if (screens.length) why.push(`screen: ${screens.slice(0, RED_SHOWN).join(", ")}`);
+  return { fast: why.length === 0 && rows.length > 0, counted, why };
+}
+
 const USAGE =
-  "usage: review-tier.mjs [--base <ref>] [--json] | --pr <n> [--json]\n" +
+  "usage: review-tier.mjs [--base <ref>] [--json] | <pr> [--json] | --pr <n> [--json]\n" +
   "  --pr misses rename sources and is capped at 100 files: prefer the git mode.";
 
 /** Strict parse; returns { error } for any unknown flag or missing value. */
@@ -27,7 +64,8 @@ export function parseArgs(argv) {
       const v = argv[++i];
       if (!v || v.startsWith("--")) return { error: `${a} needs a value` };
       o[a.slice(2)] = v;
-    } else return { error: `unknown argument ${a}` };
+    } else if (/^\d+$/.test(a) && o.pr === null) o.pr = a;
+    else return { error: `unknown argument ${a}` };
   }
   if (o.pr !== null && !/^\d+$/.test(o.pr)) return { error: "--pr must be a PR number" };
   if (o.pr !== null && o.base) return { error: "--pr is exclusive with --base" };
@@ -55,7 +93,17 @@ function decide(rows, files, libs) {
   const red = c.files.filter((f) => riskLib.exceeds(f.cls, "amber")).map((f) => f.path);
   const leadRead = files.length > 0 && files.every((f) => !CODE_ROOT.test(f));
   const { counted } = countLines(rows);
-  return { ...tierOf({ cls, counted, red, leadRead }), cls, counted };
+  const fast = fastLane(rows);
+  const t = tierOf({ cls, counted, red, leadRead });
+  if (fast.fast && !red.length)
+    return {
+      tier: 2,
+      fast: true,
+      reason: `FAST: one PASS, a Sonnet review (${fast.counted} changed lines, no risky path, no screen)`,
+      cls,
+      counted,
+    };
+  return { ...t, fast: false, notFast: fast.why, cls, counted };
 }
 
 async function gitMode(o, git) {
