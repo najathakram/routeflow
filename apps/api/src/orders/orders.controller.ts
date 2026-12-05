@@ -15,6 +15,7 @@ import {
   UseGuards,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Logger,
   Optional,
   ServiceUnavailableException,
@@ -68,6 +69,7 @@ import { StockAvailabilityQueryDto } from "./dto/stock-availability-query.dto";
 import { MAX_STOCK_AVAILABILITY_IDS } from "./stock-availability";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 @RequirePermission("ORDERS")
 @ApiTags("orders")
 @ApiBearerAuth()
@@ -83,6 +85,8 @@ export class OrdersController {
     private readonly stockAvailability: StockAvailabilityService,
     // SA-1063: tell the office when a CUSTOMER principal places, edits or cancels an order (see the pin spec).
     @Optional() private readonly staffOrderEmail?: StaffOrderEmailService,
+    // IF-6b: the per-document rule on POST /orders/packing-slips (a Global module; absent only in bare unit builds).
+    @Optional() private readonly permissions?: OperatorPermissionsService,
   ) {}
 
   private readonly logger = new Logger(OrdersController.name);
@@ -549,12 +553,28 @@ export class OrdersController {
     );
   }
 
-  /** #3168: one PDF with a packing slip page per carrier order (no prices). */
-  @RequirePermission("ORDERS", "DISPATCH")
+  /**
+   * #3168: one PDF with a packing slip page per carrier order (no prices). IF-6b: anyone who can open the document.
+   * An invoice's slip needs FINANCE, ORDERS or DISPATCH; an order's keeps ORDERS or DISPATCH (billing-only staff cannot
+   * open orders). Customers and drivers stay out through @Roles.
+   */
+  @RequirePermission("ORDERS", "DISPATCH", "FINANCE")
   @Post("packing-slips")
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
-  packingSlips(@Body() dto: PackingSlipsDto) {
+  async packingSlips(@Body() dto: PackingSlipsDto, @CurrentUser() user: JwtPayload) {
+    // The permission guard only logs in this release, so the per-document rule is enforced here.
+    if (this.permissions) {
+      if (dto.orderIds?.length && !(await this.permissions.hasAny(user, ["ORDERS", "DISPATCH"]))) {
+        throw new ForbiddenException("You cannot print packing slips for orders.");
+      }
+      if (
+        dto.invoiceIds?.length &&
+        !(await this.permissions.hasAny(user, ["ORDERS", "DISPATCH", "FINANCE"]))
+      ) {
+        throw new ForbiddenException("You cannot print packing slips for invoices.");
+      }
+    }
     return this.packingSlipService.generate(dto.orderIds, dto.invoiceIds);
   }
 

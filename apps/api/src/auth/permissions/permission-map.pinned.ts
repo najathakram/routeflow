@@ -546,7 +546,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "OrdersController.getStockAvailability": "ORDERS",
   "OrdersController.getTracking": "UNGUARDED",
   "OrdersController.listChangeRequests": "ORDERS",
-  "OrdersController.packingSlips": "ORDERS|DISPATCH",
+  "OrdersController.packingSlips": "ORDERS|DISPATCH|FINANCE",
   "OrdersController.remove": "ORDERS",
   "OrdersController.reopenOrder": "ORDERS",
   "OrdersController.reorderLines": "ORDERS",
