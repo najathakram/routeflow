@@ -59,12 +59,12 @@ machine keeps its own copy, and a fresh clone has none of them.
 14. **Inventory before design.** Several 12-05 items were rebuilt or estimated in days when an engine already
     did most of the work (the delivered-line correction path existed behind one guard). Industry data shows the
     same pattern with AI agents: copy-paste is up and refactoring down (GitClear 2025/2026), and agents read less
-    of the existing code as a task goes on (arXiv 2026). The fix that works is research, then plan, then
+    of the existing code as a task goes on (arXiv 2609.35357). The fix that works is research, then plan, then
     implement, with the reuse rule written down and checked. For every new action item, bug, feature or change:
     - **Step 0, before any spec, panel, brief or estimate:** a `## What we already have` block. Sources:
       `graph.mjs radius/explain` on the domain symbols, the code-map INDEX row, a grep for the domain words, the
       architect-panel decision records and `LESSONS.md`. Each row gives the engine or helper, path:line, what it
-      already covers, and the gap in lines.
+      already covers, and the gap in lines. Add one row on how the industry solves it, with a named source.
     - **The plan says "extend X at path:line", not "build Y".** A new module, service or table carries a line
       saying why no existing one fits. The Design Gate's area sweep and replace-later check read this block.
     - **Re-read at each phase.** The builder re-runs the inventory before coding, because a planner's list goes
