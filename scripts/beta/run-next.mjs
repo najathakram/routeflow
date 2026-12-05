@@ -1,5 +1,5 @@
 // One tick: next PR -> (carry | capture -> judge) -> post -> tear down. Scheduling a tick is host setup, not in this PR.
-// Env on the host: BETA_LOGIN_USER / BETA_LOGIN_PASS (the local seed's test admin), BETA_SEED_MAP (default local-assets/beta/seed-map.json).
+// Env on the host: BETA_LOGIN_USER / BETA_LOGIN_PASS (the local seed's test admin), BETA_SEED_MAP (default scripts/beta/seed-map.json).
 import { spawnSync } from "node:child_process";
 import { readFileSync, existsSync, mkdirSync, appendFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -128,7 +128,7 @@ ${t}`)
     unclaim();
     return { ran: true, posted: false, reason: "no beta-captures block" };
   }
-  const seedFile = process.env.BETA_SEED_MAP ?? path.join(ROOT, "local-assets/beta/seed-map.json");
+  const seedFile = process.env.BETA_SEED_MAP ?? path.join(ROOT, "scripts/beta/seed-map.json");
   let rows;
   try {
     rows = validateRows(
@@ -167,13 +167,23 @@ ${t}`)
             env: { ...process.env, PROOF_STACK_REQUIRE: head },
           }),
         seed: () => must(sh("npm", ["run", "local:seed"], { cwd: tree }), "local:seed"),
-        runner: () => {
+        resolveRows: (rs) => {
+          // Ids are DB-generated: after local:seed, look each stable key up through the local API (fails loud, naming the key).
+          const f = path.join(outDir, "rows.json");
+          writeFileSync(f, JSON.stringify(rs));
+          const r = sh("node", [path.join(ROOT, "scripts/beta/seed-resolve.mjs"), f], {
+            cwd: tree,
+          });
+          if (r.status !== 0) throw new Error(`seed resolve: ${String(r.stderr).trim()}`);
+          return JSON.parse(r.stdout);
+        },
+        runner: ({ rows: rs }) => {
           const spec = path.join(outDir, "spec.json");
           sh("node", [
             "-e",
             `require("fs").writeFileSync(process.argv[1], process.argv[2])`,
             spec,
-            JSON.stringify({ rows, outDir, baseUrl, slug }),
+            JSON.stringify({ rows: rs, outDir, baseUrl, slug }),
           ]);
           return {
             failed:

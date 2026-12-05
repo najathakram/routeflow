@@ -12,7 +12,7 @@ Put one fenced block in the PR body. Rows run at 1440, 768 and 390 px on the `e2
     ```
 
 - Steps: `goto "/p"`, `click {role,name}`, `fill {label,value}`, `waitFor {text}`, `press "Key"`. Nothing else.
-- `{seed.*}` tokens come from the host's `local-assets/beta/seed-map.json`; an unknown token is refused.
+- `{seed.*}` tokens are stable keys in `scripts/beta/seed-map.json` (path, search value, matching field). Ids are DB-generated, so after `local:seed` `seed-resolve.mjs` looks each key up through the local API as the e2e test user (localhost only, `assertTestTenant`). An unknown key is refused; a key that does not resolve fails the tick and names the key. `BETA_SEED_MAP` overrides the file.
 - At most 15 rows. A UI PR with no block is labelled `beta-rows-missing` and not queued.
 - A console error, a 4xx/5xx or a step timeout is a FAIL before any model call.
 
