@@ -220,6 +220,7 @@ describeDb("staff order detail: invoicesNeedReview over real rows (B1116)", () =
     expect(out.invoicesNeedReview).toEqual({
       flagged: true,
       reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+      kind: "REVIEW",
       flaggedAtStop: { by: "Dana Driver", at: "2026-10-05T10:00:00.000Z" },
     });
     // The read still returns the whole order detail around the new field.
@@ -239,6 +240,7 @@ describeDb("staff order detail: invoicesNeedReview over real rows (B1116)", () =
     expect(out.invoicesNeedReview).toEqual({
       flagged: true,
       reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+      kind: "REVIEW",
     });
   });
 
@@ -252,6 +254,7 @@ describeDb("staff order detail: invoicesNeedReview over real rows (B1116)", () =
     expect(out.invoicesNeedReview).toEqual({
       flagged: true,
       reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+      kind: "REVIEW",
     });
   });
 

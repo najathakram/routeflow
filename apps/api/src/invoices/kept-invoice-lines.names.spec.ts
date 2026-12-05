@@ -73,6 +73,9 @@ describe("SA-1081 through rebuildKeptItems (the draft rebuild's item step)", () 
       deleteMany: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue({}),
     },
+    // B1594: a re-created line hands its credits and returns to its successor
+    creditNoteItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    returnItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   });
 
   it("reads each row's product with the name fields", async () => {

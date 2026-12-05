@@ -53,6 +53,20 @@ import { AfterCommit } from "../common/after-commit";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { TILL_ADMIN } from "../testing/till-user";
 
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
+
 /** What `invoice.update({ data: { items: { create } }, include: { items: true } })` returns: the created lines as rows. */
 const rowsOf = (items: any) =>
   (items?.create ?? []).map((l: any, i: number) => ({ id: `item-${i + 1}`, ...l }));
@@ -172,6 +186,7 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
 
   const invoiceRow = (over: any = {}) => ({
     id: "inv-1",
+    tenantId: "t-1", // W-1504 PR-2: the invoice audit rows name their tenant
     invoiceNumber: "INV-1",
     customerId: "c1",
     status: InvoiceStatus.SENT,
@@ -343,6 +358,8 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
         total: 100,
         status: InvoiceStatus.SENT,
         dueDate: null,
+        issueDate: new Date("2026-11-01T00:00:00Z"),
+        createdAt: new Date("2026-11-01T00:00:00Z"),
         invoiceNumber: "INV-A",
         customerId: "c1",
       },
@@ -351,6 +368,8 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
         total: 50,
         status: InvoiceStatus.SENT,
         dueDate: null,
+        issueDate: new Date("2026-11-01T00:00:00Z"),
+        createdAt: new Date("2026-11-01T00:00:00Z"),
         invoiceNumber: "INV-B",
         customerId: "c1",
       },

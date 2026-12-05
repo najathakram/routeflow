@@ -115,6 +115,9 @@ module.exports = {
     // Row 505: the fulfilment capability shape + UNSET fallback (pure, no imports), same subpath trick.
     // SA-1101: the shared terminal-order-status lists (pure, no imports), same subpath trick.
     "^@routeflow/types/api/enums$": "<rootDir>/../../packages/types/api/enums.ts",
+    // B1579: the clearable invoice text rule (pure), shared with web; same subpath trick (the package root is stubbed).
+    "^@routeflow/types/api/invoice-text-field$":
+      "<rootDir>/../../packages/types/api/invoice-text-field.ts",
     "^@routeflow/types/api/estimate-moves$": "<rootDir>/../../packages/types/api/estimate-moves.ts",
     "^@routeflow/types/api/restrictions$": "<rootDir>/../../packages/types/api/restrictions.ts",
     "^@routeflow/types/api/product-name$": "<rootDir>/../../packages/types/api/product-name.ts",

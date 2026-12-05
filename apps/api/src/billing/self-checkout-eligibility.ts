@@ -82,9 +82,30 @@ export interface SelfCheckoutVerdict {
 const no = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: false, reason });
 const yes = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: true, reason });
 
-/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`). */
-const isTrialLock = (status: string, reason: string | null) =>
+/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`); PR-N2's walk reads it too. */
+export const isTrialLock = (status: string, reason: string | null) =>
   status === READ_ONLY_STATUS && (reason === "trial_expired" || reason === "trial_cancelled");
+
+/**
+ * R-1483: the tenants a rollout-pause self-cancel claim can apply to. A TRIAL, or the `trial_expired` lock the
+ * ordinary expiry gives that same trial once auto-locks are unpaused (the pause leaves `trialEndsAt` alone).
+ */
+export const pauseCancelCanApply = (status: string, reason: string | null) =>
+  status === "TRIAL" || (status === READ_ONLY_STATUS && reason === "trial_expired");
+
+/**
+ * #4963 M1 (owner: "Don't email them"): a trial the business cancelled itself, for the plan-notice pre-filter only
+ * (Pay and `isTrialLock` are unchanged). Either its own lock, or a trial cancelled while auto-locks were paused:
+ * a `pauseCancelCanApply` tenant whose `AUTO_LOCK_PAUSED:trial_cancelled` claim is keyed by its current trial end
+ * (`pauseClaimForTrialEnd`, read in a batch).
+ */
+export const isSelfCancelledTrial = (
+  status: string,
+  reason: string | null,
+  pauseClaimForTrialEnd: boolean,
+) =>
+  (status === READ_ONLY_STATUS && reason === "trial_cancelled") ||
+  (pauseClaimForTrialEnd && pauseCancelCanApply(status, reason));
 
 export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdict {
   // A lock an admin set (or any state a payment may not lift) never takes money we cannot honour (SA-832).
@@ -137,7 +158,11 @@ export function selfPayForViewer<T extends SelfPayView<unknown>>(
   viewer: { role: string | null | undefined; impersonated: boolean },
 ): T {
   if (!view.eligible) return view;
-  if (viewer.impersonated) return { ...view, eligible: false, reason: "support_session" };
-  if (!seesBillingMoney(viewer.role)) return { ...view, eligible: false, reason: "not_admin" };
+  // W1 fix 1 (S5): a masked verdict keeps the business's reason, so staff are told who can pay (never offered it).
+  const offerReason = view.reason;
+  if (viewer.impersonated)
+    return { ...view, eligible: false, reason: "support_session", offerReason };
+  if (!seesBillingMoney(viewer.role))
+    return { ...view, eligible: false, reason: "not_admin", offerReason };
   return view;
 }

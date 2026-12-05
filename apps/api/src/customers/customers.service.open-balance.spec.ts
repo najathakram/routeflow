@@ -42,6 +42,10 @@ const inv = (
   payments: { amount: number; status: string }[] = [],
 ) => ({ customerId, status, total, dueDate: FUTURE, payments });
 
+/** IF-5a: the caller. An admin reads no permissions row; an OPERATOR's denied groups come from `user.findFirst`. */
+const ADMIN = { sub: "admin-1", tenantId: "t-1", role: "TENANT_ADMIN" as const };
+const OPERATOR = { sub: "op-1", tenantId: "t-1", role: "OPERATOR" as const };
+
 describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-5)", () => {
   let service: CustomersService;
   let prisma: ReturnType<typeof createMockPrisma>;
@@ -85,10 +89,10 @@ describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-
     });
 
   const listed = async () => {
-    const res = await service.findAll({ page: 1, limit: 20 });
+    const res = await service.findAll({ page: 1, limit: 20 }, ADMIN);
     return res.data[0] as any;
   };
-  const csvTail = async () => (await service.exportCustomers({})).split("\n")[1];
+  const csvTail = async () => (await service.exportCustomers({}, ADMIN)).split("\n")[1];
 
   it("L1: $100 issued plus a $200 draft on a DELIVERED order reads 300.00; a draft on an open order or with no order is not owed (SA-1164 21:13Z)", async () => {
     prisma.invoice.findMany.mockImplementation(
@@ -203,7 +207,7 @@ describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-
     prisma.invoice.findMany.mockImplementation(
       rows([inv("cust-1", "SENT", 100), inv("cust-2", "SENT", 70), inv("cust-1", "PARTIAL", 30)]),
     );
-    const res = await service.findAll({ page: 1, limit: 20 });
+    const res = await service.findAll({ page: 1, limit: 20 }, ADMIN);
     expect(res.data.map((c: any) => c.openBalance)).toEqual([130, 70]);
   });
 
@@ -216,7 +220,7 @@ describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-
     ];
     prisma.invoice.findMany.mockImplementation(rows(fixture));
     const list = (await listed()).openBalance;
-    const csv = await service.exportCustomers({});
+    const csv = await service.exportCustomers({}, ADMIN);
     expect(csv.split("\n")[0]).toContain("Open Balance");
     expect(csv.split("\n")[0]).not.toContain("Receivables");
     expect(list).toBe(400); // 100 + the $200 draft on a DELIVERED order + 100 (the $40 DRAFT payment is not money) + 0
@@ -271,5 +275,67 @@ describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-
     expect(list).toBe(980); // 100 + 300 + 400 + 0 + 100 + 80
     expect(list).toBe(statement.openBalance);
     expect(csvFigure).toBe(statement.openBalance);
+  });
+
+  /**
+   * IF-5a (invoice-first PR 3): the list balance follows the statement routes' permission (FINANCE or CUSTOMERS, any-of;
+   * a tenant admin always). Any other caller gets no `openBalance` key at all (never null, never 0), and the CSV cell is
+   * empty. The fixture owes 125.00: SENT 100 plus PARTIAL 50 with 25 paid.
+   */
+  describe("IF-5a: the balance follows the statement permission", () => {
+    const denied = (groups: string[]) =>
+      prisma.user.findFirst.mockResolvedValue({
+        deniedPermissionGroups: groups,
+        permissionsVersion: 1,
+      });
+    const row = async (viewer: unknown) =>
+      (await service.findAll({ page: 1, limit: 20 }, viewer as never)).data[0] as any;
+    const csvCellOf = async (viewer: unknown) =>
+      (await service.exportCustomers({}, viewer as never)).split("\n")[1].split(",").slice(-2)[0];
+
+    beforeEach(() => {
+      prisma.invoice.findMany.mockImplementation(
+        rows([
+          inv("cust-1", "SENT", 100),
+          inv("cust-1", "PARTIAL", 50, [{ amount: 25, status: "PAID" }]),
+        ]),
+      );
+    });
+
+    it("caller with neither FINANCE nor CUSTOMERS: openBalance is absent from the row", async () => {
+      denied(["FINANCE", "CUSTOMERS"]);
+      const r = await row(OPERATOR);
+      expect(r.openBalance).toBeUndefined();
+      expect("openBalance" in r).toBe(false);
+      expect(r.id).toBe("cust-1");
+    });
+
+    it("FINANCE caller (CUSTOMERS switched off): 125.00 present", async () => {
+      denied(["CUSTOMERS"]);
+      expect((await row(OPERATOR)).openBalance).toBe(125);
+    });
+
+    it("CUSTOMERS caller (FINANCE switched off): 125.00 present", async () => {
+      denied(["FINANCE"]);
+      expect((await row(OPERATOR)).openBalance).toBe(125);
+    });
+
+    it("a tenant admin always sees it, with no permissions read", async () => {
+      expect((await row(ADMIN)).openBalance).toBe(125);
+      expect(prisma.user.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("no caller, or an operator with no user row, is hidden (fail closed)", async () => {
+      expect("openBalance" in (await row(undefined))).toBe(false);
+      prisma.user.findFirst.mockResolvedValue(null);
+      expect("openBalance" in (await row(OPERATOR))).toBe(false);
+    });
+
+    it("the CSV follows the same answer: an empty cell when hidden, 125.00 when allowed", async () => {
+      denied(["FINANCE", "CUSTOMERS"]);
+      expect(await csvCellOf(OPERATOR)).toBe("");
+      denied(["CUSTOMERS"]);
+      expect(await csvCellOf(OPERATOR)).toBe("125.00");
+    });
   });
 });

@@ -18,4 +18,23 @@ describe("saleRevisionOf(...).auditExtra", () => {
   it("any other invoice gets nothing", () => {
     expect(rev.auditExtra("inv-2")).toBeUndefined();
   });
+
+  it("IF-1S PR 8: a sibling of the edited invoice gets source, reason and the edited invoice's id, no stock", () => {
+    const grouped = saleRevisionOf(
+      {
+        invoiceId: "inv-1",
+        expectedUpdatedAt: "2026-12-01T00:00:00.000Z",
+        reason: "Short",
+        siblings: [{ invoiceId: "inv-3", expectedUpdatedAt: "2026-12-01T00:00:00.000Z" }],
+      },
+      stock,
+    );
+    expect(grouped.auditExtra("inv-3")).toEqual({
+      source: "sale-edit",
+      reason: "Short",
+      editedInvoiceId: "inv-1",
+    });
+    expect(grouped.auditExtra("inv-1")).toEqual({ source: "sale-edit", reason: "Short", stock });
+    expect(grouped.auditExtra("inv-2")).toBeUndefined();
+  });
 });

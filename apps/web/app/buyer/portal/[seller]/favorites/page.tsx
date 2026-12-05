@@ -162,10 +162,6 @@ export default function BuyerFavoritesPage() {
 
   const [removingId, setRemovingId] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
   const handleRemove = async (productId: string) => {
     setRemovingId(productId);
     try {

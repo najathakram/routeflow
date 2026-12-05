@@ -19,6 +19,8 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "settings.quickKeys",
   "settings.navLayout",
   "settings.receiptFooter",
+  "lists.defaultPageSize",
+  "invoices.startMode",
   "email.fromName",
   "email.fromEmail",
   "email.smtpHost",
