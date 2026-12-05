@@ -70,7 +70,10 @@ import { MAX_STOCK_AVAILABILITY_IDS } from "./stock-availability";
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
-import type { OperatorPermissionGroup } from "@prisma/client";
+import type { OperatorPermissionGroup } from "@routeflow/types";
+
+/** Who may print an order's slip; an invoice's slip adds FINANCE. */
+const ORDER_SLIP_GROUPS: OperatorPermissionGroup[] = ["ORDERS", "DISPATCH"];
 @RequirePermission("ORDERS")
 @ApiTags("orders")
 @ApiBearerAuth()
@@ -593,9 +596,9 @@ export class OrdersController {
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
   async packingSlips(@Body() dto: PackingSlipsDto, @CurrentUser() user: JwtPayload) {
     // The per-document rule, run through the guard's own mode rule (roles.guard.ts checkGroups): shadow logs, live refuses.
-    if (dto.orderIds?.length) await this.slipGroups(user, ["ORDERS", "DISPATCH"], "order");
+    if (dto.orderIds?.length) await this.slipGroups(user, ORDER_SLIP_GROUPS, "order");
     if (dto.invoiceIds?.length)
-      await this.slipGroups(user, ["ORDERS", "DISPATCH", "FINANCE"], "invoice");
+      await this.slipGroups(user, [...ORDER_SLIP_GROUPS, "FINANCE"], "invoice");
     return this.packingSlipService.generate(dto.orderIds, dto.invoiceIds);
   }
 
