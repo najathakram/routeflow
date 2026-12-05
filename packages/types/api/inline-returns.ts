@@ -195,6 +195,9 @@ export interface InlineReturnQuoteChunk {
    *  us. The server credits such a chunk with no sales tax and does not add it to stock; the screen reads this to say "Not added
    *  to stock". True or false on every chunk from this API; absent only from an older one. Never sent by the client. */
   neverSold?: boolean;
+  /** F8 (owner R3 = A): pieces that left on the source sale but were never billed. Credited 0.00 and restocked; names the source
+   *  order but no invoice line. Absent on every other chunk. Never sent by the client. */
+  neverBilled?: boolean;
   /** B1660: the source invoice's number (null: no source line). Quote only; absent from an older API. */
   sourceInvoiceNumber?: string | null;
   /** B1660: pieces the source line can still be credited, from the capture's own per-line counter (0 = already credited in

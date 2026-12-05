@@ -71,8 +71,10 @@ const writeCount = (text: string) => (strip(text).match(WRITE) ?? []).length;
 
 // Either legitimate way a site produces the trio: derive via the shared helper, or copy verbatim
 // from a source line's own already-stamped columns (a literal `categoryTaxType` field name, on
-// either side of a `:`).
-const TRIO_SIGNAL = /categoryTaxType|categoryTaxSnapshotOf|categoryTaxForLine/;
+// either side of a `:`). R-1711 PR-1: `copyCategoryTaxSnapshot` is the pricing helper that does exactly that copy
+// (the moved back-sync's create spreads it; before the move the service held `categoryTaxType` elsewhere).
+const TRIO_SIGNAL =
+  /categoryTaxType|categoryTaxSnapshotOf|categoryTaxForLine|copyCategoryTaxSnapshot/;
 const hasTrioSignal = (text: string) => TRIO_SIGNAL.test(strip(text));
 
 const ALLOWLIST: { file: string; count: number; note: string }[] = [
@@ -118,8 +120,13 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
   },
   {
     file: "invoices/invoices.service.ts",
-    count: 4,
-    note: "buildInvoiceItemData + duplicateInvoice stamp (update()'s moved to invoice-edit-plan.ts); recomputeOrderFromInvoices's 2 occurrences are the documented gap above",
+    count: 2,
+    note: "buildInvoiceItemData + duplicateInvoice stamp (update()'s moved to invoice-edit-plan.ts)",
+  },
+  {
+    file: "invoices/order-backsync.ts",
+    count: 2,
+    note: "recomputeOrderFromInvoices's 2 occurrences (R-1711 PR-1: moved out of invoices.service.ts) are the documented gap above",
   },
   { file: "invoices/manual-invoice-lines.ts", count: 1, note: "buildManualInvoiceLines — stamps" },
   {
