@@ -194,5 +194,6 @@ describe("credit notes kit list parity", () => {
     expect(pin.className).toContain("sticky");
     expect(pin.className).toContain("left-0");
     expect(pin.className).toContain("100vw");
+    expect(pin.className).not.toContain("mx-auto"); // centring inside the wide cell clips it at 390
   });
 });

@@ -290,10 +290,7 @@ export default function CreditNotesKitList({
   // F3: the table is wider than a phone, so the empty and error text sticks to the left edge at the
   // viewport's width instead of centring across the scrolling table.
   const pinToViewport = (node: React.ReactNode) => (
-    <div
-      data-testid="kit-empty-pin"
-      className="sticky left-0 mx-auto w-[calc(100vw-3rem)] max-w-full"
-    >
+    <div data-testid="kit-empty-pin" className="sticky left-0 w-[calc(100vw-3rem)] max-w-full">
       {node}
     </div>
   );
