@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fleetDir, ghRun, loadConfig, writeAtomic } from "./lib.mjs";
+import { LOCK_SLACK_MS, gitStartedBefore } from "./git-held.mjs";
 
 const res = (ok, line, extra = {}) => ({ ok, line, ...extra });
 
@@ -28,13 +29,15 @@ const defaultLock = {
     try {
       const rel = gitRun(["-C", cwd, "rev-parse", "--git-path", "index.lock"]).trim();
       const p = path.resolve(cwd, rel);
-      return { path: p, ageMin: (Date.now() - fs.statSync(p).mtimeMs) / 60_000 };
+      const mtimeMs = fs.statSync(p).mtimeMs;
+      return { path: p, mtimeMs, ageMin: (Date.now() - mtimeMs) / 60_000 };
     } catch {
       return null;
     }
   },
-  // A git process whose command line names this tree. Unknown (the query failed) counts as running: never guess a lock free.
-  gitRunning(cwd) {
+  // Any git that started before the lock's mtime may hold it, whatever its cwd or arguments (see git-held.mjs).
+  // Unknown (the query failed) counts as running: never guess a lock free.
+  gitRunning(cwd, lockMtimeMs) {
     const win = process.platform === "win32";
     const r = win
       ? spawnSync(
@@ -43,17 +46,13 @@ const defaultLock = {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "(Get-CimInstance Win32_Process -Filter \"Name='git.exe'\").CommandLine",
+            "Get-CimInstance Win32_Process -Filter \"Name='git.exe'\" | ForEach-Object { $_.CreationDate.ToUniversalTime().ToString('o') }",
           ],
           { encoding: "utf8", timeout: 20_000, windowsHide: true },
         )
-      : spawnSync("ps", ["-eo", "args"], { encoding: "utf8", timeout: 20_000 });
+      : spawnSync("ps", ["-eo", "lstart=,args="], { encoding: "utf8", timeout: 20_000 });
     if (r.status !== 0) return true;
-    const norm = (x) => x.split(String.fromCharCode(92)).join("/").toLowerCase();
-    const tree = norm(path.resolve(cwd));
-    return norm(r.stdout || "")
-      .split(String.fromCharCode(10))
-      .some((l) => (win || /git/.test(l)) && l.includes(tree));
+    return gitStartedBefore(r.stdout || "", win, lockMtimeMs + LOCK_SLACK_MS);
   },
   remove: (p) => fs.rmSync(p, { force: true }),
 };
@@ -87,9 +86,13 @@ export function refreshProbe({ cwd = ".", maxBehind = 20, git = gitRun, lock = d
     } catch (e) {
       // A lock older than 30 min with no git in this tree is a dead git's: remove it and retry once.
       const l = /index\.lock/.test(String(e.stderr || e.message)) ? lock.info(cwd) : null;
-      if (!l || l.ageMin <= LOCK_MAX_MIN || lock.gitRunning(cwd))
+      if (!l || l.ageMin <= LOCK_MAX_MIN || lock.gitRunning(cwd, l.mtimeMs))
         return res(false, `fast-forward to origin/master failed: ${why(e)}`);
-      lock.remove(l.path);
+      try {
+        lock.remove(l.path);
+      } catch (e3) {
+        return res(false, `could not remove a stale index.lock: ${why(e3)}`);
+      }
       try {
         g("merge", "--ff-only", "origin/master");
       } catch (e2) {

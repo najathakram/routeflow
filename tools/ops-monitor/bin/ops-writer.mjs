@@ -87,7 +87,9 @@ export async function superviseOnce({ writerMachine, maxAgeMs, retryMs = 15_000 
     ) {
       for (const s of strays) {
         deps.kill(s.pid);
-        await deps.waitDown(s.pid);
+        // a stray that will not exit still holds the port: never start a second writer beside it
+        if (!(await deps.waitDown(s.pid)))
+          return { ok: false, line: `hung writer pid ${s.pid} did not stop` };
       }
       replaced = strays.map((s) => s.pid).join(",");
     }
@@ -184,7 +186,7 @@ async function fetchOk(url, ms) {
 }
 
 /** Every running `ops-monitor/server.mjs --views` (ours or not), other than this process: [{ pid, cmd }]. */
-function listWriters() {
+function listWriters(port) {
   const opts = { encoding: "utf8", timeout: 20_000, windowsHide: true };
   const r =
     process.platform === "win32"
@@ -199,13 +201,22 @@ function listWriters() {
           opts,
         )
       : spawnSync("ps", ["-eo", "pid=,args="], opts);
-  if (r.status !== 0) return [];
-  return (r.stdout || "")
-    .split("\n")
+  return r.status === 0 ? parseWriters(r.stdout || "", port, process.pid) : [];
+}
+
+/** Pure: the `--views` writers in a process listing (pid|args or pid args per line), minus selfPid. A writer started on a
+ * non-default --port is another instance, never ours to kill when :port fails. */
+export function parseWriters(stdout, port, selfPid) {
+  return stdout
+    .split(String.fromCharCode(10))
     .map((l) => /^\s*(\d+)[|\s]\s*(.*)$/.exec(l))
     .filter((m) => m && /ops-monitor[\\/]server\.mjs/.test(m[2]) && /--views/.test(m[2]))
+    .filter((m) => {
+      const own = /--port[= ](\d+)/.exec(m[2]);
+      return !own || own[1] === String(port);
+    })
     .map((m) => ({ pid: Number(m[1]), cmd: m[2].trim() }))
-    .filter((w) => w.pid !== process.pid);
+    .filter((w) => w.pid !== selfPid);
 }
 
 async function fetchHealth(url) {
@@ -235,7 +246,7 @@ export async function main(argv = process.argv.slice(2)) {
     head: gitOut(["rev-parse", "HEAD"]),
     health: () => fetchHealth(url),
     snapshot: () => fetchOk(`${url}/api/snapshot`, 8000),
-    findWriters: listWriters,
+    findWriters: () => listWriters(new URL(url).port || "4317"),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     clearStoreLock: () =>
       clearStaleStoreLock({ dir: specsDir(), note: join(home, "store-lock.txt") }),

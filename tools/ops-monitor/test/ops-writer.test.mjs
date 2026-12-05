@@ -5,7 +5,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decide, healthProblem, superviseOnce, startServer } from "../bin/ops-writer.mjs";
+import {
+  decide,
+  healthProblem,
+  parseWriters,
+  superviseOnce,
+  startServer,
+} from "../bin/ops-writer.mjs";
 
 const NOW = Date.parse("2026-12-01T09:00:00Z");
 const MAX = 180_000;
@@ -266,4 +272,30 @@ test("superviseOnce: with no stranger writer, nothing is killed on a snapshot fa
   const f = fakes({ findWriters: () => [], snapshot: async () => false });
   await sup(f);
   assert.deepEqual(f.calls, []);
+});
+
+test("superviseOnce: a stray that will not exit is RED and no second writer is started (L1)", async () => {
+  const f = fakes({
+    findWriters: () => STRAY,
+    snapshot: async () => false,
+    waitDown: async () => false,
+  });
+  const r = await sup(f);
+  assert.equal(r.ok, false);
+  assert.match(r.line, /hung writer pid 91 did not stop/);
+  assert.ok(!f.calls.some((c) => c[0] === "start"));
+});
+test("parseWriters: only --views writers on this port, never our own pid (L2)", () => {
+  const out = [
+    "91|node C:/x/tools/ops-monitor/server.mjs --views",
+    "92|node C:/x/tools/ops-monitor/server.mjs --views --port 5000",
+    "93|node C:/x/tools/ops-monitor/server.mjs --views --port=4317",
+    "94|node C:/x/tools/ops-monitor/server.mjs",
+    "95|node other.js --views",
+    "96|node C:/x/tools/ops-monitor/server.mjs --views",
+  ].join(String.fromCharCode(10));
+  assert.deepEqual(
+    parseWriters(out, "4317", 96).map((w) => w.pid),
+    [91, 93],
+  );
 });

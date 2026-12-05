@@ -788,3 +788,78 @@ test("ops probe: a dated note from the last 24 h is quoted without turning it re
   const o = await opsProbe({ url: "u", now, fetchFn, read, notes: ["/o/old.txt"] });
   assert.doesNotMatch(o.line, /NOTE/);
 });
+
+// R-2046 MF1: "is a git running" is decided by start time vs the lock's mtime, never by a command line naming the tree.
+import { gitStartedBefore, LOCK_SLACK_MS } from "./git-held.mjs";
+const LOCK_AT = Date.parse("2026-12-04T00:00:00Z");
+const CUT = LOCK_AT + LOCK_SLACK_MS;
+test("git-held (win): a git started before the lock may hold it, one started after cannot; unreadable counts as running", () => {
+  assert.equal(gitStartedBefore("2026-12-03T23:00:00.0000000Z\n", true, CUT), true);
+  assert.equal(
+    gitStartedBefore("2026-12-04T09:00:00.1234567Z\n2026-12-04T10:00:00.0000000Z\n", true, CUT),
+    false,
+  );
+  assert.equal(gitStartedBefore("", true, CUT), false);
+  assert.equal(gitStartedBefore("not a time\n", true, CUT), true);
+});
+test("git-held (ps): only git processes count, by lstart; a git line it cannot parse counts as running", () => {
+  const ps = (rows) => rows.join("\n") + "\n";
+  assert.equal(
+    gitStartedBefore(
+      ps(["Thu Dec  3 23:00:00 2026 /usr/bin/git merge --ff-only origin/master"]),
+      false,
+      Date.parse("Fri Dec  4 12:00:00 2026"),
+    ),
+    true,
+  );
+  assert.equal(
+    gitStartedBefore(
+      ps(["Thu Dec  3 23:00:00 2026 node server.mjs", "Sat Dec  5 01:00:00 2026 git status"]),
+      false,
+      Date.parse("Fri Dec  4 12:00:00 2026"),
+    ),
+    false,
+  );
+  assert.equal(gitStartedBefore("garbled git status\n", false, CUT), true);
+});
+test("runner-refresh: a git started before the lock blocks removal even when its command line names no tree (red a)", () => {
+  const removed = [];
+  const r = refreshProbe({
+    git: lockedGit(),
+    lock: {
+      info: () => ({ path: "p", mtimeMs: LOCK_AT, ageMin: 90 }),
+      gitRunning: (_cwd, mtime) =>
+        gitStartedBefore("2026-12-03T23:00:00.0000000Z\n", true, mtime + LOCK_SLACK_MS),
+      remove: (p) => removed.push(p),
+    },
+  });
+  assert.equal(r.ok, false);
+  assert.deepEqual(removed, []);
+});
+test("runner-refresh: every git started after the lock lets it go, and the merge is retried (red b)", () => {
+  const git = lockedGit();
+  const r = refreshProbe({
+    git,
+    lock: {
+      info: () => ({ path: "p", mtimeMs: LOCK_AT, ageMin: 90 }),
+      gitRunning: (_cwd, mtime) =>
+        gitStartedBefore("2026-12-04T10:00:00.0000000Z\n", true, mtime + LOCK_SLACK_MS),
+      remove: () => git.unlock(),
+    },
+  });
+  assert.equal(r.ok, true, r.line);
+});
+test("runner-refresh: a remove that throws is a RED line, not a throw (red c)", () => {
+  const r = refreshProbe({
+    git: lockedGit(),
+    lock: {
+      info: () => ({ path: "p", mtimeMs: LOCK_AT, ageMin: 90 }),
+      gitRunning: () => false,
+      remove: () => {
+        throw new Error("EBUSY: resource busy or locked");
+      },
+    },
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.line, /could not remove a stale index\.lock: EBUSY/);
+});
