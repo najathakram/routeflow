@@ -1315,6 +1315,8 @@ export const API_ERROR_CODES = {
   INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
   /** 410 from POST /invoices (IF-1a, R-635 M1): this Idempotency-Key created an invoice that has since been deleted, so there is nothing to replay. Nothing was written and no number was reserved; retry with a new key. */
   INVOICE_REPLAY_TARGET_REMOVED: "INVOICE_REPLAY_TARGET_REMOVED",
+  /** 403 from PATCH /invoices/:id/terms (W-1487 item 22): only an admin may change an issued invoice's payment terms or due date. Nothing was written. */
+  INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",
   /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
