@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateNested,
   ValidatorConstraint,
@@ -123,4 +124,6 @@ export class ReceivePurchaseOrderDto {
   @Type(() => ReceivePurchaseOrderItemDto)
   items: ReceivePurchaseOrderItemDto[];
   @IsOptional() @IsString() notes?: string;
+  /** W-1482: the supplier's own reference for this delivery (stored on the receipt). */
+  @IsOptional() @IsString() @MaxLength(120) vendorReference?: string;
 }

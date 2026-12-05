@@ -222,6 +222,8 @@ export function createMockPrisma(): MockPrisma {
     productMapping: modelProxy(),
     purchaseOrder: modelProxy(),
     purchaseOrderItem: modelProxy(),
+    purchaseOrderReceipt: modelProxy(), // W-1482 PR A: the receive writes the receipt record
+    purchaseOrderReceiptLine: modelProxy(),
     purchaseOrderCharge: modelProxy(), // SA-1268 (cleared by the financial-data wipe)
     purchaseOrderChargePosting: modelProxy(), // W-1483 P2 (cleared by the wipe, before the charges)
     tenantAddon: modelProxy(),
