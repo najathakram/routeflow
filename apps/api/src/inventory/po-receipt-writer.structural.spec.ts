@@ -69,4 +69,17 @@ describe("po receipt writer sites", () => {
     expect(edit).toContain("need = l.accepted");
     expect(edit).not.toContain("need = l.qtyReceived");
   });
+
+  it("W-1482 B: the receipts history compares posted stock with accepted, not raw qtyReceived", () => {
+    const src = strip(
+      fs.readFileSync(path.join(API_SRC, "inventory", "inventory.service.ts"), "utf8"),
+    );
+    const view = src.slice(
+      src.indexOf("async getPurchaseOrder"),
+      src.indexOf("async getPurchaseOrder") + 6000,
+    );
+    expect(view).toContain("damagedByItem(");
+    expect(view).toContain("acceptedQty(i.qtyReceived, damagedOf.get(i.id))");
+    expect(view).not.toContain("Number(i.qtyReceived)");
+  });
 });

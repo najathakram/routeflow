@@ -219,4 +219,49 @@ describeDb("W-1482 PR A: the durable receipt writer (real Postgres)", () => {
     );
     expect(await stockOf(productId)).toBe("8");
   }, 60_000);
+
+  it("0 arriving with damaged above 0 is 400 (damage is never silently dropped)", async () => {
+    const { po, itemId, productId } = await sentPo();
+    await expect(
+      receive(po.id, { items: [{ itemId, receivedQty: 0, damagedQty: 2 }] }, "dmg-4"),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await stockOf(productId)).toBe("0");
+    expect(await prisma.purchaseOrderReceipt.count({ where: { tenantId, poId: po.id } })).toBe(0);
+  }, 60_000);
+
+  it("a whole-pack lot line: 12 arrive, 2 damaged, stock and lot take 10", async () => {
+    const { po, itemId, productId } = await sentPo();
+    await prisma.purchaseOrderItem.update({
+      where: { id: itemId },
+      data: { packSize: 12, qtyOrdered: 24, unitCost: 5, totalCost: 120 },
+    });
+    await receive(po.id, { items: [{ itemId, receivedQty: 12, damagedQty: 2 }] }, "dmg-5");
+    expect(await stockOf(productId)).toBe("10");
+    const lot = await prisma.stockLot.findFirstOrThrow({ where: { tenantId, productId } });
+    expect(String(lot.qty)).toBe("10");
+  }, 60_000);
+
+  it("receipts history after a damaged receive lists this PO's rows only (another supplier's row with the PO number stays out)", async () => {
+    const { po, itemId, productId } = await sentPo();
+    await receive(po.id, { items: [{ itemId, receivedQty: 10, damagedQty: 2 }] }, "dmg-6");
+    const other = await prisma.supplier.create({
+      data: { tenantId, name: `Other ${RUN}-${seq}` },
+    });
+    await prisma.stockMovement.create({
+      data: {
+        tenantId,
+        productId,
+        type: "PURCHASE",
+        quantity: 5,
+        unitCost: 1,
+        reference: po.poNumber,
+        supplierId: other.id,
+        performedById: userId,
+      },
+    });
+    const view = await ctx.run(tenantId, () => inventory.getPurchaseOrder(po.id));
+    const rows = (view as { receipts: Array<{ quantity: number }> }).receipts;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].quantity).toBe(8);
+  }, 60_000);
 });

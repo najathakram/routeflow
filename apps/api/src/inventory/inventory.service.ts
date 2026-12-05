@@ -1777,11 +1777,17 @@ export class InventoryService {
     // posted quantity (own-supplier receipts + corrections) does not match what the line says was
     // received, widen to any supplier for that product rather than show "nothing received" while
     // stock was posted.
+    // W-1482 B: stock only ever held accepted (arriving minus damaged), so that is what the posted rows must match.
+    const damagedOf = await damagedByItem(
+      this.prisma.forTenant(),
+      po.items.map((i) => i.id),
+    );
     const qtyReceivedByProduct = new Map<string, number>();
     for (const i of po.items) {
       qtyReceivedByProduct.set(
         i.productId,
-        (qtyReceivedByProduct.get(i.productId) ?? 0) + Number(i.qtyReceived),
+        (qtyReceivedByProduct.get(i.productId) ?? 0) +
+          acceptedQty(i.qtyReceived, damagedOf.get(i.id)).toNumber(),
       );
     }
     // A reversing row is PURCHASE-typed too now (negative): it is never a receipt.
@@ -1962,6 +1968,20 @@ export class InventoryService {
         // exact remaining quantity now that this guard throws instead of clamping.
         const outstanding = item.qtyOrdered.minus(item.qtyReceived);
         const actualQty = receivedQty;
+        // Damage on a line that brought nothing is a mistake, never silently dropped (R-2002).
+        const damagedBoxed = recv.damagedBoxes != null || recv.damagedPieces != null;
+        const damaged = damagedBoxed
+          ? normalizeBoxesPieces({
+              boxes: recv.damagedBoxes,
+              pieces: recv.damagedPieces,
+              unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
+            }).qty
+          : (recv.damagedQty ?? 0);
+        if (damaged > actualQty) {
+          throw new BadRequestException(
+            `Damaged ${damaged} is more than the ${actualQty} arriving of "${prod?.name ?? item.productId}".`,
+          );
+        }
         if (actualQty <= 0) continue;
         // W-1318: a legacy FAMILY line must not post stock; a qty-0 line (clients send every line) is skipped above.
         if (prod) assertSellableLines([prod]);
@@ -1980,20 +2000,6 @@ export class InventoryService {
               `outstanding on ${po.poNumber} (ordered ${Number(item.qtyOrdered)}, already received ` +
               `${Number(item.qtyReceived)}). If the PO was raised in boxes, close it and record the ` +
               `receipt against a new one — quantities are stored in pieces.`,
-          );
-        }
-        // W-1482 B: damaged pieces arrive but never reach stock; boxes + pieces use the same pack as the arriving side.
-        const damagedBoxed = recv.damagedBoxes != null || recv.damagedPieces != null;
-        const damaged = damagedBoxed
-          ? normalizeBoxesPieces({
-              boxes: recv.damagedBoxes,
-              pieces: recv.damagedPieces,
-              unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
-            }).qty
-          : (recv.damagedQty ?? 0);
-        if (damaged > actualQty) {
-          throw new BadRequestException(
-            `Damaged ${damaged} is more than the ${actualQty} arriving of "${prod?.name ?? item.productId}".`,
           );
         }
         planned.push({ item, prod, actualQty, damaged });
