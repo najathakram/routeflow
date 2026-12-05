@@ -2,7 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
-import { isWholeSaleRestatement } from "./order-backsync-aggregate";
+import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 
 /**
  * B1659 (lens 10:30Z, R2): a whole-sale DRAFT is not cut below what was delivered. When the edited invoice is the sale's one
@@ -15,27 +15,24 @@ import { isWholeSaleRestatement } from "./order-backsync-aggregate";
 export async function assertWholeSaleDraftNotBelowDelivered(
   tx: any,
   orderId: string,
-  editedLines: ReadonlyArray<{ data: { orderItemId?: string | null; qty?: unknown } }>,
+  editedLines: ReadonlyArray<{ data: Record<string, any> }>,
 ): Promise<void> {
   const [lines, invoices] = await Promise.all([
-    tx.orderItem.findMany({
-      where: { orderId },
-      select: { id: true, status: true, qty: true, invoicedQty: true },
-    }),
+    tx.orderItem.findMany({ where: { orderId } }),
     tx.invoice.findMany({ where: { orderId, status: { not: "VOID" } }, select: { status: true } }),
   ]);
   if (!isWholeSaleRestatement(lines, invoices)) return;
   const basis = await deliveredBasisByLine(tx, orderId);
   if (!basis.hasMutations) return;
-  const billed = new Map<string, number>();
-  for (const l of editedLines) {
-    const id = l.data.orderItemId;
-    if (id) billed.set(id, (billed.get(id) ?? 0) + Number(l.data.qty ?? 0));
-  }
+  // The edited lines resolve to order lines exactly as the back-sync resolves them (orderItemId, else product, else snapshot).
+  const { byTarget } = aggregateInvoiceLines(lines, [{ items: editedLines.map((l) => l.data) }]);
   for (const li of lines as any[]) {
     const delivered = basis.byLineId.get(li.id); // a line with no evidence row of its own is not constrained
     if (li.status === "CANCELLED" || delivered === undefined) continue;
-    if ((billed.get(li.id) ?? 0) < Math.min(Number(li.qty), delivered) - QTY_EPSILON) {
+    if (
+      (byTarget.get(`line:${li.id}`)?.qty ?? 0) <
+      Math.min(Number(li.qty), delivered) - QTY_EPSILON
+    ) {
       throw new ConflictException({
         code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
         message:
