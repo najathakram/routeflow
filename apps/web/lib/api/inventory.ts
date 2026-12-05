@@ -9,7 +9,9 @@ import type {
   InventoryValuation,
   ProductCountRequest,
   ProductCountResult,
+  PurchaseOrderPdfResponse,
   RecomputeCostsResult,
+  SendPurchaseOrderRequest,
   StockPositionItem,
   StockPositionResponse,
 } from "@routeflow/types";
@@ -323,15 +325,33 @@ export function useCreatePurchaseOrder() {
   });
 }
 
+/**
+ * W-1477 S3b: `{ id }` only marks the PO sent (the API's bodyless path, unchanged); `{ id, email: true, to }` emails it
+ * to the supplier with the PDF attached and marks it sent only when the email is delivered (the reply carries `sentTo`).
+ */
+export type SendPurchaseOrderInput = { id: string } & SendPurchaseOrderRequest;
+
 export function useSendPurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      apiClient.post(`/inventory/purchase-orders/${id}/send`).then((r) => r.data),
+    mutationFn: ({ id, ...body }: SendPurchaseOrderInput) =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/send`, body.email ? body : undefined)
+        .then((r) => r.data as { id: string; status: string; sentTo?: string }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
     },
+  });
+}
+
+/** W-1477 S3b: the PO's PDF (any status) as a signed URL that opens without a sign-in. */
+export function usePurchaseOrderPdf() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiClient
+        .get<PurchaseOrderPdfResponse>(`/inventory/purchase-orders/${id}/pdf`)
+        .then((r) => r.data.url),
   });
 }
 
@@ -423,6 +443,16 @@ export function useClosePurchaseOrder() {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
     },
+  });
+}
+
+/** W-1477 S2b: cancel a DRAFT or SENT PO with nothing received and no live bill (the server says why if not). */
+export function useCancelPurchaseOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiClient.post(`/inventory/purchase-orders/${id}/cancel`).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
   });
 }
 

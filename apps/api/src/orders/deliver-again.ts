@@ -20,7 +20,7 @@ import { OrderStatus, RouteRunStatus, RouteRunStopStatus } from "@prisma/client"
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertNoLiveReturn } from "../returns/live-return-guard";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
-import type { buildStatusUpdateData } from "./order-status-claim";
+import { appendStatusNoteInTx, claimData, type buildStatusUpdateData } from "./order-status-claim";
 
 type Tx = {
   $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
@@ -94,8 +94,12 @@ export async function deliverAgainInTx(
       routeRunId: order.routeRunId,
       routeRunStopId: order.routeRunStopId,
     },
-    data: { ...data, ...(hasStop || hasRun ? { routeRunId: null, routeRunStopId: null } : {}) },
+    data: {
+      ...claimData(data),
+      ...(hasStop || hasRun ? { routeRunId: null, routeRunStopId: null } : {}),
+    },
   });
   if (moved.count === 0) throw linkChanged();
+  await appendStatusNoteInTx(tx as never, orderId, data.statusNote); // B1624: under the row lock taken above
   return tx.order.findFirst({ where: { id: orderId } });
 }

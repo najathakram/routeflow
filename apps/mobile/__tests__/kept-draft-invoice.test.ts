@@ -5,7 +5,7 @@
  */
 import * as fs from "fs";
 import * as path from "path";
-import { KEPT_DRAFT_COPY, keptDraftInvoiceId } from "../lib/kept-draft-invoice";
+import { KEPT_DRAFT_COPY, keptDraftCopy, keptDraftInvoiceId } from "../lib/kept-draft-invoice";
 
 const apiError = (data: unknown) => ({ response: { status: 400, data } });
 
@@ -54,6 +54,33 @@ describe("the invoice composer wires it on the plain create path", () => {
     const at = src.indexOf(`onUnitNotOffered("Couldn't create invoice")`);
     expect(at).toBeGreaterThan(0);
     const before = src.slice(Math.max(0, at - 260), at);
-    expect(before).toMatch(/keptDraftInvoiceId\(err\)[\s\S]*onKeptDraft\(keptId\)/);
+    expect(before).toMatch(/keptDraftInvoiceId\(err\)[\s\S]*onKeptDraft\(keptId[,)]/); // C-2 passes the error on too
+  });
+});
+
+describe("keptDraftCopy (C-2: a send refused for credit says why the draft was kept)", () => {
+  it("CREDIT_LIMIT_EXCEEDED: fixed copy naming the credit limit, never the server's text", () => {
+    const refused = {
+      response: {
+        status: 409,
+        data: { code: "CREDIT_LIMIT_EXCEEDED", limit: 1000, exposure: 1100, message: "raw" },
+      },
+    };
+    expect(keptDraftCopy(refused)).toMatch(/^Saved as a draft, not sent: .*credit limit/);
+    expect(keptDraftCopy(refused)).not.toMatch(/raw/);
+  });
+
+  it("any other failure: the plain kept-draft copy", () => {
+    expect(keptDraftCopy(apiError({ code: "EMAIL_SEND_FAILED", invoiceId: "inv-1" }))).toBe(
+      KEPT_DRAFT_COPY,
+    );
+  });
+
+  it("the composer shows it with the send's own error", () => {
+    const src = fs.readFileSync(
+      path.join(__dirname, "..", "app/(operator)/(tabs)/invoices/new.tsx"),
+      "utf8",
+    );
+    expect(src).toMatch(/showToast\(keptDraftCopy\(\w+\)\)/);
   });
 });

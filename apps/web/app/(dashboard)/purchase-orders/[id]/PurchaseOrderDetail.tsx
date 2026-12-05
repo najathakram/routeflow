@@ -2,10 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, FileText, PackageCheck, Pencil, Send } from "lucide-react";
+import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send } from "lucide-react";
 import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
+import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { usePlanFlag } from "@/lib/api/plan-flags";
@@ -13,15 +15,19 @@ import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { useProducts, useProductsByIds } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
+  useCancelPurchaseOrder,
   useClosePurchaseOrder,
   usePurchaseOrder,
+  usePurchaseOrderPdf,
   useSendPurchaseOrder,
   useSuppliers,
 } from "@/lib/api/inventory";
 import { PurchaseOrderReadOnlyLines } from "../../inventory/_components/PurchaseOrderReadOnlyLines";
 import { PurchaseOrdersEditModal } from "../../inventory/_components/PurchaseOrdersEditModal";
 import { ReceivePOModal } from "../../inventory/_components/PurchaseOrdersReceiveModal";
+import { SendPurchaseOrderDialog } from "../../inventory/_components/SendPurchaseOrderDialog";
 import { poStatusBadge } from "../../inventory/_components/PurchaseOrdersTab";
 import {
   linePack,
@@ -45,7 +51,8 @@ const errorStatus = (e: unknown): number | undefined =>
   (e as { response?: { status?: number } } | null)?.response?.status;
 
 /** The purchase order detail page: header, lines, receipts history, linked bill and the actions
- *  the list row already offers (Edit / Send / Receive / Close) through the same modals. */
+ *  the list row already offers (Edit / Send to supplier / Receive / Close) through the same modals, plus
+ *  Mark as sent and Download PDF (W-1477 S3b). */
 export function PurchaseOrderDetail({ id }: { id: string }) {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -55,7 +62,11 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const billsFlag = usePlanFlag("flag.ap_bills");
   const sendPO = useSendPurchaseOrder();
   const closePO = useClosePurchaseOrder();
+  const cancelPO = useCancelPurchaseOrder();
+  const [confirmingCancel, setConfirmingCancel] = React.useState(false);
+  const pdf = usePurchaseOrderPdf();
   const [editing, setEditing] = React.useState(false);
+  const [sending, setSending] = React.useState(false);
   const [receiving, setReceiving] = React.useState(false);
   const [justReceived, setJustReceived] = React.useState(false);
 
@@ -122,10 +133,58 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   }
 
   const actions = poActions(po.status);
+  const sendTo = poSendTo(po);
+  const noEmailId = `po-no-email-${po.id}`;
+  const markSent = () =>
+    sendPO.mutate(
+      { id: po.id },
+      {
+        onSuccess: () =>
+          toast({ title: PO_SEND_WORDS.markedSent(po.poNumber), variant: "success" }),
+        onError: () => toast({ title: PO_SEND_WORDS.markFailed(po.poNumber), variant: "error" }),
+      },
+    );
+  // The signed URL opens without a sign-in; the PDF is drawn when asked, so it shows the PO as it is now.
+  // R-610: the tab is claimed on the click, before the request (a tab opened after an await is stopped by popup
+  // blockers), then pointed at the URL; a refused tab falls back to a download link, and a failure closes the tab.
+  const downloadPdf = async () => {
+    let tab: Window | null = null;
+    try {
+      tab = window.open("", "_blank");
+      if (tab) tab.opener = null;
+    } catch {
+      tab = null;
+    }
+    try {
+      const url = await pdf.mutateAsync(po.id);
+      if (tab) {
+        tab.location.href = url;
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${po.poNumber}.pdf`;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      tab?.close();
+      toast({ title: PO_SEND_WORDS.pdfFailed(po.poNumber), variant: "error" });
+    }
+  };
   const bill = po.vendorBill ?? null;
   const canOpenBill = !!bill && planFlagVisible(billsFlag);
   const billAction = createBillAction(po, planFlagVisible(billsFlag));
   const receipts = po.receipts ?? [];
+  // W-1477 S2b: a PO with a live supplier bill is not offered Cancel (the server refuses it too).
+  const canCancel = actions.cancel && !(bill && bill.status !== "VOID");
+  // W-1477 S2b: the lifecycle dates each transition stamps; POs from before show none.
+  const lifecycle = [
+    { label: "Sent", at: po.sentAt },
+    { label: "Closed", at: po.closedAt },
+    { label: "Cancelled", at: po.cancelledAt },
+  ].filter((d): d is { label: string; at: string } => !!d.at);
   // A boxed product's cost is per PIECE: show it at 4dp like the lines table does.
   const boxedProductIds = new Set(
     (po.items ?? [])
@@ -163,15 +222,16 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 size="sm"
                 variant="secondary"
                 leftIcon={<Send className="h-4 w-4" />}
-                loading={sendPO.isPending}
-                onClick={() =>
-                  sendPO.mutate(po.id, {
-                    onSuccess: () => toast({ title: "PO sent.", variant: "success" }),
-                    onError: () => toast({ title: "Failed to send PO.", variant: "error" }),
-                  })
-                }
+                disabled={!sendTo}
+                aria-describedby={sendTo ? undefined : noEmailId}
+                onClick={() => setSending(true)}
               >
-                Send
+                {PO_SEND_WORDS.send}
+              </Button>
+            )}
+            {actions.send && (
+              <Button size="sm" variant="secondary" loading={sendPO.isPending} onClick={markSent}>
+                {PO_SEND_WORDS.markSent}
               </Button>
             )}
             {actions.receive && (
@@ -199,9 +259,29 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 Close
               </Button>
             )}
+            {canCancel && (
+              <Button size="sm" variant="secondary" onClick={() => setConfirmingCancel(true)}>
+                Cancel PO
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<Download className="h-4 w-4" />}
+              loading={pdf.isPending}
+              onClick={downloadPdf}
+            >
+              {PO_SEND_WORDS.downloadPdf}
+            </Button>
           </div>
         }
       />
+
+      {actions.send && !sendTo && (
+        <p id={noEmailId} className="text-sm text-navy/70">
+          {PO_SEND_WORDS.noEmail}
+        </p>
+      )}
 
       <dl className="grid grid-cols-2 gap-4 rounded-xl border border-surface-border bg-white p-4 text-sm sm:grid-cols-4">
         <div>
@@ -266,6 +346,12 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         </div>
       )}
 
+      {lifecycle.length > 0 && (
+        <p className="text-sm text-navy/70" data-testid="po-lifecycle">
+          {lifecycle.map((d) => `${d.label} ${fmtDate(d.at)}`).join(" · ")}
+        </p>
+      )}
+
       {po.notes && (
         <p className="text-sm text-navy/70">
           <span className="font-medium">Notes:</span> {po.notes}
@@ -299,6 +385,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                   <th className="px-3 py-2 text-left font-medium">Entry</th>
                   <th className="px-3 py-2 text-right font-medium">Qty (pcs)</th>
                   <th className="px-3 py-2 text-right font-medium">Unit cost</th>
+                  <th className="px-3 py-2 text-left font-medium">Received by</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
@@ -315,6 +402,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                         ? "—"
                         : `$${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`}
                     </td>
+                    <td className="px-3 py-2 text-navy/70">{r.receivedBy?.username ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -323,6 +411,34 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         )}
       </section>
 
+      <ConfirmDialog
+        open={confirmingCancel}
+        onClose={() => setConfirmingCancel(false)}
+        onConfirm={() =>
+          cancelPO.mutate(po.id, {
+            onSuccess: () => {
+              setConfirmingCancel(false);
+              toast({ title: "PO cancelled.", variant: "success" });
+            },
+            // B986: the server's refusal sentences reach the toast only through the closed copy map.
+            onError: (e: unknown) =>
+              toast({
+                title: genericToastCopy(
+                  e,
+                  "Couldn't cancel the purchase order. Refresh and try again.",
+                ),
+                variant: "error",
+              }),
+          })
+        }
+        title="Cancel this purchase order?"
+        description={`${po.poNumber} will be marked cancelled. Nothing was received against it, so no stock moves. This cannot be undone.`}
+        confirmLabel="Yes, cancel PO"
+        cancelLabel="Keep PO"
+        variant="danger"
+        loading={cancelPO.isPending}
+      />
+
       {editing && (
         <PurchaseOrdersEditModal
           po={po}
@@ -330,6 +446,9 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           products={editProducts}
           onClose={() => setEditing(false)}
         />
+      )}
+      {sending && (
+        <SendPurchaseOrderDialog po={po} open={sending} onClose={() => setSending(false)} />
       )}
       {receiving && (
         <ReceivePOModal

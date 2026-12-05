@@ -283,6 +283,17 @@ describeDb("W-861 + W-871 — paid walk-in edits and post-delivery replaces, rea
       select: { id: true, status: true, subtotal: true, total: true },
     }),
   });
+  /** B1659: everything a refused edit must leave alone: the order, its lines, revisions, the invoice byte for byte, stock. */
+  const untouched = async (orderId: string, invoiceId: string, productId: string) => ({
+    ...(await snapshot(orderId)),
+    revisions: await raw.orderRevision.count({ where: { orderId } }),
+    invoice: await raw.invoice.findUniqueOrThrow({ where: { id: invoiceId } }),
+    invoiceItems: await raw.invoiceItem.findMany({
+      where: { invoiceId },
+      orderBy: { id: "asc" },
+    }),
+    stock: Number((await raw.product.findUniqueOrThrow({ where: { id: productId } })).currentStock),
+  });
   const edit = (orderId: string, dto: any) =>
     tenantCtx.run(tenantId, () => orders.updateOrderItems(orderId, dto, operator()));
   const stampDelivered = (orderId: string) =>
@@ -436,7 +447,11 @@ describeDb("W-861 + W-871 — paid walk-in edits and post-delivery replaces, rea
     expect(await snapshot(o.id)).toEqual(before);
   });
 
-  it("SA-956 (a): a qty increase on a paid named sale whose invoice holds a manual line is 200, not 409 (head: 409)", async () => {
+  it("SA-956 (a): a qty increase on a paid named sale whose invoice holds a manual line is 409 ORDER_INVOICES_NEED_REVIEW, nothing written (B1659)", async () => {
+    // B1659 decision.md:54: a fully invoiced order whose only unlinked line is a hand-added fee line is OUT_OF_STEP, "loud
+    // is right until PR-B" (A-20: the "fee line only, skip false" row). Before B1659 this edit was a silent 200 that left
+    // the invoice unrestated (order 3.00, invoice 5.00 where the lines now bill 6.00 plus the fee). LATER row: it flips
+    // back when a fee line can be kept with its own tax.
     const { o, inv, pay, productId: pid } = await paidSale(await customer(false));
     // an invoice-only 3.00 manual line, paid in full: invoice 5.00, CASH 5.00, while the order total is 2.00
     await raw.invoiceItem.create({
@@ -451,20 +466,17 @@ describeDb("W-861 + W-871 — paid walk-in edits and post-delivery replaces, rea
     });
     await raw.invoice.update({ where: { id: inv.id }, data: { subtotal: "5.00", total: "5.00" } });
     await raw.invoicePayment.update({ where: { id: pay.id }, data: { amount: "5.00" } });
-    await edit(o.id, {
-      items: [{ id: o.lineItems[0].id, productId: pid, qty: 3 }],
-      replaceAll: false,
-    });
-    const after = await raw.order.findUniqueOrThrow({
-      where: { id: o.id },
-      select: { total: true },
-    });
-    expect(Number(after.total)).toBe(3);
+    const before = await untouched(o.id, inv.id, pid);
+    await expect(
+      edit(o.id, { items: [{ id: o.lineItems[0].id, productId: pid, qty: 3 }], replaceAll: false }),
+    ).rejects.toMatchObject({ status: 409, response: { code: "ORDER_INVOICES_NEED_REVIEW" } });
+    expect(await untouched(o.id, inv.id, pid)).toEqual(before);
   });
 
-  it("SA-956 (c): a cut on that same order is still 409, with nothing written", async () => {
-    // SA-1149 20:55Z (b): a route short drop, delivered 1 of 2 from evidence, so the cut to 1 passes the floor (1 >= 1)
-    // and the overpay guard is the refuser
+  it("SA-956 (c): a cut on that same order is 409 ORDER_INVOICES_NEED_REVIEW (the reach check runs before the overpay guard), nothing written (B1659)", async () => {
+    // B1659 decision.md:46: the reach check runs in judgeEditTail BEFORE assertEditCannotOverpay, so the fee-line shape
+    // (decision.md:54) is refused as out of step; before B1659 the overpay guard (ORDER_EDIT_WOULD_OVERPAY) refused it.
+    // SA-1149 20:55Z (b): a route short drop, delivered 1 of 2 from evidence, so the cut to 1 passes the floor (1 >= 1).
     const { o, inv, pay, productId: pid } = await paidSale(await customer(false), { shortDrop: 1 });
     await raw.invoiceItem.create({
       data: {
@@ -478,15 +490,11 @@ describeDb("W-861 + W-871 — paid walk-in edits and post-delivery replaces, rea
     });
     await raw.invoice.update({ where: { id: inv.id }, data: { subtotal: "5.00", total: "5.00" } });
     await raw.invoicePayment.update({ where: { id: pay.id }, data: { amount: "5.00" } });
-    const stockOf = async () =>
-      Number((await raw.product.findUniqueOrThrow({ where: { id: pid } })).currentStock);
-    const before = await snapshot(o.id);
-    const stockBefore = await stockOf();
+    const before = await untouched(o.id, inv.id, pid);
     await expect(
       edit(o.id, { items: [{ id: o.lineItems[0].id, productId: pid, qty: 1 }], replaceAll: false }),
-    ).rejects.toMatchObject({ status: 409, response: { code: "ORDER_EDIT_WOULD_OVERPAY" } });
-    expect(await snapshot(o.id)).toEqual(before);
-    expect(await stockOf()).toBe(stockBefore); // the refused cut moved no stock
+    ).rejects.toMatchObject({ status: 409, response: { code: "ORDER_INVOICES_NEED_REVIEW" } });
+    expect(await untouched(o.id, inv.id, pid)).toEqual(before); // incl. the refused cut moved no stock
   });
 
   it("SA-956 (c2) = F1-o: on the stamped shape {q2, d2} a cut to 1 is 409 LINE_ALREADY_DELIVERED, not the overpay refusal (the floor runs first), nothing written", async () => {

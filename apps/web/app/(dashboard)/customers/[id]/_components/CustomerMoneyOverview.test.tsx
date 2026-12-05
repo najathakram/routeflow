@@ -24,16 +24,34 @@ const statement = {
   creditTotal: 75,
   availableCredit: 50,
   advanceBalance: 25,
+  advancesFromOverpayment: 20,
+  advancesPrepaid: 5,
   dueSoon: { count: 2, balance: 410.5, nextDueDate: "2026-12-03", windowDays: 7 },
+  lifetimeInvoiced: 5400,
+  lifetimeReceived: 4200,
+  transactions: Array.from({ length: 7 }, (_, i) => ({
+    id: i === 0 ? "inv-1" : `tx-${i}`,
+    date: "2026-11-20T12:00:00.000Z",
+    type: i === 0 ? "INVOICE" : "CREDIT_NOTE",
+    description: `Row ${i}`,
+    amount: 10 + i,
+    runningBalance: 0,
+  })),
 } as unknown as CustomerStatement;
 
-const renderIt = (s: CustomerStatement | undefined, failed = false, onView = jest.fn()) =>
+const renderIt = (
+  s: CustomerStatement | undefined,
+  failed = false,
+  onView = jest.fn(),
+  onBilling = jest.fn(),
+) =>
   render(
     <CustomerMoneyOverview
       customerId="c1"
       statement={s}
       statementFailed={failed}
       onViewInvoices={onView}
+      onViewBilling={onBilling}
     />,
   );
 
@@ -47,13 +65,71 @@ describe("CustomerMoneyOverview", () => {
     expect(screen.getByText("Money")).toBeInTheDocument();
     expect(screen.getByText("$1,200.00")).toBeInTheDocument();
     expect(screen.getByText("$300.00")).toBeInTheDocument();
-    expect(screen.getByText("Due in the next 7 days")).toBeInTheDocument();
+    expect(screen.getByText("Due within 7 days")).toBeInTheDocument();
     expect(screen.getByText("$410.50")).toBeInTheDocument();
     expect(screen.getByText(/2 invoices/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(fmtCalendarDate("2026-12-03")))).toBeInTheDocument();
     expect(screen.getByText("$75.00")).toBeInTheDocument();
     expect(screen.getByText(/Credit notes \$50\.00/)).toBeInTheDocument();
-    expect(screen.getByText(/Advances \$25\.00/)).toBeInTheDocument();
+  });
+
+  it("B4 (W-1473 C5): the credit tile shows the server's three buckets, which add up to its total", () => {
+    renderIt(statement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    expect(within(tile).getByText("$75.00")).toBeInTheDocument();
+    expect(within(tile).getByText(/Credit notes \$50\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Kept from overpayments \$20\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Paid in advance \$5\.00/)).toBeInTheDocument();
+  });
+
+  it("B4: a zero bucket reads $0.00, never hidden", () => {
+    renderIt({
+      ...statement,
+      creditTotal: 50,
+      advanceBalance: 0,
+      advancesFromOverpayment: 0,
+      advancesPrepaid: 0,
+    } as CustomerStatement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    expect(within(tile).getByText(/Kept from overpayments \$0\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Paid in advance \$0\.00/)).toBeInTheDocument();
+  });
+
+  it("B4: an older API without the buckets reads an em dash for them, never $0.00", () => {
+    const { advancesFromOverpayment: _a, advancesPrepaid: _b, ...old } = statement as any;
+    renderIt(old as CustomerStatement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    expect(within(tile).getByText(/Kept from overpayments —/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Paid in advance —/)).toBeInTheDocument();
+  });
+
+  it("B5 (ruling B): a frozen amount above 0 shows its own line, apart from the three buckets", () => {
+    renderIt({ ...statement, frozenByBouncedCheck: 300 } as CustomerStatement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    const line = within(tile).getByTestId("credit-frozen");
+    expect(line).toHaveTextContent(/^Frozen: check returned \$300\.00$/);
+    expect(within(tile).getByText("$75.00")).toBeInTheDocument();
+  });
+
+  it("B5: no frozen line at 0", () => {
+    renderIt({ ...statement, frozenByBouncedCheck: 0 } as CustomerStatement);
+    expect(screen.queryByTestId("credit-frozen")).toBeNull();
+    expect(screen.queryByText(/Frozen: check returned/)).toBeNull();
+  });
+
+  it("B5: no frozen line on an older API without the field", () => {
+    renderIt(statement);
+    expect(screen.queryByTestId("credit-frozen")).toBeNull();
+  });
+
+  it("B4: the component does no arithmetic at all, so it never adds or nets money figures (static)", () => {
+    const src = require("fs")
+      .readFileSync(require("path").join(__dirname, "CustomerMoneyOverview.tsx"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|\s)\/\/.*$/gm, "$1")
+      .replace(/^import \* as \w+ from .*$/gm, "");
+    // Prettier spaces every binary operator, so a sum or a difference shows as " + " or " - ".
+    expect(src).not.toMatch(/\s[-+*/]\s|[-+*/]=|\+\+|--(?![\w-])|\.reduce\(|Math\.(?!abs\b)/);
   });
 
   it("T5: View invoices on the Overdue tile calls onViewInvoices", async () => {
@@ -77,6 +153,7 @@ describe("CustomerMoneyOverview", () => {
         statement={statement}
         statementFailed={false}
         onViewInvoices={jest.fn()}
+        onViewBilling={jest.fn()}
       />,
     );
     expect(screen.getByText("Net 30")).toBeInTheDocument();
@@ -89,6 +166,7 @@ describe("CustomerMoneyOverview", () => {
         statement={statement}
         statementFailed={false}
         onViewInvoices={jest.fn()}
+        onViewBilling={jest.fn()}
       />,
     );
     expect(screen.getByText("Not set")).toBeInTheDocument();
@@ -115,10 +193,49 @@ describe("CustomerMoneyOverview", () => {
         statement={{ ...statement, dueSoon: undefined } as CustomerStatement}
         statementFailed={false}
         onViewInvoices={jest.fn()}
+        onViewBilling={jest.fn()}
       />,
     );
     expect(screen.queryByText("Nothing due")).toBeNull();
     const tile = screen.getByText("Due soon").closest("div")!;
     expect(within(tile).getAllByText("—")).toHaveLength(2);
+  });
+
+  it("T9: shows lifetime invoiced and payments received from the server", () => {
+    renderIt(statement);
+    const invoiced = screen.getByText("Total invoiced").closest("div")!;
+    expect(within(invoiced).getByText("$5,400.00")).toBeInTheDocument();
+    const received = screen.getByText("Payments received").closest("div")!;
+    expect(within(received).getByText("$4,200.00")).toBeInTheDocument();
+  });
+
+  it("T10: recent transactions shows the newest 5, links invoices, and View all in Billing", async () => {
+    const onBilling = jest.fn();
+    renderIt(statement, false, jest.fn(), onBilling);
+    const list = screen.getByRole("list", { name: "Recent transactions" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toHaveTextContent("Row 0");
+    expect(rows[0]).toHaveTextContent("$10.00");
+    expect(within(rows[0]).getByRole("link")).toHaveAttribute("href", "/invoices/inv-1");
+    expect(within(rows[1]).queryByRole("link")).toBeNull();
+    expect(screen.queryByText("Row 5")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "View all in Billing" }));
+    expect(onBilling).toHaveBeenCalledTimes(1);
+  });
+
+  it("T11: no transactions reads No transactions yet", () => {
+    renderIt({ ...statement, transactions: [] } as CustomerStatement);
+    expect(screen.getByText("No transactions yet")).toBeInTheDocument();
+  });
+
+  it("T12: a failed statement reads an em dash for the totals and the recent list", () => {
+    renderIt(undefined, true);
+    for (const label of ["Total invoiced", "Payments received"]) {
+      const tile = screen.getByText(label).closest("div")!;
+      expect(within(tile).getByText("—")).toBeInTheDocument();
+    }
+    expect(screen.queryByText("No transactions yet")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Recent transactions" })).toBeNull();
   });
 });

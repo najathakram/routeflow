@@ -20,7 +20,11 @@ import { showToast } from "../../../lib/toast";
 import { linkedOrderTarget } from "../../../lib/linked-order-route";
 import { refundErrorMessage } from "../../../lib/credit-note-error-copy";
 import { chooseAction, confirm } from "../../../lib/confirm";
-import { refundTenderChoiceActions, resolveReturnRequest } from "../../../lib/standard-refund";
+import {
+  refundTenderChoiceActions,
+  resolveReturnRequest,
+  standardRefundSuccessMessage,
+} from "../../../lib/standard-refund";
 
 function fmtQty(v: number | string | null | undefined): string {
   const n = Number(v ?? 0);
@@ -63,8 +67,8 @@ export default function ReturnDetailScreen() {
       // SA-740r2: a tender rides only with a recorded refund, and only when the clerk chose one
       resolveReturnRequest(id, method, tender),
       {
-        onSuccess: () =>
-          showToast(method === "CREDIT_NOTE" ? "Store credit issued" : "Refund recorded"),
+        // SA-1553 r1: says where the store credit went when it was applied to the return's own invoice
+        onSuccess: (res) => showToast(standardRefundSuccessMessage(method, res)),
         onError: (e: any) =>
           showToast(
             refundErrorMessage(e, e?.response?.data?.message) ?? e?.message ?? "Try again.",

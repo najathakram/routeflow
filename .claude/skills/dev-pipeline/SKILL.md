@@ -428,6 +428,8 @@ the task-loop engine has no separate fan-out for them: refutation voting is gone
 task above), and mutation probing is the `revert-probe` task type. `result.verify`/`result.mutationProbe` are the
 revert-probe outcome, not a five-agent slate.
 
+**Probe marker (enforced).** Every source edit a probe makes by hand carries the marker `RED-PROBE` in a comment on the edited line (`return; // RED-PROBE`). The pre-push gate (`scripts/red-probe-guard.mjs`) refuses a push whose net change adds such a line and prints each file:line. Restore the file; there is no override.
+
 ### Model table (S3) — who does what, and why
 
 - **Risk sets DEPTH, never COVERAGE.** HIGH means the CHANGE (the diff hunks, or the intended change for a file

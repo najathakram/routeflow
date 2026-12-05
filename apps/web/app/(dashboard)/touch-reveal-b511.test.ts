@@ -87,10 +87,11 @@ describe("B511 — hover-reveal row actions stay visible on touch", () => {
     expect(css.indexOf(match![0])).toBeGreaterThan(layerStart + layerBody.length);
   });
 
-  it("invoices payment-history Edit/Delete carry touch-reveal", () => {
+  // W-1503 H-3w: the row's Delete became "Void payment" (the last one in source is the hover-revealed row action).
+  it("invoices payment-history Edit/Void carry touch-reveal", () => {
     const src = read("invoices/[id]/page.tsx");
     const editTag = extractButtonOpenTag(src, 'title="Edit payment"');
-    const deleteTag = extractButtonOpenTag(src, 'title="Delete payment"');
+    const deleteTag = extractButtonOpenTag(src, 'title="Void payment"');
     for (const tag of [editTag, deleteTag]) {
       // touch-reveal is the fix itself; opacity-0 + group-hover:opacity-100
       // is the hover-reveal pattern touch-reveal exists to override on touch

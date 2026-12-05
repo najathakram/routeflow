@@ -23,8 +23,9 @@ describe("quantity floor call sites (SA-1149 D2-8)", () => {
 
   it("the per-line UPDATE call sits after the qty<=0 skip and before the price work", () => {
     const src = read("orders.service.ts");
-    const skip = src.indexOf(
-      "if (qty <= 0) continue;\n                assertQtyNotBelowDelivered(",
+    // IF-1S PR 2: the skip lets a "kept" take-off (billOnly, qty 0) through to the floor.
+    const skip = src.search(
+      /if \(qty <= 0 && item\.billOnly !== true\) continue;[^\n]*\n\s*assertQtyNotBelowDelivered\(/,
     );
     expect(skip).toBeGreaterThan(0);
   });
@@ -75,6 +76,7 @@ describe("replace-all refusal and line-delete pins (SA-1149 P-a..P-e)", () => {
     expect(countAcross("orderItem.deleteMany(")).toEqual({
       "customers/customers.service.ts": 3, // customer delete and merge cleanups (no order is merged here)
       "inventory/testing/order-stock-world.ts": 1, // test harness teardown
+      "invoices/testing/issued-edit-db-harness.ts": 1, // test harness teardown
       "orders/merge-lock-recheck.ts": 1, // the guarded loser delete (never a delivered line, P-d)
       "orders/order-line-removal.ts": 1, // a removal of a non-delivered line
       "orders/orders.service.ts": 3, // the two marked replace sites and the order hard delete

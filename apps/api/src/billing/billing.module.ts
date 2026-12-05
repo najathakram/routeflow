@@ -12,6 +12,7 @@ import { PlanAdminController } from "./plan-admin.controller";
 import { SettingsBillingController } from "./settings-billing.controller";
 import { PaymentDueController } from "./payment-due.controller";
 import { PaymentDueService } from "./payment-due.service";
+import { PaymentDueNoticeCron } from "./payment-due-notice.cron";
 import { BillingPaymentsService } from "./billing-payments.service";
 import { BillingStatusController } from "./billing-status.controller";
 import { BillingStatusService } from "./billing-status.service";
@@ -19,6 +20,7 @@ import { ProrationService } from "./proration.service";
 import { TenantConfigSnapshotService } from "./tenant-config-snapshot.service";
 import { ConfigSnapshotFlagService } from "./config-snapshot-flag.service";
 import { CardFirstFlagService } from "./card-first-flag.service";
+import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
 import { PlanTransitionConfigService } from "./plan-transition-config.service";
 import { TenantConfigSnapshotAdminService } from "./tenant-config-snapshot-admin.service";
 import { SubscriptionService } from "./subscription.service";
@@ -82,6 +84,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     CatchupCheckoutService,
     // The tenant's own "payment due" read + self-serve pay over the catch-up planner (PaymentDueController).
     PaymentDueService,
+    // AUTOPAY-1 PR-N1: the hourly "pay / add your card" email to the admins.
+    PaymentDueNoticeCron,
     // SA-1146 B-4: the Billing payments list (Stripe paid invoices + RouteFlow invoices). Route wired after #4322.
     BillingPaymentsService,
     // SA-1146 B-5: assembles the one billing status (BillingStatusController now, the platform-admin read in B-6).
@@ -110,6 +114,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     // Live flag `entitlements.configSnapshot` (default off, fail-closed) — wired but inert until flipped.
     ConfigSnapshotFlagService,
     CardFirstFlagService,
+    // AUTOPAY-1 PR-A1: billing.activeNoCardPayNow (dark, owner-flipped; nothing in the app writes it).
+    ActiveNoCardFlagService,
     PlanTransitionConfigService,
     // Lane B A2 step c: admin list / preview / "Restore now" for the tenant snapshots tab.
     TenantConfigSnapshotAdminService,
@@ -119,6 +125,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     PlanFlagBootAlert,
   ],
   exports: [
+    // AUTOPAY-1 PR-A4: platform-admin emails a card payer's admins when the super admin changes the fee.
+    BillingNotificationService,
     // SA-1146 B-6 (platform-admin billing status) reuses the one assembly.
     BillingStatusService,
     EntitlementSweepService,
@@ -139,6 +147,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     AddonAccessService,
     // SA-786: platform-admin bills an add-on the old plan included after an instant down-move.
     SubscriptionMutationService,
+    // AUTOPAY-1 PR-S: platform-admin's price override clears the next-charge cache.
+    SubscriptionBillingExtras,
     // Platform-admin plan changes move the snapshot MRR run-rate, so they must emit the
     // matching signed BillingEvent delta (see PlatformAdminService.updatePlan).
     BillingEventService,

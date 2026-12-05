@@ -1619,3 +1619,39 @@ model LegacyImportIssue {
   // Surrogate id leads: serves the (tenantId, fileId) cascade delete, which a tenant-first index would not.
   @@index([fileId, physicalLine])
 }
+
+// ─── Saved layouts (W-1496 T3a, SA-1548 D4) ───────────────────────────────────
+
+/// Which screen a saved layout arranges. Later list-column layouts add a value.
+enum SurfaceKind {
+  NAV
+  DASHBOARD
+}
+
+/// Who a saved layout applies to; `scopeId` names the tenant, role or user.
+enum SurfaceScope {
+  TENANT
+  ROLE
+  USER
+}
+
+/// One saved layout per (business, screen, scope, scope id). Ships empty and dark; T7c / T8b read and write it.
+model SurfaceLayout {
+  id        String       @id @default(uuid())
+  tenantId  String
+  surface   SurfaceKind
+  scope     SurfaceScope
+  /// Plain text, no FK, never null (so the unique key always bites). TENANT rows hold the tenantId (CHECK "SurfaceLayout_tenant_scope_chk",
+  /// SQL only); ROLE rows hold a StaffRole id or `builtin:OPERATOR` / `builtin:TENANT_ADMIN` (role defaults need no custom roles);
+  /// USER rows hold a User id. T3c deletes a role's or user's rows in the same transaction as the delete; readers always filter by tenantId.
+  scopeId   String
+  doc       Json
+  /// Compare-and-set token, bumped on every write.
+  version   Int          @default(0)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, surface, scope, scopeId])
+}

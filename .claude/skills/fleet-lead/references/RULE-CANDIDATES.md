@@ -530,3 +530,236 @@ promoted: times from date u only (2026-10-27, 12x)
   first: 2026-11-12
 promoted: tier 1 money reviews run the module s full db lane not just the pr s spec (2026-11-07, 7x)
 promoted: verify before instructing (2026-11-07, 74x)
+promoted: two failed rounds on one criterion means a new spec not a third patch (2026-12-02, 3x)
+- candidate: Lead stamps come only from a date -u read in the call before the message
+  key: lead stamps come only from a date u read in the call before the message
+  first: 2026-11-19
+- candidate: Report an action only after its result is read
+  key: report an action only after its result is read
+  first: 2026-11-19
+- candidate: One heavy run per PC, enforced by a disk/worker check, not by trust
+  key: one heavy run per pc enforced by a disk worker check not by trust
+  first: 2026-11-19
+- candidate: A classifier that reads an empty list as safe must fail closed
+  key: a classifier that reads an empty list as safe must fail closed
+  first: 2026-11-19
+- candidate: A hook refusal is a stop, never a detour
+  key: a hook refusal is a stop never a detour
+  first: 2026-11-19
+- candidate: A tip run proves only the tip
+  key: a tip run proves only the tip
+  first: 2026-11-19
+- candidate: Every stamp in a lead message comes from a date -u run in the same batch
+  key: every stamp in a lead message comes from a date u run in the same batch
+  first: 2026-11-19
+- candidate: A lead-created worktree gets node_modules before dispatch
+  key: a lead created worktree gets node modules before dispatch
+  first: 2026-11-19
+- candidate: A role-write fix lists every writer of that role first
+  key: a role write fix lists every writer of that role first
+  first: 2026-11-19
+- candidate: A cross-file move needs the whole-workspace Jest and a grep of every test for the old paths
+  key: a cross file move needs the whole workspace jest and a grep of every test for the old paths
+  first: 2026-11-19
+- candidate: A shared value the api needs at runtime is a literal in the api, pinned equal to the types copy
+  key: a shared value the api needs at runtime is a literal in the api pinned equal to the types copy
+  first: 2026-11-19
+- candidate: A cross-file move or relabel runs whole-workspace jest
+  key: a cross file move or relabel runs whole workspace jest
+  first: 2026-11-19
+- candidate: A slot GO quotes its slot-queue row verbatim
+  key: a slot go quotes its slot queue row verbatim
+  first: 2026-11-20
+- candidate: A change made after a tool refusal is reverted unconditionally, then re-ruled
+  key: a change made after a tool refusal is reverted unconditionally then re ruled
+  first: 2026-11-20
+- candidate: Never hold an owner box while lanes are waiting on the lead
+  key: never hold an owner box while lanes are waiting on the lead
+  first: 2026-11-20
+- candidate: A push from a PC lane is a verify slot; book it before ordering the push
+  key: a push from a pc lane is a verify slot book it before ordering the push
+  first: 2026-11-20
+- candidate: A generated directory hand-edited before its guard lands gets a census pin that fails on a re-sync
+  key: a generated directory hand edited before its guard lands gets a census pin that fails on a re sync
+  first: 2026-11-20
+- candidate: Before granting a page a script, read that page's budget ruling
+  key: before granting a page a script read that page s budget ruling
+  first: 2026-11-20
+- candidate: A shown/visible predicate gets a planted pass and a planted fail before it gates anything
+  key: a shown visible predicate gets a planted pass and a planted fail before it gates anything
+  first: 2026-11-20
+- candidate: Census pins outside touched dirs go red on moves and new files; reads must run them
+  key: census pins outside touched dirs go red on moves and new files reads must run them
+  first: 2026-11-20
+- candidate: Census pins outside the touched dirs must be run by the builder before a review is ordered
+  key: census pins outside the touched dirs must be run by the builder before a review is ordered
+  first: 2026-11-20
+- candidate: A 'not sent' report gets a per-event recipient read before any code is suspected
+  key: a not sent report gets a per event recipient read before any code is suspected
+  first: 2026-11-21
+- candidate: An owner click-path is verified at the UI render condition before the box is asked
+  key: an owner click path is verified at the ui render condition before the box is asked
+  first: 2026-11-21
+- candidate: One owner box, one asker: the SA names the asking session
+  key: one owner box one asker the sa names the asking session
+  first: 2026-11-21
+- candidate: Name the red-first revert method in the brief
+  key: name the red first revert method in the brief
+  first: 2026-11-21
+- candidate: A by-path suite is not a merge gate for a shared component
+  key: a by path suite is not a merge gate for a shared component
+  first: 2026-11-21
+- candidate: A guard block is a stop, never a detour
+  key: a guard block is a stop never a detour
+  first: 2026-11-21
+- candidate: One full suite per tree: the pre-push verify marker is the proof; any role re-running it must say why
+  key: one full suite per tree the pre push verify marker is the proof any role re running it must say why
+  first: 2026-11-22
+- candidate: Never block the lead on a box while lanes wait
+  key: never block the lead on a box while lanes wait
+  first: 2026-11-22
+- candidate: Open a window only for PRs whose Verify is already green at the pinned sha
+  key: open a window only for prs whose verify is already green at the pinned sha
+  first: 2026-11-22
+- candidate: A proof names its target and the target is checked against the primary source
+  key: a proof names its target and the target is checked against the primary source
+  first: 2026-11-22
+- candidate: A lane that installs packages clears them when its verdict or push lands
+  key: a lane that installs packages clears them when its verdict or push lands
+  first: 2026-11-22
+- candidate: Trailers missing on a merge commit go on a new empty commit, never a reword
+  key: trailers missing on a merge commit go on a new empty commit never a reword
+  first: 2026-11-23
+- candidate: Never dispatch a read at a head that equals a FAIL pin
+  key: never dispatch a read at a head that equals a fail pin
+  first: 2026-11-23
+- candidate: A guard that reads only the command line misses the same command inside a script
+  key: a guard that reads only the command line misses the same command inside a script
+  first: 2026-11-23
+- candidate: A stamp comes from date -u in the same batch, never a guess
+  key: a stamp comes from date u in the same batch never a guess
+  first: 2026-11-23
+- candidate: A denied action returns to the owner; no later authorization source re-opens it
+  key: a denied action returns to the owner no later authorization source re opens it
+  first: 2026-11-23
+- candidate: Stamps come from date -u in the same batch, never estimated
+  key: stamps come from date u in the same batch never estimated
+  first: 2026-11-23
+- candidate: Junction donors must match master on packages/ and the Prisma schema, else own npm ci
+  key: junction donors must match master on packages and the prisma schema else own npm ci
+  first: 2026-11-23
+- candidate: Gates lint every workspace the diff touches
+  key: gates lint every workspace the diff touches
+  first: 2026-11-23
+- candidate: CI starts at T0 or not at all; merge in the next window
+  key: ci starts at t0 or not at all merge in the next window
+  first: 2026-11-23
+- candidate: Re-scan posted content before going public, not only text before posting
+  key: re scan posted content before going public not only text before posting
+  first: 2026-11-23
+- candidate: Never run a delegated step yourself; a subagent's denial goes to the owner
+  key: never run a delegated step yourself a subagent s denial goes to the owner
+  first: 2026-11-23
+- candidate: Builder briefs forbid junctioned node_modules
+  key: builder briefs forbid junctioned node modules
+  first: 2026-11-23
+- candidate: Builder briefs name the allowed git verb for moving content
+  key: builder briefs name the allowed git verb for moving content
+  first: 2026-11-23
+- candidate: A guard-blocked result goes to the owner, never to an alternative verb
+  key: a guard blocked result goes to the owner never to an alternative verb
+  first: 2026-11-23
+- candidate: Taking a file whole from master in a merge requires listing and re-applying the branch's own hunks on it
+  key: taking a file whole from master in a merge requires listing and re applying the branch s own hunks on it
+  first: 2026-11-24
+- candidate: A refused or timed-out push must leave no process tree running
+  key: a refused or timed out push must leave no process tree running
+  first: 2026-11-24
+- candidate: A stamp is pasted from a date -u run in the same step, never typed
+  key: a stamp is pasted from a date u run in the same step never typed
+  first: 2026-11-24
+- candidate: A sitting list is resolved item by item against origin/master migrations before it is quoted
+  key: a sitting list is resolved item by item against origin master migrations before it is quoted
+  first: 2026-11-24
+- candidate: A free review lane for 10 minutes is a lead defect: the desk posts the next pre-read
+  key: a free review lane for 10 minutes is a lead defect the desk posts the next pre read
+  first: 2026-11-24
+- candidate: A workaround written into a standing rule is checked against the code path it bypasses before it is adopted
+  key: a workaround written into a standing rule is checked against the code path it bypasses before it is adopted
+  first: 2026-11-24
+- candidate: Every agent file in a shared scratchpad is named by its branch slug
+  key: every agent file in a shared scratchpad is named by its branch slug
+  first: 2026-11-24
+- candidate: Change a running queue's limits through the live file the waiters re-read, never through process env
+  key: change a running queue s limits through the live file the waiters re read never through process env
+  first: 2026-11-24
+- candidate: No clock stamp in a lane message unless date -u ran in the same step
+  key: no clock stamp in a lane message unless date u ran in the same step
+  first: 2026-11-24
+- candidate: A PR body names its branch's W-id, and preflight checks it
+  key: a pr body names its branch s w id and preflight checks it
+  first: 2026-11-24
+- candidate: A pre-push self-test never asserts wall-clock time without an injected clock
+  key: a pre push self test never asserts wall clock time without an injected clock
+  first: 2026-11-24
+- candidate: A green check from before a CI-rule change is stale
+  key: a green check from before a ci rule change is stale
+  first: 2026-11-24
+- candidate: A fresh Verify against a new master is close+reopen, never rerun
+  key: a fresh verify against a new master is close reopen never rerun
+  first: 2026-11-24
+- candidate: Board watchers fetch only new comments (?since=), never the full history
+  key: board watchers fetch only new comments since never the full history
+  first: 2026-11-24
+- candidate: A refused push is diagnosed from the first non-zero call in the log, never from the last lines
+  key: a refused push is diagnosed from the first non zero call in the log never from the last lines
+  first: 2026-11-25
+- candidate: Every lead arms a usage timer at start; the handoff is written at 95% by the timer, not by memory
+  key: every lead arms a usage timer at start the handoff is written at 95 by the timer not by memory
+  first: 2026-12-02
+- candidate: Never close/reopen to refresh CI without a verified fresh merge ref; lanes fetch by sha, never refs/pull/N/merge by name
+  key: never close reopen to refresh ci without a verified fresh merge ref lanes fetch by sha never refs pull n merge by name
+  first: 2026-12-02
+- candidate: Never push a commit from a tree whose HEAD is not that commit
+  key: never push a commit from a tree whose head is not that commit
+  first: 2026-12-02
+- candidate: The lead never assigns R numbers; it assigns PR+head, the seat numbers it
+  key: the lead never assigns r numbers it assigns pr head the seat numbers it
+  first: 2026-12-02
+- candidate: Omit a stamp rather than estimate one
+  key: omit a stamp rather than estimate one
+  first: 2026-12-02
+- candidate: A stacked child after its base squashes is cherry-picked onto master, never merged with master
+  key: a stacked child after its base squashes is cherry picked onto master never merged with master
+  first: 2026-12-02
+- candidate: A PUSHED report is valid only with the sha git ls-remote prints after the push
+  key: a pushed report is valid only with the sha git ls remote prints after the push
+  first: 2026-12-02
+- candidate: A SKIP_VERIFY push still runs the scripts/ci tests
+  key: a skip verify push still runs the scripts ci tests
+  first: 2026-12-02
+- candidate: Freshness of a PR run is read from the merge line the run logged, never from when it ran
+  key: freshness of a pr run is read from the merge line the run logged never from when it ran
+  first: 2026-12-02
+- candidate: A fresh Verify is the reopen tool, never a bare close+reopen or rerun
+  key: a fresh verify is the reopen tool never a bare close reopen or rerun
+  first: 2026-12-02
+promoted: report an action only after its result is read (2026-11-19, 3x)
+- candidate: Lead message stamps come from a date -u call in the same batch
+  key: lead message stamps come from a date u call in the same batch
+  first: 2026-12-03
+- candidate: Map PR mappedSha is the PR's master base, never the branch head
+  key: map pr mappedsha is the pr s master base never the branch head
+  first: 2026-12-03
+- candidate: A file under apps/mobile that api or packages specs read is a shared test fixture, not mobile app work
+  key: a file under apps mobile that api or packages specs read is a shared test fixture not mobile app work
+  first: 2026-12-03
+- candidate: A stopped merge loop is stopped only when the process list shows no pid
+  key: a stopped merge loop is stopped only when the process list shows no pid
+  first: 2026-12-03
+- candidate: Never open a question box while gate-ready merges wait or the owner is away
+  key: never open a question box while gate ready merges wait or the owner is away
+  first: 2026-12-03
+- candidate: A reader's PASS on a DB-touching PR names the Migration replay run id at the head
+  key: a reader s pass on a db touching pr names the migration replay run id at the head
+  first: 2026-12-04

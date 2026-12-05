@@ -180,6 +180,7 @@ test("stale-checkout: loud line with the safe command past the threshold; silent
   ).additionalContext;
   assert.match(out, /495 commits behind/);
   assert.match(out, /git show origin\/master:<path>/);
+  assert.match(out, /node scripts\/fleet\/session-tree\.mjs <name>/); // A2: the one command for a fresh tree
   assert.equal(
     stale.run({ hook_event_name: "SessionStart" }, c, () => "5\n"),
     "",

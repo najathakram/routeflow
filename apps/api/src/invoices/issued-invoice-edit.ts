@@ -1,13 +1,6 @@
-import {
-  inPlacePatch,
-  invoiceHeaderData,
-  isNoOpEdit,
-  orderSyncLines,
-  type EditedLine,
-} from "./invoice-edit-plan";
+import { inPlacePatch, invoiceHeaderData, isNoOpEdit, type EditedLine } from "./invoice-edit-plan";
 import {
   assertEditableUnderLock,
-  intakeMoney,
   type IssuedEditCtx,
   type LockedInvoiceForEdit,
 } from "./locked-invoice-edit";
@@ -26,6 +19,7 @@ import {
 } from "./invoice-display-unit";
 import { statusFromPayments } from "./invoice-status";
 import { sumConfirmed } from "./payment-predicates";
+import { isFigureFreeEdit } from "./invoice-edit-figures";
 
 /**
  * SA-1508 A2-HOMES: the in-place edit of an ISSUED invoice lives here, never in `InvoiceService`'s body (size ratchet).
@@ -110,12 +104,16 @@ export async function afterIssuedEditInTx(
     "NOT_PAID",
   );
   if (status !== before.status) {
+    // IF-2a: the paid date follows the status, as the payment writers set it: into PAID now, out of PAID null.
+    const paidAt =
+      status === "PAID" ? { paidAt: new Date() } : before.status === "PAID" ? { paidAt: null } : {};
     const row = await tx.invoice.update({
       where: { id: before.id },
-      data: { status },
+      data: { status, ...paidAt },
       select: { status: true, updatedAt: true },
     });
     after.status = status;
+    if ("paidAt" in paidAt) after.paidAt = paidAt.paidAt;
     after.updatedAt = row?.updatedAt ?? after.updatedAt;
   }
   if (opts.money) await deps.commissionEngine?.syncInvoiceCommissionSafe(before.id, tx);
@@ -126,7 +124,7 @@ export async function afterIssuedEditInTx(
     impersonatedBy: edit.actor?.impersonatedBy,
     fromStatus: before.status,
     toStatus: status,
-    before: { ...before, lines: locked.storedRows },
+    before: { ...before, payments: locked.payments, lines: locked.storedRows }, // IF-2b: `paid` on the row
     after: { ...after, lines: after.items ?? [] },
     figureFree: !opts.money,
     consented: !!edit.consented,
@@ -181,13 +179,8 @@ export async function writeIfFigureFree(
 ): Promise<any> {
   if (edit.mode !== "ISSUED") return null;
   const { invoice: cur } = locked;
-  const discount = intakeMoney(edit.dto.discount, cur.discount);
-  const shipping = intakeMoney(edit.dto.shippingFee, cur.shippingFee);
-  const figureFree = editLines
-    ? orderSyncLines(editLines, locked.storedRows, cur, discount, shipping) === null
-    : roundMoney(discount - Number(cur.discount ?? 0)) === 0 &&
-      roundMoney(shipping - Number(cur.shippingFee ?? 0)) === 0;
-  if (!figureFree) return null;
+  // IF-2p: the one figure-free test, shared with the "What changes" preview
+  if (!isFigureFreeEdit(editLines, locked.storedRows, cur, edit.dto)) return null;
   await assertEditableUnderLock(tx, locked, edit, { money: false });
 
   const patches: Array<{ id: string; data: Record<string, any> }> = [];
@@ -211,7 +204,7 @@ export async function writeIfFigureFree(
     }
   }
   const headerData = invoiceHeaderData(edit.dto, edit.due, edit.issueDate);
-  if (isNoOpEdit({ figureFree, linePatches: patches.length, headerData, row: cur })) {
+  if (isNoOpEdit({ figureFree: true, linePatches: patches.length, headerData, row: cur })) {
     return tx.invoice.findUnique({ where: { id: cur.id }, include: INCLUDE });
   }
   for (const p of patches) await tx.invoiceItem.update({ where: { id: p.id }, data: p.data });

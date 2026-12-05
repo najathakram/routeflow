@@ -2,6 +2,7 @@ import { Injectable, NestInterceptor, ExecutionContext, CallHandler } from "@nes
 import type { Request } from "express";
 import { AuditService } from "./audit.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { auditIdentity } from "./request-actor";
 import { GLOBAL_PREFIX, matchedTemplateParts, rawPath } from "../common/redacted-route";
 
 /** HTTP methods that constitute a mutation */
@@ -12,6 +13,24 @@ const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  * of its own with the key's sha256. The generic row would be a second one AND carry the RAW key in `action`.
  */
 const SELF_AUDITED_PATH = /\/invoices\/payments\/by-key\/[^/]+\/resolve\/?$/i;
+
+/**
+ * IF-2p: POSTs that write nothing, so a generic mutation row would record an edit that never happened. The invoice edit
+ * preview (`POST /invoices/:id/edit-preview`) is a POST only because it carries the edit body.
+ */
+const READ_ONLY_POST_PATH = /\/invoices\/[^/]+\/edit-preview\/?$/i;
+
+/**
+ * B1659 C1b (R-1600): `PATCH /orders/:id/items` carrying `invoiceUpdate.dryRun === true` is a dry run. The edit rolls
+ * back and nothing is written, so a generic mutation row would record an edit that never happened. Strict boolean
+ * `true` only: a missing, string or numeric `dryRun` is a real save and keeps its row.
+ */
+const ORDER_ITEMS_PATH = /\/orders\/[^/]+\/items\/?$/i;
+function isDryRunOrderEdit(req: Request, path: string): boolean {
+  if (req.method !== "PATCH" || !ORDER_ITEMS_PATH.test(path)) return false;
+  const iu = (req.body as { invoiceUpdate?: { dryRun?: unknown } } | undefined)?.invoiceUpdate;
+  return typeof iu === "object" && iu !== null && iu.dryRun === true;
+}
 
 /** Stored in place of a path when the request matched no route template. */
 export const AUDIT_UNMATCHED_PATH = "<unmatched>";
@@ -75,7 +94,14 @@ export class AuditInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest<Request>();
 
-    if (MUTATION_METHODS.has(req.method) && !SELF_AUDITED_PATH.test(rawPath(req))) {
+    const path = rawPath(req);
+    const readOnlyPost = req.method === "POST" && READ_ONLY_POST_PATH.test(path);
+    if (
+      MUTATION_METHODS.has(req.method) &&
+      !SELF_AUDITED_PATH.test(path) &&
+      !readOnlyPost &&
+      !isDryRunOrderEdit(req, path)
+    ) {
       const user = (req as any).user as JwtPayload | undefined;
       // F9-006: use Express's trust-proxy-aware req.ip (trust proxy = 2 is set in
       // main.ts) — NOT the raw LEFTMOST X-Forwarded-For entry, which a client can
@@ -90,10 +116,13 @@ export class AuditInterceptor implements NestInterceptor {
         this.auditService
           .log({
             tenantId: user?.tenantId ?? null,
-            userId: user?.sub ?? null,
             // B165: the interceptor runs AFTER route guards, so this is the VERIFIED
             // req.user (JwtStrategy output) — the durable trail names who really wrote.
-            impersonatedBy: user?.impersonatedBy ?? null,
+            // R-597: on a tenant row, a platform admin acting directly reads as support (no tenant user).
+            // R-636 follow-up: a row with no tenant keeps userId = sub, as before.
+            ...(user?.tenantId
+              ? auditIdentity(user.sub ?? null, user.role ?? null, user.impersonatedBy ?? null)
+              : { userId: user?.sub ?? null, impersonatedBy: user?.impersonatedBy ?? null }),
             action,
             entityType,
             entityId,

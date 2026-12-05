@@ -7,8 +7,11 @@ import {
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type OnChangeFn,
   type SortingState,
   type Row,
+  type TableState,
+  type VisibilityState,
 } from "@tanstack/react-table";
 import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
 import { cn } from "./utils";
@@ -21,6 +24,16 @@ export interface TableProps<TData> {
   isLoading?: boolean;
   emptyState?: React.ReactNode;
   className?: string;
+  // List kit props (SA-1300). All default-off: a caller passing none of them gets the browser sort
+  // and every column, exactly as before.
+  /** Column ids mapped to false are not rendered. */
+  columnVisibility?: VisibilityState;
+  onColumnVisibilityChange?: OnChangeFn<VisibilityState>;
+  /** Controlled sort state. Without it the table keeps its own. */
+  sorting?: SortingState;
+  onSortingChange?: OnChangeFn<SortingState>;
+  /** The server already sorted the rows: the header still shows and changes the sort, rows keep their order. */
+  manualSorting?: boolean;
 }
 
 const SKELETON_ROWS = 5;
@@ -32,14 +45,30 @@ export function Table<TData>({
   isLoading = false,
   emptyState,
   className,
+  columnVisibility,
+  onColumnVisibilityChange,
+  sorting,
+  onSortingChange,
+  manualSorting = false,
 }: TableProps<TData>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const [innerSorting, setInnerSorting] = React.useState<SortingState>([]);
+  const sortingState = sorting ?? innerSorting;
+
+  const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
+    if (sorting === undefined) setInnerSorting(updater);
+    onSortingChange?.(updater);
+  };
+
+  const state: Partial<TableState> = { sorting: sortingState };
+  if (columnVisibility) state.columnVisibility = columnVisibility;
 
   const table = useReactTable({
     data,
     columns,
-    state: { sorting },
-    onSortingChange: setSorting,
+    state,
+    onSortingChange: handleSortingChange,
+    ...(onColumnVisibilityChange ? { onColumnVisibilityChange } : {}),
+    manualSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });

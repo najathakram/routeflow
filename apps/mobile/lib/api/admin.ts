@@ -1,4 +1,4 @@
-import type { RevenuePeriod } from "@routeflow/types";
+import type { DiscountTaxBaseValue, RevenuePeriod } from "@routeflow/types";
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -343,6 +343,8 @@ export interface AdminCustomer {
   /** Zeroes ALL invoice tax server-side — the builders' tax preview must match.
    *  Already returned by GET /customers(/:id); was simply untyped. */
   isTaxExempt?: boolean;
+  /** C-9: the customer's own payment term ("Net 15"); the invoice composer opens on it. */
+  defaultPaymentTerms?: string | null;
   userId?: string;
   createdAt: string;
 }
@@ -374,6 +376,8 @@ export function useAdminCustomer(id: string) {
 // ─── Invoices (Admin) ─────────────────────────────────────────────────────────
 
 export interface AdminInvoice {
+  /** C-10 (SA-1141 R7): the server-stamped discount tax base; absent on an older server = LEGACY. */
+  discountTaxBase?: DiscountTaxBaseValue;
   /** H4: sent back as `expectedUpdatedAt` on PATCH /invoices/:id (409 INVOICE_STALE when behind). */
   updatedAt?: string;
   id: string;
@@ -513,6 +517,9 @@ export function useAdminInvoices(params?: {
    *  issue date instead of relying on default-sort + a bare limit). */
   dateFrom?: string;
   dateTo?: string;
+  /** Row 02 follow-up (LT-4): server sort, from the list API's allow-list. */
+  sortBy?: "issueDate" | "dueDate" | "total";
+  sortOrder?: "asc" | "desc";
 }) {
   return useQuery<{ data: AdminInvoice[]; meta: PaginationMeta }>({
     queryKey: ["admin", "invoices", params],
@@ -1191,6 +1198,8 @@ export interface BusinessSettings {
   taxRate?: number;
   /** IANA zone of the business (GET /settings). */
   timezone?: string | null;
+  /** The business's default customer notes for new invoices (GET /settings; "" when unset). */
+  invoiceNotes?: string;
 }
 
 export interface AppUser {
@@ -1222,6 +1231,14 @@ export function useUpdateBusinessSettings() {
   return useMutation<BusinessSettings, Error, BusinessSettings>({
     mutationFn: (data) => apiClient.patch("/settings", data).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["settings"] }),
+  });
+}
+
+/** GET /settings/invoice: read here only for the business default terms (the customer screen Terms row, R-454). */
+export function useInvoiceSettings() {
+  return useQuery<{ defaultTerms?: string | null }>({
+    queryKey: ["invoice-settings"],
+    queryFn: () => apiClient.get("/settings/invoice").then((r) => r.data),
   });
 }
 

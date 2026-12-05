@@ -346,6 +346,21 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
       expect(prisma.creditNote.updateMany).not.toHaveBeenCalled();
     });
 
+    it("m-5 refusal carries code RETURN_CREDIT_CONSUMED (B1660)", async () => {
+      prisma.invoicePayment.findMany.mockResolvedValue([]);
+      prisma.creditNote.findFirst.mockResolvedValue({ status: "APPLIED", amountUsed: 15 });
+
+      const err: any = await service.cancelStandaloneInTx(prisma, "cn-1").catch((e) => e);
+
+      expect(err.getResponse()).toEqual(
+        expect.objectContaining({
+          code: "RETURN_CREDIT_CONSUMED",
+          message: "RETURN_CREDIT_CONSUMED",
+        }),
+      );
+      expect(err.getStatus()).toBe(400);
+    });
+
     it("is a no-op on an already-VOID note", async () => {
       prisma.invoicePayment.findMany.mockResolvedValue([]);
       prisma.creditNote.findFirst.mockResolvedValue({ status: "VOID", amountUsed: 0 });

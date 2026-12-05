@@ -68,6 +68,8 @@ export interface CatchupMarkers {
   activations: ActivationRecord[];
   /** The latest billing-start override: null when none, `ok:false` when it is not a valid billing start. */
   billingStartOverride: BillingStartOverride | null;
+  /** AUTOPAY-1 PR-N1: when that latest override row was written (its `createdAt`), null when none. */
+  billingStartOverrideAt: Date | null;
 }
 
 const asDate = (v: unknown): Date | null =>
@@ -168,5 +170,6 @@ export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMark
     markers,
     activations,
     billingStartOverride: latest ? validateBillingStart(asDate(latest.meta?.billingStart)) : null,
+    billingStartOverrideAt: latest?.createdAt ?? null,
   };
 }

@@ -75,6 +75,8 @@ export interface CatchupReport {
   basePriceSnapshot: number | null;
   /** The latest billing-start override marker (valid or not), for the dry-run. */
   billingStartOverride: { billingStart: string | null; valid: boolean } | null;
+  /** AUTOPAY-1 PR-N1: when the latest override was written (not serialised; the notice audience reads it). */
+  billingStartOverrideAt?: Date | null;
   /** The activation markers and whether each counts as paid coverage, is voided, or was restored. */
   markers: MarkerView[];
   rfInvoices: { open: number; paid: number };
@@ -315,6 +317,7 @@ export class CatchupCheckoutService {
             valid: override.ok,
           }
         : null,
+      billingStartOverrideAt: markers.billingStartOverrideAt,
       markers: markers.markers,
       rfInvoices: {
         open: rows.filter((r) => r.status === "OPEN").length,

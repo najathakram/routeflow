@@ -13,7 +13,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { changedFilesSince, currentBranch } from "./lib/verify-scope.mjs";
+import { changedFilesSince, currentBranch, resolveVerifyBranch } from "./lib/verify-scope.mjs";
 import { SEAT_HELD_ENV, enterVerifySeat } from "./lib/verify-seats.mjs";
 import {
   classifyChange,
@@ -56,8 +56,12 @@ export function linkRefusal(links) {
         "Remove the link, run `npm ci` in this folder, then retry.";
 }
 
-/** Changed files for the selection; null (= run everything) on master/main/detached or an uncomputable diff. */
-export function diffFiles(root, { branch = currentBranch(root), files } = {}) {
+/**
+ * Changed files for the selection; null (= run everything) on master/main/detached or an uncomputable diff. A detached
+ * tree is judged by the branch the hook says it pushes (`resolveVerifyBranch`, R-1410).
+ */
+export function diffFiles(root, { branch = currentBranch(root), files, env = process.env } = {}) {
+  branch = resolveVerifyBranch(branch, env);
   if (!branch || branch === "master" || branch === "main" || branch === "HEAD") return null;
   return files === undefined ? changedFilesSince(root) : files;
 }
@@ -143,6 +147,20 @@ export function chainProblem(steps, required = REQUIRED_IDS) {
 const fsForImports = {
   read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
   exists: (rel) => existsSync(join(ROOT, rel)),
+  isFile: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isFile();
+    } catch {
+      return false;
+    }
+  },
+  isDir: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isDirectory();
+    } catch {
+      return false;
+    }
+  },
 };
 
 function main() {

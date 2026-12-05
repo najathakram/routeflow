@@ -548,7 +548,9 @@ test.describe("Operator — Tenant Dashboard", () => {
       addonKeys: ["ocr"],
       message: 'This feature requires the "ocr" add-on.',
     };
-    const expected = scanFailureCopy({ response: { status: 403, data: gateBody } }, false);
+    // W-1568 r4: the seeded "admin" user is an OPERATOR, not an account admin, so the modal shows
+    // the non-admin plan copy ("Ask an admin to change your plan.").
+    const expected = scanFailureCopy({ response: { status: 403, data: gateBody } }, false, false);
     await page.route("**/vendor-bills/scan-invoice", (route) =>
       route.fulfill({
         status: 403,

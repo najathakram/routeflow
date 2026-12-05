@@ -136,6 +136,8 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       getTenantId: () => TENANT,
       forTenant: () => ({
         product: tenantProduct(),
+        // B1580: the variant ladder read (ownRetailTierMoves) also reads tier order units; none here
+        productTierUnit: { findMany: jest.fn(async () => []) },
         trackedCategory: {
           findFirst: jest.fn(async (a: any) => {
             const w = a?.where ?? {};
@@ -333,6 +335,18 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
         toParentId: "fam-cola",
         via: "import",
       });
+    });
+
+    it("W-1504 R9 (#4702 R-588 Q6): a support-run regroup hands the impersonator to the move", async () => {
+      await service.importProducts(csv(",S1,,,Acme Cola,12oz,,"), "user-1", {
+        impersonatedBy: "sa-1",
+      });
+      expect(productsService.assignToParent).toHaveBeenCalledWith(
+        "p1",
+        "fam-cola",
+        "12oz",
+        expect.objectContaining({ via: "import", actorId: "user-1", impersonatedBy: "sa-1" }),
+      );
     });
 
     it("by id (no SKU in the file): the id is the stable key", async () => {
@@ -1222,6 +1236,15 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       expect(Buffer.isBuffer(jobs.enqueue.mock.calls[0][0].buffer)).toBe(true);
       expect(productsService.assignToParent).not.toHaveBeenCalled();
       expect(auditService.log).not.toHaveBeenCalled();
+    });
+
+    it("W-1504 R9 (#4702 R-588 Q2): a support-run apply queues the impersonator with the job", async () => {
+      await apply(regroupFile(IMPORT_FAMILY_SYNC_MAX_ROWS + 1), { impersonatedBy: "sa-1" });
+      expect(jobs.enqueue).toHaveBeenCalledTimes(1);
+      expect(jobs.enqueue.mock.calls[0][0]).toMatchObject({
+        userId: "user-1",
+        impersonatedBy: "sa-1",
+      });
     });
 
     it("the preview of the same file stays synchronous", async () => {

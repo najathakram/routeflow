@@ -5,24 +5,26 @@ import Link from "next/link";
 import { Plus, Eye, Pencil, Send, PackageCheck, ChevronDown, ChevronUp } from "lucide-react";
 import { Badge, Button, EmptyState, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
+import {
+  PO_SEND_WORDS,
+  PURCHASE_ORDER_STATUS_VALUES,
+  poSendTo,
+  type PurchaseOrderStatus,
+} from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
-import {
-  usePurchaseOrders,
-  usePurchaseOrder,
-  useSendPurchaseOrder,
-  useClosePurchaseOrder,
-} from "@/lib/api/inventory";
+import { usePurchaseOrders, usePurchaseOrder, useClosePurchaseOrder } from "@/lib/api/inventory";
 import type { POStatus, PurchaseOrder, Supplier } from "./purchase-orders-shared";
 import { CreatePOModal } from "./PurchaseOrdersCreateModal";
 import { ReceivePOModal } from "./PurchaseOrdersReceiveModal";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import { isEditable } from "./purchase-orders-edit";
 import { PurchaseOrderReadOnlyLines } from "./PurchaseOrderReadOnlyLines";
+import { SendPurchaseOrderDialog, type SendablePurchaseOrder } from "./SendPurchaseOrderDialog";
 
 export function poStatusBadge(status: POStatus) {
   const map: Record<
-    POStatus,
+    PurchaseOrderStatus,
     { variant: "neutral" | "info" | "warning" | "success"; label: string }
   > = {
     DRAFT: { variant: "neutral", label: "Draft" },
@@ -30,6 +32,7 @@ export function poStatusBadge(status: POStatus) {
     PARTIAL: { variant: "warning", label: "Partial" },
     RECEIVED: { variant: "success", label: "Received" },
     CLOSED: { variant: "neutral", label: "Closed" },
+    CANCELLED: { variant: "neutral", label: "Cancelled" },
   };
   const cfg = map[status] ?? { variant: "neutral", label: status };
   return <Badge variant={cfg.variant} label={cfg.label} />;
@@ -53,7 +56,6 @@ function PODetailRow({
   onReceive: (po: PurchaseOrder) => void;
 }) {
   const { data: po, isLoading } = usePurchaseOrder(poId);
-  const sendPO = useSendPurchaseOrder();
   const closePO = useClosePurchaseOrder();
   const { toast } = useToast();
   const catalogById = React.useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
@@ -89,21 +91,7 @@ function PODetailRow({
 
           {/* Actions */}
           <div className="flex gap-2">
-            {po.status === "DRAFT" && (
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={sendPO.isPending}
-                onClick={() =>
-                  sendPO.mutate(po.id, {
-                    onSuccess: () => toast({ title: "PO sent.", variant: "success" }),
-                    onError: () => toast({ title: "Failed to send PO.", variant: "error" }),
-                  })
-                }
-              >
-                <Send className="h-3 w-3 mr-1" /> Send
-              </Button>
-            )}
+            {po.status === "DRAFT" && <SendPOButton po={po as PurchaseOrder} labelled />}
             {(po.status === "SENT" || po.status === "PARTIAL") && (
               <Button size="sm" variant="secondary" onClick={() => onReceive(po as PurchaseOrder)}>
                 <PackageCheck className="h-3 w-3 mr-1" /> Receive
@@ -232,7 +220,7 @@ export function PurchaseOrdersTab({
           className="rounded border border-surface-border px-3 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
         >
           <option value="">All statuses</option>
-          {(["DRAFT", "SENT", "PARTIAL", "RECEIVED", "CLOSED"] as POStatus[]).map((s) => (
+          {PURCHASE_ORDER_STATUS_VALUES.map((s) => (
             <option key={s} value={s}>
               {s.charAt(0) + s.slice(1).toLowerCase()}
             </option>
@@ -394,7 +382,7 @@ export function PurchaseOrdersTab({
                             <Pencil className="h-4 w-4" />
                           </button>
                         )}
-                        {po.status === "DRAFT" && <SendPOButton poId={po.id} />}
+                        {po.status === "DRAFT" && <SendPOButton po={po} />}
                         {(po.status === "SENT" || po.status === "PARTIAL") && (
                           <button
                             onClick={() => setReceivePO(po)}
@@ -487,23 +475,51 @@ export function PurchaseOrdersTab({
   );
 }
 
-// Small inline component to avoid hooks-in-callback issues
-function SendPOButton({ poId }: { poId: string }) {
-  const sendPO = useSendPurchaseOrder();
-  const { toast } = useToast();
+/**
+ * W-1477 S3b: Send to supplier opens the send dialog (the address can be changed for this one send). With no supplier
+ * email it is disabled and says why. `labelled` is the expanded row's text button; otherwise the row's icon button.
+ */
+function SendPOButton({ po, labelled = false }: { po: SendablePurchaseOrder; labelled?: boolean }) {
+  const [open, setOpen] = React.useState(false);
+  const to = poSendTo(po);
+  const whyId = `po-send-why-${po.id}`;
+  const why = to ? null : (
+    <span id={whyId} className="sr-only">
+      {PO_SEND_WORDS.noEmail}
+    </span>
+  );
+  const dialog = open ? (
+    <SendPurchaseOrderDialog po={po} open={open} onClose={() => setOpen(false)} />
+  ) : null;
+  if (labelled)
+    return (
+      <>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!to}
+          aria-describedby={to ? undefined : whyId}
+          onClick={() => setOpen(true)}
+        >
+          <Send className="h-3 w-3 mr-1" /> {PO_SEND_WORDS.send}
+        </Button>
+        {why}
+        {dialog}
+      </>
+    );
   return (
-    <button
-      onClick={() =>
-        sendPO.mutate(poId, {
-          onSuccess: () => toast({ title: "PO sent.", variant: "success" }),
-          onError: () => toast({ title: "Failed to send PO.", variant: "error" }),
-        })
-      }
-      title="Send"
-      disabled={sendPO.isPending}
-      className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy disabled:opacity-50"
-    >
-      <Send className="h-4 w-4" />
-    </button>
+    <>
+      <button
+        onClick={() => setOpen(true)}
+        title={PO_SEND_WORDS.send}
+        disabled={!to}
+        aria-describedby={to ? undefined : whyId}
+        className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy disabled:opacity-50"
+      >
+        <Send className="h-4 w-4" />
+      </button>
+      {why}
+      {dialog}
+    </>
   );
 }

@@ -63,12 +63,15 @@ function renderRaw(call: any[]): { text: string; values: unknown[] } {
 describe("SA-740 §1: captureInTx source sale + locks", () => {
   let service: InlineReturnsService;
   let prisma: ReturnType<typeof createMockPrisma>;
-  let quote: { priceInlineReturn: jest.Mock };
+  let quote: { priceInlineReturn: jest.Mock; gapOrderIdsForCapture: jest.Mock };
 
   beforeEach(async () => {
     prisma = createMockPrisma();
     wireStockHelper(prisma);
-    quote = { priceInlineReturn: jest.fn().mockResolvedValue(PRICED) };
+    quote = {
+      gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+      priceInlineReturn: jest.fn().mockResolvedValue(PRICED),
+    };
     prisma.order.findFirst.mockResolvedValue({
       id: "ord-carrying",
       customerId: "cust-1",

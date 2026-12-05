@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,6 +30,7 @@ const {
   tokenize,
   mergedFromView,
   confirmMerge,
+  builderRecordArgs,
 } = postMod;
 const { evaluateGate, nextBlockState, missingHash, pendingMergeOpen } = await import(
   pathToUrl(STOP)
@@ -80,6 +82,73 @@ test("detect: chained git add . && git push", () => {
   const out = detect("git add . && git push origin feat/y");
   assert.equal(out.length, 1);
   assert.equal(out[0].refspec, "feat/y");
+});
+
+// The PowerShell tool is the default shell on the Windows PC: its pushes must count too.
+const ps = (cmd, res = {}) => detectOpsActions(cmd, res, "powershell");
+const refspecs = (acts) => acts.map((a) => a.refspec ?? `${a.action}:${a.number}`);
+
+test("detect (powershell): if ($?) { git push } and if/else blocks", () => {
+  assert.deepEqual(refspecs(ps("git add .; if ($?) { git push -u origin feat/x }")), ["feat/x"]);
+  assert.deepEqual(
+    refspecs(
+      ps('if ($LASTEXITCODE -eq 0) { git push origin feat/y } else { Write-Host "no push" }'),
+    ),
+    ["feat/y"],
+  );
+  assert.deepEqual(refspecs(ps("try { git push origin feat/t } catch { }")), ["feat/t"]);
+});
+
+test("detect (powershell): backtick continuation, call operator and a git.exe path", () => {
+  assert.deepEqual(refspecs(ps("git push `\n  origin feat/z")), ["feat/z"]);
+  assert.deepEqual(refspecs(ps("& git push origin feat/w")), ["feat/w"]);
+  assert.deepEqual(refspecs(ps('& "C:\\Program Files\\Git\\cmd\\git.exe" push origin feat/v')), [
+    "feat/v",
+  ]);
+});
+
+test("detect (powershell): quoted text and braces inside quotes are never a push", () => {
+  assert.deepEqual(ps('Write-Host "git push origin x"'), []);
+  assert.deepEqual(ps("Write-Host '{ git push origin x }'"), []);
+  assert.deepEqual(ps('Write-Host "{ git push origin x }"'), []);
+});
+
+test("detect (powershell): gh pr merge inside a block is a candidate", () => {
+  assert.deepEqual(refspecs(ps("if ($?) { gh pr merge 3515 --squash }", SILENT)), ["merge:3515"]);
+});
+
+test("detect (bash): then / do / else keywords do not hide a push", () => {
+  assert.deepEqual(refspecs(detect("if git diff --quiet; then git push origin feat/u; fi")), [
+    "feat/u",
+  ]);
+  assert.deepEqual(refspecs(detect("for i in 1; do git push origin feat/d; done")), ["feat/d"]);
+  assert.deepEqual(
+    refspecs(detect("[ -n x ] || echo a; if false; then :; else git push origin feat/e; fi")),
+    ["feat/e"],
+  );
+});
+
+test("detect: a push run through the heavy-slot wrapper or env is still a push", () => {
+  assert.deepEqual(
+    refspecs(
+      detect(
+        "RF_HEAVY_SLOT_PRIORITY=high node scripts/heavy-slot.mjs run --label push --cwd . -- git push -u origin feat/autopay-x 2>&1 | tail -5",
+      ),
+    ),
+    ["feat/autopay-x"],
+  );
+  assert.deepEqual(
+    refspecs(
+      ps(
+        "node C:\\ClaudeCode\\wt\\a\\scripts\\heavy-slot.mjs run --label push -- git push origin feat/p",
+      ),
+    ),
+    ["feat/p"],
+  );
+  assert.deepEqual(refspecs(detect("env SKIP_VERIFY=1 git push origin feat/env")), ["feat/env"]);
+  // the wrapper running something else is not a push
+  assert.deepEqual(detect("node scripts/heavy-slot.mjs run --label verify -- npm run verify"), []);
+  assert.deepEqual(detect("node scripts/heavy-slot.mjs status"), []);
 });
 
 test("detect: interrupted, delete, dry-run and tag pushes are not actions", () => {
@@ -1180,14 +1249,75 @@ test("post-push hook: quoted env assignment and pipe parse as a push", rfOnly, (
   assert.equal(readActions(actionsFile(env.home, "sess-env")).length, 1);
 });
 
-test("post-push hook: background calls record nothing", rfOnly, () => {
+test("post-push hook: a PowerShell-tool push is recorded like a Bash one", rfOnly, () => {
+  const env = mkEnv();
+  const repo = tempRepo(RF_URL);
+  trackHead(repo);
+  const input = JSON.stringify({
+    session_id: "sess-ps",
+    cwd: repo,
+    tool_name: "PowerShell",
+    tool_input: { command: "git add .; if ($?) { git push -u origin feat/hook-test }" },
+    tool_response: { stdout: "", stderr: "", interrupted: false },
+  });
+  assert.equal(run(POST, env, input).status, 0);
+  const acts = readActions(actionsFile(env.home, "sess-ps"));
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].branch, "feat/hook-test");
+});
+
+test(
+  "post-push hook: a background push is recorded once its tracking ref reaches the pushed sha",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    const input = JSON.stringify({
+      session_id: "sess-bgw",
+      cwd: repo,
+      tool_name: "Bash",
+      tool_input: {
+        command:
+          "node scripts/heavy-slot.mjs run --label push -- git push -u origin feat/hook-test",
+        run_in_background: true,
+      },
+      tool_response: {},
+    });
+    const fast = { RF_AWAIT_PUSH_POLL_MS: "100", RF_AWAIT_PUSH_MAX_MS: "20000" };
+    assert.equal(run(POST, env, input, fast).status, 0);
+    const file = actionsFile(env.home, "sess-bgw");
+    assert.equal(existsSync(file), false, "nothing yet: the push is still waiting for its slot");
+    trackHead(repo); // the wrapper's push lands
+    assert.ok(await waitFor(() => existsSync(file) && readActions(file).length === 1, 15000));
+    const [a] = readActions(file);
+    assert.equal(a.kind, "push");
+    assert.equal(a.branch, "feat/hook-test");
+    assert.equal(a.sha, gitIn(repo, "rev-parse", "HEAD"));
+  },
+);
+
+test("post-push hook: a background push that never lands records nothing", rfOnly, async () => {
+  const env = mkEnv();
+  const repo = tempRepo(RF_URL);
+  const input = JSON.stringify({
+    session_id: "sess-bgn",
+    cwd: repo,
+    tool_input: { command: "git push origin feat/hook-test", run_in_background: true },
+    tool_response: {},
+  });
+  run(POST, env, input, { RF_AWAIT_PUSH_POLL_MS: "50", RF_AWAIT_PUSH_MAX_MS: "400" });
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(existsSync(actionsFile(env.home, "sess-bgn")), false);
+});
+
+test("post-push hook: background calls that are not pushes record nothing", rfOnly, () => {
   const env = mkEnv();
   const repo = tempRepo(RF_URL);
   trackHead(repo);
   const input = JSON.stringify({
     session_id: "sess-bg",
     cwd: repo,
-    tool_input: { command: "git push origin feat/hook-test", run_in_background: true },
+    tool_input: { command: "gh pr merge 3515 --squash", run_in_background: true },
     tool_response: {},
   });
   assert.equal(run(POST, env, input).status, 0);
@@ -1488,5 +1618,191 @@ test(
         false,
         sid,
       );
+  },
+);
+
+test(
+  "post-push hook: the push recorder starts in the session's tree, so the event keeps its lane",
+  rfOnly,
+  async () => {
+    // Run through ops-run, the hook lives in the ops tree; a recorder started there loses the lane.
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    trackHead(repo);
+    const seen = join(env.root, "recorder.json");
+    const fakeRf = join(env.root, "fake-rf.mjs");
+    writeFileSync(
+      fakeRf,
+      "import { writeFileSync } from 'node:fs';\n" +
+        `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n`,
+    );
+    const r = run(POST, env, postIn("sess-lane", repo, "git push -u origin feat/hook-test"), {
+      RF_ACTOR: "",
+      RF_OPS_RF: fakeRf,
+    });
+    assert.equal(r.status, 0);
+    assert.ok(await waitFor(() => existsSync(seen)), "the recorder ran");
+    const got = JSON.parse(readFileSync(seen, "utf8"));
+    assert.equal(realpathSync(got.cwd), realpathSync(repo));
+    assert.deepEqual(got.args.slice(0, 2), ["event", "push"]);
+  },
+);
+
+// ── builder record (scripts/fleet/record-builder.mjs) ───────────────────────
+test("builderRecordArgs: a verified push and gh pr create name the session; anything else none", () => {
+  const sess = "8696afc9-0322-4d7d-af76-5ecb11bb2d1a";
+  assert.deepEqual(
+    builderRecordArgs({ kind: "push" }, { branch: "infra/x", sha: "a".repeat(40) }, sess),
+    ["--branch", "infra/x", "--sha", "a".repeat(40), "--session", sess],
+  );
+  assert.deepEqual(builderRecordArgs({ kind: "pr", action: "create", number: 12 }, null, sess), [
+    "--pr",
+    "12",
+    "--session",
+    sess,
+  ]);
+  assert.equal(builderRecordArgs({ kind: "pr", action: "merge", number: 12 }, null, sess), null);
+  assert.equal(
+    builderRecordArgs({ kind: "push" }, { branch: "master", sha: "a".repeat(40) }, sess),
+    null,
+  );
+  assert.equal(builderRecordArgs({ kind: "push" }, { branch: "x", sha: "a".repeat(40) }, ""), null);
+  assert.equal(builderRecordArgs({ kind: "pr", action: "create", number: null }, null, sess), null);
+});
+
+// ── R-709: pushes the reader showed going unrecorded ──
+const pushes = (cmd, shell = "bash") =>
+  postMod.detectOpsActions(cmd, {}, shell).filter((a) => a.kind === "push");
+
+test("R-709 #1: a PowerShell here-string or a comment with an apostrophe does not hide the push", () => {
+  for (const cmd of [
+    "$m = @'\nit's a \"note\"\n'@\ngit push origin feat/x",
+    '$m = @"\nit\'s $x\n"@\ngit push origin feat/x',
+    "# don't forget\ngit push origin feat/x",
+    "<# it's a\nblock #>\ngit push origin feat/x",
+    "git push origin feat/x # it's done",
+  ]) {
+    const p = pushes(cmd, "powershell");
+    assert.equal(p.length, 1, cmd);
+    assert.equal(p[0].refspec, "feat/x", cmd);
+  }
+});
+
+test("R-709 #3: a push after $( ... ), including the house heredoc commit form, is seen", () => {
+  const heredoc = [
+    "git commit -q -F - -m \"$(cat <<'EOF'",
+    "fix(x): it's (really) done",
+    "EOF",
+    ')" && git push origin feat/x',
+  ].join("\n");
+  for (const cmd of [
+    heredoc,
+    "echo $(date) && git push origin feat/x",
+    'X="$(git rev-parse HEAD)"; git push origin feat/x',
+  ]) {
+    const p = pushes(cmd);
+    assert.equal(p.length, 1, cmd);
+    assert.equal(p[0].refspec, "feat/x", cmd);
+  }
+});
+
+test("R-709 #4: cd, Set-Location and pushd move the push's directory like git -C", () => {
+  assert.equal(
+    pushes("cd C:/ClaudeCode/wt/x && git push origin feat/x")[0].dir,
+    "C:/ClaudeCode/wt/x",
+  );
+  assert.equal(pushes("cd /a && cd b && git -C c push origin feat/x")[0].dir, "/a/b/c");
+  assert.equal(pushes("pushd /a; git push origin feat/x")[0].dir, "/a");
+  assert.equal(
+    pushes("Set-Location C:\\ClaudeCode\\wt\\x; git push origin feat/x", "powershell")[0].dir,
+    "C:\\ClaudeCode\\wt\\x",
+  );
+  assert.equal(
+    pushes("Set-Location -Path 'C:/wt/y'; git push origin feat/x", "powershell")[0].dir,
+    "C:/wt/y",
+  );
+  assert.equal(
+    pushes("Push-Location C:/wt/z; git push origin feat/x", "powershell")[0].dir,
+    "C:/wt/z",
+  );
+  assert.deepEqual(pushes("Pop-Location; git push origin feat/x", "powershell"), []);
+  // a cd whose target the hook cannot know: the push is not checked anywhere (never a false record)
+  assert.deepEqual(pushes('cd "$WT" && git push origin feat/x'), []);
+  assert.deepEqual(pushes("cd - && git push origin feat/x"), []);
+  assert.equal(pushes("git push origin feat/x")[0].dir, undefined);
+});
+
+const bgIn = (sid, repo, command) =>
+  JSON.stringify({
+    session_id: sid,
+    cwd: repo,
+    tool_name: "Bash",
+    tool_input: { command, run_in_background: true },
+    tool_response: {},
+  });
+
+test(
+  "R-709 #2: a background commit+push is recorded with the sha that lands, not HEAD at hook time",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    trackHead(repo); // the branch is already pushed: HEAD at hook time equals the tracking ref
+    const fast = { RF_AWAIT_PUSH_POLL_MS: "100", RF_AWAIT_PUSH_MAX_MS: "20000" };
+    const cmd = "git commit --allow-empty -m next && git push origin feat/hook-test";
+    assert.equal(run(POST, env, bgIn("sess-bgc", repo, cmd), fast).status, 0);
+    const file = actionsFile(env.home, "sess-bgc");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(existsSync(file), false, "the old tracking ref is not this push");
+    gitIn(repo, "commit", "-q", "--allow-empty", "-m", "next"); // the background commit
+    trackHead(repo); // and its push lands
+    assert.ok(await waitFor(() => existsSync(file) && readActions(file).length === 1, 15000));
+    assert.equal(readActions(file)[0].sha, gitIn(repo, "rev-parse", "HEAD"));
+  },
+);
+
+test(
+  "R-709 #2: a tracking ref that moves to a commit without the pushed sha records nothing",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    const fast = { RF_AWAIT_PUSH_POLL_MS: "50", RF_AWAIT_PUSH_MAX_MS: "1500" };
+    run(POST, env, bgIn("sess-bgu", repo, "git push origin feat/hook-test"), fast);
+    const other = gitIn(
+      repo,
+      "commit-tree",
+      "-m",
+      "unrelated",
+      gitIn(repo, "rev-parse", "HEAD^{tree}"),
+    );
+    gitIn(repo, "update-ref", "refs/remotes/origin/feat/hook-test", other);
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(existsSync(actionsFile(env.home, "sess-bgu")), false);
+  },
+);
+
+test(
+  "R-708 #1 on the waiter: a background push's recorder starts in the session's tree",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    const seen = join(env.root, "recorder.json");
+    const fakeRf = join(env.root, "fake-rf.mjs");
+    writeFileSync(
+      fakeRf,
+      "import { writeFileSync } from 'node:fs';\n" +
+        `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ cwd: process.cwd() }));\n`,
+    );
+    const extra = {
+      RF_AWAIT_PUSH_POLL_MS: "100",
+      RF_AWAIT_PUSH_MAX_MS: "20000",
+      RF_OPS_RF: fakeRf,
+    };
+    run(POST, env, bgIn("sess-bgl", repo, "git push origin feat/hook-test"), extra);
+    trackHead(repo);
+    assert.ok(await waitFor(() => existsSync(seen), 15000));
+    assert.equal(realpathSync(JSON.parse(readFileSync(seen, "utf8")).cwd), realpathSync(repo));
   },
 );

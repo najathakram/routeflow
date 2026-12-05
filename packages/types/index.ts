@@ -130,6 +130,7 @@ export * from "./trip-grouping";
 export * from "./internal-email";
 export * from "./stock-count-commit-copy";
 export * from "./api/stock-count";
+export * from "./api/stock-reset";
 
 // ─── Post-delivery invoice prompt (#2089) ─────────────────────────────────────
 
@@ -149,9 +150,11 @@ export * from "./unvoid-amended-period";
 export * from "./order-line-backorder";
 export * from "./invoice-line-code";
 export * from "./invoice-status-tone"; // W-1470: the one invoice status table (tone, staff word, buyer word, legend)
+export * from "./invoice-status-two-fact"; // W-1470 PR-3: the two-fact invoice status (SA-1554), one reader for web and mobile
 export * from "./piece-synonyms";
 export * from "./api/enums";
 export * from "./api/invoice-account"; // SA-1197: the invoice account block rows + its one label map
+export * from "./api/invoice-template"; // W-1486: the one list of invoice template sections + the invoice settings DTO
 export * from "./api/payment-receipt"; // SA-1208 D1: the read-only receipt view (types and one pure label helper)
 export * from "./api/product-count";
 export * from "./api/billing";
@@ -162,12 +165,14 @@ export * from "./api/orders";
 export * from "./api/payment-key";
 export * from "./api/payment-ref";
 export * from "./payment-ref-copy";
+export * from "./payment-method-copy";
 export * from "./credit-over-limit-copy";
 export * from "./counter-copy";
 export * from "./order-route-stop-copy";
 export * from "./counter-default-tender";
 export * from "./no-longer-fits-copy";
 export * from "./api/purchase-orders";
+export * from "./po-send-copy";
 export * from "./api/customers";
 export * from "./api/statement";
 export * from "./api/products";
@@ -184,6 +189,8 @@ export * from "./api/decimal";
 export * from "./api/buyer";
 export * from "./api/misc";
 export * from "./api/invoices";
+export * from "./api/update-from-order";
+export * from "./api/order-edit-invoice-out-of-step";
 export * from "./api/crm";
 export * from "./api/checks";
 export * from "./api/features";
@@ -214,6 +221,9 @@ export * from "./api/credit-words"; // SA-1211 A1.4: the one word for credit
 export * from "./api/receipt";
 export * from "./api/counter-quick-keys";
 export * from "./api/nav-layout";
+export * from "./api/list-screens"; // SA-1300: list kit registry and stored column choice
+export * from "./api/list-page-size"; // IF-9b: rows per page (person, then business default, then 20)
+export * from "./api/invoice-start-mode"; // IF-1b: how a new invoice starts (chooser or sale)
 export * from "./api/import";
 export * from "./api/analytics-insights";
 export * from "./api/fulfilment-methods";
@@ -227,6 +237,7 @@ export * from "./api/order-tracking";
 export * from "./api/onboarding";
 export * from "./api/order-tracking-view";
 export * from "./api/error-codes";
+export * from "./api/audit-events";
 export * from "./api/app-links";
 export * from "./api/ai-allowance";
 export * from "./api/policies";
@@ -237,6 +248,7 @@ export * from "./api/rf-invoices";
 export * from "./api/tenant-zone";
 export * from "./api/permissions";
 export * from "./api/staff-capabilities";
+export * from "./api/payment-preview";
 export * from "./payment-terms";
 export * from "./api/surface-access";
 
@@ -305,4 +317,8 @@ export * from "./api/stock-availability";
 export * from "./api/stock-position";
 export * from "./stop-completion-key";
 export * from "./api/discount-tax-base";
+export * from "./api/invoice-text-field"; // B1579: a cleared prefilled note or terms sends ""
 export * from "./api/product-name";
+
+// SA-1551 (row 38): the one receivables reader shared contract (kinds, aging buckets, row and summary DTOs).
+export * from "./api/receivables";

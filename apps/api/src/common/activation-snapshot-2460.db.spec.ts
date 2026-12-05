@@ -26,6 +26,7 @@ import { NO_SNAPSHOT_BEFORE_Y4A } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { SubscriptionMutationService } from "../billing/subscription-mutation.service";
+import { SUBSCRIBE_YEARLY_PLAN_MESSAGE } from "../billing/subscribe-cycle-guard";
 import { BillingEventService } from "../billing/billing-event.service";
 import { MrrService, isPayingRow } from "../billing/mrr.service";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
@@ -202,6 +203,7 @@ describeDb(
         planKey: string | null;
         basePriceSnapshot: number | null;
         cycle?: "MONTHLY" | "ANNUAL";
+        billingInterval?: "month" | "year";
       },
     ): Promise<string> {
       const slug = assertTestTenant(
@@ -220,6 +222,7 @@ describeDb(
             basePriceSnapshot: sub.basePriceSnapshot,
             discount: 0,
             ...(sub.cycle ? { cycle: sub.cycle } : {}),
+            ...(sub.billingInterval ? { billingInterval: sub.billingInterval } : {}),
           },
         });
       }
@@ -402,18 +405,47 @@ describeDb(
 
     // SA-464a condition: subscribe()'s re-entry nets against the snapshot its LOCKED re-read selects
     // (the select #2460 added) — executed here on real Postgres, not a mock. An ACTIVE NULL-snapshot
-    // row re-choosing its plan (a cycle switch, which the B58 guard allows) books the full new price.
+    // row re-choosing its plan books the full new price.
+    // SA-1349: the row is month+ANNUAL, left by a past catch-up and billed monthly, so SA-1347's
+    // yearly-row refusal lets it through. B58 passes because periodEnd is null (the shape subscribe()
+    // heals), not because of the cycle. The case also pins `billingInterval` in both of subscribe()'s
+    // selects (pre-tx and under the lock): drop either and the row reads "year" and is refused (409).
     it("subscribe() re-choice on an ACTIVE NULL-snapshot row books the full new price; figures re-agree", async () => {
       const id = await makeTenant("resub", TenantStatus.ACTIVE, {
         planKey: "STARTER",
         basePriceSnapshot: null,
         cycle: "ANNUAL",
+        billingInterval: "month",
       });
       expect(await figures(id)).toEqual({ snapshot: 0, ledger: 0 });
 
       await mutation.subscribe(id, { planKey: "GROWTH", cycle: "MONTHLY" } as any, "admin-2460");
 
       expect(await figures(id)).toEqual({ snapshot: price.GROWTH, ledger: price.GROWTH });
+    });
+
+    it("SA-1347 red 3 on Postgres: a staff yearly row (cycle ANNUAL, no interval) re-choosing MONTHLY is refused and writes nothing", async () => {
+      const id = await makeTenant("resubyr", TenantStatus.ACTIVE, {
+        planKey: "STARTER",
+        basePriceSnapshot: null,
+        cycle: "ANNUAL",
+      });
+      expect(await figures(id)).toEqual({ snapshot: 0, ledger: 0 });
+
+      await expect(
+        mutation.subscribe(id, { planKey: "GROWTH", cycle: "MONTHLY" } as any, "admin-2460"),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: "SUBSCRIBE_YEARLY_PLAN", message: SUBSCRIBE_YEARLY_PLAN_MESSAGE },
+      });
+
+      expect(await figures(id)).toEqual({ snapshot: 0, ledger: 0 });
+      expect(
+        await prisma.tenantSubscription.findUniqueOrThrow({
+          where: { tenantId: id },
+          select: { planKey: true, basePriceSnapshot: true, cycle: true },
+        }),
+      ).toEqual({ planKey: "STARTER", basePriceSnapshot: null, cycle: "ANNUAL" });
     });
 
     // #2522 / SA-464f: a renewal of an already-paying row that also switches plan is a ranked plan

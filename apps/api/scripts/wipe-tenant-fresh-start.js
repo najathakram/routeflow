@@ -3,6 +3,7 @@
 //
 // KEEPS: Tenant row, TenantConfig, TenantGoogleOAuth, TenantSubscription,
 //        TenantAddon, SystemConfig, User (operator login), UserPreference,
+//        StaffRole + SurfaceLayout (W-1496 T3a: roles and saved layouts survive a wipe; not in NUKE_MODELS),
 //        Driver, MileageRate, BuyerAccount + BuyerRefreshToken (platform-shared,
 //        only the link to this tenant's customers is severed via CustomerLink).
 //

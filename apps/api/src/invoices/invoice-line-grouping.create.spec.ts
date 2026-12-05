@@ -116,6 +116,18 @@ describe("createInvoiceFromOrder stamps the label on every created line", () => 
     });
     expect(createdLabels()).toEqual(["Beverages", "Tobacco"]);
   });
+
+  it("a create with no tenant at all is refused with the coded error, before any seed read or invoice", async () => {
+    (prisma.getTenantId as jest.Mock).mockReturnValue(null);
+    await expect(service.createInvoiceFromOrderWithTenant("ord-1", null)).rejects.toMatchObject({
+      response: { code: "SYSTEM_CONFIG_TENANT_REQUIRED" },
+    });
+    const seedReads = (prisma.systemConfig.findFirst as jest.Mock).mock.calls.filter(
+      ([a]) => a?.where?.key === "invoice.showCategorySections",
+    );
+    expect(seedReads).toHaveLength(0);
+    expect(db.invoiceItems).toHaveLength(0);
+  });
 });
 
 describe("(ii) InvoicesService.create stamps the label on every created line", () => {

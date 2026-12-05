@@ -1,4 +1,5 @@
-import { IsDateString, IsOptional, IsString, MaxLength } from "class-validator";
+import { IsDateString, IsOptional, IsString } from "class-validator";
+import { IsPaymentTerm } from "../payment-terms";
 
 /**
  * WP3: narrow post-issue correction of exactly these four fields — never
@@ -8,7 +9,8 @@ import { IsDateString, IsOptional, IsString, MaxLength } from "class-validator";
  */
 export class UpdateInvoiceTermsDto {
   @IsOptional() @IsDateString() dueDate?: string;
-  @IsOptional() @IsString() @MaxLength(40) paymentTermsLabel?: string;
+  /** W-1487 item 22: a preset, a custom "Net N" (1-365), or "" to clear. */
+  @IsOptional() @IsPaymentTerm({ allowEmpty: true }) paymentTermsLabel?: string;
   @IsOptional() @IsString() referenceNumber?: string;
   @IsOptional() @IsString() subject?: string;
 }

@@ -36,6 +36,7 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
   isSpecialTier,
   computeInvoiceLineTotal,
@@ -595,6 +596,24 @@ export default function EditInvoicePage() {
     discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
   });
 
+  // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
+  const leave = useRecordLeaveGuard({
+    what: "invoice",
+    ready: initialized,
+    value: {
+      issueDate,
+      dueDate,
+      discount,
+      shippingFee,
+      notes,
+      terms,
+      paymentTermsLabel,
+      referenceNumber,
+      subject,
+      items,
+    },
+  });
+
   // ── Item helpers ──────────────────────────────────────────────────────────────
 
   function updateItem(key: string, patch: Partial<LineItemState>) {
@@ -665,8 +684,8 @@ export default function EditInvoicePage() {
       dueDate: dueDate || undefined,
       discount: invDiscount,
       shippingFee: shipping,
-      notes: notes.trim() || undefined,
-      terms: terms.trim() || undefined,
+      notes: notes.trim(), // B1579: "" clears (W-663), as mobile edit already does
+      terms: terms.trim(),
       // Sent even when empty: "" is how this form CLEARS a stale label /
       // reference / subject (the server maps it to null). Collapsing them to
       // undefined would leave the old "Net 30" on an invoice whose due date the
@@ -715,7 +734,7 @@ export default function EditInvoicePage() {
           description: "Draft invoice has been saved.",
           variant: "success",
         });
-        router.push(`/invoices/${id}`);
+        leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`));
       },
       onError: (err: any) => {
         if (rw.handle(err, handleSubmit)) return; // row 510
@@ -1267,6 +1286,7 @@ export default function EditInvoicePage() {
         initialSku={createProductInitialSku}
       />
       {rw.dialog}
+      {leave.dialog}
     </div>
   );
 }
