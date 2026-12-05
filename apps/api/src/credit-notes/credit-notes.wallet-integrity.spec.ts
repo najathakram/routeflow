@@ -405,6 +405,12 @@ describe("CreditNotesService — create() refuses VOID/WRITTEN_OFF source invoic
 // (R5, REG-B66)
 // ─────────────────────────────────────────────────────────────────────────
 
+/** W-1504 PR-2: the void takes its why (required); a system actor, no reason. */
+const SYSTEM_WHY = {
+  actor: { userId: null, impersonatedBy: null, via: "SYSTEM" as const },
+  reason: null,
+};
+
 describe("InvoicesService — voidInvoiceInTx caps/voids credit notes it sourced (F09 gate)", () => {
   let service: InvoicesService;
   let prisma: ReturnType<typeof createMockPrisma>;
@@ -439,9 +445,12 @@ describe("InvoicesService — voidInvoiceInTx caps/voids credit notes it sourced
         },
         { provide: RegulatedLedgerService, useValue: ledger },
         { provide: AuthorizationGuardService, useValue: {} },
-        // voidInvoiceInTx never touches this.creditNotes directly — the
-        // sourced-note capping is new logic INSIDE voidInvoiceInTx itself.
-        { provide: CreditNotesService, useValue: {} },
+        // The sourced-note capping is logic INSIDE the void core. W-1504 PR-2: voidInvoiceInTx now runs the wallet
+        // release itself (before the claim), so the release primitive is stubbed here: nothing applied, nothing back.
+        {
+          provide: CreditNotesService,
+          useValue: { releaseInvoiceCreditsInTx: jest.fn().mockResolvedValue([]) },
+        },
         { provide: MessagingService, useValue: {} },
         { provide: StorageService, useValue: {} },
         {
@@ -479,12 +488,15 @@ describe("InvoicesService — voidInvoiceInTx caps/voids credit notes it sourced
       calls.push(`creditNote.update:${args.where.id}`);
       return { id: args.where.id, ...args.data };
     });
-    prisma.invoice.findUnique.mockImplementation(async () => {
+    prisma.invoice.findUnique.mockImplementation(async (args: any) => {
+      // W-1504 PR-2: the void's before snapshot (a select read, first) is not the final read this oracle orders.
+      if (args?.select)
+        return { tenantId: "t-1", invoiceNumber: "INV-1", status: "SENT", total: 75, payments: [] };
       calls.push("invoice.findUnique:final");
       return { id: "inv-void-src-1", status: "VOID" };
     });
 
-    await service.voidInvoiceInTx(prisma as any, "inv-void-src-1", null);
+    await service.voidInvoiceInTx(prisma as any, "inv-void-src-1", null, SYSTEM_WHY);
 
     // Scoping oracle (test-plan T9 row): the capping loop must fetch ONLY the
     // notes this invoice sourced — a broader query would let the loop reach
@@ -520,7 +532,7 @@ describe("InvoicesService — voidInvoiceInTx caps/voids credit notes it sourced
       },
     ]);
 
-    await service.voidInvoiceInTx(prisma as any, "inv-void-src-2", null);
+    await service.voidInvoiceInTx(prisma as any, "inv-void-src-2", null, SYSTEM_WHY);
 
     expect(prisma.creditNote.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -564,7 +576,7 @@ describe("InvoicesService — voidInvoiceInTx caps/voids credit notes it sourced
       },
     ]);
 
-    await service.voidInvoiceInTx(prisma as any, "inv-void-src-4", null);
+    await service.voidInvoiceInTx(prisma as any, "inv-void-src-4", null, SYSTEM_WHY);
 
     // Positive half — RED today (`voidInvoiceInTx` never touches a credit
     // note), so this test cannot pass against an empty function body; it is

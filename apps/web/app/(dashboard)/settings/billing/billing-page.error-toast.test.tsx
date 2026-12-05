@@ -144,6 +144,20 @@ describe("BillingSettingsPage: the global error toast only yields to codes the p
     expect(globalToast).not.toHaveBeenCalled();
   });
 
+  // AUTOPAY-1 W1.8 (B1143): the page's own "turn off your add-ons" fallback is gone. The mapping stays while the API
+  // can raise the code; an empty message reads the plain failure sentence, never advice of our own.
+  it("W1.8 ADDON_BILLING_PENDING_CHECKOUT with no message: the plain failure sentence, no add-on advice", async () => {
+    mockPost.mockImplementation(() =>
+      reject(409, { code: API_ERROR_CODES.ADDON_BILLING_PENDING_CHECKOUT, message: "" }),
+    );
+    const { globalToast } = await completePayment();
+    expect(
+      await screen.findByText("We couldn't start checkout. Nothing was changed. Please try again."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/turn off your add-ons/i)).toBeNull();
+    expect(globalToast).not.toHaveBeenCalled();
+  });
+
   // F3: the window before the 1st 12:00Z. The page words it with FIXED copy and the browser-local time of
   // `retryAt` (a field, never the server's message); no second (global) toast.
   it("checkout refused with CHECKOUT_ANCHOR_WINDOW: fixed 'Checkout reopens at <local time>' copy, no raw server text, no generic toast", async () => {

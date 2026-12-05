@@ -24,7 +24,7 @@ No PQL, no custom properties, no webhooks, no cycle/module automation for ROAD �
 
 ## Daily / per-landing routine
 
-- **Session start**: `npm run plane:triage -- --brief` (also a `SessionStart` hook — unattended,
+- **Session start**: `npm run plane:triage -- --brief` (also a `SessionStart` hook; unattended,
   always exit 0, never blocks).
 - **Per landing**: write `local-assets/plane/ops/<date>-<slug>.json` (`{"ops":[...]}`, see
   `plane-apply.mjs --help`) → `plane:apply -- <file> --dry-run` to review → re-run for real →
@@ -56,13 +56,13 @@ exits 2 (it must write).
   unknown fails validation, 0 writes
 
 Shared client: `plane-client.mjs` (`createClient`) — every script above imports it; never a
-second HTTP client or a direct `fetch` to Plane.
+second HTTP client or a direct `fetch` to Plane. Bridge exits: `references/bridge.md`.
 
 ## Write budgets
 
 - **Manual** (intake/apply): ≤ 20/day, counted machine-wide (ledger under `machineRoot()`, not
   per-tree `repoRoot()`); over budget refuses (exit 3) unless `--over-budget "<reason>"`.
-- **`plane-sync.mjs --max-writes`**: default 250; explicit bulk: `plane:sync -- --max-writes
+- **`plane-sync.mjs --max-writes`**: default 250; bulk: `plane:sync -- --max-writes
 400`.
 - **Gate 5** (turn-end, non-blocking): `--max-writes 25`, never `--allow-branch`.
 
@@ -70,19 +70,19 @@ second HTTP client or a direct `fetch` to Plane.
 
 `plane-sync.mjs` writes ONLY on `master`/`main`, or with `--allow-branch`; otherwise it
 lists/diffs, zero POST/PATCH, exit 0. **Why**: a v1 Gate 5 hook run from a feature worktree
-created 282 live BUGS items (160 dupes) — hooks inherit session cwd/credentials, so writes stay
+created 282 live BUGS items (160 dupes); hooks inherit session cwd/credentials, so writes stay
 dry off the integration branch; never pass `--allow-branch` from an automated hook.
 
 ## Denylist
 
-`plane-denylist.json` — every outbound string is scanned before it is printed/written; a hit is
+`plane-denylist.json`: every outbound string is scanned before it is printed/written; a hit is
 dropped/failed, never printed. Patterns: tenant uuid, invoice number, email, connection string,
 jwt, `*.up.railway.app` host, api-key token.
 
 ## Classifier reality
 
 In auto mode, MCP `workitem`/`comment`/`relation` **create** passes; `workitem update` (state
-moves, field edits) does **not** — the classifier blocks it. State changes, comment-on-close,
+moves, field edits) is **blocked** by the classifier. State changes, comment-on-close,
 relation, archive: all go through `plane:apply`, never a live MCP update.
 
 ## Learning loop

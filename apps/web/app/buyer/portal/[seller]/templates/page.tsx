@@ -159,17 +159,6 @@ export default function BuyerTemplatesPage() {
   // Fixed copy only — a server message can carry ids or internals a buyer must never see.
   const [placeError, setPlaceError] = React.useState<string | null>(null);
 
-  // Redirect checks
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
-
   const handleReorder = async (templateId: string) => {
     setReorderingId(templateId);
     setPlaceError(null);

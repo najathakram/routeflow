@@ -31,6 +31,8 @@ const CALLER_FILES = [
   "apps/api/src/invoices/invoice-draft-return.ts",
   // SA-1508 A1-M1: the issued-edit epilogue re-snapshots ONLY the rows whose product or sale unit changed (row-scoped helpers).
   "apps/api/src/invoices/issued-invoice-edit.ts",
+  // W-1503 A4: the stop's cash writer (moved from InvoicesService.recordDeliveryPaymentInTx) freezes a DRAFT it issues.
+  "apps/api/src/invoices/delivery-payment-writer.ts",
 ];
 
 /** Directories whose non-spec source writes or computes money. */
@@ -190,6 +192,15 @@ describe("G1: the invoice unit never reaches a money writer", () => {
       expect(src.match(new RegExp("\\b" + n + "\\(", "g"))).toHaveLength(1);
   });
 
+  it("W-1503 A4: delivery-payment-writer.ts names only the catalog freeze and the base word, each at exactly 1 call site", () => {
+    const src = read("apps/api/src/invoices/delivery-payment-writer.ts");
+    expect(
+      [...new Set([...src.matchAll(new RegExp(CALLER.source, "g"))].map((m) => m[0]))].sort(),
+    ).toEqual(["freezeIssueUnitsFromCatalog", "writeIssueBaseLabels"]);
+    for (const n of ["freezeIssueUnitsFromCatalog", "writeIssueBaseLabels"])
+      expect(src.match(new RegExp(`\\b${n}\\(`, "g"))).toHaveLength(1);
+  });
+
   it("the owning services name ONLY the allowed helpers, and write the snapshot from exactly 5 call sites", () => {
     const ALLOWED = new Set([
       "resolveLiveDisplayUnits",
@@ -219,7 +230,7 @@ describe("G1: the invoice unit never reaches a money writer", () => {
       ).length;
     }
     expect([...named].filter((n) => !ALLOWED.has(n))).toEqual([]);
-    // markSent, the inline flip in createInvoiceFromOrderWithTenant, recordDeliveryPaymentInTx, and (SA-1508 A1-M1) the
+    // markSent, the inline flip in createInvoiceFromOrderWithTenant, the stop's cash writer (delivery-payment-writer.ts), and (SA-1508 A1-M1) the
     // issued-edit epilogue freezing the changed and new rows (W-1446: the ledger recordPayment no longer issues, so not 5)
     expect(writeCalls).toBe(4);
   });

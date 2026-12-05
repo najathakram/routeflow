@@ -180,7 +180,7 @@ describeDb("#2728 M1 catalog dual write — real Postgres", () => {
     const mapperSpy = jest.spyOn(productCatalogSync, "mapBarcodeUniqueViolation");
     try {
       for (let round = 0; round < 6; round += 1) {
-        const code = `9998887${round}${randomUUID().slice(0, 4)}`;
+        const code = `9998887${round}${randomUUID()}`;
         const attempt = (name: string) =>
           inTenant(tenantId, () =>
             service.create({

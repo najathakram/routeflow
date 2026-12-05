@@ -94,6 +94,12 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
       refs: ref("Order", m.orderId),
     }),
   },
+  "invoice.issued-out-of-step": {
+    entityType: "invoice",
+    area: "INVOICES",
+    label: "Invoice issued out of step with its order",
+    map: (m) => ({ after: snap(m, { reasons: "codes" }), refs: ref("Order", m.orderId) }),
+  },
   "invoice.deliberate-overpayment": {
     entityType: "invoice",
     area: "PAYMENTS",

@@ -28,6 +28,7 @@ describe("W-861: reopening a paid walk-in sale's invoice", () => {
     });
     prisma.invoice.findUnique.mockResolvedValue({
       id: "inv-1",
+      tenantId: "t-1", // W-1504 PR-2: the invoice.reopened row names its tenant
       orderId: "ord-1",
       customerId: "cust-1",
       status: "PAID",

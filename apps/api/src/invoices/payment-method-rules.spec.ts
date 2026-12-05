@@ -141,7 +141,8 @@ describe("W-1474 R3: staff method rules on record and edit", () => {
   });
 
   it("both refusals go through assertStaffPaymentMethod", () => {
-    const src = readFileSync(join(__dirname, "invoices.service.ts"), "utf8");
+    // C1b: the record and edit bodies moved from invoices.service.ts to invoice-payments.ts.
+    const src = readFileSync(join(__dirname, "invoice-payments.ts"), "utf8");
     expect(src).toMatch(/assertStaffPaymentMethod\(dto\.method, "record"\)/);
     expect(src).toMatch(/assertStaffPaymentMethod\(dto\.method, "edit"\)/);
     expect(() => assertStaffPaymentMethod("CASH", "record")).not.toThrow();

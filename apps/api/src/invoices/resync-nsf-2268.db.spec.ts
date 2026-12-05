@@ -3,7 +3,7 @@
  * used to BAIL on any invoice line with no orderItemId, so one bounced check's system NSF fee line
  * froze the invoice: after a later order edit its product line and totals stayed stale forever.
  * Now the NSF line is skipped by the partition (the shared `isNsfLine` predicate) and kept, as the
- * SAME row, by the rebuild (`preservedNsfLines`, #2242); the rest re-syncs, with the fee in the
+ * SAME row, by the rebuild (`keptLines`, #2242); the rest re-syncs, with the fee in the
  * subtotal and total and outside the tax.
  *
  * Real: PrismaService, InvoicesService, RegulatedLedgerService. The stubbed collaborators are the

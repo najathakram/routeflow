@@ -89,3 +89,31 @@ describe("BuyerPortalPage - invite not taken by the seller", () => {
     expect(screen.queryByTestId("invite-seller-unavailable-notice")).not.toBeInTheDocument();
   });
 });
+
+describe("BuyerPortalPage - link for a seller the buyer is not connected to", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    searchParams.delete("notice");
+  });
+  afterEach(() => searchParams.delete("notice"));
+
+  it("shows one calm status line when the guard sent the buyer here", async () => {
+    searchParams.set("notice", "seller-not-linked");
+    renderWithProviders(<BuyerPortalPage />);
+    const notice = await screen.findByTestId("seller-not-linked-notice", undefined, {
+      timeout: 15_000,
+    });
+    expect(notice).toHaveAttribute("role", "status");
+    expect(notice).toHaveTextContent("That link is for a seller you're not connected to.");
+  });
+
+  it.each([
+    ["none", null],
+    ["another value", "something-else"],
+  ])("shows nothing for %s", async (_label, value) => {
+    if (value) searchParams.set("notice", value);
+    renderWithProviders(<BuyerPortalPage />);
+    await screen.findByRole("button", { name: /connect to a seller/i }, { timeout: 15_000 });
+    expect(screen.queryByTestId("seller-not-linked-notice")).not.toBeInTheDocument();
+  });
+});
