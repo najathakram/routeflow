@@ -621,6 +621,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoice-send-guard.ts#lockInvoiceRow": "Order > Invoice",
     "invoices/invoice-send-guard.ts#lockInvoicesForPayment": "Order > Invoice",
     "invoices/invoice-send-snapshot.ts#readSendSnapshot": "Order > Invoice > CreditNote",
+    "invoices/invoice-terms-edit.ts#updateInvoiceTerms": "Order > Invoice", // W-1487: lockInvoiceRow first
     "invoices/invoice-write-off.ts#ensureWriteOffEvent": "Order > Invoice",
     "invoices/invoice-write-off.ts#writeOffInTx": "Order > Invoice",
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
