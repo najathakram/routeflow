@@ -203,10 +203,6 @@ export default function BuyerShelfPage() {
 
   const [pendingSnooze, setPendingSnooze] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
   const estimates = shelf?.estimates ?? [];
   const running = estimates.filter((e) => e.state === "low" && !e.snoozed);
   const dueSoon = estimates.filter((e) => e.state === "due-soon" && !e.snoozed);

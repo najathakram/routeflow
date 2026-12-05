@@ -107,6 +107,10 @@ describe("buildPurchaseOrderPdfModel (W-1477 S3a)", () => {
     expect(m.total).toBe("$120.00");
   });
 
+  it("money reads through fmtPdfMoney, grouped like every other PDF (BF-7)", () => {
+    expect(buildPurchaseOrderPdfModel(source({ totalAmount: "12345.6" })).total).toBe("$12,345.60");
+  });
+
   it("missing optional fields drop out rather than print blanks", () => {
     const m = buildPurchaseOrderPdfModel(
       source({

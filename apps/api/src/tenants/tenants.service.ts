@@ -42,6 +42,7 @@ import { isApprovedTestTenantSlug } from "../common/tenant-class.util";
 import { FALLBACK_ZONE } from "../common/tenant-time-zone";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
 import { createPendingFirstRun } from "../billing/first-run-marker";
+import { newTenantConfigData } from "./new-tenant-config";
 
 const RESERVED_SLUGS = new Set([
   "api",
@@ -164,7 +165,9 @@ export class TenantsService {
         data: { tenantId: tenant.id, currentPlan: "STARTER", planKey: planKeyFromEnum("STARTER") },
       });
 
-      await tx.tenantConfig.create({ data: { tenantId: tenant.id, businessName, timezone } });
+      await tx.tenantConfig.create({
+        data: newTenantConfigData({ tenantId: tenant.id, businessName, timezone }),
+      });
       // W1: the first question starts open for a public sign-up (no existing tenant holds this row).
       await createPendingFirstRun(tx, tenant.id);
 

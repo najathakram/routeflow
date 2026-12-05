@@ -3,6 +3,8 @@ import {
   LIST_PAGE_SIZES,
   PREF,
   PREFERENCE_KEYS,
+  LIST_PAGE_SIZE_RULES,
+  PRODUCT_LIST_PAGE_SIZES,
   listPageSizePrefKey,
   parseListPageSize,
   resolveListPageSize,
@@ -34,11 +36,31 @@ describe("list page size preference (IF-9b)", () => {
     expect(resolveListPageSize("37", "37")).toBe(DEFAULT_LIST_PAGE_SIZE);
   });
 
+  it("each screen has its own sizes: Products alone adds 200 and defaults to 50", () => {
+    expect([...PRODUCT_LIST_PAGE_SIZES]).toEqual([10, 20, 50, 100, 200]);
+    expect(LIST_PAGE_SIZE_RULES.products.fallback).toBe(50);
+    expect(resolveListPageSize("200", undefined, "products")).toBe(200);
+    expect(resolveListPageSize("200", undefined, "customers")).toBe(20);
+    expect(resolveListPageSize("200", undefined, "customerInvoices")).toBe(20);
+    expect(resolveListPageSize(undefined, undefined, "products")).toBe(50);
+    expect(resolveListPageSize(undefined, "20", "products")).toBe(20);
+    expect(resolveListPageSize("0", undefined, "products")).toBe(50);
+    expect(parseListPageSize("200")).toBeNull();
+    expect(parseListPageSize("200", PRODUCT_LIST_PAGE_SIZES)).toBe(200);
+  });
+
   it("each screen's key is allow-listed for PATCH /users/me/preferences", () => {
     expect(PREF.customersPageSize).toBe(listPageSizePrefKey("customers"));
     expect(PREF.invoicesPageSize).toBe(listPageSizePrefKey("invoices"));
+    expect(PREF.productsPageSize).toBe(listPageSizePrefKey("products"));
+    expect(PREF.customerInvoicesPageSize).toBe(listPageSizePrefKey("customerInvoices"));
     expect(PREFERENCE_KEYS).toEqual(
-      expect.arrayContaining(["list.customers.pageSize", "list.invoices.pageSize"]),
+      expect.arrayContaining([
+        "list.customers.pageSize",
+        "list.invoices.pageSize",
+        "list.products.pageSize",
+        "list.customerInvoices.pageSize",
+      ]),
     );
   });
 });

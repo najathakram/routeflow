@@ -179,7 +179,12 @@ const CHECKS = [
     name: "payment-on-dead-invoice",
     severity: "critical",
     explain:
-      "non-VOID CREDIT_NOTE/ADVANCE payment applied to a VOID or WRITTEN_OFF invoice (B66/B67)",
+      "live CREDIT_NOTE/ADVANCE payment on a VOID invoice, or on a WRITTEN_OFF invoice created AFTER the write-off (B66/B67); credit applied before the write-off is legitimate",
+    // B1665: a write-off covers only what is still owed after every payment (writeOffInTx), so credit applied BEFORE it paid real
+    // money on the invoice and is fine. Only credit created AFTER writtenOffAt is the B67 footprint. A void releases every wallet
+    // application first, so a live row on a VOID invoice is always wrong. WRITTEN_OFF invoices with writtenOffAt NULL (undated:
+    // legacy rows from before SA-1050, or an imported WRITTEN_OFF invoice, since import.service.ts leaves writtenOffAt NULL)
+    // cannot be dated: they are reported by payment-on-undated-writeoff below.
     sql: (t) => `
       SELECT x.id, x.amount::float8 AS amount, i.status::text AS invoice_status
       FROM "InvoicePayment" x
@@ -187,9 +192,28 @@ const CHECKS = [
       -- not VOID on purpose (W-1505): a CREDIT_NOTE/ADVANCE row is written PAID by default and
       -- any live row has already drawn the wallet, so a DRAFT/PENDING one on a dead invoice is
       -- still money parked on it.
-      WHERE x.status <> 'VOID' ${t}
+      WHERE x.status <> 'VOID'
         AND x.method IN ('CREDIT_NOTE','ADVANCE')
-        AND i.status IN ('VOID','WRITTEN_OFF')`,
+        AND (
+          i.status = 'VOID'
+          OR (i.status = 'WRITTEN_OFF'
+              AND i."writtenOffAt" IS NOT NULL
+              AND x."createdAt" > i."writtenOffAt")
+        ) ${t}`,
+  },
+  {
+    name: "payment-on-undated-writeoff",
+    severity: "high",
+    explain:
+      "undated write-off (writtenOffAt NULL: legacy rows from before SA-1050, or an imported WRITTEN_OFF invoice, since import.service.ts leaves writtenOffAt NULL) carrying a live CREDIT_NOTE/ADVANCE payment, kept visible: it may be fine (credit applied before the write-off) or a B67 footprint (credit applied after), and it cannot be told apart without a date",
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, i.status::text AS invoice_status
+      FROM "InvoicePayment" x
+      JOIN "Invoice" i ON i.id = x."invoiceId"
+      WHERE x.status <> 'VOID'
+        AND x.method IN ('CREDIT_NOTE','ADVANCE')
+        AND i.status = 'WRITTEN_OFF'
+        AND i."writtenOffAt" IS NULL ${t}`,
   },
   // ── Invoice arithmetic ─────────────────────────────────────────────────────
   {
@@ -338,6 +362,74 @@ const CHECKS = [
       FROM "Return" x
       LEFT JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
       WHERE x."creditNoteId" IS NOT NULL AND cn.id IS NULL ${t}`,
+  },
+  // B1660 PR-10: four checks on a credit memo vs the return it backs (1 amount drift, 2 live return/VOID memo, 3 CANCELLED
+  // return/live memo, 4 memo cut by an invoice void). Check 1 skips only what an invoice void can explain (a memo on a VOID
+  // invoice whose amount is BELOW refundAmount, the F09/B66 cut, reported by check 4); an above-refund or NULL-refund memo on a
+  // VOID invoice is plain drift and reports in check 1 (`IS TRUE` keeps a NULL refundAmount from excluding it). Check 2 skips
+  // every memo on a VOID invoice (check 4 reports those). Link = Return.creditNoteId (no FK, CreditNote has no return column).
+  // Every writer sets Return.refundAmount to the memo's amount (STANDARD: claimRefund + credit-notes.service.ts, INLINE:
+  // inline-returns.service.ts issueCreditInTx), so refundAmount is the figure a memo is compared to, in cents. A held
+  // INLINE return has no memo yet (creditNoteId NULL) and is outside all four.
+  {
+    name: "return-memo-amount-drift",
+    severity: "high",
+    explain:
+      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift. Skips only what an invoice void can explain (a memo on a VOID invoice whose amount is BELOW refundAmount, reported by return-memo-cut-by-invoice-void); an above-refund or NULL-refund memo on a VOID invoice is plain drift and reports here. Old rows with a NULL refundAmount will show up as drift on the first run against a production-sized database: expect them as legacy noise, and read the verbose row's refund_amount=null to tell them apart from a real amount difference",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.amount::float8 AS memo_amount,
+             x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x."creditNoteId" IS NOT NULL
+        AND cn.status <> 'VOID'
+        AND x.status NOT IN ('CANCELLED','REJECTED')
+        AND round(cn.amount::numeric, 2) IS DISTINCT FROM round(x."refundAmount"::numeric, 2)
+        AND NOT (EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID') AND (round(cn.amount::numeric, 2) < round(x."refundAmount"::numeric, 2)) IS TRUE) ${t}`,
+  },
+  {
+    name: "return-live-memo-void",
+    severity: "high",
+    explain:
+      "a live return (not CANCELLED/REJECTED) points at a VOID credit memo: the customer's credit is gone while the return still stands",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status,
+             cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x.status NOT IN ('CANCELLED','REJECTED') AND cn.status = 'VOID'
+        AND NOT EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID') ${t}`,
+  },
+  {
+    name: "return-cancelled-memo-live",
+    severity: "high",
+    explain:
+      "a CANCELLED return still has a credit memo that is not VOID: credit the customer can spend for a return that was undone",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status,
+             cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x.status = 'CANCELLED' AND cn.status <> 'VOID' ${t}`,
+  },
+  // Check 4 (medium): the F09/B66 path. voidInvoice voids a memo's UNUSED part with its source invoice (VOID, or capped to
+  // amountUsed and APPLIED), while the STANDARD return still records the full refundAmount: not a writer fault, so the two
+  // high checks above skip memos whose source invoice is VOID and this one reports them. kind is NOT NULL (default
+  // STANDARD), so `= 'STANDARD'` is exact. Product question: follow-up B1664 (owner question queued)
+  {
+    name: "return-memo-cut-by-invoice-void",
+    severity: "medium",
+    explain:
+      "an invoice void voided or capped this return's credit memo (F09/B66); the return still records the full refund. Since B1664 the void refuses this, so a row here was cut before B1664: undo the return to clear it",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status, cn."invoiceId" AS invoice_id,
+             cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x.status NOT IN ('CANCELLED','REJECTED')
+        AND x.kind = 'STANDARD'
+        AND EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID')
+        AND (cn.status = 'VOID' OR round(cn.amount::numeric, 2) < round(x."refundAmount"::numeric, 2)) ${t}`,
   },
   // ── Credit notes / advances (wallet truth) ─────────────────────────────────
   {
