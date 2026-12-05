@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 
 /**
  * SA-429 (#2377) — the DRIVER ownership predicate for `OrdersService.updateOrderItems`.
@@ -86,18 +87,19 @@ export function confirmPendingAsDriver(
   prisma: TenantTx,
   orderId: string,
   user: { role?: string; sub?: string } | undefined,
-  data: Record<string, unknown>,
+  data: Record<string, unknown> & { statusNote?: string },
 ) {
   return underOrderLockForDriver(prisma, orderId, user, async (tx) => {
     const { count } = await tx.order.updateMany({
       where: { id: orderId, status: "PENDING" },
-      data,
+      data: claimData(data),
     });
     if (count === 0)
       throw new ConflictException({
         code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
         message: "The order changed while your update was being applied — review it and try again.",
       });
+    await appendStatusNoteInTx(tx, orderId, data.statusNote); // B1624: under the lock taken above
     return tx.order.findUnique({ where: { id: orderId } });
   });
 }

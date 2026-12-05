@@ -62,4 +62,19 @@ describe("EmailInvoiceAction", () => {
     fireEvent.click(button);
     expect(onSend).not.toHaveBeenCalled();
   });
+
+  it("locked: the title never says the invoice updates itself; it sends the clerk to Update from order (beta O-06)", () => {
+    renderWithProviders(
+      <EmailInvoiceAction
+        sendLocked={{ reason: "SENDS_AFTER_DELIVERY" }}
+        lockedLabel="Sends after pickup"
+        onSend={jest.fn()}
+      />,
+    );
+    const title = screen.getByRole("button", { name: "Send" }).getAttribute("title");
+    expect(title).toBe(
+      "Sends after pickup. Edit the order instead. If the invoice doesn't match the order, choose Update from order.",
+    );
+    expect(title).not.toMatch(/automatic/i);
+  });
 });

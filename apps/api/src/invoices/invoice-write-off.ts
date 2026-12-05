@@ -82,7 +82,15 @@ export async function writeOffInTx(
     { id, tenantId: locked.tenantId },
     { kind: "WRITE_OFF", amount: due, preTax, at, byId: actorId, reason },
   );
-  await auditInvoiceWrittenOff(tx, { invoiceId: id, actor: actorId, amount: due, preTax, reason });
+  await auditInvoiceWrittenOff(tx, {
+    invoiceId: id,
+    tenantId: locked.tenantId,
+    fromStatus: locked.status,
+    actor: actorId,
+    amount: due,
+    preTax,
+    reason,
+  });
   await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
   return written;
 }

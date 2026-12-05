@@ -3391,7 +3391,7 @@ describe("RoutesService", () => {
       (prisma.tenantTransaction as jest.Mock).mockImplementation((fn: any) => fn(txMock));
       invoicesService.reverseRunAdvancesInTx.mockRejectedValueOnce(
         new BadRequestException(
-          "The at-door over-collection advance adv-1 has already been applied — release its applications before voiding this payment",
+          "The at-door over-collection advance adv-1 has already been applied. Release its applications first, then try again.",
         ),
       );
 

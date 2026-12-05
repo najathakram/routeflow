@@ -31,7 +31,7 @@ describe("products/page.tsx - row 509 wiring", () => {
 
   it("the list query and select-all-matching share one filters object", () => {
     expect(src).toMatch(/const listFilters = \{/);
-    expect(src).toMatch(/useProducts\(\{\s*\.\.\.listFilters,/);
+    expect(src).toMatch(/useProducts\(\s*\{\s*\.\.\.listFilters,/);
     expect(src).toMatch(/<SelectAllMatching[\s\S]{0,400}?filters=\{listFilters\}/);
   });
 

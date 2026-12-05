@@ -14,6 +14,7 @@ import {
   refusalCopy,
 } from "@/lib/credit-note-error-copy";
 import { useInvoice } from "@/lib/api/invoices";
+import { ReturnBackedNotice } from "./ReturnBackedNotice";
 import {
   type CreditNote,
   useReissueCreditNote,
@@ -172,6 +173,23 @@ export function EditCreditNoteModal({
 
   const onSave = () => (moneyChanged ? setConfirming(true) : saveInPlace());
   const busy = update.isPending || reissue.isPending;
+
+  // B1660: a note that came from a return is undone from its return; "Void and issue new" would only be refused.
+  if (confirming && preview.data?.refusalCode === API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED)
+    return (
+      <Modal
+        open={open}
+        onClose={() => setConfirming(false)}
+        title="Change the credit amount?"
+        footer={
+          <Button variant="secondary" onClick={() => setConfirming(false)}>
+            Back
+          </Button>
+        }
+      >
+        <ReturnBackedNotice backingReturn={preview.data?.backingReturn} creditNoteId={note.id} />
+      </Modal>
+    );
 
   if (confirming) {
     const unapply = preview.data?.invoices ?? [];

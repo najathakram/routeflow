@@ -7,11 +7,11 @@ checkout, never touch another session's worktree.
 
 1. **Worktree.** `git rev-parse --verify --quiet <type>/<slug>` first — if it prints a sha, STOP and tell
    the owner the branch already exists (name a different slug or reuse it by hand; never delete/reset it
-   yourself). Otherwise: `git worktree add .claude/worktrees/<slug> -b <type>/<slug> master`.
-   Then, in the new worktree, run these in order: (1) `npm ci --ignore-scripts` (a bare `npm ci` runs husky's
-   `prepare`, which rewrites `core.hooksPath` and switches the pre-push hooks off; heavy-slot refuses it),
-   (2) `node scripts/ensure-git-hooks.mjs` (copies the main checkout's hooks; never `npx husky`), (3)
-   `node scripts/check-git-hooks.mjs`; it must print `ok`. STOP if it does not (B642).
+   yourself). Otherwise: `node scripts/fleet/session-tree.mjs <slug> --branch <type>/<slug> --role builder`. It
+   fetches master, makes the tree under the `wt` folder beside this checkout (`C:/ClaudeCode/wt/<slug>` on the PC),
+   installs from the shared hardlink store (never a hand `git worktree add` plus `npm ci`, never a junction), and
+   ensures the git hooks. Then, in the new tree, run `node scripts/check-git-hooks.mjs`; it must print `ok`. STOP
+   if it does not (B642). `--no-install` is for a tree that only reads or edits text.
 
 2. **Handoff card** at `.claude/handoffs/<YYYY-MM-DD>-<slug>.md`, the format from `~/.claude/commands/
 handoff.md` (Task/State/Branch/Run/Decided/Next/Open for owner/Do not/Areas touched), but State is
@@ -26,10 +26,10 @@ handoff.md` (Task/State/Branch/Run/Decided/Next/Open for owner/Do not/Areas touc
    one per deliverable) copied or summarized from what the owner asked to dispatch; a report-length cap.
 
 4. **Registry row.** Create `.claude/handoffs/INDEX.md` with header `| slug | branch | worktree | started
-| card |` if it doesn't exist yet, then append `| <slug> | <type>/<slug> | .claude/worktrees/<slug> |
+| card |` if it doesn't exist yet, then append `| <slug> | <type>/<slug> | wt/<slug> |
 <ISO timestamp> | <slug>-brief.md |`.
 
-5. **Print** the launch line for the owner to run in a new terminal: `cd .claude/worktrees/<slug> &&
-claude`.
+5. **Print** the launch line for the owner to run in a new terminal: `cd C:/ClaudeCode/wt/<slug> &&
+claude` (the `wt` folder beside this checkout, as printed by session-tree).
 
 Do not start the new session yourself — dispatch only prepares it.

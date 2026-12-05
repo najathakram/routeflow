@@ -17,6 +17,7 @@ const READS_LINES = /\b(?:inv|invoice|snapshot)\??\.items\b/;
 const SHOWN: Record<string, number> = {
   "invoices/invoice-pdf.service.ts": 1, // the PDF and every emailed copy of it
   "invoices/invoice-email-payload.ts": 2, // the send email's table and the reminder's
+  "orders/packing-slip-data.ts": 1, // IF-6a: a slip printed from an invoice (R-893)
 };
 
 /** Reads lines, shows no list of its own. */
@@ -35,17 +36,26 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/invoice-display-unit.ts": "maps the array it receives, in order",
   "invoices/invoice-edit-policy.ts":
     "reads line ids and unit labels to judge an edit; shows no list",
+  "invoices/invoice-line-relink.ts":
+    "reads line links, prices and quantities to pair exact lines and write links only (B1659 PR-B); shows no list",
+  "invoices/invoice-order-match.ts":
+    "reads line links and quantities to judge whether a write reaches them (B1659); shows no list",
   "invoices/invoice-pdf-template.tsx": "renders the array the PDF service hands it",
   "invoices/invoices.service.ts": "writers and guards; findOne is pinned below",
   "invoices/nsf-line.ts": "a comment names the read",
   "invoices/order-backsync-aggregate.ts": "sums",
   "invoices/partial-price-follow.ts": "reprices by line id",
   "invoices/price-adjustment-ledger.ts": "ledger lines by id",
+  "invoices/resync-plan.ts":
+    "reads line links and quantities to vouch for a hand-added fee line a restate keeps (B1659 PR-K); shows no list",
   "invoices/split-invoice-retry.ts": "a comment names the read",
+  "invoices/update-from-order.ts":
+    "pairs invoice lines to order lines by id and re-ranks them through stampFromOrder; shows no list",
   "orders/open-order-lines.ts": "sums",
   "returns/inline-returns-pricing.ts": "caps a return credit at the last paid price (W-1316)",
   "returns/inline-returns-quote.service.ts": "matches lines for a return",
   "returns/never-billed-gap.ts": "sums the billed split per line for the never-billed gap",
+  "returns/returns-returnable.ts": "sums charged pieces per product (B1531b)",
   "returns/returns.service.ts": "headroom",
   "returns/standard-refund-pricing.ts": "prices a return",
   "sales-agents/commission-engine.service.ts": "commission sums",

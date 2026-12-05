@@ -224,3 +224,66 @@ describe("B1458 SA-1420: never billed means never CHARGED", () => {
     expect(lineNeverBilled(line, basis({ L: 10 }))).toBe(2);
   });
 });
+
+/**
+ * R-920 MINOR 1 (#4757): the shelf gap is a product figure (a SALE row names no line). A line-named item takes gap pieces
+ * only beyond its own shipped figure, so a sibling line's gap is never frozen against a line whose own pieces were billed.
+ */
+describe("R-920 MINOR 1: a named line never takes a sibling line's gap", () => {
+  const lines = [
+    { id: "A", productId: "P", qty: 6, status: "DELIVERED" },
+    { id: "B", productId: "P", qty: 0, status: "PENDING" },
+  ];
+  const kept = basis({ A: 6 });
+  const inv = { byLine: new Map([["A", 6]]), unattributed: new Map<string, number>() };
+  const gap = new Map([["P", 4]]);
+
+  it("line A 6 kept and billed, line B lowered to 0, booked 10: a truck return of 4 naming A freezes 0", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 4, sourceOrderItemId: "A" }],
+      lines,
+      kept,
+      [],
+      inv,
+      gap,
+    );
+    expect(out.get("i")).toBe(0); // before the fix: 4, refund 0.00 for 4 billed pieces
+  });
+
+  it("a return of 10 naming A freezes only the 4 beyond A's own 6", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 10, sourceOrderItemId: "A" }],
+      lines,
+      kept,
+      [],
+      inv,
+      gap,
+    );
+    expect(out.get("i")).toBe(4);
+  });
+
+  it("an earlier live return of 6 naming A uses A's own figure up: a later 4 naming A are the gap", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 4, sourceOrderItemId: "A" }],
+      lines,
+      kept,
+      [],
+      inv,
+      gap,
+      new Map([["A", 6]]),
+    );
+    expect(out.get("i")).toBe(4);
+  });
+
+  it("the product's only live line keeps the whole gap (REG-B1531 short, named line)", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 4, sourceOrderItemId: "A" }],
+      [lines[0]],
+      kept,
+      [],
+      inv,
+      gap,
+    );
+    expect(out.get("i")).toBe(4);
+  });
+});

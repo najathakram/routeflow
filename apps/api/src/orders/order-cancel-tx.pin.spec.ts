@@ -87,10 +87,21 @@ describe("office cancel of a CONFIRMED order (pin: identical before/after the ca
     );
     // the order's credits, then each invoice's wallet money, then the void (the SA-404d unwind order)
     expect(credits.releaseOrderCreditsInTx).toHaveBeenCalledWith(expect.anything(), "ord-1");
-    expect(invoices.releaseWalletPaymentsInTx).toHaveBeenCalledTimes(2);
-    expect(invoices.releaseWalletPaymentsInTx).toHaveBeenCalledWith(expect.anything(), "inv-1");
-    expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "inv-1", "ord-1");
-    expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "inv-2", "ord-1");
+    // W-1504 PR-2: each void runs its own wallet release first (invoice-void-tx.ts); the cancel calls no release.
+    expect(invoices.releaseWalletPaymentsInTx).not.toHaveBeenCalled();
+    expect(invoices.voidInvoiceInTx).toHaveBeenCalledTimes(2);
+    expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      "inv-1",
+      "ord-1",
+      expect.objectContaining({ reason: null }),
+    );
+    expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      "inv-2",
+      "ord-1",
+      expect.objectContaining({ reason: null }),
+    );
     // the lines this cancel released are marked CANCELLED (reopenOrder re-decrements exactly these)
     expect(prisma.orderItem.updateMany).toHaveBeenCalledWith({
       where: { orderId: "ord-1", status: { not: "CANCELLED" } },
@@ -105,7 +116,7 @@ describe("office cancel of a CONFIRMED order (pin: identical before/after the ca
     expect(prisma.order.update).not.toHaveBeenCalled();
   });
 
-  it("runs claim -> stock credit -> credit release -> wallet release -> void -> item marking", async () => {
+  it("runs claim -> stock credit -> credit release -> void (its wallet release inside) -> item marking", async () => {
     const { prisma } = h;
     await h.service.changeStatus(
       "ord-1",
@@ -117,8 +128,7 @@ describe("office cancel of a CONFIRMED order (pin: identical before/after the ca
       first(prisma.order.updateMany),
       first(prisma.product.update),
       first(credits.releaseOrderCreditsInTx),
-      first(invoices.releaseWalletPaymentsInTx),
-      first(invoices.voidInvoiceInTx),
+      first(invoices.voidInvoiceInTx), // W-1504 PR-2: the wallet release runs inside it
       first(prisma.orderItem.updateMany),
     ];
     expect(steps.every((n) => typeof n === "number")).toBe(true);

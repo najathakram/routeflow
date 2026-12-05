@@ -1,5 +1,6 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, HttpException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
+import type { UpdateFromOrderDryRunResult, UpdateFromOrderInvoiceBlock } from "@routeflow/types";
 import {
   BLOCKING_PAYMENT,
   CASH_METHOD_FILTER,
@@ -7,7 +8,10 @@ import {
   roundMoney,
 } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
+import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
+import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import {
   CORRECT_OVERPAY_MESSAGE,
@@ -50,8 +54,6 @@ export interface OverpayJudgeScope {
    * this transaction: the restatement bails after commit otherwise, with stock already moved.
    */
   requireFullProjection?: boolean;
-  /** SA-1506 PR-1a (B6): the in-place routing is new (held-line routing): a WRITTEN_OFF invoice is never rewritten. */
-  refuseWrittenOff?: boolean;
   /** SA-1506 PR-1a: the words of the overpay refusal when an admin correction is the edit (SA-C change 3). */
   overpayMessage?: string;
 }
@@ -82,7 +84,6 @@ export async function assertEditCannotOverpay(
         "built with the real InvoicesService (Nest DI does) or a complete fake (orders/testing/invoice-edit-stubs.ts).",
     );
   await withOrderBillingLock(tx, deps.tenantId, orderId);
-  if (scope.resync && scope.refuseWrittenOff) await assertNoWrittenOffInvoice(tx, orderId);
   const projected = await deps.invoices.projectEditedInvoiceTotals(tx, orderId, scope);
   if (scope.resync)
     await assertOrderTotalCoversUnprojected(tx, orderId, projected, scope.priorOrderTotal, scope);
@@ -113,16 +114,28 @@ export async function assertEditCannotOverpay(
   }
 }
 
-/** SA-1506 PR-1a (B6): an edit routed in place by a held delivered line never rewrites a WRITTEN_OFF invoice (every role). */
-async function assertNoWrittenOffInvoice(tx: any, orderId: string): Promise<void> {
-  const off: { invoiceNumber: string } | null = await tx.invoice.findFirst({
-    where: { orderId, status: InvoiceStatus.WRITTEN_OFF },
-    select: { invoiceNumber: true },
-    orderBy: { id: "asc" },
-  });
+/**
+ * SA-1506 PR-1a (B6), widened by B1607: an edit the in-place re-sync will restate never rewrites a WRITTEN_OFF invoice,
+ * whatever routed it in place (status, the carrier or a held delivered line) and for every role. OrdersService calls it
+ * under the Order lock (a write-off takes that row first: invoice-send-guard.ts `lockInvoiceRow`), before any write.
+ * The rule and its read are invoices/written-off-rule.ts (`firstWrittenOff`, `writtenOffInvoiceOf`).
+ */
+export async function assertNoWrittenOffInvoice(
+  tx: any,
+  orderId: string,
+  /**
+   * The edit CHANGES a held delivered line the decider locked as WRITTEN_OFF (mode 9; `entryTouchesLine`): that line's
+   * own answer keeps its code (LINE_ALREADY_DELIVERED, SA-1506 case 11), which master gave later in the write loop. A
+   * note-only restatement of it keeps master's order-level code. Same sentence either way.
+   */
+  namesLockedLine = false,
+): Promise<void> {
+  const off = await writtenOffInvoiceOf(tx, orderId);
   if (off)
     throw new ConflictException({
-      code: API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF,
+      code: namesLockedLine
+        ? API_ERROR_CODES.LINE_ALREADY_DELIVERED
+        : API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF,
       message: lockedCopy("WRITTEN_OFF", { invoiceNumber: off.invoiceNumber }),
     });
 }
@@ -206,20 +219,112 @@ export async function judgeEditTail(
   deps: Parameters<typeof assertEditCannotOverpay>[0],
   tx: any,
   orderId: string,
-  edit: {
-    heldItems: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>;
-    postDeliveryEdit: boolean;
-    role: string | undefined;
-    /** SA-956: the Order's total before the edit wrote (read by `lockEditedOrder`). */
-    priorOrderTotal?: number;
-    /** SA-1506 PR-1a (B4/B6): routed in place by a held live delivered line, not by status or the carrier. */
-    routedByHeldLines?: boolean;
-    /** SA-1506 PR-1a: the edit carries a CORRECT entry. */
-    hasCorrectEntry?: boolean;
-  },
+  edit: EditTailInput,
+): Promise<boolean> {
+  const iu = edit.invoiceUpdate;
+  if (!iu?.block) return judgeTail(deps, tx, orderId, edit);
+  // B1659 C1b / SR-4 (1): the R-1 locks first, THEN the one builder writes the invoice on THIS tx; its back-sync is
+  // `recomputeOrderFromInvoices(orderId, tx)`, which skips the advisory (no advisory or recompute lock in the edit tx).
+  await withOrderBillingLock(tx, deps.tenantId, orderId);
+  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor);
+  // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
+  const heldItems = await tx.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    select: { id: true, qty: true, invoicedQty: true },
+  });
+  const rest = { ...edit, heldItems };
+  if (iu.block.dryRun !== true) {
+    await judgeTail(deps, tx, orderId, rest);
+    edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    return true;
+  }
+  // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
+  let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = done.wouldRefuse;
+  if (!wouldRefuse)
+    await judgeTail(deps, tx, orderId, rest).catch((e) => {
+      const code = e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
+      if (!code) throw e;
+      wouldRefuse = code as UpdateFromOrderDryRunResult["wouldRefuse"];
+    });
+  throw new EditDryRun({ dryRun: true, invoicePreview: done.preview, wouldRefuse });
+}
+
+/** The dry run's answer travels as this error: thrown at the tail, it rolls the edit back; the controller returns 200. */
+export class EditDryRun extends Error {
+  constructor(readonly result: UpdateFromOrderDryRunResult) {
+    super("order edit dry run");
+  }
+}
+
+/** B1659 C1b: what the edit hands the tail about "Update from order": the builder, the actor and the block, if any. */
+export interface EditInvoiceUpdate {
+  svc: UpdateFromOrderService;
+  actor: string | null;
+  block?: UpdateFromOrderInvoiceBlock;
+}
+
+/** The staff-only gate and the wiring in one call; `svc` is missing only in a hand-built service (fail closed). */
+export function invoiceUpdateOf(
+  dto: { invoiceUpdate?: unknown },
+  svc: UpdateFromOrderService | undefined,
+  user?: { sub?: string; role?: string },
+): EditInvoiceUpdate | undefined {
+  if (!dto.invoiceUpdate) return svc && { svc, actor: user?.sub ?? null };
+  if (user?.role !== UserRole.OPERATOR && user?.role !== UserRole.TENANT_ADMIN)
+    throw new ForbiddenException("Only staff can update an invoice with an order edit.");
+  if (!svc) throw new Error("invoiceUpdate needs the UpdateFromOrderService (Nest DI provides it)");
+  return { svc, actor: user.sub ?? null, block: dto.invoiceUpdate as UpdateFromOrderInvoiceBlock };
+}
+
+/** Amendment 3: a staff edit the reach rule refuses carries the plan of the edited lines (built here, rolled back). */
+async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
+  const iu = edit.invoiceUpdate;
+  const staff = edit.role === UserRole.OPERATOR || edit.role === UserRole.TENANT_ADMIN;
+  const body = isOutOfStepRefusal(e) ? ((e as ConflictException).getResponse() as any) : null;
+  if (!iu || iu.block || !staff || !body?.invoiceId || body.nextStep !== "UPDATE_FROM_ORDER")
+    return e;
+  try {
+    return new ConflictException({
+      ...body,
+      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId),
+    });
+  } catch {
+    return e; // the refusal itself still stands without a plan
+  }
+}
+
+export type EditTailInput = {
+  heldItems: ReadonlyArray<{ id?: string; qty?: unknown; invoicedQty?: unknown }>;
+  postDeliveryEdit: boolean;
+  role: string | undefined;
+  /** SA-956: the Order's total before the edit wrote (read by `lockEditedOrder`). */
+  priorOrderTotal?: number;
+  /** SA-1506 PR-1a (B4/B6): routed in place by a held live delivered line, not by status or the carrier. */
+  routedByHeldLines?: boolean;
+  /** SA-1506 PR-1a: the edit carries a CORRECT entry. */
+  hasCorrectEntry?: boolean;
+  /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
+  invoiceUpdate?: EditInvoiceUpdate;
+  /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
+  markRestated?: () => void;
+};
+
+async function judgeTail(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
 ): Promise<boolean> {
   const skip = edit.postDeliveryEdit && shouldSkipInPlaceResync(edit.heldItems);
   const staffEdit = edit.role === UserRole.OPERATOR || edit.role === UserRole.TENANT_ADMIN;
+  // B1659: EVERY post-delivery edit (routed by status, the carrier or a held line; skipped or not) must reach the
+  // order's invoices or is refused here, before the overpay judge: a skipped edit never reaches its `resync` scope.
+  if (edit.postDeliveryEdit)
+    await assertEditReachesInvoices(tx, deps.tenantId, orderId, edit.heldItems, edit.role).catch(
+      async (e) => {
+        throw await refusalWithPlan(e, tx, edit);
+      },
+    );
   await assertEditCannotOverpay(deps, tx, orderId, {
     resync: edit.postDeliveryEdit && !skip, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -231,7 +336,6 @@ export async function judgeEditTail(
     ...(edit.routedByHeldLines === true || edit.hasCorrectEntry === true
       ? { requireFullProjection: true }
       : {}),
-    ...(edit.routedByHeldLines === true ? { refuseWrittenOff: true } : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
   });
   return skip;

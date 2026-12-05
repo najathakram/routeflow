@@ -21,6 +21,7 @@ export interface OrderBacksyncAgg {
   freeUnits: number; // BUY_N_GET_M: sum of billed free selling units for this source line
   unitPrice: number;
   n: number; // contributing invoice lines
+  itemIds: string[]; // their ids: a target with exactly one is stamped with its order line's link (B1659 B-1)
   packs: Set<number>; // their packs (0 = none), for the shared-pack re-split rule
   sample: any; // an invoice item, for the box/piece + upb snapshot
 }
@@ -85,10 +86,12 @@ export function aggregateInvoiceLines(
         freeUnits: 0,
         unitPrice,
         n: 0,
+        itemIds: [] as string[],
         packs: new Set<number>(),
         sample: it,
       };
       prev.n += 1;
+      prev.itemIds.push(it.id);
       prev.packs.add(Number(it.unitsPerBox ?? 0));
       prev.qty += money("qty", it.qty);
       prev.subtotal += money("subtotal", it.subtotal);

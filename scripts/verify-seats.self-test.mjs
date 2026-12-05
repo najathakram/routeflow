@@ -30,6 +30,7 @@ import {
   seatTicketName,
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
+  TICKET_STALE_MS,
   enterVerifySeat,
   heldSeatFromEnv,
   maxWaitMs,
@@ -103,6 +104,71 @@ test("a 4th concurrent verify waits with a line every 30 s naming the running on
   );
   assert.ok(lines[0].includes("3 of 3 in use"), lines[0]);
   assert.equal(readSeats(dir).length, 3, "the refused verify left no seat behind");
+});
+
+test("a raised cap reaches a verify already waiting: it takes the new seat without restarting (12-02, cap 4 -> 6)", () => {
+  // 12-02: limits.json went from verifyCap 4 to 6 while 5 pushes waited. Each had read the cap once at entry, so
+  // the queue head kept seeing "4 of 4" and never took seat 5 or 6, and every later waiter stood behind it.
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 1 }); // the machine is full at cap 1
+  const clock = fakeClock();
+  const lines = [];
+  let reads = 0;
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "5" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/raised" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    // limits.json is edited 2 minutes into the wait
+    capInfo: () => {
+      reads++;
+      return clock.now() - clock.start < 120_000
+        ? { cap: 1, source: "limits.json verifyCap", notes: [] }
+        : { cap: 2, source: "limits.json verifyCap", notes: [] };
+    },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, true, `the waiter must take the seat the raise opened:\n${lines.join("\n")}`);
+  assert.equal(r.cap, 2);
+  assert.ok(reads > 1, "the cap is read again while waiting");
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 1 -> 2/.test(l)),
+    `the change is logged:\n${lines.join("\n")}`,
+  );
+  assert.ok(clock.now() - clock.start < 180_000, "taken within a poll or two of the raise");
+  assert.equal(readSeats(dir).length, 2);
+});
+
+test("a lowered cap reaches a waiting verify too: it keeps waiting at the new cap and names it", () => {
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 2 });
+  enter(dir, holderProcess().pid, { cap: 2 }); // 2 running
+  const clock = fakeClock();
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/lowered" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () =>
+      clock.now() - clock.start < 20_000
+        ? { cap: 2, source: "limits.json verifyCap", notes: [] }
+        : { cap: 1, source: "limits.json verifyCap", notes: [] },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /cap 1, limits\.json verifyCap/);
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 2 -> 1/.test(l)),
+    lines.join("\n"),
+  );
+  assert.equal(readSeats(dir).length, 2);
 });
 
 test("a seat above the cap (the cap was lowered while it ran) still counts: 3 running at cap 3 means no 4th", () => {
@@ -706,6 +772,26 @@ test("FIFO: a stale ticket (no heartbeat for over 2 min) does not block", () => 
   assert.equal(r.ok, true);
   assert.deepEqual(queueNames(dir), []);
   r.release();
+});
+
+// B1606 (12-03): a crash or reboot mid-write leaves a ticket full of NUL bytes. It never parses, so it was skipped
+// as "being written" and never removed: 8 such tickets sat in the PC queue after the 12-02 reboots.
+test("B1606: an unparsable ticket older than this boot or TICKET_STALE_MS is reaped; a fresh one is left alone", () => {
+  const dir = tmp("seats-fifo-");
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const nul = (name, mtimeMs) => {
+    const p = join(q, name);
+    writeFileSync(p, Buffer.alloc(118)); // what a crash leaves: the size of a ticket, all NUL bytes
+    utimesSync(p, new Date(mtimeMs), new Date(mtimeMs));
+  };
+  const now = Date.now();
+  const boot = now - 30_000; // this boot began 30 s ago
+  nul("000000000000001-1-preboot.json", now - 60_000); // before this boot, though under TICKET_STALE_MS old
+  nul("000000000000002-2-oldbeat.json", now - TICKET_STALE_MS - 60_000);
+  nul("000000000000003-3-writing.json", now); // a writer mid-write: never reaped
+  assert.deepEqual(readSeatQueue(dir, { now, boot }), []);
+  assert.deepEqual(queueNames(dir), ["000000000000003-3-writing.json"]);
 });
 
 test("priority: RF_HEAVY_SLOT_PRIORITY=high goes ahead of an older NORMAL waiter, FIFO behind an older HIGH one", () => {

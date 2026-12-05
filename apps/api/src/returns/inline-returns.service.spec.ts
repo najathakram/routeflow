@@ -112,6 +112,7 @@ describe("InlineReturnsService", () => {
     mintStandaloneInTx: jest.Mock;
     settleOrderCreditsInTx: jest.Mock;
     cancelStandaloneInTx: jest.Mock;
+    autoApplyMemoAcrossInvoices: jest.Mock;
   };
   let ledger: {
     reverseReturnEntries: jest.Mock;
@@ -146,6 +147,13 @@ describe("InlineReturnsService", () => {
       ),
       settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
       cancelStandaloneInTx: jest.fn().mockResolvedValue({ restored: 30 }),
+      autoApplyMemoAcrossInvoices: jest.fn().mockResolvedValue({
+        enabled: true,
+        applications: [],
+        remaining: 30,
+        noUnpaidInvoices: true,
+        held: false,
+      }),
     };
     ledger = {
       reverseReturnEntries: jest.fn().mockResolvedValue(undefined),
@@ -242,6 +250,124 @@ describe("InlineReturnsService", () => {
     addonService.hasAddon.mockResolvedValue(false);
     await expect(service.capture(CAPTURE_DTO as any, OPERATOR)).rejects.toThrow(ForbiddenException);
     expect(prisma.order.findFirst).not.toHaveBeenCalled();
+  });
+
+  // B1660 PR-3a test 15: the door. No door = gated (fail closed); "credit-memo" skips ONLY the add-on check.
+  describe("B1660: the engine door", () => {
+    let quoteFn: jest.Mock;
+    beforeEach(() => {
+      addonService.hasAddon.mockResolvedValue(false);
+      quoteFn = jest.fn().mockResolvedValue({ total: 30 });
+      (quoteService as any).quote = quoteFn;
+    });
+
+    it("capture and quote called with no door are gated (fail closed)", async () => {
+      await expect(service.capture(CAPTURE_DTO as any, OPERATOR)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.quote(CAPTURE_DTO as any, OPERATOR)).rejects.toThrow(ForbiddenException);
+      expect(quoteFn).not.toHaveBeenCalled();
+      expect(prisma.order.findFirst).not.toHaveBeenCalled();
+    });
+
+    // B1660 PR-3c (plan-w1504 lens ruling): the memo door's quote also reads the capture's own headroom check, as a field
+    describe("headroomRefusal", () => {
+      const REFUSAL = {
+        code: "RETURN_REFUND_OVER_LINE_HEADROOM",
+        productId: "p-1",
+        requested: 100,
+        remaining: 40,
+        requestedQty: 10,
+        remainingQty: 4,
+        qtyUnit: "pcs",
+      };
+      const CHUNKS = [{ sourceInvoiceItemId: "ii-1", pieces: 10, subtotal: 100 }];
+      let refusalFn: jest.SpyInstance;
+      beforeEach(() => {
+        quoteFn.mockResolvedValue({ total: 100, chunks: CHUNKS });
+        (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
+        refusalFn = jest.spyOn(service as any, "lineHeadroomRefusal");
+      });
+
+      it("the memo door returns the refusal, read-only, from the quote's own priced chunks (never throws)", async () => {
+        refusalFn.mockResolvedValue(REFUSAL);
+        const out: any = await service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+        expect(out.headroomRefusal).toEqual(REFUSAL);
+        expect(out.total).toBe(100);
+        expect(refusalFn).toHaveBeenCalledWith(prisma, CHUNKS, { readOnly: true });
+      });
+
+      it("the memo door returns null when the take fits", async () => {
+        refusalFn.mockResolvedValue(null);
+        const out: any = await service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+        expect(out.headroomRefusal).toBeNull();
+      });
+
+      it("the other door (gated order entry / driver quote) pays for no extra read and gets no field", async () => {
+        addonService.hasAddon.mockResolvedValue(true);
+        const out: any = await service.quote(CAPTURE_DTO as any, OPERATOR);
+        expect(refusalFn).not.toHaveBeenCalled();
+        expect(out).not.toHaveProperty("headroomRefusal");
+      });
+    });
+
+    it("with the door credit-memo, quote and capture skip the add-on check and run", async () => {
+      jest.spyOn(service as any, "lineHeadroomRefusal").mockResolvedValue(null);
+      (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
+      quoteFn.mockResolvedValue({ total: 30, chunks: [] });
+      await expect(service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo")).resolves.toEqual({
+        total: 30,
+        chunks: [],
+        headroomRefusal: null,
+      });
+      // the memo door (and only it) asks the quote for the five form fields
+      expect(quoteFn).toHaveBeenCalledWith(CAPTURE_DTO, OPERATOR, { memoFields: true });
+      await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+      expect(prisma.return.create).toHaveBeenCalled();
+      expect(addonService.hasAddon).not.toHaveBeenCalled();
+    });
+
+    // B1660 PR-3d (R-1616 / R-1652): the save-time "Automatically apply credits" pass, memo door only.
+    describe("the save-time auto-apply pass (PR-3d)", () => {
+      beforeEach(() => {
+        jest.spyOn(service as any, "lineHeadroomRefusal").mockResolvedValue(null);
+        (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
+      });
+
+      it("the memo door runs the pass for the issued note after the capture, and the response carries its answer", async () => {
+        const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+        expect(creditNotes.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1");
+        expect(out.creditNoteId).toBe("cn-1");
+        expect(out.autoApplyResult).toMatchObject({ enabled: true, noUnpaidInvoices: true });
+      });
+
+      it("the order-entry door never runs it (its credit is settled on its own order, as today)", async () => {
+        addonService.hasAddon.mockResolvedValue(true);
+        const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR);
+        expect(creditNotes.autoApplyMemoAcrossInvoices).not.toHaveBeenCalled();
+        expect(out).not.toHaveProperty("autoApplyResult");
+      });
+    });
+
+    it("with the door credit-memo every other check still runs: CUSTOMER refused, another customer's order refused", async () => {
+      await expect(service.quote(CAPTURE_DTO as any, CUSTOMER, "credit-memo")).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.capture(CAPTURE_DTO as any, CUSTOMER, "credit-memo")).rejects.toThrow(
+        ForbiddenException,
+      );
+      prisma.order.findFirst.mockResolvedValue({
+        id: "ord-carrying",
+        customerId: "cust-OTHER",
+        total: 1000,
+        status: "PENDING",
+        routeRunId: "run-1",
+      });
+      await expect(
+        service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo"),
+      ).rejects.toMatchObject({ response: { code: "INLINE_RETURN_ORDER_CUSTOMER_MISMATCH" } });
+      expect(prisma.return.create).not.toHaveBeenCalled();
+    });
   });
 
   // ─── happy path: capture + immediate issue ──────────────────────────────────

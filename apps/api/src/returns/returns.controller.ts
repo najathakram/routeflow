@@ -22,6 +22,7 @@ import { AddonGuard } from "../billing/addon.guard";
 import { RequireAddon } from "../billing/require-addon.decorator";
 import { ReturnsService } from "./returns.service";
 import { ParkedRestockResolutionService } from "./parked-restock-resolution.service";
+import { ReturnUndoService } from "./return-undo";
 import { ResolveParkedRestockDto } from "./dto/resolve-parked-restock.dto";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService, INLINE_HOLD_REASONS } from "./inline-returns.service";
@@ -68,6 +69,7 @@ export class ReturnsController {
     private readonly inlineQuote: InlineReturnsQuoteService,
     private readonly inlineReturns: InlineReturnsService,
     private readonly parkedRestocks: ParkedRestockResolutionService,
+    private readonly returnUndo: ReturnUndoService,
   ) {}
 
   /** An optional `Idempotency-Key` header collapses a retried submission into the
@@ -226,6 +228,17 @@ export class ReturnsController {
     });
   }
 
+  /**
+   * B1531b: each product of the order with no live line (dropped from the draft) and the pieces that may still come back.
+   * Office staff only (the driver records these through the office for now, ruling 6). Declared BEFORE `:id`.
+   */
+  @Get("returnable")
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
+  returnable(@Query("orderId") orderId: string) {
+    if (!orderId) throw new BadRequestException("orderId is required");
+    return this.returnsService.returnable(orderId);
+  }
+
   /** RF-081: Restricted to OPERATOR | TENANT_ADMIN | CUSTOMER (no DRIVER).
    * CUSTOMER role gets an ownership check inside findOneForUser(). */
   @Get(":id")
@@ -273,5 +286,24 @@ export class ReturnsController {
   @Roles(UserRole.OPERATOR, UserRole.CUSTOMER)
   cancel(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
     return this.returnsService.cancel(id, user);
+  }
+
+  /**
+   * B1660 PR-2a: what undoing a STANDARD return refunded to credit would take back (the same plan the undo writes).
+   * Staff only, ORDERS and FINANCE; no add-on gate (owner 2026-12-04: "Undo is never gated").
+   */
+  @RequirePermission("ORDERS", "FINANCE")
+  @Get(":id/undo-preview")
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
+  undoPreview(@Param("id") id: string) {
+    return this.returnUndo.preview(id);
+  }
+
+  /** B1660 PR-2a: undo a STANDARD return refunded to credit. The old cancel above keeps refusing a refunded return. */
+  @RequirePermission("ORDERS", "FINANCE")
+  @Post(":id/undo")
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
+  undo(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.returnUndo.undo(id, user);
   }
 }

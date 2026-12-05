@@ -1,5 +1,6 @@
 import { splitMatchesQty } from "@routeflow/pricing";
 import { orderLineShape, orderLineUnchanged } from "./order-backsync-lines";
+import { aggregateInvoiceLines } from "./order-backsync-aggregate";
 
 describe("orderLineShape (SA-203c)", () => {
   const legacySample = { boxes: 0, pieces: 5, unitsPerBox: null, unitLabel: null };
@@ -441,5 +442,27 @@ describe("orderLineShape: three shape kinds x (consistent, inconsistent, no pack
     if ((shape.unitsPerBox ?? 0) > 1 && shape.boxes != null) {
       expect(splitMatchesQty({ ...shape, qty: agg.qty })).toBe(true);
     }
+  });
+});
+
+describe("aggregateInvoiceLines keeps the contributing item ids (B1659 B-1)", () => {
+  it("one invoice line each on two order lines and two on a third give itemIds of length 1, 1 and 2", () => {
+    const orderLines = ["o1", "o2", "o3"].map((id) => ({
+      id,
+      productId: `p-${id}`,
+      status: "PENDING",
+    }));
+    const line = (id: string, orderItemId: string) => ({
+      id,
+      orderItemId,
+      productId: `p-${orderItemId}`,
+      qty: 1,
+      subtotal: 10,
+      unitPrice: 10,
+    });
+    const { byTarget } = aggregateInvoiceLines(orderLines, [
+      { items: [line("i1", "o1"), line("i2", "o2"), line("i3", "o3"), line("i4", "o3")] },
+    ]);
+    expect([...byTarget.values()].map((t) => t.itemIds)).toEqual([["i1"], ["i2"], ["i3", "i4"]]);
   });
 });

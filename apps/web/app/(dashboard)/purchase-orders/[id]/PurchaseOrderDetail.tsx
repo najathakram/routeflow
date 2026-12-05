@@ -7,6 +7,7 @@ import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/u
 import { poDisplayTotal } from "@routeflow/pricing";
 import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { usePlanFlag } from "@/lib/api/plan-flags";
@@ -14,7 +15,9 @@ import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { useProducts, useProductsByIds } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
+  useCancelPurchaseOrder,
   useClosePurchaseOrder,
   usePurchaseOrder,
   usePurchaseOrderPdf,
@@ -59,6 +62,8 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const billsFlag = usePlanFlag("flag.ap_bills");
   const sendPO = useSendPurchaseOrder();
   const closePO = useClosePurchaseOrder();
+  const cancelPO = useCancelPurchaseOrder();
+  const [confirmingCancel, setConfirmingCancel] = React.useState(false);
   const pdf = usePurchaseOrderPdf();
   const [editing, setEditing] = React.useState(false);
   const [sending, setSending] = React.useState(false);
@@ -172,6 +177,14 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const canOpenBill = !!bill && planFlagVisible(billsFlag);
   const billAction = createBillAction(po, planFlagVisible(billsFlag));
   const receipts = po.receipts ?? [];
+  // W-1477 S2b: a PO with a live supplier bill is not offered Cancel (the server refuses it too).
+  const canCancel = actions.cancel && !(bill && bill.status !== "VOID");
+  // W-1477 S2b: the lifecycle dates each transition stamps; POs from before show none.
+  const lifecycle = [
+    { label: "Sent", at: po.sentAt },
+    { label: "Closed", at: po.closedAt },
+    { label: "Cancelled", at: po.cancelledAt },
+  ].filter((d): d is { label: string; at: string } => !!d.at);
   // A boxed product's cost is per PIECE: show it at 4dp like the lines table does.
   const boxedProductIds = new Set(
     (po.items ?? [])
@@ -244,6 +257,11 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 }
               >
                 Close
+              </Button>
+            )}
+            {canCancel && (
+              <Button size="sm" variant="secondary" onClick={() => setConfirmingCancel(true)}>
+                Cancel PO
               </Button>
             )}
             <Button
@@ -328,6 +346,12 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         </div>
       )}
 
+      {lifecycle.length > 0 && (
+        <p className="text-sm text-navy/70" data-testid="po-lifecycle">
+          {lifecycle.map((d) => `${d.label} ${fmtDate(d.at)}`).join(" · ")}
+        </p>
+      )}
+
       {po.notes && (
         <p className="text-sm text-navy/70">
           <span className="font-medium">Notes:</span> {po.notes}
@@ -361,7 +385,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                   <th className="px-3 py-2 text-left font-medium">Entry</th>
                   <th className="px-3 py-2 text-right font-medium">Qty (pcs)</th>
                   <th className="px-3 py-2 text-right font-medium">Unit cost</th>
-                  <th className="px-3 py-2 text-left font-medium">By</th>
+                  <th className="px-3 py-2 text-left font-medium">Received by</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
@@ -386,6 +410,34 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmingCancel}
+        onClose={() => setConfirmingCancel(false)}
+        onConfirm={() =>
+          cancelPO.mutate(po.id, {
+            onSuccess: () => {
+              setConfirmingCancel(false);
+              toast({ title: "PO cancelled.", variant: "success" });
+            },
+            // B986: the server's refusal sentences reach the toast only through the closed copy map.
+            onError: (e: unknown) =>
+              toast({
+                title: genericToastCopy(
+                  e,
+                  "Couldn't cancel the purchase order. Refresh and try again.",
+                ),
+                variant: "error",
+              }),
+          })
+        }
+        title="Cancel this purchase order?"
+        description={`${po.poNumber} will be marked cancelled. Nothing was received against it, so no stock moves. This cannot be undone.`}
+        confirmLabel="Yes, cancel PO"
+        cancelLabel="Keep PO"
+        variant="danger"
+        loading={cancelPO.isPending}
+      />
 
       {editing && (
         <PurchaseOrdersEditModal
