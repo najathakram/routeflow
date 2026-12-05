@@ -270,6 +270,8 @@ export interface InvoiceSettingsDto {
   hideBalanceDue?: boolean;
   /** SA-1197: true = an account customer's invoices print the open balance block. Absent/false = off. */
   showAccountBalance?: boolean;
+  /** IF-4b: `account` = the open balance block prints the statement's own figures, credit available and balance after credit included. Absent = `owed` (today). */
+  accountBalanceMode?: "owed" | "account";
   /** Tenant-wide deposit default (0–100). null/absent = no tenant deposit policy;
    *  a customer's own `defaultDepositPercent` still wins when set. */
   depositDefaultPercent?: number | null; // GET: null when never set; PATCH: a number (0 clears), never null
