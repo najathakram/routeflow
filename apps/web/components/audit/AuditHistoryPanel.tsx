@@ -82,7 +82,7 @@ export function AuditHistoryPanel(props: { entityType: AuditEntityType; entityId
       </div>
     );
   } else {
-    const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
+    const entries = q.data?.pages.flatMap((p) => p.entries ?? []) ?? [];
     body =
       entries.length === 0 ? (
         <p className="text-sm text-navy/60">

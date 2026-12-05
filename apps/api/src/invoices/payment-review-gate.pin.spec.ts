@@ -36,9 +36,13 @@ function enclosing(text: string, index: number): { name: string; start: number }
   const head = text.slice(0, index);
   const re =
     /^(?: {2})?(?:export\s+)?(?:(?:private|public|protected|static)\s+)*(?:async\s+)?(?:function\s+)?([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\(/gm;
+  // Indent 2 is a method head only in a file with a class. In a module of functions it is a statement,
+  // such as invoice-payments.ts's `assertStaffPaymentMethod(dto.method, "record");` (C1b).
+  const hasClass = /^(?:export\s+)?(?:abstract\s+)?class\s/m.test(text);
   let found = { name: "?", start: 0 };
   for (let m = re.exec(head); m; m = re.exec(head)) {
-    if (!KEYWORDS.has(m[1])) found = { name: m[1], start: m.index };
+    if (!KEYWORDS.has(m[1]) && (hasClass || !m[0].startsWith(" ")))
+      found = { name: m[1], start: m.index };
   }
   return found;
 }
@@ -102,15 +106,15 @@ const SITES: Site[] = [
     caller: "ImportService (upload)",
   },
   {
-    file: "invoices/invoices.service.ts",
+    file: "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts
     fn: "writeInvoicePayment",
     gate: "GATED",
     why: "recordPayment: a staff payment on one invoice (also the counter tender, whose orders carry no flag).",
     caller: "InvoicesController.recordPayment, counter-sale tender, pickup-complete",
   },
   {
-    file: "invoices/invoices.service.ts",
-    fn: "recordDeliveryPaymentInTx",
+    file: "invoices/delivery-payment-writer.ts", // W-1503 A4: moved from InvoicesService.recordDeliveryPaymentInTx
+    fn: "recordDeliveryPayment",
     gate: "EXEMPT",
     why: "the driver holds the cash at the door: refusing would lose the record of money already taken.",
     caller:
@@ -302,9 +306,11 @@ describe("the send paths and the DRAFT paths (SA-1124 PR-1b)", () => {
     expect(body).toContain("assertOrderReviewed(");
   });
 
-  it("the guard is called from exactly these places: send, deliverEmail, recordPayment (invoices.service.ts) and the standalone payment writer", () => {
+  it("the guard is called from exactly these places: send, deliverEmail (invoices.service.ts), recordPayment (invoice-payments.ts) and the standalone payment writer", () => {
     const calls = (rel: string) => (strip(read(rel)).match(/assertOrderReviewed\(/g) ?? []).length;
-    expect(calls("invoices/invoices.service.ts")).toBe(3);
+    // hygiene C1b: moved to invoice-payments.ts: recordPayment's body (writeInvoicePayment) took its call (was 3 in the service)
+    expect(calls("invoices/invoices.service.ts")).toBe(2);
+    expect(calls("invoices/invoice-payments.ts")).toBe(1);
     expect(calls("invoices/standalone-payment-writer.ts")).toBe(1);
   });
 

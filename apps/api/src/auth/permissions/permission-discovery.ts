@@ -18,7 +18,8 @@ export interface Handler {
   file: string;
   roles: string[] | null;
   /** The permission decoration that applies (method overrides class), null when none. */
-  permission: { kind: "GROUPS"; groups: string[] } | { kind: "BASE"; reason: string } | null;
+  permission:
+    { kind: "GROUPS"; groups: string[]; mode?: "all" } | { kind: "BASE"; reason: string } | null;
   /** Whether the permission decoration comes from the class (true) or the method (false). */
   permissionFromClass: boolean;
 }
@@ -40,6 +41,13 @@ const permissionFrom = (decs: readonly ts.Decorator[]): Handler["permission"] =>
     if (decoName(d) === "PermissionBase") {
       const arg = decoArgs(d)[0];
       return { kind: "BASE", reason: arg && ts.isStringLiteralLike(arg) ? arg.text : "" };
+    }
+    if (decoName(d) === "RequireAllPermissions") {
+      return {
+        kind: "GROUPS",
+        mode: "all",
+        groups: decoArgs(d).map((a) => a.getText().replace(/^["']|["']$/g, "")),
+      };
     }
     if (decoName(d) === "RequirePermission") {
       return {
@@ -102,7 +110,9 @@ export function accessOf(h: Handler): string | null {
   const admitsAdmin = h.roles.includes("TENANT_ADMIN");
   if (admitsOperator) {
     if (!h.permission) return "UNDECORATED";
-    return h.permission.kind === "BASE" ? "BASE" : h.permission.groups.join("|");
+    if (h.permission.kind === "BASE") return "BASE";
+    // "A|B" = any-of, "A&B" = all-of (RequireAllPermissions).
+    return h.permission.groups.join(h.permission.mode === "all" ? "&" : "|");
   }
   if (admitsAdmin) return "ADMIN";
   return null;

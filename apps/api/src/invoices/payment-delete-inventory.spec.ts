@@ -16,7 +16,7 @@ const API_ROOT = path.resolve(__dirname, "../..");
 
 /** Each site per file, in source order, with its class. */
 const SITES: Record<string, string[]> = {
-  "src/invoices/invoices.service.ts": [
+  "src/invoices/invoice-void-tx.ts": [
     "UNAPPLY: advance use removed on an invoice revert, balance restored (LATER H-7)",
   ],
   "src/credit-notes/credit-notes.service.ts": [

@@ -7,6 +7,7 @@ import type {
   CreditNoteSummary,
   CreditNoteVoidPreview,
   FiledPeriod,
+  MemoAutoApplyResult,
   ReissueCreditNoteInput,
   ReissueCreditNoteResult,
 } from "@routeflow/types";
@@ -125,9 +126,13 @@ export interface CreateCreditNoteDto {
   expiresAt?: string;
 }
 
+/** POST /credit-notes answers the saved note plus, when "Automatically apply credits" ran, what the pass did (R-1616).
+ *  `autoApplyResult`, never `autoApplied`: that is the note's own boolean column. */
+export type CreatedCreditNote = CreditNote & { autoApplyResult?: MemoAutoApplyResult };
+
 export function useCreateCreditNote(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<CreditNote, Error, CreateCreditNoteDto>({
+  return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: (dto) => apiClient.post("/credit-notes", dto).then((r) => r.data),
     // B343: the customer statement's outstanding/available-credit figures come from a
@@ -136,6 +141,8 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["customers", data.customerId, "statement"] });
+      // a note given "for INV-n" changes what that invoice shows (credited figure, balance once applied)
+      invalidateInvoiceMoney(qc, data.invoiceId);
     },
   });
 }
@@ -270,10 +277,14 @@ export function useReissueCreditNote() {
 /**
  * Open (remaining) balance on a credit note — `amount - amountUsed`, NEVER
  * `amount` alone (a partially-applied ISSUED note still carries a nonzero
- * amountUsed). Display-only client math; the server clamp is the real source
- * of truth for what actually applies.
+ * amountUsed). A VOID memo has nothing left to spend, whatever those say (B1660).
+ * Display-only client math; the server clamp is the real source of truth for
+ * what actually applies.
  */
-export function openCreditBalance(cn: Pick<CreditNote, "amount" | "amountUsed">): number {
+export function openCreditBalance(
+  cn: Pick<CreditNote, "amount" | "amountUsed" | "status">,
+): number {
+  if (cn.status === "VOID") return 0;
   const remaining = Number(cn.amount) - Number(cn.amountUsed ?? 0);
   return Math.max(0, Math.round(remaining * 100) / 100);
 }

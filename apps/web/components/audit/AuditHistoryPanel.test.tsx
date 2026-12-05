@@ -143,4 +143,13 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     expect(screen.getByText("Entered twice")).toBeInTheDocument();
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
   });
+
+  it("T37i a page with no entries array reads as empty, never a crash (a generic mock or an older API)", async () => {
+    // Red first: `flatMap((p) => p.entries)` gave [undefined] and `e.id` threw at the first render of the page.
+    mockGet.mockResolvedValue({ data: {} });
+    renderPanel();
+    expect(
+      await screen.findByText(`No changes recorded since ${fmtCalendarDate(AUDIT_HISTORY_SINCE)}`),
+    ).toBeInTheDocument();
+  });
 });

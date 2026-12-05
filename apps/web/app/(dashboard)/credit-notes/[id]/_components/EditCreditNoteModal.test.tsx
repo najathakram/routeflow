@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { seedSession } from "@/test-utils/session";
 import { EditCreditNoteModal } from "./EditCreditNoteModal";
 import type { CreditNote } from "@/lib/api/credit-notes";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -42,7 +43,20 @@ jest.mock("@/lib/api/invoices", () => ({
   }),
 }));
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: jest.fn(),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => [],
+}));
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useHasAddon: () => true,
 }));
 
 const note = (over: Partial<CreditNote> = {}): CreditNote => ({
@@ -64,6 +78,7 @@ const open = (n: CreditNote) =>
   renderWithProviders(<EditCreditNoteModal open onClose={jest.fn()} note={n} />);
 
 describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
+  afterEach(() => seedSession(null));
   beforeEach(() => jest.clearAllMocks());
 
   it("a reason-only change is a plain PATCH save; nothing is reissued", async () => {
@@ -222,12 +237,16 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
-  it("a void-preview refusal shows FIXED copy for its code (never the server text) and blocks the reissue", async () => {
+  it("a return-backed void-preview refusal shows the return notice (never the server text) and no reissue", async () => {
+    // B1660: the bare "Change it from the return instead" pointed at a screen with no button; the notice names the
+    // return, and offers Undo for a STANDARD return too (PR-2b).
+    seedSession("OPERATOR"); // the notice offers Undo to staff
     previewData = {
       refusal: SECRET,
       refusalCode: API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED,
       restoresTotal: 0,
       invoices: [],
+      backingReturn: { id: "ret-7", returnNumber: "RET-7", kind: "STANDARD", status: "REFUNDED" },
     };
     const user = userEvent.setup();
     open(note());
@@ -236,11 +255,15 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     await user.type(dialog.getByLabelText("Credit amount"), "10");
     await user.click(dialog.getByRole("button", { name: "Continue" }));
 
-    expect(await screen.findByTestId("reissue-refusal")).toHaveTextContent(
-      CREDIT_NOTE_ERROR_COPY[API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED],
-    );
+    expect(await screen.findByText(/This credit came from return/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(CREDIT_NOTE_ERROR_COPY[API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED]),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Void and issue new" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Void and issue new" })).not.toBeInTheDocument();
+    seedSession(null);
   });
 
   it("a refusal with no known code still shows generic fixed copy, not the server text", async () => {
@@ -298,5 +321,29 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
+  });
+
+  it("B1660: return-backed INLINE in the change-amount confirm: Undo this return replaces 'Void and issue new'", async () => {
+    seedSession("OPERATOR");
+    previewData = {
+      refusal: "RAW SERVER TEXT",
+      refusalCode: API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED,
+      restoresTotal: 0,
+      invoices: [],
+      backingReturn: { id: "ret-7", returnNumber: "RET-7", kind: "INLINE", status: "REFUNDED" },
+    };
+    const user = userEvent.setup();
+    open(note());
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.clear(dialog.getByLabelText("Credit amount"));
+    await user.type(dialog.getByLabelText("Credit amount"), "10");
+    await user.click(dialog.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByText(/This credit came from return/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Void and issue new" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("reissue-refusal")).not.toBeInTheDocument();
+    expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
+    seedSession(null);
   });
 });

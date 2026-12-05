@@ -58,6 +58,11 @@ export class CreateCreditNoteDto {
   @IsISO8601()
   expiresAt?: string;
 
+  /** IF-2c0: the source invoice's updatedAt as the caller saw it; a mismatch is 409 INVOICE_STALE. */
+  @IsOptional()
+  @IsISO8601()
+  expectedInvoiceUpdatedAt?: string;
+
   // ---- Deprecated, accepted-and-ignored -------------------------------------------------
   // The global ValidationPipe runs forbidNonWhitelisted, and the deployed web bundle still
   // posts these two. They have no columns on CreditNote and the service already drops them.
