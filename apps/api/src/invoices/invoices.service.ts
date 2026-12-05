@@ -68,6 +68,7 @@ import {
   assertEditAuthoredPrices,
   invoiceHeaderData,
 } from "./invoice-edit-plan";
+import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
 import { redactUpsellForCustomer } from "../common/upsell-redaction";
 import { invoiceDetailFor } from "../common/staff-only-fields";
@@ -2887,6 +2888,8 @@ export class InvoicesService {
             ); // #2656: 400
           },
         });
+        if (mode === "DRAFT" && inv.orderId)
+          await assertWholeSaleDraftNotBelowDelivered(tx, inv.orderId, editLines); // B1659 R2: 409 before any write
         const free = await writeIfFigureFree(tx, locked, editLines, edit); // SA-1508 A2-N1: a save that moves no money
         if (free) return { updated: free };
         await guardEditTax(tx, locked, edit, { items, matches, editLines }); // SA-814 R5-2; ISSUED: A3-H1 stamp
