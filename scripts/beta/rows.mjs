@@ -1,0 +1,49 @@
+// The capture-row contract: a ```beta-captures JSON block in a PR body. No arbitrary code: five step verbs only.
+import { BETA_MAX_ROWS } from "./config.mjs";
+
+/** One exhaustive map: verb -> shape check on its argument. A new verb is one entry here. */
+export const STEP_VERBS = {
+  goto: (a) => typeof a === "string" && a.startsWith("/"),
+  click: (a) => a && typeof a.role === "string" && typeof a.name === "string",
+  fill: (a) => a && typeof a.label === "string" && typeof a.value === "string",
+  waitFor: (a) => a && typeof a.text === "string",
+  press: (a) => typeof a === "string" && a.length > 0,
+};
+
+export function parseRows(body) {
+  const m = /```beta-captures\s*\n([\s\S]*?)\n```/.exec(body ?? "");
+  if (!m) return [];
+  let rows;
+  try {
+    rows = JSON.parse(m[1]);
+  } catch (e) {
+    throw new Error(`beta-captures block is not valid JSON: ${e.message}`);
+  }
+  if (!Array.isArray(rows)) throw new Error("beta-captures block must be a JSON array");
+  return rows;
+}
+
+/** Throws naming the row on any refusal; returns rows with `{seed.*}` resolved and `surface` defaulted to web. */
+export function validateRows(rows, seedMap) {
+  if (rows.length > BETA_MAX_ROWS) throw new Error(`${rows.length} rows: at most ${BETA_MAX_ROWS}`);
+  return rows.map((row, i) => {
+    const name = row?.name ?? `#${i + 1}`;
+    if (typeof row?.name !== "string" || typeof row?.path !== "string")
+      throw new Error(`row ${name}: needs a name and a path`);
+    if ((row.surface ?? "web") !== "web")
+      throw new Error(`row ${name}: surface ${row.surface} is not supported yet`);
+    const path = row.path.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
+      if (!(key in seedMap)) throw new Error(`row ${name}: unknown seed token {seed.${key}}`);
+      return seedMap[key];
+    });
+    if (!path.startsWith("/")) throw new Error(`row ${name}: path must start with /`);
+    for (const step of row.steps ?? []) {
+      const verbs = Object.keys(step);
+      if (verbs.length !== 1 || !(verbs[0] in STEP_VERBS) || !STEP_VERBS[verbs[0]](step[verbs[0]]))
+        throw new Error(
+          `row ${name}: step ${JSON.stringify(step)} is not in the vocabulary (${Object.keys(STEP_VERBS).join(", ")})`,
+        );
+    }
+    return { ...row, path, surface: "web", steps: row.steps ?? [] };
+  });
+}
