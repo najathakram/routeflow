@@ -22,7 +22,8 @@ import {
   shelfGapByProduct,
   standardPackBases,
 } from "./returns-pieces.util";
-import type { ProductPackBasis } from "./returns-restock-pieces";
+import { chargedByProductOf } from "./returns-returnable";
+import { noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
 import {
   freezeNeverBilled,
   frozenPiecesOf,
@@ -54,6 +55,10 @@ export interface NeverBilledGap {
    *  round-trips pieces through the line's unit. */
   standardFrozen: FrozenElsewhere[];
   inlinePieces: Map<string, number>;
+  /** B1531b: the products with no live line on the order (`noLiveLineProducts`, the one predicate). */
+  gone: Set<string>;
+  /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
+  priorOnLine: Map<string, number>;
 }
 
 /** Pieces per line unit for a product on this order; null when the pack is not known (unknown or mixed). */
@@ -79,6 +84,7 @@ export function invoicedQtyFromInvoices(
 ): InvoicedQty {
   const byLine = new Map<string, number>();
   const unattributed = new Map<string, number>();
+  const chargedByProduct = chargedByProductOf(invoices); // B1531b C1, in pieces (factor 1)
   const factorOf = (productId: string | null | undefined) => {
     const b = productId ? packBases.get(productId) : undefined;
     return b && "factor" in b && b.factor > 0 ? b.factor : 1;
@@ -93,7 +99,7 @@ export function invoicedQtyFromInvoices(
         unattributed.set(it.productId, (unattributed.get(it.productId) ?? 0) + units);
     }
   }
-  return { byLine, unattributed };
+  return { byLine, unattributed, chargedByProduct };
 }
 
 /**
@@ -136,11 +142,11 @@ async function refundPackBases(tx: any, order: any): Promise<Map<string, Product
 export async function readNeverBilledGap(
   tx: any,
   orderId: string,
-  opts: { excludeReturnId?: string } = {},
+  opts: { excludeReturnId?: string; lines?: any[] } = {},
 ): Promise<NeverBilledGap> {
   const notOwn = opts.excludeReturnId ? { returnId: { not: opts.excludeReturnId } } : {};
-  const [lines, basis, frozen, order, bookedOut] = await Promise.all([
-    tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT }),
+  const [lines, basis, frozen, order, bookedOut, named] = await Promise.all([
+    opts.lines ?? tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT }),
     deliveredBasisByLine(tx, orderId),
     tx.returnItem.findMany({
       where: {
@@ -160,6 +166,23 @@ export async function readNeverBilledGap(
     }),
     tx.order.findUnique({ where: { id: orderId }, select: GAP_ORDER_SELECT }),
     bookedOutByProduct(tx, orderId),
+    // R-920 MINOR 1: what other live returns already named on each line (both doors)
+    tx.returnItem.findMany({
+      where: {
+        ...notOwn,
+        sourceOrderItemId: { not: null },
+        OR: [
+          { return: { orderId, kind: "STANDARD", status: { notIn: DEAD } } },
+          { sourceOrderId: orderId, return: { kind: "INLINE", status: { notIn: DEAD } } },
+        ],
+      },
+      select: {
+        productId: true,
+        qty: true,
+        sourceOrderItemId: true,
+        return: { select: { kind: true } },
+      },
+    }),
   ]);
   const packBases = await standardPackBases(tx, orderId, lines);
   const invoices: any[] = (order as any)?.invoices ?? [];
@@ -172,13 +195,15 @@ export async function readNeverBilledGap(
     others: [],
     invoiced:
       creditable.length === 0
-        ? { byLine: new Map(), unattributed: new Map() }
+        ? { byLine: new Map(), unattributed: new Map(), chargedByProduct: new Map() }
         : invoicedQtyFromInvoices(creditable, await refundPackBases(tx, order)),
     offLine: new Map(),
     packBases,
     shelfFactor: new Map(),
     standardFrozen: [],
     inlinePieces: new Map(),
+    gone: noLiveLineProducts((lines as any[]) ?? []),
+    priorOnLine: new Map(),
   };
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
@@ -187,6 +212,16 @@ export async function readNeverBilledGap(
       gap.offLine.set(productId, g.pieces);
       gap.shelfFactor.set(productId, g.factor);
     }
+  for (const o of (named as any[]) ?? []) {
+    if (!o.sourceOrderItemId) continue;
+    const f = o.return?.kind === "INLINE" ? 1 : (gapFactorOf(gap, o.productId) ?? 1);
+    const pieces =
+      o.return?.kind === "INLINE" ? Number(o.qty ?? 0) : Math.round(Number(o.qty ?? 0) * f);
+    gap.priorOnLine.set(
+      o.sourceOrderItemId,
+      (gap.priorOnLine.get(o.sourceOrderItemId) ?? 0) + pieces,
+    );
+  }
   for (const row of frozen as any[]) {
     if (row.return?.kind !== "INLINE") {
       // a STANDARD split is stored three places in the line's unit: its pieces read back whole (`frozenPiecesOf`)
@@ -242,6 +277,7 @@ export function takeNeverBilledPieces(
     gap.invoiced,
     gap.offLine,
     (p) => gapFactorOf(gap, p),
+    gap.priorOnLine,
   );
   const avail = r3(productPool.get(productId) ?? 0);
   if (!(avail > EPS)) return 0;
@@ -279,6 +315,7 @@ export function freezeFromGap(
     gap.others,
     gap.invoiced,
     gap.offLine,
+    gap.priorOnLine,
     (p) => gapFactorOf(gap, p) ?? (isSingleUnitUnknown(gap, p) ? 1 : null),
   );
 }

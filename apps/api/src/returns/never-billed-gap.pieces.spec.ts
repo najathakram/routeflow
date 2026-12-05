@@ -30,6 +30,8 @@ function gapFor(pack: number): NeverBilledGap {
     shelfFactor: new Map(),
     standardFrozen: [],
     inlinePieces: new Map(),
+    gone: new Set(),
+    priorOnLine: new Map(),
   };
 }
 
@@ -93,7 +95,13 @@ describe("#4943 R-1357: never-billed pieces stay whole on every pack", () => {
  * piece could be dropped and credited, on packs 12 and 24 too.
  */
 type FrozenRow = { nb: number; kind: "STANDARD" | "INLINE" };
-function fakeTx(o: { pack: number; bookedOutPieces: number; frozen?: FrozenRow[] }) {
+function fakeTx(o: {
+  pack: number;
+  bookedOutPieces: number;
+  frozen?: FrozenRow[];
+  /** other live returns' items that NAME the line (R-920 MINOR 1): qty as stored (STANDARD line unit, INLINE pieces) */
+  named?: Array<{ qty: number; kind: "STANDARD" | "INLINE" }>;
+}) {
   const line = {
     id: "L",
     productId: "P",
@@ -111,13 +119,20 @@ function fakeTx(o: { pack: number; bookedOutPieces: number; frozen?: FrozenRow[]
     orderItem: { findMany: async () => [line] },
     deliveryMutation: { findMany: async () => [] },
     returnItem: {
-      findMany: async () =>
-        (o.frozen ?? []).map((r) => ({
-          productId: "P",
-          neverBilledQty: r.nb,
-          sourceOrderItemId: null,
-          return: { kind: r.kind },
-        })),
+      findMany: async (args?: any) =>
+        args?.where?.sourceOrderItemId
+          ? (o.named ?? []).map((r) => ({
+              productId: "P",
+              qty: r.qty,
+              sourceOrderItemId: "L",
+              return: { kind: r.kind },
+            }))
+          : (o.frozen ?? []).map((r) => ({
+              productId: "P",
+              neverBilledQty: r.nb,
+              sourceOrderItemId: null,
+              return: { kind: r.kind },
+            })),
     },
     order: { findUnique: async () => ({ id: "O", invoices: [], lineItems: [line] }) },
     stockMovement: { findMany: async () => [{ productId: "P", quantity: -o.bookedOutPieces }] },
@@ -258,5 +273,86 @@ describe("REG-F8R3 structural pin (G4 class: boxes rounded upstream of a pieces 
   it("the pin sees a dividing r3( (positive control)", () => {
     expect(r3Args("const x = r3(g.pieces / g.factor); // r3(a / b)").length).toBe(1);
     expect(r3Args("const x = r3(g.pieces / g.factor);")[0]).toContain("/");
+  });
+});
+
+/**
+ * #4943 (SA ruling 2026-12-05, master text first): the pool rules master gained (R-920 MINOR 1, B1531b) run in PIECES through
+ * the one reader. Each expectation below was a wrong value before this commit (recorded beside it).
+ */
+describe("#4943 master's R-920 MINOR 1 and B1531b rules, in pieces", () => {
+  const twoLines = (): NeverBilledGap => ({
+    lines: [
+      { id: "L1", productId: "P", qty: 2, deliveredQty: 2, status: "DELIVERED" },
+      { id: "L2", productId: "P", qty: 2, deliveredQty: 2, status: "DELIVERED" },
+    ],
+    basis: basis({ L1: 2, L2: 2 }),
+    others: [],
+    invoiced: {
+      byLine: new Map([
+        ["L1", 2],
+        ["L2", 2],
+      ]),
+      unattributed: new Map(),
+    },
+    offLine: new Map([["P", 12]]), // a shelf gap of one box (12 pieces), on no line
+    packBases: new Map([["P", { factor: 12 }]]),
+    shelfFactor: new Map([["P", 12]]),
+    standardFrozen: [],
+    inlinePieces: new Map(),
+    gone: new Set(),
+    priorOnLine: new Map(),
+  });
+
+  it("MINOR 1: with two live lines, a fully billed line takes none of the product's shelf gap", () => {
+    const frozen = freezeFromGap(twoLines(), [
+      { id: "t", productId: "P", qty: 1, sourceOrderItemId: "L1" },
+    ]);
+    expect(frozen.get("t")).toBe(0); // before: 1 (the whole shelf gap was frozen against a billed line)
+  });
+
+  it("MINOR 1: pieces past the named line's own shipped figure do take the gap", () => {
+    const frozen = freezeFromGap(twoLines(), [
+      { id: "t", productId: "P", qty: 3, sourceOrderItemId: "L1" },
+    ]);
+    expect(frozen.get("t")).toBe(1); // 3 boxes named on a 2-box line: the box past it is the shelf gap
+  });
+
+  it("an INLINE return naming a line counts in priorOnLine, in the pieces it stores", async () => {
+    const gap = await readNeverBilledGap(
+      fakeTx({ pack: 12, bookedOutPieces: 12, named: [{ qty: 5, kind: "INLINE" }] }),
+      "O",
+    );
+    expect(gap.priorOnLine.get("L")).toBe(5); // before: undefined (only STANDARD rows were read)
+  });
+
+  it("a STANDARD return naming a line counts in priorOnLine as qty x pack, whole pieces", async () => {
+    const gap = await readNeverBilledGap(
+      fakeTx({ pack: 12, bookedOutPieces: 12, named: [{ qty: 0.5, kind: "STANDARD" }] }),
+      "O",
+    );
+    expect(gap.priorOnLine.get("L")).toBe(6);
+  });
+
+  it("B1531b: a product with no live line has what every creditable item charges taken off its pool once", () => {
+    const gap: NeverBilledGap = {
+      lines: [{ id: "L", productId: "P", qty: 2, status: "CANCELLED" }],
+      basis: basis({}),
+      others: [],
+      // 4 pieces charged by an item that names the cancelled line: in `byLine` (a dead line) AND in `chargedByProduct`
+      invoiced: {
+        byLine: new Map([["L", 4]]),
+        unattributed: new Map(),
+        chargedByProduct: new Map([["P", 4]]),
+      },
+      offLine: new Map([["P", 10]]),
+      packBases: new Map(),
+      shelfFactor: new Map([["P", 1]]),
+      standardFrozen: [],
+      inlinePieces: new Map(),
+      gone: new Set(["P"]),
+      priorOnLine: new Map(),
+    };
+    expect(takeNeverBilledPieces(gap, "P", 100)).toBe(6); // before: 10 (what the invoice charged was never taken off)
   });
 });
