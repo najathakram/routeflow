@@ -77,52 +77,57 @@ export function useOrderOverpayGuard(
 
   const overpayNode =
     info || credit ? (
-    <div
-      ref={noticeRef}
-      role="alert"
-      tabIndex={-1}
-      data-testid={info ? "order-overpay-notice" : "order-below-credit-notice"}
-      className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-    >
-      <p>{info ? orderOverpayCopy(info, hasInlineReturns) : credit?.copy}</p>
-      <div className="mt-2 flex gap-2">
-        {info && hasInlineReturns && (
+      <div
+        ref={noticeRef}
+        role="alert"
+        tabIndex={-1}
+        data-testid={info ? "order-overpay-notice" : "order-below-credit-notice"}
+        className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+      >
+        <p>{info ? orderOverpayCopy(info, hasInlineReturns) : credit?.copy}</p>
+        <div className="mt-2 flex gap-2">
+          {info && hasInlineReturns && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-11"
+              onClick={() => setReturnOpen(true)}
+            >
+              Record a return
+            </Button>
+          )}
+          {credit?.href && (
+            <Link
+              href={credit.href}
+              className="inline-flex h-11 items-center rounded-md border px-3"
+            >
+              {credit.href.startsWith("/credit-notes")
+                ? "Open the credit note"
+                : "Open the invoice"}
+            </Link>
+          )}
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             className="h-11"
-            onClick={() => setReturnOpen(true)}
+            onClick={() => {
+              setInfo(null);
+              setCredit(null);
+            }}
           >
-            Record a return
+            Dismiss
           </Button>
-        )}
-        {credit?.href && (
-          <Link href={credit.href} className="inline-flex h-11 items-center rounded-md border px-3">
-            {credit.href.startsWith("/credit-notes") ? "Open the credit note" : "Open the invoice"}
-          </Link>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-11"
-          onClick={() => {
-            setInfo(null);
-            setCredit(null);
-          }}
-        >
-          Dismiss
-        </Button>
+        </div>
+        <RecordInlineReturnDialog
+          open={returnOpen}
+          onClose={() => setReturnOpen(false)}
+          customerId={order?.customerId ?? ""}
+          customerName={order?.customer?.businessName}
+          orderId={order?.id}
+          allowRefund
+        />
       </div>
-      <RecordInlineReturnDialog
-        open={returnOpen}
-        onClose={() => setReturnOpen(false)}
-        customerId={order?.customerId ?? ""}
-        customerName={order?.customer?.businessName}
-        orderId={order?.id}
-        allowRefund
-      />
-    </div>
-  ) : null;
+    ) : null;
 
   const node = (
     <>
