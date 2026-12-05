@@ -449,6 +449,18 @@ export const CHECK_RETURN_REASON_VALUES = [
   "OTHER",
 ] as const;
 export type CheckReturnReason = (typeof CHECK_RETURN_REASON_VALUES)[number];
+
+// W-1469 H-4 (SA-1549 (b)): the surface a payment was recorded through (Prisma `PaymentRecordedVia`). Pinned set-equal
+// by `enum-parity.spec.ts`. A null on the row means "Not recorded" (written before the column existed).
+export const PAYMENT_RECORDED_VIA_VALUES = [
+  "STAFF",
+  "DRIVER",
+  "COUNTER",
+  "BUYER_ONLINE",
+  "IMPORT",
+  "SYSTEM",
+] as const;
+export type PaymentRecordedVia = (typeof PAYMENT_RECORDED_VIA_VALUES)[number];
 export type TenantClass = (typeof TENANT_CLASS_VALUES)[number];
 
 // Feature grants PR-1: per-tenant entitlement override effect. Pinned set-equal to the
