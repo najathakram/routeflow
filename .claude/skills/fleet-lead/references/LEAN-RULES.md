@@ -38,12 +38,12 @@ older line in this skill or in `pre-merge-review` that says "any new sha re-pins
     full"`; CI re-runs the full suite. Any hand-resolved hunk takes the normal verify. The merge commit itself carries
     the trailer or the gate refuses it: `git merge origin/master -m "Merge master into <branch>" -m
     "Bookkeeping-Follow-Up: pending"`.
-14. **While the repo is public, local runs are targeted and CI runs the full suite** (owner, 2026-12-05 07:48Z). Run
+14. **While the repo is public, local runs are targeted and CI runs the full suite** (owner, 2026-12-05 07:48Z; confirmed and extended 09:31Z to a 72 h window that ends 2026-12-08 09:31Z, when the repo goes private). Run
     only the specs for the files you changed, plus `npm run check-types -w <touched workspace>` (and the spec tsc
     ratchet when you touched specs); tier-1 money changes also run their module DB lane. Push with
     `SKIP_VERIFY=1 SKIP_VERIFY_REASON="targeted: <specs> pass, check-types <ws> clean; full suite on CI (owner rule
     12-05 07:48Z)"`. The HEAD trailer rule stands and CI must be green before the train merges. Exception: while the
-    repo is private and CI cannot run, the full local verify applies.
+    repo is private and CI cannot run (from 2026-12-08 09:31Z), the full local verify applies. Owner words, 09:31Z: "Keep the repo public for the next 72 hrs, and run all the CI on GIT."
 
 ## Review tiers (owner, 2026-12-05)
 
