@@ -159,7 +159,7 @@ export async function runOrderCorrections(
       return 0;
     }
     await hooks.beforeWrite?.({ tenantId: plan.tenantId, slug: slug ?? "", ops: toApply });
-    const result = await svc.apply(plan, actor!);
+    const result = await svc.apply(plan, actor!, sha);
     log(
       `order-corrections: applied ${result.applied.join(", ") || "none"}; already applied ${result.alreadyApplied.join(", ") || "none"}`,
     );

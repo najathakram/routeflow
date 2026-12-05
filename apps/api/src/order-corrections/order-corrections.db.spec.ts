@@ -325,6 +325,56 @@ describeDb(
       emit.mockRestore();
     }, 90_000);
 
+    it("T9 audit: one ORDER_CORRECTION_APPLIED row per applied op names the actor, reason, plan sha, op id and both figure sets", async () => {
+      const s = await seedFeeOrder();
+      const p = plan([restateOp(s)]);
+      expect(await svc.apply(p, actor, "sha-test")).toEqual({
+        applied: ["B1"],
+        alreadyApplied: [],
+      });
+      const rows = await prisma.auditLog.findMany({
+        where: { tenantId, action: "ORDER_CORRECTION_APPLIED", entityId: s.order.id },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].userId).toBe(adminId);
+      const meta = rows[0].meta as any;
+      expect([meta.reason, meta.planSha, meta.opId, meta.kind]).toEqual([
+        "B1659 owner-decided correction",
+        "sha-test",
+        "B1",
+        "restate",
+      ]);
+      expect(meta.before.invoices[0].total).toBe("100.00");
+      expect(meta.after.invoices[0].total).toBe("103.20");
+      // a second run applies nothing and adds no second row
+      expect((await svc.apply(p, actor, "sha-test")).applied).toEqual([]);
+      expect(
+        await prisma.auditLog.count({
+          where: { tenantId, action: "ORDER_CORRECTION_APPLIED", entityId: s.order.id },
+        }),
+      ).toBe(1);
+    }, 90_000);
+
+    it("T10 a DRAFT payment is not paid: the invoice's paid stays at the confirmed 40.00", async () => {
+      const s = await seedFeeOrder();
+      const inv = await prisma.invoice.findFirstOrThrow({ where: { orderId: s.order.id } });
+      await prisma.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: inv.id,
+          amount: "5.00",
+          method: "CASH" as never,
+          status: "DRAFT" as never,
+        } as never,
+      });
+      expect(await svc.apply(plan([restateOp(s)]), actor, "sha-test")).toEqual({
+        applied: ["B1"],
+        alreadyApplied: [],
+      });
+      const after = await svc.read(restateOp(s), prisma as never);
+      expect(after.figures.invoices[0].paid).toBe("40.00");
+    }, 90_000);
+
     it("T2b: a second non-void invoice on the order is refused (a), nothing written", async () => {
       const s = await seedFeeOrder({ secondInvoice: true });
       const before = await rowsOf(s.order.id);

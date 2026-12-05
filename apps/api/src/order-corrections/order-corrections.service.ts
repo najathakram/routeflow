@@ -1,8 +1,9 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
-import { roundMoney } from "@routeflow/pricing";
+import { CONFIRMED_PAYMENT, roundMoney } from "@routeflow/pricing";
 import { OrdersService } from "../orders/orders.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { AuditService } from "../audit/audit.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { AfterCommit } from "../common/after-commit";
@@ -86,6 +87,7 @@ export class OrderCorrectionsService implements OnModuleInit {
     readonly tenantCtx: TenantContextService,
     readonly orders: OrdersService,
     readonly invoices: InvoicesService,
+    private readonly audit: AuditService,
     private readonly gateway: RouteFlowGateway,
   ) {}
 
@@ -141,7 +143,9 @@ export class OrderCorrectionsService implements OnModuleInit {
       include: { payments: true, items: { select: { orderItemId: true, systemKind: true } } },
     });
     const paidOf = (i: { payments: { status: unknown; amount: unknown }[] }) =>
-      i.payments.filter((p) => p.status !== "VOID").reduce((s, p) => s + Number(p.amount), 0);
+      i.payments
+        .filter((p) => p.status === CONFIRMED_PAYMENT.status)
+        .reduce((s, p) => s + Number(p.amount), 0);
     const fee = await db.orderItem.findFirst({
       where: { id: op.feeLineId, orderId: op.orderId },
       select: {
@@ -287,7 +291,7 @@ export class OrderCorrectionsService implements OnModuleInit {
    * already applied -> skipped; otherwise one service call, re-read, compared to expectAfter. A mismatch stops the run at
    * once. No undo, no transaction around the ops: each op is the app's own writer, committed on its own.
    */
-  async apply(plan: Plan, actor: JwtPayload): Promise<ApplyResult> {
+  async apply(plan: Plan, actor: JwtPayload, planSha = "unknown"): Promise<ApplyResult> {
     const pre = await this.check(plan, actor);
     const refused = pre.find((r) => r.state === "refuse");
     if (refused)
@@ -323,7 +327,39 @@ export class OrderCorrectionsService implements OnModuleInit {
           result.stopped = { id: op.id, why: bad };
           return result;
         }
+        // One audit row per applied op: who, why, which plan, which op, and the figures either side.
+        await this.audit.log({
+          tenantId: plan.tenantId,
+          userId: actor.sub,
+          action: "ORDER_CORRECTION_APPLIED",
+          entityType: "Order",
+          entityId: op.orderId,
+          meta: {
+            reason: plan.reason,
+            planSha,
+            opId: op.id,
+            kind: op.kind,
+            feeLineId: op.feeLineId,
+            before: before.figures,
+            after: after.figures,
+          },
+        });
+        const written = await this.prisma.auditLog.count({
+          where: {
+            tenantId: plan.tenantId,
+            action: "ORDER_CORRECTION_APPLIED",
+            entityId: op.orderId,
+            meta: { path: ["opId"], equals: op.id },
+          },
+        });
         result.applied.push(op.id);
+        if (!written) {
+          result.stopped = {
+            id: op.id,
+            why: "the audit row was not written (the op itself is applied)",
+          };
+          return result;
+        }
       }
       return result;
     });
