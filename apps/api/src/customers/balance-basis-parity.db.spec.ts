@@ -158,6 +158,18 @@ describeDb("one balance basis (IF-5a parity pin), real Postgres", () => {
       expect(csvCell).toBe("135.00");
       expect(statement.creditAvailable).toBe(20);
       expect(statement.afterCredit).toBe(115);
+
+      // IF-4b: the `account` mode rows equal the statement's own openBalance, creditAvailable and afterCredit.
+      const accountBlock = await readInvoiceAccountBalance(
+        prisma,
+        model as never,
+        { showAccountBalance: true, accountBalanceMode: "account" },
+        now,
+      );
+      if (!accountBlock.show || !accountBlock.credit) throw new Error("expected the account rows");
+      expect(accountBlock.openBalance).toBe(statement.openBalance);
+      expect(accountBlock.credit.available).toBe(statement.creditAvailable);
+      expect(accountBlock.credit.afterCredit).toBe(statement.afterCredit);
     });
   });
 });

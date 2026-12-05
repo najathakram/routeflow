@@ -6,6 +6,7 @@ import { FALLBACK_ZONE, tenantTimeZone } from "../common/tenant-time-zone";
 import { classifyInvoiceBalance } from "../invoices/invoice-balance-classify";
 import { OPEN_BALANCE_INVOICE_SELECT, OPEN_BALANCE_INVOICE_WHERE } from "./open-balance-basis";
 import { statementOutstandingAmount } from "./customer-statement";
+import { loadAvailableCredit } from "./available-credit";
 
 /**
  * SA-1197: the invoice's account block, the customer's open balance on the statement's own basis (S9: the same cents as
@@ -32,6 +33,8 @@ export const INVOICE_ACCOUNT_LABELS_API = {
   thisInvoice: "This invoice",
   openBalance: "Open balance",
   openBalanceOn: "Open balance on {asOf}",
+  creditAvailable: "Credit available",
+  afterCredit: "Balance after credit",
 } as const;
 
 /** The plain result (C4): `{ show: false }` or the figures, never undefined, so "handed, nothing to show" is not "not handed". */
@@ -42,6 +45,8 @@ export type InvoiceAccountBalance =
       others: number;
       thisInvoice: number;
       openBalance: number;
+      /** IF-4b account mode only: the statement's `creditAvailable` and `afterCredit` for this customer and instant. */
+      credit?: { available: number; afterCredit: number };
       /** The read day in the tenant's zone, YYYY-MM-DD. */
       asOf: string;
       /** SA-1209 D3: the instant this copy's balance was read (ISO), never the viewing time; a cached PDF keeps its own. */
@@ -86,7 +91,7 @@ export function accountBlockApplies(model: AccountModel, showAccountBalance: boo
 export async function readInvoiceAccountBalance(
   prisma: PrismaService,
   model: AccountModel,
-  layout: { showAccountBalance: boolean },
+  layout: { showAccountBalance: boolean; accountBalanceMode?: "owed" | "account" },
   now: Date = new Date(),
   // R-32 L4: a caller that already read the tenant's zone (the invoice PDF reads it with the letterhead) hands it in, so
   // a render reads the tenant's config once; absent, the reader resolves it from the ambient tenant as before.
@@ -100,14 +105,28 @@ export async function readInvoiceAccountBalance(
     select: OPEN_BALANCE_INVOICE_SELECT,
   });
   const others = statementOutstandingAmount(otherOpen, zone, now);
-  // Q4: nothing prints when nothing else is owed, in both forms.
-  if (!(others > 0)) return { show: false };
+  const account = layout.accountBalanceMode === "account";
+  // Q4: in `owed` mode nothing prints when nothing else is owed. IF-4b `account` mode prints at zero and in credit.
+  if (!account && !(others > 0)) return { show: false };
   const thisInvoice = classifyInvoiceBalance(model, overdueCutoff(now, zone)).balanceDue;
+  const openBalance = roundMoney(others + thisInvoice);
+  // The statement's own figures: the same helper over the same notes and advances, and its `afterCredit` rule.
+  const credit = account
+    ? await loadAvailableCredit(prisma.forTenant() as never, customerId, now)
+    : null;
   return {
     show: true,
     others,
     thisInvoice,
-    openBalance: roundMoney(others + thisInvoice),
+    openBalance,
+    ...(credit
+      ? {
+          credit: {
+            available: credit.total,
+            afterCredit: Math.max(0, roundMoney(openBalance - credit.total)),
+          },
+        }
+      : {}),
     asOf: tenantTodayDay(zone, now),
     asOfAt: now.toISOString(),
     zone: zone ?? FALLBACK_ZONE,
@@ -140,6 +159,16 @@ export function accountBlockRows(
     { kind: "others", label: L.others, amount: result.others },
     { kind: "thisInvoice", label: L.thisInvoice, amount: result.thisInvoice },
     { kind: "openBalance", label: L.openBalance, amount: result.openBalance },
+    ...(result.credit
+      ? [
+          {
+            kind: "creditAvailable" as const,
+            label: L.creditAvailable,
+            amount: result.credit.available,
+          },
+          { kind: "afterCredit" as const, label: L.afterCredit, amount: result.credit.afterCredit },
+        ]
+      : []),
   ];
 }
 
@@ -147,7 +176,7 @@ export function accountBlockRows(
 export async function detailAccountBlock(
   prisma: PrismaService,
   model: AccountModel,
-  layout: { showAccountBalance: boolean },
+  layout: { showAccountBalance: boolean; accountBalanceMode?: "owed" | "account" },
 ): Promise<InvoiceAccountRow[]> {
   return accountBlockRows(await readInvoiceAccountBalance(prisma, model, layout), {
     hideBalanceDue: false,
