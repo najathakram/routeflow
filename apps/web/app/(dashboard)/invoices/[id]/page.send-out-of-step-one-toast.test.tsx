@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { screen, renderWithProviders, waitFor } from "@/test-utils/render";
+import { act, screen, renderWithProviders, waitFor } from "@/test-utils/render";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import InvoiceDetailPage from "./page";
@@ -14,6 +14,8 @@ import InvoiceDetailPage from "./page";
 const mockToast = jest.fn(); // the page-local toast (useToast)
 const mockGlobalToast = jest.fn(); // the app-wide MutationCache handler
 const post = jest.fn();
+const mockRouterPush = jest.fn();
+const mockRouterReplace = jest.fn();
 let mockInvoice: Record<string, unknown>;
 
 jest.mock("@routeflow/ui/web", () => ({
@@ -30,7 +32,7 @@ jest.mock("@/lib/auth-context", () => ({
   }),
 }));
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockRouterPush, replace: mockRouterReplace }),
   useParams: () => ({ id: "inv-1" }),
   usePathname: () => "/invoices/inv-1",
   useSearchParams: () => new URLSearchParams(),
@@ -79,6 +81,8 @@ const PAGE_TOAST = {
   title: "This invoice can't be sent yet",
   description: "It doesn't match its order. Update it from the order, then send it again.",
   variant: "error",
+  // lens-0845 (a): one control, which opens the update sheet in place; never "Open the invoice".
+  action: { label: "Update from order", onClick: expect.any(Function) },
 };
 const draft = (email: string | null) => ({
   id: "inv-1",
@@ -92,6 +96,7 @@ const draft = (email: string | null) => ({
   customer: { id: "c1", businessName: "Acme Foods", email },
   items: [],
   payments: [],
+  orderId: "o-1",
 });
 const outOfStep = () =>
   refusal(409, {
@@ -134,6 +139,23 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     expect(mockToast).toHaveBeenCalledWith(PAGE_TOAST);
     expect(mockGlobalToast).not.toHaveBeenCalled();
     expect(allToastText()).not.toMatch(/open the invoice|request failed/i);
+  });
+
+  it("(iv) the toast's Update from order opens the sheet in place: no navigation, still one toast", async () => {
+    mockInvoice = draft("ap@acme.test");
+    post.mockRejectedValue(outOfStep());
+    mount();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    act(() => mockToast.mock.calls[0][0].action.onClick());
+
+    expect(await screen.findByRole("dialog", { name: "Update from order" })).toBeInTheDocument();
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledTimes(1);
+    expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 
   it("(iii) a 500 with no code still reaches the app-wide handler", async () => {

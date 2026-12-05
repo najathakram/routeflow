@@ -52,6 +52,25 @@ const sumFigures = (lines: UpdateFromOrderFigures[]): UpdateFromOrderFigures => 
 // read-only owner report imports the same body. Re-exported here for the plan's callers and spec.
 export { pairOf };
 
+/** The order lines as the ONE pairing rule reads them: id, product, and the name of a product-less (custom) line only. */
+export const pairingLines = (
+  lines: ReadonlyArray<{ id: string; productId?: string | null; name?: string | null }>,
+) =>
+  lines.map((l) => ({
+    id: l.id,
+    productId: l.productId ?? null,
+    name: l.productId ? null : (l.name ?? null),
+  }));
+
+/**
+ * The live order lines `pairOf` pairs one invoice line to, asked about one candidate at a time, in order-line order: the
+ * group an AMBIGUOUS line could belong to. The same rule, never a second pairing body.
+ */
+export const pairGroup = (
+  it: Pick<PlanInvoiceLine, "productId" | "description" | "orderItemId" | "nsf">,
+  order: ReadonlyArray<Pick<PlanOrderLine, "id" | "productId" | "name">>,
+): string[] => order.filter((o) => pairOf(it, [o], new Set([o.id])).id === o.id).map((o) => o.id);
+
 export function planUpdateFromOrder(input: {
   invoice: PlanInvoiceLine[];
   order: PlanOrderLine[];

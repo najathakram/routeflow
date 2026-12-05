@@ -168,7 +168,11 @@ export class PickupCompleteService {
     await assertOrderReviewed(this.prisma.forTenant(), id);
     // B1659 (F3): an invoice out of step with the order refuses the hand-over up front: nothing claimed, charged or sent.
     if (!alreadyPickedUp)
-      await assertInvoicesInStep(this.prisma.forTenant(), id, OUT_OF_STEP_PICKUP_MESSAGE);
+      await assertInvoicesInStep(this.prisma.forTenant(), id, {
+        rule: "issue",
+        tenantId: this.prisma.getTenantId(),
+        message: OUT_OF_STEP_PICKUP_MESSAGE,
+      });
     // I-120 R8/R9 (owner 7a, SA-913): a shipped order, an order on a driver's run, a started stop: judged now. `takeOffRun`
     // is not part of the claim's body hash, so the confirm re-sends under the same key.
     if (!alreadyPickedUp) {

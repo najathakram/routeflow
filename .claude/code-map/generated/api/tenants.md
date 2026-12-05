@@ -6,6 +6,7 @@
 - `apps/api/src/tenants/dto/update-branding.dto.ts`: `UpdateBrandingDto`
 - `apps/api/src/tenants/dto/update-email-config.dto.ts`: `UpdateEmailConfigDto`
 - `apps/api/src/tenants/dto/update-google-oauth-config.dto.ts`: `UpdateGoogleOAuthConfigDto`
+- `apps/api/src/tenants/new-tenant-config.ts`: `newTenantConfigData(args)`
 - `apps/api/src/tenants/public-places.controller.ts`: `PublicPlacesController{publicConfig(), autocomplete(q), details(placeId)}`
   - routes: `GET /public/places/config publicConfig`, `GET /public/places/autocomplete autocomplete`, `GET /public/places/details details`
 - `apps/api/src/tenants/public-tenants.controller.ts`: `PublicTenantsController{register(dto), checkUsernameAvailability(username), resendVerification(body), checkSlugAvailability(slug), getBranding(slug, req), getLogo(slug, res)}`
