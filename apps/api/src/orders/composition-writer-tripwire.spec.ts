@@ -25,7 +25,7 @@ const REGISTRY: Record<string, Entry> = {
   "orders/order-merge-fold.ts::forceConsolidateCustomerImpl": { kind: "order" },
   "orders/orders.service.ts::approveChangeRequestAtStop": { kind: "order" },
   "order-templates/order-templates.service.ts::createOrderFromTemplate": { kind: "order" },
-  "invoices/invoices.service.ts::recomputeOrderFromInvoices": { kind: "order" },
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": { kind: "order" }, // R-1711 PR-1: moved out of invoices.service.ts
   "orders/backorder-marker-writes.ts::writeValues": {
     kind: "exempt",
     reason:

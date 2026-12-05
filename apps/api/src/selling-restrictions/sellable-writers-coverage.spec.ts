@@ -122,7 +122,8 @@ const TABLE: Record<string, Row> = {
   [inv("createPartialFromOrder")]: X(
     "copies lines of an existing, already-checked order; a DRAFT order is re-judged first (assertDraftOrderSellable, F2)",
   ),
-  [inv("recomputeOrderFromInvoices")]: X(
+  // R-1711 PR-1: moved to order-backsync.ts (exported module function; the service keeps a delegate)
+  ["invoices/order-backsync.ts::recomputeOrderFromInvoices"]: X(
     "back-sync; a new order line comes from an invoice line already checked at the invoice",
   ),
   [inv("resyncOrderInvoicesForEdit")]: X("invoicedQty bookkeeping"),
@@ -398,6 +399,7 @@ const FREE_WRITER_FILES = [
   "invoices/draft-order-restrictions.ts",
   "invoices/invoice-restriction-lines.ts",
   "invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved out of InvoicesService (setCheckStatus's NSF line)
+  "invoices/order-backsync.ts", // R-1711 PR-1: recomputeOrderFromInvoices moved out of InvoicesService
   "invoices/invoice-draft-return.ts", // SA-1508: revert + reopen moved out of InvoicesService; no line write (pinned in its writer-pin spec), so not in the twin, which wants an inventory row per file
 ];
 

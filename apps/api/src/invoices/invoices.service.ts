@@ -7,8 +7,6 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import { syncOrderLineCompositions } from "../orders/order-composition";
-import { linePositionAllocator } from "../orders/line-position";
 import { sendAfterCommit } from "./send-after-commit";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
@@ -45,12 +43,7 @@ import {
   uploadPaymentImage,
   type PaymentImageDeps,
 } from "./payment-image";
-import {
-  computeLineSubtotal,
-  copyCategoryTaxSnapshot,
-  roundMoney,
-  normalizeBoxesPieces,
-} from "@routeflow/pricing";
+import { computeLineSubtotal, roundMoney, normalizeBoxesPieces } from "@routeflow/pricing";
 import {
   DISCOUNT_SOURCE_SELECT,
   discountModeOf,
@@ -64,10 +57,9 @@ import {
   seesHandOverStamp,
   stampHandedOverBy,
 } from "../orders/handover-stamp";
-import { aggregateInvoiceLines } from "./order-backsync-aggregate";
-import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
+import { relinkExactPairs } from "./invoice-line-relink";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
-import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
+import { recomputeOrderFromInvoices } from "./order-backsync";
 import {
   loadEditCatalog,
   orderSyncLines,
@@ -88,18 +80,11 @@ import { resolveRecipientEmail, sendReminder as sendReminderEmail } from "./invo
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 import { configuredTaxRateFraction } from "../common/tax-rate";
 import {
-  checkOrderCoverage,
-  bumpRevisionIfSaleMoved,
-  finalizeOrderRecompute,
-  withOrderRecomputeLock,
-} from "./finalize-order-recompute";
-import { settleBackSyncStock } from "./backsync-stock-settle";
-import {
   billableQtyFromBasis,
   deliveredBasisByLine,
   deliveredQtyFromBasis,
 } from "./delivered-basis-by-line";
-import { assertOrderItemIdsBelongToOrder, logSkippedMatches } from "./order-item-provenance";
+import { assertOrderItemIdsBelongToOrder } from "./order-item-provenance";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
@@ -2159,160 +2144,16 @@ export class InvoicesService {
   }
 
   /**
-   * BACKWARD SYNC (inverse of reconcileOrderDraftInvoice): rebuild a linked
-   * order's line items + totals from the SUM of ALL its non-void invoices, so
-   * editing an invoice keeps the order in step with what was actually billed.
-   *
-   * Aggregates billed qty + subtotal per SOURCE ORDER LINE (via the invoice item's `orderItemId`
-   * provenance; falls back to productId for legacy invoice rows), copies the billed subtotal
-   * verbatim, and PRESERVES each order line's stored box/piece denomination + unitsPerBox
-   * snapshot — it never re-splits against the live product (which used to turn selling-unit
-   * lines into phantom box splits). Cancels order lines no invoice bills; preserves the order's
-   * effective tax rate. No-op when the order has no surviving (non-void) invoices.
+   * BACKWARD SYNC (inverse of reconcileOrderDraftInvoice): see order-backsync.ts (R-1711 PR-1: moved there verbatim;
+   * this delegate keeps the name and signature every caller uses).
    */
   async recomputeOrderFromInvoices(orderId: string, tx?: any, actorId?: string | null) {
-    // SA-093 (#1185 round 5, item B) -- see withOrderRecomputeLock's own doc for the deadlock analysis.
-    if (!tx) {
-      return withOrderRecomputeLock(this.prisma, orderId, (innerTx) =>
-        this.recomputeOrderFromInvoices(orderId, innerTx, actorId),
-      );
-    }
-    const db = tx;
-    await lockOrderRow(db, this.prisma.getTenantId(), orderId); // row 372 MF2: serialize with edits' revisions
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: { lineItems: true },
-    });
-    if (!order) return null;
-
-    const invoices = await db.invoice.findMany({
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
-      include: { items: true },
-    });
-    if (invoices.length === 0) return null;
-
-    const tenantId = this.prisma.getTenantId();
-    // SA-093 / row 373: which order line each invoice line bills (ONE helper, order-backsync-aggregate.ts).
-    const { existingById, ambiguousLineIds, byTarget, freeformSkipped } = aggregateInvoiceLines(
-      order.lineItems as any[],
-      invoices as any[],
+    return recomputeOrderFromInvoices(
+      { prisma: this.prisma, logger: this.logger, featureConfig: this.featureConfig },
+      orderId,
+      tx,
+      actorId,
     );
-
-    const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
-    // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.
-    const coverage = await checkOrderCoverage({
-      db,
-      orderId,
-      order,
-      byTarget,
-      invoices,
-      deliveredBasis,
-      ambiguousLineIds,
-    });
-    logSkippedMatches(this.logger, orderId, freeformSkipped, coverage);
-    const touched = { lines: false }; // row 372 MF2: any order line sale field written below
-    const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
-    if (!coverage.fullyCovered) {
-      await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
-      await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
-      return coverage.totals;
-    }
-
-    let subtotal = 0;
-    let categoryTaxSum = 0;
-    for (const [key, agg] of byTarget) {
-      const existing = agg.line;
-      const lineSubtotal = roundMoney(agg.subtotal);
-      const lineCategoryTax = roundMoney(agg.categoryTax);
-      // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
-      // snapshot can never contradict the subtotal it just took from the invoice.
-      const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
-      subtotal += lineSubtotal;
-      categoryTaxSum += lineCategoryTax;
-      const shape = orderLineShape(existing, agg);
-      if (existing) {
-        // An order line that would be rewritten to exactly what it holds is not written at all.
-        if (!orderLineUnchanged(existing, shape, agg)) {
-          // invoicedQty / levy-only normalisation is bookkeeping, not a change to the sale (row 372 MF2)
-          if (!orderLineUnchanged(existing, shape, agg, SALE_NEUTRAL_COLUMNS)) touched.lines = true;
-          await db.orderItem.update({
-            where: { id: existing.id },
-            data: {
-              qty: shape.qty,
-              boxes: shape.boxes,
-              pieces: shape.pieces,
-              unitsPerBox: shape.unitsPerBox,
-              ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
-              unitPrice: agg.unitPrice,
-              subtotal: lineSubtotal,
-              // RF-4: mirror the billed category tax back onto the order line.
-              categoryTaxAmount: lineCategoryTax,
-              promoFreeUnits: lineFreeUnits > 0 ? lineFreeUnits : null,
-              invoicedQty: shape.qty,
-              status: "PENDING",
-            },
-          });
-        }
-        await stampBacksyncLink(db, agg, existing.id); // B1659 B-3
-        existingById.delete(existing.id);
-      } else {
-        touched.lines = true;
-        const made = await db.orderItem.create({
-          data: {
-            orderId,
-            productId: agg.productId,
-            qty: shape.qty,
-            boxes: shape.boxes,
-            pieces: shape.pieces,
-            unitsPerBox: shape.unitsPerBox,
-            ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
-            unitPrice: agg.unitPrice,
-            subtotal: lineSubtotal,
-            // RF-4: mirror the billed category tax back onto the new order line.
-            categoryTaxAmount: lineCategoryTax,
-            // B297 row 373: ...and the category, subcategory and rate trio it was billed under: the source
-            // (invoice) line's own snapshot, never the live product (every order <-> invoice copier carries it).
-            trackedCategoryId: agg.sample?.trackedCategoryId ?? null,
-            trackedSubcategoryId: agg.sample?.trackedSubcategoryId ?? null,
-            ...copyCategoryTaxSnapshot(agg.sample ?? {}),
-            promoFreeUnits: lineFreeUnits > 0 ? lineFreeUnits : null,
-            // SA ruling (#3418): an invoice edit is a staff-initiated system path, so its new order line is STAFF.
-            authorChannel: "STAFF",
-            // W-1187: an order line made by an invoice edit goes last (the allocator fills a legacy order's holes first)
-            position: await backSyncSlots.next(),
-            invoicedQty: shape.qty,
-            status: "PENDING",
-            restrictionOverrideReason: agg.sample?.restrictionOverrideReason ?? null, // row 510: carried back
-            restrictionOverrideBy: agg.sample?.restrictionOverrideBy ?? null,
-            restrictionOverrideAt: agg.sample?.restrictionOverrideAt ?? null,
-            restrictionOverrideRuleIds: agg.sample?.restrictionOverrideRuleIds ?? [],
-            ...(tenantId ? { tenantId } : {}),
-          },
-        });
-        await stampBacksyncLink(db, agg, made.id); // B1659 B-2
-      }
-    }
-
-    await syncOrderLineCompositions(db, orderId, tenantId, this.featureConfig);
-    // B667: cancelling an orphan and rewriting the order's totals — coverage was already
-    // confirmed above, before this loop ran.
-    const totals = await finalizeOrderRecompute({
-      db,
-      orderId,
-      order,
-      deliveredBasis,
-      unbilled: existingById,
-      subtotal,
-      categoryTaxSum,
-      invoices,
-      touched,
-    });
-    const deps = { logger: this.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
-    if (touched.lines)
-      await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId);
-    // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
-    await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
-    return totals;
   }
 
   /**
