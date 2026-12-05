@@ -160,59 +160,39 @@ test("head moved after a green train: refused", todo, async () => {
 
 test("trainGate: a red or missing train run tests nothing", todo, async () => {
   const { trainGate } = await train();
-  for (const trainRun of [
-    { conclusion: "failure", manifestHeads: [sha("a")] },
-    null,
-  ]) {
+  for (const trainRun of [{ conclusion: "failure", manifestHeads: [sha("a")] }, null]) {
     assert.equal(trainGate(gate({ trainRun })).ok, false);
   }
 });
 
-test(
-  "Tier 1 in a manifest still needs its own CI and two reads",
-  todo,
-  async () => {
-    const { trainGate } = await train();
-    assert.equal(trainGate(gate({ tier: 1, passes: 1 })).ok, false);
-    assert.equal(
-      trainGate(gate({ tier: 1, passes: 2, ciGreen: false })).ok,
-      false,
-    );
-    assert.equal(trainGate(gate({ tier: 1, passes: 2 })).ok, true);
-  },
-);
+test("Tier 1 in a manifest still needs its own CI and two reads", todo, async () => {
+  const { trainGate } = await train();
+  assert.equal(trainGate(gate({ tier: 1, passes: 1 })).ok, false);
+  assert.equal(trainGate(gate({ tier: 1, passes: 2, ciGreen: false })).ok, false);
+  assert.equal(trainGate(gate({ tier: 1, passes: 2 })).ok, true);
+});
 
 test("trainGate: members land in manifest order only", todo, async () => {
   const { trainGate } = await train();
   const r = trainGate(gate({ pr: 12, head: sha("b") }));
   assert.equal(r.ok, false);
   assert.match(r.why, /#11 is first in the manifest/);
-  assert.equal(
-    trainGate(gate({ pr: 12, head: sha("b"), mergedSince: [11] })).ok,
-    true,
-  );
+  assert.equal(trainGate(gate({ pr: 12, head: sha("b"), mergedSince: [11] })).ok, true);
 });
 
-test(
-  "trainGate: a merge that is not a manifest member voids the train",
-  todo,
-  async () => {
-    const { trainGate } = await train();
-    const r = trainGate(gate({ mergedSince: [999] }));
-    assert.equal(r.ok, false);
-    assert.match(r.why, /#999 landed outside the train/);
-  },
-);
+test("trainGate: a merge that is not a manifest member voids the train", todo, async () => {
+  const { trainGate } = await train();
+  const r = trainGate(gate({ mergedSince: [999] }));
+  assert.equal(r.ok, false);
+  assert.match(r.why, /#999 landed outside the train/);
+});
 
 test(
   "treeCheck: after the last member master's tree must equal the train tree, else stop",
   todo,
   async () => {
     const { treeCheck } = await train();
-    assert.equal(
-      treeCheck({ masterTree: sha("1"), trainTree: sha("1") }).ok,
-      true,
-    );
+    assert.equal(treeCheck({ masterTree: sha("1"), trainTree: sha("1") }).ok, true);
     const bad = treeCheck({ masterTree: sha("1"), trainTree: sha("2") });
     assert.equal(bad.ok, false);
     assert.match(bad.why, /stop and investigate/);
