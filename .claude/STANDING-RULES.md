@@ -16,7 +16,7 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 
 ## Usage and models
 
-7. **Usage thresholds.** At 95% weekly write the handoff, the next-lead prompt and a lane card per lane (tree, branch, local and remote sha, next commands). At 97% start no new work except what the owner asks; at 99% write a final line and stop. Below 95% never throttle, idle or shed work for usage. When usage runs out the owner switches account.
+7. **Usage thresholds.** Write the handoff, the next-lead prompts and a lane card per lane (tree, branch, local and remote sha, next commands) by 97% or 99% weekly usage (owner 12-05). Below that never throttle, idle or shed work for usage. When usage runs out the owner switches account.
 8. **Cheaper by efficiency, never by cuts** (owner 12-05): keep the fleet and the quality. Cost is calls times context: fresh session per task, subagents for wide reads, Sonnet for waiting and mechanical work, builders at medium effort, unused connectors off.
 9. **Models.** Opus, or Sonnet under Opus review, implements. Fable only plans and chairs the panel. Every builder brief names its model.
 
