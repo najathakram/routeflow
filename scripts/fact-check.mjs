@@ -50,6 +50,13 @@ const BRANCH_SHAPE_RE = /^[^/]+\/.*[\d-]/;
 const HEADER_LEAD_RE = /^\s*(?:[-*•]\s+)?(?:(?:Lead|Coordinator|SA|Lane)\b:?\s+|[\w-]+:\s+)?$/;
 const DATED_RE = /(?:\d{2}-\d{2}\s*|T)$/;
 const RANGE_END_RE = /\d{2}:\d{2}Z?\s*[-–]\s*$/;
+// A time cued as a schedule is a plan, not a claim about now: "the 13:00Z slot", "at 13:00Z daily", "13:00Z sitting".
+// The cue can sit after the time (slot, sitting, daily, nightly, cron, every day) or right before it (slot at, daily at).
+const SCHEDULE_AFTER_RE =
+  /^\s*(?:slot|sitting|daily|nightly|cron|every\s+day|each\s+day|window|batch)\b/i;
+const SCHEDULE_BEFORE_RE =
+  /\b(?:slot|sitting|daily|nightly|cron|scheduled|schedule)\b[^.\n]{0,20}$/i;
+const NOW_CUE_RE = /\b(?:it is|it's|its|now|currently|as of|right now|at the moment|time is)\s*$/i;
 const LANDED_RE = /\b(?:merged|landed|deleted|squashed)\b/i;
 
 // A hex run is a commit claim only when the clause presents it as one. Order, line and invoice ids are hex too
@@ -132,9 +139,17 @@ export function extractTokens(text) {
       const before = c.line.slice(0, c.lineOffset + m.index);
       // Dates and range ends are never "now" claims; a line's own header stamp always is; elsewhere deadlines skip.
       if (DATED_RE.test(before) || RANGE_END_RE.test(before)) continue;
+      // R-1771: the clause, not the line, decides. A now cue ("it is", "now", "as of") is checked first and is never
+      // exempt; a schedule cue exempts a time only off a header line and only inside its own clause (the look-back
+      // never crosses ; or , because the clause split ends there).
+      const local = c.text.slice(0, m.index);
+      const after = c.text.slice(m.index + m[0].length);
       const header = HEADER_LEAD_RE.test(before);
+      const isNow = NOW_CUE_RE.test(local);
+      if (!isNow && !header && (SCHEDULE_AFTER_RE.test(after) || SCHEDULE_BEFORE_RE.test(local)))
+        continue;
       const lastWords = before.trim().split(/\s+/).slice(-3).join(" ");
-      if (!header && DEADLINE_RE.test(lastWords)) continue;
+      if (!isNow && !header && DEADLINE_RE.test(lastWords)) continue;
       stamps.push({ token: m[0], h: +m[1], m: +m[2], s: +(m[3] ?? 0) });
     }
     if (READY_RE.test(c.text) && !NEGATION_RE.test(c.text)) for (const m of prMs) ready.push(m[1]);

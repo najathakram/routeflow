@@ -109,6 +109,42 @@ check("CLI unknown flag exits 2", cli(["--nope"]).status, 2);
   );
 }
 
+// Slot times (lead follow-up): a time cued as a schedule is exempt; a stamp that claims now is still checked.
+{
+  const at = (h, m) => Date.UTC(2026, 11, 5, h, m, 0);
+  const src = {
+    prs: {},
+    branches: new Set(),
+    commit: () => null,
+    cloneFresh: false,
+    nowMs: at(10, 0),
+  };
+  const hitsOf = (m) => checkFacts(m, src).hits.map((h) => h.token);
+  check("slot after the time is exempt", hitsOf("the 13:00Z slot is open"), []);
+  check("sitting after the time is exempt", hitsOf("the 13:00Z sitting, one PR"), []);
+  check("daily after the time is exempt", hitsOf("DB sitting at 13:00Z daily"), []);
+  check("daily before the time is exempt", hitsOf("runs daily at 13:00Z"), []);
+  check("slot before the time is exempt", hitsOf("the next slot at 13:00Z"), []);
+  check("until is still exempt", hitsOf("hold until 13:00Z"), []);
+  check("by is still exempt", hitsOf("PR open by 13:00Z"), []);
+  check("a now claim is still checked", hitsOf("it is 13:00Z"), ["13:00Z"]);
+  check(
+    "MF1 a now cue after ';' is not exempted by an earlier cue",
+    hitsOf("sitting started; it is 13:40Z"),
+    ["13:40Z"],
+  );
+  check(
+    "MF1 a now cue after ',' is not exempted by an earlier cue",
+    hitsOf("cron ran, now 13:40Z"),
+    ["13:40Z"],
+  );
+  check("MF2 a header stamp is never exempted (window)", hitsOf("Lead 13:40Z window closed"), [
+    "13:40Z",
+  ]);
+  check("MF2 a header stamp is never exempted (batch)", hitsOf("13:40Z batch pushed"), ["13:40Z"]);
+  check("now 13:00Z is still checked", hitsOf("Lead 13:00Z: all green"), ["13:00Z"]);
+}
+
 // Lane-startup-lean: a hex id that is not a commit, and a branch named as one to create, are not hits.
 {
   const none = {
