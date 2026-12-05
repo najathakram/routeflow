@@ -76,6 +76,31 @@ export function mergeChunkResults(results) {
   };
 }
 
+/**
+ * The W-1609 pin (scripts/check-types-pin.mjs, run by hand): the chunked result must report what
+ * ONE program reports, as a count per diagKey (a message may print a union differently and still match), with the
+ * same file count and @ts-nocheck list. Returns { ok, lines }: one line per difference, sorted by key.
+ */
+export function pinDiff(one, chunked) {
+  const counts = (r) => {
+    const m = new Map();
+    for (const d of r.diagnostics) m.set(diagKey(d), (m.get(diagKey(d)) ?? 0) + 1);
+    return m;
+  };
+  const a = counts(one);
+  const b = counts(chunked);
+  const lines = [];
+  if (one.files !== chunked.files)
+    lines.push(`files: one program ${one.files}, chunks ${chunked.files}`);
+  const nocheck = (r) => [...(r.nocheck ?? [])].sort().join(", ");
+  if (nocheck(one) !== nocheck(chunked))
+    lines.push(`@ts-nocheck: one program [${nocheck(one)}], chunks [${nocheck(chunked)}]`);
+  for (const k of [...new Set([...a.keys(), ...b.keys()])].sort())
+    if ((a.get(k) ?? 0) !== (b.get(k) ?? 0))
+      lines.push(`${k}: one program ${a.get(k) ?? 0}, chunks ${b.get(k) ?? 0}`);
+  return { ok: lines.length === 0, lines };
+}
+
 function runWorker({ worker, config, k, K, heapMb, env, timeoutMs, live }) {
   const heapFlag = `--max-old-space-size=${heapMb}`;
   const nodeOptions = [env.NODE_OPTIONS ?? "", heapFlag].join(" ").trim();

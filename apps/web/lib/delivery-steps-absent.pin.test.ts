@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
  * web or mobile fails here; the fix is to call the helper, not to add a row.
  */
 const ROOT = resolve(__dirname, "../../..");
-const SKIP = new Set(["node_modules", ".next", "dist", "coverage", ".expo", "e2e"]);
+const SKIP = new Set(["node_modules", ".next", "dist", "coverage", ".expo", "e2e", ".jest-cache"]);
 
 function sources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

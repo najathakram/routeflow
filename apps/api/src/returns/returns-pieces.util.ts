@@ -432,10 +432,9 @@ export async function returnedPiecesByProduct(
   const standardItems = standardReturns.flatMap((ret) => ret.items ?? []);
   let basisMap = bases;
   if (standardItems.length && !basisMap) {
-    const lines = await tx.orderItem!.findMany({
-      where: { orderId, status: { not: "CANCELLED" } },
-      select: PACK_LINE_SELECT,
-    });
+    // B1531b T9: every line, as `create()` reads them: `standardPackBases` keeps the live ones (`packLinesOf`), and a product
+    // with none reads its cancelled lines' proven pack, so the answer is the same with or without bases.
+    const lines = await tx.orderItem!.findMany({ where: { orderId }, select: PACK_LINE_SELECT });
     basisMap = await standardPackBases(tx, orderId, lines);
   }
   for (const item of standardItems) {

@@ -58,20 +58,6 @@ export default function BuyerInvoicesPage() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
-  // Validate slug matches active seller
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
-
-  // Redirect if no active seller after auth loads
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, router]);
-
   // Fetch invoices
   React.useEffect(() => {
     if (authLoading || !activeSeller) return;

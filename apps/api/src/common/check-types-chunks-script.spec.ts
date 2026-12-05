@@ -290,4 +290,69 @@ describe("check-types chunks (W-1609)", () => {
     expect(augment).toEqual([]);
     expect(scripts.filter((f) => !SCRIPT_SPECS.includes(f))).toEqual([]);
   });
+
+  // ─── W-1609 B2: the pin (check-types-pin.mjs, run by hand) ─────────────────────────────────────────
+  type Pin = { ok: boolean; lines: string[] };
+  const pin = (one: unknown, chunked: unknown): Pin =>
+    chunks(
+      `console.log(JSON.stringify(m.pinDiff(${JSON.stringify(one)}, ${JSON.stringify(chunked)})));`,
+    ) as Pin;
+  const d = (file: string, line: number, code: number, message = "m"): Diag => ({
+    file,
+    line,
+    column: 1,
+    code,
+    message,
+  });
+  const ONE = {
+    files: 3,
+    nocheck: ["src/x.ts"],
+    diagnostics: [
+      d("src/a.spec.ts", 1, 2339),
+      d("src/a.spec.ts", 1, 2339),
+      d("src/b.ts", 2, 2322, "A | B"),
+    ],
+  };
+
+  it("pin: equal by position and code passes, even when a union prints in another order", () => {
+    const chunked = {
+      ...ONE,
+      diagnostics: [...ONE.diagnostics.slice(0, 2), d("src/b.ts", 2, 2322, "B | A")],
+    };
+    expect(pin(ONE, chunked)).toEqual({ ok: true, lines: [] });
+  });
+
+  it("RED pin: a count that differs at one position (2 vs 1) is a difference, not a dedup", () => {
+    expect(pin(ONE, { ...ONE, diagnostics: ONE.diagnostics.slice(1) })).toEqual({
+      ok: false,
+      lines: [`${JSON.stringify(["src/a.spec.ts", 1, 1, 2339])}: one program 2, chunks 1`],
+    });
+  });
+
+  it("RED pin: a diagnostic only the chunks report, a file count and a @ts-nocheck list each differ", () => {
+    const r = pin(ONE, {
+      files: 4,
+      nocheck: [],
+      diagnostics: [...ONE.diagnostics, d("src/c.spec.ts", 9, 2345)],
+    });
+    expect(r.ok).toBe(false);
+    expect(r.lines).toEqual([
+      "files: one program 3, chunks 4",
+      "@ts-nocheck: one program [src/x.ts], chunks []",
+      `${JSON.stringify(["src/c.spec.ts", 9, 1, 2345])}: one program 0, chunks 1`,
+    ]);
+  });
+
+  it("the pin runs only deliberately (CI or --by-hand), and no hosted ci.yml job runs it (12.7 GB)", () => {
+    const pinScript = readFileSync(path.join(API_DIR, "scripts/check-types-pin.mjs"), "utf8");
+    expect(pinScript).toMatch(
+      /process\.env\.CI !== "true" && !process\.argv\.includes\("--by-hand"\)/,
+    );
+    expect(pinScript).toMatch(/::error title=\$\{TITLE\}::\$\{sha\}/);
+    // Lead ruling 12-03: the one-program run peaks near 12.7 GB, above a hosted runner's memory.
+    const ci = readFileSync(path.join(API_DIR, "../../.github/workflows/ci.yml"), "utf8");
+    expect(ci).not.toMatch(/check-types-pin\.mjs/);
+    const green = readFileSync(path.join(API_DIR, "../../scripts/ci/master-green.mjs"), "utf8");
+    expect(green).not.toMatch(/type-check-chunk-pin/);
+  });
 });

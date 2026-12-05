@@ -18,6 +18,12 @@ export const PREF = {
   billLastSupplierId: "bill.lastSupplierId",
   paymentLastMethod: "payment.lastMethod",
   ordersPosMode: "orders.posMode",
+  /** IF-9b: rows per page on the Customers and Invoices lists, one of 10, 20, 50, 100 (list-page-size.ts). */
+  customersPageSize: "list.customers.pageSize",
+  invoicesPageSize: "list.invoices.pageSize",
+  /** IF-9b PR 2: Products (10, 20, 50, 100, 200) and a customer's invoice history (10, 20, 50, 100). */
+  productsPageSize: "list.products.pageSize",
+  customerInvoicesPageSize: "list.customerInvoices.pageSize",
 } as const;
 
 export const PREFERENCE_KEYS = [
@@ -30,6 +36,10 @@ export const PREFERENCE_KEYS = [
   PREF.billLastSupplierId,
   PREF.paymentLastMethod,
   PREF.ordersPosMode,
+  PREF.customersPageSize,
+  PREF.invoicesPageSize,
+  PREF.productsPageSize,
+  PREF.customerInvoicesPageSize,
 ] as const;
 
 export type PreferenceKey = (typeof PREFERENCE_KEYS)[number];

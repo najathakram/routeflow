@@ -449,7 +449,20 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
 // probe failed to spawn (0xC0000142 class), findPython returned null, and the job wrote "graphify python not
 // found" and a REFRESH-ALERT that kept ops-health RED for the next hour, with the python sitting where it
 // always sits. The probe now retries, and a candidate that exists but never answered is named in the alert.
-import { findPython, pythonProbe } from "../lib/graph-python.mjs";
+import { findPython, pythonProbe, PATIENT } from "../lib/graph-python.mjs";
+import {
+  aroundBuildMs,
+  buildTimeoutMs,
+  MCP_CALL_MS,
+  patientProbeMs,
+  STEP_TIMEOUT_MS,
+  refreshRunMs,
+  slotEnv,
+  slotHoldMin,
+  slotRun,
+  staleRunMin,
+} from "../lib/graph-limits.mjs";
+import { DEFAULT_MAX_HOLD_MIN, parseMaxHoldMs } from "../lib/heavy-slot.mjs";
 
 const PY = "C:/Users/admin/pipx/venvs/graphifyy/Scripts/python.exe";
 const probeEnv = { GRAPHIFY_PY: PY };
@@ -499,6 +512,59 @@ test("findPython: waits between tries (a spawn that failed under load needs the 
   findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: (ms) => naps.push(ms) });
   assert.equal(naps.length, 2);
   assert.ok(naps.every((n) => n >= 1000));
+});
+
+// ---- 12-02 12:11Z: the refresh waited for the box to cool, the box stayed at 98% CPU, three 30 s probes all
+// timed out, "graphify python not found" went on the alert file, and the next try was two hours away. The
+// unattended refresh job probes patiently (more tries, a longer probe, a longer nap); the interactive graph.mjs
+// keeps the quick default.
+test("findPython: the patient refresh settings survive four slow probes in a row", () => {
+  const p = flaky(4);
+  assert.equal(
+    findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {}, ...PATIENT }),
+    PY,
+  );
+  assert.equal(p.calls, 5);
+});
+
+test("findPython: the default stays three quick tries (interactive graph.mjs must not hang)", () => {
+  const p = flaky(4);
+  const only = (x) => x === PY; // Linux also lists pipx/uv venvs under $HOME: count the one candidate only
+  assert.equal(findPython(probeEnv, { exists: only, probe: p.probe, sleep: () => {} }), null);
+  assert.equal(p.calls, 3);
+});
+
+test("findPython: the probe gets the per-try timeout, patient 90 s and default 30 s", () => {
+  const seen = [];
+  const only = (x) => x === PY;
+  findPython(probeEnv, { exists: only, probe: (py, ms) => (seen.push(ms), true), sleep: () => {} });
+  findPython(probeEnv, {
+    exists: only,
+    probe: (py, ms) => (seen.push(ms), true),
+    sleep: () => {},
+    ...PATIENT,
+  });
+  assert.deepEqual(seen, [30_000, 90_000]);
+});
+
+test("findPython: patient naps are long enough for a loaded box to breathe", () => {
+  const naps = [];
+  findPython(probeEnv, {
+    exists: () => true,
+    probe: flaky(2).probe,
+    sleep: (ms) => naps.push(ms),
+    ...PATIENT,
+  });
+  assert.equal(naps.length, 2);
+  assert.ok(naps.every((n) => n >= 10_000));
+});
+
+// ---- 12-02: a full rebuild of 10,740 files under load ran the whole 3600 s and was killed at the last step, so
+// an hour of extraction bought nothing and the alert said "timed out". A full gets three hours; an incremental
+// keeps one hour (it is 32 files, and an hour for that already means something is wrong).
+test("buildTimeoutMs: full 3 h, incremental 1 h", () => {
+  assert.equal(buildTimeoutMs(false), 3 * 3600 * 1000);
+  assert.equal(buildTimeoutMs(true), 3600 * 1000);
 });
 
 test("pythonProbe: the real probe answers for a real python and says no for a missing one", () => {
@@ -577,4 +643,58 @@ test("graph stamp: status says STALE only when the served stamp differs from BUI
     core.servedStampLine({ stamp: null, builtSha: SHA_NEW }),
     /no built_at_commit stamp/,
   );
+});
+
+// ---- R-1353 (12-03): a full refresh runs inside `heavy-slot.mjs run`, whose holder ends its job at the hold cap
+// (default 90 min, exit 76). The 3 h build therefore needs the spawn to carry RF_HEAVY_SLOT_MAX_HOLD_MIN, and the
+// cap must cover the patient probe as well. STALE_RUN_MIN must not close a run that is still inside its limits.
+test("slotHoldMin: the hold cap covers the patient probe and the 3 h build, above the slot's 90 min default", () => {
+  assert.equal(patientProbeMs(), 5 * 90_000 + 4 * 15_000);
+  assert.ok(slotHoldMin() * 60_000 >= patientProbeMs() + buildTimeoutMs(false));
+  assert.ok(slotHoldMin() > DEFAULT_MAX_HOLD_MIN);
+  assert.ok(parseMaxHoldMs(slotEnv({}).RF_HEAVY_SLOT_MAX_HOLD_MIN) >= refreshRunMs(false));
+});
+
+test("slotEnv: sets the hold cap, keeps a larger one already set, replaces a smaller or junk one", () => {
+  const need = String(slotHoldMin());
+  assert.equal(slotEnv({ KEEP: "1" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, need);
+  assert.equal(slotEnv({ KEEP: "1" }).KEEP, "1");
+  assert.equal(slotEnv({ RF_HEAVY_SLOT_MAX_HOLD_MIN: "600" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, "600");
+  assert.equal(slotEnv({ RF_HEAVY_SLOT_MAX_HOLD_MIN: "90" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, need);
+  assert.equal(slotEnv({ RF_HEAVY_SLOT_MAX_HOLD_MIN: "junk" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, need);
+});
+
+test("slotRun: the full refresh runs in heavy-slot with the hold cap in its env (without it the 3 h build dies at 90 min)", () => {
+  const calls = [];
+  const spawn = (cmd, args, opts) => (calls.push({ cmd, args, opts }), { status: 0 });
+  const r = slotRun({ heavySlot: "HS", self: "SELF", argv: ["--full"], env: { KEEP: "1" }, spawn });
+  assert.equal(r.status, 0);
+  assert.equal(calls.length, 1);
+  const { args, opts } = calls[0];
+  assert.deepEqual(args.slice(0, 5), ["HS", "run", "--label", "graph-refresh", "--"]);
+  assert.deepEqual(args.slice(-3), ["SELF", "--full", "--in-slot"]);
+  assert.equal(opts.env.RF_HEAVY_SLOT_MAX_HOLD_MIN, String(slotHoldMin()));
+  assert.equal(opts.env.KEEP, "1");
+  assert.ok(parseMaxHoldMs(opts.env.RF_HEAVY_SLOT_MAX_HOLD_MIN) >= refreshRunMs(false));
+});
+
+// R-1353 addendum: git fetch, git checkout and the canary each run under a 10 min hard timeout, so the worst full
+// run is probe 8.5 + fetch 10 + checkout 10 + build 180 + canary 10 = 218.5 min before the server restart. A fixed
+// 15 min allowance let a slow canary be killed before BUILT_AT was written.
+test("aroundBuildMs: derived from the step timeouts, so the hold cap covers fetch + checkout + canary at their limits", () => {
+  assert.equal(STEP_TIMEOUT_MS, 600_000);
+  assert.equal(MCP_CALL_MS, 120_000);
+  assert.ok(aroundBuildMs() >= 3 * STEP_TIMEOUT_MS + 3 * MCP_CALL_MS);
+  assert.equal(refreshRunMs(false), patientProbeMs() + buildTimeoutMs(false) + aroundBuildMs());
+  assert.ok(
+    slotHoldMin() * 60_000 >= patientProbeMs() + 3 * STEP_TIMEOUT_MS + buildTimeoutMs(false),
+  );
+  assert.ok(slotHoldMin() >= 219); // the 218.5 min worst case, whole minutes
+  assert.equal(STALE_RUN_MIN.full, 360);
+});
+
+test("STALE_RUN_MIN: an incremental may run its hour plus the probe; a full covers the slot hold plus a queue wait", () => {
+  assert.ok(STALE_RUN_MIN.incremental * 60_000 >= buildTimeoutMs(true) + patientProbeMs());
+  assert.ok(STALE_RUN_MIN.full >= slotHoldMin() + 60);
+  assert.deepEqual(STALE_RUN_MIN, staleRunMin());
 });

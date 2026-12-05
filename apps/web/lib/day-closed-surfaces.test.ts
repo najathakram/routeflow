@@ -25,7 +25,6 @@ import { handleMutationError } from "./mutation-error-toast";
 import { REFUND_COPY, refundErrorKind } from "../app/(dashboard)/returns/_components/refund-copy";
 import { apiClient } from "./api-client";
 import {
-  useDeleteInvoicePayment,
   useRecordInvoicePayment,
   useSetCheckStatus,
   useUpdateInvoicePayment,
@@ -169,7 +168,8 @@ describe("the web payment / refund hooks keep the global toast quiet for a day-c
       useUpdateInvoicePayment,
       { invoiceId: "i1", paymentId: "p1", method: "CASH", amount: 1 },
     ],
-    ["useDeleteInvoicePayment", useDeleteInvoicePayment, { invoiceId: "i1", paymentId: "p1" }],
+    // useDeleteInvoicePayment owns EVERY refusal (R-1311 ruling (a): localErrorToast is `true`, not this
+    // predicate); its closed-day case is pinned in lib/api/delete-invoice-payment.one-toast.test.ts.
     [
       "useSetCheckStatus",
       useSetCheckStatus,

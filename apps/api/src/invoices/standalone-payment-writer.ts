@@ -1,8 +1,9 @@
-import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { createAdvanceInTx } from "../customers/advance-balance-write";
 import { paidInstantOf, settledInstantOf } from "../common/paid-instant";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { retryOnTxConflict } from "../common/tx-retry";
@@ -26,6 +27,7 @@ import {
   planScopeOf,
   withFreshPlan,
 } from "./payment-allocation.service";
+import { resolveCheckFields } from "./payment-check-fields";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
 
@@ -50,6 +52,13 @@ export class StandalonePaymentWriter {
   ) {}
 
   async writeStandalonePayment(dto: StandalonePaymentDto, opts: StandalonePaymentOpts) {
+    // CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
+    // here with the invoice record's message, before any read or write.
+    if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
+      throw new BadRequestException(
+        "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
+      );
+    }
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const paymentGroupId = randomUUID();
     const paidAt = paidInstantOf(dto.paidAt, tz); // SA-943: tenant-local day, today = now
@@ -179,7 +188,7 @@ export class StandalonePaymentWriter {
               paidAt,
               settledAt,
               bankCharges: roundMoneyOrNull(dto.bankCharges),
-              reference: dto.reference,
+              ...resolveCheckFields(dto), // W-1474 R2: reference + check columns
               notes: dto.notes,
               status: status as any,
               paymentNumber,
@@ -237,18 +246,26 @@ export class StandalonePaymentWriter {
         // Handle excess amount → create AdvancePayment (rounded up front, SA-112)
         const advance =
           excess > 0.001 &&
-          (await tx.advancePayment.create({
-            data: {
+          (await createAdvanceInTx(
+            tx,
+            {
               customerId: dto.customerId,
               amount: excess,
               balance: excess,
               method: dto.method as any,
-              reference: dto.reference,
+              reference: resolveCheckFields(dto).reference, // W-1474 R2: an advance has no check columns
               notes: dto.notes,
               receivedAt: paidAt,
               sourcePaymentId: payments[0]?.id ?? null, // SA-879: the group's own excess, linked to its first row
             },
-          }));
+            // W-1504 R7: the payments it came from and the invoices they paid
+            {
+              refs: [
+                ...payments.map((p) => ({ type: "InvoicePayment", id: p.id })),
+                ...dto.allocations.map((a) => ({ type: "Invoice", id: a.invoiceId })),
+              ],
+            },
+          ));
 
         const result: StandalonePaymentResult = {
           payments,

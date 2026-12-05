@@ -83,7 +83,11 @@ if (e.STUB_FAIL === "1") {
   console.error("stub: F01 B1 refused, no proof in the reports");
   process.exit(1);
 }
-if (e.STUB_HANG === "1") await new Promise((r) => setTimeout(r, 8000)); // outlives the timeout
+if (e.STUB_HANG === "1") {
+  await new Promise((r) => setTimeout(r, 8000)); // outlives the timeout
+  // Reached only if land() let the check run to its end instead of killing it at the timeout (B1617).
+  if (e.STUB_LOG) appendFileSync(e.STUB_LOG, JSON.stringify({ done: true }) + "\\n");
+}
 `,
 );
 const regEnv = (dir, anchor, extra = {}) =>
@@ -546,11 +550,21 @@ async function main() {
         [false, true],
       );
       const was = origin();
-      const t0 = Date.now();
+      const hangLog = join(tmp, "hang-stub.log");
       const slow = land(
         ["--sha", tip, "--claims", okFile],
-        regEnv(A, an("a"), { STUB_HANG: "1", REGISTRY_LAND_CHECK_TIMEOUT_MS: "1500" }),
+        regEnv(A, an("a"), {
+          STUB_HANG: "1",
+          STUB_LOG: hangLog,
+          REGISTRY_LAND_CHECK_TIMEOUT_MS: "1500",
+        }),
       );
+      const hangLines = existsSync(hangLog)
+        ? readFileSync(hangLog, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => JSON.parse(l))
+        : [];
       check(
         "a check that outlives its timeout: exit 2 saying so, nothing pushed, the clone clean",
         [
@@ -561,10 +575,12 @@ async function main() {
         ],
         [2, true, true, ""],
       );
+      // B1617: no wall clock (the whole land() run took 12.8-29.3 s under load). The stub writes its
+      // done line only after its 8 s hang, so a check killed at the timeout never writes it.
       check(
-        "the timeout fired well before the check would have ended",
-        Date.now() - t0 < 7000,
-        true,
+        "the timeout fired before the check would have ended: the stub started, never finished",
+        [hangLines.filter((l) => l.args).length, hangLines.some((l) => l.done)],
+        [1, false],
       );
       fresh();
     },

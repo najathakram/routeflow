@@ -365,7 +365,11 @@ function withoutUnchangedPriceAndUnit<T extends DeliveredLockEntry>(
   const samePrice =
     entry.unitPrice != null &&
     withinStaffOverrideTolerance(Number(entry.unitPrice), Number(held.unitPrice ?? 0));
-  const sameUnit = entry.unitLabel != null && entry.unitLabel === (held.unitLabel ?? null);
+  // IF-1S PR 6: a unit line keeps its restated label: the unit writer needs it (UNIT_AWARE_LINE otherwise), and it
+  // can never reprice (the held unit keeps its own snapshot, `resolveLineUnits` rule 2).
+  const unitLine = typeof held.unitLabel === "string" && held.unitLabel.trim() !== "";
+  const sameUnit =
+    !unitLine && entry.unitLabel != null && entry.unitLabel === (held.unitLabel ?? null);
   if (!samePrice && !sameUnit) return entry;
   const out = { ...entry } as Record<string, unknown>;
   if (samePrice) delete out.unitPrice;
@@ -444,8 +448,9 @@ function reduceRestatedEntries<T extends DeliveredLockEntry>(
       if (entry.action === "DELETE")
         return withoutUnchangedPriceAndUnit({ ...entry, action: "CANCEL" } as T, line);
       // B7: a real change reaches the write loop; a restated entry is cut to its note / reason below.
-      // SA-1514 A3 LOW 9 (A1 B10): a price or unit the entry only restates is dropped on EVERY CORRECT entry, so it never
-      // reprices a sent invoice from a stale price or trips the unit guards.
+      // SA-1514 A3 LOW 9 (A1 B10): a price the entry only restates is dropped on EVERY CORRECT entry, so it never
+      // reprices a sent invoice from a stale price. A restated unit is dropped too, except on a unit line (IF-1S PR 6):
+      // its writer needs the label, and the held unit keeps its own snapshot, so it never reprices.
       if (entryTouchesLine(entry, line))
         return withHeldQtyWhenPriceOnly(withoutUnchangedPriceAndUnit(entry, line), line);
     } else if (entry.billOnly === true) {
