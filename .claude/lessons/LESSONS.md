@@ -82,21 +82,29 @@
 - **Lesson:** **When a reviewer reports a second failed round on the same criterion, stop patching: write the full case table for the criterion (every writer and every path to the row, with the expected result) as a new spec, red on the current code, and fix to it in one round.**
 - **Guard:** none automatic; the case table lives in `inventory.po-edit-whole-lot.spec.ts` (R-rows) and `inventory.po-receive-whole-lot.spec.ts`. Cf. [[L-377]].
 
-### L-337 · 2026-10-22 · process · merge only through a gate that lists EVERY check run at the exact head sha, required or not
-
-- **Symptom:** a merge window merged #3563 and #3585 while the "Replay migrations on a fresh database" check was FAILURE at the merged sha. #3563 carried three red DB specs (two variant-name specs hit the SA-823 R11 `reparentVia` guard in `ProductsService.update`; products-export gained a new last column) plus one from #3574 (a warning became an object). All spec-only; #3589 fixed them.
-- **Root cause:** the merge watcher printed one check (Verify) and was read as all-green. The replay job is path-filtered, so whether it exists varies per PR, and nothing asserted it.
-- **Lesson:** **Merge only through a gate that lists EVERY check run at the exact head sha, required or not, and refuses on FAILURE, CANCELLED, TIMED_OUT or pending (SKIPPED and NEUTRAL pass). The same gate asserts head == the reviewed sha, base == master and not draft. A watcher that prints one check is not a gate.**
-- **Guard:** `tools/lead-kit/merge-gate.sh` in the specs repo (every check at the head sha; head/base/draft asserts). Cf. [[L-335]].
-
-### L-335 · 2026-10-22 · process · a PR's green CI can be for a stale merge ref; after master moves, the check must run on a merge ref whose base is current master
-
-- **Symptom:** #3586 needed update-branch twice before it could merge: its CI was green, but GitHub's merge ref had been built against an older master, so the green said nothing about the merge that would actually land.
-- **Root cause:** GitHub recomputes the PR merge ref lazily; a check that ran before master moved (or after a close/reopen) tested the old base. "All green" was true of a different commit than the one the merge would create.
-- **Lesson:** **Before merging, confirm the checks ran on a merge ref whose base is the CURRENT master: `pulls/N`'s `merge_commit_sha` must have current master among its parents (the run log's "Merge X into Y" names it). If not, update the branch (a merge commit, never a force push), check the PR's own patch-id is unchanged, get the reviewer's re-pin at the new head, and wait for fresh checks; a green from an older base is not a gate. Exception: a master delta disjoint from the PR in files AND package needs no rerun (the base only moved somewhere the PR cannot reach); any shared module reruns.**
-- **Guard:** the lead's merge procedure (update-branch, then fresh CI) and the memory note on close/reopen testing a stale merge ref; none automatic. Cf. [[L-323]].
-
 ## tooling
+
+### L-433 · 2026-12-03 · tooling · a lock whose hold time differs by holder records its own cap; a reader judges "wedged" by the holder's cap, never its own default (#4924)
+
+- **Symptom:** a full graph build legitimately holds the heavy slot for hours, but other callers of the slot judged it wedged after their own shorter default and reported or cleared it. The refresh's outer budget was also a hand-typed number that drifted from the step and MCP timeouts it wrapped.
+- **Root cause:** the lock entry did not say how long its holder was allowed to hold it, so every reader applied its own default cap. The outer budget was a literal rather than derived from the constants it covered.
+- **Lesson:** **A lease with per-holder hold times writes the holder's cap into the lease, and every reader (wedged check, status, clear) uses that cap, falling back to its own only when the entry has none. A watchdog budget that wraps other timeouts is computed from those timeouts in one shared module, never typed beside them.**
+- **Guard:** `scripts/lib/heavy-slot.mjs` writes `maxHoldMs` into the lock and reads it through `holderCapMs(holder, maxHoldMs)` (self-test I5f to I5i); `scripts/lib/graph-limits.mjs` derives `aroundBuildMs` from `STEP_TIMEOUT_MS` and `MCP_CALL_MS` (`scripts/fleet/graph-job.test.mjs`).
+
+### L-431 · 2026-12-03 · tooling · a test lane that collected zero tests is a failure, not a pass; the runner checks the count it actually ran (#4929, B1614)
+
+- **Symptom:** `scripts/local-db-specs.mjs` and `apps/api/scripts/run-db-tests.mjs` reported green on runs that collected 0 tests: "No tests found", a run from the repo root, and a config that ignores `*.db.spec`. A DB lane could pass without running one DB spec.
+- **Root cause:** both runners judged the run by jest's exit code alone. Jest exits 0 when nothing matches under `--passWithNoTests` and in several cwd and config mistakes, so the exit code could not tell an empty run from a green one.
+- **Lesson:** **A gate that exists to run tests reads how many it ran. Zero collected (0 tests or 0 suites) on a lane that should hold specs fails loud and names the script and the cwd. A wrapper that a caller can bypass leaves a report the outer runner checks, so a run that never went through the wrapper fails too.**
+- **Guard:** `run-db-tests.mjs` reads jest's `--json` summary and exits 1 on 0 tests or 0 suites; `local-db-specs.mjs` requires the `RF_DB_LANE_REPORT` file. Pinned by `apps/api/src/common/local-db-specs.spec.ts` (fake spawn). The unit runner's twin is B1619 (#4941). Cf. archived lessons on Jest matching zero tests.
+- **Recurrence (2026-12-03, #4935):** the plane golden guard printed `PASS golden: SKIP` when its base commit was not in a shallow CI clone, so it went green without comparing. Its expected output now lives in `scripts/campaign/plane-golden.fixture.json` and a run reads no git history. Same rule: a check that could not compare is not a pass.
+
+### L-430 · 2026-12-02 · tooling · a CI job resolves the tree it tests from the PR state when the run starts, never from github.sha on a reopened event and never by fetching a merge ref by name (#4796)
+
+- **Symptom:** a reopened PR ran its checks on the merge GitHub had built before the close, without a commit that had landed on master since (a run tested a merge missing #4779), and a lane that fetched `refs/pull/N/merge` by name died with exit 128 because closing deletes that ref until GitHub rebuilds it.
+- **Root cause:** on a `pull_request` event `github.sha` is the merge GitHub had when the event fired, which a reopen can carry from before the close, and GitHub rebuilds an idle PR's merge only when asked, so it can lag master. A by-name merge ref exists only while GitHub keeps it.
+- **Lesson:** **A job that tests a PR resolves the exact merge commit once, when the run starts, and every lane checks out that sha: the merge's parents must be a base that contains master's tip as of the run's `created_at` and the run's own head (not the current tip, which fails healthy queued runs). On a conflict, a moved head or a timeout it fails loud naming the shas; it never falls back to `github.sha`, and no step fetches a merge ref by name. Push and dispatch pass `github.sha` through. Cf. [[L-335]].**
+- **Guard:** `scripts/ci/resolve-merge.mjs` and `scripts/ci/resolve-merge.test.mjs` (the parent rule, the event-time base, the fail-loud paths, the step env wiring); the `resolve` job in `.github/workflows/ci.yml`, which lanes, Parity and Verify check out.
 
 ### L-428 · 2026-11-30 · tooling · a path-filtered test's inputs are in its workflow's paths, and two PRs green alone can break master together (#4638, #4625)
 
@@ -127,6 +135,13 @@
 - **Guard:** none in the repo (lead tooling); the window script carries the explicit mapping.
 
 ## testing
+
+### L-434 · 2026-12-03 · testing · a hand edit made to prove a test red carries a marker, and the push refuses any added marker line (#4945)
+
+- **Symptom:** after a reboot, a fix-revert probe's `return;` was still in a builder's tree. It switched off the B1595 credit floor and was caught by luck before a push.
+- **Root cause:** a probe edit that disables a guard looks like ordinary code, so nothing told a reverted tree from one where the probe was left behind once the session that made it was gone.
+- **Lesson:** **Every temporary edit that weakens a guard to prove a test red carries a fixed marker in a comment on the edited line, and the push gate refuses a net added marker line with its file:line. Detection must survive the session that made the edit: a reboot, a compaction or a handoff must not turn a probe into a commit.**
+- **Guard:** `scripts/red-probe-guard.mjs` in `.husky/pre-push` (net change against `origin/master`, no override, fails closed without `origin/master`); `apps/api/src/common/red-probe-guard-script.spec.ts`; the bug-pipeline and dev-pipeline probe steps require the marker.
 
 ### L-422 · 2026-11-28 · testing · an assertion after a loop whose per-case setup resets the mocks checks only the last pass; assert inside the loop (#4584, R-383)
 
@@ -169,6 +184,7 @@
 - **Root cause:** the pin was written and run green once. A green pin proves nothing until it has been seen red on a tree that violates it.
 - **Lesson:** **Every inventory pin or source-scan test ships with a probe the builder observed red (add the violating file, or remove the entry, and run it), and asserts that the scan found at least one file. A control byte in a pattern is read in a hex view of the line, not by eye.**
 - **Guard:** none automatic yet; the corrected pin is owed in the counter lane's next PR (test-only). Cf. [[L-364]], [[L-322]]. Extended 2026-11-13 (B1324): the first overlap probe on the phone heading rise (spec 85 T9) read only settled pairs with both boxes in the window and passed on master while the bug stood; the strengthened probe reads the first frame after each scroll step and again settled, counts boxes below the window, and on master fails on the bug's own value (10 px: a 22 px hold over a 12 px gap). The replay cell also asserts its precondition (the section really is at rest) before it measures. Rule: a probe waits for nothing and measures at the moment the person sees it.
+- **Recurrence (2026-12-04, #4878, R-1504 F1):** the payment-check-writers census row for the payment edit matched `resolveCheckEdit(dto, payment)` on its own line, so a non-VOID write that dropped the `...checkEdit,` spread stayed green: the pin proved the rule was computed, not that the write used it. The row now requires the resolve and then the spread, in order, inside `updatePayment`'s own slice. Rule: a census for "this writer applies the rule" matches the line that writes the rule's output (the spread or the column), and its red probe deletes that line, not the call.
 
 ### L-364 · 2026-10-31 · testing · a static pin that scans source text must read every shape the repo writes, template literals included; fix the source shape, never the pin, inside a train
 
@@ -184,14 +200,28 @@
 - **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
 - **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
 
-### L-262 · 2026-10-05 · testing · a generated Prisma client is per install: a worktree that shares or hoists `node_modules` verifies against another tree's schema
-
-- **Symptom:** a worktree that shared `node_modules` with another tree (symlinked or hoisted) ran specs and queries against the OTHER tree's generated Prisma client, so a green run said nothing about this tree's `schema/*.prisma`.
-- **Root cause:** `prisma generate` writes the client into `node_modules/.prisma`, so a shared install serves whichever schema its owner last generated, and mocked specs accept any shape; trusting the green run was the mistake.
-- **Lesson:** **In the tree under test run `npx prisma generate` from `apps/api` after the install, and prove any changed `select`/`include`/`where` with an executed query against a database migrated from THAT tree's `prisma/migrations` (`npm run local:migrate`, then the DB lane). A link to another tree's `node_modules` is fine for docs-only work and never for code that touches the schema.**
-- **Guard:** none automatic; the install order in [[L-254]] (`npm ci --ignore-scripts`, `prisma generate`, build `packages/*`), `npm run local:drift` against the compose DB, and the executed-query rule. Cf. archived L-176. Extended 2026-10-21: a DB-backed spec that needs reference data (a published plan catalog) passed on a seeded dev database and failed in CI's fresh replay database. A DB spec seeds the reference data it needs through the shipped idempotent publishers, behind the local-DB guard, and is proved once against an empty migrated database.
-
 ## domain
+
+### L-436 · 2026-12-04 · domain · an integrity check that flags a state keys on when the row was written against the state change; an undated row gets its own visible check (#5048, B1665)
+
+- **Symptom:** `payment-on-dead-invoice` reported nine critical rows on a test tenant: credit applied to an invoice that was written off later, all made by normal app actions.
+- **Root cause:** the check flagged every live credit row on a WRITTEN_OFF invoice, keyed on the state alone. A write-off covers only the balance still owed, so credit applied before it is real payment and looks identical to the corrupt row (credit applied after the write-off) the check exists to catch. Rows from before write-off dates were recorded have a NULL `writtenOffAt` and cannot be compared at all.
+- **Lesson:** **A check that flags a state keys on the row's write time against the state's change date, not on the state alone; ask whether a legitimate writer could have made the row earlier. A row with a NULL change date (imported or legacy) is neither dropped nor flagged critical: it gets its own named check at a lower severity, so it stays visible and the critical check stays quiet.**
+- **Guard:** `apps/api/src/invoices/dead-invoice-writeoff-check.db.spec.ts` (the legitimate row comes from the real credit and write-off writers and must read 0; a hand-typed later row is critical; an undated row appears only in `payment-on-undated-writeoff`).
+
+### L-435 · 2026-12-03 · domain · a field someone cleared and a field nobody touched are different requests; never let `?? default` read both as "use the default" (#4900, B1579)
+
+- **Symptom:** a new invoice prefills the business's default note and terms. A staff member cleared them, and the issued invoice still printed them; on a sale with no default it printed "Order #N" instead.
+- **Root cause:** the web dropped a blank field from the body (`notes.trim() || undefined`), and the server filled a missing key from the default (`dto.notes ?? tenantDefaults.notes`). A missing key meant both "never touched" and "cleared", so clearing could not be said. The first server fix then stored a sent `null` as "no text", which broke the recurring generator: it sent a template's `null` terms meaning "none of its own", and every template invoice lost the default (R-1300).
+- **Lesson:** **A field with a default has three states on the wire: absent (apply the default), explicit blank (the person cleared it; store null), and text. The client sends `""` for a field that was seeded or edited and is now blank, and omits the key only when it was never touched. Before changing what a value means to a shared writer, grep every caller for how it sends that value today; an internal caller that sends `null` for "none of its own" sends the key absent instead.**
+- **Guard:** `@routeflow/types` `clearableTextField` and web `useClearableText`; api `newInvoiceText` (`invoices/default-terms.ts`); `invoices.create-text-defaults.spec.ts`, `invoices/new/page.cleared-text.test.tsx`, `invoices/[id]/edit/page.clear-text.test.tsx`, `recurring-invoices.text-defaults-b1579.spec.ts`.
+
+### L-432 · 2026-12-03 · domain · a file the app exports must import back as-is; pin every export header as an import alias or a named read-only column (#4865, B1567)
+
+- **Symptom:** a products export, re-imported unchanged, listed its own columns as unrecognized (Stock, Active, Avg cost, sales figures), ignored `Price per unit` and `Units per case`, and could create a second product where the SKU differed only in case.
+- **Root cause:** the export header list and the import alias list were kept by hand in different files with no test tying them together, and the import matched rows by its own rules instead of the shared resolver.
+- **Lesson:** **Every column an export writes is either an import alias or a declared read-only column with a named home, and a spec pins the two sets equal. A value whose meaning depends on another column (a per-unit price on a pack) applies only when that column still matches the stored record; otherwise skip that value with a warning, never the row. A new record with no price is refused, never created at 0.**
+- **Guard:** `products-export-import-symmetry.spec.ts` (export headers set-equal to aliases plus `PRODUCT_EXPORT_READ_ONLY_HEADERS`); `import/product-export-round-trip.ts` (`isPackAnchoredPrice`, read-only warning); `import/products-import-match.ts` on the one resolver; Migration Hub stages a priceless new product SKIPPED (`missing-price`).
 
 ### L-429 · 2026-12-01 · domain · a scoped reader takes its business id as a required argument and refuses an empty one before any query (#4751)
 
@@ -269,13 +299,7 @@
 - **Root cause:** each path locked Order, Invoice, Return and CreditNote rows in its own order, and one known inversion was parked in a `KNOWN_INVERSE` exception map instead of being fixed.
 - **Lesson:** **Declare the row-lock order once as a constant and have a pin classify every lock site against it, so a new site fails until it is classified. Fix an inversion and delete its exception entry; an exception map may only shrink. A retry wrapper is not a deadlock fix.**
 - **Guard:** `ROW_LOCK_ORDER` plus `common/order-lock-callers.guard.spec.ts` (`KNOWN_INVERSE` is `{}`), `returns/refund-claimers.pin.spec.ts`, `restore-credit-lock-order.db.spec.ts`.
-
-### L-332 · 2026-10-21 · domain · an existing line is shown, edited and previewed in the unit it was sold in, at its own stored pack and price
-
-- **Symptom:** the invoice edit form opened a boxed line as one total-pieces Qty (48) beside the per-box price (21.60), and a boxed line with no product posted a bare qty that re-billed 48 times the box price. Siblings: a repacked product previewed a stored 12-per-box line's Piece at the live size and list price, and a Today's-sales row read "24" for a line sold as 2 cases.
-- **Root cause:** the form, preview or row took its unit from the live product or from total pieces instead of the line's stored sold unit (boxes, pieces, pack size, unit label, price), so quantity and price sat in different units.
-- **Lesson:** **Read, edit and preview an existing line in the unit it was sold in, from its stored boxes, pieces, pack, unit label and price; convert to total pieces only at the edge, and post the split for every boxed line. Never put a pieces quantity beside a per-box price, and never price a stored line from the live product.**
-- **Guard:** `SoldUnitQty.tsx` with the row-688 test; `orders/[id]/stored-pack-basis.ts` (`ownPack`, row 630); `foldItemNames` in `packages/pricing/src/counter-park.ts` (receipt quantity text). Cf. [[L-300]].
+- **Recurrence (2026-12-02, B1557 #4826, B1578 #4847):** the same shape on the User/Driver pair, which `ROW_LOCK_ORDER` does not cover. B1557 had `ensureDriverRow` lock User then Driver, so a permit enable racing a change to DRIVER stopped failing with P2002 and P2034. Hours later B1578 found two more Driver writers that still took Driver then User: `retireDriverRow` (a move off DRIVER) and `DriversService.remove`. Each deadlocked against an enable for the same user. Before calling a lock order fixed, list every writer of both tables, including deletes and retires, and fix them in one PR. Guard: `users/users-driver-row.db.spec.ts` (d)–(d6), REG-B1557 and REG-B1578 on real Postgres; `drivers/drivers.service.spec.ts` REG-B1578 (the User lock comes before any write).
 
 ### L-305 · 2026-10-12 · domain · wrapping write controls in a gate covers only the controls someone wrapped; sweep the rest by search and pin the list
 
@@ -304,20 +328,6 @@
 - **Guard:** `apps/api/src/common/enum-parity.spec.ts` — a generic table (40 enums) against
   `packages/types/api/enums.ts`, plus a regression layer pinning the drifted files and the
   mobile jest stub that can't `require` the shared package directly.
-
-### L-125 · 2026-09-14 · domain · W1 billing anchor
-
-- **Symptom:** a fix for billing-period drift was about to derive each tenant's cycle anchor from
-  `TenantSubscription.createdAt`, the only date on the row — moving real charge dates for anyone
-  whose row predates their subscription.
-- **Root cause:** several paths create that row without subscribing, so its creation date is not
-  the anchor; no column stores one.
-- **Lesson:** **Never infer a money-bearing date from a column that merely happens to hold a
-  date. Check every writer of the row before treating a field as the thing you need — if none of
-  them means it, the honest fix is a column and a migration. Shipping half a fix beats shipping
-  a wrong charge date.**
-- **Guard:** the time-of-day half shipped alone; the drift half is filed, blocked on an
-  `anchorDay` column. Sibling [[L-118]].
 
 ### L-223 · 2026-09-26 · domain · "one ledger writer" needs a sweep of every emit site, not the named ones (B863–B866)
 
@@ -366,13 +376,6 @@
 - **Lesson:** **Where a scanner can type into a focused box, hold the text and commit once on a boundary through the screen's own commit path, refuse an out-of-range whole with one sentence, and clear the held ref before the commit so the blur after an Enter refocus finds nothing. Make the mode opt-in per screen; the order builder keeps per-keystroke commit. Cf. [[L-385]].**
 - **Guard:** `use-held-qty.ts`; `CounterSaleScreen.qty-hold.test.tsx`, `CounterLineRow.qty-refusal.test.tsx` (a scanned code, Esc, Undo merge).
 
-### L-385 · 2026-11-15 · web · one exported predicate says whether a key starts a scan run; each screen decides only where the scan goes (#4320, B1310, B1314)
-
-- **Symptom:** a scan whose code began with a lowercase letter or punctuation, typed while a button, a drag handle or the page held focus, lost its leading keys; on the order builder its ending Enter reopened the date picker; on the till a leading `g` was taken by the g-then-x shortcut.
-- **Root cause:** the date picker, the line drag handle and the till each spelled "this key starts a scan" for themselves, with different case, focus and modifier rules.
-- **Lesson:** **Keep the run-start rule in one module (printable character, not Space, no Ctrl, Meta or Alt, focus not in a text field or a typeahead owner) and let each surface own only its destination field; the capture hands the key over and never stops a scan key, so a keyboard line move can still cancel. A rule about key order reads no clock.**
-- **Guard:** `apps/web/lib/scan-run.test.ts`, `scan-run.structure.test.ts` (the module reads no clock, no second spelling of the rule), `CreateOrderModal.scan-destination.test.tsx`, `CounterSaleScreen.sa1067.test.tsx`.
-
 ## deploy
 
 ### L-418 · 2026-11-27 · deploy · a post-merge job that is cancelled at its time cap every run is no signal; PR checks show the E2E job as skipped, so a red there goes unseen
@@ -395,11 +398,3 @@
 - **Root cause:** the deploy gate counted two services, but the commit carries one status per Railway service (api, web, mobile and the root), and mobile builds from the same packages and lockfile.
 - **Lesson:** **Read every status context on the merge commit (`gh api repos/<owner>/<repo>/commits/<sha>/status`). A landing is done when none is failure or pending, and a failed one is read before anything else ships.**
 - **Guard:** the window script prints every context and stops on any failure; the runbook wording is owed. Extended 2026-10-31 (train Y): the script also waits until NO service is pending before it flips private (the Y script flipped on the web failure while api and mobile were still building); the Z merge script's `wait_settled` does this and its EXIT trap waits the same way.
-
-### L-357 · 2026-10-30 · deploy · size a public window as merges plus deploys; start every CI run when the window opens
-
-- **Symptom:** two windows closed with CI still running and landed one PR between them; waits for CI burned the 45-minute watchdog.
-- **Root cause:** windows were sized to CI wait plus merges. A run that starts while the repo is public keeps running after the flip, but a run that starts on a private repo fails on billing.
-- **Lesson:** **Start every CI run at window open, close on the watchdog, and spend the window on merge, deploy SUCCESS and the private read-back. Never flip on BUILDING.**
-- **Guard:** none automatic; the window sheet lists CI start times next to the merge order. Cf. [[L-003]]. A watchdog left running from a window that never opened blocks a fresh start and costs the wait: read visibility first, and if it reads PRIVATE replace the idle watchdog (no public time is added); if it reads PUBLIC, never replace, stop and ask. Extended 2026-10-31: never flip private while a train's hosted CI run is in progress unless the watchdog forces it. A hosted job was cancelled about 3 minutes after the flip with every real step already passed and only the post-run step cancelled; a cancelled run is not green, so read the run's conclusion (as [[L-337]] refuses CANCELLED), and a second short window may re-run the failed job. Extended 2026-11-01 (train n): push the train branch while the repo is still private, before the watchdog starts (the pre-push fast verify takes minutes, none of them public), then open the window with the branch already on origin. A docs-only PR (only `.claude/**`, `docs/**` or `**.md`) gets no CI run in any window, because `ci.yml` `paths-ignore` skips it and a close/reopen fires nothing; its gate is the read PASS plus MERGEABLE/CLEAN, so do not promise it CI. Extended 2026-11-01 (train o): a Verify attempt that started in window 1 and was still running at the private flip hit the 45-minute limit (annotation: exceeded the maximum execution time) with nothing red; the failed-job re-run in window 2 passed in 23m44s on the same sha, while Migration replay and Control, which had finished inside window 1, stayed green. Re-run only the failed job in the next window and report the check-run annotation, not just `cancelled`. Extended 2026-11-01 (train q): flip public with `node tools/ci-runner/check-no-runner.mjs && gh repo edit ...`; the check refuses when GitHub cannot be read (a TLS timeout did once), so retry the check rather than bypass it, and open the train PR only after the repo reads PUBLIC, because a run that starts seconds before the flip dies as 2-second billing reds and needs a re-run.
-

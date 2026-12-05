@@ -13,6 +13,8 @@
  * Pure: no DB, no Nest. The receive reads the rows under its Order lock and hands them in.
  */
 import { billableQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { shippedQtyOf } from "./returns-pieces.util";
+import { isLive } from "./returns-restock-pieces";
 
 const EPS = 1e-6;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -68,6 +70,7 @@ export interface FreezeLine {
   id: string;
   productId: string | null;
   qty: unknown;
+  deliveredQty?: unknown;
   status?: string | null;
 }
 export interface FreezeItem {
@@ -91,6 +94,11 @@ export interface FrozenElsewhere {
 export interface InvoicedQty {
   byLine: ReadonlyMap<string, number>;
   unattributed: ReadonlyMap<string, number>;
+  /**
+   * B1531b C1: per product, what EVERY item of the creditable invoices charges, whatever line it names (`chargedByProductOf`).
+   * A product with no live line takes it off its pool in place of `unattributed`, which it holds, so nothing comes off twice.
+   */
+  chargedByProduct?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -99,12 +107,13 @@ export interface InvoicedQty {
  * says (an invoice SENT before a short delivery charged all 12); a piece neither delivered nor invoiced was never billed.
  */
 export function lineNeverBilled(
-  li: { id: string; qty: unknown },
+  li: { id: string; qty: unknown; deliveredQty?: unknown },
   basis: DeliveredBasis,
   invoicedOnLine = 0,
 ): number {
-  const qty = Number(li.qty ?? 0);
-  return Math.max(0, qty - Math.max(billableQtyFromBasis(li, basis), invoicedOnLine));
+  // IF-1S PR 2 amendment: the gap is out of what LEFT (`shippedQtyOf`), never only the billed qty: a shipped line billed
+  // down to 0 has all its delivered pieces never billed. `billableQtyFromBasis` stays capped at the billed qty.
+  return Math.max(0, shippedQtyOf(li) - Math.max(billableQtyFromBasis(li, basis), invoicedOnLine));
 }
 
 /**
@@ -113,6 +122,11 @@ export function lineNeverBilled(
  * (SA-1042). Splits other live returns already froze come off first, so two receives cannot both take one gap (the caller
  * reads them under the Order lock). Items are taken in order; a cancelled line has no gap. SA-1420: a gap is never-CHARGED
  * (`lineNeverBilled`), and an invoiced qty that names no line comes off its product's pool.
+ * B1531: `offLine` is, per product, what left the shelf beyond what its lines still say (`shelfGapByProduct`, in the line's
+ * unit): a line lowered to the bill after delivery no longer shows those pieces, and none of them was billed. It joins the
+ * product's pool, so the product pool bounds the total. R-920 MINOR 1: a SALE row names no line, so a product's only live line
+ * holds the whole gap, while with several a named line takes gap pieces only beyond its own shipped figure, less what other
+ * live returns already named on it (`priorOnLine`, line unit): a sibling's gap is never frozen against a billed line.
  */
 export function freezeNeverBilled(
   items: readonly FreezeItem[],
@@ -120,19 +134,35 @@ export function freezeNeverBilled(
   basis: DeliveredBasis,
   frozenElsewhere: readonly FrozenElsewhere[],
   invoiced: InvoicedQty = { byLine: new Map(), unattributed: new Map() },
+  offLine: ReadonlyMap<string, number> = new Map(),
+  priorOnLine: ReadonlyMap<string, number> = new Map(),
 ): Map<string, number> {
   const productPool = new Map<string, number>();
   const linePool = new Map<string, number>();
-  for (const li of lines) {
-    if (li.status === "CANCELLED" || !li.productId) continue;
+  const room = new Map<string, number>(); // what is left of each line's own shipped figure
+  const live = lines.filter((li) => isLive(li) && li.productId);
+  const liveLines = new Map<string, number>();
+  for (const li of live) liveLines.set(li.productId!, (liveLines.get(li.productId!) ?? 0) + 1);
+  const sole = (productId: string) => (liveLines.get(productId) ?? 0) <= 1;
+  for (const li of live) {
+    const productId = li.productId!;
     const gap = lineNeverBilled(li, basis, invoiced.byLine.get(li.id) ?? 0);
-    linePool.set(li.id, gap);
-    productPool.set(li.productId, (productPool.get(li.productId) ?? 0) + gap);
+    linePool.set(li.id, gap + (sole(productId) ? (offLine.get(productId) ?? 0) : 0));
+    room.set(li.id, Math.max(0, shippedQtyOf(li) - (priorOnLine.get(li.id) ?? 0)));
+    productPool.set(productId, (productPool.get(productId) ?? 0) + gap);
   }
+  // a product dropped from the draft (no live line) has a pool of its gap alone: all of it never billed
+  for (const [productId, q] of offLine)
+    if (q > EPS) productPool.set(productId, (productPool.get(productId) ?? 0) + q);
+  const charged = invoiced.chargedByProduct;
   for (const [productId, q] of invoiced.unattributed) {
+    if (charged && !liveLines.has(productId)) continue; // B1531b: in `charged` below, taken off once
     if (productPool.has(productId) && q > EPS)
       productPool.set(productId, productPool.get(productId)! - q);
   }
+  for (const [productId, q] of charged ?? [])
+    if (!liveLines.has(productId) && productPool.has(productId) && q > EPS)
+      productPool.set(productId, productPool.get(productId)! - q);
   for (const f of frozenElsewhere) {
     const nb = Number(f.neverBilledQty ?? 0);
     if (!(nb > EPS)) continue;
@@ -140,17 +170,28 @@ export function freezeNeverBilled(
     if (f.sourceOrderItemId && linePool.has(f.sourceOrderItemId))
       linePool.set(f.sourceOrderItemId, linePool.get(f.sourceOrderItemId)! - nb);
   }
+  const offLeft = new Map(offLine);
   const out = new Map<string, number>();
   for (const it of items) {
-    let take = Math.max(0, Math.min(Number(it.qty ?? 0), productPool.get(it.productId) ?? 0));
-    if (it.sourceOrderItemId)
-      take = Math.max(0, Math.min(take, linePool.get(it.sourceOrderItemId) ?? 0));
+    const qty = Number(it.qty ?? 0);
+    let take = Math.max(0, Math.min(qty, productPool.get(it.productId) ?? 0));
+    let fromLine = take;
+    const L = it.sourceOrderItemId;
+    if (L) {
+      const many = !sole(it.productId);
+      const within = many ? Math.min(qty, room.get(L) ?? 0) : qty;
+      fromLine = Math.max(0, Math.min(within, linePool.get(L) ?? 0));
+      const beyond = many ? Math.max(0, Math.min(qty - within, offLeft.get(it.productId) ?? 0)) : 0;
+      take = Math.max(0, Math.min(take, fromLine + beyond));
+      fromLine = Math.min(fromLine, take);
+      if (room.has(L)) room.set(L, room.get(L)! - within);
+      if (many) offLeft.set(it.productId, (offLeft.get(it.productId) ?? 0) - (take - fromLine));
+    }
     take = r3(take);
     out.set(it.id, take);
     if (take <= EPS) continue;
     productPool.set(it.productId, (productPool.get(it.productId) ?? 0) - take);
-    if (it.sourceOrderItemId && linePool.has(it.sourceOrderItemId))
-      linePool.set(it.sourceOrderItemId, linePool.get(it.sourceOrderItemId)! - take);
+    if (L && linePool.has(L)) linePool.set(L, linePool.get(L)! - fromLine);
   }
   return out;
 }

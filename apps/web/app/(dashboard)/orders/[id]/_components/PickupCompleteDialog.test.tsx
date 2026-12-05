@@ -802,6 +802,7 @@ describe("PickupCompleteDialog — the global error toast", () => {
     "COUNTER_COMPLETE_UNAVAILABLE",
     "ORDER_ON_ACTIVE_RUN",
     "ORDER_RUN_LINK_CHANGED",
+    "ORDER_INVOICES_NEED_REVIEW", // B1659: the dialog's box + Open invoice link, never the generic toast beside it
   ])("%s: the dialog's own copy shows and NO global toast fires", async (code) => {
     toast.mockClear();
     post.mockRejectedValueOnce({ response: { status: 409, data: { code } } });
@@ -1293,6 +1294,15 @@ describe("PickupCompleteDialog: W-778 complete-at-counter refusals (apple-ux 202
     expect(screen.getByRole("link", { name: "Open the route" })).toHaveAttribute(
       "href",
       "/routes/run-4",
+    );
+  });
+
+  it("B1659 A-21: ORDER_INVOICES_NEED_REVIEW links to the invoice to fix", async () => {
+    await refuse("ORDER_INVOICES_NEED_REVIEW", { invoiceId: "inv-7" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Nothing was charged or sent.");
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-7?update=from-order",
     );
   });
 

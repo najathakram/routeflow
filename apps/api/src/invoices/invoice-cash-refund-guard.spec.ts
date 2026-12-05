@@ -93,15 +93,26 @@ function makeTx(returns: FakeReturn[]) {
     invoice: {
       updateMany: writes.invoiceUpdateMany,
       update: writes.invoiceUpdate,
-      findUnique: jest.fn().mockResolvedValue({ id: INVOICE_ID, status: "VOID" }),
+      findMany: jest.fn().mockResolvedValue([]), // F2: the void re-derives invoicedQty from the invoices that are left
+      // W-1504 PR-2: the void's before snapshot is a select read; the final read returns the VOID row.
+      findUnique: jest.fn(async (args: any) =>
+        args?.select
+          ? { tenantId: "t-1", invoiceNumber: "INV-1", status: "SENT", total: 10, payments: [] }
+          : { id: INVOICE_ID, status: "VOID" },
+      ),
     },
     invoiceItem: {
-      // `id` is what the guard reads; no orderItemId/productId keeps adjustInvoicedQtyForInvoice a no-op.
+      // `id` is what the guard reads; no orderItem lines and no live invoice leaves the F2 re-derive a no-op.
       findMany: jest.fn().mockResolvedValue([{ id: THIS_LINE, qty: 1 }]),
     },
     orderItem: { findMany: jest.fn().mockResolvedValue([]), update: writes.orderItemUpdate },
     creditNote: { findMany: jest.fn().mockResolvedValue([]), update: writes.creditNoteUpdate },
-    invoicePayment: { findMany: jest.fn(), update: jest.fn(), delete: jest.fn() },
+    invoicePayment: {
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(),
+      delete: jest.fn(),
+    },
+    auditLog: { create: jest.fn() }, // W-1504 PR-2: the invoice.voided row
     return: returnTable(returns),
   };
   return { tx, writes };
@@ -127,7 +138,13 @@ function makeVoidHarness(returns: FakeReturn[], orderId: string | null = ORDER_I
     tenantTransaction: jest.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
   };
   const service = Object.create(InvoicesService.prototype) as InvoicesService;
-  Object.assign(service, { prisma, ledger, commissionEngine, releaseWalletPaymentsInTx: release });
+  // W-1504 PR-2: the wallet release runs inside voidInvoiceInTx; `release` is its first call (the credit hand-back).
+  Object.assign(service, {
+    prisma,
+    ledger,
+    commissionEngine,
+    creditNotes: { releaseInvoiceCreditsInTx: release },
+  });
   return { service, tx, writes, ledger, commissionEngine, release };
 }
 
@@ -489,14 +506,21 @@ describe("where the guards are wired (source pins; strict: one call site per pat
     const guard = body.indexOf("await assertNoCashRefundOnInvoice(tx, id, inv.orderId);");
     expect(guard).toBeGreaterThan(-1);
     expect(body.indexOf("lockInvoiceRow(tx, id, inv.orderId)")).toBeLessThan(guard);
-    expect(guard).toBeLessThan(body.indexOf("this.releaseWalletPaymentsInTx(tx, id)"));
-    expect(guard).toBeLessThan(body.indexOf("this.voidInvoiceInTx(tx, id, inv.orderId)"));
+    // W-1504 PR-2: the wallet release runs inside the void (invoice-void-tx.ts), so the guard precedes both by preceding it.
+    expect(body).not.toContain("releaseWalletPaymentsInTx(");
+    expect(guard).toBeLessThan(body.indexOf("this.voidInvoiceInTx(tx, id, inv.orderId, {"));
   });
 
   it("voidInvoiceInTx does not repeat the guard (the callers assert once, before their writes)", () => {
     const body = methodBody("voidInvoiceInTx");
     expect(body).not.toContain("assertNoCashRefundOn");
     expect(body).not.toContain("INVOICE_HAS_CASH_REFUND");
+    // W-1504 PR-2: and its body (snapshot, release, claim, row) in invoice-void-tx.ts does not either
+    const core = read("invoice-void-tx.ts") // code only: its doc names the guard the callers run
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    expect(core).not.toContain("assertNoCashRefundOn");
+    expect(core).not.toContain("INVOICE_HAS_CASH_REFUND");
   });
 
   it("order cancel: exactly one call, right after lockOrderForCancel and before the claim, the stock credit and the invoice teardown", () => {
@@ -511,7 +535,8 @@ describe("where the guards are wired (source pins; strict: one call site per pat
     expect(guard).toBeLessThan(lock + after.indexOf("tx.order.updateMany"));
     expect(guard).toBeLessThan(lock + after.indexOf("deps.settleStockForEdit("));
     expect(guard).toBeLessThan(lock + after.indexOf("releaseOrderCreditsInTx(tx, id)"));
-    expect(guard).toBeLessThan(lock + after.indexOf("releaseWalletPaymentsInTx(tx, inv.id)"));
+    // W-1504 PR-2: the wallet release runs inside each void
+    expect(guard).toBeLessThan(lock + after.indexOf("voidInvoiceInTx(tx, inv.id, id,"));
   });
 });
 
@@ -530,7 +555,7 @@ describe("the delete paths ask the same guards (a cash-refunded sale cannot be d
     const guard = body.indexOf("await assertNoCashRefundOnInvoice(tx, id, inv.orderId);");
     expect(guard).toBeGreaterThan(body.indexOf('FROM "Invoice" WHERE id = ${id} FOR UPDATE'));
     expect(guard).toBeLessThan(body.indexOf("inv.payments.length > 0"));
-    expect(guard).toBeLessThan(body.indexOf("adjustInvoicedQtyForInvoice(tx"));
+    expect(guard).toBeLessThan(body.indexOf("rederiveInvoicedQty(tx"));
     expect(guard).toBeLessThan(body.indexOf("tx.invoiceItem.deleteMany"));
     expect(guard).toBeLessThan(body.indexOf("tx.invoice.delete("));
   });

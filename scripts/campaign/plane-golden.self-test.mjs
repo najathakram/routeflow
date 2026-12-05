@@ -1,39 +1,59 @@
 #!/usr/bin/env node
-// plane-golden.self-test.mjs — SA-AIOS-01 golden-output guard (spec 2026-11-14-plane-bridge R12, R16).
+// plane-golden.self-test.mjs — SA-AIOS-01 golden-output guard (spec 2026-11-14-plane-bridge R12, R16;
+// SA-AIOS-22: committed fixture, fail closed, no-key cases).
 //
 // Every existing scripts/campaign/plane-* command must keep a byte-identical CLI surface (lanes and
-// hooks parse it). This test proves it by running the BASE copy of each script (extracted from git
-// at GOLDEN_BASE with `git archive`) and the HEAD copy side by side, each against its own fresh
-// plane-fake-server.mjs started from the same seed, with identical argv/env and an identical copy of
-// one fixture registry, then comparing stdout, stderr and the exit code byte for byte (after the
-// NORMALISE list below, nothing else). It also checks the write requests each side made.
+// hooks parse it). The BASE output (GOLDEN_BASE) is captured once into plane-golden.fixture.json by
+// `--update-golden`, the ONLY mode that writes the fixture (it needs the base commit and runs
+// `git archive`). A normal run needs no git history: it builds a HEAD tree from this worktree's
+// scripts/campaign and scripts/lib plus the base's non-script repo files (stored in the fixture),
+// runs every case against a fresh plane-fake-server.mjs started from the same seed, with identical
+// argv/env and an identical copy of one fixture registry, and compares stdout, stderr, the exit code
+// and the write requests byte for byte with the fixture (after the NORMALISE list, nothing else).
+// The throwaway HEAD tree is still a fresh local `git init` on `master`: the scripts read their branch.
 //
-// Both copies run from a throwaway git repo on branch `master` with the SAME non-script repo files
-// (package.json, .claude/settings.json, ... taken from the base archive) so only the scripts differ.
-// A control run (base twice) proves each case is deterministic before base is compared to HEAD.
-//
-// T12 (R12): plane-sync against a target plane-bridge.json claims makes zero writes at HEAD and
-// still writes at base.
+// T0: fail closed. A missing, unreadable or stale fixture prints a `FAIL golden:` line and exits 1;
+// a copy of this test with no fixture is run to prove it.
+// T12 (R12): plane-sync against a target plane-bridge.json claims makes zero writes at HEAD; the
+// fixture records how many the same call made at base, which must be > 0 (the guard is red on base).
 // T16 (R16): the probe proves the comparison itself can fail on a one-byte change
 // (PLANE_GOLDEN_SELF_PROBE=1 appends one space to every HEAD stdout, so every case must FAIL).
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { readFileSync } from "node:fs";
+// No-key cases run with PLANE_API_KEY unset and must reach their script's no-key line.
+//
+//   node scripts/campaign/plane-golden.self-test.mjs                  compare HEAD to the fixture
+//   node scripts/campaign/plane-golden.self-test.mjs --update-golden  re-capture base (SA ruling only)
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { EXTERNAL_SOURCE, gitEnv } from "./plane-client.mjs";
 import { startFakePlane, DEFAULT_STATES } from "./plane-fake-server.mjs";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 
-// Bump ONLY with an SA ruling that allows a plane-* output change (SA-AIOS-01).
-const GOLDEN_BASE = "a587d034e7";
+// Bump ONLY with an SA ruling that allows a plane-* output change (SA-AIOS-01), then re-capture.
+const GOLDEN_BASE = "a587d034e76364d4d01fc24f0ab06bcb100caa8a";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = join(HERE, "..", "..");
+const FIXTURE = join(HERE, "plane-golden.fixture.json");
+const REFRESH = `node scripts/campaign/plane-golden.self-test.mjs --update-golden (needs base ${GOLDEN_BASE.slice(0, 10)}; SA ruling only)`;
+const UPDATE = process.argv.slice(2).includes("--update-golden");
 const CLI_BUDGET_MS = Number(process.env.PLANE_SELF_TEST_CLI_BUDGET_MS) || 90_000;
-// Repo files the scripts read besides themselves (plane-doctor's offline checks). Taken from the
-// base archive for BOTH trees so a package.json edit never reads as a script output change.
+// Repo files the scripts read besides themselves (plane-doctor's offline checks). Stored from the
+// base in the fixture and used for the HEAD tree, so a package.json edit never reads as a script
+// output change.
 const BASE_ROOT_FILES = [
   "package.json",
   ".gitignore",
@@ -43,8 +63,10 @@ const BASE_ROOT_FILES = [
 ];
 
 // NORMALISE: the ONLY edits applied to child output before comparing. Each carries its reason.
+// The regex entries also run over the fixture's stored rows on load (normaliseStored), so a new
+// entry takes effect against an existing fixture without a re-capture.
 // (Paths are added per run: tree root and machine root -> <ROOT>, registry dir -> <REG>,
-// doctor home -> <HOME>; each in raw, forward-slash and JSON-escaped form.)
+// doctor home -> <HOME>, ops-file dir -> <OPS>; each in raw, forward-slash and JSON-escaped form.)
 const NORMALISE = [
   {
     name: "port",
@@ -57,6 +79,18 @@ const NORMALISE = [
     re: /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g,
     to: "<TS>",
     why: "plane-triage --brief and plane-retro --json print the wall-clock time of the run",
+  },
+  {
+    name: "retro-date",
+    re: /"date": "\d{4}-\d{2}-\d{2}"/g,
+    to: '"date": "<DAY>"',
+    why: "plane-retro --json prints the calendar day of the run",
+  },
+  {
+    name: "path-separators",
+    re: /\\+/g,
+    to: "/",
+    why: "the fixture is captured on one OS and compared on another (Windows vs POSIX separators)",
   },
 ];
 
@@ -73,6 +107,7 @@ const makeTmp = (label) => {
   TEMP_DIRS.push(d);
   return d;
 };
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 function git(cwd, args) {
   const r = spawnSync("git", args, { cwd, env: scrubbedGitEnv(), encoding: "utf8" });
@@ -106,9 +141,8 @@ function initTree(dir) {
   ]);
 }
 
-// base tree: git archive of GOLDEN_BASE. head tree: the same, with scripts/campaign and scripts/lib
-// replaced by this worktree's files (uncommitted work included).
-function buildTrees() {
+// --update-golden only: git archive of GOLDEN_BASE.
+function buildBaseTree() {
   const baseDir = makeTmp("base");
   const arc = spawnSync(
     "git",
@@ -118,15 +152,23 @@ function buildTrees() {
   if (arc.status !== 0) throw new Error(`git archive failed: ${arc.stderr}`);
   const tar = spawnSync("tar", ["-x"], { cwd: baseDir, input: arc.stdout, encoding: "utf8" });
   if (tar.status !== 0) throw new Error(`tar -x failed: ${tar.stderr}`);
+  initTree(baseDir);
+  return baseDir;
+}
+
+// Normal run: this worktree's scripts/campaign and scripts/lib (uncommitted work included) plus the
+// base's root files from the fixture.
+function buildHeadTree(rootFiles) {
   const headDir = makeTmp("head");
-  cpSync(baseDir, headDir, { recursive: true });
+  for (const [rel, buf] of rootFiles) {
+    mkdirSync(dirname(join(headDir, rel)), { recursive: true });
+    writeFileSync(join(headDir, rel), buf);
+  }
   for (const sub of ["scripts/campaign", "scripts/lib"]) {
-    rmSync(join(headDir, sub), { recursive: true, force: true });
     cpSync(join(REPO, sub), join(headDir, sub), { recursive: true });
   }
-  initTree(baseDir);
   initTree(headDir);
-  return { baseDir, headDir };
+  return headDir;
 }
 
 // ── fixture (registry + fake Plane seed) ─────────────────────────────────────
@@ -210,6 +252,7 @@ function fakeSeed() {
 
 // ── cases ────────────────────────────────────────────────────────────────────
 let OPS_FILE = null;
+const NO_KEY = { PLANE_API_KEY: null }; // null = unset in the child env
 const CASES = () => [
   { name: "plane-sync --help", steps: [["plane-sync.mjs", "--help"]] },
   { name: "plane-sync --dry-run", steps: [["plane-sync.mjs", "--dry-run"]] },
@@ -237,7 +280,22 @@ const CASES = () => [
   { name: "plane-retro --help", steps: [["plane-retro.mjs", "--help"]] },
   { name: "plane-retro --json", steps: [["plane-retro.mjs", "--json"]] },
   { name: "plane-sync unknown flag", steps: [["plane-sync.mjs", "--bogus"]] },
+  // No-key paths (review SHOULD on #4328): each script's "no PLANE_API_KEY" branch.
+  { name: "plane-sync (master) no key", steps: [["plane-sync.mjs"]], env: NO_KEY },
+  { name: "plane-sync --dry-run no key", steps: [["plane-sync.mjs", "--dry-run"]], env: NO_KEY },
+  { name: "plane-intake list no key", steps: [["plane-intake.mjs"]], env: NO_KEY },
+  { name: "plane-triage --brief no key", steps: [["plane-triage.mjs", "--brief"]], env: NO_KEY },
+  { name: "plane-apply ops no key", steps: [["plane-apply.mjs", OPS_FILE]], env: NO_KEY },
+  { name: "plane-doctor no key", steps: [["plane-doctor.mjs"]], env: NO_KEY },
 ];
+const NO_KEY_LINE = /no PLANE_API_KEY|missing PLANE_API_KEY/;
+
+// The case as stored in the fixture: the ops-file path is per run, so it is a token.
+const caseKey = (c) =>
+  JSON.stringify({
+    steps: c.steps.map((s) => s.map((a) => (a === OPS_FILE ? "<OPS>" : a))),
+    env: c.env ?? {},
+  });
 
 // ── running ──────────────────────────────────────────────────────────────────
 const variants = (p) => [p, p.replace(/\\/g, "/"), p.replace(/\\/g, "\\\\")];
@@ -286,7 +344,9 @@ function childEnv(extra) {
     if (/^(PLANE_|BUGS_|GIT_|REGISTRY_)/.test(k)) continue;
     env[k] = v;
   }
-  return { ...gitEnv(env), PLANE_SYNC_SELF_TEST: "1", PLANE_API_KEY: "k", ...extra };
+  const out = { ...gitEnv(env), PLANE_SYNC_SELF_TEST: "1", PLANE_API_KEY: "k", ...extra };
+  for (const [k, v] of Object.entries(out)) if (v === null) delete out[k];
+  return out;
 }
 
 // One case on one tree: fresh fake server, fresh registry copy, fresh machine root.
@@ -317,18 +377,19 @@ async function runCase(treeDir, steps, { extraEnv = {}, probe = false } = {}) {
     [machine, "<ROOT>"],
     [registry, "<REG>"],
     [home, "<HOME>"],
+    [dirname(OPS_FILE), "<OPS>"],
   ]);
   const writes = fake.requests
     .filter((r) => r.method !== "GET")
     .map((r) => norm(`${r.method} ${r.path} ${JSON.stringify(r.body ?? null)}`));
   const rows = results.map((r, i) => ({
-    step: steps[i].join(" "),
+    step: norm(steps[i].join(" ")),
     code: r.code,
     stdout: norm(r.stdout) + (probe ? " " : ""),
     stderr: norm(r.stderr),
     timedOut: r.timedOut,
   }));
-  return { rows, writes, requests: fake.requests };
+  return { rows, writes };
 }
 
 function firstDiff(a, b) {
@@ -359,50 +420,94 @@ function compareRuns(a, b) {
   return null;
 }
 
-async function goldenCase(trees, c, { probe = false } = {}) {
-  const baseA = await runCase(trees.baseDir, c.steps);
-  const baseB = await runCase(trees.baseDir, c.steps);
-  const control = compareRuns(baseA, baseB);
-  if (control) return { control: `base is not deterministic (${control}); add a NORMALISE entry` };
-  const head = await runCase(trees.headDir, c.steps, { probe });
-  return { diff: compareRuns(baseA, head), baseA };
+const outputOf = (run) => run.rows.map((r) => `${r.stdout}${r.stderr}`).join("");
+
+// ── the fixture file ─────────────────────────────────────────────────────────
+// Throws (with the reason) on anything that would let a comparison run against the wrong oracle.
+function loadFixture() {
+  if (!existsSync(FIXTURE)) throw new Error(`fixture missing: ${FIXTURE}`);
+  let fx;
+  try {
+    fx = JSON.parse(readFileSync(FIXTURE, "utf8"));
+  } catch (e) {
+    throw new Error(`fixture unreadable: ${e.message}`);
+  }
+  if (fx?.base !== GOLDEN_BASE)
+    throw new Error(`fixture base ${fx?.base} is not the pinned base ${GOLDEN_BASE}`);
+  const rootFiles = new Map();
+  for (const rel of BASE_ROOT_FILES) {
+    const e = fx.rootFiles?.[rel];
+    if (!e?.gz || !e?.sha256) throw new Error(`fixture lacks root file ${rel}`);
+    const buf = gunzipSync(Buffer.from(e.gz, "base64"));
+    if (sha256(buf) !== e.sha256) throw new Error(`fixture root file ${rel} fails its sha256`);
+    rootFiles.set(rel, buf);
+  }
+  const want = CASES();
+  const have = new Map((fx.cases ?? []).map((c) => [c.name, c]));
+  for (const c of want) {
+    const f = have.get(c.name);
+    if (!f) throw new Error(`fixture lacks case "${c.name}"`);
+    if (caseKey(f) !== caseKey(c)) throw new Error(`fixture case "${c.name}" is stale (argv/env)`);
+    if (!Array.isArray(f.rows) || !Array.isArray(f.writes))
+      throw new Error(`fixture case "${c.name}" is malformed`);
+  }
+  if (have.size !== want.length)
+    throw new Error(`fixture has ${have.size} cases, test ${want.length}`);
+  if (!(Number.isInteger(fx.t12?.baseWrites) && fx.t12.baseWrites > 0))
+    throw new Error("fixture t12.baseWrites must be a positive integer (the red-on-base oracle)");
+  for (const f of have.values()) normaliseStored(f);
+  return { fx, have, rootFiles };
+}
+
+// The fixture holds output normalised by the NORMALISE list of its capture day. Re-apply today's
+// regex entries (idempotent: every `to` is outside its own `re`) so both sides of a compare are
+// normalised by the same list.
+function normaliseStored(fixtureCase) {
+  const apply = (text) => {
+    let out = String(text);
+    for (const n of NORMALISE) out = out.replace(n.re, n.to);
+    return out;
+  };
+  for (const r of fixtureCase.rows) {
+    r.stdout = apply(r.stdout);
+    r.stderr = apply(r.stderr);
+  }
 }
 
 // ── T12 ──────────────────────────────────────────────────────────────────────
-async function t12(trees) {
-  const cfgDir = makeTmp("cfg");
-  const cfgPath = join(cfgDir, "plane-bridge.json");
-  const run = async (treeDir, argv = ["--allow-branch"]) => {
-    const fake = await startFakePlane(fakeSeed());
-    const cfg = JSON.parse(
-      readFileSync(join(REPO, "scripts", "campaign", "plane-bridge.json"), "utf8"),
-    );
-    cfg.target.baseUrl = fake.url;
-    cfg.target.workspace = "routeflow";
-    writeFileSync(cfgPath, JSON.stringify(cfg));
-    const registry = makeTmp("reg");
-    writeRegistry(registry);
-    const env = childEnv({
-      PLANE_BASE_URL: fake.url,
-      PLANE_WORKSPACE_SLUG: "routeflow",
-      PLANE_SYNC_REGISTRY_DIR: registry,
-      BUGS_ROOT: registry,
-      PLANE_MACHINE_ROOT: makeTmp("machine"),
-      PLANE_BRIDGE_CONFIG: cfgPath,
-    });
-    let res;
-    try {
-      res = await runChild(treeDir, "plane-sync.mjs", argv, env);
-    } finally {
-      await fake.close();
-    }
-    const writes = fake.requests.filter((r) => r.method === "POST" || r.method === "PATCH").length;
-    return { res, writes };
-  };
-  const head = await run(trees.headDir);
-  const headNoFlag = await run(trees.headDir, []);
-  const base = await run(trees.baseDir);
-  console.log(`INFO T12 writes: base ${base.writes} · head ${head.writes}`);
+async function t12Run(treeDir, argv = ["--allow-branch"]) {
+  const cfgPath = join(makeTmp("cfg"), "plane-bridge.json");
+  const fake = await startFakePlane(fakeSeed());
+  const cfg = JSON.parse(
+    readFileSync(join(REPO, "scripts", "campaign", "plane-bridge.json"), "utf8"),
+  );
+  cfg.target.baseUrl = fake.url;
+  cfg.target.workspace = "routeflow";
+  writeFileSync(cfgPath, JSON.stringify(cfg));
+  const registry = makeTmp("reg");
+  writeRegistry(registry);
+  const env = childEnv({
+    PLANE_BASE_URL: fake.url,
+    PLANE_WORKSPACE_SLUG: "routeflow",
+    PLANE_SYNC_REGISTRY_DIR: registry,
+    BUGS_ROOT: registry,
+    PLANE_MACHINE_ROOT: makeTmp("machine"),
+    PLANE_BRIDGE_CONFIG: cfgPath,
+  });
+  let res;
+  try {
+    res = await runChild(treeDir, "plane-sync.mjs", argv, env);
+  } finally {
+    await fake.close();
+  }
+  const writes = fake.requests.filter((r) => r.method === "POST" || r.method === "PATCH").length;
+  return { res, writes };
+}
+
+async function t12(headDir, baseWrites) {
+  const head = await t12Run(headDir);
+  const headNoFlag = await t12Run(headDir, []);
+  console.log(`INFO T12 writes: base ${baseWrites} (fixture) · head ${head.writes}`);
   if (head.writes === 0) pass("T12 head: bridge-claimed target gets 0 POST/PATCH");
   else fail("T12 head", `${head.writes} writes to a claimed target`);
   if (/Plane mirror warn: target is owned by plane-bridge — no writes/.test(head.res.stderr))
@@ -423,36 +528,135 @@ async function t12(trees) {
         `writes ${r.writes} exit ${r.res.code} stdout ${JSON.stringify(r.res.stdout.slice(0, 160))}`,
       );
   }
-  if (base.writes > 0) pass(`T12 base: same call writes ${base.writes} (guard is red on base)`);
+  if (baseWrites > 0)
+    pass(`T12 base (fixture): same call wrote ${baseWrites} (guard is red on base)`);
   else fail("T12 base", "base made no writes, so the oracle cannot tell the guard from a no-op");
+}
+
+// ── T0: fail closed ──────────────────────────────────────────────────────────
+// A copy of this test (no git repo, so no base either) with a missing, corrupt or stale fixture must
+// exit non-zero with a `FAIL golden:` line and never print a PASS.
+function t0() {
+  const variants = [
+    ["missing fixture", () => {}],
+    ["corrupt fixture", (p) => writeFileSync(p, "{")],
+    [
+      "stale fixture (other base)",
+      (p) =>
+        writeFileSync(
+          p,
+          JSON.stringify({ ...JSON.parse(readFileSync(FIXTURE, "utf8")), base: "0".repeat(40) }),
+        ),
+    ],
+  ];
+  for (const [label, mutate] of variants) {
+    const root = makeTmp("t0");
+    for (const sub of ["scripts/campaign", "scripts/lib"]) {
+      cpSync(join(REPO, sub), join(root, sub), { recursive: true });
+    }
+    const copyFixture = join(root, "scripts", "campaign", "plane-golden.fixture.json");
+    rmSync(copyFixture, { force: true });
+    mutate(copyFixture);
+    const r = spawnSync(
+      process.execPath,
+      [join(root, "scripts", "campaign", "plane-golden.self-test.mjs")],
+      { cwd: root, env: childEnv({}), encoding: "utf8" },
+    );
+    const out = `${r.stdout}${r.stderr}`;
+    if (r.status !== 0 && /^FAIL golden: /m.test(out) && !/^PASS/m.test(out))
+      pass(`T0 ${label}: fails closed (exit ${r.status}, FAIL golden: line, no PASS)`);
+    else fail(`T0 ${label}`, `exit ${r.status} output ${JSON.stringify(out.slice(0, 200))}`);
+  }
+}
+
+// ── --update-golden ──────────────────────────────────────────────────────────
+async function updateGolden() {
+  if (!baseShaPresent()) {
+    fail("golden", `--update-golden needs base ${GOLDEN_BASE} in this clone (git fetch it first)`);
+    return;
+  }
+  const baseDir = buildBaseTree();
+  const rootFiles = {};
+  for (const rel of BASE_ROOT_FILES) {
+    const buf = readFileSync(join(baseDir, rel));
+    rootFiles[rel] = { sha256: sha256(buf), gz: gzipSync(buf, { level: 9 }).toString("base64") };
+  }
+  const cases = [];
+  for (const c of CASES()) {
+    const a = await runCase(baseDir, c.steps, { extraEnv: c.env });
+    const b = await runCase(baseDir, c.steps, { extraEnv: c.env });
+    const control = compareRuns(a, b);
+    if (control) {
+      fail(`golden ${c.name}`, `base is not deterministic (${control}); add a NORMALISE entry`);
+      return;
+    }
+    if (c.env === NO_KEY && !NO_KEY_LINE.test(outputOf(a))) {
+      fail(`golden ${c.name}`, "base never reached its no-key line");
+      return;
+    }
+    const { steps, env } = JSON.parse(caseKey(c));
+    cases.push({
+      name: c.name,
+      steps,
+      env,
+      rows: a.rows.map(({ timedOut, ...row }) => row),
+      writes: a.writes,
+    });
+  }
+  const t = await t12Run(baseDir);
+  if (t.writes === 0) {
+    fail("golden T12 base", "base made no writes; the red-on-base oracle would be empty");
+    return;
+  }
+  const fx = {
+    base: GOLDEN_BASE,
+    refresh: "node scripts/campaign/plane-golden.self-test.mjs --update-golden",
+    note: "Base output of every plane-* golden case (SA-AIOS-01, SA-AIOS-22). Never hand-edit.",
+    rootFiles,
+    t12: { baseWrites: t.writes },
+    cases,
+  };
+  writeFileSync(FIXTURE, `${JSON.stringify(fx, null, 2)}\n`);
+  pass(
+    `golden fixture captured from base ${GOLDEN_BASE.slice(0, 10)}: ${cases.length} cases, T12 base writes ${t.writes}`,
+  );
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────
 async function main() {
-  if (!baseShaPresent()) {
-    console.log(`PASS golden: SKIP (base ${GOLDEN_BASE} not in this clone)`);
-    return;
-  }
-  const trees = buildTrees();
   OPS_FILE = join(makeTmp("ops"), "ops.json");
   writeFileSync(
     OPS_FILE,
     JSON.stringify({ ops: [{ op: "update", ref: "OPS-23", set: { state: "In progress" } }] }),
   );
+  if (UPDATE) return updateGolden();
+  let loaded;
+  try {
+    loaded = loadFixture();
+  } catch (e) {
+    fail("golden", `${e.message} — refresh: ${REFRESH}`);
+    return;
+  }
+  t0();
+  const headDir = buildHeadTree(loaded.rootFiles);
   const globalProbe = process.env.PLANE_GOLDEN_SELF_PROBE === "1";
   for (const c of CASES()) {
-    const r = await goldenCase(trees, c, { probe: globalProbe });
-    if (r.control) fail(`golden ${c.name}`, r.control);
-    else if (r.diff) fail(`golden ${c.name}`, r.diff);
+    const head = await runCase(headDir, c.steps, { extraEnv: c.env, probe: globalProbe });
+    const diff = compareRuns(loaded.have.get(c.name), head);
+    if (diff) fail(`golden ${c.name}`, diff);
     else pass(`golden ${c.name}`);
+    if (c.env === NO_KEY) {
+      if (NO_KEY_LINE.test(outputOf(head))) pass(`golden ${c.name}: reached the no-key line`);
+      else fail(`golden ${c.name}`, "never reached the no-key line (is PLANE_API_KEY still set?)");
+    }
   }
   // T16: the comparison itself must be able to fail. One appended space on HEAD stdout.
-  const probeCase = { name: "probe", steps: [["plane-triage.mjs", "--json"]] };
-  const pr = await goldenCase(trees, probeCase, { probe: true });
-  if (pr.diff && /stdout differs/.test(pr.diff)) pass("golden probe caught a 1-byte change");
-  else
-    fail("golden probe", `a 1-byte HEAD stdout change was not caught (${pr.diff ?? pr.control})`);
-  await t12(trees);
+  const probeCase = CASES().find((c) => c.name === "plane-triage --json");
+  const pr = await runCase(headDir, probeCase.steps, { probe: true });
+  const pd = compareRuns(loaded.have.get(probeCase.name), pr);
+  if (pd && /stdout differs/.test(pd)) pass("golden probe caught a 1-byte change");
+  else fail("golden probe", `a 1-byte HEAD stdout change was not caught (${pd})`);
+  await t12(headDir, loaded.fx.t12.baseWrites);
 }
 
 try {

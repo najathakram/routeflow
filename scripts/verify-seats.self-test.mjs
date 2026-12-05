@@ -30,6 +30,7 @@ import {
   seatTicketName,
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
+  TICKET_STALE_MS,
   enterVerifySeat,
   heldSeatFromEnv,
   maxWaitMs,
@@ -103,6 +104,71 @@ test("a 4th concurrent verify waits with a line every 30 s naming the running on
   );
   assert.ok(lines[0].includes("3 of 3 in use"), lines[0]);
   assert.equal(readSeats(dir).length, 3, "the refused verify left no seat behind");
+});
+
+test("a raised cap reaches a verify already waiting: it takes the new seat without restarting (12-02, cap 4 -> 6)", () => {
+  // 12-02: limits.json went from verifyCap 4 to 6 while 5 pushes waited. Each had read the cap once at entry, so
+  // the queue head kept seeing "4 of 4" and never took seat 5 or 6, and every later waiter stood behind it.
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 1 }); // the machine is full at cap 1
+  const clock = fakeClock();
+  const lines = [];
+  let reads = 0;
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "5" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/raised" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    // limits.json is edited 2 minutes into the wait
+    capInfo: () => {
+      reads++;
+      return clock.now() - clock.start < 120_000
+        ? { cap: 1, source: "limits.json verifyCap", notes: [] }
+        : { cap: 2, source: "limits.json verifyCap", notes: [] };
+    },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, true, `the waiter must take the seat the raise opened:\n${lines.join("\n")}`);
+  assert.equal(r.cap, 2);
+  assert.ok(reads > 1, "the cap is read again while waiting");
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 1 -> 2/.test(l)),
+    `the change is logged:\n${lines.join("\n")}`,
+  );
+  assert.ok(clock.now() - clock.start < 180_000, "taken within a poll or two of the raise");
+  assert.equal(readSeats(dir).length, 2);
+});
+
+test("a lowered cap reaches a waiting verify too: it keeps waiting at the new cap and names it", () => {
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 2 });
+  enter(dir, holderProcess().pid, { cap: 2 }); // 2 running
+  const clock = fakeClock();
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/lowered" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () =>
+      clock.now() - clock.start < 20_000
+        ? { cap: 2, source: "limits.json verifyCap", notes: [] }
+        : { cap: 1, source: "limits.json verifyCap", notes: [] },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /cap 1, limits\.json verifyCap/);
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 2 -> 1/.test(l)),
+    lines.join("\n"),
+  );
+  assert.equal(readSeats(dir).length, 2);
 });
 
 test("a seat above the cap (the cap was lowered while it ran) still counts: 3 running at cap 3 means no 4th", () => {
@@ -708,6 +774,26 @@ test("FIFO: a stale ticket (no heartbeat for over 2 min) does not block", () => 
   r.release();
 });
 
+// B1606 (12-03): a crash or reboot mid-write leaves a ticket full of NUL bytes. It never parses, so it was skipped
+// as "being written" and never removed: 8 such tickets sat in the PC queue after the 12-02 reboots.
+test("B1606: an unparsable ticket older than this boot or TICKET_STALE_MS is reaped; a fresh one is left alone", () => {
+  const dir = tmp("seats-fifo-");
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const nul = (name, mtimeMs) => {
+    const p = join(q, name);
+    writeFileSync(p, Buffer.alloc(118)); // what a crash leaves: the size of a ticket, all NUL bytes
+    utimesSync(p, new Date(mtimeMs), new Date(mtimeMs));
+  };
+  const now = Date.now();
+  const boot = now - 30_000; // this boot began 30 s ago
+  nul("000000000000001-1-preboot.json", now - 60_000); // before this boot, though under TICKET_STALE_MS old
+  nul("000000000000002-2-oldbeat.json", now - TICKET_STALE_MS - 60_000);
+  nul("000000000000003-3-writing.json", now); // a writer mid-write: never reaped
+  assert.deepEqual(readSeatQueue(dir, { now, boot }), []);
+  assert.deepEqual(queueNames(dir), ["000000000000003-3-writing.json"]);
+});
+
 test("priority: RF_HEAVY_SLOT_PRIORITY=high goes ahead of an older NORMAL waiter, FIFO behind an older HIGH one", () => {
   const dir = tmp("seats-fifo-");
   fill(dir, 2);
@@ -1041,7 +1127,11 @@ const readJump = (dir, name) => JSON.parse(readFileSync(join(dir, SEAT_JUMP_DIR,
  * One waiter (`me`, cap 1, a 2 min wait) whose only seat is held by `held` at the start. `during(t, ctx)` runs on every
  * sleep, as other processes act between the waiter's polls. Returns the waiter's result and log lines.
  */
-const waitWithOthers = (dir, during, { maxWaitMin = "2", me = holderProcess() } = {}) => {
+const waitWithOthers = (
+  dir,
+  during,
+  { maxWaitMin = "2", me = holderProcess(), free = () => 64 * GB, floorBytes = 0 } = {},
+) => {
   const clock = fakeClock();
   const lines = [];
   const sleep = (ms) => {
@@ -1055,9 +1145,9 @@ const waitWithOthers = (dir, during, { maxWaitMin = "2", me = holderProcess() } 
     now: clock.now,
     sleep,
     log: (l) => lines.push(l),
-    free: () => 64 * GB,
+    free,
     capInfo: () => ({ cap: 1, source: "test cap", notes: [] }),
-    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    floorInfo: () => ({ bytes: floorBytes, source: "test floor", notes: [] }),
     outerSlot: () => null,
     jitter: () => 0,
   });
@@ -1251,4 +1341,232 @@ test("seat jump: records older than 7 days are pruned when a new one is written"
   const files = jumpFiles(dir);
   assert.equal(files.length, 1, files.join(","));
   assert.notEqual(files[0], oldName);
+});
+
+// ---- the wait is a no-progress timeout (lead 2026-12-02: pc-5 refused twice at ~60 min, 12-deep queue) ----------
+// With 4 seats held 20-60 min each and 15 waiters, a fixed 60 min from enqueue refused every waiter past about
+// position 5, and its retry started at the back. The wait now ends only when this waiter's place has not improved
+// for the whole RF_VERIFY_CAP_MAX_WAIT_MIN.
+/** Point seat 1's owner at a pid that has exited (the holder's verify ended). */
+const killSeat = (dir) => {
+  const owner = join(dir, "verify-seat-0.lock", "owner.json");
+  const o = JSON.parse(readFileSync(owner, "utf8"));
+  writeFileSync(owner, JSON.stringify({ ...o, pid: spawnSync(process.execPath, ["-e", ""]).pid }));
+};
+/** The queue head's ticket, heartbeat kept current on the fake clock as its live process would. */
+const headTicket = (dir, pid, at, beatAt) => {
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const name = seatTicketName(at, pid, "head01");
+  writeFileSync(
+    join(q, name),
+    JSON.stringify({ pid, branch: "feat/head", at, heartbeatAt: beatAt, bootAt: bootStamp() }),
+  );
+  return name;
+};
+
+test("REG-B1583 race: the waiter that frees a dead seat leaves it to the queue head, keeps its ticket, and is seated next even past the old deadline", () => {
+  const dir = tmp("seats-progress-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const head = holderProcess();
+  const me = holderProcess();
+  const headAt = Date.now() - 5_000; // queued before the waiter under test
+  let ticket = headTicket(dir, head.pid, headAt, Date.now());
+  let step = 1;
+  const seen = {};
+  const { r, lines, clock } = waitWithOthers(
+    dir,
+    (t, c) => {
+      const s = t - c.start;
+      if (step === 1 && ticket) headTicket(dir, head.pid, headAt, t);
+      if (step === 1 && s >= 50_000) {
+        killSeat(dir); // seat 1's verify ends; the waiter's next poll breaks the seat
+        step = 2;
+      } else if (step === 2) {
+        // The waiter's poll broke the seat. It is 2nd in line, so the seat must still be free for the head.
+        seen.freeAfterBreak = readSeats(dir).length === 0;
+        seen.waiterTicketKept = queueNames(dir).some((n) => n.includes(`-${me.pid}-`));
+        rmSync(join(dir, SEAT_QUEUE_DIR, ticket), { force: true });
+        ticket = null;
+        takeSeatRaw(dir, {
+          pid: head.pid,
+          branch: "feat/head",
+          token: "head-token",
+          at: t,
+          ticket: "head",
+        });
+        step = 3;
+      } else if (step === 3 && s >= 100_000) {
+        killSeat(dir); // the head's verify ends 100 s in: past the old 60 s deadline from enqueue
+        step = 4;
+      }
+    },
+    { maxWaitMin: "1", me },
+  );
+  assert.ok(
+    lines.some((l) => /freed verify seat 1: its holder \(pid \d+\) has exited/.test(l)),
+    lines.join("\n"),
+  );
+  assert.equal(
+    seen.freeAfterBreak,
+    true,
+    "the breaker (2nd in line) must not take the head's seat",
+  );
+  assert.equal(
+    seen.waiterTicketKept,
+    true,
+    "the waiter keeps its ticket after losing the seat to the head",
+  );
+  assert.equal(
+    r.ok,
+    true,
+    `moving up the queue must not be refused: ${r.reason}\n${lines.join("\n")}`,
+  );
+  assert.ok(clock.now() - clock.start >= 100_000, "seated only after the head's verify ended");
+  assert.equal(readSeats(dir)[0]?.owner?.pid, me.pid);
+  assert.deepEqual(queueNames(dir), [], "seated: out of the queue");
+  r.release();
+});
+
+test("REG-B1583 the no-progress timeout still refuses a waiter whose place never improves, after the full wait", () => {
+  const dir = tmp("seats-progress-");
+  assert.equal(enter(dir, holderProcess().pid, { cap: 1 }).r.ok, true);
+  const head = holderProcess();
+  const headAt = Date.now() - 5_000;
+  const { r, clock } = waitWithOthers(dir, (t) => headTicket(dir, head.pid, headAt, t), {
+    maxWaitMin: "1",
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, SEAT_TIMEOUT_EXIT_CODE);
+  assert.match(r.reason, /no move in the seat queue for 60 s/);
+  const waited = clock.now() - clock.start;
+  assert.ok(waited >= 60_000 && waited < 70_000, `refused after the full minute, not ${waited} ms`);
+});
+
+// R-879 F1: only a move past a ticket queued BEFORE this waiter is progress. A priority ticket that joins ahead and
+// then leaves (it took the seat, or gave up) restores the waiter's place without the waiter ever moving.
+const priorityTicket = (dir, pid, at, beatAt) => {
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const name = seatTicketName(at, pid, "prio01");
+  writeFileSync(
+    join(q, name),
+    JSON.stringify({
+      pid,
+      branch: "feat/prio",
+      at,
+      heartbeatAt: beatAt,
+      bootAt: bootStamp(),
+      priority: "high",
+    }),
+  );
+  return name;
+};
+
+test("REG-B1583 join then leave: a priority ticket that jumps ahead and leaves is not progress (refused at 60 s, not 100 s)", () => {
+  const dir = tmp("seats-progress-");
+  assert.equal(enter(dir, holderProcess().pid, { cap: 1 }).r.ok, true);
+  const prio = holderProcess();
+  let name = null;
+  const { r, clock } = waitWithOthers(
+    dir,
+    (t, c) => {
+      const s = t - c.start;
+      if (s >= 30_000 && s < 40_000)
+        name = priorityTicket(dir, prio.pid, t, t); // joins ahead at 30 s
+      else if (name && s >= 40_000) {
+        rmSync(join(dir, SEAT_QUEUE_DIR, name), { force: true }); // and leaves at 40 s
+        name = null;
+      }
+    },
+    { maxWaitMin: "1" },
+  );
+  assert.equal(r.ok, false);
+  const waited = clock.now() - clock.start;
+  assert.ok(waited >= 60_000 && waited < 70_000, `refused at the full minute, not ${waited} ms`);
+});
+
+test("REG-B1583 steady priority stream: tickets that keep joining ahead and leaving never extend the wait", () => {
+  const dir = tmp("seats-progress-");
+  assert.equal(enter(dir, holderProcess().pid, { cap: 1 }).r.ok, true);
+  const prio = holderProcess();
+  let name = null;
+  const { r, clock } = waitWithOthers(
+    dir,
+    (t) => {
+      if (name) {
+        rmSync(join(dir, SEAT_QUEUE_DIR, name), { force: true });
+        name = null;
+      } else name = priorityTicket(dir, prio.pid, t, t); // a new priority waiter every other poll, for ever
+    },
+    { maxWaitMin: "1" },
+  );
+  assert.equal(r.ok, false, "bounded while priority traffic lasts");
+  const waited = clock.now() - clock.start;
+  assert.ok(waited >= 60_000 && waited < 70_000, `refused at the full minute, not ${waited} ms`);
+});
+
+test("REG-B1583 the RAM-floor wait gets its own full span once seated, after a long seat wait", () => {
+  const dir = tmp("seats-floor-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const head = holderProcess();
+  const me = holderProcess();
+  const headAt = Date.now() - 5_000;
+  let ticket = headTicket(dir, head.pid, headAt, Date.now());
+  let seatedAt = null;
+  let step = 1;
+  const { r, clock } = waitWithOthers(
+    dir,
+    (t, c) => {
+      const s = t - c.start;
+      if (ticket) headTicket(dir, head.pid, headAt, t);
+      if (step === 1 && s >= 50_000) {
+        rmSync(join(dir, SEAT_QUEUE_DIR, ticket), { force: true }); // the head gives up: the waiter moves up
+        ticket = null;
+        step = 2;
+      } else if (step === 2 && s >= 100_000) {
+        killSeat(dir); // seat 1 frees at 100 s, past the old enqueue deadline
+        step = 3;
+      } else if (step === 3 && !seatedAt && readSeats(dir)[0]?.owner?.pid === me.pid) seatedAt = t;
+    },
+    { maxWaitMin: "1", me, free: () => 1 * GB, floorBytes: 2 * GB },
+  );
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /free RAM/);
+  assert.ok(seatedAt, "the waiter was seated before the floor wait");
+  const floorWait = clock.now() - seatedAt;
+  assert.ok(floorWait >= 55_000, `the floor wait had its own minute, not ${floorWait} ms`);
+  assert.equal(readSeats(dir).length, 0, "a refused floor wait releases the seat");
+});
+
+test("REG-B1583 queued-earlier filter: a later priority ticket ahead from the first poll leaving is not a move", () => {
+  const dir = tmp("seats-earlier-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const head = holderProcess();
+  const prio = holderProcess();
+  const headAt = Date.now() - 5_000; // queued before the waiter: stays ahead throughout
+  const prioAt = Date.now() + 10_000; // named AFTER the waiter's ticket, but ahead (priority) from the first poll
+  headTicket(dir, head.pid, headAt, Date.now());
+  let prioTicket = priorityTicket(dir, prio.pid, prioAt, Date.now());
+  const { r, clock } = waitWithOthers(
+    dir,
+    (t, c) => {
+      headTicket(dir, head.pid, headAt, t);
+      if (prioTicket && t - c.start >= 30_000) {
+        rmSync(join(dir, SEAT_QUEUE_DIR, prioTicket), { force: true }); // leaves: the rank drops, no one earlier moved
+        prioTicket = null;
+      } else if (prioTicket) priorityTicket(dir, prio.pid, prioAt, t);
+    },
+    { maxWaitMin: "1" },
+  );
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /no move in the seat queue/);
+  const waited = clock.now() - clock.start;
+  assert.ok(
+    waited >= 60_000 && waited < 70_000,
+    `refused at the full minute (the later ticket's exit restarted nothing), not ${waited} ms`,
+  );
 });

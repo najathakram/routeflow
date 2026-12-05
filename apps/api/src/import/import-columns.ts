@@ -320,6 +320,22 @@ export const PRODUCT_COLUMNS: ColumnDef[] = [
   }
 });
 
+/**
+ * B1567 PR-3 (Q5-O2): the products export columns the products import never writes. Every other
+ * PRODUCTS_EXPORT_HEADER column is an alias above (pinned by products-export-import-symmetry.spec.ts),
+ * so a round trip drops nothing silently. `Avg cost` is the ledger average and never aliases `Cost`;
+ * `Stock` belongs to the inventory import; `Active` and `Unit SKU` change only in the product editor.
+ */
+export const PRODUCT_EXPORT_READ_ONLY_HEADERS: readonly string[] = [
+  "Unit SKU",
+  "Avg cost",
+  "Stock",
+  "Active",
+  "Units sold",
+  "Net sales",
+  "Last sold date",
+];
+
 // ── Customer identity/address aliases — read EXACTLY as `importContacts` reads them today ──────
 // (import.service.ts's importContacts). Length bounds equal `CreateCustomerDto`'s @MaxLength
 // where one exists (so an import never lands a value the customer edit form would then refuse
@@ -503,7 +519,10 @@ export interface ResolvedColumns {
  * A header matching nothing is collected into `unknownColumns` — e.g. "Average Cost" against
  * PRODUCT_COLUMNS, which has no `averageCost` field (SA-284 pin P5).
  */
-export function resolveColumns(headers: string[], registry: ColumnDef[]): ResolvedColumns {
+export function resolveColumns(
+  headers: string[],
+  registry: readonly Pick<ColumnDef, "field" | "aliases">[],
+): ResolvedColumns {
   const byField: Record<string, string> = {};
   const unknownColumns: string[] = [];
 

@@ -18,6 +18,13 @@ export interface ListPagerProps {
   /** Page sizes for the "Rows per page" choice; omitted, the choice is not shown. */
   limits?: readonly number[];
   onLimitChange?: (limit: number) => void;
+  /** Also show « (first page) and » (last page) beside Previous and Next. Off by default (IF-9b: on for Products). */
+  firstLast?: boolean;
+  /**
+   * Add a "Show all" choice to Rows per page; picking it calls onLimitChange(0). A screen-only extra (Products), never
+   * one of `limits`, so a screen decides itself whether to keep it. With `limit` 0 the count line reads "Showing all".
+   */
+  showAllOption?: boolean;
 }
 
 const PAGE_BUTTON =
@@ -35,6 +42,7 @@ export function pagerWindow(page: number, totalPages: number): number[] {
 
 export function pagerSummary(page: number, limit: number, total: number, noun: string): string {
   if (total <= 0) return `No ${noun} found`;
+  if (limit <= 0) return `Showing all ${total} ${noun}`;
   return `Showing ${(page - 1) * limit + 1}–${Math.min(page * limit, total)} of ${total} ${noun}`;
 }
 
@@ -47,6 +55,8 @@ export function ListPager({
   noun,
   limits,
   onLimitChange,
+  firstLast = false,
+  showAllOption = false,
 }: ListPagerProps) {
   // A page past the end (rows deleted, a narrower filter) lands on the last real page.
   useClampPage(setPage, page, totalPages);
@@ -71,12 +81,24 @@ export function ListPager({
                   {n}
                 </option>
               ))}
+              {showAllOption && <option value={0}>Show all</option>}
             </select>
           </label>
         )}
       </div>
       {totalPages > 1 && (
         <nav aria-label="Pages" className="flex items-center gap-1">
+          {firstLast && (
+            <button
+              type="button"
+              aria-label="First page"
+              disabled={page <= 1}
+              onClick={() => setPage(1)}
+              className={PAGE_BUTTON}
+            >
+              «
+            </button>
+          )}
           <button
             type="button"
             disabled={page <= 1}
@@ -109,6 +131,17 @@ export function ListPager({
           >
             Next
           </button>
+          {firstLast && (
+            <button
+              type="button"
+              aria-label="Last page"
+              disabled={page >= totalPages}
+              onClick={() => setPage(totalPages)}
+              className={PAGE_BUTTON}
+            >
+              »
+            </button>
+          )}
         </nav>
       )}
     </div>

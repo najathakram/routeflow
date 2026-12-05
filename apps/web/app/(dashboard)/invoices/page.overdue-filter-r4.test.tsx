@@ -70,7 +70,7 @@ describe("InvoicesPage — Overdue tab uses the derived overdue set (R4)", () =>
     renderWithProviders(<InvoicesPage />);
     fireEvent.click(screen.getByRole("button", { name: /^export$/i }));
     // The page also reads the tenant's zone (GET /settings) for the status words; the export is the other call.
-    const exportCall = () => mockGet.mock.calls.find(([u]) => u !== "/settings");
+    const exportCall = () => mockGet.mock.calls.find(([u]) => u === "/invoices");
     await waitFor(() => expect(exportCall()).toBeDefined());
     const [url, config] = exportCall()!;
     expect(url).toBe("/invoices");

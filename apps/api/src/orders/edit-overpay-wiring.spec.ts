@@ -61,6 +61,7 @@ describe("judgeEditTail: the scope the edit hands the judge", () => {
     const tx = {
       $executeRaw: jest.fn(),
       invoice: { findMany: jest.fn().mockResolvedValue([]) }, // W-871: the fail-closed read (no live invoice)
+      orderItem: { findMany: jest.fn().mockResolvedValue([]) }, // B1659 PR-B: relinkExactPairs reads the order's lines
       invoicePayment: { findMany: jest.fn() },
     };
     const skip = await judgeEditTail(

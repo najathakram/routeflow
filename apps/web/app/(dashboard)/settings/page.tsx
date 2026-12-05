@@ -92,9 +92,13 @@ import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
 import { MailboxCard } from "./_components/MailboxCard";
 import { StripeConnectCard } from "./_components/StripeConnectCard";
+import { SidebarEditor } from "./_components/SidebarEditor";
 import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
+import { CreditAutoApplyCard } from "./_components/CreditAutoApplyCard";
+import { InvoiceStartModeCard } from "./_components/InvoiceStartModeCard";
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
@@ -2702,6 +2706,7 @@ function TierLabelsCard() {
 
 function InvoicingTab() {
   const { toast } = useToast();
+  const canSetStartMode = isAccountAdmin(useAuth().user); // IF-1b: the api takes it from a tenant admin only
   const qc = useQueryClient();
   const { data: invoiceSettings, isLoading } = useInvoiceSettings();
   const updateSettings = useUpdateInvoiceSettings();
@@ -2933,6 +2938,10 @@ function InvoicingTab() {
 
       <InvoiceNumberingCard />
 
+      {canSetStartMode && <InvoiceStartModeCard />}
+
+      <CreditAutoApplyCard />
+
       <Card title="Invoice defaults">
         <div className="space-y-4">
           <div>
@@ -3031,7 +3040,16 @@ function SettingsPageInner() {
   // existing deep-links (?tab=email from invoices, ?tab=regulated from compliance)
   // still land directly on their screen. Regulated stays admin-only.
   const SECTIONS: Record<string, { title: string; node: React.ReactNode; width?: string }> = {
-    profile: { title: "Business profile", node: <BusinessProfileTab />, width: "max-w-3xl" },
+    profile: {
+      title: "Business profile",
+      node: (
+        <div className="space-y-6">
+          <BusinessProfileTab />
+          <ListDefaultPageSizeCard />
+        </div>
+      ),
+      width: "max-w-3xl",
+    },
     notifications: {
       title: "Notifications",
       node: <NotificationsSettingsTab />,
@@ -3069,6 +3087,8 @@ function SettingsPageInner() {
       : {}),
     ...(isAdmin
       ? {
+          // W-1499 S2: the menu editor; PATCH /settings/nav-layout is TENANT_ADMIN only.
+          sidebar: { title: "Sidebar", node: <SidebarEditor />, width: "max-w-4xl" },
           regulated: {
             title: "Regulated sections",
             node: <RegulatedSettingsTab />,

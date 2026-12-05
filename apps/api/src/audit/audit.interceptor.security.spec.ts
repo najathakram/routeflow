@@ -77,4 +77,40 @@ describe("AuditInterceptor — F9-006 spoof-resistant client IP", () => {
       expect.objectContaining({ impersonatedBy: null }),
     );
   });
+
+  it("R-597: a platform admin acting directly is recorded as support (userId null, impersonatedBy the admin)", async () => {
+    const auditService = { log: jest.fn().mockResolvedValue(undefined) };
+    const interceptor = new AuditInterceptor(auditService as any);
+    const req = {
+      method: "PATCH",
+      url: "/api/v1/users/u-9/status",
+      ip: "203.0.113.9",
+      headers: {},
+      socket: {},
+      user: { sub: "pa-1", tenantId: "t1", role: "SUPER_ADMIN" },
+    };
+    interceptor.intercept(makeCtx(req), nextHandler());
+    await new Promise((r) => setImmediate(r));
+    expect(auditService.log).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: null, tenantId: "t1", impersonatedBy: "pa-1" }),
+    );
+  });
+
+  it("R-636 follow-up: a platform admin's backoffice row (no tenant) keeps userId = the admin, as before", async () => {
+    const auditService = { log: jest.fn().mockResolvedValue(undefined) };
+    const interceptor = new AuditInterceptor(auditService as any);
+    const req = {
+      method: "PATCH",
+      url: "/api/v1/platform-admin/tenants/t-9/status",
+      ip: "203.0.113.9",
+      headers: {},
+      socket: {},
+      user: { sub: "pa-1", tenantId: null, role: "SUPER_ADMIN" },
+    };
+    interceptor.intercept(makeCtx(req), nextHandler());
+    await new Promise((r) => setImmediate(r));
+    expect(auditService.log).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "pa-1", tenantId: null, impersonatedBy: null }),
+    );
+  });
 });

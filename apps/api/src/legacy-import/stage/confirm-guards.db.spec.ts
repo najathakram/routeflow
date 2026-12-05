@@ -125,6 +125,22 @@ describeDb(
       });
     });
 
+    it("REG-IF3B PR6 history confirm refuses an opening batch: coded 409, batch stays STAGED", async () => {
+      const batchId = await stagedBatch(A, ["cg-6"]);
+      await h.as(A, () =>
+        h.svc.tenantTransaction((tx: any) =>
+          tx.legacyImportFile.updateMany({ where: { batchId }, data: { kind: "OPEN_ITEMS" } }),
+        ),
+      );
+      const blocked = h.as(A, () => svc.confirm(batchId));
+      await expect(blocked).rejects.toBeInstanceOf(ConflictException);
+      await expect(blocked).rejects.toMatchObject({
+        response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_OPENING_BATCH }),
+      });
+      const after = await h.prisma.legacyImportBatch.findUniqueOrThrow({ where: { id: batchId } });
+      expect(after.status).toBe("STAGED");
+    });
+
     it("another business's confirmed binding of the same key does not block", async () => {
       const batchId = await stagedBatch(A, ["cg-5"]);
       await bind(B, await sourceKeyOf(batchId), true);

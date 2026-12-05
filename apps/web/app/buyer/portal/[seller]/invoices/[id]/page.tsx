@@ -114,17 +114,13 @@ function formatDate(d: string | null) {
 export default function BuyerInvoiceDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { activeSeller, isLoading: authLoading } = useBuyerAuth();
+  const { isLoading: authLoading } = useBuyerAuth();
   const sellerSlug = params.seller as string;
   const invoiceId = params.id as string;
 
   const { data: invoice, isLoading, isError } = useBuyerInvoice(invoiceId);
   const { toast } = useToast();
   const [pdfDownloading, setPdfDownloading] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
 
   /**
    * Download the invoice PDF via auth-fetched blob.

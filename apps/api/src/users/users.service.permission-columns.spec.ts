@@ -14,6 +14,12 @@ import { EmailService } from "../email/email.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 
 const COLUMNS = ["deniedPermissionGroups", "permissionsVersion"] as const;
+const ROLE_COLUMNS = [
+  "staffRoleId",
+  "staffRoleBasisName",
+  "deniedCapabilities",
+  "grantedCapabilities",
+] as const;
 
 describe("UsersService: feature-group columns", () => {
   let service: UsersService;
@@ -73,6 +79,26 @@ describe("UsersService: feature-group columns", () => {
       const out = await service.findById("u1");
       expect(out).toMatchObject({ id: "u1", googleLinked: true, hasPassword: true });
       for (const col of [...COLUMNS, "password", "googleId"]) expect(out).not.toHaveProperty(col);
+    });
+
+    it("drops the role link and the capability overrides too (W-1496 T3a: admin-only, like the groups)", async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        id: "u1",
+        username: "op",
+        email: "op@example.com",
+        role: "OPERATOR",
+        password: null,
+        googleId: null,
+        deniedPermissionGroups: [],
+        permissionsVersion: 0,
+        staffRoleId: "role-1",
+        staffRoleBasisName: "Warehouse",
+        deniedCapabilities: ["a"],
+        grantedCapabilities: ["b"],
+      });
+      const out = await service.findById("u1");
+      expect(out).toMatchObject({ id: "u1", username: "op" });
+      for (const col of ROLE_COLUMNS) expect(out).not.toHaveProperty(col);
     });
   });
 });

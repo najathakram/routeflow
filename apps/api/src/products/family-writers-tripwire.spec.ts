@@ -85,8 +85,17 @@ const ALLOWED: Record<string, { sites: number; why: string }> = {
     why: "the nested itemised ExpenseLineItem rows of an expense (account / notes / amount): an accounting line that has no product column",
   },
   "invoices/invoices.service.ts": {
-    sites: 9,
+    sites: 8, // hygiene C1b: 9 -> 8, setCheckStatus's NSF fee line moved to invoice-payments.ts (8 + 1 = 9)
     why: "every line it writes comes from an order line, an estimate line (guarded at their writers) or from manual-invoice-context / invoice-edit-plan (both GUARDED above)",
+  },
+  // hygiene C1b: moved to invoice-payments.ts (setCheckStatus, verbatim from invoices.service.ts)
+  "invoices/invoice-payments.ts": {
+    sites: 1,
+    why: "setCheckStatus's bounced-check NSF fee line: product-less (no productId), so it can never carry a FAMILY",
+  },
+  "invoices/update-from-order.ts": {
+    sites: 1,
+    why: "B1659 C1: Update from order only writes lines built from the order's own live lines (guarded at their writers) through InvoicesService.buildInvoiceItemData; it has no free product id",
   },
   "inventory/stock-movements.ts": {
     sites: 1,

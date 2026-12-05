@@ -15,7 +15,12 @@ import { basename, dirname, join, relative, resolve, isAbsolute } from "node:pat
 import { pathToFileURL } from "node:url";
 import { appendRun, createClient, loadDenylist, scanForbidden } from "./plane-client.mjs";
 import { registryRoot } from "../lib/registry-root.mjs";
-import { bridgeBaseUrl, loadBridgeConfig, readBridgeToken } from "./plane-bridge-config.mjs";
+import {
+  bridgeBaseUrl,
+  bridgeTokenPath,
+  loadBridgeConfig,
+  readBridgeToken,
+} from "./plane-bridge-config.mjs";
 import {
   catalogueText,
   compareTracked,
@@ -40,7 +45,10 @@ const USAGE = `Usage: node scripts/campaign/plane-bridge.mjs <status|push|regen>
   push                    registry -> Plane (dry run unless --apply)
   regen                   Plane -> registry files (--check, --out <dir>, or in place when plane-owned)
 Flags: --registry bugs  --apply  --max-writes <n>  --limit <n>  --check  --present-only
-       --out <dir>  --accept-removals  --json  --help`;
+       --out <dir>  --accept-removals  --json  --help
+Exit: 0 ok or skipped (no token file) · 1 conflict, duplicate, forbidden hit, drift or error
+      2 bad invocation or refused (push --apply / in-place regen without a token file)
+      4 push --apply deferred writes (raise --max-writes and re-run; 1 wins over 4)`;
 
 const VERBS = new Set(["status", "push", "regen"]);
 const BOOL = new Set(["--apply", "--check", "--present-only", "--accept-removals", "--json"]);
@@ -350,12 +358,22 @@ async function doPush({ client, reg, g, flags, out }) {
     else if (t.kind === "update") updated++;
     else rebaselined++;
   }
-  out.rec.counts = { ...counts, create: created, update: updated, rebaseline: rebaselined };
+  out.rec.counts = {
+    ...counts,
+    create: created,
+    update: updated,
+    rebaseline: rebaselined,
+    deferred,
+  };
   out.stdout(
     `Plane bridge push: project ${projectState} · states +${statesAdded} · create ${created} · update ${updated} · rebaseline ${rebaselined} · noop ${counts.noop} · pull-pending ${counts.pullPending} · conflict ${counts.conflict} · duplicate ${counts.duplicate} · held ${counts.held + forbidden} · orphan ${counts.orphan}${deferred ? ` · deferred ${deferred} (raise --max-writes)` : ""}\n`,
   );
   for (const l of samples.conflict) out.stdout(`${l}\n`);
-  return counts.conflict + counts.duplicate > 0 || forbidden > 0 ? 1 : 0;
+  // 1 outranks 4: a conflict, duplicate or forbidden hit needs a human before any re-run.
+  if (counts.conflict + counts.duplicate > 0 || forbidden > 0) return 1;
+  // 4 = a partial apply (plane-apply.mjs's code for writes deferred by --max-writes). The stdout line
+  // above names the count; the ledger record carries counts.deferred. Re-run with a larger budget.
+  return deferred > 0 ? 4 : 0;
 }
 
 // F1: --out must be a fresh or empty directory outside the registry.
@@ -484,7 +502,9 @@ function doStatus({ reg, g, regName, registryDir, out }) {
   return 0;
 }
 
-export async function main(argv = process.argv.slice(2)) {
+// `deps.createClient` exists for the self-test's throwing stub (no-token paths prove no client).
+export async function main(argv = process.argv.slice(2), deps = {}) {
+  const makeClient = deps.createClient ?? createClient;
   const started = Date.now();
   const parsed = parseArgs(argv);
   if (parsed.help) {
@@ -529,9 +549,16 @@ export async function main(argv = process.argv.slice(2)) {
     }
     token = readBridgeToken(cfg);
     if (!token) {
-      out.stderr("Plane bridge: skipped (no token file)\n");
       rec.skipped = "no token file";
-      return (code = (verb === "push" && flags.apply) || inPlace ? 2 : 0);
+      // A write command without a token is refused and names the file; a read-only one skips.
+      if ((verb === "push" && flags.apply) || inPlace) {
+        out.stderr(
+          `Plane bridge: refused — token file missing or empty: ${bridgeTokenPath(cfg)}\n`,
+        );
+        return (code = 2);
+      }
+      out.stderr("Plane bridge: skipped (no token file)\n");
+      return (code = 0);
     }
     let registryDir;
     try {
@@ -549,7 +576,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const maxWrites =
       flags["max-writes"] === undefined ? BRIDGE_DEFAULT_MAX_WRITES : Number(flags["max-writes"]);
-    client = createClient({
+    client = makeClient({
       baseUrl: bridgeBaseUrl(cfg),
       slug: cfg.target.workspace,
       apiKey: token,

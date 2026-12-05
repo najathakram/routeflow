@@ -57,6 +57,8 @@ export interface SessionTerms {
   anchorAt: Date;
   /** SA-1547 PR-5: a plan pick's catalog version. In the hash, so a re-pick of another plan or version is new terms. */
   planVersionId?: string;
+  /** AUTOPAY-1 PR-A1 fix 1: a Pay now marker. In the hash, so a marked and an unmarked session are never each other's. */
+  payNow?: "active_no_card";
 }
 export interface OpenLink {
   kind: "card" | "catch_up";
@@ -199,6 +201,7 @@ const termsHash = (terms: SessionTerms, surface: CheckoutSurface) =>
       terms.anchorAt.getTime(),
       checkoutUiMode(surface),
       ...(terms.planVersionId ? [terms.planVersionId] : []),
+      ...(terms.payNow ? [`payNow:${terms.payNow}`] : []),
     ]),
   ).slice(0, 32);
 

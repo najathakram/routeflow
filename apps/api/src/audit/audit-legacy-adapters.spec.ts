@@ -76,6 +76,17 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
       },
     ],
     [
+      "invoice.issued-out-of-step",
+      "invoice",
+      { invoiceId: "e1", orderId: "o1", codes: "BROKEN_LINK,OVER_BILLED" },
+      {
+        label: "Invoice issued out of step with its order",
+        area: "INVOICES",
+        after: { reasons: "BROKEN_LINK,OVER_BILLED" },
+        refs: [{ type: "Order", id: "o1" }],
+      },
+    ],
+    [
       "invoice.deliberate-overpayment",
       "invoice",
       { invoiceId: "e1", paymentGroupId: "g1", overpaidBy: 5, actor: "u1" },
