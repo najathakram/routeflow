@@ -14,7 +14,7 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   {
     field: "pricePerUnit",
     canonical: "Rate",
-    aliases: ["Rate", "Sales Rate", "Price", "Sales Price", "Selling Price"],
+    aliases: ["Rate", "Sales Rate", "Price", "Sales Price", "Selling Price", "Price per unit"],
   },
   {
     field: "priceTier2",
@@ -39,7 +39,7 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   {
     field: "unitsPerBox",
     canonical: "Units Per Box",
-    aliases: ["Units Per Box", "Pack Size", "Case Qty", "Units/Box"],
+    aliases: ["Units Per Box", "Pack Size", "Case Qty", "Units/Box", "Units per case"],
   },
   { field: "category", canonical: "Category", aliases: ["Category", "Item Category"] },
   {

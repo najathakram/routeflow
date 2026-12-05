@@ -312,7 +312,12 @@ describe("SA-404f F2 — order cancel compare-and-set", () => {
       expect.anything(),
       "ord-1",
     );
-    expect(invoicesService.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "s1", "ord-1");
+    expect(invoicesService.voidInvoiceInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      "s1",
+      "ord-1",
+      expect.objectContaining({ reason: null }),
+    );
   });
 
   // Money safety: a cash refund (EXTERNAL_REFUND, refundedAt set) left the till, so voiding the order's invoices would pay
@@ -352,7 +357,7 @@ describe("SA-404f F2 — order cancel compare-and-set", () => {
       prisma.order.updateMany,
       settle,
       creditNotesService.releaseOrderCreditsInTx,
-      invoicesService.releaseWalletPaymentsInTx,
+      // W-1504 PR-2: the wallet release runs inside voidInvoiceInTx (invoice-void-tx.ts), so the void covers it.
       invoicesService.voidInvoiceInTx,
     ];
     for (const write of writes) {

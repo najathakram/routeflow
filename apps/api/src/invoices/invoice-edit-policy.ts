@@ -1,12 +1,15 @@
+import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import type {
   InvoiceEditAction,
   InvoiceEditBlocked,
   InvoiceEditBlockReason,
+  InvoiceEditConsentBody,
   InvoiceEditFields,
 } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { isAdminInTenant } from "../common/admin-in-tenant";
+import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
@@ -78,7 +81,10 @@ export interface InvoiceEditChange {
 }
 
 export interface InvoiceEditInputs {
-  /** `isAdminInTenant(actor, tenantId)`, computed by the caller BEFORE any read. */
+  /**
+   * Who may edit: `mayEditIssuedInvoice(prisma, actor, tenantId)` (IF-2c; a tenant admin, or a Finance operator when
+   * the tenant allows it), computed by the caller BEFORE any read. The name is kept from SA-1508.
+   */
   admin: boolean;
   status: string;
   orderId?: string | null;
@@ -151,7 +157,10 @@ export function invoiceEditDecision(
   if (!i.admin) return refuse("NOT_ADMIN", i, true);
 
   if (i.orderId) {
-    if (i.saleEdit) return { action: "EDIT", blocked: null }; // IF-1S PR 3: the engine judges the rest under its locks
+    // IF-1S PR 3: the sale edit goes to the order engine, which judges stock, delivered lines and FILED under its locks.
+    // It does NOT make the money refusals below (PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, CREDIT): that gap is B1593,
+    // pre-existing on the order door, and it gates the invoice-led stock switch (invoice-led.ts).
+    if (i.saleEdit) return { action: "EDIT", blocked: null };
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
     return {
       action: "EDIT_ORDER",
@@ -235,6 +244,24 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   UNIT_LINE: "A sent invoice with a line sold by a unit can't change its lines yet.",
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };
+
+/**
+ * The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`.
+ * Lives with its messages in this writer-free module so the IF-2p preview can give the save's own refusal
+ * (`locked-invoice-edit.ts` re-exports it for its callers).
+ */
+export function invoiceEditRefusal(
+  b: InvoiceEditBlocked,
+  consent?: InvoiceEditConsentBody | null,
+): ConflictException {
+  return new ConflictException({
+    code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
+    reason: b.reason,
+    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
+    ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
+    ...(consent ?? {}),
+  });
+}
 
 type InvoiceForInputs = {
   id: string;
@@ -399,8 +426,8 @@ async function orderReachOf(
 
 /**
  * The staff-only fields of the invoice detail: the send state (#2088) and, for SA-1508, the two edit fields for the
- * viewing user. The admin check runs first, before any read: with no tenant context (or a non-admin) the loader is
- * never called, and a DRAFT reads nothing either.
+ * viewing user. The who-may-edit check (`mayEditIssuedInvoice`, IF-2c) runs first, before any invoice read: with no
+ * tenant context (or a caller it refuses) the loader is never called, and a DRAFT reads nothing either.
  */
 export async function invoiceStaffDetailFields(
   prisma: { forTenant(): any; getTenantId(): string | null | undefined },
@@ -424,7 +451,10 @@ export async function invoiceStaffDetailFields(
     { ...inv, orderId: inv.orderId ?? null },
     inv.order,
   );
-  const admin = isAdminInTenant(actor, prisma.getTenantId());
+  // IF-2c: the same predicate the save asks, so the Edit button and the PATCH agree (a DRAFT never asks).
+  const admin =
+    inv.status !== InvoiceStatus.DRAFT &&
+    (await mayEditIssuedInvoice(prisma, actor, prisma.getTenantId()));
   const read: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
     admin && inv.status !== InvoiceStatus.DRAFT
       ? await loadInvoiceEditInputs(prisma.forTenant(), inv)

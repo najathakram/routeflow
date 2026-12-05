@@ -171,6 +171,10 @@ export class RecordInvoicePaymentDto {
   @IsNumber() @Min(0.01) amount: number;
   @IsEnum(PaymentMethod) method: PaymentMethod;
   @IsOptional() @IsString() reference?: string;
+  /** W-1474 R2: a CHECK's details (payment-check-fields.ts): the check number is the reference; a post-dated date is stored. */
+  @IsOptional() @IsString() @MaxLength(64) checkNumber?: string;
+  @IsOptional() @IsString() checkDate?: string;
+  @IsOptional() @IsString() @MaxLength(120) bankName?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsDateString() paidAt?: string;
   /** Date the money lands in the bank. May be in the future (post-dated check). */
@@ -186,6 +190,10 @@ export class UpdatePaymentDto {
   @IsEnum(PaymentMethod) method: PaymentMethod;
   /** W-663: omit to keep the stored reference; send null to clear it (an emptied edit field). */
   @IsOptional() @IsString() reference?: string | null;
+  /** W-1474 R2: a CHECK's details (payment-check-fields.ts): the check number is the reference; a post-dated date is stored. */
+  @IsOptional() @IsString() @MaxLength(64) checkNumber?: string | null;
+  @IsOptional() @IsString() checkDate?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) bankName?: string | null;
   /** W-663: omit to keep the stored notes; send null to clear them. */
   @IsOptional() @IsString() notes?: string | null;
   @IsOptional() @IsDateString() paidAt?: string;
@@ -219,6 +227,10 @@ export class StandalonePaymentDto {
   @IsOptional() @IsDateString() settledAt?: string | null;
   @IsOptionalNotNull() @IsNumber() @Min(0) bankCharges?: number;
   @IsOptional() @IsString() reference?: string;
+  /** W-1474 R2: a CHECK's details (payment-check-fields.ts): the check number is the reference; a post-dated date is stored. */
+  @IsOptional() @IsString() @MaxLength(64) checkNumber?: string;
+  @IsOptional() @IsString() checkDate?: string;
+  @IsOptional() @IsString() @MaxLength(120) bankName?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsEnum(["DRAFT", "PAID"]) status?: string;
   /** Row 498: a STAFF resend of a payment refused 409 DUPLICATE_PAYMENT_REF; recorded with one audit row. Ignored for any other role. */

@@ -368,6 +368,26 @@ function InviteNoticeBanner() {
   );
 }
 
+/**
+ * The seller guard sent the buyer here because the link named a seller they are not connected to.
+ * One calm line, same look as the invite notice; any other notice value shows nothing.
+ */
+function SellerNotLinkedNotice() {
+  const params = useSearchParams();
+  if (params.get("notice") !== "seller-not-linked") return null;
+  return (
+    <div
+      role="status"
+      data-testid="seller-not-linked-notice"
+      className="mb-5 rounded-xl border border-surface-border bg-surface-raised px-4 py-3"
+    >
+      <p className="text-sm text-navy/80">
+        That link is for a seller you&apos;re not connected to.
+      </p>
+    </div>
+  );
+}
+
 // ─── Linked success banner ────────────────────────────────────────────────────
 
 function LinkedBanner({ sellerName }: { sellerName?: string }) {
@@ -515,6 +535,7 @@ function BuyerPortalInner() {
       <React.Suspense fallback={null}>
         <LinkedBanner sellerName={newestActiveSeller?.tenant.name} />
         <InviteNoticeBanner />
+        <SellerNotLinkedNotice />
       </React.Suspense>
 
       {/* Page header */}

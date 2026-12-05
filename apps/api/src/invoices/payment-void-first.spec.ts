@@ -219,6 +219,8 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       total,
       status: "SENT",
       dueDate: null,
+      issueDate: new Date("2026-11-01T00:00:00Z"),
+      createdAt: new Date("2026-11-01T00:00:00Z"),
       invoiceNumber: id.toUpperCase(),
       customerId: "cust-1",
     });
@@ -245,12 +247,16 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
     };
 
     it("an invoice VOIDED between the PAYABLE read and its lock is skipped — no payment on it, the cash moves on, nothing dropped", async () => {
-      prisma.invoice.findMany.mockResolvedValue([inv("inv-a", 40), inv("inv-b", 30)] as any);
-      // Under each invoice's lock: inv-a has been voided meanwhile; inv-b is still payable.
-      prisma.invoice.findUnique.mockImplementation(
-        async ({ where }: any) =>
-          ({ id: where.id, status: where.id === "inv-a" ? "VOID" : "SENT" }) as any,
-      );
+      // The PAYABLE read (by order) sees both; the re-read under the lock (by id, W-1503 A4: one statement for all of
+      // them) sees inv-a voided meanwhile, so its PAYABLE filter drops it; inv-b is still payable.
+      const underLock: Record<string, string> = { "inv-a": "VOID", "inv-b": "SENT" };
+      prisma.invoice.findMany.mockImplementation(async ({ where }: any) => {
+        const rows = [inv("inv-a", 40), inv("inv-b", 30)];
+        if (!where?.id) return rows as any;
+        return rows
+          .map((r) => ({ ...r, status: underLock[r.id] }))
+          .filter((r) => where.id.in.includes(r.id) && where.status.in.includes(r.status)) as any;
+      });
       await service.recordDeliveryPaymentInTx(
         prisma as any,
         new AfterCommit(),
@@ -371,7 +377,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       expect(prisma.invoice.update).not.toHaveBeenCalled();
     });
 
-    it("(3) writeOff re-checks under the (Order →) Invoice lock: VOID since the pre-read ⇒ 400, nothing written", async () => {
+    it("REG-B884 (3) writeOff re-checks under the (Order →) Invoice lock: VOID since the pre-read ⇒ 400, nothing written", async () => {
       const log: string[] = [];
       prisma.tenantTransaction.mockImplementation(async (fn: any) => fn(loggedTx(log)));
       prisma.invoice.findUnique

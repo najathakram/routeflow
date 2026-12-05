@@ -7,6 +7,7 @@ import {
   usePurchaseOrder,
   usePurchaseOrderPdf,
   useSendPO,
+  useCancelPO,
   useClosePO,
   type POItem,
   type POStatus,
@@ -20,7 +21,9 @@ import { fmtReceiptAt, poReceiptRows } from "../../../lib/po-receipts";
 import {
   PO_SEND_WORDS,
   poActions,
+  poCanCancel,
   poDisplayTotal,
+  poLifecycleLine,
   poSendConfirm,
   poSendFailure,
   poSendTo,
@@ -42,6 +45,8 @@ function statusPill(status: POStatus): {
       return { variant: "green", label: "Received" };
     case "CLOSED":
       return { variant: "gray", label: "Closed" };
+    case "CANCELLED":
+      return { variant: "gray", label: "Cancelled" };
     default:
       return { variant: "gray", label: status };
   }
@@ -58,6 +63,7 @@ export default function PurchaseOrderDetailScreen() {
   const { data: po, isLoading } = usePurchaseOrder(id ?? "");
   const sendMut = useSendPO();
   const closeMut = useClosePO();
+  const cancelMut = useCancelPO();
   const pdfMut = usePurchaseOrderPdf();
 
   if (isLoading || !po) {
@@ -80,6 +86,8 @@ export default function PurchaseOrderDetailScreen() {
   // a PO went partial, the Receive action silently vanished from this screen.
   // W-1477 S1: one rule with web and the server (poActions); Close was RECEIVED-only here.
   const { receive: canReceive, send: canSend, close: canClose } = poActions(po.status);
+  // W-1477 S2b: not offered while a live supplier bill is linked (web and the server refuse it too).
+  const canCancel = poCanCancel(po);
 
   // W-1477 S3b: the words are web's (PO_SEND_WORDS). Send to supplier emails the PO with its PDF attached and marks it
   // sent only when the email is delivered; Mark as sent only marks it; Share PDF hands the PDF to the share sheet.
@@ -144,6 +152,22 @@ export default function PurchaseOrderDetailScreen() {
     );
   };
 
+  const handleCancel = () => {
+    confirm(
+      "Cancel this purchase order?",
+      "Nothing was received against it, so no stock moves. This cannot be undone.",
+      () =>
+        cancelMut.mutate(id ?? "", {
+          onSuccess: () => showToast("PO cancelled"),
+          onError: (e: any) => showToast(e?.response?.data?.message ?? e?.message ?? "Try again."),
+        }),
+      { confirmText: "Cancel PO", destructive: true },
+    );
+  };
+
+  // W-1477 S2b: the lifecycle dates each transition stamps; POs from before show none.
+  const lifecycle = poLifecycleLine(po);
+
   const totalOrdered = po.items.reduce((sum, it) => sum + Number(it.qtyOrdered), 0);
   const totalReceived = po.items.reduce((sum, it) => sum + Number(it.qtyReceived), 0);
   const receivedRatio = totalOrdered > 0 ? totalReceived / totalOrdered : 0;
@@ -173,6 +197,7 @@ export default function PurchaseOrderDetailScreen() {
             {po.expectedDate ? (
               <Text style={styles.meta}>Expected {fmtCalendarDate(po.expectedDate, "short")}</Text>
             ) : null}
+            {lifecycle ? <Text style={styles.meta}>{lifecycle}</Text> : null}
             {po.notes ? <Text style={styles.notes}>{po.notes}</Text> : null}
           </View>
 
@@ -246,6 +271,19 @@ export default function PurchaseOrderDetailScreen() {
             >
               <Text style={styles.receiveBtnText}>
                 {closeMut.isPending ? "Closing…" : "Close PO"}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {/* W-1477 S2b: Cancel PO (DRAFT or SENT, nothing received) */}
+          {canCancel ? (
+            <Pressable
+              style={[styles.receiveBtn, { backgroundColor: ios.label2 }]}
+              onPress={handleCancel}
+              disabled={cancelMut.isPending}
+            >
+              <Text style={styles.receiveBtnText}>
+                {cancelMut.isPending ? "Cancelling…" : "Cancel PO"}
               </Text>
             </Pressable>
           ) : null}

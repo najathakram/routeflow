@@ -1,7 +1,7 @@
 /**
  * SA-750r3 — static guard: `tillLockHeld` (skip the shared close-lock statement in `recordPayment`) is only sound for a caller
  * that already holds that lock on its pinned connection. Only the counter tender and the pickup hand-over do; the two files that
- * DEFINE it are the guard and the invoices service. Any other production file mentioning it fails here.
+ * DEFINE it are the guard and the payment writer (invoice-payments.ts; hygiene C1b: moved there from the invoices service). Any other production file mentioning it fails here.
  *
  * Excluded: `*.spec.ts` (they pass the option as data).
  */
@@ -15,7 +15,7 @@ const ALLOWED = new Set([
   "orders/counter-sale/counter-sale.service.ts",
   "orders/counter-sale/pickup-complete.service.ts",
   "invoices/counter-payment-guard.ts",
-  "invoices/invoices.service.ts",
+  "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts (writeInvoicePayment, behind recordPayment)
 ]);
 
 function sourceFiles(dir: string, out: string[] = []): string[] {

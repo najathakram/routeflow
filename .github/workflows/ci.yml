@@ -488,6 +488,9 @@ jobs:
           RF_VERIFY_LANE: ${{ matrix.lane == 'chain' && 'static' || '' }}
           # Empty on the other lanes = unset in CI (scripts/verify-turbo.mjs chooseVerifyDefaults: concurrency 2).
           VERIFY_CONCURRENCY: ${{ matrix.lane == 'chain' && '1' || '' }}
+          # CI-SCOPE-1: only the chain lane's pull_request run narrows, to the tested merge's diff against resolve's
+          # base (scripts/lib/verify-scope.mjs prScopeInput). Push, dispatch, train heads and the jest lanes stay full.
+          RF_VERIFY_PR_BASE: ${{ github.event_name == 'pull_request' && matrix.lane == 'chain' && needs.resolve.outputs.base || '' }}
           VERIFY_EXCLUDE: "@routeflow/control"
           JEST_MAX_WORKERS: "2"
           TURBO_RUN_SUMMARY: "true"
@@ -536,14 +539,16 @@ jobs:
 
   # ─── Verify: the ONE gate the merge desk reads (requiredChecks "Verify", "Parity") ───────────────
   # Green only when EVERY lane of the matrix succeeded. A failed, cancelled or timed-out lane, or a
-  # lanes job that never ran, turns it red. `always()` so a red lane still produces a red Verify, never
-  # a skipped one (a skipped check can read as passing); the event clause keeps drafts and Dependabot
+  # lanes job that never ran, turns it red. `!cancelled()` so a red lane still produces a red Verify, never
+  # a skipped one (a skipped check can read as passing), while a run cancelled as superseded drops its
+  # Verify instead of queueing it: under `always()` that Verify sat queued and held the replacement run's
+  # Verify pending for ~45 min (run 47039983845, 12-03). The event clause keeps drafts and Dependabot
   # skipped exactly as the lanes are. Check name `Verify` is the contract: do not rename this job.
   verify:
     name: Verify
     needs: lanes
     if: >
-      always() && (github.event_name == 'push' ||
+      !cancelled() && (github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.draft != true)) &&
       (github.event_name != 'pull_request' || github.actor != 'dependabot[bot]'))

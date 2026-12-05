@@ -48,6 +48,16 @@ jest.mock("next/link", () => ({
   ),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+// IF-9b: the page reads the person's page size and the business default; answer both at once (no network).
+jest.mock("@/lib/api-client", () => {
+  const actual = jest.requireActual("@/lib/api-client");
+  const realGet = actual.apiClient.get.bind(actual.apiClient);
+  actual.apiClient.get = (url: string, ...rest: unknown[]) =>
+    url === "/settings" || url === "/users/me/preferences"
+      ? Promise.resolve({ data: {} })
+      : realGet(url, ...rest);
+  return actual;
+});
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),

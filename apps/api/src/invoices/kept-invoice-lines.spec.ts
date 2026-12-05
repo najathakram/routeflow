@@ -1,4 +1,4 @@
-import { splitKeptItems } from "./kept-invoice-lines";
+import { rebuildKeptItems, splitKeptItems } from "./kept-invoice-lines";
 
 /** B297 PR4 (R6): a rebuild keeps a line as the SAME InvoiceItem row when its ledger-relevant shape is unchanged. */
 const row = (over: Record<string, unknown> = {}) => ({
@@ -87,5 +87,92 @@ describe("splitKeptItems", () => {
   it("treats null and undefined as the same empty value, and two Decimals by value", () => {
     const r = splitKeptItems([row({ notes: undefined })], [data({ notes: null })]);
     expect(r.keepIds).toEqual(["ii-1"]);
+  });
+});
+
+/**
+ * B1594 (NEW-A, B1593 decision 2026-12-02): a line the rebuild re-creates under a new id used to leave its credit-note
+ * items and return items citing the deleted id, so the credit headroom forgot them. A gone line with exactly ONE
+ * successor (same orderItemId) hands both pointers to it; 0 or 2+ successors leave them (IF-2a's uncited rule fails closed).
+ */
+describe("rebuildKeptItems: B1594, credits and returns follow a re-created line", () => {
+  const fakeDb = (rows: Array<Record<string, unknown>>) => ({
+    invoiceItem: {
+      findMany: jest.fn().mockResolvedValue(rows),
+      deleteMany: jest.fn().mockResolvedValue({}),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    creditNoteItem: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    returnItem: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+  });
+  const L1 = row({ id: "L1", orderItemId: "O1", qty: 10, subtotal: "100.00" });
+  const M1 = row({ id: "M1", orderItemId: "O2", qty: 10, subtotal: "100.00" });
+
+  it("REG-B1594: a re-created line hands its credit-note items and return items to its one successor (same orderItemId)", async () => {
+    const d = fakeDb([L1, M1]);
+    const create = await rebuildKeptItems(
+      d,
+      "inv-1",
+      [],
+      [
+        data({ orderItemId: "O1", qty: 3, subtotal: 30 }),
+        data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+      ],
+    );
+    expect(create).toHaveLength(1);
+    const heir = create[0].id as string;
+    expect(typeof heir).toBe("string"); // wrong value: undefined (the create carries no id)
+    expect(heir).not.toBe("L1");
+    expect(d.creditNoteItem.updateMany).toHaveBeenCalledWith({
+      where: { invoiceItemId: "L1" },
+      data: { invoiceItemId: heir },
+    });
+    expect(d.returnItem.updateMany).toHaveBeenCalledWith({
+      where: { sourceInvoiceItemId: "L1" },
+      data: { sourceInvoiceItemId: heir },
+    });
+    expect(d.creditNoteItem.updateMany).toHaveBeenCalledTimes(1); // M1 is kept: untouched
+    expect(d.returnItem.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("REG-B1594 guard: a deleted line with no successor, or with two, keeps its pointers", async () => {
+    const none = fakeDb([L1, M1]);
+    await rebuildKeptItems(
+      none,
+      "inv-1",
+      [],
+      [data({ orderItemId: "O2", qty: 10, subtotal: 100 })],
+    );
+    const two = fakeDb([L1, M1]);
+    await rebuildKeptItems(
+      two,
+      "inv-1",
+      [],
+      [
+        data({ orderItemId: "O1", qty: 3, subtotal: 30 }),
+        data({ orderItemId: "O1", qty: 4, subtotal: 40 }),
+        data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+      ],
+    );
+    for (const d of [none, two]) {
+      expect(d.creditNoteItem.updateMany).not.toHaveBeenCalled();
+      expect(d.returnItem.updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it("REG-B1594 guard: an unchanged line is kept and nothing is re-pointed", async () => {
+    const d = fakeDb([L1, M1]);
+    const create = await rebuildKeptItems(
+      d,
+      "inv-1",
+      [],
+      [
+        data({ orderItemId: "O1", qty: 10, subtotal: 100 }),
+        data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+      ],
+    );
+    expect(create).toEqual([]);
+    expect(d.creditNoteItem.updateMany).not.toHaveBeenCalled();
+    expect(d.returnItem.updateMany).not.toHaveBeenCalled();
   });
 });

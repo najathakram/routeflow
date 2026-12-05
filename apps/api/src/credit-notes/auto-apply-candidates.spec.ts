@@ -30,6 +30,16 @@ describe("autoApplyCandidateWhere", () => {
       notIn: ["a"],
     });
   });
+
+  it("onlyCreditNoteId narrows to that one note and keeps every other predicate (R-1652)", () => {
+    const where = autoApplyCandidateWhere({ customerId: "c1", now, onlyCreditNoteId: "cn-9" });
+    expect(where.id).toBe("cn-9");
+    expect(where.status).toEqual({ not: "VOID" });
+    expect(where.autoApplyExcluded).toBe(false);
+    expect(where.customerId).toBe("c1");
+    expect(where.customer).toEqual({ OR: [{ isWalkIn: null }, { isWalkIn: false }] });
+    expect(where.OR).toEqual([{ expiresAt: null }, { expiresAt: { gt: now } }]);
+  });
 });
 
 describe("hasOpenCreditBalance", () => {

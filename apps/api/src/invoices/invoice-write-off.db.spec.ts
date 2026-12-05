@@ -45,6 +45,7 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { deleteNonBlockingInvoicesCas } from "../customers/customer-delete-preflight";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { fetchBadDebtExpense } from "../common/invoiced-sales";
+import { toHistoryFields } from "../audit/audit-history-fields";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -300,7 +301,64 @@ describeDb("SA-1050 PR-1: the write-off writes its event (real Postgres)", () =>
     });
     expect(audit).toHaveLength(1);
     expect(audit[0].userId).toBe(actor.id);
-    expect(audit[0].meta).toMatchObject({ amount: 53.5, preTax: 50, reason: DTO.reason });
+    // W-1504 PR-2c (R5): SUPERSEDED flat meta -> the v1 envelope; the old keys survive under `extra`.
+    expect(audit[0].meta).toMatchObject({
+      v: 1,
+      reason: DTO.reason,
+      extra: { amount: 53.5, preTax: 50, reason: DTO.reason },
+    });
+  }, 60_000);
+
+  it("T10 (W-1504 R5): writing off a 300.00 OVERDUE balance writes the v1 envelope: before the locked status and due, after WRITTEN_OFF", async () => {
+    const t = await seedTenant("t10");
+    const customer = await seedCustomer(t.id, "t10");
+    const actor = await seedActor(t.id, "t10");
+    const inv = await seedOpen(t.id, customer.id, "t10", { total: 300, tax: 0 });
+    await prisma.invoice.update({ where: { id: inv.id }, data: { status: "OVERDUE" } });
+
+    await tenantCtx.run(t.id, () =>
+      invoicesService.writeOff(inv.id, { reason: "Closed business" }, actor.id),
+    );
+
+    const [row] = await prisma.auditLog.findMany({
+      where: { entityType: "invoice", entityId: inv.id, action: "invoice.written_off" },
+    });
+    const meta = row.meta as any;
+    expect(meta.v).toBe(1);
+    expect(meta.via).toBe("STAFF");
+    expect(meta.before).toEqual({ status: "OVERDUE", balanceDue: 300 });
+    expect(meta.after).toEqual({ status: "WRITTEN_OFF", writtenOff: 300 });
+    expect(meta.reason).toBe("Closed business");
+    expect(meta.refs).toEqual([]);
+    expect(meta.extra.amount).toBe(300);
+    expect(meta.extra.reason).toBe("Closed business");
+    expect(row.userId).toBe(actor.id);
+
+    // T10h: the history reader shows the new row as a v1 line and an old flat-meta row through the legacy adapter.
+    const v1 = toHistoryFields(row as any);
+    expect(v1).toMatchObject({
+      label: "Invoice written off",
+      legacy: false,
+      before: { status: "OVERDUE", balanceDue: 300 },
+      after: { status: "WRITTEN_OFF", writtenOff: 300 },
+      reason: "Closed business",
+    });
+    const old = await prisma.auditLog.create({
+      data: {
+        tenantId: t.id,
+        userId: actor.id,
+        action: "invoice.written_off",
+        entityType: "invoice",
+        entityId: inv.id,
+        meta: { invoiceId: inv.id, actor: actor.id, amount: 40, preTax: 37.5, reason: "bad debt" },
+      },
+    });
+    expect(toHistoryFields(old as any)).toMatchObject({
+      label: "Invoice written off",
+      legacy: true,
+      after: { status: "WRITTEN_OFF", amount: 40, preTax: 37.5 },
+      reason: "bad debt",
+    });
   }, 60_000);
 
   it("G-6: a replayed write-off is 409 INVOICE_ALREADY_WRITTEN_OFF and writes no second event", async () => {
