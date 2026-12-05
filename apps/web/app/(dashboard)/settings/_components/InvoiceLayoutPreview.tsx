@@ -13,6 +13,7 @@ export interface InvoiceLayoutFlags {
   hideAmountPaid?: boolean;
   hideBalanceDue?: boolean;
   showAccountBalance?: boolean;
+  accountBalanceMode?: "owed" | "account";
 }
 
 const BARS = [2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 3, 2, 1];
@@ -27,6 +28,8 @@ const TOTALS = [
 // SA-1197: a fixed sample of the account block (the real one is the server's figures, never added on a screen).
 const SAMPLE_OTHERS = "$30.00";
 const SAMPLE_OPEN = "$55.00";
+const SAMPLE_CREDIT = "$20.00";
+const SAMPLE_AFTER_CREDIT = "$35.00";
 // SA-1209 D3: a fixed sample instant, printed by the same formatter as the real block, in the business's zone
 // (America/Chicago only until /settings has answered).
 const SAMPLE_INSTANT = "2026-11-21T22:46:00.000Z";
@@ -133,6 +136,12 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
                     [INVOICE_ACCOUNT_LABELS.others, SAMPLE_OTHERS],
                     [INVOICE_ACCOUNT_LABELS.thisInvoice, SAMPLE_BALANCE],
                     [INVOICE_ACCOUNT_LABELS.openBalance, SAMPLE_OPEN],
+                    ...(layout.accountBalanceMode === "account"
+                      ? [
+                          [INVOICE_ACCOUNT_LABELS.creditAvailable, SAMPLE_CREDIT],
+                          [INVOICE_ACCOUNT_LABELS.afterCredit, SAMPLE_AFTER_CREDIT],
+                        ]
+                      : []),
                   ]
               ).map(([label, amount]) => (
                 <div key={label} className="flex justify-between">
