@@ -1278,7 +1278,7 @@ function DropdownMenu({
     <div ref={ref} className="relative">
       <div onClick={() => setOpen((v) => !v)}>{trigger}</div>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
+        <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] max-w-[18rem] overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
           {items.map((item, i) => (
             <button
               key={i}
@@ -1289,6 +1289,7 @@ function DropdownMenu({
               disabled={item.disabled}
               className={cn(
                 "flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm transition-colors",
+                item.hint && "items-start",
                 item.disabled
                   ? "cursor-not-allowed text-navy/30"
                   : item.danger
@@ -1296,8 +1297,14 @@ function DropdownMenu({
                     : "text-navy hover:bg-surface-raised",
               )}
             >
-              {item.label}
-              {item.hint && <span className="block text-xs">{item.hint}</span>}
+              {item.hint ? (
+                <span className="flex flex-col gap-0.5">
+                  {item.label}
+                  <span className="whitespace-normal text-xs text-navy/70">{item.hint}</span>
+                </span>
+              ) : (
+                item.label
+              )}
             </button>
           ))}
         </div>
