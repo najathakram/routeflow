@@ -56,6 +56,7 @@ const SCHEDULE_AFTER_RE =
   /^\s*(?:slot|sitting|daily|nightly|cron|every\s+day|each\s+day|window|batch)\b/i;
 const SCHEDULE_BEFORE_RE =
   /\b(?:slot|sitting|daily|nightly|cron|scheduled|schedule)\b[^.\n]{0,20}$/i;
+const NOW_CUE_RE = /\b(?:it is|it's|its|now|currently|as of|right now|at the moment|time is)\s*$/i;
 const LANDED_RE = /\b(?:merged|landed|deleted|squashed)\b/i;
 
 const isSha = (t) => /\d/.test(t) && /[a-f]/.test(t) && !/^\d+e\d+$/.test(t);
@@ -115,12 +116,17 @@ export function extractTokens(text) {
       const before = c.line.slice(0, c.lineOffset + m.index);
       // Dates and range ends are never "now" claims; a line's own header stamp always is; elsewhere deadlines skip.
       if (DATED_RE.test(before) || RANGE_END_RE.test(before)) continue;
-      // A schedule cue exempts the time even on a header line; "it is 13:00Z" and "now 13:00Z" keep their check.
-      const after = c.line.slice(c.lineOffset + m.index + m[0].length);
-      if (SCHEDULE_AFTER_RE.test(after) || SCHEDULE_BEFORE_RE.test(before)) continue;
+      // R-1771: the clause, not the line, decides. A now cue ("it is", "now", "as of") is checked first and is never
+      // exempt; a schedule cue exempts a time only off a header line and only inside its own clause (the look-back
+      // never crosses ; or , because the clause split ends there).
+      const local = c.text.slice(0, m.index);
+      const after = c.text.slice(m.index + m[0].length);
       const header = HEADER_LEAD_RE.test(before);
+      const isNow = NOW_CUE_RE.test(local);
+      if (!isNow && !header && (SCHEDULE_AFTER_RE.test(after) || SCHEDULE_BEFORE_RE.test(local)))
+        continue;
       const lastWords = before.trim().split(/\s+/).slice(-3).join(" ");
-      if (!header && DEADLINE_RE.test(lastWords)) continue;
+      if (!isNow && !header && DEADLINE_RE.test(lastWords)) continue;
       stamps.push({ token: m[0], h: +m[1], m: +m[2], s: +(m[3] ?? 0) });
     }
     if (READY_RE.test(c.text) && !NEGATION_RE.test(c.text)) for (const m of prMs) ready.push(m[1]);
