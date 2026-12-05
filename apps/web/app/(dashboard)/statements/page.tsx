@@ -69,6 +69,9 @@ function ViewStatementCell({ customer }: { customer: Customer }) {
   );
 }
 
+/** The customers list hides Credit below sm the same way, so the table does not scroll sideways at 390 px. */
+const HIDE_BELOW_SM = { className: "hidden sm:table-cell" };
+
 const COLUMNS: ColumnDef<Customer, unknown>[] = [
   {
     id: "customer",
@@ -94,6 +97,7 @@ const COLUMNS: ColumnDef<Customer, unknown>[] = [
   },
   {
     id: "credit",
+    meta: HIDE_BELOW_SM,
     header: () => <span className="block text-right">Credit</span>,
     cell: ({ row }) => (
       <span data-testid="statement-credit" className="block text-right tabular-nums text-navy/70">

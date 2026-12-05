@@ -113,6 +113,13 @@ describe("IF-5b Customer statements page", () => {
     expect(under).toBe("Ada");
   });
 
+  it("T10: the Credit column is hidden below sm, as on /customers (no sideways scroll at 390 px)", () => {
+    renderWithProviders(<StatementsPage />);
+    const cell = screen.getAllByTestId("statement-credit")[0].closest("td");
+    expect(cell?.className).toContain("hidden");
+    expect(cell?.className).toContain("sm:table-cell");
+  });
+
   it("T6: a viewer who may not open statements gets no View statement button", () => {
     mockMay = false;
     renderWithProviders(<StatementsPage />);
