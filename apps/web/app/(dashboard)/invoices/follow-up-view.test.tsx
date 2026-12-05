@@ -183,6 +183,27 @@ describe("FollowUpView daily batch (per-device, as on master)", () => {
   });
 });
 
+describe("FollowUpView counts on the list lenses", () => {
+  it("Due soon reads 'Today's 10' with 'Show all (12)', then 'All 12'", () => {
+    mockQuery = "lens=due-soon";
+    mockRows = [row("a", "c1")];
+    mockTotal = 12;
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(screen.getByText("Today's 10")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show all (12)" }));
+    expect(screen.getByText("All 12")).toBeTruthy();
+    expect(lastParams().limit).toBe(1000);
+  });
+
+  it("To collect shows the same count", () => {
+    mockQuery = "lens=to-collect";
+    mockRows = [row("a", "c1")];
+    mockTotal = 7;
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(screen.getByRole("button", { name: "Show all (7)" })).toBeTruthy();
+  });
+});
+
 describe("FollowUpView pending hint on the Overdue lens", () => {
   it("shows $25.50 pending beside the balance, from the worklist row", () => {
     mockWorklist = { rows: [wl("a", "c1", { pendingAmount: 25.5 })], batch: 10, hasMore: false };

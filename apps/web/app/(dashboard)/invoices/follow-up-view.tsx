@@ -143,6 +143,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         };
       });
   const isLoading = isOverdueLens ? worklist.isLoading : listed.isLoading;
+  // The list API knows its total; the worklist pages by "has more" only (its count is not read).
+  const total = isOverdueLens ? null : (listed.data?.meta?.total ?? rows.length);
+  const count = total === null ? "" : ` ${total}`;
   const hasMore = isOverdueLens
     ? (worklist.data?.hasMore ?? false)
     : (listed.data?.meta?.total ?? rows.length) > rows.length;
@@ -197,10 +200,10 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-navy">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-semibold">{showAll ? "All" : `Today's ${batch}`}</span>
+          <span className="font-semibold">{showAll ? `All${count}` : `Today's ${batch}`}</span>
           {hasMore && !showAll && (
             <button type="button" className="underline" onClick={() => setShowAll(true)}>
-              Show all
+              {`Show all${total === null ? "" : ` (${total})`}`}
             </button>
           )}
           {showAll && isOverdueLens && offset > 0 && (
