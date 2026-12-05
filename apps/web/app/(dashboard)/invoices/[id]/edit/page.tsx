@@ -10,7 +10,7 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoice, useUpdateInvoice, type UpdateInvoiceItem } from "@/lib/api/invoices";
-import type { InvoiceEditPreview } from "@routeflow/types";
+import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
@@ -756,7 +756,7 @@ export default function EditInvoicePage() {
   // IF-2.13: a refused issued save keeps the input; the sentence is ours, from the reason, never the server's message.
   function issuedError(err: any) {
     const body = err?.response?.data;
-    if (body?.code === "INVOICE_EDIT_REFUSED") {
+    if (body?.code === API_ERROR_CODES.INVOICE_EDIT_REFUSED) {
       if (body.reason === "TOTAL_NOT_FROM_LINES" && body.storedTotal != null) {
         setConsent({
           storedTotal: body.storedTotal,
@@ -776,7 +776,7 @@ export default function EditInvoicePage() {
       return;
     }
     // The save found what the preview could not: show the step's own "add a credit note" / "filed month" text from the body.
-    if (review && body?.code === "INVOICE_TOTAL_BELOW_PAID") {
+    if (review && body?.code === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID) {
       setReview({
         ...review,
         preview: {
@@ -789,7 +789,7 @@ export default function EditInvoicePage() {
       });
       return;
     }
-    if (review && body?.code === "FILED_PERIOD_LOCKED") {
+    if (review && body?.code === API_ERROR_CODES.FILED_PERIOD_LOCKED) {
       setReview({
         ...review,
         preview: { ...review.preview, route: "dated_note", periodKey: body.periodKey },
@@ -842,9 +842,9 @@ export default function EditInvoicePage() {
           const c = err?.response?.data?.code;
           if (
             issued &&
-            (c === "INVOICE_EDIT_REFUSED" ||
-              c === "INVOICE_TOTAL_BELOW_PAID" ||
-              c === "FILED_PERIOD_LOCKED")
+            (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
+              c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
+              c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
           )
             return issuedError(err);
           if (rw.handle(err, () => saveDto(dto))) return; // row 510

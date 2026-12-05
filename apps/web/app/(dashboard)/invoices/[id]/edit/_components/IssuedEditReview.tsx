@@ -1,6 +1,6 @@
 "use client";
 
-import type { InvoiceEditPreview } from "@routeflow/types";
+import type { InvoiceEditPreview, InvoiceStatus } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 
@@ -9,13 +9,15 @@ import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
  * given; this file does no money arithmetic (issued-edit-no-client-money.test.ts pins that).
  */
 const fmt = (n: number | null) => (n == null ? "-" : n.toFixed(2));
-const STATUS: Record<string, string> = {
+const STATUS: Record<InvoiceStatus, string> = {
   DRAFT: "Draft",
   SENT: "Sent",
   VIEWED: "Viewed",
   OVERDUE: "Overdue",
   PARTIAL: "Part paid",
   PAID: "Paid",
+  VOID: "Void",
+  WRITTEN_OFF: "Written off",
 };
 const MONTHS = [
   "January",
@@ -112,7 +114,10 @@ export function IssuedEditReview({
           <dt>New balance</dt>
           <dd>{fmt(preview.balanceAfter)}</dd>
           <dt>Status</dt>
-          <dd>{STATUS[preview.statusAfter ?? preview.statusBefore] ?? preview.statusBefore}</dd>
+          <dd>
+            {STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??
+              preview.statusBefore}
+          </dd>
         </dl>
       )}
       {canSave && preview.stockEffect.length > 0 && preview.stockOwner === "order" && (
