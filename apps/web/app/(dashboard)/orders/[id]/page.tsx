@@ -421,7 +421,7 @@ export default function OrderDetailPage() {
   }, [isEditing, dismiss]);
 
   // IF-2.13: arrived from an issued invoice's "Edit on order" link (enters edit mode once; null otherwise).
-  const editingInvoice = useEditFromInvoice({
+  const editInv = useEditFromInvoice({
     ready: !!order,
     locked: !!order?.editItemsLocked,
     enterEditMode,
@@ -429,7 +429,7 @@ export default function OrderDetailPage() {
 
   React.useEffect(() => {
     if (order) {
-      setTitle(editingInvoice ? `Editing invoice ${editingInvoice}` : order.orderNumber);
+      setTitle(editInv && isEditing ? `Editing invoice ${editInv}` : order.orderNumber);
       setLocalStatus(order.status as ApiOrderStatus);
       // Auto-enter edit mode for draft orders so the user can immediately add items
       if (order.status === "DRAFT" && !draftAutoEntered) {
@@ -437,7 +437,7 @@ export default function OrderDetailPage() {
         enterEditMode();
       }
     }
-  }, [order, setTitle, draftAutoEntered, editingInvoice]);
+  }, [order, setTitle, draftAutoEntered, editInv, isEditing]);
 
   if (isLoading) {
     return (

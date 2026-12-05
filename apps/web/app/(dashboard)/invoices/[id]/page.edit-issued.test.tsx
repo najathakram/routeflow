@@ -136,9 +136,11 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
     expect(screen.queryByRole("link", { name: /^edit$/i })).toBeNull();
     await userEvent.setup().click(screen.getByTitle("More actions"));
     expect(screen.getByRole("button", { name: /edit invoice/i })).toBeDisabled();
-    expect(
-      screen.getByText("Only an admin can change an invoice that was already sent."),
-    ).toBeInTheDocument();
+    const reason = screen.getByText("Only an admin can change an invoice that was already sent.");
+    expect(reason).toBeInTheDocument();
+    // D3: the reason is readable (not the 30% disabled tint) and sits under the label, not beside it
+    expect(reason).toHaveClass("text-navy/70");
+    expect(reason.parentElement).toHaveClass("flex-col");
     expect(screen.queryByText("SENTINEL")).toBeNull();
   });
 
