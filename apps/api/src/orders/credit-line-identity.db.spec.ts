@@ -4,7 +4,7 @@
  * new id (`rebuildKeptItems`, FN-4). The credit-note items and return items that cited the old id must follow it to the
  * invoice's live line, or the credit-note door forgets the old credit and lets a second one past the line (A4, A5).
  *
- * The switch (`invoices.editMovesStock`) reads "unset" for every tenant here, as a live tenant does today.
+ * The switch (`invoice_edit_moves_stock`) reads "unset" for every tenant here, as a live tenant does today.
  *
  * Collected only by jest.db.config.js. SAFETY: throwaway `qa-b1594-<run>-<n>` tenants approved by `assertTestTenant`;
  * `afterAll` deletes exactly the tenants this run created, in FK order.
