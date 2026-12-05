@@ -468,10 +468,26 @@ export function isPeerMessage(text) {
 }
 
 // Ids named in the text whose registry severity is high or critical. Fail open to [] on any read problem.
-function highRegistryIds(taskText, projectDir) {
+// The register path comes from scripts/lib/registry-root.mjs, the one module that knows where it lives. A copy of this
+// skill without the repo's scripts/ (the user-level copy) fails open to "no registry": risk then needs a path.
+let registryRootFn = null;
+try {
+  ({ registryRoot: registryRootFn } = await import(
+    new URL("../../../../scripts/lib/registry-root.mjs", import.meta.url).href
+  ));
+} catch {
+  /* fail open */
+}
+
+function highRegistryIds(taskText) {
   const ids = [...new Set((taskText.match(/\b(?:b|bug-)\d{2,5}\b/gi) || []).map((x) => x.toUpperCase().replace(/^BUG-/, "B")))];
   if (!ids.length) return [];
-  const raw = safeReadFile(path.join(projectDir, ".claude", "campaign", "bugs.jsonl"));
+  let raw = null;
+  try {
+    raw = registryRootFn ? safeReadFile(path.join(registryRootFn(), "bugs.jsonl")) : null;
+  } catch {
+    return []; // a missing register is "unknown", never an escalation
+  }
   if (!raw) return [];
   const want = new Set(ids);
   const hits = [];
@@ -498,7 +514,7 @@ function computeScores(taskText, files, projectDir) {
   const riskWords = peer ? { count: 0, hits: [] } : countMatches(lower, RISK_WORDS);
   const namedPaths = peer ? (taskText.match(PATH_TOKEN_RE) || []) : [];
   const riskPathHits = [...files, ...namedPaths].filter((f) => RISK_PATH_PATTERNS.some((re) => re.test(f)));
-  const riskIds = peer ? highRegistryIds(taskText, projectDir) : [];
+  const riskIds = peer ? highRegistryIds(taskText) : [];
   const riskLevel = riskWords.count > 0 || riskPathHits.length > 0 || riskIds.length > 0 ? "HIGH" : "LOW";
 
   const boundedWords = countMatches(lower, BOUNDED_WORDS);
@@ -1837,9 +1853,12 @@ function runSelftest() {
   // 53. Peer / lead / sweep messages (owner 2026-12-05): bare words never escalate; a risky path or a HIGH id does.
   {
     const peerDir = path.join(tmpBase, "peer-project");
-    fs.mkdirSync(path.join(peerDir, ".claude", "campaign"), { recursive: true });
+    const peerRegister = path.join(tmpBase, "peer-register");
+    fs.mkdirSync(peerRegister, { recursive: true });
+    const savedBugsRoot = process.env.BUGS_ROOT;
+    process.env.BUGS_ROOT = peerRegister;
     fs.writeFileSync(
-      path.join(peerDir, ".claude", "campaign", "bugs.jsonl"),
+      path.join(peerRegister, "bugs.jsonl"),
       '{"id":"B9999","severity":"high"}\n{"id":"B9998","severity":"low"}\n',
     );
     const wrap = (t) => '<cross-session-message from="x" from-name="Lead">' + t + "</cross-session-message>";
@@ -1860,6 +1879,8 @@ function runSelftest() {
     const explicit = computeScores(wrap("run ultracode on this"), [], peerDir);
     assert(explicit.breadth.level !== "LOW", "53h: an explicit ultracode in a peer message still counts", failures);
     const small = routeTask(wrap("rename the label in one file, all done after that"), [], peerDir, "sess-peer-1");
+    if (savedBugsRoot === undefined) delete process.env.BUGS_ROOT;
+    else process.env.BUGS_ROOT = savedBugsRoot;
     assert(small.route && small.route.route === "light-loop", "53i: a small peer edit routes to light-loop with Sonnet building, not dev-/bug-pipeline", failures);
   }
 
