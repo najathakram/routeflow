@@ -56,7 +56,9 @@ export async function resolveRows(rows, map, cfg, fetchFn) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const rows = JSON.parse(readFileSync(process.argv[2], "utf8"));
-    const map = JSON.parse(readFileSync(path.join(HERE, "seed-map.json"), "utf8"));
+    const map = JSON.parse(
+      readFileSync(process.env.BETA_SEED_MAP ?? path.join(HERE, "seed-map.json"), "utf8"),
+    );
     const cfg = {
       api: process.env.BETA_API_URL ?? "http://localhost:3000",
       slug: "e2e-routeflow",

@@ -166,7 +166,18 @@ ${t}`)
             cwd: tree,
             env: { ...process.env, PROOF_STACK_REQUIRE: head },
           }),
-        seed: () => must(sh("npm", ["run", "local:seed"], { cwd: tree }), "local:seed"),
+        seed: () => {
+          must(sh("npm", ["run", "local:seed"], { cwd: tree }), "local:seed");
+          // local:seed makes only the "test" tenant; e2e-routeflow and the fixture keys come from e2e-seed.js (compose DB via --db).
+          must(
+            sh(
+              "node",
+              ["scripts/local-env.mjs", "--db", "--", "node apps/api/scripts/e2e-seed.js"],
+              { cwd: tree },
+            ),
+            "e2e-seed",
+          );
+        },
         resolveRows: (rs) => {
           // Ids are DB-generated: after local:seed, look each stable key up through the local API (fails loud, naming the key).
           const f = path.join(outDir, "rows.json");
