@@ -11,6 +11,7 @@
 - `apps/api/src/system-config/dto/update-route-settings.dto.ts`: `UpdateRouteSettingsDto`
 - `apps/api/src/system-config/financial-wipe-guard.ts`: `interface RegulatedRecordsDb`, `FINANCIAL_WIPE_BLOCKED_REGULATED_MESSAGE`, `assertNoRegulatedRecords(db, tenantId)`
 - `apps/api/src/system-config/how-to-pay.ts`: `interface HowToPayRow`, `HOW_TO_PAY_LABELS`, `howToPayRows(cfg)`, `howToPayApplies(inv)`
+- `apps/api/src/system-config/invoice-cc.ts`: `INVOICE_CC_MAX`, `INVOICE_CC_RECIPIENTS_CONFIG_KEY`, `INVOICE_CC_AUTOMATIC_CONFIG_KEY`, `validateCcRecipients(raw)`, `readStoredCcRecipients(raw)`, `readCcAutomaticSends(raw)`
 - `apps/api/src/system-config/invoice-start-mode.ts`: `INVOICE_START_MODES`, `type InvoiceStartMode`, `INVOICE_START_MODE_CONFIG_KEY`, `parseInvoiceStartMode(raw)`
 - `apps/api/src/system-config/list-page-size.ts`: `LIST_PAGE_SIZES`, `PRODUCT_LIST_PAGE_SIZES`, `LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY`, `parseListPageSize(raw)`
 - `apps/api/src/system-config/nav-layout-settings.ts`: `NAV_LAYOUT_CONFIG_KEY`, `NAV_LAYOUT_MAX_PINNED`, `NAV_PRESET_VALUES`, `defaultNavLayout()`, `parseNavLayoutSettings(raw)`, `validateNavLayoutInput(raw)`, `interface NavLayoutWriteDeps`, `interface NavLayoutActor`, `writeNavLayout(deps, raw, actor)`
