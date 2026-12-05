@@ -10,6 +10,10 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoice, useUpdateInvoice, type UpdateInvoiceItem } from "@/lib/api/invoices";
+import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
+import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
+import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
+import { IssuedEditReview } from "./_components/IssuedEditReview";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
@@ -403,6 +407,18 @@ export default function EditInvoicePage() {
   const openedUpdatedAt = React.useRef<string | undefined>(undefined);
   const [stale, setStale] = React.useState(false);
   const updateInvoice = useUpdateInvoice();
+  // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
+  const previewEdit = useInvoiceEditPreview();
+  const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
+    null,
+  );
+  const [consent, setConsent] = React.useState<{
+    storedTotal: number;
+    newTotal: number;
+    storedTax: number;
+    newTax: number;
+    cause?: string;
+  } | null>(null);
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
 
   // #2791: a pending-mirror draft can't be edited here (the API refuses by design — the order is the
@@ -727,36 +743,131 @@ export default function EditInvoicePage() {
       }),
     };
 
-    updateInvoice.mutate(rw.attach(dto), {
-      onSuccess: () => {
-        toast({
-          title: "Invoice updated",
-          description: "Draft invoice has been saved.",
-          variant: "success",
+    if (invoice && invoice.status !== "DRAFT") {
+      previewEdit.mutate(dto, {
+        onSuccess: (p) => setReview({ dto, preview: p }),
+        onError: (err: any) => issuedError(err),
+      });
+      return;
+    }
+    saveDto(dto);
+  }
+
+  // IF-2.13: a refused issued save keeps the input; the sentence is ours, from the reason, never the server's message.
+  function issuedError(err: any) {
+    const body = err?.response?.data;
+    if (body?.code === API_ERROR_CODES.INVOICE_EDIT_REFUSED) {
+      if (body.reason === "TOTAL_NOT_FROM_LINES" && body.storedTotal != null) {
+        setConsent({
+          storedTotal: body.storedTotal,
+          newTotal: body.newTotal,
+          storedTax: body.storedTax,
+          newTax: body.newTax,
+          cause: body.cause,
         });
-        leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`));
-      },
-      onError: (err: any) => {
-        if (rw.handle(err, handleSubmit)) return; // row 510
-        if (isInvoiceStale(err)) {
-          setStale(true); // H4: the notice owns it; no toast
-          return;
-        }
-        // A class-validator 400 carries `message` as a string[] when more than
-        // one constraint fails at once — join it into one readable sentence
-        // instead of handing the array straight to the toast (B788).
-        const message = err?.response?.data?.message;
-        toast({
-          title: "Failed to update invoice",
-          description:
-            safeTextErrorCopy(err) ??
-            (codedToastCopy(err) ||
-              (Array.isArray(message) ? message.join("; ") : message) ||
-              "Please try again."),
-          variant: "error",
-        });
-      },
+        return;
+      }
+      setReview(null);
+      toast({
+        title: "Can't save this change",
+        description: invoiceEditRefusalCopy(body.reason),
+        variant: "error",
+      });
+      return;
+    }
+    // The save found what the preview could not: show the step's own "add a credit note" / "filed month" text from the body.
+    if (review && body?.code === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID) {
+      setReview({
+        ...review,
+        preview: {
+          ...review.preview,
+          route: "credit_note",
+          paid: body.paid,
+          totalAfter: body.newTotal,
+          excess: body.excess,
+        },
+      });
+      return;
+    }
+    if (review && body?.code === API_ERROR_CODES.FILED_PERIOD_LOCKED) {
+      setReview({
+        ...review,
+        preview: { ...review.preview, route: "dated_note", periodKey: body.periodKey },
+      });
+      return;
+    }
+    if (isInvoiceStale(err)) {
+      setStale(true);
+      return;
+    }
+    toast({
+      title: "Failed to update invoice",
+      description: safeTextErrorCopy(err) ?? (codedToastCopy(err) || "Please try again."),
+      variant: "error",
     });
+  }
+
+  function saveDto(dto: any) {
+    const issued = !!invoice && invoice.status !== "DRAFT";
+    updateInvoice.mutate(
+      rw.attach(
+        consent && issued
+          ? {
+              ...dto,
+              acceptLineTotal: {
+                storedTotal: consent.storedTotal,
+                newTotal: consent.newTotal,
+                storedTax: consent.storedTax,
+                newTax: consent.newTax,
+              },
+            }
+          : dto,
+      ),
+      {
+        onSuccess: (saved) => {
+          toast({
+            title: "Invoice updated",
+            description: issued
+              ? `Saved. The invoice is now ${String(saved?.status ?? "")
+                  .toLowerCase()
+                  .replace("partial", "part paid")}.`
+              : "Draft invoice has been saved.",
+            variant: "success",
+          });
+          leave.leaveWithoutAsking(() =>
+            router.push(issued ? `/invoices/${id}?saved=issued` : `/invoices/${id}`),
+          );
+        },
+        onError: (err: any) => {
+          const c = err?.response?.data?.code;
+          if (
+            issued &&
+            (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
+              c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
+              c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
+          )
+            return issuedError(err);
+          if (rw.handle(err, () => saveDto(dto))) return; // row 510
+          if (isInvoiceStale(err)) {
+            setStale(true); // H4: the notice owns it; no toast
+            return;
+          }
+          // A class-validator 400 carries `message` as a string[] when more than
+          // one constraint fails at once — join it into one readable sentence
+          // instead of handing the array straight to the toast (B788).
+          const message = err?.response?.data?.message;
+          toast({
+            title: "Failed to update invoice",
+            description:
+              safeTextErrorCopy(err) ??
+              (codedToastCopy(err) ||
+                (Array.isArray(message) ? message.join("; ") : message) ||
+                "Please try again."),
+            variant: "error",
+          });
+        },
+      },
+    );
   }
 
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.
@@ -801,7 +912,7 @@ export default function EditInvoicePage() {
     );
   }
 
-  if (invoice.status !== "DRAFT") {
+  if (invoice.status !== "DRAFT" && !(invoice.issuedEditOn && invoice.editAction === "EDIT")) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Only draft invoices can be edited.</p>
@@ -830,6 +941,27 @@ export default function EditInvoicePage() {
           Back to invoice
         </Button>
       </div>
+    );
+  }
+
+  if (review) {
+    return (
+      <IssuedEditReview
+        preview={review.preview}
+        saving={updateInvoice.isPending}
+        consent={consent}
+        stale={stale}
+        onReload={() => {
+          setReview(null);
+          setConsent(null);
+          void reloadStale();
+        }}
+        onSave={() => saveDto(review.dto)}
+        onBack={() => {
+          setReview(null);
+          setConsent(null);
+        }}
+      />
     );
   }
 
@@ -1239,10 +1371,12 @@ export default function EditInvoicePage() {
               <Button
                 className="w-full"
                 onClick={handleSubmit}
-                loading={updateInvoice.isPending}
-                disabled={updateInvoice.isPending || priceBlocked || termsInvalid}
+                loading={updateInvoice.isPending || previewEdit.isPending}
+                disabled={
+                  updateInvoice.isPending || previewEdit.isPending || priceBlocked || termsInvalid
+                }
               >
-                Save changes
+                {invoice.status === "DRAFT" ? "Save changes" : "Review changes"}
               </Button>
               <Button
                 className="w-full"

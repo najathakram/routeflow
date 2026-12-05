@@ -75,7 +75,11 @@ import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invo
 import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
+import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
 import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { useCustomerAdvancePayments } from "@/lib/api/customers";
@@ -1251,7 +1255,13 @@ function DropdownMenu({
   items,
 }: {
   trigger: React.ReactNode;
-  items: Array<{ label: string; onClick: () => void; disabled?: boolean; danger?: boolean }>;
+  items: Array<{
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    danger?: boolean;
+    hint?: string;
+  }>;
 }) {
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
@@ -1287,6 +1297,7 @@ function DropdownMenu({
               )}
             >
               {item.label}
+              {item.hint && <span className="block text-xs">{item.hint}</span>}
             </button>
           ))}
         </div>
@@ -1302,6 +1313,10 @@ export default function InvoiceDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
+  // IF-2.13: the history read needs FINANCE or ORDERS; with both off the row is not offered.
+  const deniedGroups = useDeniedGroups();
+  const revisionRowAllowed = !(deniedGroups.includes("FINANCE") && deniedGroups.includes("ORDERS"));
+  const savedIssued = useSearchParams()?.get("saved") === "issued"; // IF-2.13: just saved an issued edit
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
@@ -1551,6 +1566,8 @@ export default function InvoiceDetailPage() {
 
   // ── Action handlers ─────────────────────────────────────────────────────────
 
+  // IF-2.13: only an issued invoice on a tenant with the switch on gets the new Edit door; off, the screen is as before.
+  const issuedEditOn = isStaff && status !== "DRAFT" && invoice.issuedEditOn === true;
   const handleSend = () => {
     // An import sentinel (`…@imported.local` / `…@placeholder.local`) is not a real
     // inbox — treat it as "no email on file" so the operator gets the Mark-as-Sent
@@ -2045,6 +2062,15 @@ export default function InvoiceDetailPage() {
               orderId={invoice.orderId}
             />
           </div>
+          <RevisedSendPrompt
+            show={savedIssued && invoice.sendState?.state === "changedSinceSent"}
+            sending={sendInvoiceEmail.isPending}
+            onSend={handleSend}
+            onNotNow={() => router.replace(`/invoices/${id}`)}
+          />
+          {isStaff && issuedEditOn && revisionRowAllowed && (
+            <InvoiceRevisionHistory invoiceId={invoice.id} count={invoice.revisionCount ?? 0} />
+          )}
           <p className="mt-1 text-sm text-navy/70">
             {invoice.customer?.businessName ?? "—"}
             {(invoice as any).orderNumber ? ` · from ${(invoice as any).orderNumber}` : ""} · issued{" "}
@@ -2073,6 +2099,26 @@ export default function InvoiceDetailPage() {
                 href={`/invoices/${invoice.id}/edit`}
               >
                 Edit
+              </Button>
+            )}
+            {issuedEditOn && invoice.editAction === "EDIT" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<Pencil className="h-3.5 w-3.5" />}
+                href={`/invoices/${invoice.id}/edit`}
+              >
+                Edit
+              </Button>
+            )}
+            {issuedEditOn && invoice.editAction === "EDIT_ORDER" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<Pencil className="h-3.5 w-3.5" />}
+                href={`/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`}
+              >
+                Edit on order
               </Button>
             )}
             <UpdateFromOrderAction invoice={invoice} status={status} />
@@ -2251,6 +2297,16 @@ export default function InvoiceDetailPage() {
               }
               items={[
                 { label: "Duplicate", onClick: handleDuplicate },
+                ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
+                  ? [
+                      {
+                        label: "Edit invoice",
+                        onClick: () => undefined,
+                        disabled: true,
+                        hint: invoiceEditRefusalCopy(invoice.editBlocked.reason),
+                      },
+                    ]
+                  : []),
                 {
                   // WP3: narrow post-issue correction of dueDate/paymentTermsLabel/
                   // reference/subject only — blocked exactly where the API blocks it.
