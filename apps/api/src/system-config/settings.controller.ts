@@ -49,6 +49,13 @@ import { RequirePermission, PermissionBase } from "../auth/permissions/permissio
 import { INVOICE_LAYOUT_KEYS, readInvoiceLayout } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
 import { INVOICE_START_MODE_CONFIG_KEY, parseInvoiceStartMode } from "./invoice-start-mode";
+import {
+  INVOICE_CC_AUTOMATIC_CONFIG_KEY,
+  INVOICE_CC_RECIPIENTS_CONFIG_KEY,
+  readCcAutomaticSends,
+  readStoredCcRecipients,
+  validateCcRecipients,
+} from "./invoice-cc";
 // RF-213: serve under both /settings and /tenant/settings so the frontend
 // calling the latter doesn't get a 404 while the operator app uses /settings.
 @Controller(["settings", "tenant/settings"])
@@ -157,6 +164,13 @@ export class SettingsController {
       // IF-1b: what web /invoices/new opens on; `chooser` when unset or not a known mode.
       invoiceStartMode:
         parseInvoiceStartMode(await this.svc.get(INVOICE_START_MODE_CONFIG_KEY)) ?? "chooser",
+      // IF-8b: the business CC list on invoice emails (0-3 addresses) and whether automatic sends carry it (default off).
+      invoiceCcRecipients: readStoredCcRecipients(
+        await this.svc.get(INVOICE_CC_RECIPIENTS_CONFIG_KEY),
+      ),
+      invoiceCcAutomaticSends: readCcAutomaticSends(
+        await this.svc.get(INVOICE_CC_AUTOMATIC_CONFIG_KEY),
+      ),
     };
   }
 
@@ -264,6 +278,30 @@ export class SettingsController {
       invoiceStartMode = mode;
     }
 
+    // IF-8b: the invoice CC list and its automatic-sends switch are a tenant admin's (403 for anyone else), every address
+    // valid, repeats collapsed, at most 3 (400); only ever in the caller's own business; all checked before ANY write.
+    let invoiceCcRecipients: string[] | undefined;
+    let invoiceCcAutomaticSends: boolean | undefined;
+    if (dto.invoiceCcRecipients !== undefined || dto.invoiceCcAutomaticSends !== undefined) {
+      if (user?.role !== UserRole.TENANT_ADMIN && user?.role !== UserRole.SUPER_ADMIN) {
+        throw new ForbiddenException("Only a tenant admin can choose who is copied on invoices");
+      }
+      if (!this.prisma.getTenantId()) {
+        throw new ForbiddenException(
+          "The invoice CC list is saved per business; no business is selected",
+        );
+      }
+      if (dto.invoiceCcRecipients !== undefined) {
+        invoiceCcRecipients = validateCcRecipients(dto.invoiceCcRecipients);
+      }
+      if (dto.invoiceCcAutomaticSends !== undefined) {
+        if (typeof dto.invoiceCcAutomaticSends !== "boolean") {
+          throw new BadRequestException("invoiceCcAutomaticSends must be true or false");
+        }
+        invoiceCcAutomaticSends = dto.invoiceCcAutomaticSends;
+      }
+    }
+
     // ownerName, customerEmail, and address fields are stored in TenantConfig
     const tenantId = this.prisma.getTenantId();
     if (tenantId) {
@@ -335,6 +373,11 @@ export class SettingsController {
       await this.svc.set(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, String(listDefaultPageSize));
     if (invoiceStartMode !== undefined)
       await this.svc.set(INVOICE_START_MODE_CONFIG_KEY, invoiceStartMode);
+    // IF-8b: each write carries its own `settings.changed` audit row with before and after (SystemConfigService.set).
+    if (invoiceCcRecipients !== undefined)
+      await this.svc.set(INVOICE_CC_RECIPIENTS_CONFIG_KEY, JSON.stringify(invoiceCcRecipients));
+    if (invoiceCcAutomaticSends !== undefined)
+      await this.svc.set(INVOICE_CC_AUTOMATIC_CONFIG_KEY, String(invoiceCcAutomaticSends));
     // SA-747: the quick keys are settings JSON too, so they follow the TenantConfig save as well.
     if (quickKeys) await this.quickKeys.save(quickKeys);
 

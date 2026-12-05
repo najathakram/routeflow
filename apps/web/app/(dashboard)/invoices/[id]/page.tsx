@@ -161,7 +161,8 @@ import {
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
-import { withCopyNote } from "@/lib/invoice-email-copy";
+import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 
 // ─── Credit-note relation on a payment row ─────────────────────────────────────
 // WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
@@ -1336,6 +1337,7 @@ export default function InvoiceDetailPage() {
   // REG-B1: the API refuses every invoice write for a non-staff role; the web renders none of the controls.
   // SUPER_ADMIN satisfies OPERATOR in RolesGuard, so a raw platform session keeps the staff controls.
   const isStaff = seesStaffControls(user?.role);
+  const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
   const stampZone = useTenantTimeZone(seesHandOverStamp(user?.role)); // row 342: the hand-over time
   // The draft's wording follows the ORDER first (a PICKUP order is handed over at a mixed business too), then a
   // store-only business, which is POS-forced and never delivers. null = not known yet: neither moment is claimed.
@@ -1551,7 +1553,7 @@ export default function InvoiceDetailPage() {
 
   // ── Action handlers ─────────────────────────────────────────────────────────
 
-  const handleSend = () => {
+  const handleSend = (ccRemove?: string[]) => {
     // An import sentinel (`…@imported.local` / `…@placeholder.local`) is not a real
     // inbox — treat it as "no email on file" so the operator gets the Mark-as-Sent
     // path instead of a send that can only fail.
@@ -1562,7 +1564,7 @@ export default function InvoiceDetailPage() {
       return;
     }
     sendInvoiceEmail.mutate(
-      { id: invoice.id, email: customerEmail, variant: pdfVariant },
+      { id: invoice.id, email: customerEmail, variant: pdfVariant, ccRemove },
       {
         onSuccess: (res) => {
           // Resend rescued a tenant-SMTP failure — this is still a success (the
@@ -1572,11 +1574,14 @@ export default function InvoiceDetailPage() {
           if (res.warning) {
             toast({
               title: `${pdfVariant === "draft" ? "Draft" : "Final"} invoice emailed`,
-              description: withCopyNote(
-                `Sent via RouteFlow's mail service${
-                  res.fromAddress ? ` (from ${res.fromAddress})` : ""
-                } — your own email couldn't send: ${res.warning}.`,
-                res.copiedTo,
+              description: withCcNote(
+                withCopyNote(
+                  `Sent via RouteFlow's mail service${
+                    res.fromAddress ? ` (from ${res.fromAddress})` : ""
+                  } — your own email couldn't send: ${res.warning}.`,
+                  res.copiedTo,
+                ),
+                res.ccTo,
               ),
               variant: "warning",
             });
@@ -1584,7 +1589,7 @@ export default function InvoiceDetailPage() {
           }
           toast({
             title: `${pdfVariant === "draft" ? "Draft" : "Final"} invoice emailed`,
-            description: withCopyNote(`Sent to ${res.sentTo}.`, res.copiedTo),
+            description: withCcNote(withCopyNote(`Sent to ${res.sentTo}.`, res.copiedTo), res.ccTo),
             variant: "success",
           });
         },
@@ -2087,6 +2092,8 @@ export default function InvoiceDetailPage() {
                 lockedLabel={sendsAfterLabel(orderStoreOnly)}
                 loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
                 onSend={handleSend}
+                ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
+                to={invoice.customer?.email}
               />
             )}
             {canSendReminder({ status, balanceDue }) && (

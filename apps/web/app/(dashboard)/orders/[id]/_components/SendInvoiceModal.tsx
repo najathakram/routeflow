@@ -19,7 +19,9 @@ import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { formatMoney } from "@/lib/format";
 import { markSentErrorText, sendEmailErrorText } from "@/lib/order-error-text";
 import { useSendInvoice, useSendInvoiceEmail } from "@/lib/api/invoices";
-import { withCopyNote } from "@/lib/invoice-email-copy";
+import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
+import { InvoiceCcLine, ccShownFor, useCcRemoval } from "@/components/invoices/InvoiceCcLine";
 
 // ─── Send Invoice Modal ────────────────────────────────────────────────────────
 
@@ -55,6 +57,10 @@ export function SendInvoiceModal({
   const [printLoading, setPrintLoading] = React.useState(false);
   const [sent, setSent] = React.useState(false);
   const [emailSent, setEmailSent] = React.useState(false);
+  // IF-8b: the business CC list on this email; staff may drop an address for this send only
+  const invoiceCc = useInvoiceCc();
+  const ccShown = ccShownFor(invoiceCc.data?.recipients, data.customerEmail);
+  const ccDrop = useCcRemoval();
 
   const phone = data.customerMobile || data.customerPhone;
   const totalFmt = formatMoney(data.total);
@@ -79,14 +85,14 @@ export function SendInvoiceModal({
 
   function handleSendEmail() {
     sendInvoiceEmail.mutate(
-      { id: data.invoiceId, email: data.customerEmail! },
+      { id: data.invoiceId, email: data.customerEmail!, ccRemove: ccDrop.removed },
       {
         onSuccess: (res) => {
           setEmailSent(true);
           setSent(true);
           toast({
             title: "Invoice emailed",
-            description: withCopyNote(`Sent to ${res.sentTo}`, res.copiedTo),
+            description: withCcNote(withCopyNote(`Sent to ${res.sentTo}`, res.copiedTo), res.ccTo),
             variant: "success",
           });
         },
@@ -238,6 +244,16 @@ export function SendInvoiceModal({
                 </div>
               </button>
             ))}
+          {data.customerEmail && !emailSent && (
+            <div className="px-1">
+              <InvoiceCcLine
+                recipients={ccShown}
+                removed={ccDrop.removed}
+                onRemove={ccDrop.remove}
+                onRestore={ccDrop.restore}
+              />
+            </div>
+          )}
 
           {/* SMS */}
           {phone && (

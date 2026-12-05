@@ -113,6 +113,9 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
   // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
   cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
+  // IF-8b: who is copied on the invoice email (0-3 addresses) and whether automatic sends copy them; a tenant admin sets both on Settings > Invoicing.
+  cfg("invoice.ccRecipients", "/settings?tab=invoicing", { adminOnly: true }),
+  cfg("invoice.ccAutomaticSends", "/settings?tab=invoicing", { adminOnly: true }),
   ...[
     "fromName",
     "fromEmail",

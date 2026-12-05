@@ -78,3 +78,108 @@ describe("EmailInvoiceAction", () => {
     expect(title).not.toMatch(/automatic/i);
   });
 });
+
+/** IF-8b - the business CC list: every send asks first, shows who is copied, and may drop one address for this send. */
+describe("EmailInvoiceAction with a CC list (IF-8b)", () => {
+  const CC = ["owner@shop.test", "books@shop.test"];
+
+  it("a first send with a CC list opens the dialog (CC: both) instead of sending at once", () => {
+    const onSend = jest.fn();
+    renderWithProviders(
+      <EmailInvoiceAction lockedLabel="x" onSend={onSend} ccRecipients={CC} to="buyer@acme.test" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Email the invoice to buyer@acme.test.");
+    expect(dialog).toHaveTextContent("CC:");
+    expect(dialog).toHaveTextContent("owner@shop.test");
+    expect(dialog).toHaveTextContent("books@shop.test");
+  });
+
+  it("Send in the dialog sends with nothing removed", () => {
+    const onSend = jest.fn();
+    renderWithProviders(
+      <EmailInvoiceAction lockedLabel="x" onSend={onSend} ccRecipients={CC} to="buyer@acme.test" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Send" }).pop()!);
+    expect(onSend).toHaveBeenCalledWith([]);
+  });
+
+  it("dropping one address sends the drop list, and Add back undoes it", () => {
+    const onSend = jest.fn();
+    renderWithProviders(
+      <EmailInvoiceAction lockedLabel="x" onSend={onSend} ccRecipients={CC} to="buyer@acme.test" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Don't copy books@shop.test on this send" }),
+    );
+    expect(screen.getByText(/Not copied on this send/)).toHaveTextContent("books@shop.test");
+    fireEvent.click(screen.getAllByRole("button", { name: "Send" }).pop()!);
+    expect(onSend).toHaveBeenCalledWith(["books@shop.test"]);
+  });
+
+  it("Cancel sends nothing, and the next opening starts from the saved list again", () => {
+    const onSend = jest.fn();
+    renderWithProviders(
+      <EmailInvoiceAction lockedLabel="x" onSend={onSend} ccRecipients={CC} to="buyer@acme.test" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Don't copy books@shop.test on this send" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.queryByText(/Not copied on this send/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Don't copy books@shop.test on this send" }),
+    ).toBeInTheDocument();
+  });
+
+  it("the customer's own address in the list is not shown as a CC", () => {
+    renderWithProviders(
+      <EmailInvoiceAction
+        lockedLabel="x"
+        onSend={jest.fn()}
+        ccRecipients={["Buyer@Acme.test", "books@shop.test"]}
+        to="buyer@acme.test"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Buyer@Acme.test");
+    expect(screen.getByRole("dialog")).toHaveTextContent("books@shop.test");
+  });
+
+  it("a list that is only the customer's own address changes nothing: one click, no dialog", () => {
+    const onSend = jest.fn();
+    renderWithProviders(
+      <EmailInvoiceAction
+        lockedLabel="x"
+        onSend={onSend}
+        ccRecipients={["buyer@acme.test"]}
+        to="buyer@acme.test"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("an Email again for a changed invoice keeps its sentence and adds the CC line", () => {
+    renderWithProviders(
+      <EmailInvoiceAction
+        sendState={changed}
+        lockedLabel="x"
+        onSend={jest.fn()}
+        ccRecipients={CC}
+        to="buyer@acme.test"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Email again" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(/It has changed since it was sent/);
+    expect(screen.getByRole("dialog")).toHaveTextContent("owner@shop.test");
+  });
+});

@@ -604,11 +604,18 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
   return useMutation<
     SendInvoiceEmailResult,
     Error,
-    { id: string; email?: string; variant?: InvoicePdfVariant }
+    { id: string; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ id, email, variant }) =>
-      apiClient.post(`/invoices/${id}/send-email`, { email, variant }).then((r) => r.data),
+    mutationFn: ({ id, email, variant, ccRemove }) =>
+      apiClient
+        .post(`/invoices/${id}/send-email`, {
+          email,
+          variant,
+          // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
+          ...(ccRemove?.length ? { ccRemove } : {}),
+        })
+        .then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },

@@ -33,6 +33,7 @@ import { EncryptionService } from "../common/encryption.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { PREFERENCE_KEYS } from "../users/dto/update-preferences.dto";
 import { NAV_LAYOUT_CONFIG_KEY } from "./nav-layout-settings";
+import { INVOICE_CC_AUTOMATIC_CONFIG_KEY, INVOICE_CC_RECIPIENTS_CONFIG_KEY } from "./invoice-cc";
 import { QUICK_KEYS_CONFIG_KEY } from "./quick-keys-settings";
 import { TOBACCO_EXCLUDE_KEY } from "../analytics/analytics.service";
 import {
@@ -507,6 +508,9 @@ describe("settings registry — structural source scan of every SystemConfig wri
       "INVOICE_LAYOUT_KEYS.hideOriginalPrice": [INVOICE_LAYOUT_KEYS.hideOriginalPrice],
       "INVOICE_LAYOUT_KEYS.hidePerPiece": [INVOICE_LAYOUT_KEYS.hidePerPiece],
       "INVOICE_LAYOUT_KEYS.hideAmountPaid": [INVOICE_LAYOUT_KEYS.hideAmountPaid],
+      // IF-8b: the business CC list and its automatic-sends switch (constants from ./invoice-cc)
+      INVOICE_CC_RECIPIENTS_CONFIG_KEY: [INVOICE_CC_RECIPIENTS_CONFIG_KEY],
+      INVOICE_CC_AUTOMATIC_CONFIG_KEY: [INVOICE_CC_AUTOMATIC_CONFIG_KEY],
       "INVOICE_LAYOUT_KEYS.hideBalanceDue": [INVOICE_LAYOUT_KEYS.hideBalanceDue],
       "INVOICE_LAYOUT_KEYS.showAccountBalance": [INVOICE_LAYOUT_KEYS.showAccountBalance],
       // IF-9b: the business default rows per page

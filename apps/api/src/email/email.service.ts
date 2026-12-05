@@ -1235,6 +1235,11 @@ export class EmailService {
      * customer's email: `sentTo` is the customer address it went to. Same body and attachments as the customer got.
      */
     staffCopy?: { sentTo: string };
+    /**
+     * IF-8b (PR 27): the business CC list, on the customer's INVOICE email only. Handed to `send` as is; the transport
+     * screens each address (IF-8a). Never set on a reminder or the private copy.
+     */
+    cc?: string[];
   }) {
     const businessName = await this.getTenantBusinessName();
     const baseSubject = params.completion
@@ -1258,6 +1263,7 @@ export class EmailService {
     return this.send({
       tenantId: tenantId ?? null,
       to: params.to,
+      ...(params.cc?.length && !copyOf && !params.isReminder ? { cc: params.cc } : {}),
       subject,
       html,
       text,
