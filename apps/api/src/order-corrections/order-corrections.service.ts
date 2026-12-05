@@ -3,6 +3,7 @@ import { CONFIRMED_PAYMENT, roundMoney } from "@routeflow/pricing";
 import { OrdersService } from "../orders/orders.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { loadAvailableCredit } from "../customers/available-credit";
 import { AuditService } from "../audit/audit.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
@@ -170,23 +171,19 @@ export class OrderCorrectionsService implements OnModuleInit {
         lines: i.items.length,
       })),
     };
+    // scan-ok: draft-payment-not-void -- an INVOICE status filter, not a payment filter
     const live = invoices.filter((i: any) => i.status !== "VOID");
     const custInvoices = await db.invoice.findMany({
       where: { customerId: order.customerId, status: { notIn: ["VOID", "DRAFT"] } },
       include: { payments: true },
-    });
-    const notes = await db.creditNote.findMany({
-      where: { customerId: order.customerId, status: "ISSUED" },
-      select: { amount: true, amountUsed: true },
     });
     const invoiceIds = invoices.map((i: any) => i.id);
     const side: Side = {
       customerBalance: two(
         custInvoices.reduce((s: number, i: any) => s + Number(i.total) - paidOf(i), 0),
       ),
-      customerCredit: two(
-        notes.reduce((s: number, n: any) => s + Number(n.amount) - Number(n.amountUsed), 0),
-      ),
+      // Display only; the one home of "what credit is available" (SA-1208 D7).
+      customerCredit: two((await loadAvailableCredit(db as never, order.customerId)).total),
       creditNotes: await db.creditNote.count({ where: { customerId: order.customerId } }),
       commissionRows: await db.commissionAccrual.count({
         where: { invoiceId: { in: invoiceIds } },
