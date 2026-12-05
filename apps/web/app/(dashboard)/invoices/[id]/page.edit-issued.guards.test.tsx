@@ -91,9 +91,10 @@ describe("IF-2.13 guards: the detail screen as today", () => {
   });
 
   it("switch off: the screen as today", () => {
-    mockInvoice = { ...base, status: "SENT", issuedEditOn: false };
+    mockInvoice = { ...base, status: "SENT", issuedEditOn: false, revisionCount: 2 };
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.queryByRole("link", { name: /^edit/i })).toBeNull();
+    expect(screen.queryByText(/Revision history/)).toBeNull();
   });
 
   it("DRAFT unchanged: Edit shows on a draft", () => {

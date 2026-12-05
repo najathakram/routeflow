@@ -77,6 +77,7 @@ import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
 import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
@@ -1312,6 +1313,9 @@ export default function InvoiceDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
+  // IF-2.13: the history read needs FINANCE or ORDERS; with both off the row is not offered.
+  const deniedGroups = useDeniedGroups();
+  const revisionRowAllowed = !(deniedGroups.includes("FINANCE") && deniedGroups.includes("ORDERS"));
   const savedIssued = useSearchParams()?.get("saved") === "issued"; // IF-2.13: just saved an issued edit
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -2062,8 +2066,9 @@ export default function InvoiceDetailPage() {
             show={savedIssued && invoice.sendState?.state === "changedSinceSent"}
             sending={sendInvoiceEmail.isPending}
             onSend={handleSend}
+            onNotNow={() => router.replace(`/invoices/${id}`)}
           />
-          {isStaff && (
+          {isStaff && issuedEditOn && revisionRowAllowed && (
             <InvoiceRevisionHistory invoiceId={invoice.id} count={invoice.revisionCount ?? 0} />
           )}
           <p className="mt-1 text-sm text-navy/70">

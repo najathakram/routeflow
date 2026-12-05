@@ -29,6 +29,7 @@ describe("readInvoiceRevisions: who made each edit (IF-2.13)", () => {
       [null, false],
     ]);
     expect(db.user.findMany).toHaveBeenCalledTimes(1);
+    expect(db.user.findMany.mock.calls[0][0].where.deletedAt).toBeNull();
     expect(JSON.stringify(out)).not.toContain("Support Person");
   });
 });

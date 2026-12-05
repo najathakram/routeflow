@@ -38,14 +38,14 @@ const monthOf = (periodKey: string | null) => {
 export function IssuedEditReview({
   preview,
   saving,
-  consentTotal,
+  consent,
   onSave,
   onBack,
 }: {
   preview: InvoiceEditPreview;
   saving: boolean;
-  /** Set when the server asked for consent: the total the save would be made at. */
-  consentTotal?: number | null;
+  /** Set when the server asked for consent: its own figures, shown and echoed, never computed here. */
+  consent?: { storedTotal: number; newTotal: number; cause?: string } | null;
   onSave: () => void;
   onBack: () => void;
 }) {
@@ -67,6 +67,13 @@ export function IssuedEditReview({
       )}
       {preview.route === "through_order" && (
         <p className="text-sm text-navy">This invoice changes through its order.</p>
+      )}
+      {canSave && consent && (
+        <p className="text-sm text-navy">
+          This invoice&apos;s total was set{" "}
+          {consent.cause === "OLDER_TAX" ? "at an older tax rate" : "by hand"}:{" "}
+          {fmt(consent.storedTotal)} now becomes {fmt(consent.newTotal)}.
+        </p>
       )}
       {canSave && (
         <dl className="grid grid-cols-2 gap-2 text-sm text-navy">
@@ -100,7 +107,7 @@ export function IssuedEditReview({
       <div className="flex gap-2">
         {canSave && (
           <Button onClick={onSave} loading={saving} disabled={saving}>
-            {consentTotal != null ? `Save at ${fmt(consentTotal)}` : "Save changes"}
+            {consent ? `Save at ${fmt(consent.newTotal)}` : "Save changes"}
           </Button>
         )}
         <Button variant="secondary" onClick={onBack} disabled={saving}>

@@ -175,4 +175,56 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(JSON.stringify(args)).not.toContain("SENTINEL");
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
   });
+
+  it("a save-time cut below paid shows the step's credit-note text from the body", async () => {
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({
+        response: {
+          status: 409,
+          data: { code: "INVOICE_TOTAL_BELOW_PAID", paid: 100, newTotal: 80, excess: 20 },
+        },
+      }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      screen.getByText(/Paid 100\.00\. The new total 80\.00 is 20\.00 less than that/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+
+  it("a save-time filed month shows the filed-month text", async () => {
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({
+        response: { status: 409, data: { code: "FILED_PERIOD_LOCKED", periodKey: "2026-11" } },
+      }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByText(/November 2026 is a filed tax month/)).toBeInTheDocument();
+  });
+
+  it("consent shows the server's sentence with its cause", async () => {
+    updateMutate.mockImplementationOnce((_d, o) =>
+      o.onError({
+        response: {
+          status: 409,
+          data: {
+            code: "INVOICE_EDIT_REFUSED",
+            reason: "TOTAL_NOT_FROM_LINES",
+            cause: "OLDER_TAX",
+            storedTotal: 99.99,
+            newTotal: 100,
+            storedTax: 0,
+            newTax: 0,
+          },
+        },
+      }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(/total was set at an older tax rate: 99\.99 now becomes 100\.00/),
+    ).toBeInTheDocument();
+  });
 });

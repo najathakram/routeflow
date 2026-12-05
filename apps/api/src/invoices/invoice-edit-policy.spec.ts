@@ -336,6 +336,15 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     );
   });
 
+  it("a non-admin operator still gets issuedEditOn = true, so the disabled item can show", async () => {
+    const on = dbOf({
+      systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "true" }) },
+    });
+    const out = await fieldsFor({ role: UserRole.OPERATOR }, "t1", on).run();
+    expect(out.issuedEditOn).toBe(true);
+    expect(out.editAction).toBeNull();
+  });
+
   it("a tenantless super admin is refused NOT_ADMIN before any read", async () => {
     const db = dbOf();
     const f = fieldsFor({ role: UserRole.SUPER_ADMIN }, null, db);

@@ -412,7 +412,13 @@ export default function EditInvoicePage() {
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
     null,
   );
-  const [consent, setConsent] = React.useState<Record<string, number> | null>(null);
+  const [consent, setConsent] = React.useState<{
+    storedTotal: number;
+    newTotal: number;
+    storedTax: number;
+    newTax: number;
+    cause?: string;
+  } | null>(null);
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
 
   // #2791: a pending-mirror draft can't be edited here (the API refuses by design — the order is the
@@ -757,6 +763,7 @@ export default function EditInvoicePage() {
           newTotal: body.newTotal,
           storedTax: body.storedTax,
           newTax: body.newTax,
+          cause: body.cause,
         });
         return;
       }
@@ -765,6 +772,27 @@ export default function EditInvoicePage() {
         title: "Can't save this change",
         description: invoiceEditRefusalCopy(body.reason),
         variant: "error",
+      });
+      return;
+    }
+    // The save found what the preview could not: show the step's own "add a credit note" / "filed month" text from the body.
+    if (review && body?.code === "INVOICE_TOTAL_BELOW_PAID") {
+      setReview({
+        ...review,
+        preview: {
+          ...review.preview,
+          route: "credit_note",
+          paid: body.paid,
+          totalAfter: body.newTotal,
+          excess: body.excess,
+        },
+      });
+      return;
+    }
+    if (review && body?.code === "FILED_PERIOD_LOCKED") {
+      setReview({
+        ...review,
+        preview: { ...review.preview, route: "dated_note", periodKey: body.periodKey },
       });
       return;
     }
@@ -782,7 +810,19 @@ export default function EditInvoicePage() {
   function saveDto(dto: any) {
     const issued = !!invoice && invoice.status !== "DRAFT";
     updateInvoice.mutate(
-      rw.attach(consent && issued ? { ...dto, acceptLineTotal: consent } : dto),
+      rw.attach(
+        consent && issued
+          ? {
+              ...dto,
+              acceptLineTotal: {
+                storedTotal: consent.storedTotal,
+                newTotal: consent.newTotal,
+                storedTax: consent.storedTax,
+                newTax: consent.newTax,
+              },
+            }
+          : dto,
+      ),
       {
         onSuccess: (saved) => {
           toast({
@@ -799,7 +839,13 @@ export default function EditInvoicePage() {
           );
         },
         onError: (err: any) => {
-          if (issued && err?.response?.data?.code === "INVOICE_EDIT_REFUSED")
+          const c = err?.response?.data?.code;
+          if (
+            issued &&
+            (c === "INVOICE_EDIT_REFUSED" ||
+              c === "INVOICE_TOTAL_BELOW_PAID" ||
+              c === "FILED_PERIOD_LOCKED")
+          )
             return issuedError(err);
           if (rw.handle(err, () => saveDto(dto))) return; // row 510
           if (isInvoiceStale(err)) {
@@ -903,7 +949,7 @@ export default function EditInvoicePage() {
       <IssuedEditReview
         preview={review.preview}
         saving={updateInvoice.isPending}
-        consentTotal={consent ? consent.newTotal : null}
+        consent={consent}
         onSave={() => saveDto(review.dto)}
         onBack={() => {
           setReview(null);

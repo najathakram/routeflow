@@ -10,6 +10,8 @@ let mockRole = "TENANT_ADMIN";
 let mockSearch = "";
 const mockSend = jest.fn();
 let mockRevisions: unknown[] = [];
+let mockDenied: string[] = [];
+const mockReplace = jest.fn();
 const mockPush = jest.fn();
 
 jest.mock("@/lib/auth-context", () => ({
@@ -23,7 +25,7 @@ jest.mock("@/lib/auth-context", () => ({
 }));
 
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
   useParams: () => ({ id: "inv-1" }),
   usePathname: () => "/invoices/inv-1",
   useSearchParams: () => new URLSearchParams(mockSearch),
@@ -51,6 +53,10 @@ jest.mock("@/lib/api/invoices", () => {
   };
 });
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
   useInvoiceRevisions: (_id: string, enabled: boolean) => ({
     data: enabled ? mockRevisions : undefined,
@@ -94,6 +100,8 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
     mockSearch = "";
     mockRole = "TENANT_ADMIN";
     mockRevisions = [];
+    mockDenied = [];
+    mockReplace.mockClear();
     mockSend.mockClear();
   });
 
@@ -171,5 +179,24 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
     mockInvoice = { ...base, sendState: { state: "sent" } };
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.queryByText("This invoice changed after it was emailed.")).toBeNull();
+  });
+
+  it("no history row when both FINANCE and ORDERS are off for the user", () => {
+    mockInvoice = { ...base, revisionCount: 2 };
+    mockDenied = ["FINANCE", "ORDERS"];
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.queryByText(/Revision history/)).toBeNull();
+  });
+
+  it("Not now clears the saved mark and sends nothing", async () => {
+    mockSearch = "saved=issued";
+    mockInvoice = { ...base, sendState: { state: "changedSinceSent" } };
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(
+      screen.getByText("Saved. The customer still has the earlier version."),
+    ).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Not now" }));
+    expect(mockReplace).toHaveBeenCalledWith("/invoices/inv-1");
+    expect(mockSend).not.toHaveBeenCalled();
   });
 });

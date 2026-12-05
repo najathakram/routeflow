@@ -46,7 +46,10 @@ export async function readInvoiceRevisions(
   const ids = [...new Set(rows.map((r) => r.userId).filter((v): v is string => !!v))];
   const users =
     ids.length && db.user
-      ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true } })
+      ? await db.user.findMany({
+          where: { id: { in: ids }, deletedAt: null },
+          select: { id: true, username: true },
+        })
       : [];
   const nameOf = new Map(users.map((u) => [u.id, u.username ?? null]));
   return rows.map((r, i) => {

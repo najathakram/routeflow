@@ -507,8 +507,8 @@ export async function invoiceStaffDetailFields(
       : null;
   // IF-2.13: the switch itself, so the web can open the issued editor only where the save agrees.
   const issuedEditOn =
-    admin &&
     inv.status !== InvoiceStatus.DRAFT &&
+    !!prisma.getTenantId() &&
     (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
   return {
     ...send,
