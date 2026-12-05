@@ -76,8 +76,8 @@ afterEach(() => seedSession(null));
 const STAFF_RIBBON: Record<string, string> = {
   SENT: "bg-blue-600 text-white",
   VIEWED: "bg-blue-600 text-white",
-  PARTIAL: "bg-amber-600 text-white",
-  PAID: "bg-green-600 text-white",
+  PARTIAL: "bg-amber-700 text-white",
+  PAID: "bg-green-700 text-white",
   OVERDUE: "bg-red-600 text-white",
   VOID: "bg-gray-500 text-white",
   WRITTEN_OFF: "bg-stone-500 text-white",
