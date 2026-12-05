@@ -1,4 +1,4 @@
-import type { RevenuePeriod } from "@routeflow/types";
+import type { DiscountTaxBaseValue, RevenuePeriod } from "@routeflow/types";
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -376,6 +376,8 @@ export function useAdminCustomer(id: string) {
 // ─── Invoices (Admin) ─────────────────────────────────────────────────────────
 
 export interface AdminInvoice {
+  /** C-10 (SA-1141 R7): the server-stamped discount tax base; absent on an older server = LEGACY. */
+  discountTaxBase?: DiscountTaxBaseValue;
   /** H4: sent back as `expectedUpdatedAt` on PATCH /invoices/:id (409 INVOICE_STALE when behind). */
   updatedAt?: string;
   id: string;

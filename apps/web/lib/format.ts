@@ -34,6 +34,20 @@ export function formatDate(value: string | Date | null | undefined): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** A real timestamp with its time, in the viewer's timezone: "Dec 2, 2026, 3:04 PM". Same caveat as `formatDate`. */
+export function formatDateTime(value: string | Date | null | undefined): string {
+  if (!value) return "—";
+  const d = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /** "PARTIALLY_DELIVERED" → "Partially Delivered". */
 export function humanizeEnum(value: string | null | undefined): string {
   if (!value) return "";

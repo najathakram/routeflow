@@ -241,8 +241,10 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
    * delivered 8 (the order door refuses a cut below the delivered figure, `assertQtyNotBelowDelivered`, so the admin's
    * cut to 8 bills what left) and B 10; its SENT invoice (total 200), CN1 ISSUED with one item {line A, qty 2, $20}, and one live return item
    * citing line A, qty 1.
+   * B1600 `deposit`: the same lines on a PENDING deposit-collect order (nothing delivered, no evidence rows) and its
+   * SENT 50% deposit mirror, the invoice `reconcileOrderDraftInvoice` rebuilds on every order edit.
    */
-  async function seed() {
+  async function seed(opts: { deposit?: boolean } = {}) {
     tenantSeq += 1;
     const slug = assertTestTenant(
       `qa-b1594-${RUN}-${tenantSeq}`,
@@ -272,9 +274,15 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
       });
     const [pA, pB] = [await product("A"), await product("B")];
     const order = await prisma.order.create({
-      data: { customerId: customer.id, status: "DELIVERED", subtotal: 200, total: 200, tenantId },
+      data: {
+        customerId: customer.id,
+        status: opts.deposit ? "PENDING" : "DELIVERED",
+        subtotal: 200,
+        total: 200,
+        tenantId,
+      },
     });
-    const delivered = (productId: string) => (productId === pA.id ? 8 : 10);
+    const delivered = (productId: string) => (opts.deposit ? 0 : productId === pA.id ? 8 : 10);
     const lines: { id: string; productId: string; name: string }[] = [];
     for (const p of [pA, pB]) {
       const li = await prisma.orderItem.create({
@@ -282,7 +290,7 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
           tenantId,
           orderId: order.id,
           productId: p.id,
-          status: "DELIVERED",
+          status: opts.deposit ? "PENDING" : "DELIVERED",
           qty: 10,
           deliveredQty: delivered(p.id),
           invoicedQty: 10,
@@ -291,6 +299,7 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
         },
       });
       lines.push({ id: li.id, productId: p.id, name: p.name });
+      if (opts.deposit) continue; // nothing has left
       await prisma.deliveryMutation.create({
         data: {
           tenantId,
@@ -329,6 +338,7 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
         status: "SENT",
         subtotal: 200,
         total: 200,
+        ...(opts.deposit ? { depositPercent: 50 } : {}),
         items: {
           create: lines.map((l) => ({
             tenantId,
@@ -394,6 +404,7 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
       customerId: customer.id,
       order,
       lineA: lines[0],
+      lineB: lines[1],
       invoice,
       invLineA,
       cnItemId: cn1.items[0].id,
@@ -507,5 +518,41 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
     });
     const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
     expect(Number(inv.total)).toBe(Number(before.total));
+  }, 90_000);
+
+  it("REG-B1600 live order door: a deposit-collect order with a credited line A, edited on line B, keeps the credit citing A, and a second credit for A's full subtotal is refused CREDIT_NOTE_OVER_HEADROOM", async () => {
+    const s = await seed({ deposit: true });
+    await tenantCtx.run(s.tenantId, () =>
+      orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: false, items: [{ id: s.lineB.id, qty: 8 }] },
+        s.principal,
+      ),
+    );
+    const live = await liveLineA(s);
+    const liveB = await prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id, orderItemId: s.lineB.id },
+    });
+    expect(Number(liveB.qty)).toBe(8); // the edit reached the deposit mirror
+    const cnItem = await prisma.creditNoteItem.findUniqueOrThrow({ where: { id: s.cnItemId } });
+    const retItem = await prisma.returnItem.findUniqueOrThrow({ where: { id: s.returnItemId } });
+    // wrong value before B1600: both cite the deleted id (the reconcile rotated A too)
+    expect({ cn: cnItem.invoiceItemId, ret: retItem.sourceInvoiceItemId }).toEqual({
+      cn: live.id,
+      ret: live.id,
+    });
+    expect(live.id).toBe(s.invLineA.id); // A is kept as the same row, not re-created and re-pointed
+    const second = tenantCtx.run(s.tenantId, () =>
+      creditNotes.create({
+        customerId: s.customerId,
+        invoiceId: s.invoice.id,
+        amount: 100,
+        items: [{ invoiceItemId: live.id, amount: 100, qty: 10 }],
+      } as any),
+    );
+    // $20 prior on A's $100 line: $80 left. Wrong value before B1600: accepted
+    await expect(second).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "CREDIT_NOTE_OVER_HEADROOM" }),
+    });
   }, 90_000);
 });

@@ -12,18 +12,15 @@ import {
   useUploadPaymentImage,
   type StandalonePaymentDto,
 } from "@/lib/api/invoices";
-import {
-  allocationsOfPlan,
-  isPlanConflict,
-  usePaymentPreview,
-  useRedrawFromConflict,
-  type PaymentPreviewRequest,
-} from "@/lib/api/payment-preview";
+import { allocationsOfPlan } from "@/lib/api/payment-preview";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
-import { apiErrorCodeOf } from "@/lib/api/billing";
-import { useDebounce } from "@/lib/hooks/useDebounce";
-import { PaymentPlanTable } from "@/components/PaymentPlanTable";
-import { fmt } from "@/lib/formatting";
+import {
+  PaymentPlanSection,
+  handlePlanSaveError,
+  planBlocked,
+  shownPlan,
+  usePaymentPlanForm,
+} from "@/components/PaymentPlanSection";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import {
   PAYMENT_PHOTO_LATER_COPY,
@@ -35,9 +32,8 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
-import { API_ERROR_CODES, CREDIT_WORDS, staffMay, type PaymentPreviewPlan } from "@routeflow/types";
+import { staffMay } from "@routeflow/types";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
-import { roundMoney } from "@routeflow/pricing";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -50,8 +46,6 @@ const fieldCls =
 const BANK_DATE_LABEL = "Money received in bank";
 const BANK_DATE_HELP =
   "When the funds actually landed in your account — e.g. a post-dated check's clearing date. Leave blank if unknown.";
-
-const NO_HAND_SPLIT_COPY = "Amounts follow oldest invoice first. Ask an admin to change this.";
 
 export interface CustomerRecordPaymentModalProps {
   customerId: string;
@@ -126,31 +120,13 @@ export function CustomerRecordPaymentModal({
   // W-1503 A5: the plan is the server's. Typed amounts are pins; the rest spreads oldest first unless switched off.
   const deniedGroups = useDeniedGroups();
   const mayHand = staffMay(user?.role, "SPLIT_PAYMENT_BY_HAND", deniedGroups);
-  const [pins, setPins] = React.useState<Record<string, string>>({});
-  const [fillRest, setFillRest] = React.useState(true);
-  const typed = React.useMemo(() => ({ totalAmount, pins }), [totalAmount, pins]);
-  const settledInput = useDebounce(typed, 250);
-  const request: PaymentPreviewRequest = {
+  const form = usePaymentPlanForm({
     customerId,
-    totalAmount: roundMoney(Math.max(0, parseFloat(settledInput.totalAmount) || 0)),
-    pinned: Object.entries(settledInput.pins).map(([invoiceId, v]) => ({
-      invoiceId,
-      amount: roundMoney(parseFloat(v) || 0),
-    })),
-    fillRest: mayHand ? fillRest : true,
+    totalAmount,
+    mayHand,
     scopeInvoiceIds: invoiceIds ?? (focusInvoiceId && !mayHand ? [focusInvoiceId] : undefined),
-  };
-  const preview = usePaymentPreview(request);
-  const redraw = useRedrawFromConflict();
-  // The last plan that could be made stays on screen under a refusal (a pin above its balance, pins over the total).
-  const [plan, setPlan] = React.useState<PaymentPreviewPlan | null>(null);
-  React.useEffect(() => {
-    if (preview.data?.ok) setPlan(preview.data);
-  }, [preview.data]);
-  const refusal = preview.data && !preview.data.ok ? preview.data : null;
-  // A save sends the plan of exactly what is on screen: never while a newer one is still loading.
-  const ready =
-    !!preview.data && !preview.isFetching && !preview.isPlaceholderData && settledInput === typed;
+  });
+  const { plan, request, excess, setPins } = form;
 
   // Row 661: once the first plan lands, the amount starts at the focused invoice's balance (a later edit is the user's).
   const focusSeeded = React.useRef(false);
@@ -161,15 +137,10 @@ export function CustomerRecordPaymentModal({
     if (!focus) return;
     setTotalAmount(String(focus.balanceBefore));
     if (mayHand) setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
-  }, [plan, focusInvoiceId, mayHand]);
+  }, [plan, focusInvoiceId, mayHand, setPins]);
 
-  const total = parseFloat(totalAmount) || 0;
-  const excess = plan?.excess ?? 0;
-  const overTotal = refusal?.code === "PINS_OVER_TOTAL";
-  const needsTwo = !!plan?.truncated && total > plan.placeable + 0.001;
-  const blocked = !ready || !plan || !!refusal || needsTwo || statusCheck.unknown;
-  const pin = (invoiceId: string, value: string) =>
-    setPins((prev) => ({ ...prev, [invoiceId]: value }));
+  const { total } = form;
+  const blocked = planBlocked(form) || statusCheck.unknown;
 
   const handleSave = async (status: "DRAFT" | "PAID", recordAnyway = false) => {
     if (paymentKey.hasUnknown()) return; // SA-824: the status check comes before any new attempt
@@ -178,7 +149,7 @@ export function CustomerRecordPaymentModal({
       return;
     }
     // The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render.
-    const shown = preview.data?.ok ? preview.data : null;
+    const shown = shownPlan(form);
     if (blocked || !shown) return;
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
@@ -230,20 +201,8 @@ export function CustomerRecordPaymentModal({
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      // M1-09: balances or open invoices moved since the preview. Nothing was recorded; the table redraws in place.
-      if (isPlanConflict(err)) {
-        redraw(request, err);
-        toast({
-          title: "The balances changed",
-          description: "Nothing was recorded. Check the updated amounts and save again.",
-          variant: "info",
-        });
-        return;
-      }
-      if (apiErrorCodeOf(err) === API_ERROR_CODES.HAND_ALLOCATION_NOT_ALLOWED) {
-        toast({ title: "Payment not recorded", description: NO_HAND_SPLIT_COPY, variant: "error" });
-        return;
-      }
+      // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
+      if (handlePlanSaveError(form, err, toast)) return;
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
       if (toastDuplicatePaymentRef(err, toast, user?.role, () => void handleSave(status, true)))
         return;
@@ -395,89 +354,7 @@ export function CustomerRecordPaymentModal({
           </div>
 
           {/* Invoice allocation: the server's plan (W-1503 A5) */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-navy">Apply to Invoices</h3>
-              {mayHand && (
-                <button
-                  type="button"
-                  onClick={() => setPins({})}
-                  className="text-xs text-brand-500 hover:underline"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            {mayHand ? (
-              <label className="mb-2 flex items-center gap-2 text-sm text-navy">
-                <input
-                  type="checkbox"
-                  checked={fillRest}
-                  onChange={(e) => setFillRest(e.target.checked)}
-                />
-                Spread the rest oldest first
-              </label>
-            ) : (
-              <p className="mb-2 text-xs text-navy/70">{NO_HAND_SPLIT_COPY}</p>
-            )}
-            {preview.isError && !plan ? (
-              <p className="text-sm text-danger">
-                Could not load the open invoices.{" "}
-                <button type="button" onClick={() => void preview.refetch()} className="underline">
-                  Try again
-                </button>
-              </p>
-            ) : !plan ? (
-              <p className="text-sm text-navy/70">Loading open invoices…</p>
-            ) : plan.rows.length === 0 ? (
-              <p className="text-sm text-navy/70 italic">No unpaid invoices for this customer.</p>
-            ) : (
-              <PaymentPlanTable
-                plan={plan}
-                pins={pins}
-                mayHand={mayHand}
-                onPin={pin}
-                refusedInvoiceId={
-                  refusal?.code === "PIN_OVER_BALANCE" ? refusal.invoiceId : undefined
-                }
-              />
-            )}
-            {plan?.unconfirmed.map((u) => (
-              <p key={u.paymentId} className="mt-1 text-xs text-navy/60">
-                A {u.status.toLowerCase()} payment of {fmt(u.amount)} on{" "}
-                {plan.rows.find((r) => r.invoiceId === u.invoiceId)?.invoiceNumber} is not counted
-                yet.
-              </p>
-            ))}
-            {needsTwo && plan && (
-              <p className="mt-2 text-sm font-medium text-danger">
-                More open invoices than one payment can list. Record this as two payments: up to{" "}
-                {fmt(plan.placeable)} now, the rest after.
-              </p>
-            )}
-            <div className="mt-3 space-y-1 text-sm text-right">
-              <div className="flex justify-between text-navy/70">
-                <span>Allocated:</span>
-                <span>{fmt(plan?.allocated ?? 0)}</span>
-              </div>
-              <div className="flex justify-between text-navy/70">
-                <span>Total received:</span>
-                <span>{fmt(total)}</span>
-              </div>
-              {overTotal ? (
-                <div className="flex justify-between font-medium text-danger">
-                  <span>⚠ The amounts you set add up to more than the amount received</span>
-                </div>
-              ) : (
-                excess > 0.001 && (
-                  <div className="flex justify-between font-medium text-amber-600">
-                    <span>⚠ {CREDIT_WORDS.kept}:</span>
-                    <span>{fmt(excess)}</span>
-                  </div>
-                )
-              )}
-            </div>
-          </div>
+          <PaymentPlanSection form={form} />
         </div>
 
         <div className="px-6 pb-2">

@@ -124,6 +124,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.reopened", "optional", "Invoice reopened"],
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
+    ["invoice.terms-changed", "none", "Payment terms changed"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [

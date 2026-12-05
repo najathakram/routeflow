@@ -96,7 +96,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Who may see cost and margin (maySeeCost) | [`api`](api/landing-2026-11-30-w55.md) → `src/common/cost-fields.ts` |
 | Verify chain steps and timed runner | [`api`](api/landing-2026-11-30-w55.md) → `scripts/verify-chain.txt`, `scripts/verify-chain.mjs` |
 | CI Verify lanes and the final Verify gate | [`api`](api/landing-2026-11-30-w55.md) → `scripts/ci-lanes.mjs` |
-| Merge desk, review marks, fleet jobs | [`api`](api/landing-2026-11-30-w55.md) → `scripts/fleet/merge-desk.mjs` |
+| Merge desk, review queue, builder record | [`api`](api/landing-2026-12-02-desk.md) → `scripts/fleet/merge-desk.mjs` |
 | Fleet routines register and hook modes | [`api`](api/landing-2026-11-30-w55.md) → `.claude/routines/register.json`, `modes.json` |
 | Edit a paid or part-paid invoice in place (correctIssued, per-line credit) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-edit-policy.ts` `creditByLineOf` |
 | Issued-invoice edit DB harness (qa-* tenants) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/testing/issued-edit-db-harness.ts` |
@@ -137,6 +137,10 @@ Every row here is a pointer, not a description — open the linked file for the 
 | One "invoice line bills an order line" test | [`packages`](packages/landing-2026-12-04-b1659-b1660.md) → `orderLineTest` |
 | Undo a standard return refunded to credit (B1660 PR-2a) | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `returns/return-undo.ts` |
 | Read tree at a PR head | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `session-tree.mjs --at` |
+| Out-of-step check remembers its last run (B1659 P1) | [`api`](api/landing-2026-12-05-w60.md) → `src/invoices/out-of-step-report.job.ts` |
+| INV-1 writer rows and the AST pin (B1659 P3) | [`api`](api/landing-2026-12-05-w60.md) → `src/invoices/testing/inv1-paths.ts` |
+| Payment plan form on the finance payments page (W-1503 a5c) | [`web`](web/landing-2026-12-05-w60.md) → `components/PaymentPlanSection.tsx` |
+| Invoice and credit-note History panel (W-1504) | [`web`](web/landing-2026-12-05-w60.md) → `components/audit/AuditHistoryPanel.tsx` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →

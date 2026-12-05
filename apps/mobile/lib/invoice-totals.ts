@@ -1,28 +1,27 @@
-import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
+import {
+  computeInvoiceTotals as sharedInvoiceTotals,
+  type DiscountTaxBase,
+} from "@routeflow/pricing";
 import type { CreateInvoiceItem } from "./api/invoices";
 
 /**
- * Client-side mirror of the SERVER's invoice money formula
- * (apps/api/src/invoices/invoices.service.ts:202-287, same math on the PATCH
- * items path at :2258-2320):
+ * The mobile invoice footer: the ONE shared formula, `computeInvoiceTotals` from `@routeflow/pricing` (the one the
+ * server's invoice writers and web's footers run through `sumInvoiceTotals`), reshaped for the builders.
  *
- *   lineSub  = roundMoney(computeLineSubtotal(line) − line.discount)
- *   subtotal = roundMoney(Σ lineSub)
- *   tax      = isTaxExempt ? 0 : roundMoney(Σ lineSub × line.taxRate)
- *   total    = roundMoney(subtotal − invoiceDiscount + shippingFee + tax)
+ * C-10: this was a hand mirror of the server's formula. It matched only while every invoice used the legacy discount
+ * base, so it silently kept "the invoice discount comes off after tax" for a PRE_TAX document. `discountBase` is now
+ * REQUIRED, as in the shared helper: a new invoice passes `newDocumentDiscountBase()`, an edit passes the invoice's
+ * wire field (`./discount-tax-base`).
  *
- * Deliberate consequences to preserve:
- *  - per-line discount comes off BEFORE tax (tax is charged on the discounted line);
- *  - the invoice-level discount comes off AFTER tax (it never shrinks the tax base);
- *  - shippingFee is a flat post-tax addend — never taxed, never in subtotal;
- *  - customer.isTaxExempt zeroes ALL tax (web's create preview gets this wrong —
- *    it shows tax the saved invoice won't have; we match the server instead);
- *  - rounding happens per line and once per aggregate, exactly like the server
- *    (web's create preview skips the per-line rounding; its edit preview doesn't).
+ * What the shared formula keeps:
+ *  - a per-line discount comes off BEFORE tax (tax is charged on the discounted line);
+ *  - LEGACY_POST_TAX: the invoice-level discount comes off after tax; PRE_TAX: it lowers the tax base pro rata;
+ *  - shippingFee is a flat post-tax addend, never taxed, never in subtotal;
+ *  - customer.isTaxExempt zeroes ALL tax;
+ *  - rounding per line and once per aggregate, exactly like the server.
  *
- * Known preview gap (shared with web): regulated products additionally get
- * per-category tax server-side (foldCategoryTax) from tracked-category rates
- * the client can't see, so the preview may under-show for those lines.
+ * Known preview gap (shared with web): regulated products also get a per-category tax server-side from
+ * tracked-category rates the builder does not pass, so the preview may under-show for those lines.
  */
 
 export interface InvoiceTotalsLine {
@@ -55,31 +54,38 @@ export function computeInvoiceTotals(input: {
   discount?: number;
   shippingFee?: number;
   isTaxExempt?: boolean;
+  /** SA-1141: where the invoice discount sits relative to tax. Required, never defaulted. */
+  discountBase: DiscountTaxBase;
 }): InvoiceTotals {
   const discount = input.discount ?? 0;
   const shippingFee = input.shippingFee ?? 0;
-  let subtotal = 0;
-  let taxAccum = 0;
-  let hasNegativeLine = false;
-  for (const line of input.lines) {
-    const before = computeLineSubtotal({
+  const t = sharedInvoiceTotals(
+    input.lines.map((line) => ({
       unitPrice: line.unitPrice,
       qty: line.qty,
       boxes: line.boxes ?? null,
       pieces: line.pieces ?? null,
       unitsPerBox: line.unitsPerBox ?? null,
       freeUnits: line.freeUnits ?? 0,
-    });
-    const lineSub = roundMoney(before - (line.discount ?? 0));
-    if (lineSub < 0) hasNegativeLine = true;
-    subtotal += lineSub;
-    // Tax on the POST-discount line subtotal (RF-079) — sum first, round once.
-    taxAccum += lineSub * (line.taxRate ?? 0);
-  }
-  subtotal = roundMoney(subtotal);
-  const taxTotal = input.isTaxExempt ? 0 : roundMoney(taxAccum);
-  const total = roundMoney(subtotal - discount + shippingFee + taxTotal);
-  return { subtotal, taxTotal, discount, shippingFee, total, hasNegativeLine };
+      discount: line.discount ?? 0,
+      // Each line carries its own rate (0 = untaxed), so no invoice-level rate is passed.
+      taxRate: line.taxRate ?? 0,
+    })),
+    {
+      discount,
+      shipping: shippingFee,
+      isTaxExempt: input.isTaxExempt === true,
+      discountBase: input.discountBase,
+    },
+  );
+  return {
+    subtotal: t.subtotal,
+    taxTotal: t.tax,
+    discount,
+    shippingFee,
+    total: t.total,
+    hasNegativeLine: t.lineTotals.some((lineTotal) => lineTotal < 0),
+  };
 }
 
 /**
