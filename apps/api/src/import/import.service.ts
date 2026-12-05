@@ -3217,7 +3217,6 @@ export class ImportService {
           if (to !== undefined) createdPlan[field] = { from: null, to };
         }
         if (fam) createdPlan.family = { from: null, to: fam.target.name };
-        // C6/S8, B1580 (informational, nothing written): a cost above the pack's Rate, the tiers a new variant takes
         const createNotes = await ladder.createRowNotes(this.prisma, {
           familyId: fam ? fam.target.id : null,
           dto,
