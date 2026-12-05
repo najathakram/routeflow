@@ -1,0 +1,100 @@
+"use client";
+
+import type { InvoiceEditPreview } from "@routeflow/types";
+import { Button } from "@routeflow/ui/web";
+
+/**
+ * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
+ * given; this file does no money arithmetic (issued-edit-no-client-money.test.ts pins that).
+ */
+const fmt = (n: number | null) => (n == null ? "-" : n.toFixed(2));
+const STATUS: Record<string, string> = {
+  DRAFT: "Draft",
+  SENT: "Sent",
+  VIEWED: "Viewed",
+  OVERDUE: "Overdue",
+  PARTIAL: "Part paid",
+  PAID: "Paid",
+};
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const monthOf = (periodKey: string | null) => {
+  const m = /^(\d{4})-(\d{2})$/.exec(periodKey ?? "");
+  return m ? `${MONTHS[Number(m[2]) - 1]} ${m[1]}` : "That month";
+};
+
+export function IssuedEditReview({
+  preview,
+  saving,
+  consentTotal,
+  onSave,
+  onBack,
+}: {
+  preview: InvoiceEditPreview;
+  saving: boolean;
+  /** Set when the server asked for consent: the total the save would be made at. */
+  consentTotal?: number | null;
+  onSave: () => void;
+  onBack: () => void;
+}) {
+  const canSave = preview.route === "in_place";
+  return (
+    <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
+      <h2 className="text-lg font-semibold text-navy">What changes</h2>
+      {preview.route === "credit_note" && (
+        <p className="text-sm text-navy">
+          Paid {fmt(preview.paid)}. The new total {fmt(preview.totalAfter)} is {fmt(preview.excess)}{" "}
+          less than that. Add a credit note for the difference instead.
+        </p>
+      )}
+      {preview.route === "dated_note" && (
+        <p className="text-sm text-navy">
+          {monthOf(preview.periodKey)} is a filed tax month, so this invoice can&apos;t be changed
+          in place.
+        </p>
+      )}
+      {preview.route === "through_order" && (
+        <p className="text-sm text-navy">This invoice changes through its order.</p>
+      )}
+      {canSave && (
+        <dl className="grid grid-cols-2 gap-2 text-sm text-navy">
+          <dt>Total</dt>
+          <dd>
+            {fmt(preview.totalBefore)} → {fmt(preview.totalAfter)}
+          </dd>
+          <dt>Paid</dt>
+          <dd>Paid {fmt(preview.paid)}</dd>
+          <dt>New balance</dt>
+          <dd>New balance {fmt(preview.balanceAfter)}</dd>
+          <dt>Status</dt>
+          <dd>{STATUS[preview.statusAfter ?? preview.statusBefore] ?? preview.statusBefore}</dd>
+        </dl>
+      )}
+      {canSave && preview.stockEffect.length > 0 && (
+        <p className="text-xs text-navy/70">Stock isn&apos;t changed by this edit.</p>
+      )}
+      <div className="flex gap-2">
+        {canSave && (
+          <Button onClick={onSave} loading={saving} disabled={saving}>
+            {consentTotal != null ? `Save at ${fmt(consentTotal)}` : "Save changes"}
+          </Button>
+        )}
+        <Button variant="secondary" onClick={onBack} disabled={saving}>
+          Back to editing
+        </Button>
+      </div>
+    </div>
+  );
+}

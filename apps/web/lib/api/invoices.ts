@@ -21,7 +21,12 @@ import {
   type DiscountTaxBaseValue,
 } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { FulfillPath } from "@routeflow/types";
+import type {
+  AcceptLineTotal,
+  InvoiceEditAction,
+  InvoiceEditBlocked,
+  FulfillPath,
+} from "@routeflow/types";
 import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -213,6 +218,11 @@ export interface Invoice {
   /** #2088: the tracked email state ("emailed, modified since" ...) and the pre-delivery lock; staff reads only. */
   sendState?: InvoiceSendState;
   sendLocked?: InvoiceSendLock | null;
+  /** IF-2.13: the server's edit decision for the viewing staff user (never derived here), the switch, and the money-edit count. */
+  editAction?: InvoiceEditAction | null;
+  editBlocked?: InvoiceEditBlocked | null;
+  issuedEditOn?: boolean;
+  revisionCount?: number;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. Never computed from a client clock. */
   discountTaxBase?: DiscountTaxBaseValue;
   customerId: string;
@@ -455,9 +465,8 @@ export interface CreateInvoiceDto extends RestrictionAck {
    */
   paymentTermsLabel?: string;
   /** Deliberately minimal deposit schedule (Tier 1): percent of the total due
-   *  by `depositDueDate`. The dollar amount is always derived server-side.
-   *  C-3: absent = the server applies the default deposit; null = staff cleared it. */
-  depositPercent?: number | null;
+   *  by `depositDueDate`. The dollar amount is always derived server-side. */
+  depositPercent?: number;
   depositDueDate?: string;
 }
 
@@ -512,6 +521,8 @@ export function useUpdateInvoice() {
         items?: UpdateInvoiceItem[];
         /** H4: the invoice's `updatedAt` when the editor opened it; behind the server's it is 409 INVOICE_STALE. */
         expectedUpdatedAt?: string;
+        /** IF-2.13: the server's own figures echoed from a 409 TOTAL_NOT_FROM_LINES, once the user agrees to save at them. */
+        acceptLineTotal?: AcceptLineTotal;
       }
   >({
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),

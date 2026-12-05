@@ -11,6 +11,7 @@ import { revisedAtByInvoice, revisedRowsOf } from "./invoice-detail-read";
 type RevisionsDb = {
   invoice: { findFirst(args: any): Promise<{ id: string } | null> };
   auditLog: { findMany(args: any): Promise<any[]> };
+  user?: { findMany(args: any): Promise<Array<{ id: string; username: string | null }>> };
 };
 
 const money = (v: unknown) => roundMoney(Number(v ?? 0));
@@ -41,10 +42,20 @@ export async function readInvoiceRevisions(
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: { userId: true, impersonatedBy: true, createdAt: true, meta: true },
   });
+  // IF-2.13: one tenant-scoped read names every editor; an unknown or removed user stays null (the screen says so).
+  const ids = [...new Set(rows.map((r) => r.userId).filter((v): v is string => !!v))];
+  const users =
+    ids.length && db.user
+      ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true } })
+      : [];
+  const nameOf = new Map(users.map((u) => [u.id, u.username ?? null]));
   return rows.map((r, i) => {
     const m = (r.meta ?? {}) as Record<string, any>;
     return {
       number: i + 1,
+      byName: r.userId ? (nameOf.get(r.userId) ?? null) : null,
+      // Only that support was involved; never the support user's name or id.
+      bySupport: !!r.impersonatedBy,
       at: new Date(r.createdAt).toISOString(),
       byUserId: r.userId ?? null,
       impersonatedBy: r.impersonatedBy ?? null,

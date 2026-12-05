@@ -1,0 +1,25 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import type { InvoiceEditPreview, InvoiceRevisionEntry } from "@routeflow/types";
+import { apiClient } from "../api-client";
+import type { CreateInvoiceDto, UpdateInvoiceItem } from "./invoices";
+
+/** IF-2.13: what an issued edit would change, from the server's planner; nothing is written. Fired by the Review step. */
+export function useInvoiceEditPreview() {
+  return useMutation<
+    InvoiceEditPreview,
+    Error,
+    { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & { items: UpdateInvoiceItem[] }
+  >({
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.post(`/invoices/${id}/edit-preview`, dto).then((r) => r.data),
+  });
+}
+
+/** IF-2.13: the invoice's revision history, read only when the panel opens. */
+export function useInvoiceRevisions(id: string, enabled: boolean) {
+  return useQuery<InvoiceRevisionEntry[]>({
+    queryKey: ["invoices", id, "revisions"],
+    queryFn: () => apiClient.get(`/invoices/${id}/revisions`).then((r) => r.data),
+    enabled,
+  });
+}
