@@ -472,7 +472,7 @@ export default function OrdersPage() {
   const [deleteConfirm, setDeleteConfirm] = React.useState(false);
   // REG-B2: cancelling voids the orders' linked invoices, so the bulk bar asks first.
   const [cancelConfirm, setCancelConfirm] = React.useState(false);
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedCustomerSearch);
   const [limit, setLimit] = React.useState(20);
   // URL-backed like the search, chips and page, so Back from an order (or a reload) keeps the sort.
   const [sortCol, sortDir, setSort] = useUrlSort(SORT_COLUMNS, "createdAt", "desc", writeParams);

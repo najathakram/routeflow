@@ -7,10 +7,14 @@ const must40 = (h) => {
   return h;
 };
 
-export function runLine({ n, head, host, verdict }) {
+// What the tree was built from. Before the verdict, so the gate's `at <head> .* · PASS` still counts the line.
+const builtPart = (b) =>
+  !b ? "" : b.kind === "merge" ? ` · merge ${must40(b.sha).slice(0, 10)}` : " · merge none";
+
+export function runLine({ n, head, host, verdict, built }) {
   if (verdict !== "PASS" && verdict !== "FAIL")
     throw new Error(`verdict must be PASS or FAIL, got ${verdict}`);
-  return `BETA · #${Number(n)} at ${must40(head)} · ${host} · web ${BETA_WIDTHS.join("/")} · ${verdict}`;
+  return `BETA · #${Number(n)} at ${must40(head)} · ${host} · web ${BETA_WIDTHS.join("/")}${builtPart(built)} · ${verdict}`;
 }
 export function carryLine({ n, head, old }) {
   return `BETA · #${Number(n)} at ${must40(head)} · carry from ${must40(old).slice(0, 10)} · no UI change · PASS`;

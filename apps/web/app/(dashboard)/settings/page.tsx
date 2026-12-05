@@ -99,6 +99,7 @@ import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
 import { CreditAutoApplyCard } from "./_components/CreditAutoApplyCard";
 import { InvoiceStartModeCard } from "./_components/InvoiceStartModeCard";
+import { InvoiceCcCard } from "./_components/InvoiceCcCard"; // IF-8b
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
@@ -2928,20 +2929,17 @@ function InvoicingTab() {
           </div>
         </div>
       </Card>
-
       <InvoiceLayoutCard
         settings={invoiceSettings}
         pending={updateSettings.isPending ? updateSettings.variables : undefined}
         onToggle={updateSettings.mutate}
         disabled={isLoading || updateSettings.isPending}
       />
-
       <InvoiceNumberingCard />
-
       {canSetStartMode && <InvoiceStartModeCard />}
-
+      {canSetStartMode && <InvoiceCcCard />}{" "}
+      {/* IF-8b: the api takes the list from a tenant admin only */}
       <CreditAutoApplyCard />
-
       <Card title="Invoice defaults">
         <div className="space-y-4">
           <div>

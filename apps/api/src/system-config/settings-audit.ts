@@ -21,6 +21,8 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "settings.receiptFooter",
   "lists.defaultPageSize",
   "invoices.startMode",
+  "invoice.ccRecipients",
+  "invoice.ccAutomaticSends",
   "email.fromName",
   "email.fromEmail",
   "email.smtpHost",
