@@ -87,7 +87,7 @@ export function EmailInvoiceAction({
       </Button>
       {ccFailed && (
         <span className="inline-flex items-center gap-2 text-xs text-navy/70" role="alert">
-          Couldn't check who is copied on invoices.
+          Couldn&apos;t check who is copied on invoices.
           <Button size="sm" variant="secondary" onClick={() => onCcRetry?.()}>
             Try again
           </Button>

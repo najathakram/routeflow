@@ -248,7 +248,7 @@ export function SendInvoiceModal({
             <div className="px-1">
               {invoiceCc.isError && (
                 <p className="mb-1 text-xs text-navy/70" role="alert">
-                  Couldn't check who is copied on invoices.{" "}
+                  Couldn&apos;t check who is copied on invoices.{" "}
                   <button
                     type="button"
                     className="underline"
