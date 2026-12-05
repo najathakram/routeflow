@@ -5,3 +5,9 @@ export function runRecord(out, { host, dryRun, at }) {
   const { posted, ...rest } = out;
   return { at, host, dryRun: true, ...rest, posted: false, ...(posted ? { wouldPost: true } : {}) };
 }
+
+/** --no-carry skips the carry path so a dry run captures for real; it only means anything on a dry run. */
+export function allowCarry({ dryRun, noCarry }) {
+  if (noCarry && !dryRun) throw new Error("--no-carry is for --dry-run only");
+  return !noCarry;
+}

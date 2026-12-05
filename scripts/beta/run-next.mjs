@@ -11,7 +11,7 @@ import { capture, assertLogin } from "./capture.mjs";
 import { judge } from "./judge.mjs";
 import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
-import { runRecord } from "./record.mjs";
+import { runRecord, allowCarry } from "./record.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -103,7 +103,7 @@ ${t}`)
   const deps = { leak, headNow, comment, unclaim, requeue };
 
   const old = lastBetaPass(info.comments, n);
-  if (old) {
+  if (old && allowCarry({ dryRun: dry, noCarry: opts.noCarry })) {
     // MF2: the host checkout has neither commit yet; carryOrRerun fetches first and re-runs on any failure.
     const how = carryOrRerun(
       { n, old, head },
@@ -250,7 +250,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let out;
   try {
     if (dryRun && !arg("--pr")) throw new Error("--dry-run needs --pr <N>");
-    out = tick(host, { dryRun, pr: arg("--pr") });
+    out = tick(host, {
+      dryRun,
+      pr: arg("--pr"),
+      noCarry: process.argv.includes("--no-carry"),
+    });
   } catch (e) {
     out = { ran: true, error: String(e.message ?? e).slice(0, 300) };
   }

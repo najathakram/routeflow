@@ -18,3 +18,11 @@ test("a real run keeps its result and is marked dryRun:false", () => {
   assert.equal(r.dryRun, false);
   assert.equal("wouldPost" in r, false);
 });
+
+test("--no-carry skips the carry path on a dry run and is refused on a real run", async () => {
+  const { allowCarry } = await import("./record.mjs");
+  assert.equal(allowCarry({ dryRun: true, noCarry: true }), false);
+  assert.equal(allowCarry({ dryRun: true, noCarry: false }), true);
+  assert.equal(allowCarry({ dryRun: false, noCarry: false }), true);
+  assert.throws(() => allowCarry({ dryRun: false, noCarry: true }), /dry-run only/);
+});

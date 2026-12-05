@@ -18,3 +18,4 @@ Put one fenced block in the PR body. Rows run at 1440, 768 and 390 px on the `e2
 
 Run: `node scripts/beta/queue.mjs ensure-labels` once; then a host runs `node scripts/beta/run-next.mjs --host <mac-mini|r2-a>`.
 Host env: `BETA_LOGIN_USER`, `BETA_LOGIN_PASS` (`e2e_admin`, made by `apps/api/scripts/e2e-seed.js`, which the tick runs after `local:seed`: `local:seed` alone seeds only the `test` tenant). The MacBook is refused in code.
+Dry run: `run-next.mjs --host <h> --dry-run --pr <N>` prints the would-be comment and posts nothing. A PR that already has a BETA PASS is carried; add `--no-carry` (dry runs only) to seed, resolve and capture for real.
