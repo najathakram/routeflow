@@ -321,8 +321,50 @@ describeDb("split invoices take the next level of their parent's number", () => 
     );
   });
 
-  // T10 (duplicate) is moot: duplicate() refuses an order-linked invoice, so it can never mint a sub-number.
+  it("T7: a regulated sibling after a split keeps its -R suffix after the split number (<root>-1, <root>-1-R1)", async () => {
+    const s = await seedBoxedOrder();
+    const a = await bill(s);
+    const cat = await prisma.trackedCategory.create({
+      data: {
+        tenantId: s.tenantId,
+        name: `sn reg ${randomUUID().slice(0, 6)}`,
+        invoiceTreatment: "SEPARATE_INVOICE",
+      } as any,
+    });
+    const first = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.orderItemId } });
+    const product = await prisma.product.create({
+      data: {
+        name: `sn reg ${randomUUID().slice(0, 6)}`,
+        unit: "ea",
+        pricePerUnit: 5,
+        unitsPerBox: 1,
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+      } as any,
+    });
+    await prisma.orderItem.create({
+      data: {
+        orderId: s.orderId,
+        productId: product.id,
+        qty: 2,
+        boxes: 0,
+        pieces: 2,
+        unitsPerBox: 1,
+        unitPrice: 5,
+        subtotal: 10,
+        status: "CONFIRMED",
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+      } as any,
+    });
+    await prisma.orderItem.update({ where: { id: first.id }, data: { invoicedQty: 12 } });
+    await tenantCtx.run(s.tenantId, () => invoicesService.createInvoiceFromOrder(s.orderId));
+    const nums = (await numbersOf(s.orderId)).slice(1).sort();
+    expect(nums.length).toBeGreaterThanOrEqual(2);
+    expect(nums).toEqual([`${a.invoiceNumber}-1`, `${a.invoiceNumber}-1-R1`]);
+  });
 
+  // T10 (duplicate) stays unbuilt: duplicate() refuses an order-linked invoice, so it can never mint a sub-number.
   it("T11: a root minted last year keeps its year when split this year", async () => {
     const s = await seedBoxedOrder();
     await prisma.invoice.create({
