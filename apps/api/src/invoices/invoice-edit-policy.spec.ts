@@ -6,6 +6,7 @@ import {
   invoiceEditDecision,
   invoiceStaffDetailFields,
   loadInvoiceEditInputs,
+  readCorrectIssued,
   type InvoiceEditInputs,
 } from "./invoice-edit-policy";
 import { INVOICE_EDIT_BLOCK_REASONS } from "@routeflow/types";
@@ -330,10 +331,31 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     expect((await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", on).run()).issuedEditOn).toBe(
       true,
     );
-    const off = dbOf({ systemConfig: { findFirst: jest.fn().mockResolvedValue(null) } });
+    const off = dbOf({
+      systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "false" }) },
+    });
     expect((await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", off).run()).issuedEditOn).toBe(
       false,
     );
+    const absent = dbOf({ systemConfig: { findFirst: jest.fn().mockResolvedValue(null) } });
+    expect(
+      (await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", absent).run()).issuedEditOn,
+    ).toBe(true);
+  });
+
+  describe("readCorrectIssued: on unless the tenant says exactly \"false\"", () => {
+    const dbWith = (value: string | null) => ({
+      systemConfig: { findFirst: jest.fn().mockResolvedValue(value === null ? null : { value }) },
+    });
+    it.each([
+      [null, true],
+      ["true", true],
+      ["false", false],
+      ["FALSE", true],
+      ["", true],
+    ])("stored %p reads %p", async (stored, expected) => {
+      expect(await readCorrectIssued(dbWith(stored) as any, "t1")).toBe(expected);
+    });
   });
 
   it("a non-admin operator still gets issuedEditOn = true, so the disabled item can show", async () => {

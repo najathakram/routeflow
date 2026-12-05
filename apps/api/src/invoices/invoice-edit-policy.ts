@@ -36,12 +36,12 @@ import { roundQty } from "../common/invoiced-sales";
  *    FILED, PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
  * A DRAFT is judged by today's rule (an order's pending mirror edits on the order), unchanged.
  *
- * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on, PARTIAL and PAID are editable in place, a confirmed
+ * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on (the default; a tenant opts out with "false"), PARTIAL and PAID are editable in place, a confirmed
  * payment no longer refuses by itself, and CREDIT is judged per cited line (quantity, money and product) instead of
  * "any credit". Off, every answer is today's.
  */
 
-/** IF-2a: the tenant switch. On only for the exact string "true"; absent or anything else is off. */
+/** IF-2a: the tenant switch. On for every business unless it is stored as exactly "false"; absent means on (owner, 2026-12-05). */
 export const CORRECT_ISSUED_KEY = "invoices.correctIssued";
 
 /** Read the switch through the tenant-scoped client or the tenant transaction (never the base client). */
@@ -49,7 +49,7 @@ export async function readCorrectIssued(
   db: { systemConfig: { findFirst(args: any): Promise<{ value: string } | null> } },
   tenantId?: string | null,
 ): Promise<boolean> {
-  return (await configReaderOf(db, tenantId).get(CORRECT_ISSUED_KEY)) === "true";
+  return (await configReaderOf(db, tenantId).get(CORRECT_ISSUED_KEY)) !== "false";
 }
 
 /**
