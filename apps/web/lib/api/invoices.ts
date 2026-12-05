@@ -465,8 +465,9 @@ export interface CreateInvoiceDto extends RestrictionAck {
    */
   paymentTermsLabel?: string;
   /** Deliberately minimal deposit schedule (Tier 1): percent of the total due
-   *  by `depositDueDate`. The dollar amount is always derived server-side. */
-  depositPercent?: number;
+   *  by `depositDueDate`. The dollar amount is always derived server-side.
+   *  C-3: absent = the server applies the default deposit; null = staff cleared it. */
+  depositPercent?: number | null;
   depositDueDate?: string;
 }
 

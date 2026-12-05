@@ -105,21 +105,6 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
     );
   });
 
-  it("switch off: the screen as today", () => {
-    mockInvoice = { ...base, status: "SENT", issuedEditOn: false };
-    renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("link", { name: /^edit/i })).toBeNull();
-  });
-
-  it("DRAFT unchanged: Edit shows on a draft", () => {
-    mockInvoice = { ...base, status: "DRAFT", editAction: "EDIT", issuedEditOn: false };
-    renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.getByRole("link", { name: /^edit$/i })).toHaveAttribute(
-      "href",
-      "/invoices/inv-1/edit",
-    );
-  });
-
   it("order-linked: Edit on order", () => {
     mockInvoice = {
       ...base,

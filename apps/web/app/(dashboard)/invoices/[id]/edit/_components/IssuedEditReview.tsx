@@ -74,16 +74,28 @@ export function IssuedEditReview({
           <dd>
             {fmt(preview.totalBefore)} → {fmt(preview.totalAfter)}
           </dd>
+          {preview.taxDifference != null && preview.taxDifference !== 0 && (
+            <>
+              <dt>Tax</dt>
+              <dd>
+                {fmt(preview.taxBefore)} → {fmt(preview.taxAfter)}
+              </dd>
+            </>
+          )}
           <dt>Paid</dt>
-          <dd>Paid {fmt(preview.paid)}</dd>
+          <dd>{fmt(preview.paid)}</dd>
           <dt>New balance</dt>
-          <dd>New balance {fmt(preview.balanceAfter)}</dd>
+          <dd>{fmt(preview.balanceAfter)}</dd>
           <dt>Status</dt>
           <dd>{STATUS[preview.statusAfter ?? preview.statusBefore] ?? preview.statusBefore}</dd>
         </dl>
       )}
       {canSave && preview.stockEffect.length > 0 && (
-        <p className="text-xs text-navy/70">Stock isn&apos;t changed by this edit.</p>
+        <p className="text-xs text-navy/70">
+          {preview.stockOwner === "order"
+            ? "Stock stays with the order. This edit doesn't move it."
+            : "This invoice doesn't track stock, so nothing moves."}
+        </p>
       )}
       <div className="flex gap-2">
         {canSave && (

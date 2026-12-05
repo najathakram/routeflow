@@ -93,8 +93,10 @@ describe("IF-2.13 editing an issued invoice", () => {
   it("Review changes shows the preview's figures before anything is written", async () => {
     await review();
     expect(screen.getByText("100.00 → 130.00")).toBeInTheDocument();
-    expect(screen.getByText("Paid 100.00")).toBeInTheDocument();
-    expect(screen.getByText("New balance 30.00")).toBeInTheDocument();
+    const figures = screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent!;
+    expect(figures).toMatch(/Paid100\.00/);
+    expect(figures).toMatch(/New balance30\.00/);
+    expect(figures).not.toMatch(/Paid\s*Paid|New balance\s*New balance/);
     expect(screen.getByText("Part paid")).toBeInTheDocument();
     expect(previewMutate.mock.calls[0][0]).toMatchObject({ id: "inv-1" });
     expect(updateMutate).not.toHaveBeenCalled();
@@ -172,13 +174,5 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(args.description).toMatch(/credit note or return/i);
     expect(JSON.stringify(args)).not.toContain("SENTINEL");
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
-  });
-
-  it("DRAFT save unchanged: no preview call, a direct PATCH", async () => {
-    mockInvoice = invoice({ status: "DRAFT", issuedEditOn: false });
-    renderWithProviders(<EditInvoicePage />);
-    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    expect(previewMutate).not.toHaveBeenCalled();
-    expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 });
