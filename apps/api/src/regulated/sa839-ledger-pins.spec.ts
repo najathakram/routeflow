@@ -111,7 +111,7 @@ const SETTLE_SITES: Record<string, LockRow> = {
   // W-1504 PR-2: moved from invoices.service.ts (the service keeps a one-line delegator).
   "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": {
     locks: ["tx.invoice.updateMany("],
-    why: "caller-tx: the VOID claim write-locks the Invoice; every caller holds the Order first (WRAPPER_CALLERS.voidInvoiceCoreInTx, then .voidInvoiceInTx)",
+    why: "caller-tx: the VOID claim write-locks the Invoice. W-1504 PR-2: module-private, called only by voidInvoiceAndAuditInTx in the same file, the body of InvoicesService.voidInvoiceInTx, whose every caller holds the Order first (WRAPPER_CALLERS.voidInvoiceInTx)",
   },
   "invoices/invoices.service.ts#resyncInvoiceLedger": {
     locks: [],
@@ -137,9 +137,9 @@ const SETTLE_SITES: Record<string, LockRow> = {
     locks: ["releaseLiveOrderStockInTx(", "lockInvoiceRowsInOrder("],
     why: "as deleteAllCustomers",
   },
-  "returns/returns.service.ts#cancel": {
-    locks: ['FROM "Return"', "lockLedgerDocumentRows("],
-    why: "SA-839 F3: Return, then the Orders and Invoices of the return's ledger rows, id order",
+  "returns/returns.service.ts#undoReturnStockAndLedgerInTx": {
+    locks: [],
+    why: "B1660 PR-2a, moved out of cancel() line for line: caller-tx. Both callers hold Return, then the Orders and Invoices of the return's ledger rows, id order, and claim the row CANCELLED first (WRAPPER_CALLERS.undoReturnStockAndLedgerInTx)",
   },
   "returns/inline-returns.service.ts#cancel": {
     locks: ['FROM "Return"', "lockLedgerDocumentRows("],
@@ -156,12 +156,6 @@ const SETTLE_SITES: Record<string, LockRow> = {
 };
 
 const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
-  voidInvoiceCoreInTx: {
-    "invoices/invoices.service.ts#voidInvoiceInTx": {
-      locks: [],
-      why: "W-1504 PR-2: the service delegator, on its caller's tx (WRAPPER_CALLERS.voidInvoiceInTx hold the locks)",
-    },
-  },
   voidInvoiceInTx: {
     "invoices/invoices.service.ts#voidInvoice": {
       locks: ["lockInvoiceRow("],
@@ -197,6 +191,10 @@ const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
       locks: ["lockOrderRow("],
       why: "SA-962 row 721: the Order row is the creation tx's first statement; the settle follows the item create and the invoicedQty bump",
     },
+    "invoices/invoices.service.ts#fromOrderDeps": {
+      locks: [],
+      why: "B1659 C1: caller-tx, only the deps bag's ledger closure; UpdateFromOrderService runs it inside inOrderBillingTx (Order then its Invoices, SA-760 R-1) or on the order edit's own tx under its held Order row",
+    },
     "invoices/invoices.service.ts#followPartialPrices": {
       locks: ["inOrderBillingTx("],
       why: "B1461: the DRAFT-partial price follow binds the re-sync inside inOrderBillingTx (Order then its Invoices, SA-760 R-1), on that tx, for the apply only",
@@ -206,6 +204,20 @@ const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
     "returns/inline-returns.service.ts#cancel": {
       locks: ['FROM "Return"', "lockLedgerDocumentRows("],
       why: "the inline cancel's lock set includes the note's ledger rows",
+    },
+    "returns/return-undo.ts#undo": {
+      locks: ['FROM "Return"', "lockLedgerDocumentRows("],
+      why: "B1660 PR-2a: the standard undo copies the inline cancel's sequence, and its lock set includes the note's ledger rows",
+    },
+  },
+  undoReturnStockAndLedgerInTx: {
+    "returns/returns.service.ts#cancel": {
+      locks: ['FROM "Return"', "lockLedgerDocumentRows("],
+      why: "SA-839 F3: Return, then the Orders and Invoices of the return's ledger rows, id order",
+    },
+    "returns/return-undo.ts#undo": {
+      locks: ['FROM "Return"', "lockLedgerDocumentRows("],
+      why: "B1660 PR-2a: Return, then the Orders and Invoices of the return's, the memo's and its payments' ledger rows, id order",
     },
   },
 };

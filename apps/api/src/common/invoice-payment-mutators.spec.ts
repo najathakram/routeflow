@@ -55,13 +55,16 @@ interface Row {
 
 const TABLE: Row[] = [
   {
-    file: "invoices/invoices.service.ts",
+    // hygiene C1b: updatePayment / setCheckStatus moved here from invoices.service.ts (3 of master's mutators, with their
+    // assertEditDated / assertOpen markers). With W-1504 PR-2a (#4971) moving releaseWalletPaymentsInTx to
+    // invoice-void-tx.ts, the service holds none: master's 4 = 3 here + 1 in invoice-void-tx.ts. The void path's
+    // counterPay.assertPaymentOpen stays in the service (payment-void-tx.ts's guardedBy below still pins it).
+    file: "invoices/invoice-payments.ts",
     count: 3,
     guardMarkers: [
       "counterPay.lock",
       "counterPay.assertEditDated",
       "counterPay.assertOpen(tx, till, payment)",
-      "counterPay.assertPaymentOpen",
     ],
     mutators: [
       {

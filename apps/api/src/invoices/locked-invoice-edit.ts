@@ -7,6 +7,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
+import { assertInvoiceCurrent } from "./invoice-current";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
   invoiceEditDecision,
@@ -140,29 +141,8 @@ export function assertSameOrderLink(
   }
 }
 
-/**
- * H4: the editor's `expectedUpdatedAt` must equal the LOCKED invoice's updatedAt, else 409 INVOICE_STALE and
- * nothing is written (a second editor replaying an old form deleted the first editor's changes). Absent = a
- * legacy client: accepted for one release, reported through `onMissing` (a warn log) so it can be made required.
- */
-export function assertInvoiceCurrent(
-  invoice: { id?: string; updatedAt?: Date | string | null },
-  expected: string | null | undefined,
-  onMissing?: () => void,
-): void {
-  if (expected == null) {
-    onMissing?.();
-    return;
-  }
-  const current = invoice.updatedAt ? new Date(invoice.updatedAt).getTime() : NaN;
-  if (new Date(expected).getTime() !== current) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.INVOICE_STALE,
-      message:
-        "This invoice was changed by someone else since you opened it. Reload to see the latest, then re-apply your changes.",
-    });
-  }
-}
+/** H4: the invoice token check. Defined once in the leaf module ./invoice-current (R-1307); re-exported here. */
+export { assertInvoiceCurrent };
 
 /** H4: its own channel, so the count of token-less invoice saves is one grep before the token is required. */
 const staleTokenLogger = new Logger("InvoiceStaleToken");

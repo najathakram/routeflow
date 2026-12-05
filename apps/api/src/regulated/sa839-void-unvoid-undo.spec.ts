@@ -93,7 +93,13 @@ describe("SA-839: regulated ledger void / unvoid / undo (unit lane, real ledger)
           { provide: RouteFlowGateway, useValue: { emitCreditNoteCreated: jest.fn() } },
           { provide: CreditNotesService, useValue: { cancelStandaloneInTx } },
           { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(true) } },
-          { provide: InlineReturnsQuoteService, useValue: { priceInlineReturn: jest.fn() } },
+          {
+            provide: InlineReturnsQuoteService,
+            useValue: {
+              gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+              priceInlineReturn: jest.fn(),
+            },
+          },
           { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
         ],
       }).compile()
@@ -121,7 +127,12 @@ describe("SA-839: regulated ledger void / unvoid / undo (unit lane, real ledger)
 
   afterEach(() => jest.useRealTimers());
 
-  const voidInv = (id = "inv-1") => invoices.voidInvoiceInTx(w.prisma, id, "ord-1");
+  // W-1504 PR-2: the void takes its why (required); a system actor, no reason.
+  const SYSTEM_WHY = {
+    actor: { userId: null, impersonatedBy: null, via: "SYSTEM" as const },
+    reason: null,
+  };
+  const voidInv = (id = "inv-1") => invoices.voidInvoiceInTx(w.prisma, id, "ord-1", SYSTEM_WHY);
   const unvoid = (id = "inv-1") => invoices.unvoidInvoice(id);
 
   it("R1: void -> unvoid re-books the line (a new SALE in the unvoid's period)", async () => {

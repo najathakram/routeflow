@@ -22,7 +22,8 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *    this function (and adding its rules), never by rewriting a guard. PR-1c flips ROUTE (case 6) and RETURN (case 7).
  *
  * Cases, first hit wins:
- *  1 not a live delivered line: EDIT   2 unit line: UNIT   3 not a tenant admin / no tenant: ROLE
+ *  1 not a live delivered line: EDIT   2 unit line: UNIT (not on an invoice-led sale, IF-1S PR 6)
+ *  3 not a tenant admin / no tenant: ROLE
  *  3b (IF-1S) invoice-led, a caller who may correct the invoice but is not an admin, where an admin would get CORRECT:
  *     CORRECT (owner box 1), or BILL_ONLY when the business limits restocking to admins; otherwise ROLE
  *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
@@ -159,7 +160,9 @@ export function deliveredLineEditMode(
   facts: DeliveredLineFacts,
 ): LineEditDecision {
   if (!isLiveDeliveredLine(line)) return { mode: "EDIT" }; // 1
-  if (typeof line.unitLabel === "string" && line.unitLabel.trim() !== "") return locked("UNIT"); // 2
+  // 2 (IF-1S PR 6): an invoice-led sale corrects a unit line like any other, in pieces through its own pack snapshot.
+  const unitLine = typeof line.unitLabel === "string" && line.unitLabel.trim() !== "";
+  if (unitLine && !facts.invoiceLed) return locked("UNIT");
   if (!isAdminForCorrection(facts.role, facts.hasTenant)) {
     // 3: today's guards apply unchanged; an operator is also told who can correct, when an admin could.
     const asAdmin = deliveredLineEditMode(line, {
@@ -212,8 +215,8 @@ export function lineEditFields(d: LineEditDecision) {
 }
 
 /**
- * The facts a unit line needs (none): `deliveredLineEditMode` answers UNIT before it reads any of them. The unit-line
- * writer (unit-line-edit.ts) consults the decider with this, so its floor is judged by the same function.
+ * The facts of no order: `invoiceLed` false, so `deliveredLineEditMode` answers UNIT for a unit line before it reads any
+ * other. The unit-line writer (unit-line-edit.ts) falls back to it when its caller hands no per-line decisions.
  */
 export const NO_ORDER_FACTS: DeliveredLineFacts = {
   role: undefined,

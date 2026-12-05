@@ -127,9 +127,13 @@ describe("B986-7 Opus: uncoded refusals keep TODAY's server sentence (never a va
     expect(page).toContain("errorText={orderErrorText}");
     expect(tier).toContain("errorText(e)");
     expect(page).not.toMatch(/codedToastCopy\(e\)\s*\?\?\s*e\.message/);
+    // B1664: the cancel reads cancelToastCopy(err), which is the cancel-wording for the live-return-credit refusal and
+    // otherwise exactly codedToastCopy(err) (lib/order-cancel-copy.ts, pinned below), so the chain is unchanged.
     expect(page).toMatch(
-      /codedToastCopy\(err\)\s*\?\?\s*err\?\.response\?\.data\?\.message\s*\?\?\s*"Please try again, or refresh and check its invoices\."/,
+      /cancelToastCopy\(err\)\s*\?\?\s*err\?\.response\?\.data\?\.message\s*\?\?\s*"Please try again, or refresh and check its invoices\."/,
     );
+    const cancelCopy = read("lib/order-cancel-copy.ts");
+    expect(cancelCopy).toMatch(/cancelLiveReturnCopy\(err\)\s*\?\?\s*codedToastCopy\(err\)/);
     // the fulfillment refusal lives in OrderFulfilmentRow (extracted from the page)
     const row = read(`${D2}/orders/_components/OrderFulfilmentRow.tsx`);
     expect(row).toMatch(/codedToastCopy\(err\) \?\? err\?\.response\?\.data\?\.message/);

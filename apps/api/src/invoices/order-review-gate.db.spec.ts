@@ -226,6 +226,7 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
         orderId: order.id,
         productId: product.id,
         qty: 2,
+        invoicedQty: invoice ? 2 : 0, // B1659: a billed line carries its count, or the send judge reads the pair as out of step
         unitPrice: 25,
         subtotal: 50,
       },

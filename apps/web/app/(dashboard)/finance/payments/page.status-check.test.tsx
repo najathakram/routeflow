@@ -5,6 +5,7 @@ import {
   clearPaymentKeyRegistry,
   PAYMENT_PHOTO_LATER_COPY,
 } from "@routeflow/types/payment-submit-key";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
 
 /**
@@ -27,12 +28,17 @@ jest.mock("next/navigation", () => ({
 const mockPost = jest.fn();
 const mockGet = jest.fn();
 const mockResolve = jest.fn();
+const mockPreview = jest.fn(previewRoute(() => [])); // W-1503 A5c: the dialog's plan, kept apart from the save
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (...a: unknown[]) => mockGet(...a),
     // the by-key resolve is its own mock so the payment POSTs keep their call indices
     post: (url: string, ...a: unknown[]) =>
-      url.includes("/payments/by-key/") ? mockResolve(url, ...a) : mockPost(url, ...a),
+      url.includes("/payments/by-key/")
+        ? mockResolve(url, ...a)
+        : url === "/invoices/payments/preview"
+          ? mockPreview(url, ...a)
+          : mockPost(url, ...a),
   },
 }));
 
@@ -61,6 +67,7 @@ async function openModal() {
     target: { value: "cust-1" },
   });
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+  await planReady();
 }
 // the scope is the customer (writer + target): a reopened dialog resolves it when the customer is chosen
 const pickCustomer = async () => {

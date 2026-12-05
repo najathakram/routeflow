@@ -23,11 +23,14 @@ const TX_MARKER = /withAfterCommit\(|InTx\(|tenantTransaction\(|\$transaction\(/
 const TX_FILES = [
   "apps/api/src/invoices/correction/testing/invoice-led-db-harness.ts",
   "apps/api/src/invoices/delivered-reconcile.ts",
+  "apps/api/src/invoices/delivery-payment-writer.ts",
   "apps/api/src/invoices/draft-order-restrictions.ts",
   "apps/api/src/invoices/finalize-order-recompute.ts",
   "apps/api/src/invoices/invoice-create-replay.ts",
   "apps/api/src/invoices/invoice-draft-return.ts",
+  "apps/api/src/invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved here from invoices.service.ts
   "apps/api/src/invoices/invoice-send-snapshot.ts",
+  "apps/api/src/invoices/invoice-terms-edit.ts",
   "apps/api/src/invoices/invoice-void-tx.ts",
   "apps/api/src/invoices/invoice-write-off-backfill.ts",
   "apps/api/src/invoices/invoice-write-off.ts",
@@ -42,6 +45,7 @@ const TX_FILES = [
   "apps/api/src/invoices/payment-void-tx.ts",
   "apps/api/src/invoices/standalone-payment-writer.ts",
   "apps/api/src/invoices/to-collect.ts",
+  "apps/api/src/invoices/update-from-order.ts", // B1659 C1: the apply runs in inOrderBillingTx or the caller's tx
 ];
 
 /** The `on.pull_request.paths` globs of a workflow file (quoted list items, comments skipped). */
