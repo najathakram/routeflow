@@ -6,7 +6,8 @@ import { carryProductCategoryLabels } from "./invoice-line-grouping";
 import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
 
 /**
- * B297 PR4 (SA-734r2 R6): which of a draft's existing InvoiceItem rows a rebuild may KEEP in place.
+ * B297 PR4 (SA-734r2 R6): which of a draft's existing InvoiceItem rows a rebuild may KEEP in place. B1600: every
+ * order-derived rebuild (sibling, resync, order reconcile) goes through `rebuildKeptItems`.
  *
  * `rebuildSiblingDrafts` used to delete every order-derived line and re-create it under a NEW id, so the
  * regulated ledger's `invoiceItemId` pointers (void, price correction, the return bridge all key on it) could

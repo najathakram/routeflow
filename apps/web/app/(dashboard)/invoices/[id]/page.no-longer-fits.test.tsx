@@ -14,6 +14,11 @@ jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: jest.fn() }),
 }));
+// W-1504 R16: the staff-only History panel reads its own endpoint; this spec counts the page's other calls.
+jest.mock("@/lib/api/audit", () => ({
+  ...jest.requireActual("@/lib/api/audit"),
+  useAuditHistory: () => ({ isPending: true, isError: false }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   useParams: () => ({ id: "inv-1" }),

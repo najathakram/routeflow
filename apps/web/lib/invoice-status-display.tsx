@@ -45,7 +45,7 @@ export const INVOICE_STATUS_PILL_CLASS: Record<InvoiceStatusTone, string> = {
   warning: "bg-amber-100 text-amber-700",
   danger: "bg-red-100 text-red-700",
   success: "bg-green-100 text-green-700",
-  muted: "bg-gray-100 text-gray-400",
+  muted: "bg-gray-100 text-gray-600",
   stone: "bg-stone-100 text-stone-600",
 };
 
@@ -64,9 +64,9 @@ export const INVOICE_STATUS_BADGE_VARIANT: Record<InvoiceStatusTone, BadgeVarian
 export const INVOICE_STATUS_RIBBON_CLASS: Record<InvoiceStatusTone, string> = {
   neutral: "bg-gray-600 text-white",
   info: "bg-blue-600 text-white",
-  warning: "bg-amber-600 text-white",
+  warning: "bg-amber-700 text-white", // 12 px white text: amber-700 is 5.02:1 (amber-600 was 3.19:1, under AA)
   danger: "bg-red-600 text-white",
-  success: "bg-green-600 text-white",
+  success: "bg-green-700 text-white", // green-700 5.02:1 (green-600 was 3.30:1)
   muted: "bg-gray-500 text-white",
   stone: "bg-stone-500 text-white",
 };

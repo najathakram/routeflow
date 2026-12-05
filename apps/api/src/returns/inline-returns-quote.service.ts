@@ -42,6 +42,20 @@ import {
 } from "@routeflow/pricing";
 import { returnedPiecesByProduct } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
+import { takesNeverBilledFirst } from "./never-billed-split";
+import {
+  boxIntrosIn,
+  introsAfterLine,
+  packFactor,
+  packIntrosOf,
+  type PackIntroRow,
+} from "../products/pack-intro-undo";
+import {
+  frozenPiecesByProduct,
+  readNeverBilledGap,
+  takeNeverBilledPieces,
+  type NeverBilledGap,
+} from "./never-billed-gap";
 import { NO_RESTOCK_REASONS } from "./returns.service";
 import {
   lineTakeRefusal,
@@ -59,6 +73,7 @@ import {
   resolveReturnPackFactor,
   returnRequestPieces,
   totalChunks,
+  type AllocatedChunk,
   type CandidateInvoiceLine,
   type CreditOverride,
   type LastSale,
@@ -73,6 +88,7 @@ import type { InlineReturnInvoiceLine } from "@routeflow/types";
 import {
   canRefundRole,
   loadSourceInvoicesState,
+  lockRefundOrders,
   sourcesAreRefundable,
 } from "./inline-return-refund";
 import { assertWalkInCoveredBySale, resolveSourceSale } from "./inline-returns-source-sale";
@@ -355,10 +371,15 @@ export class InlineReturnsQuoteService {
     // SA-740: `defaultSourceOrderId` is the capture's carrying order, the source a WALK-IN return defaults to.
     // SA-1060 A-4: `editingOrderId` (the quote's order edit) is resolved into the invoices to leave out AFTER the buyer and driver
     // checks below, so those refusals never depend on it; an explicit `excludeInvoiceIds` wins and nothing is read.
+    // F8: `lockGapOrders` (the capture only) names the Order rows the capture already holds (its ONE id-sorted lock over the
+    // carrying, pinned and gap orders, `gapOrderIdsForCapture`); a gap order outside that set (a sale invoiced in between) is
+    // locked before its gap is read, so a capture and a truck receive (which holds that row) cannot both take one gap. The quote
+    // and the dry runs read unlocked.
     opts: {
       excludeInvoiceIds?: readonly string[];
       defaultSourceOrderId?: string | null;
       editingOrderId?: string;
+      lockGapOrders?: readonly string[];
     } = {},
   ): Promise<QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> }> {
     // Q5/§7: buyers keep the post-delivery request flow — never captured at order-entry
@@ -481,11 +502,16 @@ export class InlineReturnsQuoteService {
 
     const productMap = new Map(products.map((p) => [p.id, p]));
     const productUpbMap = new Map(products.map((p) => [p.id, p.unitsPerBox]));
+    // F8: every order whose invoice the matching read saw (newest first), a product line or not: a sale that delivered the
+    // product but dropped it from the bill still holds its never-billed pieces (B1531)
+    const seenOrderIds: string[] = [];
     const matchingSet = await this.fetchMatchingSet(db, dto.customerId, productIds, productUpbMap, {
       excludeInvoiceIds,
       sourceOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
+      seenOrderIds,
     });
+    const gapOrderIds = [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
 
     // S19: flag.units_prices_v2 only: the customer layer (null otherwise: master's tier below, byte for byte).
     const pc = await customerPricing(
@@ -523,18 +549,49 @@ export class InlineReturnsQuoteService {
     );
     const priorReturnedMap = new Map(priorReturnedByOrder.map((r) => [r.orderId, r.byProduct]));
 
+    // F8: each source order's never-billed gap, read once per quote (cached). On a capture no gap is read or taken outside its
+    // order's row lock: the capture's own sorted lock holds the expected set; one outside it is locked here first.
+    const lockedForGap = opts.lockGapOrders ? new Set(opts.lockGapOrders) : null;
+    const gapCache = new Map<string, Promise<NeverBilledGap>>();
+    const gapOf = (orderId: string): Promise<NeverBilledGap> => {
+      let g = gapCache.get(orderId);
+      if (!g) {
+        g = (async () => {
+          if (lockedForGap && !lockedForGap.has(orderId)) {
+            await lockRefundOrders(db, this.prisma.getTenantId(), [orderId]);
+            lockedForGap.add(orderId);
+          }
+          return readNeverBilledGap(db, orderId);
+        })();
+        gapCache.set(orderId, g);
+      }
+      return g;
+    };
+    // L-427: the billed supply leaves out what earlier returns froze as never billed (their pieces were never on the bill).
+    // One read finds the orders that have any; only those read their gap.
+    const frozenOrders = await this.ordersWithFrozenNeverBilled(db, distinctOrderIds);
+    const priorNeverBilled = new Map<string, Map<string, number>>();
+    for (const orderId of frozenOrders)
+      priorNeverBilled.set(orderId, frozenPiecesByProduct(await gapOf(orderId)));
+
     const remainingByKey: RemainingSupply[] = [];
     for (const [key, sold] of soldByOrderProduct) {
       const [sourceOrderId, productId] = key.split("::");
       const prior = priorReturnedMap.get(sourceOrderId)?.[productId];
       // An unclassifiable prior refuses THIS product's line below; the supply entry is inert.
       const priorReturned = prior && "pieces" in prior ? prior.pieces : 0;
+      const priorBilled = Math.max(
+        0,
+        priorReturned - (priorNeverBilled.get(sourceOrderId)?.get(productId) ?? 0),
+      );
       remainingByKey.push({
         sourceOrderId,
         productId,
-        remainingPieces: Math.max(0, sold - priorReturned),
+        remainingPieces: Math.max(0, sold - priorBilled),
       });
     }
+    // F8 + SA-1328 (widened): a driver's inline return takes never-billed pieces first; every other role is billed first.
+    const neverBilledFirst = takesNeverBilledFirst({ kind: "INLINE", capturedRole: user.role });
 
     const productBreakdown: Record<string, QuoteBreakdown> = {};
     const allChunks: PricedChunk[] = [];
@@ -692,6 +749,15 @@ export class InlineReturnsQuoteService {
             `page's standard return instead.`,
         });
       }
+      // B786: a matched line whose sold pack cannot be known (fetchMatchingSet) refuses rather than count at the live pack
+      if (matchingSet.some((l) => l.productId === item.productId && l.packUnknown)) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.INLINE_RETURN_PACK_UNKNOWN,
+          message:
+            `${productName}'s pack size is unknown — return these lines from the order ` +
+            `page's standard return instead.`,
+        });
+      }
       // A return typed as an explicit BOX count needs a real factor to convert to pieces —
       // an unknown factor must never silently multiply boxes by 0 and credit $0 for real
       // returned goods (the returnRequestPieces boxes*upb branch does exactly that when
@@ -718,12 +784,50 @@ export class InlineReturnsQuoteService {
         unitsPerBox: resolvedUnitsPerBox,
       });
 
-      const allocated = allocateReturnedPieces(
-        matchingSet,
-        remainingByKey,
-        item.productId,
-        requestedPieces,
-      );
+      // F8 (owner R3 = A): pieces that left on a matched sale but were never billed come back at 0.00 and go back in stock.
+      // They are taken from each source order's gap (newest sale first; the pinned sale alone when one is pinned) through the
+      // one take function. A driver takes them first; every other role takes them only from what is past the billed lines (the
+      // overflow).
+      const gapOrders = gapOrderIds;
+      const neverBilledTaken: Array<{ sourceOrderId: string; pieces: number }> = [];
+      const takeGap = async (want: number): Promise<number> => {
+        let left = want;
+        for (const orderId of gapOrders) {
+          if (!(left > 1e-6)) break;
+          const t = takeNeverBilledPieces(await gapOf(orderId), item.productId, left);
+          if (t > 0) {
+            neverBilledTaken.push({ sourceOrderId: orderId, pieces: t });
+            left -= t;
+          }
+        }
+        return want - left;
+      };
+      let allocated: AllocatedChunk[];
+      if (neverBilledFirst) {
+        const taken = await takeGap(requestedPieces);
+        allocated = allocateReturnedPieces(
+          matchingSet,
+          remainingByKey,
+          item.productId,
+          requestedPieces - taken,
+        );
+      } else {
+        allocated = allocateReturnedPieces(
+          matchingSet,
+          remainingByKey,
+          item.productId,
+          requestedPieces,
+        );
+        const over = allocated.find((c) => !c.line);
+        if (over) {
+          const taken = await takeGap(over.pieces);
+          const left = Math.round((over.pieces - taken) * 1000) / 1000;
+          allocated =
+            left > 1e-6
+              ? allocated.map((c) => (c === over ? { ...c, pieces: left } : c))
+              : allocated.filter((c) => c !== over);
+        }
+      }
       // SA-740: a walk-in never gets an unreferenced chunk (cash out with no sale behind it): over the sale is a 409.
       if (walkIn) assertWalkInCoveredBySale(item.productId, productName, allocated);
 
@@ -830,6 +934,23 @@ export class InlineReturnsQuoteService {
         return flag(result.chunk);
       });
 
+      // F8: the never-billed pieces, at 0.00 (no tax, no levy), restocked like any sold-before chunk. Sourced to the order whose
+      // gap they took and to no invoice line; the capture freezes them on `ReturnItem.neverBilledQty`.
+      const neverBilledChunks: PricedChunk[] = neverBilledTaken.map((n) => ({
+        sourceOrderId: n.sourceOrderId,
+        sourceInvoiceItemId: null,
+        sourceOrderItemId: null,
+        productId: item.productId,
+        pieces: n.pieces,
+        subtotal: 0,
+        taxAmount: 0,
+        categoryTax: 0,
+        priceSource: "SOURCE_INVOICE",
+        unitPrice: 0,
+        neverSold: false,
+        neverBilled: true,
+      }));
+      chunks.unshift(...neverBilledChunks);
       productBreakdown[item.productId] = totalChunks(chunks);
       allChunks.push(...chunks);
     }
@@ -934,6 +1055,77 @@ export class InlineReturnsQuoteService {
 
   /** §3.1's matching set: REAL_INVOICE_STATUSES ∪ non-VOID DRAFT of a DELIVERED/
    * PARTIALLY_DELIVERED order, within the sold window, newest invoice first. */
+  /**
+   * F8 (ROW_LOCK_ORDER, SA-893): the source orders a capture's pricing reads a never-billed gap from (the same source pin and
+   * matching read `priceInlineReturn` makes), read UNLOCKED before the capture's lock so the carrying, pinned and gap orders are
+   * taken in ONE id-sorted statement. Best effort: a refusal here is left to the priced read under the lock, which raises it.
+   */
+  async gapOrderIdsForCapture(
+    db: any,
+    dto: {
+      customerId: string;
+      items: ReadonlyArray<{ productId: string }>;
+      sourceOrderId?: string | null;
+    },
+    opts: { defaultSourceOrderId?: string | null } = {},
+  ): Promise<string[]> {
+    try {
+      const customer = await db.customer.findFirst({
+        where: { id: dto.customerId, deletedAt: null },
+        select: { id: true, isWalkIn: true },
+      });
+      if (!customer) return [];
+      const sourceOrderId = await resolveSourceSale(db, {
+        customerId: dto.customerId,
+        isWalkIn: customer.isWalkIn === true,
+        requested: dto.sourceOrderId ?? undefined,
+        defaultSourceOrderId: opts.defaultSourceOrderId,
+      });
+      const seenOrderIds: string[] = [];
+      const productIds = [...new Set(dto.items.map((i) => i.productId))];
+      await this.fetchMatchingSet(db, dto.customerId, productIds, new Map(), {
+        sourceOrderId,
+        seenOrderIds,
+      });
+      return [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * F8: the source orders (of `orderIds`) that already carry a frozen never-billed split: a STANDARD return on the order, or an
+   * INLINE item sourced to it. ONE read; only these orders read their full gap for the billed supply.
+   */
+  private async ordersWithFrozenNeverBilled(db: any, orderIds: string[]): Promise<string[]> {
+    if (orderIds.length === 0) return [];
+    const rows: any[] = await db.returnItem.findMany({
+      where: {
+        neverBilledQty: { not: null },
+        OR: [
+          {
+            return: {
+              orderId: { in: orderIds },
+              kind: "STANDARD",
+              status: { notIn: DEAD_RETURN_STATUSES },
+            },
+          },
+          {
+            sourceOrderId: { in: orderIds },
+            return: { kind: "INLINE", status: { notIn: DEAD_RETURN_STATUSES } },
+          },
+        ],
+      },
+      select: { sourceOrderId: true, return: { select: { orderId: true, kind: true } } },
+    });
+    const out = new Set<string>();
+    for (const r of rows) {
+      const id = r.return?.kind === "INLINE" ? r.sourceOrderId : r.return?.orderId;
+      if (id && orderIds.includes(id)) out.add(id);
+    }
+    return [...out].sort();
+  }
+
   private async fetchMatchingSet(
     db: ReturnType<PrismaService["forTenant"]>,
     customerId: string,
@@ -947,6 +1139,8 @@ export class InlineReturnsQuoteService {
       sourceOrderId?: string | null;
       // B905: also read the pieces each line already had credited by live INLINE returns (one constant read)
       withPriorCredits?: boolean;
+      // F8: filled with the order id of every invoice read, newest first (no extra read)
+      seenOrderIds?: string[];
     } = {},
   ): Promise<CandidateInvoiceLine[]> {
     const soldWindowDays =
@@ -997,16 +1191,28 @@ export class InlineReturnsQuoteService {
             promoFreeUnits: true,
             taxRate: true,
             categoryTaxAmount: true,
+            // B786 Amendment 1: the line's own date, against the product's pack introductions
+            createdAt: true,
+            // B786: the pack the ORDER line was sold at, the last fallback for a line that stored none
+            orderItem: { select: { unitsPerBox: true } },
           },
         },
       },
     });
 
     const lines: CandidateInvoiceLine[] = [];
+    // B786 Amendment 1: each product's pack introductions, read once and only for a line nothing else resolved
+    const introsByProduct = new Map<string, Promise<PackIntroRow[]>>();
+    const introsOf = (productId: string) => {
+      let p = introsByProduct.get(productId);
+      if (!p) introsByProduct.set(productId, (p = packIntrosOf(db as any, productId)));
+      return p;
+    };
     // every item id of every invoice read -> that invoice's shared `invoiceTaken` (see attachPriorCredits)
     const takenByItem = new Map<string, TakenAmounts>();
     for (const inv of invoices) {
       if (!inv.orderId) continue;
+      if (o.seenOrderIds && !o.seenOrderIds.includes(inv.orderId)) o.seenOrderIds.push(inv.orderId);
       const view = refundableInvoiceOf(inv);
       const invoiceTaken: TakenAmounts = { net: 0, tax: 0, categoryTax: 0 };
       for (const item of inv.items) takenByItem.set(item.id, invoiceTaken);
@@ -1020,15 +1226,28 @@ export class InlineReturnsQuoteService {
         // `update()` (invoices.service.ts:3500) can store a boxed line with unitsPerBox:
         // null, so first try recovering the pack from THIS line's own boxes/pieces/qty split
         // (SA-101(a)/SA-107 — a null-snapshot line still names its own pack via the split it
-        // was actually stored with) before falling back to the product's CURRENT unitsPerBox
-        // — same convention as the orders' category-tax fallback at
-        // invoices.service.ts:427-428. Resolved ONCE here and stored on the line itself so
+        // was actually stored with), then the pack the ORDER line was sold at. B786 (SA plan-w1475
+        // ruling 12-02): NEVER the product's CURRENT unitsPerBox; a repack after the sale would count
+        // the sold line at the new pack. Resolved ONCE here and stored on the line itself so
         // priceMatchedChunk and resolveReturnPackFactor's refusal set both see the same value.
-        const upb =
+        let upb: number | null =
           item.unitsPerBox ??
           packFromOwnSplit({ qty, boxes: item.boxes, pieces: item.pieces }) ??
-          productUpbMap.get(item.productId) ??
+          item.orderItem?.unitsPerBox ??
           null;
+        let packUnknown = false;
+        if (upb == null && item.boxes == null) {
+          // B786 Amendment 1 (SA plan-w1475): a pack answered after this line was written says what the line counted in
+          // (SA-1093: Boxes x N multiplies, a Pieces answer is 1). With no answer since, a product loose today is pieces and
+          // one packed above 1 today is unknown: the item loop refuses (409), never the live pack.
+          const livePack = Number(productUpbMap.get(item.productId) ?? 0);
+          const intros = await introsOf(item.productId);
+          if (intros.some((i) => i.at > item.createdAt)) {
+            upb = packFactor(
+              introsAfterLine(boxIntrosIn(intros), { createdAt: item.createdAt }, livePack),
+            );
+          } else if (livePack > 1) packUnknown = true;
+        }
         const upbNum = Number(upb) || 0;
         // B661-sweep: a box-unaware multiply — follow-up PR converts this to
         // @routeflow/pricing's regulatedUnitBasis; see no-second-legacy-line-pieces.spec.ts's allowlist.
@@ -1045,6 +1264,7 @@ export class InlineReturnsQuoteService {
           boxes: item.boxes,
           pieces: item.pieces,
           unitsPerBox: upb,
+          ...(packUnknown ? { packUnknown: true } : {}),
           promoFreeUnits: item.promoFreeUnits,
           taxRate: Number(item.taxRate),
           // §4/§5: the QUOTE's category-tax figure is a pro-rated preview of this

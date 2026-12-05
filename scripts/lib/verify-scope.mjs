@@ -271,10 +271,22 @@ export const FAST_VERIFY_BANNER =
 
 const TRUNK = new Set(["master", "main", "HEAD"]);
 
+/**
+ * R-1410 (#4949): the branch a verify run is judged by. A detached fleet tree reads "HEAD"; the pre-push hook exports the
+ * branch it is PUSHING as RF_VERIFY_BRANCH (verify-mode-current.mjs), and only a detached checkout takes it. A named
+ * checkout keeps its own name, and a pushed trunk name stays trunk (full). Never under CI, so CI cannot be narrowed by it.
+ */
+export function resolveVerifyBranch(branch, env = process.env) {
+  if (branch !== "HEAD" || env.CI) return branch;
+  const pushed = String(env.RF_VERIFY_BRANCH ?? "").trim();
+  return pushed && pushed !== "HEAD" ? pushed : branch;
+}
+
 export function wantsFastVerify({ env = process.env, branch } = {}) {
   if (env.CI) return false;
   if (env.FULL_VERIFY === "1") return false;
-  if (!branch || TRUNK.has(branch)) return false;
+  const b = resolveVerifyBranch(branch, env);
+  if (!b || TRUNK.has(b)) return false;
   return true;
 }
 
@@ -573,8 +585,10 @@ export function decideScope(root, env = process.env, probe = {}, input = {}) {
     if (env.CI) return { mode: "full", reason: "CI" };
     // `in`, not `??`: an explicit probe value of null/undefined MEANS "uncomputable" (the S6e case) —
     // `??` treated it as "not supplied" and fell through to the real repo's diff.
-    const branch =
-      "branch" in probe ? probe.branch : git(root, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+    const branch = resolveVerifyBranch(
+      "branch" in probe ? probe.branch : git(root, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim(),
+      env,
+    );
     if (!branch || branch === "master" || branch === "main" || branch === "HEAD") {
       return { mode: "full", reason: `branch ${branch || "unknown"}` };
     }

@@ -34,6 +34,7 @@ import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { EditCreditNoteModal } from "./_components/EditCreditNoteModal";
 import { VoidCreditNoteDialog } from "./_components/VoidCreditNoteDialog";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 
 // ─── Apply to Invoice modal ───────────────────────────────────────────────────
 
@@ -535,6 +536,7 @@ export default function CreditNoteDetailPage() {
               </div>
             </dl>
           </Card>
+          <AuditHistoryPanel entityType="CreditNote" entityId={cn.id} />
         </div>
       </div>
 

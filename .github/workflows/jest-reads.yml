@@ -1,0 +1,66 @@
+# ─── jest-reads (B1628) ─────────────────────────────────────────────────────────────────────────
+# ci.yml ignores PRs that touch only .claude/**, docs/** or **.md (paths-ignore), but some jest specs READ such
+# files: a PR changing only .claude/hooks/stop.mjs or .claude/lessons/_meta.json never ran them, and the next app
+# PR went red on master's state. This is the check those PRs get: only those specs, on a scoped install.
+# `paths:` and the spec list are pinned to the scan by scripts/ci/path-filters.test.mjs (hiddenJestReads): a new
+# hidden read fails tool-tests, light-check and the chain lane until it is added here, and a stale path fails too.
+# Not a required check by name (lead 12-03): a path-filtered workflow never reports on a PR it does not start; the
+# merge desk already refuses any present check that is red.
+
+name: Jest reads
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".claude/code-map/_meta.json"
+      - ".claude/hooks/stop.gates.spec.mjs"
+      - ".claude/hooks/stop.mjs"
+      - ".claude/lessons/LESSONS.md"
+      - ".claude/lessons/_meta.json"
+      - ".claude/skills/**"
+      - "CLAUDE.md"
+      - "README.md"
+      - "docs/product/claims-register.md"
+      # Itself, so a change to this file proves it runs (exempt from the stale check).
+      - ".github/workflows/jest-reads.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jest-reads-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  jest-reads:
+    name: jest-reads
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      # The two workspaces whose specs run below, plus the root's dev tools; no build, no postinstall.
+      - name: Install (api + web)
+        run: npm ci --ignore-scripts -w @routeflow/api -w @routeflow/web --include-workspace-root
+
+      # The api specs' own lane config (api-repo-truth), so no campaign reporter writes a partial report.
+      - name: api specs
+        working-directory: apps/api
+        run: >-
+          npx jest -c jest.repo-truth.config.js --runTestsByPath
+          src/common/docs-truth.spec.ts
+          src/common/fixture-git-env-scrub.spec.ts
+          src/common/no-single-schema-path.spec.ts
+
+      - name: web spec
+        working-directory: apps/web
+        run: npx jest --runTestsByPath "app/(marketing)/site-pricing-catalog.static.test.ts"

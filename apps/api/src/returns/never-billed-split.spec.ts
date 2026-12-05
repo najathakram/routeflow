@@ -5,7 +5,7 @@
 import {
   billedPart,
   freezeNeverBilled,
-  isTruckReturn,
+  takesNeverBilledFirst,
   lineNeverBilled,
   neverBilledOf,
   neverDeliveredMessage,
@@ -34,16 +34,19 @@ describe("B1458 neverBilledQtyFromBasis", () => {
   });
 });
 
-describe("B1458 the origin rule (SA-1328)", () => {
+describe("B1458 the origin rule (SA-1328, widened to INLINE by F8)", () => {
   it.each([
     [{ kind: "STANDARD", capturedRole: "DRIVER" }, true],
     [{ kind: "STANDARD", capturedRole: "OPERATOR" }, false],
     [{ kind: "STANDARD", capturedRole: "TENANT_ADMIN" }, false],
     [{ kind: "STANDARD", capturedRole: "CUSTOMER" }, false],
     [{ kind: "STANDARD", capturedRole: null }, false],
-    [{ kind: "INLINE", capturedRole: "DRIVER" }, false],
+    // F8: the role decides, not the door: a driver's inline return takes never-billed pieces first too
+    [{ kind: "INLINE", capturedRole: "DRIVER" }, true],
+    [{ kind: "INLINE", capturedRole: "OPERATOR" }, false],
+    [{ kind: "INLINE", capturedRole: null }, false],
   ])("%j -> truck %s", (ret, truck) => {
-    expect(isTruckReturn(ret)).toBe(truck);
+    expect(takesNeverBilledFirst(ret)).toBe(truck);
   });
 });
 

@@ -39,7 +39,10 @@ const caseLine = (over: Partial<InvoiceLineState>): InvoiceLineState => ({
   ...over,
 });
 const previewTotal = (line: InvoiceLineState) =>
-  computeInvoiceTotals({ lines: [invoiceTotalsLine(line, 24, 40, 0)] }).total;
+  computeInvoiceTotals({
+    lines: [invoiceTotalsLine(line, 24, 40, 0)],
+    discountBase: "LEGACY_POST_TAX",
+  }).total;
 const p = { id: "p1", unitsPerBox: 24 };
 const ctx = { catalogPrice: 40, listPrice: 48, isSpecial: true };
 

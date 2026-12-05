@@ -10,7 +10,7 @@
     "packages": 0
   },
   "fileCount": 1166,
-  "notes": "2026-12-04 (master 1eedb9e247): landing notes for B1659 PR-C1 (#5022), B1660 PR-1 (#5021), PR-2a (#5024) and PR-10 (#5035), session-tree --at (#5028) and orderLineTest (#5029); mappedSha unchanged (not a window). See CHANGELOG.md.",
+  "notes": "2026-12-04 (master 1eedb9e247): landing notes for B1659 PR-C1 (#5022), B1660 PR-1 (#5021), PR-2a (#5024) and PR-10 (#5035), session-tree --at (#5028) and orderLineTest (#5029); mappedSha unchanged (not a window). See CHANGELOG.md. 2026-12-02 (master cac57314bf): merge desk landing note api/landing-2026-12-02-desk.md for #4723 #4754 #4764, root tooling only; mappedSha unchanged.",
   "generated": {
     "sha": "be21d0df1a",
     "generatedAt": "2026-12-05T02:17:14.465Z",
