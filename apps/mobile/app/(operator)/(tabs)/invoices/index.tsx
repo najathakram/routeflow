@@ -13,9 +13,22 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ios } from "@routeflow/ui/tokens";
 import { FilterChipRow, NavAction, NavBar, Pill, SearchBar } from "@routeflow/ui/mobile/ios";
-import { useAdminInvoices, type AdminInvoice } from "../../../../lib/api/admin";
+import {
+  useAdminInvoices,
+  useBusinessSettings,
+  type AdminInvoice,
+} from "../../../../lib/api/admin";
+import { useInvoicePdf } from "../../../../lib/api/invoices";
 import { fmtCalendarDate } from "../../../../lib/format-date";
-import { invoiceListParams } from "../../../../lib/invoice-list-params";
+import { INVOICE_SORTS, invoiceListParams, sortChips } from "../../../../lib/invoice-list-params";
+import {
+  calendarDayInZone,
+  invoiceRowFigures,
+  overdueLine,
+} from "../../../../lib/invoice-row-figures";
+import { printPdf } from "../../../../lib/print-pdf";
+import { printInvoiceRow } from "../../../../lib/invoice-row-print";
+import { showToast } from "../../../../lib/toast";
 
 const FILTERS = [
   { id: "ALL", label: "All" },
@@ -69,10 +82,30 @@ export default function InvoicesListScreen() {
   // The tab stays mounted: a later "View invoices" from another customer must re-scope it.
   useEffect(() => setCustomerId(params.customerId || undefined), [params.customerId]);
 
+  const [sort, setSort] = useState<string>(INVOICE_SORTS[0].id);
+
   const { data, isLoading, isFetching, refetch } = useAdminInvoices(
-    invoiceListParams({ filter, search, customerId }),
+    invoiceListParams({ filter, search, customerId, sort }),
   );
   const invoices = data?.data ?? [];
+  // Days overdue count on the business's own day; until the zone is known no count is shown.
+  const settings = useBusinessSettings();
+  const tenantDay = settings.data?.timezone ? calendarDayInZone(settings.data.timezone) : undefined;
+
+  const pdf = useInvoicePdf();
+  const [printingIds, setPrintingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const printRow = (inv: AdminInvoice) => {
+    if (printingIds.has(inv.id)) return;
+    setPrintingIds((prev) => new Set(prev).add(inv.id));
+    const done = () =>
+      setPrintingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(inv.id);
+        return next;
+      });
+    // Each row awaits its own call's promise: a shared mutation's per-call callbacks would be dropped (R-787).
+    void printInvoiceRow(inv, { pdf, print: printPdf, toast: showToast, done });
+  };
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
@@ -92,6 +125,13 @@ export default function InvoicesListScreen() {
         value={FILTERS.find((f) => f.id === filter)?.label ?? "All"}
         onChange={(label) =>
           setFilter((FILTERS.find((f) => f.label === label)?.id as FilterId) ?? "ALL")
+        }
+      />
+      <FilterChipRow
+        chips={sortChips()}
+        value={INVOICE_SORTS.find((s) => s.id === sort)?.label ?? INVOICE_SORTS[0].label}
+        onChange={(label) =>
+          setSort(INVOICE_SORTS.find((s) => s.label === label)?.id ?? INVOICE_SORTS[0].id)
         }
       />
       {customerId ? (
@@ -129,6 +169,9 @@ export default function InvoicesListScreen() {
               <Row
                 key={inv.id}
                 inv={inv}
+                tenantDay={tenantDay}
+                printing={printingIds.has(inv.id)}
+                onPrint={() => printRow(inv)}
                 onPress={() => router.push(`/(operator)/invoices/${inv.id}`)}
               />
             ))}
@@ -139,7 +182,20 @@ export default function InvoicesListScreen() {
   );
 }
 
-function Row({ inv, onPress }: { inv: AdminInvoice; onPress: () => void }) {
+function Row({
+  inv,
+  tenantDay,
+  printing,
+  onPrint,
+  onPress,
+}: {
+  inv: AdminInvoice;
+  tenantDay: string | undefined;
+  printing: boolean;
+  onPrint: () => void;
+  onPress: () => void;
+}) {
+  const { paid, credit, advance, daysOverdue } = invoiceRowFigures(inv, tenantDay);
   // Treat as overdue if computed isOverdue flag is set, regardless of stored status
   const s = inv.isOverdue ? { variant: "red" as const, label: "Overdue" } : statusPill(inv.status);
   const dueLabel = useMemo(() => {
@@ -166,6 +222,30 @@ function Row({ inv, onPress }: { inv: AdminInvoice; onPress: () => void }) {
       <View style={styles.rowFoot}>
         <Text style={styles.balance}>{fmtCurrency(balance)}</Text>
         <Text style={styles.totalText}>of {fmtCurrency(inv.total)}</Text>
+        <View style={{ flex: 1 }} />
+        <Pressable
+          onPress={onPrint}
+          disabled={printing}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`Print invoice ${inv.invoiceNumber}`}
+        >
+          {printing ? (
+            <ActivityIndicator color={ios.brand} />
+          ) : (
+            <Ionicons name="print-outline" size={18} color={ios.label2} />
+          )}
+        </Pressable>
+      </View>
+      <View style={styles.figures}>
+        <Text style={styles.figure}>
+          Paid {fmtCurrency(paid)}
+          {credit > 0 ? ` · +${fmtCurrency(credit)} credit` : ""}
+          {advance > 0 ? ` · +${fmtCurrency(advance)} advance` : ""}
+        </Text>
+        {daysOverdue ? (
+          <Text style={[styles.figure, styles.overdue]}>{overdueLine(daysOverdue)}</Text>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -202,4 +282,7 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   totalText: { fontSize: 12, fontFamily: "Inter_400Regular", color: ios.label2 },
+  figures: { marginTop: 6, flexDirection: "row", gap: 12, flexWrap: "wrap" },
+  figure: { fontSize: 12, fontFamily: "Inter_400Regular", color: ios.label2 },
+  overdue: { color: ios.system.redInk, fontFamily: "Inter_600SemiBold" },
 });
