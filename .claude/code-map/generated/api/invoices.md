@@ -127,7 +127,7 @@
 - `apps/api/src/invoices/order-item-provenance.ts`: `assertOrderItemIdsBelongToOrder(db, orderId, items)`, `logSkippedMatches(logger, orderId, freeformSkipped, coverage)`
 - `apps/api/src/invoices/order-shipment-fields.ts`: `orderShipmentFields(order)`, `writeInvoiceTracking(db, id, carrier, tracking)`
 - `apps/api/src/invoices/out-of-step-finder.ts`: `OUT_OF_STEP_PAGE`, `interface OutOfStepOrder`, `interface OutOfStepReader`, `findOutOfStepOrders(db, tenantId, opts)`, `judgeOrderForIssue(db, tenantId, orderId)`, `findAllOutOfStepOrders(db, tenantId)`
-- `apps/api/src/invoices/out-of-step-report.job.ts`: `outOfStepReportMode()`, `OutOfStepReportJob{runScheduled(), reportOutOfStep()}`
+- `apps/api/src/invoices/out-of-step-report.job.ts`: `outOfStepReportMode()`, `interface OutOfStepRunResult`, `OutOfStepReportJob{runScheduled(), reportOutOfStep()}`
 - `apps/api/src/invoices/overdue-sweep.service.ts`: `OVERDUE_SWEEP_ENV`, `OVERDUE_SWEEP_MODES`, `type OverdueSweepMode`, `OVERDUE_SWEEP_DEFAULT`, `OVERDUE_SWEEP_FAIL_CLOSED`, `overdueSweepMode(env)`, `SWEPT_INVOICE_STATUSES`, `OverdueSweepService{runScheduled(), markOverdue(now, mode)}`, `markOverdueForTenant(prisma, tenantId, now, opts)`
 - `apps/api/src/invoices/pack-at-sale.ts`: `packAtSaleByProduct(db, items)`, `priorUnitsPerBoxMap(items)`, `toSaleLedgerLines(items, packMap)`
 - `apps/api/src/invoices/paid-window-bounds.ts`: `tenantCalendarDayStart(dateStr, timeZone)`, `tenantCalendarDayEnd(dateStr, timeZone)`

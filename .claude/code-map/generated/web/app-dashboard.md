@@ -146,6 +146,7 @@
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/InvoiceBasisChooser.tsx`: `type InvoiceBasis`, `useInvoiceStartBasis(setBasis)`, `InvoiceBasisChooser({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/InvoiceLicenseGuard.tsx`: `useInvoiceLicenseGuard(customer, onRemoveLines?)`, `removeBlockedLines(items, categoryIds, categoryOf, fallback?)`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`
@@ -181,6 +182,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicedEditNotice.tsx`: `interface InvoicedEditNoticeInvoice`, `liveInvoices(invoices?)`, `InvoicedEditNotice({…})`, `EditItemsLockedNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicesNeedReviewBadge.tsx`: `newestDraftId(invoices?)`, `flaggedAtStopLine(review?)`, `InvoicesNeedReviewBadge({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRow(props)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderInvoiceStatusLine.tsx`: `OrderInvoiceStatusLine({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderInvoiceSyncNotice.tsx`: `useOrderInvoiceSyncGuard(order, editing, resave?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemCards.tsx`: `COLLAPSE_AFTER`, `lineRowProps(li, orderStatus, fulfillPath?)`, `OrderLineItemCards(props)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemsTable.tsx`: `OrderLineItemsTable(props)`
