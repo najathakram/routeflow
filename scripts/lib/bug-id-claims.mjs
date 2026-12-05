@@ -54,9 +54,10 @@ export const addedIds = (files, dir) =>
     dir,
   );
 
-/** One open PR's number and changed files, as both the mint and the CI check read them. */
+/** One open PR's number, head and changed files, as both the mint and the CI check read them. */
 export const PR_FILES_NODES = `nodes {
         number
+        headRefOid
         files(first: 100) {
           pageInfo {
             hasNextPage

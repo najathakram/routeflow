@@ -18,6 +18,7 @@ import {
 } from "../locked-invoice-edit";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
+import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import type { SaleEditPort } from "./sale-revision";
 
 /**
@@ -232,7 +233,9 @@ export async function translateInvoiceEdit(
     );
 
   const db = deps.prisma.forTenant();
-  if ((await liveInvoicesOfSale(db, orderId)).length > 1) throw saleHasSiblings(orderId); // until PR 8
+  const live = await liveInvoicesOfSale(db, orderId);
+  if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
+  assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor.
   const plan = await loadResyncInputs(db, orderId);
   if (!plan || shouldSkipInPlaceResync(plan.order.lineItems))
@@ -259,6 +262,7 @@ export async function translateInvoiceEdit(
         invoiceId: inv.id,
         expectedUpdatedAt: dto.expectedUpdatedAt!,
         reason: dto.revisionReason?.trim() || null,
+        siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
       },
     },
   );

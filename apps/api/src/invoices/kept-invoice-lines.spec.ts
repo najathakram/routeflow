@@ -96,14 +96,20 @@ describe("splitKeptItems", () => {
  * successor (same orderItemId) hands both pointers to it; 0 or 2+ successors leave them (IF-2a's uncited rule fails closed).
  */
 describe("rebuildKeptItems: B1594, credits and returns follow a re-created line", () => {
-  const fakeDb = (rows: Array<Record<string, unknown>>) => ({
+  const fakeDb = (rows: Array<Record<string, unknown>>, cited = { cn: 0, ret: 0 }) => ({
     invoiceItem: {
       findMany: jest.fn().mockResolvedValue(rows),
       deleteMany: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue({}),
     },
-    creditNoteItem: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-    returnItem: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    creditNoteItem: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(cited.cn), // B1595 M2: read only when a heir sits on another axis
+    },
+    returnItem: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(cited.ret),
+    },
   });
   const L1 = row({ id: "L1", orderItemId: "O1", qty: 10, subtotal: "100.00" });
   const M1 = row({ id: "M1", orderItemId: "O2", qty: 10, subtotal: "100.00" });
@@ -174,5 +180,78 @@ describe("rebuildKeptItems: B1594, credits and returns follow a re-created line"
     expect(create).toEqual([]);
     expect(d.creditNoteItem.updateMany).not.toHaveBeenCalled();
     expect(d.returnItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  // B1595 M2 (R-1781): a credit note item's qty sits on its line's own axis (boxes on a boxed line, pieces otherwise). A
+  // heir on another axis would read 2 cases as 2 pieces, so a cited line that changes axis is refused, never converted.
+  const CASES = row({
+    id: "L1",
+    orderItemId: "O1",
+    qty: 10,
+    subtotal: "100.00",
+    unitsPerBox: 12,
+    unitLabel: "case",
+  });
+  const refuses = { code: "ORDER_EDIT_BELOW_CREDIT", by: "unit" };
+  it("REG-B1595 M2 (T3): a cited line whose one heir is on another axis throws before any hand-over or delete", async () => {
+    const d = fakeDb([CASES, M1], { cn: 1, ret: 0 });
+    await expect(
+      rebuildKeptItems(
+        d,
+        "inv-1",
+        [],
+        [
+          data({ orderItemId: "O1", qty: 10, subtotal: 100, unitsPerBox: null, unitLabel: null }),
+          data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+        ],
+      ),
+    ).rejects.toMatchObject({ response: expect.objectContaining(refuses) });
+    expect(d.creditNoteItem.updateMany).not.toHaveBeenCalled();
+    expect(d.returnItem.updateMany).not.toHaveBeenCalled();
+    expect(d.invoiceItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("REG-B1595 M2: an uncited line may change axis (nothing to misread), and a return alone also cites", async () => {
+    const free = fakeDb([CASES, M1], { cn: 0, ret: 0 });
+    await expect(
+      rebuildKeptItems(
+        free,
+        "inv-1",
+        [],
+        [
+          data({ orderItemId: "O1", qty: 10, subtotal: 100, unitsPerBox: null, unitLabel: null }),
+          data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+        ],
+      ),
+    ).resolves.toHaveLength(1);
+    const ret = fakeDb([CASES, M1], { cn: 0, ret: 1 });
+    await expect(
+      rebuildKeptItems(
+        ret,
+        "inv-1",
+        [],
+        [
+          data({ orderItemId: "O1", qty: 10, subtotal: 100, unitsPerBox: null, unitLabel: null }),
+          data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+        ],
+      ),
+    ).rejects.toMatchObject({ response: expect.objectContaining(refuses) });
+  });
+
+  it("REG-B1595 M2 (T4): a label-only rename with an equal factor passes, and the citation moves", async () => {
+    const d = fakeDb([CASES, M1], { cn: 1, ret: 0 });
+    const create = await rebuildKeptItems(
+      d,
+      "inv-1",
+      [],
+      [
+        data({ orderItemId: "O1", qty: 10, subtotal: 100, unitsPerBox: 12, unitLabel: "cs" }),
+        data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+      ],
+    );
+    expect(d.creditNoteItem.updateMany).toHaveBeenCalledWith({
+      where: { invoiceItemId: "L1" },
+      data: { invoiceItemId: create[0].id },
+    });
   });
 });

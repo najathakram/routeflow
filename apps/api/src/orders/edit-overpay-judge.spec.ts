@@ -280,12 +280,13 @@ describe("assertEditCannotOverpay", () => {
       { heldItems: db.orderItems, postDeliveryEdit: true, role: "OPERATOR" },
     ).catch((e) => e);
     expect(err).toBeInstanceOf(ConflictException);
+    // SUPERSEDED (B1659 decision, O2 AMENDED): the reach check runs before this judge; a freeform line on a fully
+    // invoiced order (skip false) is OUT_OF_STEP (the writer bails), so the same edit is still a 409 with nothing
+    // written, now ORDER_INVOICES_NEED_REVIEW. The overpay figures (excess 25.2 on 154 projected) are no longer reached.
     expect(err.getResponse()).toMatchObject({
-      code: "ORDER_EDIT_WOULD_OVERPAY",
+      code: "ORDER_INVOICES_NEED_REVIEW",
       invoiceId: "inv-1",
-      paid: 179.2,
-      projectedTotal: 154, // 72/120 of 240 = 144, plus the freeform 10
-      excess: 25.2,
+      reason: "UNLINKED_LINE",
     });
     expect(db.invoiceUpdateCalls).toHaveLength(0);
   });

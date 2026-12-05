@@ -507,6 +507,30 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expectParity(s);
   }, 90_000);
 
+  it("REG-B1590 T13: E6 kept 2 then came back 2, sent as invoice lines: one SALE row of +2, delivered 8, qty 6, on-hand 92", async () => {
+    const s = await seed();
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 6 } }),
+      shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    const rows = await newRows(s);
+    // wrong value before B1590: +4 (the came-back cut also restocked the 2 kept pieces), delivered 6, on-hand 94
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 },
+    ]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 6, d: 8 });
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(6);
+    await expectParity(s);
+  }, 90_000);
+
   it("E6 shipped line removed from the invoice, kept: 0 rows, the sale line stays live at 0 with delivered 10", async () => {
     const s = await seed({ withB: true });
     await patch(s, {

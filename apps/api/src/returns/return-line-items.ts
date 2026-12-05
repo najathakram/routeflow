@@ -16,7 +16,7 @@ import {
   type OrderLineForPieces,
   type ShelfGap,
 } from "./returns-pieces.util";
-import type { ProductPackBasis } from "./returns-restock-pieces";
+import { isLive, noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
 
 export interface LineItemInput {
   productId: string;
@@ -74,6 +74,19 @@ export function resolveLineItems(
   items.forEach((item, index) => {
     if (!isLineItem(item)) return;
     const line = (order.lineItems ?? []).find((l) => l.id === item.orderItemId);
+    // B1531b ruling 4: the named line was CANCELLED and its product has no live line left (dropped from the draft)
+    if (
+      line &&
+      line.productId === item.productId &&
+      !isLive(line) &&
+      noLiveLineProducts(order.lineItems ?? []).has(item.productId)
+    ) {
+      const own = line as { name?: string | null; product?: { name?: string | null } | null };
+      throw bad(
+        API_ERROR_CODES.RETURN_LINE_REMOVED,
+        `${own.product?.name || own.name || "This product"} has no line on this order any more. Return it without naming a line, counted in pieces.`,
+      );
+    }
     if (!line || line.status === "CANCELLED" || line.productId !== item.productId)
       throw bad(
         API_ERROR_CODES.RETURN_LINE_NOT_ON_ORDER,

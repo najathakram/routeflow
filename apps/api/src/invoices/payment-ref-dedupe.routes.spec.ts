@@ -46,7 +46,7 @@ describe("refDedupeFromRequest", () => {
 describe("the staff payment routes pass the staff flag to the service", () => {
   it("POST /invoices/:id/payments", async () => {
     const service = { recordPayment: jest.fn() };
-    const c = new InvoicesController(service as never, {} as never);
+    const c = new InvoicesController(service as never, {} as never, {} as never);
     const dto = { amount: 10, method: "CHECK", reference: "R-1", recordAnyway: true } as never;
     await c.recordPayment("inv-1", dto, user, "key-1");
     expect(service.recordPayment).toHaveBeenCalledWith("inv-1", dto, {
@@ -57,7 +57,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
 
   it("POST /invoices/payments/record", async () => {
     const service = { recordStandalonePayment: jest.fn() };
-    const c = new InvoicesController(service as never, {} as never);
+    const c = new InvoicesController(service as never, {} as never, {} as never);
     const dto = { customerId: "c1", totalAmount: 10, recordAnyway: true } as never;
     await c.recordStandalonePayment(dto, user, "key-2");
     expect(service.recordStandalonePayment).toHaveBeenCalledWith(dto, {
@@ -83,7 +83,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
 
   it("PATCH /invoices/:id/payments/:paymentId (row 752, SA-843 ruling 4)", async () => {
     const service = { updatePayment: jest.fn() };
-    const c = new InvoicesController(service as never, {} as never);
+    const c = new InvoicesController(service as never, {} as never, {} as never);
     const dto = { amount: 10, method: "CHECK", reference: "R-1", recordAnyway: true } as never;
     await c.updatePayment("inv-1", "pay-1", dto, user);
     expect(service.updatePayment).toHaveBeenCalledWith("inv-1", "pay-1", dto, {

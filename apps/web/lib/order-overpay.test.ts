@@ -98,6 +98,16 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
     const swap = below({ by: "product", next: { qty: 10, subtotal: 100 } });
     expect(parseOrderEditBelowCredit(swap)!.copy).toMatch(/can't change product:/);
   });
+  // B1595 M2 (R-1781, T5): a unit or pack change on a cited line is refused, never converted
+  it("a unit change says the unit cannot change, and links the credit note (or the invoice for a return)", () => {
+    const cn = parseOrderEditBelowCredit(below({ by: "unit" }))!;
+    expect(cn.href).toBe("/credit-notes/cn-1");
+    expect(cn.copy).toMatch(/^Acme Cola's unit can't change: the credit note already covers it\./);
+    expect(cn.copy).not.toMatch(/go below|billed below/);
+    const ret = parseOrderEditBelowCredit(below({ by: "unit", creditNoteId: null }))!;
+    expect(ret.href).toBe("/invoices/inv-1");
+    expect(ret.copy).toMatch(/^Acme Cola's unit can't change: the return already covers it\./);
+  });
   it("a return-only floor says the return, never the credit note, and links the invoice", () => {
     const got = parseOrderEditBelowCredit(below({ creditNoteId: null }))!;
     expect(got.href).toBe("/invoices/inv-1");

@@ -42,7 +42,7 @@ export function EmailInvoiceAction({
           leftIcon={<Send className="h-3.5 w-3.5" />}
           disabled
           aria-describedby="send-locked-reason"
-          title={`${lockedLabel}. Edit the order instead; the invoice updates automatically.`}
+          title={`${lockedLabel}. Edit the order instead. If the invoice doesn't match the order, choose Update from order.`}
         >
           {copy.action}
         </Button>

@@ -23,6 +23,8 @@ export interface SaleRevisionInput {
   expectedUpdatedAt: string;
   /** Optional; kept on the `invoice.revised` row. */
   reason: string | null;
+  /** IF-1S PR 8: the other invoices of the sale's sibling group, each with the token the translator read. */
+  siblings?: ReadonlyArray<{ invoiceId: string; expectedUpdatedAt: string }>;
 }
 
 /**
@@ -53,8 +55,10 @@ export interface SaleRevision {
 export type SaleRevisionAuditExtra = {
   source: Extract<InvoiceRevisionSource, "sale-edit">;
   reason: string | null;
-  stock: Array<{ productId: string; pieces: number }>;
-};
+} & (
+  | { stock: Array<{ productId: string; pieces: number }> }
+  | { editedInvoiceId: string } // IF-1S PR 8: a sibling of the edited invoice; its stock rides on the edited one
+);
 
 type SaleRowsDb = {
   stockMovement: { groupBy(args: any): Promise<Array<{ productId: string; _sum: any }>> };
@@ -98,11 +102,18 @@ export function saleRevisionOf(
 ): SaleRevision {
   return {
     async assertCurrent(db) {
-      const invoice = await db.invoice.findUnique({
-        where: { id: input.invoiceId },
-        select: { id: true, updatedAt: true },
-      });
-      assertInvoiceCurrent(invoice ?? {}, input.expectedUpdatedAt);
+      const tokens = [
+        { invoiceId: input.invoiceId, expectedUpdatedAt: input.expectedUpdatedAt },
+        ...(input.siblings ?? []),
+      ];
+      for (const t of tokens) {
+        // eslint-disable-next-line no-await-in-loop
+        const invoice = await db.invoice.findUnique({
+          where: { id: t.invoiceId },
+          select: { id: true, updatedAt: true },
+        });
+        assertInvoiceCurrent(invoice ?? {}, t.expectedUpdatedAt);
+      }
     },
     async assertEditable(db, invoice, plannedTotal) {
       if (invoice.id !== input.invoiceId) return;
@@ -128,6 +139,9 @@ export function saleRevisionOf(
       await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: invoice.id });
     },
     auditExtra(invoiceId) {
+      // IF-1S PR 8: a sibling restated by an edit made on another invoice of the same sale names that invoice.
+      if (input.siblings?.some((s) => s.invoiceId === invoiceId))
+        return { source: "sale-edit", reason: input.reason, editedInvoiceId: input.invoiceId };
       if (invoiceId !== input.invoiceId) return undefined;
       return { source: "sale-edit", reason: input.reason, stock };
     },

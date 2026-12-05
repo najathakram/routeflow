@@ -1,10 +1,13 @@
+import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import type {
   InvoiceEditAction,
   InvoiceEditBlocked,
   InvoiceEditBlockReason,
+  InvoiceEditConsentBody,
   InvoiceEditFields,
 } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
@@ -75,7 +78,10 @@ export interface InvoiceEditChange {
    * IF-2a: per STORED line id, what the save would write (a removed line is `{ qty: 0, subtotal: 0 }`). The subtotal
    * is the planner's `computeLineSubtotal` figure, rounded; `productChanged` is the matcher's flag.
    */
-  lineChanges?: Record<string, { qty: number; subtotal: number; productChanged?: boolean }>;
+  lineChanges?: Record<
+    string,
+    { qty: number; subtotal: number; productChanged?: boolean; unitChanged?: boolean }
+  >;
 }
 
 export interface InvoiceEditInputs {
@@ -216,13 +222,15 @@ const QTY_EPS = 0.001;
 export function creditRefusalOf(
   i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
   change?: InvoiceEditChange,
-): { lineId: string; by: "product" | "qty" | "money" } | { uncited: true } | null {
+): { lineId: string; by: "product" | "unit" | "qty" | "money" } | { uncited: true } | null {
   if (i.uncitedCredit) return { uncited: true };
   const changes = change?.lineChanges ?? {};
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
     if (next.productChanged) return { lineId, by: "product" };
+    // B1595 M2 (R-1781): a credit item's qty sits on its line's own axis, so a unit or pack change on a cited line is refused, never converted
+    if (next.unitChanged) return { lineId, by: "unit" };
     if (next.qty < credited.qty - QTY_EPS) return { lineId, by: "qty" };
     // The credit-note headroom lets a line's credits exceed its subtotal by its drift allowance (SA-1054 A-3): same here.
     if (
@@ -246,7 +254,7 @@ export function cutsOf(
     const lower =
       n.qty < Number(s.qty ?? 0) - QTY_EPS ||
       roundMoney(n.subtotal) < roundMoney(Number(s.subtotal ?? 0));
-    if (lower || n.productChanged) out[s.id] = n;
+    if (lower || n.productChanged || n.unitChanged) out[s.id] = n;
   }
   return out;
 }
@@ -275,6 +283,24 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   UNIT_LINE: "A sent invoice with a line sold by a unit can't change its lines yet.",
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };
+
+/**
+ * The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`.
+ * Lives with its messages in this writer-free module so the IF-2p preview can give the save's own refusal
+ * (`locked-invoice-edit.ts` re-exports it for its callers).
+ */
+export function invoiceEditRefusal(
+  b: InvoiceEditBlocked,
+  consent?: InvoiceEditConsentBody | null,
+): ConflictException {
+  return new ConflictException({
+    code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
+    reason: b.reason,
+    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
+    ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
+    ...(consent ?? {}),
+  });
+}
 
 type InvoiceForInputs = {
   id: string;

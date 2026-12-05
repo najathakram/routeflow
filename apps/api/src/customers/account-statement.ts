@@ -1,5 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { invoiceAllocationTarget, roundMoney, sortForAllocation } from "@routeflow/pricing";
 import type {
   AccountStatement,
   AccountStatementCredit,
@@ -133,9 +133,17 @@ export async function buildAccountStatement(
   const openBalance = statementOutstandingAmount(invoices, zone, now);
   const overdue = statementOverdueAmount(invoices, zone, now);
 
+  // W-1503 A5-tail: rows list in the ONE allocation order (issue date, created, number, id by code unit), the order a
+  // payment fills in. The DB's orderBy leaves ties to the planner, and a DB string sort follows collation, not code units.
+  // The balance plays no part in the order, so the adapter gets 0 rather than a figure computed before its classify.
+  const byId = new Map(invoices.map((i) => [i.id, i]));
+  const ordered = sortForAllocation(
+    invoices.map((i) => invoiceAllocationTarget({ ...i, balanceDue: 0 })),
+  ).map((t) => byId.get(t.id)!);
+
   const openInvoices: AccountStatementInvoice[] = [];
   let waitingToClear = 0;
-  for (const inv of invoices) {
+  for (const inv of ordered) {
     for (const p of inv.payments) if (p.status === "PENDING") waitingToClear += Number(p.amount);
     // The where above already left only the receivable DRAFTs (post-delivery order) in; every other status is an open one.
     if (

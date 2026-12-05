@@ -52,6 +52,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { applyStockMovements } from "../inventory/stock-movements";
+import { assertNoCutBelowCredit } from "./edit-overpay-judge";
 import { OrdersService } from "./orders.service";
 import { orderStockReference } from "./order-stock";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
@@ -207,10 +208,11 @@ describeDb(
     }, 120_000);
 
     afterAll(async () => {
-      for (const tenantId of createdTenantIds) {
-        // eslint-disable-next-line no-await-in-loop
-        await cleanupTenant(tenantId).catch(() => undefined); // never masks a test's own result
-      }
+      // one after another, never masking a test's own result
+      await [...createdTenantIds].reduce(
+        (prev, tenantId) => prev.then(() => cleanupTenant(tenantId).catch(() => undefined)),
+        Promise.resolve<unknown>(undefined),
+      );
       await prisma?.$disconnect();
     }, 120_000);
 
@@ -295,6 +297,8 @@ describeDb(
         invoice?: "SENT" | "DRAFT";
         bProduct?: "A" | "B"; // "A": two lines of one product
         bInvoiced?: number; // 0: B is not invoiced (a partly invoiced order: the re-sync skips)
+        deposit?: number; // R-1781 T1: the invoice is the order's deposit mirror at this percent
+        cn?: { qty: number; amount: number }; // the credit note item on line A (default 4 / $40)
       } = {},
     ) {
       const t = await tenant();
@@ -363,6 +367,7 @@ describeDb(
           orderId: order.id,
           invoiceNumber: `INV-B1595-${RUN}-${tenantSeq}`,
           status: o.invoice ?? "SENT",
+          ...(o.deposit ? { depositPercent: o.deposit } : {}),
           subtotal: 100 * billed.length,
           total: 100 * billed.length,
           items: {
@@ -397,8 +402,8 @@ describeDb(
                     {
                       tenantId,
                       invoiceItemId: credit === "line" ? invLineA.id : null,
-                      qty: 4,
-                      amount: 40,
+                      qty: o.cn?.qty ?? 4,
+                      amount: o.cn?.amount ?? 40,
                     },
                   ],
                 },
@@ -566,6 +571,72 @@ describeDb(
       expect(await outcome(setA(s, 3))).toBe("resolved");
       const stored = await prisma.invoiceItem.findUniqueOrThrow({ where: { id: s.invLineA.id } });
       expect(Number(stored.qty)).toBe(10);
+    }, 120_000);
+
+    // R-1781 T1 (M1, the Mac's shape): the order is not delivered, so its SENT 50% deposit mirror is rewritten after commit.
+    it("REG-B1595 T1: a SENT 50% deposit mirror, A 10 x $10 with a credit note on A of 2 / $20: an edit taking A to 1 is 409, nothing written", async () => {
+      const s = await seed({ order: "CONFIRMED", deposit: 50, cn: { qty: 2, amount: 20 } });
+
+      expect(await outcome(setA(s, 1))).toMatchObject({
+        status: 409,
+        body: {
+          code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+          invoiceItemId: s.invLineA.id,
+          by: "qty",
+          credited: { qty: 2 },
+        },
+      });
+      expect(await lineQty(s.lineA.id)).toBe(10);
+      const stored = await prisma.invoiceItem.findUniqueOrThrow({ where: { id: s.invLineA.id } });
+      expect(Number(stored.qty)).toBe(10);
+    }, 120_000);
+
+    // R-1781 T2 (M2): the line sells in cases of 12 and 4 cases are credited. A unit or pack change refuses whatever the qty,
+    // and a label-only rename with an equal factor does not. The judge runs on the real rows, with the planned lines handed in.
+    it("REG-B1595 T2: a cited cases-of-12 line: a pack change is 409 by unit with nothing written; a label-only rename passes", async () => {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT" });
+      await prisma.invoiceItem.update({
+        where: { id: s.invLineA.id },
+        data: { unitsPerBox: 12, unitLabel: "case" },
+      });
+      const judge = (planned: Record<string, unknown>) =>
+        tenantCtx.run(s.tenantId, () =>
+          prisma.$transaction((tx) =>
+            assertNoCutBelowCredit(tx, s.tenantId, s.order.id, {
+              projected: [
+                {
+                  invoiceId: s.invoice.id,
+                  projectedTotal: 200,
+                  lines: [
+                    {
+                      orderItemId: s.lineA.id,
+                      productId: s.lineA.productId,
+                      qty: 10,
+                      subtotal: 100,
+                      ...planned,
+                    },
+                  ],
+                },
+              ],
+              held: [],
+              postDelivery: false,
+              locked: false,
+            }),
+          ),
+        );
+
+      expect(await outcome(judge({ unitsPerBox: 6, unitLabel: "half-case" }))).toMatchObject({
+        status: 409,
+        body: {
+          code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+          by: "unit",
+          invoiceItemId: s.invLineA.id,
+          creditNoteId: s.cn1!.id,
+        },
+      });
+      expect(await outcome(judge({ unitsPerBox: 12, unitLabel: "cs" }))).toBe("resolved");
+      const stored = await prisma.invoiceItem.findUniqueOrThrow({ where: { id: s.invLineA.id } });
+      expect({ upb: stored.unitsPerBox, qty: Number(stored.qty) }).toEqual({ upb: 12, qty: 10 });
     }, 120_000);
 
     it("REG-B1536: turn an issued invoice back to draft, then remove a line that an unapplied credit note of 150.00 cites: 409 reason CREDIT, total unchanged", async () => {

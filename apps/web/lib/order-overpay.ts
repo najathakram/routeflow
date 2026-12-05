@@ -59,6 +59,14 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
   if (d.uncited === true) return { href, copy: ORDER_BELOW_CREDIT_UNCITED_COPY };
   const c = (d.credited ?? {}) as Record<string, unknown>;
   const [qty, amount] = [num(c.qty), num(c.amount)];
+  if (d.by === "unit") {
+    // B1595 M2 (R-1781): a credit note's qty sits on the line's own unit axis; a unit or pack change is refused, never converted
+    const who = str(d.productName) ?? "This item";
+    return {
+      href,
+      copy: `${who}'s unit can't change: ${cn ? "the credit note" : "the return"} already covers it.`,
+    };
+  }
   const low =
     d.by === "money" && amount !== null
       ? `be billed below ${fmt(amount)}`
