@@ -162,10 +162,11 @@ describe("PKG-1 customers list — F17 name link", () => {
 });
 
 describe("PKG-1 customers list — F16 money cells", () => {
-  it("C4/C5: zero and missing open balance show $0.00; a balance is danger, zero is not", () => {
+  // IF-5a moved this pin: a missing balance (the caller may not open the statement) is a dash, never $0.00.
+  it("C4/C5: zero shows $0.00 and a missing balance a dash; a balance is danger, zero is not", () => {
     renderWithProviders(<CustomersPage />);
     const cells = screen.getAllByTestId("open-balance-cell");
-    expect(cells.map((c) => c.textContent)).toEqual(["$1,234.50", "$0.00", "$0.00"]);
+    expect(cells.map((c) => c.textContent)).toEqual(["$1,234.50", "$0.00", "—"]);
     expect(cells[0]).toHaveClass("text-danger");
     expect(cells[1]).not.toHaveClass("text-danger");
     expect(cells[2]).not.toHaveClass("text-danger");

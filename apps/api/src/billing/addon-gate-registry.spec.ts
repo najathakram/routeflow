@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ADDON_GATE_REGISTRY, addonGateState } from "./addon-gate-registry";
+import { featureDefByKey } from "./feature-registry";
 
 const SRC_ROOT = path.resolve(__dirname, "..");
 
@@ -22,6 +23,28 @@ function requireAddonSites(): Map<string, string[]> {
     }
   }
   return sites;
+}
+
+/** B1660 P1i: "METHOD /prefix/path" of every handler whose own decorators carry `@RequireAddon("<key>")`. */
+function gatedRoutes(key: string): string[] {
+  const files = (fs.readdirSync(SRC_ROOT, { recursive: true }) as string[])
+    .map(String)
+    .filter((f) => f.endsWith(".controller.ts"))
+    .map((f) => path.join(SRC_ROOT, f));
+  const out: string[] = [];
+  for (const file of files) {
+    const text = fs.readFileSync(file, "utf8");
+    const prefix = /@Controller\("([^"]*)"\)/.exec(text)?.[1] ?? "";
+    const verbs = [...text.matchAll(/@(Get|Post|Put|Patch|Delete)\((?:"([^"]*)")?\)/g)];
+    for (const site of text.matchAll(/@RequireAddon\(([^)]*)\)/g)) {
+      if (![...site[1].matchAll(/"([^"]+)"/g)].some((l) => l[1] === key)) continue;
+      const verb = verbs.filter((v) => v.index! < site.index!).pop();
+      if (!verb) continue; // a class-level key: no handler route to list
+      const p = [prefix, verb[2] ?? ""].filter(Boolean).join("/");
+      out.push(`${verb[1].toUpperCase()} /${p}`);
+    }
+  }
+  return out.sort();
 }
 
 /** A `reviewBy` that is missing, malformed, unparseable, or in the past counts as expired. */
@@ -148,6 +171,15 @@ describe("ADDON_GATE_REGISTRY pins (P1)", () => {
     expect(sites.get("recurring_routes")?.length ?? 0).toBeGreaterThanOrEqual(6);
     expect(sites.get("order_delivery")?.length ?? 0).toBeGreaterThanOrEqual(7);
     expect(sites.get("developer_mode")?.length ?? 0).toBeGreaterThanOrEqual(7);
+  });
+
+  it("P1i: the orders_inline_returns row lists exactly the gated routes the source scan finds", () => {
+    const scanned = gatedRoutes("orders_inline_returns");
+    expect(scanned).toHaveLength(7);
+    const gate = featureDefByKey("orders_inline_returns")?.gate;
+    expect(gate?.state).toBe("enforced");
+    expect([...(gate?.routes ?? [])].sort()).toEqual(scanned);
+    expect(gate?.grantPath).toContain("UNGATED_INLINE_RETURN_DOORS");
   });
 
   it("P1g: addonGateState falls closed to enforced for an unregistered key", () => {

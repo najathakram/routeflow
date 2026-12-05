@@ -3,16 +3,36 @@
  * list query. The rest is what the screen already sent: status for a status chip, isOverdue for Overdue, a trimmed
  * search, and a page of 50.
  */
-import { invoiceListParams } from "../lib/invoice-list-params";
+import { INVOICE_SORTS, invoiceListParams } from "../lib/invoice-list-params";
 
 describe("invoiceListParams", () => {
-  it("All sends no status and no overdue flag", () => {
+  it("All sends no status and no overdue flag, newest first", () => {
     expect(invoiceListParams({ filter: "ALL", search: "" })).toEqual({
       status: undefined,
       isOverdue: undefined,
       search: undefined,
       limit: 50,
+      sortBy: "issueDate",
+      sortOrder: "desc",
     });
+  });
+
+  // Row 02 follow-up (LT-4): the mobile list sorts on the server, by the web history's allow-listed keys.
+  it("each sort chip sends its server sort key and order", () => {
+    expect(INVOICE_SORTS.map((s) => s.id)).toEqual(["NEWEST", "OLDEST", "DUE", "TOTAL"]);
+    const p = (sort: string) => {
+      const r = invoiceListParams({ filter: "ALL", search: "", sort });
+      return [r.sortBy, r.sortOrder];
+    };
+    expect(p("NEWEST")).toEqual(["issueDate", "desc"]);
+    expect(p("OLDEST")).toEqual(["issueDate", "asc"]);
+    expect(p("DUE")).toEqual(["dueDate", "asc"]);
+    expect(p("TOTAL")).toEqual(["total", "desc"]);
+  });
+
+  it("an unknown sort falls back to newest first, never an unlisted key", () => {
+    const r = invoiceListParams({ filter: "ALL", search: "", sort: "balanceDue" });
+    expect([r.sortBy, r.sortOrder]).toEqual(["issueDate", "desc"]);
   });
 
   it("a status chip sends that status", () => {
@@ -36,6 +56,8 @@ describe("invoiceListParams", () => {
       isOverdue: undefined,
       search: undefined,
       limit: 50,
+      sortBy: "issueDate",
+      sortOrder: "desc",
       customerId: "c1",
     });
     expect("customerId" in invoiceListParams({ filter: "SENT", search: "" })).toBe(false);

@@ -26,6 +26,7 @@ import {
   useAdminCustomer,
   useAdminCustomers,
   useBusinessSettings,
+  useInvoiceSettings,
 } from "../../../../lib/api/admin";
 import { useProductCategories } from "../../../../lib/api/products";
 import { useProductSearch } from "../../../../lib/use-product-search";
@@ -120,12 +121,22 @@ import {
   type InvoiceTotals,
   type InvoiceTotalsLine,
 } from "../../../../lib/invoice-totals";
+import { newDocumentDiscountBase } from "../../../../lib/discount-tax-base";
 import { invoiceLineCount, lineCountLabel } from "../../../../lib/invoice-line-count";
+import {
+  heldNotesText,
+  invoiceNotesField,
+  runInvoiceNotesSeed,
+} from "../../../../lib/invoice-notes";
 import {
   DEFAULT_TERMS,
   ISO_DATE,
   TERM_CHIPS,
+  afterDueDateTyped,
+  defaultTermsFor,
+  dueDateAfterIssueChange,
   dueDateFor,
+  plainInvoiceTermsFields,
   todayPlusDays,
 } from "../../../../lib/invoice-terms";
 import { MoneyTextInput } from "../../../../components/MoneyTextInput";
@@ -491,6 +502,14 @@ function InvoiceComposer({
   const [shippingFee, setShippingFee] = useState<number | null>(null);
   const [referenceNumber, setReferenceNumber] = useState("");
   const [subject, setSubject] = useState("");
+  // C-5: the customer notes, seeded once from the business default as on web.
+  const [notes, setNotes] = useState("");
+  // B1579: once the field held text (seeded or typed) a later clear sends "" so the server stores no note.
+  const heldNotesRef = useRef(false);
+  const setNotesText = useCallback((v: string) => {
+    heldNotesRef.current = heldNotesText(heldNotesRef.current, v);
+    setNotes(v);
+  }, []);
   // #1529 (SA-517 PR-B): web's opt-in deposit schedule — standalone invoices only (the van-sale
   // DTO has no deposit fields, as on web). No tenant/customer default is prefilled.
   const [depositOpen, setDepositOpen] = useState(false);
@@ -514,9 +533,27 @@ function InvoiceComposer({
   // mapping) and the customer's exempt flag, which zeroes ALL tax server-side —
   // the preview must match or the operator quotes a total the invoice won't have.
   const { data: settings } = useBusinessSettings();
+  const didSeedNotesRef = useRef(false);
+  useEffect(() => {
+    runInvoiceNotesSeed(didSeedNotesRef, notes, settings, setNotesText);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once, when the settings really arrive (web's rule)
+  }, [settings]);
   const customerQuery = useAdminCustomer(customerId);
   const { data: pickedCustomer } = customerQuery;
   const isTaxExempt = !!pickedCustomer?.isTaxExempt;
+  // C-9: open on the term the server itself would pick (the customer's default, else the business default), as web
+  // does, so a Net 15 customer is not billed Net 30. Never over a term the operator picked or a due date they typed.
+  const { data: invoiceSettings } = useInvoiceSettings();
+  const seededTerms = defaultTermsFor(
+    pickedCustomer?.defaultPaymentTerms,
+    invoiceSettings?.defaultTerms,
+  );
+  useEffect(() => {
+    if (touchedTerms || touchedDueDate) return;
+    setTerms(seededTerms);
+    setDueDate(dueDateFor(issueDate, seededTerms));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-seed only when the defaults resolve
+  }, [seededTerms]);
   // Customer pricing (parity with NewOrderScreen/web): per-product tier
   // overrides first, then the customer's own tier ladder. Without this the
   // invoice builder billed LIST to everyone.
@@ -993,6 +1030,7 @@ function InvoiceComposer({
         discount: invDiscount ?? 0,
         shippingFee: shippingFee ?? 0,
         isTaxExempt,
+        discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped "now"
       }),
     [invoiceLines, invDiscount, shippingFee, isTaxExempt],
   );
@@ -1313,11 +1351,13 @@ function InvoiceComposer({
 
   const onIssueDateChange = (v: string) => {
     setIssueDate(v);
-    if (ISO_DATE.test(v)) setDueDate(dueDateFor(v, terms));
+    setDueDate(dueDateAfterIssueChange(v, terms, dueDate));
   };
 
   const onDueDateChange = (v: string) => {
-    setDueDate(v);
+    const next = afterDueDateTyped(v);
+    setTerms(next.terms);
+    setDueDate(next.dueDate);
     setTouchedDueDate(true);
   };
 
@@ -1524,16 +1564,18 @@ function InvoiceComposer({
         customerId,
         items: saleItems,
         deliveredNow,
+        ...invoiceNotesField(notes, heldNotesRef.current),
         ...(shippingFee && shippingFee > 0 ? { shippingFee } : {}),
         // Only a genuinely backdated sale carries orderDate — a same-day sale
         // stays unsent so deliveredAt lands at the full current timestamp.
         ...(issueTrim && issueTrim !== todayPlusDays(0) ? { orderDate: issueTrim } : {}),
         // No dueDate: gate rule 4 (lib/sale-mode.ts) makes sale mode
         // ineligible the moment the operator touches Due date or Terms, so an
-        // eligible sale's `dueDate` is always this screen's hardcoded Net-30
-        // default. Sending it would override the tenant's configured
-        // `invoice.defaultTerms` with a date nobody chose (and put a free-text
-        // field on the wire ahead of this path's ISO_DATE check).
+        // eligible sale's term is the seeded default (C-9), which the server's
+        // own resolveDefaultTerms (customer term, else `invoice.defaultTerms`)
+        // applies to the sale's invoice anyway. Sending
+        // a date would put a free-text field on the wire ahead of this path's
+        // ISO_DATE check.
       };
       lastSaleRef.current = saleDto;
       postSale(saleDto);
@@ -1594,14 +1636,14 @@ function InvoiceComposer({
       rw.attach({
         customerId,
         items: payload,
-        dueDate,
-        terms,
+        ...plainInvoiceTermsFields(terms, dueDate),
         send,
         ...(issueTrim ? { issueDate: issueTrim } : {}),
         ...(invDiscount && invDiscount > 0 ? { discount: invDiscount } : {}),
         ...(shippingFee && shippingFee > 0 ? { shippingFee } : {}),
         ...(referenceNumber.trim() ? { referenceNumber: referenceNumber.trim() } : {}),
         ...(subject.trim() ? { subject: subject.trim() } : {}),
+        ...invoiceNotesField(notes, heldNotesRef.current),
         ...depositPayload(depositOpen, depositPercent, depositDueDate.trim()),
       }),
       {
@@ -1930,6 +1972,8 @@ function InvoiceComposer({
           onChangeReferenceNumber: onReferenceNumberChange,
           subject,
           onChangeSubject: onSubjectChange,
+          notes,
+          onChangeNotes: setNotesText,
           showDeposit: !saleMode.eligible,
           depositOpen,
           onToggleDeposit: () => setDepositOpen((o) => !o),
@@ -2010,6 +2054,9 @@ interface InvoiceDetails {
   onChangeReferenceNumber: (v: string) => void;
   subject: string;
   onChangeSubject: (v: string) => void;
+  /** C-5: customer notes, sent on both the sale and the standalone create. */
+  notes: string;
+  onChangeNotes: (v: string) => void;
   /** #1529: the opt-in deposit schedule — hidden on the van-sale path (no deposit fields there). */
   showDeposit: boolean;
   depositOpen: boolean;
@@ -2853,6 +2900,19 @@ function InvoiceDetailsCard({ details: d }: { details: InvoiceDetails }) {
         />
       </View>
 
+      <View style={styles.detailField}>
+        <Text style={styles.detailLabel}>Customer notes</Text>
+        <TextInput
+          value={d.notes}
+          onChangeText={d.onChangeNotes}
+          placeholder="Visible to the customer (optional)"
+          placeholderTextColor={ios.label3}
+          multiline
+          style={[styles.detailInput, styles.detailNotes]}
+          testID="invoice-notes"
+        />
+      </View>
+
       {/* Whole-invoice adjustments. Discount comes off AFTER tax; shipping is
           never taxed — the review footer shows both applied. */}
       <View style={styles.detailMoneyRow}>
@@ -3383,6 +3443,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: ios.label,
   },
+  detailNotes: { minHeight: 72, textAlignVertical: "top" },
   detailHelp: { fontSize: 11, fontFamily: "Inter_400Regular", color: ios.label3 },
   depositLink: { fontSize: 13, fontFamily: "Inter_500Medium", color: ios.brand },
   detailMoneyRow: { flexDirection: "row", gap: 10 },

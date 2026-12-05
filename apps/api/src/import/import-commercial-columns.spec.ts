@@ -36,6 +36,7 @@ import { ExternalRefService } from "./external-ref.service";
 import { ProductsService } from "../products/products.service";
 import { AuditService } from "../audit/audit.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { stubProductCatalog } from "../testing/product-catalog-stub";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { PRODUCT_COLUMNS, CUSTOMER_COLUMNS } from "./import-columns";
 import { IMPORT_PACK_READING, packCostAbovePieceCount } from "./import-pack-reading";
@@ -170,11 +171,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     // Existing product found by SKU (future fix's matching), but its NAME differs from the CSV
     // row's — today's `findFirst` matches on name only, so this existing row is invisible to it.
     // Only a SKU lookup finds it; a name lookup (today's only key) finds nothing.
-    prisma.product.findFirst.mockImplementation(async (args: any) =>
-      args?.where?.sku === "SKU-1"
-        ? { id: "prod-1", name: "Widget Pro", sku: "SKU-1", unitsPerBox: null, priceTier2: 5 }
-        : null,
-    );
+    stubProductCatalog(prisma, {
+      id: "prod-1",
+      name: "Widget Pro",
+      sku: "SKU-1",
+      unitsPerBox: null,
+      priceTier2: 5,
+    });
     const csv = "Item Name,SKU,Price Tier 2\nWidget Pro (2026 refresh),SKU-1,9.5\n";
 
     await service.importProducts(Buffer.from(csv), "user-1");
@@ -184,11 +187,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
   });
 
   it("a dry-run update row shows each change as { from, to } and writes nothing", async () => {
-    prisma.product.findFirst.mockImplementation(async (args: any) =>
-      args?.where?.sku === "SKU-1"
-        ? { id: "prod-1", name: "Widget Pro", sku: "SKU-1", unitsPerBox: null, priceTier2: 5 }
-        : null,
-    );
+    stubProductCatalog(prisma, {
+      id: "prod-1",
+      name: "Widget Pro",
+      sku: "SKU-1",
+      unitsPerBox: null,
+      priceTier2: 5,
+    });
     const csv = "Item Name,SKU,Price Tier 2\nWidget Pro,SKU-1,9.5\n";
 
     const result: any = await (service.importProducts as any)(Buffer.from(csv), "user-1", {
@@ -453,17 +458,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
      *  visible to its own later rows — the exact thing a dryRun cannot see. */
     function statefulCatalog(initial: any[]) {
       const store = initial.map((p) => ({ ...p }));
-      prisma.product.findFirst.mockImplementation(async (args: any) => {
-        const w = args?.where ?? {};
-        if (w.sku !== undefined) return store.find((p) => p.sku === w.sku) ?? null;
-        if (w.barcode !== undefined) return store.find((p) => p.barcode === w.barcode) ?? null;
-        return null;
-      });
-      prisma.product.findMany.mockImplementation(async (args: any) => {
-        const n = args?.where?.name?.equals?.toLowerCase();
-        const hits = store.filter((p) => n !== undefined && p.name?.toLowerCase() === n);
-        return hits.slice(0, args?.take ?? hits.length);
-      });
+      // B1567 PR-3: the import reads the catalog once (the prefetch), then the matched row by id.
+      prisma.product.findFirst.mockImplementation(
+        async (args: any) => store.find((p) => p.id === args?.where?.id) ?? null,
+      );
+      prisma.product.findMany.mockImplementation(async () =>
+        store.map((p) => ({ isActive: true, ...p })),
+      );
       productsService.create.mockImplementation(async (dto: any) => {
         const p = { id: `prod-${store.length + 1}`, sku: null, barcode: null, ...dto };
         store.push(p);
@@ -626,7 +627,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("blank never clears — every product column blank except the key and Rate diffs to Rate alone", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Widget Pro",
         sku: "SKU-1",
@@ -748,11 +749,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it('an "Average Cost" column is reported unknown and never reaches a create or update', async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.sku === "SKU-1"
-          ? { id: "prod-1", name: "Widget Pro", sku: "SKU-1", pricePerUnit: 10, standardCost: 1 }
-          : null,
-      );
+      stubProductCatalog(prisma, {
+        id: "prod-1",
+        name: "Widget Pro",
+        sku: "SKU-1",
+        pricePerUnit: 10,
+        standardCost: 1,
+      });
       const csv =
         "Item Name,SKU,Rate,Cost,Average Cost\nWidget Pro,SKU-1,10,2,3.5\nNew Widget,SKU-2,5,1,0.75\n";
 
@@ -766,12 +769,16 @@ describe("ImportService — commercial columns (B858/B859)", () => {
 
     it("W-1504 R9 (T20 unit): 3 products, 2 cost changes: those 2 updates are the IMPORT cost door with the importing user; one summary", async () => {
       const stored: Record<string, number> = { "SKU-A": 2.5, "SKU-B": 1, "SKU-C": 4 };
-      prisma.product.findFirst.mockImplementation(async (args: any) => {
-        const sku = args?.where?.sku as string | undefined;
-        return sku && sku in stored
-          ? { id: `p-${sku}`, name: sku, sku, pricePerUnit: 10, standardCost: stored[sku] }
-          : null;
-      });
+      stubProductCatalog(
+        prisma,
+        Object.entries(stored).map(([sku, standardCost]) => ({
+          id: `p-${sku}`,
+          name: sku,
+          sku,
+          pricePerUnit: 10,
+          standardCost,
+        })),
+      );
       const csv = "Item Name,SKU,Cost\nSKU-A,SKU-A,2.75\nSKU-B,SKU-B,1.0000\nSKU-C,SKU-C,4.0001\n";
 
       const result = await service.importProducts(Buffer.from(csv), "user-1");
@@ -792,11 +799,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("W-1504 R9 (#4702 R-560): a support-run import names the support user on the cost row and the summary row", async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.sku === "SKU-A"
-          ? { id: "p-SKU-A", name: "SKU-A", sku: "SKU-A", pricePerUnit: 10, standardCost: 2.5 }
-          : null,
-      );
+      stubProductCatalog(prisma, {
+        id: "p-SKU-A",
+        name: "SKU-A",
+        sku: "SKU-A",
+        pricePerUnit: 10,
+        standardCost: 2.5,
+      });
       const csv = "Item Name,SKU,Cost\nSKU-A,SKU-A,2.75\n";
 
       await service.importProducts(Buffer.from(csv), "user-1", { impersonatedBy: "sa-1" } as never);
@@ -811,13 +820,10 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("a new product pack is written; an existing null pack is filled; an equal pack is no diff", async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.sku === "NULL-PACK"
-          ? { id: "prod-null", name: "Null Pack", sku: "NULL-PACK", unitsPerBox: null }
-          : args?.where?.sku === "SAME-PACK"
-            ? { id: "prod-same", name: "Same Pack", sku: "SAME-PACK", unitsPerBox: 12 }
-            : null,
-      );
+      stubProductCatalog(prisma, [
+        { id: "prod-null", name: "Null Pack", sku: "NULL-PACK", unitsPerBox: null },
+        { id: "prod-same", name: "Same Pack", sku: "SAME-PACK", unitsPerBox: 12 },
+      ]);
       const csv =
         "Item Name,SKU,Rate,Units Per Box\n" +
         "Brand New,NEW-PACK,5,24\nNull Pack,NULL-PACK,,12\nSame Pack,SAME-PACK,,12\n";
@@ -843,14 +849,17 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("SA-961 R1: a pack that makes the cost exceed price / N warns (nothing blocked); a sane cost does not", async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) => ({
-        id: `p-${args?.where?.sku}`,
-        name: args?.where?.sku,
-        sku: args?.where?.sku,
-        unitsPerBox: null,
-        pricePerUnit: 24,
-        averageCost: args?.where?.sku === "BOX-COST" ? 20 : 0.5,
-      }));
+      stubProductCatalog(
+        prisma,
+        ["BOX-COST", "PIECE-COST"].map((sku) => ({
+          id: `p-${sku}`,
+          name: sku,
+          sku,
+          unitsPerBox: null,
+          pricePerUnit: 24,
+          averageCost: sku === "BOX-COST" ? 20 : 0.5,
+        })),
+      );
       const csv = "Item Name,SKU,Units Per Box\nA,BOX-COST,24\nB,PIECE-COST,24\n";
 
       const result = await service.importProducts(Buffer.from(csv), "user-1");
@@ -869,9 +878,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
         pricePerUnit: 24,
         averageCost,
       });
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        row(args?.where?.sku, args?.where?.sku === "BOX-COST" ? 20 : 0.5),
-      );
+      stubProductCatalog(prisma, [row("BOX-COST", 20), row("PIECE-COST", 0.5)]);
 
       const both = await service.importProducts(
         Buffer.from("Item Name,SKU,Units Per Box\nA,BOX-COST,24\nB,PIECE-COST,24\n"),
@@ -954,11 +961,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
   // ── Opus round 2 (W1/W2/W3/W5) ───────────────────────────────────────────────────────────────
   describe("Opus round 2", () => {
     it("W1: a barcode match whose SKU differs from the row's SKU skips — never an identity rewrite", async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.barcode === "BC-1"
-          ? { id: "prod-1", name: "Cola", sku: "C-1", barcode: "BC-1", pricePerUnit: 9 }
-          : null,
-      );
+      stubProductCatalog(prisma, {
+        id: "prod-1",
+        name: "Cola",
+        sku: "C-1",
+        barcode: "BC-1",
+        pricePerUnit: 9,
+      });
       const csv = "Item Name,SKU,Barcode,Rate\nCola,SUP-7,BC-1,10\n";
 
       for (const dryRun of [true, false]) {
@@ -979,11 +988,13 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("W1: a barcode match with no SKU on the product may still fill it", async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.barcode === "BC-1"
-          ? { id: "prod-1", name: "Cola", sku: null, barcode: "BC-1", pricePerUnit: 9 }
-          : null,
-      );
+      stubProductCatalog(prisma, {
+        id: "prod-1",
+        name: "Cola",
+        sku: null,
+        barcode: "BC-1",
+        pricePerUnit: 9,
+      });
       const csv = "Item Name,SKU,Barcode,Rate\nCola,SUP-7,BC-1,9\n";
 
       await service.importProducts(Buffer.from(csv), "user-1");
@@ -992,7 +1003,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("W2: a regulated product's category is never planned — a row warning instead, and no update", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Pouch",
         sku: "P-1",
@@ -1021,7 +1032,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("W2: other changes on a regulated product still apply, without the category", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Pouch",
         sku: "P-1",
@@ -1039,7 +1050,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("W2: an unregulated product's category change is still planned and written", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Cup",
         sku: "C-1",
@@ -1077,7 +1088,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("W3: a preview rename onto a taken name skips with update()'s own conflict", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Old Name",
         sku: "S-1",
@@ -1361,9 +1372,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
           pricePerUnit: 10,
           msrp: 24.99,
         };
-        prisma.product.findFirst.mockImplementation(async (args: any) =>
-          args?.where?.sku === "SKU-1" ? existing : null,
-        );
+        stubProductCatalog(prisma, existing);
         const csv = "Item Name,SKU,Rate,MSRP\nWidget,SKU-1,12,19.99\n";
 
         const preview: any = await service.importProducts(Buffer.from(csv), "user-1", {
@@ -1389,9 +1398,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
           reorderPoint: 5,
           reorderQty: 20,
         };
-        prisma.product.findFirst.mockImplementation(async (args: any) =>
-          args?.where?.sku === "SKU-1" ? existing : null,
-        );
+        stubProductCatalog(prisma, existing);
         const csv = "Item Name,SKU,Rate,Reorder Point,Reorder Qty\nWidget,SKU-1,12,8,40\n";
 
         const preview: any = await service.importProducts(Buffer.from(csv), "user-1", {
@@ -1518,11 +1525,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
 
     it("I1: two rows matching the SAME existing product (via different keys) — the second is a duplicate, not a second update", async () => {
       // Both rows name-match the SAME existing product "Cola" (sku C-1); their own SKUs miss.
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.sku === "C-1"
-          ? { id: "prod-cola", name: "Cola", sku: "C-1", pricePerUnit: 9 }
-          : null,
-      );
+      stubProductCatalog(prisma, { id: "prod-cola", name: "Cola", sku: "C-1", pricePerUnit: 9 });
       prisma.product.findMany.mockResolvedValue([
         { id: "prod-cola", name: "Cola", sku: "C-1", pricePerUnit: 9 },
       ]);
@@ -1577,7 +1580,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("P10: a blank cell never clears an existing value on an update row (M9: deterministic — Rate always forces the update)", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Widget Pro",
         sku: "SKU-1",
@@ -1627,7 +1630,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it('P11: pack rule — existing 6 vs row 12 skips "pack changes are made in the product editor"', async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Widget Pro",
         sku: "SKU-1",
@@ -1644,7 +1647,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("M1: an MSRP of 0 against an existing null MSRP is idempotent — no update call, no diff", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Widget Pro",
         sku: "SKU-1",
@@ -1659,7 +1662,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("M1: a genuine positive MSRP still diffs and writes against an existing null MSRP", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Widget Pro",
         sku: "SKU-1",
@@ -1677,7 +1680,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("M2: standardCost 1.2345 -> 1.2349 is a real change at 4dp, not dropped as unchanged", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Widget Pro",
         sku: "SKU-1",
@@ -1811,7 +1814,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("P15b: zero emitCatalogBulkChanged() calls when nothing actually changed", async () => {
-      prisma.product.findFirst.mockResolvedValue({
+      stubProductCatalog(prisma, {
         id: "prod-1",
         name: "Widget Pro",
         sku: "SKU-1",
@@ -1841,11 +1844,12 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     });
 
     it("source pin (SA-284 a): importProducts NEVER calls raw prisma.product.create/update", async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.sku === "SKU-1"
-          ? { id: "prod-1", name: "Widget Pro", sku: "SKU-1", pricePerUnit: 10 }
-          : null,
-      );
+      stubProductCatalog(prisma, {
+        id: "prod-1",
+        name: "Widget Pro",
+        sku: "SKU-1",
+        pricePerUnit: 10,
+      });
       const csv = "Item Name,SKU,Rate\nWidget Pro,SKU-1,12\nBrand New Widget,SKU-2,5\n";
 
       await service.importProducts(Buffer.from(csv), "user-1");

@@ -260,3 +260,14 @@ describe("groupDocuments (incomplete net, blank rows, rounding)", () => {
     expect(documents[0].netTotal).toBe(0);
   });
 });
+
+// REG-IF3B PR2 (ruling 1c): history groups by the normalised number, so one document is one key and never a unique crash.
+describe("REG-IF3B PR2 history groups by the normalised number", () => {
+  it("lines numbered A-1 and a-1 are one document with one key; the number shown is the file's first", () => {
+    const { documents } = groupDocuments([line({ docNumber: "A-1" }), line({ docNumber: "a-1" })]);
+    expect(documents).toHaveLength(1);
+    expect(documents[0].sourceKey).toBe("untyped+:a-1");
+    expect(documents[0].docNumber).toBe("A-1");
+    expect(documents[0].lines).toHaveLength(2);
+  });
+});

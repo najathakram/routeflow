@@ -29,6 +29,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
+import { readInvoiceRevisions } from "../invoice-revisions";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -490,6 +491,30 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expectParity(s);
   }, 90_000);
 
+  it("REG-B1590 T13: E6 kept 2 then came back 2, sent as invoice lines: one SALE row of +2, delivered 8, qty 6, on-hand 92", async () => {
+    const s = await seed();
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 6 } }),
+      shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    const rows = await newRows(s);
+    // wrong value before B1590: +4 (the came-back cut also restocked the 2 kept pieces), delivered 6, on-hand 94
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 },
+    ]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 6, d: 8 });
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(6);
+    await expectParity(s);
+  }, 90_000);
+
   it("E6 shipped line removed from the invoice, kept: 0 rows, the sale line stays live at 0 with delivered 10", async () => {
     const s = await seed({ withB: true });
     await patch(s, {
@@ -658,12 +683,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         reason: null,
         totalBefore: 50,
         totalAfter: 40,
-        before: {
-          lines: [expect.objectContaining({ orderItemId: s.lineA.id, qty: 10, subtotal: 50 })],
-        },
-        after: {
-          lines: [expect.objectContaining({ orderItemId: s.lineA.id, qty: 8, subtotal: 40 })],
-        },
+        // IF-2b: before / after are the full revision figures (every line and header value), not the sale's narrower copy.
+        before: expect.objectContaining({
+          lines: [expect.objectContaining({ productId: s.pA.id, qty: 10, subtotal: 50 })],
+          total: 50,
+        }),
+        after: expect.objectContaining({
+          lines: [expect.objectContaining({ productId: s.pA.id, qty: 8, subtotal: 40 })],
+          total: 40,
+        }),
         stock: [{ productId: s.pA.id, pieces: 2 }],
       }),
     );
@@ -678,6 +706,14 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     });
     const rows = await revisedRows(s);
     expect((rows[0]?.meta as any)?.reason).toBe("Short on the truck");
+    // B1611 T3: the revisions read, over the tenant client, lists it as a sale edit with the reason.
+    const revisions = await h.tenantCtx.run(s.tenantId, () =>
+      readInvoiceRevisions(h.prisma.forTenant(), s.invoice.id),
+    );
+    // eslint-disable-next-line no-console
+    console.log("B1611 T3 revisions:", JSON.stringify(revisions.map((r) => [r.source, r.reason])));
+    expect(revisions).toHaveLength(1);
+    expect(revisions[0]).toMatchObject({ source: "sale-edit", reason: "Short on the truck" });
   }, 90_000);
 
   // --- what stays today's answer ----------------------------------------------------------------------------------------

@@ -272,11 +272,6 @@ export default function BuyerCartPage() {
     0,
   );
 
-  // Redirect checks
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
   const handlePlaceOrder = async () => {
     // Never submit before the open-order read has succeeded: the label would be a guess.
     if (!activeReady) return;

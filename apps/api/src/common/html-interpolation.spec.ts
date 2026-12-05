@@ -67,6 +67,10 @@ const ALLOWED: Record<string, Record<string, Allowed>> = {
   "billing/addon-invariant.job.ts": {
     "sendEmail :: mail.html": "built by routeflowNotice, which escapes every line",
   },
+  "invoices/out-of-step-report.job.ts": {
+    "sendDigest :: mail.html":
+      "built by routeflowNotice, which escapes every line; the lines carry only ids, statuses and codes",
+  },
   "email/owner-alert.service.ts": {
     "deliver :: mail.html": "built by routeflowNotice, which escapes every line",
   },

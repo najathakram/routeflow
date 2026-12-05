@@ -23,21 +23,27 @@ import {
   MANIFEST,
   PLAN_FILE,
   Refusal,
+  STAGE_DIR,
   TREE_MARKER,
   buildStore,
   checkStore,
+  gcPlan,
   classify,
   linkTargets,
   lockSha,
   materialize,
   lockfileMismatches,
   main,
+  moduleRoots,
   rebaseLink,
+  stagedRel,
+  stagedRoot,
   storeRemove,
   storeStep,
   winAcl,
   workspaceDirs,
 } from "./tree-install.mjs";
+import * as treeInstall from "./tree-install.mjs"; // darwin clone names, read per check so a missing one reads as red
 
 let failures = 0;
 let passed = 0;
@@ -176,6 +182,11 @@ const fakeRun = (calls) => (cmd, args, opts) => {
   );
   mkLink(path.join(d, "packages", "pricing"), path.join(d, "node_modules", "@acme", "pricing"));
   mkLink(path.join(d, "apps", "api"), path.join(d, "node_modules", "@acme", "api"));
+  if (!IS_WIN) {
+    // npm on macOS/Linux writes each .bin entry as a symlink into its package (Windows writes .cmd shims instead)
+    fs.mkdirSync(path.join(d, "node_modules", ".bin"), { recursive: true });
+    fs.symlinkSync("../left-pad/index.js", path.join(d, "node_modules", ".bin", "lp"));
+  }
   write(path.join(d, "node_modules", "writer", "index.js"), "original\n");
   const script = "node -e \"require('fs').writeFileSync('index.js','changed')\"";
   write(
@@ -905,10 +916,29 @@ check(
   ],
   ["refused", false],
 );
-const bin = { ...one, links: [{ rel: "node_modules/.bin/lp", raw: "../left-pad/index.js" }] };
+const bin = {
+  ...one,
+  files: [plan.files.find(([r]) => r === "node_modules/left-pad/index.js")],
+  links: [{ rel: "node_modules/.bin/lp", raw: "../left-pad/index.js" }],
+};
 check(
-  "a link into node_modules (not a workspace folder): refused",
-  await outcome(() => linkTargets(storeDir, treeG, bin, workspaceDirs(LOCK))),
+  "a package's own link (.bin -> a file in the plan): kept, pointing at the tree's copy of that file",
+  (() => {
+    try {
+      return linkTargets(storeDir, treeG, bin, workspaceDirs(LOCK)).map(({ at, target }) => [
+        path.relative(treeG, at).split(path.sep).join("/"),
+        path.relative(treeG, target).split(path.sep).join("/"),
+      ]);
+    } catch (e) {
+      return e instanceof Refusal ? "refused" : `threw ${e.message}`;
+    }
+  })(),
+  [["node_modules/.bin/lp", "node_modules/left-pad/index.js"]],
+);
+const binOut = { ...one, links: [{ rel: "node_modules/.bin/lp", raw: "../not-in-plan/x.js" }] };
+check(
+  "a link into node_modules to a path the plan does not hold: refused",
+  await outcome(() => linkTargets(storeDir, treeG, binOut, workspaceDirs(LOCK))),
   "refused",
 );
 
@@ -953,6 +983,136 @@ check(
   /stopped part-way/.test(await message(() => main(["--tree", treeA], deps([])))),
   false,
 );
+
+// A run that stops mid-link (12-02: a killed run left sitting trees with 39% of the files, an empty .bin and
+// @prisma/config without package.json; `npx prisma` failed) must never leave a node_modules that looks installed.
+const staged = (t, r = "node_modules") => path.join(t, stagedRoot(r));
+const treeStop = mkTree("treeStop");
+let linkedP = 0;
+const stopLink = async (a, b) => {
+  if (linkedP++ >= 1)
+    throw Object.assign(new Error("EIO: link stopped (injected)"), { code: "EIO" });
+  return fs.promises.link(a, b);
+};
+const stopMsg = await message(() => main(["--tree", treeStop], deps([], { link: stopLink })));
+check(
+  "a run stopped mid-link fails and says the partial links are under .tree-install-partial",
+  [/Linking stopped part-way/.test(stopMsg), stopMsg.includes(STAGE_DIR)],
+  [true, true],
+);
+check(
+  "a run stopped mid-link leaves NO node_modules in the tree (root or workspace), only the staged folders",
+  [
+    fs.existsSync(path.join(treeStop, "node_modules")),
+    fs.existsSync(path.join(treeStop, "apps", "api", "node_modules")),
+    fs.existsSync(staged(treeStop)),
+    fs.existsSync(path.join(staged(treeStop), TREE_MARKER)),
+  ],
+  [false, false, true, false],
+);
+const rerunStop = await message(() => main(["--tree", treeStop], deps([])));
+check(
+  "the staged folder is itself named node_modules, so .gitignore's node_modules rule hides it from git",
+  [path.basename(staged(treeStop)), stagedRoot("apps/api/node_modules")],
+  ["node_modules", `apps/api/${STAGE_DIR}/node_modules`],
+);
+check(
+  "the next run on a stopped tree refuses, names the staged folder and the recovery",
+  [rerunStop.includes(STAGE_DIR), /delete only those/.test(rerunStop)],
+  [true, true],
+);
+check(
+  "stagedRel: each module root gets its own staging folder, the longest root wins",
+  [
+    stagedRel("node_modules/left-pad/index.js", moduleRoots(["apps/api"])),
+    stagedRel("apps/api/node_modules/x/package.json", moduleRoots(["apps/api"])),
+    stagedRel("node_modules", moduleRoots(["apps/api"])),
+    stagedRel("node_modulesx/y", moduleRoots(["apps/api"])),
+  ],
+  [
+    `${STAGE_DIR}/node_modules/left-pad/index.js`,
+    `apps/api/${STAGE_DIR}/node_modules/x/package.json`,
+    `${STAGE_DIR}/node_modules`,
+    "node_modulesx/y",
+  ],
+);
+
+// Smoke: the installed tree must run prisma and jest (npm exec --no -- <bin> --version), or the install fails and
+// node_modules is moved out of place. A separate store whose lockfile installs both bins.
+{
+  const smokeEnv = { RF_INSTALL_STORE: path.join(tmp, "smoke-store") };
+  const smokeRun =
+    (calls, codes = {}) =>
+    (cmd, args, opts) => {
+      if (args[0] === "exec") {
+        calls.push({ args, cwd: opts.cwd });
+        return codes[args[3]] ?? 0;
+      }
+      const r = fakeRun([])(cmd, args, opts);
+      if (args.at(-2) === "--store-step")
+        for (const bin of ["prisma", "jest"])
+          write(path.join(args.at(-1), "node_modules", ".bin", bin), "#!/bin/sh\n");
+      return r;
+    };
+  const okCalls = [];
+  const okLog = [];
+  const treeS = mkTree("treeS");
+  check(
+    "smoke: a good tree runs `npm exec --no -- prisma --version` and jest in the tree, then passes",
+    [
+      await main(
+        ["--tree", treeS],
+        deps([], { env: smokeEnv, run: smokeRun(okCalls), log: (l) => okLog.push(l) }),
+      ),
+      okCalls.map((c) => [c.args.join(" "), c.cwd]),
+      okLog.some((l) => /smoke ok: prisma, jest --version/.test(l)),
+      fs.existsSync(path.join(treeS, "node_modules", TREE_MARKER)),
+    ],
+    [
+      0,
+      [
+        ["exec --no -- prisma --version", treeS],
+        ["exec --no -- jest --version", treeS],
+      ],
+      true,
+      true,
+    ],
+  );
+  const badLog = [];
+  const treeX = mkTree("treeX");
+  check(
+    "smoke: prisma failing in the tree fails the install, and no node_modules is left in place",
+    [
+      await main(
+        ["--tree", treeX],
+        deps([], {
+          env: smokeEnv,
+          run: smokeRun([], { prisma: 1 }),
+          log: (l) => badLog.push(l),
+        }),
+      ),
+      fs.existsSync(path.join(treeX, "node_modules")),
+      fs.existsSync(path.join(treeX, "apps", "api", "node_modules")),
+      fs.existsSync(staged(treeX)),
+      badLog.some((l) => /SMOKE FAILED: npm exec --no -- prisma --version exited 1/.test(l)),
+    ],
+    [1, false, false, true, true],
+  );
+  check(
+    "smoke: a tree that failed its smoke refuses the next run",
+    (await message(() => main(["--tree", treeX], deps([], { env: smokeEnv })))).includes(STAGE_DIR),
+    true,
+  );
+  const skipCalls = [];
+  check(
+    "smoke: a lockfile without prisma or jest runs no smoke command (the main fixture store)",
+    [
+      await main(["--tree", mkTree("treeNoSmoke")], deps(skipCalls)),
+      skipCalls.filter((c) => c.args[0] === "exec").length,
+    ],
+    [0, 0],
+  );
+}
 
 // The store-root guard (lead ruling 2026-12-01): under the store root only a link entry (never followed) or a path
 // inside this run's own unsealed build may be deleted; a quarantine is a rename. Nothing else, by any code path.
@@ -1263,6 +1423,328 @@ if (IS_WIN) {
       liveLog.some((l) => l.includes(`pid ${process.pid} is building store`)),
     ],
     ["refused", 0, true, true],
+  );
+}
+
+// Part B GC (lead ruling 2026-12-02, owner's 12-01 bar "GC removes only unreferenced entries"): report-only unless
+// --apply; an entry goes only if it is not the current lockfile's store, no tree marker names it, every file has one
+// link, and a .building leftover's pid is dead. Removal = take that sha's build lock, rename to <name>.gc-<pid>-<ts>,
+// re-check the links on the renamed folder (rename back if one appeared), then delete through the store-root guard.
+{
+  const gcStore = path.join(tmp, "gc-store");
+  const gcRoot = path.join(gcStore, `v${FORMAT}`);
+  const hex = (c) => c.repeat(64);
+  const mkStore = (name) => (write(path.join(gcRoot, name, "node_modules", "a", "i.js"), "x"), path.join(gcRoot, name)); // prettier-ignore
+  const cur = mkStore(hex("a"));
+  const marked = mkStore(hex("b"));
+  const linked = mkStore(hex("c"));
+  const orphan = mkStore(hex("d"));
+  mkStore(`${hex("e")}.building-999999999-1`);
+  mkStore(`${hex("e")}.building-${process.pid}-2`);
+  mkStore(`${hex("f")}.quarantine-3`);
+  fs.mkdirSync(path.join(gcRoot, `${hex("a")}.build-lock`));
+  write(path.join(gcRoot, "notes.txt"), "?");
+  for (const d of [cur, marked, linked, orphan]) testAcl.seal(d);
+  const treeM = path.join(tmp, "gc-treeM");
+  write(path.join(treeM, "node_modules", TREE_MARKER), JSON.stringify({ store: marked }));
+  const treeL = path.join(tmp, "gc-treeL");
+  fs.mkdirSync(path.join(treeL, "node_modules", "a"), { recursive: true });
+  fs.linkSync(
+    path.join(linked, "node_modules", "a", "i.js"),
+    path.join(treeL, "node_modules", "a", "i.js"),
+  );
+  const gcOpts = { trees: [treeM, treeL, path.join(tmp, "gc-no-such-tree")], keepShas: [hex("a")] };
+  const label = (n) => n.replace(/^([0-9a-f])\1{63}/, "$1");
+  const view = (plan) =>
+    sortKeys(
+      Object.fromEntries(plan.map((e) => [label(e.name), e.remove ? "remove" : `keep: ${e.why}`])),
+    );
+  const sortKeys = (o) =>
+    Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
+  check("GC plan: only unreferenced entries are marked for removal; each kept one says why", view(gcPlan(gcRoot, gcOpts)), sortKeys({
+    a: "keep: the current lockfile's store",
+    "a.build-lock": "keep: a build lock",
+    b: "keep: a tree marker names it",
+    c: "keep: a file in it has more than one link",
+    d: "remove",
+    "e.building-999999999-1": "remove",
+    [`e.building-${process.pid}-2`]: "keep: its build is still running",
+    "f.quarantine-3": "remove",
+    "notes.txt": "keep: not a store entry",
+  })); // prettier-ignore
+  const gcLog = [];
+  const gcDeps = (extra = {}) => ({
+    env: { RF_INSTALL_STORE: gcStore },
+    log: (l) => gcLog.push(l),
+    gcTrees: gcOpts.trees,
+    keepShas: gcOpts.keepShas,
+    ...extra,
+  });
+  const names = () => fs.readdirSync(gcRoot).map(label).sort();
+  const before = names();
+  check(
+    "GC without --apply is a report: exit 0, nothing removed, the would-remove list printed",
+    [await main(["--gc"], gcDeps()), names(), gcLog.filter((l) => /would remove/.test(l)).length],
+    [0, before, 3],
+  );
+  check(
+    "GC --apply --only <entry> removes that entry and nothing else; no .gc- folder is left",
+    [await main(["--gc", "--apply", "--only", hex("d")], gcDeps()), names()],
+    [0, before.filter((n) => n !== "d")],
+  );
+  check(
+    "GC --apply --only names a kept entry: refused, nothing removed",
+    [
+      await outcome(() => main(["--gc", "--apply", "--only", hex("b")], gcDeps())),
+      fs.existsSync(marked),
+    ],
+    ["refused", true],
+  );
+  // A link that appears between the scan and the rename (a tree linking right then): rename back, keep it.
+  const late = mkStore(hex("9"));
+  testAcl.seal(late);
+  const lateOut = path.join(tmp, "gc-late-link.js");
+  const raced = await main(
+    ["--gc", "--apply", "--only", hex("9")],
+    gcDeps({
+      gcAfterRename: (dir) => fs.linkSync(path.join(dir, "node_modules", "a", "i.js"), lateOut),
+    }),
+  );
+  check(
+    "GC: a link that appears after the rename puts the store back under its name, kept",
+    [raced, fs.existsSync(path.join(late, "node_modules", "a", "i.js")), fs.existsSync(lateOut), names().some((n) => n.includes(".gc-"))],
+    [0, true, true, false],
+  ); // prettier-ignore
+  mkStore(`${hex("7")}.gc-999999999-4`); // a killed GC run's renamed folder
+  check(
+    "GC --apply: the dead build, the quarantine and a killed GC's folder go; the kept ones stay",
+    [await main(["--gc", "--apply"], gcDeps()), names()],
+    [0, ["9", "a", "a.build-lock", "b", "c", `e.building-${process.pid}-2`, "notes.txt"]],
+  );
+  write(path.join(gcRoot, `x.gc-999999999-1`, "f"), "f");
+  write(path.join(gcRoot, `x.gc-${process.pid}-1`, "node_modules", "f"), "f");
+  check(
+    "the store-root guard deletes only this run's own .gc- entry: another pid's, or a path inside one, is refused",
+    [
+      await refusedDel(() => storeRemove(path.join(gcRoot, `x.gc-999999999-1`))),
+      await refusedDel(() =>
+        storeRemove(path.join(gcRoot, `x.gc-${process.pid}-1`, "node_modules")),
+      ),
+      await refusedDel(() => storeRemove(cur)),
+      fs.existsSync(cur),
+    ],
+    [true, true, true, true],
+  );
+}
+
+// B1604 x darwin clones (r2-a on #4926): the clone path builds the same staged folders as the link path, writes the
+// marker in the staged root, renames into place and runs the smoke check. Runs on every host: a copying stand-in for
+// `cp -c` is injected through deps.clone with the clone seal.
+{
+  const fakeClone = (src, dst) => fs.cpSync(src, dst, { recursive: true });
+  const cEnv = { RF_INSTALL_STORE: path.join(tmp, "staged-clone-store") };
+  const binsRun = (calls) => (cmd, args, opts) => {
+    if (args[0] === "exec") {
+      calls.push(args.join(" "));
+      return 0;
+    }
+    const r = fakeRun([])(cmd, args, opts);
+    if (args.at(-2) === "--store-step")
+      for (const bin of ["prisma", "jest"])
+        write(path.join(args.at(-1), "node_modules", ".bin", bin), "#!/bin/sh\n");
+    return r;
+  };
+  const cDeps = (calls, extra = {}) =>
+    deps([], {
+      env: cEnv,
+      acl: { ...treeInstall.cloneSeal },
+      clone: fakeClone,
+      run: binsRun(calls),
+      ...extra,
+    });
+
+  const treeCS = mkTree("treeCloneStop");
+  const stopClone = (src, dst) => {
+    if (!dst.includes(STAGE_DIR)) return fakeClone(src, dst); // the volume probe
+    fakeClone(src, dst);
+    throw Object.assign(new Error("EIO: clone stopped (injected)"), { code: "EIO" });
+  };
+  const cStopMsg = await message(() => main(["--tree", treeCS], cDeps([], { clone: stopClone })));
+  check(
+    "clone path: a clone that stops part-way fails, says the partial copy is under .tree-install-partial",
+    [/stopped part-way/.test(cStopMsg), cStopMsg.includes(STAGE_DIR)],
+    [true, true],
+  );
+  check(
+    "clone path: a stopped clone leaves NO node_modules in the tree, only the staged folder, no marker",
+    [
+      fs.existsSync(path.join(treeCS, "node_modules")),
+      fs.existsSync(path.join(treeCS, "apps", "api", "node_modules")),
+      fs.existsSync(staged(treeCS)) || fs.existsSync(staged(treeCS, "apps/api/node_modules")),
+      fs.existsSync(path.join(staged(treeCS), TREE_MARKER)),
+    ],
+    [false, false, true, false],
+  );
+  const cRerun = await message(() => main(["--tree", treeCS], cDeps([])));
+  check(
+    "clone path: the next run on a stopped clone refuses ahead of the clone and names the staged folder",
+    [cRerun.includes(STAGE_DIR), /delete only those/.test(cRerun)],
+    [true, true],
+  );
+
+  const treeCO = mkTree("treeCloneOk");
+  const cCalls = [];
+  const cExit = await main(["--tree", treeCO], cDeps(cCalls));
+  const cMarkerP = path.join(treeCO, "node_modules", TREE_MARKER);
+  const cMarker = fs.existsSync(cMarkerP) ? JSON.parse(fs.readFileSync(cMarkerP, "utf8")) : null;
+  check(
+    "clone path: a good clone lands in place with the clone marker, no staged folder left, and the smoke check runs",
+    [
+      cExit,
+      cMarker?.mode,
+      fs.existsSync(staged(treeCO)),
+      fs.existsSync(staged(treeCO, "apps/api/node_modules")),
+      fs.existsSync(path.join(treeCO, "apps", "api", "node_modules", "only-api", "package.json")),
+      fs.lstatSync(path.join(treeCO, "node_modules", "@acme", "api")).isSymbolicLink(),
+      fs.realpathSync(path.join(treeCO, "node_modules", "@acme", "api")) ===
+        fs.realpathSync(path.join(treeCO, "apps", "api")),
+      cCalls,
+    ],
+    [
+      0,
+      "clone",
+      false,
+      false,
+      true,
+      true,
+      true,
+      ["exec --no -- prisma --version", "exec --no -- jest --version"],
+    ],
+  );
+}
+
+// ── darwin: APFS clones (owner 12-02: Macs use the shared store) ──
+// Each tree gets its OWN node_modules directories and a copy-on-write CLONE of every store file (clonefile, `cp -c`):
+// a tree's write lands on its own blocks, so the store needs no seal and no read-only flag. Never a symlink or a
+// hardlink to the store.
+check(
+  "sealFor: Windows = the ACE seal, darwin = APFS clones, any other host = none (plain npm ci)",
+  [
+    treeInstall.sealFor?.("win32") === winAcl,
+    !!treeInstall.cloneSeal && treeInstall.sealFor?.("darwin") === treeInstall.cloneSeal,
+    treeInstall.sealFor?.("linux") ?? null,
+  ],
+  [true, true, null],
+);
+if (process.platform === "darwin") {
+  const cloneEnv = { RF_INSTALL_STORE: path.join(tmp, "clone-store") };
+  const cloneDeps = (calls, extra = {}) =>
+    deps(calls, { env: cloneEnv, acl: treeInstall.cloneSeal, ...extra });
+  const treeC = mkTree("treeClone");
+  const cloneStore = path.join(cloneEnv.RF_INSTALL_STORE, `v${FORMAT}`, sha);
+  const callsC = [];
+  const exitC = await main(["--tree", treeC], cloneDeps(callsC));
+  const csf = path.join(cloneStore, "node_modules", "left-pad", "index.js");
+  const ctf = path.join(treeC, "node_modules", "left-pad", "index.js");
+  const st = (p) => fs.statSync(p, { throwIfNoEntry: false });
+  check(
+    "darwin: the tree installs from the store (no fallback npm ci)",
+    [exitC, callsC.some((c) => c.args[3] === "tree-install-fallback")],
+    [0, false],
+  );
+  check(
+    "darwin: a tree file is a clone, not a hardlink (own inode, store nlink 1, same bytes)",
+    [
+      st(ctf)?.ino !== st(csf)?.ino,
+      st(csf)?.nlink,
+      fs.existsSync(ctf) && fs.readFileSync(ctf, "utf8"),
+    ],
+    [true, 1, "module.exports = 1;\n"],
+  );
+  check(
+    "darwin: store and tree files carry no read-only flag (copy-on-write needs no seal; B1582)",
+    [Boolean(st(csf) && st(csf).mode & 0o200), Boolean(st(ctf) && st(ctf).mode & 0o200)],
+    [true, true],
+  );
+  const storeModules = path.join(cloneStore, "node_modules");
+  const hashStore = () => (fs.existsSync(storeModules) ? treeHash(storeModules) : "no store");
+  const storeHash = hashStore();
+  const wrote = fs.existsSync(ctf) ? tryWrite(ctf) : "no tree";
+  check(
+    "darwin: a write to a tree file lands in the tree only; the store is byte-for-byte unchanged",
+    [
+      wrote,
+      fs.existsSync(ctf) && fs.readFileSync(ctf, "utf8"),
+      storeHash,
+      hashStore() === storeHash,
+    ],
+    ["wrote", "tampered", storeHash === "no store" ? "a store" : storeHash, true],
+  );
+  check(
+    "darwin: a .bin entry is a link to the tree's own copy of its package file",
+    [
+      fs
+        .lstatSync(path.join(treeC, "node_modules", ".bin", "lp"), { throwIfNoEntry: false })
+        ?.isSymbolicLink(),
+      fs.existsSync(path.join(treeC, "node_modules", ".bin", "lp")) &&
+        fs.realpathSync(path.join(treeC, "node_modules", ".bin", "lp")) ===
+          fs.realpathSync(path.join(treeC, "node_modules", "left-pad", "index.js")),
+    ],
+    [true, true],
+  );
+  check(
+    "darwin: node_modules is a real directory; the workspace links point into the tree",
+    [
+      !!fs.lstatSync(path.join(treeC, "node_modules"), { throwIfNoEntry: false }) &&
+        !fs.lstatSync(path.join(treeC, "node_modules")).isSymbolicLink(),
+      fs.existsSync(path.join(treeC, "node_modules", "@acme", "api")) &&
+        fs.realpathSync(path.join(treeC, "node_modules", "@acme", "api")) ===
+          fs.realpathSync(path.join(treeC, "apps", "api")),
+    ],
+    [true, true],
+  );
+  check(
+    "darwin: the tree marker says the files are clones",
+    (() => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(treeC, "node_modules", TREE_MARKER), "utf8"))
+          .mode;
+      } catch {
+        return null;
+      }
+    })(),
+    "clone",
+  );
+  // A whole root is cloned, so a file planted in the store outside its plan must stop the install, never reach a tree.
+  const planted = path.join(cloneStore, "node_modules", "left-pad", "planted.js");
+  write(planted, "not in the plan\n");
+  const plantedTree = mkTree("treePlanted");
+  const plantedOut = await outcome(() => main(["--tree", plantedTree], cloneDeps([])));
+  check(
+    "darwin: a store file outside the plan stops the clone (an error naming it, no marker written)",
+    [
+      /differs from the store plan.*planted\.js/.test(plantedOut),
+      fs.existsSync(path.join(plantedTree, "node_modules", TREE_MARKER)),
+    ],
+    [true, false],
+  );
+  fs.chmodSync(path.dirname(planted), 0o755);
+  fs.unlinkSync(planted); // the fixture's own plant, so the store is as sealed again
+
+  // A volume that cannot clone: nothing is half-installed, and the tree gets a plain npm ci.
+  const treeNC = mkTree("treeNoClone");
+  const callsNC = [];
+  const noClone = () => {
+    throw Object.assign(new Error("clone not supported"), { code: "ENOTSUP" });
+  };
+  check(
+    "darwin: a volume that cannot clone falls back to a plain npm ci before writing any node_modules",
+    [
+      await main(["--tree", treeNC], cloneDeps(callsNC, { clone: noClone })),
+      callsNC.some((c) => c.args[3] === "tree-install-fallback"),
+      fs.existsSync(path.join(treeNC, "node_modules", TREE_MARKER)),
+    ],
+    [0, true, false],
   );
 }
 

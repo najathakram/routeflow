@@ -515,6 +515,7 @@ describe("OrdersService — credit-limit exposure (D6 / B462, option B)", () => 
       orderId: "ord-1",
       order: orderOf("ord-1", o.orderStatus ?? "OUT_FOR_DELIVERY", o.total),
       payments: o.paid ? [{ amount: o.paid, status: "PAID", method: o.method }] : [],
+      items: [], // the post-delivery re-sync reads the lines of the same invoice (B1659 PR-B relinkExactPairs)
     });
 
     it("B577 follow-up (COORD): a CREDIT NOTE that flips the invoice to PAID does NOT cover the edit (100 + 15 blocks a limit of 100)", async () => {

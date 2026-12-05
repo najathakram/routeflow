@@ -83,6 +83,11 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
     "Counter sale screen: the Quick keys grid's Edit keys dialog saves the pins and hides here; opened from the till, not the settings hub",
   "/orders":
     "Create Order header: the POS mode switch saves orders.posMode here; opened from the orders list, not the settings hub",
+  "/customers": "Customers list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/invoices": "Invoices list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/products": "Products list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/customers/[id]":
+    "Customer page, Invoices tab pager: Rows per page saves the person's own page size (IF-9b)",
 };
 
 const cfg = (key: string, screen: string, extra: Partial<SettingRow> = {}): SettingRow => ({
@@ -104,6 +109,10 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   // from Settings > Sidebar (W-1499 S2).
   cfg("settings.navLayout", "/settings?tab=sidebar", { adminOnly: true }),
   cfg("settings.receiptFooter", "/settings?tab=profile"),
+  // IF-9b: the business's default rows per page on lists (a person's own pick wins).
+  cfg("lists.defaultPageSize", "/settings?tab=profile"),
+  // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
+  cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
   ...[
     "fromName",
     "fromEmail",
@@ -292,6 +301,15 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     screen: "/settings?tab=profile",
     adminOnly: true,
   },
+  // B1660 PR-3d (R-1616): "Automatically apply credits", a `TenantConfig.creditAutoApplyOnSend` column written by
+  // `PATCH /settings/invoice` (a Finance permission, so not admin-only) from Settings > Invoicing.
+  {
+    key: "creditAutoApplyOnSend",
+    home: "tenantConfig",
+    kind: "config",
+    status: "live",
+    screen: "/settings?tab=invoicing",
+  },
   // ── userPref: derived from PREF so the list cannot drift ─────────────────────
   {
     key: PREF.lowStockDigestEnabled,
@@ -358,6 +376,35 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     kind: "preference",
     status: "live",
     screen: "/orders",
+  },
+  // IF-9b: rows per page, saved by the list's own pager.
+  {
+    key: PREF.customersPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/customers",
+  },
+  {
+    key: PREF.invoicesPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/invoices",
+  },
+  {
+    key: PREF.productsPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/products",
+  },
+  {
+    key: PREF.customerInvoicesPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/customers/[id]",
   },
 ];
 

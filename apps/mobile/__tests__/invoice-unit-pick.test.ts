@@ -89,6 +89,7 @@ const totalOf = (
 ) =>
   computeInvoiceTotals({
     lines: [invoiceTotalsLine({ ...line, ...extra }, upb, catalog, rate)],
+    discountBase: "LEGACY_POST_TAX",
   });
 
 const BOX_LINE: InvoiceLineState = { qty: 24, boxes: 1, pieces: 0, sellBy: "case" };
@@ -556,7 +557,9 @@ describe("G1: the van-sale gate with a unit line in the cart", () => {
       isTaxExempt: false,
       taxRateFraction: 0,
     });
-    expect(predicted.total).toBe(computeInvoiceTotals({ lines }).total);
+    expect(predicted.total).toBe(
+      computeInvoiceTotals({ lines, discountBase: "LEGACY_POST_TAX" }).total,
+    );
     expect(predicted.total).toBe(roundMoney(120 + 102));
   });
 });

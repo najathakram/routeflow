@@ -9,7 +9,7 @@ describe("orders/[id]/page.tsx header flags", () => {
   const src = readFileSync(join(__dirname, "page.tsx"), "utf8");
 
   it("renders OrderStaffFlags with the order", () => {
-    expect(src).toMatch(/<OrderStaffFlags order=\{order\} \/>/);
+    expect(src).toMatch(/<OrderStaffFlags order=\{order\} onSplit=\{onSplit\} \/>/);
   });
 
   it("does not compute To collect itself", () => {
