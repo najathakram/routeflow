@@ -7,6 +7,7 @@ import {
   IsPositive,
   IsString,
   IsUUID,
+  MaxLength,
 } from "class-validator";
 import { PaymentMethod } from "@prisma/client";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
@@ -21,6 +22,8 @@ export class CreateAdvancePaymentDto {
   method: PaymentMethod;
 
   @IsOptional() @IsString() reference?: string;
+  /** W-1474 R2: a CHECK's number; it is the reference (payment-check-fields.ts). An advance has no check columns. */
+  @IsOptional() @IsString() @MaxLength(64) checkNumber?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsDateString() receivedAt?: string;
   /** Row 498: staff resend of a flagged duplicate reference (ignored for a non-staff role). */

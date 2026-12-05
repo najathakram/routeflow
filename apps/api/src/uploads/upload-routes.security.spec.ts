@@ -53,6 +53,7 @@ import { BatchImportService } from "../import/batch-import.service";
 import { InvoicesController } from "../invoices/invoices.controller";
 import { InvoicesService } from "../invoices/invoices.service";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { BookkeepingController } from "../bookkeeping/bookkeeping.controller";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { ImportController } from "../import/import.controller";
@@ -444,6 +445,7 @@ describe("POST /invoices/payments/:paymentId/image", () => {
         },
       },
       { provide: InvoicePdfService, useValue: {} },
+      { provide: UpdateFromOrderService, useValue: {} },
     ]);
   });
 

@@ -53,6 +53,17 @@ export const TAX_STATE_STALE_COPY: Record<TaxStateStalePath, string> = {
     "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
 };
 
+/**
+ * B1659 PR-K (quick-1430): a KEPT hand-added fee row's own totals: its stored subtotal, rate and levy, summed by the
+ * strict builder the invoice editor's save calls. The order's tax is never re-derived here (rows in `feeRows` only).
+ */
+export const keptFeeTotals = (
+  feeRows: ReadonlyArray<StoredTaxLine>,
+  isTaxExempt: boolean,
+  discountBase: DiscountTaxBase,
+): SummedInvoiceTotals =>
+  sumInvoiceTotalsStrict(feeRows, { discount: 0, shipping: 0, isTaxExempt, discountBase });
+
 /** The copy key of an invoice: DRAFT is order-linked (orderId set) or manual; anything else is issued. */
 export function stalePathOf(inv: { status?: unknown; orderId?: unknown }): TaxStateStalePath {
   if (inv.status !== InvoiceStatus.DRAFT) return "ISSUED";

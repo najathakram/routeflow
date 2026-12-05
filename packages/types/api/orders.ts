@@ -42,6 +42,12 @@ export interface OrderInvoicesNeedReview {
   flagged: boolean;
   /** Why the office is being asked to look — present when `flagged`. */
   reason?: string;
+  /**
+   * B1659: what kind of flag this is, so a client branches on it and never on the `reason` text. `LINE_SHORT`: only
+   * delivered quantity that isn't (fully) on an invoice yet; `REVIEW`: every other flagged answer. Absent when not
+   * flagged, and on a server older than this field (treat a missing kind as `REVIEW`).
+   */
+  kind?: "LINE_SHORT" | "REVIEW";
   /** Who flagged it at a stop, and when (ISO), from the latest ORDER_INVOICES_NEED_REVIEW audit row. */
   flaggedAtStop?: { by: string; at: string };
 }

@@ -12,6 +12,7 @@ import {
   type OrderOverpayInfo,
 } from "@/lib/order-overpay";
 import { RecordInlineReturnDialog } from "../../../returns/_components/RecordInlineReturnDialog";
+import { useOrderInvoiceSyncGuard } from "./OrderInvoiceSyncNotice";
 
 /**
  * P-4: a refused edit (`409 ORDER_EDIT_WOULD_OVERPAY`) shows FIXED copy and a "Record a return" button that opens the
@@ -20,9 +21,19 @@ import { RecordInlineReturnDialog } from "../../../returns/_components/RecordInl
  * B1595: `409 ORDER_EDIT_BELOW_CREDIT` shows in the same notice: the line, its floor, and a link to the credit note.
  */
 export function useOrderOverpayGuard(
-  order: { id: string; customerId: string; customer?: { businessName?: string } } | undefined,
+  order:
+    | {
+        id: string;
+        customerId: string;
+        customer?: { businessName?: string };
+        invoices?: Array<{ id: string; status: string }>;
+      }
+    | undefined,
   editing = true,
+  /** B1659 PR-C2: the page's own save, re-run by "Update invoice and save" with `ack()` spread into its body. */
+  resave?: () => void,
 ) {
+  const sync = useOrderInvoiceSyncGuard(order, editing, resave);
   const [info, setInfo] = React.useState<OrderOverpayInfo | null>(null);
   const [credit, setCredit] = React.useState<ReturnType<typeof parseOrderEditBelowCredit>>(null);
   const [returnOpen, setReturnOpen] = React.useState(false);
@@ -54,63 +65,70 @@ export function useOrderOverpayGuard(
     if (parsed || below) {
       setInfo(parsed); // one notice at a time: the newest refusal
       setCredit(below);
+      sync.dismissSheet(); // the open sheet must not hide this notice
     }
-    return parsed !== null || below !== null;
+    return parsed !== null || below !== null || sync.capture(err);
   };
   /** `meta.localErrorToast` predicate for the edit-save mutation: skip the global toast when the notice shows. */
   const ownsToast = (err: unknown): boolean =>
-    editing &&
-    (parseOrderEditWouldOverpay(err) !== null || parseOrderEditBelowCredit(err) !== null);
-  const dismiss = () => {
-    setInfo(null);
-    setCredit(null);
-  };
+    (editing &&
+      (parseOrderEditWouldOverpay(err) !== null || parseOrderEditBelowCredit(err) !== null)) ||
+    sync.ownsToast(err);
 
-  const node =
+  const overpayNode =
     info || credit ? (
-      <div
-        ref={noticeRef}
-        role="alert"
-        tabIndex={-1}
-        data-testid={info ? "order-overpay-notice" : "order-below-credit-notice"}
-        className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-      >
-        <p>{info ? orderOverpayCopy(info, hasInlineReturns) : credit?.copy}</p>
-        <div className="mt-2 flex gap-2">
-          {info && hasInlineReturns && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="h-11"
-              onClick={() => setReturnOpen(true)}
-            >
-              Record a return
-            </Button>
-          )}
-          {credit?.href && (
-            <Link
-              href={credit.href}
-              className="inline-flex h-11 items-center rounded-md border px-3"
-            >
-              {credit.href.startsWith("/credit-notes")
-                ? "Open the credit note"
-                : "Open the invoice"}
-            </Link>
-          )}
-          <Button variant="ghost" size="sm" className="h-11" onClick={dismiss}>
-            Dismiss
+    <div
+      ref={noticeRef}
+      role="alert"
+      tabIndex={-1}
+      data-testid={info ? "order-overpay-notice" : "order-below-credit-notice"}
+      className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+    >
+      <p>{info ? orderOverpayCopy(info, hasInlineReturns) : credit?.copy}</p>
+      <div className="mt-2 flex gap-2">
+        {info && hasInlineReturns && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="h-11"
+            onClick={() => setReturnOpen(true)}
+          >
+            Record a return
           </Button>
-        </div>
-        <RecordInlineReturnDialog
-          open={returnOpen}
-          onClose={() => setReturnOpen(false)}
-          customerId={order?.customerId ?? ""}
-          customerName={order?.customer?.businessName}
-          orderId={order?.id}
-          allowRefund
-        />
+        )}
+        {credit?.href && (
+          <Link href={credit.href} className="inline-flex h-11 items-center rounded-md border px-3">
+            {credit.href.startsWith("/credit-notes") ? "Open the credit note" : "Open the invoice"}
+          </Link>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-11"
+          onClick={() => {
+            setInfo(null);
+            setCredit(null);
+          }}
+        >
+          Dismiss
+        </Button>
       </div>
-    ) : null;
+      <RecordInlineReturnDialog
+        open={returnOpen}
+        onClose={() => setReturnOpen(false)}
+        customerId={order?.customerId ?? ""}
+        customerName={order?.customer?.businessName}
+        orderId={order?.id}
+        allowRefund
+      />
+    </div>
+  ) : null;
 
-  return { capture, ownsToast, node };
+  const node = (
+    <>
+      {overpayNode}
+      {sync.node}
+    </>
+  );
+  return { capture, ownsToast, ack: sync.ack, node };
 }

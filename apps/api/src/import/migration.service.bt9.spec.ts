@@ -55,9 +55,9 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "Cola" }),
-        rec("r2", { name: "Cola" }), // the colliding row
-        rec("r3", { name: "Chips" }),
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Cola", pricePerUnit: "1.00" }), // the colliding row
+        rec("r3", { name: "Chips", pricePerUnit: "1.00" }),
       ]);
       products.create
         .mockResolvedValueOnce({ id: "p1" })
@@ -90,8 +90,8 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "Cola" }),
-        rec("r2", { name: "Chips" }),
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
       ]);
       products.create.mockRejectedValue(new Error("connection pool timeout"));
       await expect(service.confirmJob("j1")).rejects.toThrow("connection pool timeout");
@@ -104,7 +104,9 @@ describe("MigrationService, BT-9", () => {
         source: "ZOHO",
         status: "STAGED",
       });
-      prisma.migrationStagingRecord.findMany.mockResolvedValue([rec("r1", { name: "Cola" })]);
+      prisma.migrationStagingRecord.findMany.mockResolvedValue([
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+      ]);
       products.create.mockRejectedValue(new ServiceUnavailableException("storage down"));
       await expect(service.confirmJob("j1")).rejects.toThrow("storage down");
       expect(prisma.migrationStagingRecord.update).not.toHaveBeenCalled();
@@ -123,8 +125,8 @@ describe("MigrationService, BT-9", () => {
           status: "STAGED",
         });
         prisma.migrationStagingRecord.findMany.mockResolvedValue([
-          rec("r1", { name: "Cola" }),
-          rec("r2", { name: "Chips" }),
+          rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+          rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
         ]);
         products.create
           .mockRejectedValueOnce(prismaErr(code)())
@@ -148,9 +150,9 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "Cola" }),
-        rec("r2", { name: "Chips" }),
-        rec("r3", { name: "Crisps" }),
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
+        rec("r3", { name: "Crisps", pricePerUnit: "1.00" }),
       ]);
       products.create.mockRejectedValue(
         new Prisma.PrismaClientValidationError("bad", { clientVersion: "7" }),
@@ -172,9 +174,9 @@ describe("MigrationService, BT-9", () => {
           status: "STAGED",
         });
         prisma.migrationStagingRecord.findMany.mockResolvedValue([
-          rec("r1", { name: "Cola" }),
-          rec("r2", { name: "Chips" }),
-          rec("r3", { name: "Crisps" }),
+          rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+          rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
+          rec("r3", { name: "Crisps", pricePerUnit: "1.00" }),
         ]);
         products.create.mockRejectedValue(prismaErr(code)());
         await expect(service.confirmJob("j1")).rejects.toThrow(
@@ -193,9 +195,9 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "Cola" }),
-        rec("r2", { name: "Chips" }),
-        rec("r3", { name: "Crisps" }),
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
+        rec("r3", { name: "Crisps", pricePerUnit: "1.00" }),
       ]);
       products.create.mockRejectedValue(prismaErr("P2002")());
       const res = await service.confirmJob("j1");
@@ -212,9 +214,9 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "Cola" }),
-        rec("r2", { name: "Chips" }),
-        rec("r3", { name: "Crisps" }),
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
+        rec("r3", { name: "Crisps", pricePerUnit: "1.00" }),
       ]);
       products.create
         .mockRejectedValueOnce(prismaErr("P2002")())
@@ -232,8 +234,8 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "Cola" }),
-        rec("r2", { name: "Chips" }),
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
       ]);
       products.create
         .mockRejectedValueOnce(prismaErr("P2002")())
@@ -249,8 +251,8 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "=cmd" }),
-        rec("r2", { name: "Chips" }),
+        rec("r1", { name: "=cmd", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
       ]);
       products.create.mockRejectedValue(prismaErr("P2020")());
       await expect(service.confirmJob("j1")).rejects.toThrow(/Every row failed/);
@@ -264,9 +266,9 @@ describe("MigrationService, BT-9", () => {
         status: "STAGED",
       });
       prisma.migrationStagingRecord.findMany.mockResolvedValue([
-        rec("r1", { name: "Cola" }),
-        rec("r2", { name: "Chips" }),
-        rec("r3", { name: "Crisps" }),
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+        rec("r2", { name: "Chips", pricePerUnit: "1.00" }),
+        rec("r3", { name: "Crisps", pricePerUnit: "1.00" }),
       ]);
       products.create
         .mockRejectedValueOnce(prismaErr("P2020")())
@@ -283,7 +285,9 @@ describe("MigrationService, BT-9", () => {
         source: "ZOHO",
         status: "STAGED",
       });
-      prisma.migrationStagingRecord.findMany.mockResolvedValue([rec("r1", { name: "Cola" })]);
+      prisma.migrationStagingRecord.findMany.mockResolvedValue([
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+      ]);
       products.create.mockResolvedValue({ id: "p1" });
       externalRefs.record.mockRejectedValue(new Error("ref write failed"));
       const res = await service.confirmJob("j1");
@@ -298,7 +302,9 @@ describe("MigrationService, BT-9", () => {
         source: "ZOHO",
         status: "STAGED",
       });
-      prisma.migrationStagingRecord.findMany.mockResolvedValue([rec("r1", { name: "Cola" })]);
+      prisma.migrationStagingRecord.findMany.mockResolvedValue([
+        rec("r1", { name: "Cola", pricePerUnit: "1.00" }),
+      ]);
       products.create.mockRejectedValueOnce(
         new ConflictException('duplicate key value "secret-detail"'),
       );
@@ -369,8 +375,40 @@ describe("MigrationService, BT-9", () => {
       });
     });
 
-    it("stage: an absent price stays PENDING (the product is created at 0 as before)", async () => {
-      expect(await stageOne({ name: "Cola" })).toMatchObject({ status: "PENDING" });
+    // B1567 PR-3, owner answer 3 (2026-12-02): an import never prices a new product at 0.
+    it.each([{}, { pricePerUnit: "" }, { pricePerUnit: "  " }, { price: null }])(
+      "blank price, new product: %p is SKIPPED missing-price, never created at 0",
+      async (price) => {
+        expect(await stageOne({ name: "Cola", ...price })).toMatchObject({
+          status: "SKIPPED",
+          flags: ["missing-price"],
+        });
+      },
+    );
+
+    it("blank price, existing product: the staged row is the duplicate, unchanged, never a price write", async () => {
+      externalRefs.findLocalId.mockResolvedValue("prod-1");
+      expect(await stageOne({ name: "Cola" })).toMatchObject({
+        status: "DUPLICATE",
+        flags: ["duplicate"],
+        matchedEntityId: "prod-1",
+      });
+    });
+
+    it("confirm: a record staged before this fix with no price is SKIPPED and never reaches products.create", async () => {
+      prisma.migrationJob.findUnique.mockResolvedValue({
+        id: "j1",
+        source: "ZOHO",
+        status: "STAGED",
+      });
+      prisma.migrationStagingRecord.findMany.mockResolvedValue([rec("r1", { name: "Cola" })]);
+      const res = await service.confirmJob("j1");
+      expect(res.skipped).toBe(1);
+      expect(products.create).not.toHaveBeenCalled();
+      expect(prisma.migrationStagingRecord.update.mock.calls[0][0].data).toMatchObject({
+        status: "SKIPPED",
+        flags: ["missing-price"],
+      });
     });
 
     // master read "1,5" as 15 and "12,50" as 1250 (the comma stripped), and let "2.5" through to the Int column
@@ -387,7 +425,9 @@ describe("MigrationService, BT-9", () => {
     it.each(["12", " 12 ", "1,000", 24, ""])(
       "stage: unitsPerBox %p stays PENDING",
       async (units) => {
-        expect(await stageOne({ name: "Cola", unitsPerBox: units })).toMatchObject({
+        expect(
+          await stageOne({ name: "Cola", pricePerUnit: "1.00", unitsPerBox: units }),
+        ).toMatchObject({
           status: "PENDING",
         });
       },

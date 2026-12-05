@@ -2775,8 +2775,18 @@ describe("OrdersService", () => {
       await service.changeStatus("ord-1", { status: "CANCELLED" as any }, operatorPayload);
 
       // A SENT invoice used to survive the cancel and stay collectible.
-      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "d1", "ord-1");
-      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "s1", "ord-1");
+      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+        expect.anything(),
+        "d1",
+        "ord-1",
+        expect.objectContaining({ reason: null }),
+      );
+      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+        expect.anything(),
+        "s1",
+        "ord-1",
+        expect.objectContaining({ reason: null }),
+      );
       expect(creditNotesService.releaseOrderCreditsInTx).toHaveBeenCalledWith(
         expect.anything(),
         "ord-1",
@@ -2807,8 +2817,13 @@ describe("OrdersService", () => {
       await service.changeStatus("ord-1", { status: "CANCELLED" as any }, operatorPayload);
 
       expect(creditNotesService.releaseOrderCreditsInTx).toHaveBeenCalled();
-      expect(invoices.releaseWalletPaymentsInTx).toHaveBeenCalledWith(expect.anything(), "inv-c");
-      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "inv-c", "ord-1");
+      // W-1504 PR-2: the wallet hand-back runs INSIDE voidInvoiceInTx, before its claim (invoice-void-tx.ts).
+      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+        expect.anything(),
+        "inv-c",
+        "ord-1",
+        expect.objectContaining({ reason: null }),
+      );
     });
 
     it("refuses to cancel when real cash was taken, leaving the order untouched", async () => {
@@ -8669,6 +8684,7 @@ describe("OrdersService", () => {
       prisma.product.findFirst.mockResolvedValue(catalogProduct); // pre-tx regulated guard read
       prisma.orderItem.findMany
         .mockResolvedValueOnce([]) // getCustomerPriceHistory (hoisted, pre-tx)
+        .mockResolvedValueOnce([]) // B1659: the door reach check reads the held lines (no invoice: NO_INVOICE)
         .mockResolvedValueOnce([]) // WP1/F2 in-tx held snapshot — held 0
         .mockResolvedValue([
           {
@@ -8720,6 +8736,7 @@ describe("OrdersService", () => {
       );
       prisma.order.findUnique.mockResolvedValue(baseOrder([line]));
       prisma.orderItem.findMany
+        .mockResolvedValueOnce([]) // B1659: the door reach check reads the held lines (no invoice: NO_INVOICE)
         .mockResolvedValueOnce([
           // WP1/F2 in-tx held snapshot (post order-row lock, pre-mutation).
           { productId: "prod-1", qty: 12, deliveredQty: 0, status: "PENDING" },
@@ -8846,6 +8863,7 @@ describe("OrdersService", () => {
 
       expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
+        shortDraftIsPartial: false, // B1659 (R9): nothing invoiced yet: a mirror the door made short is rebuilt (SA-923)
       });
       expect(prisma.orderRevision.create).toHaveBeenCalledWith(
         expect.objectContaining({

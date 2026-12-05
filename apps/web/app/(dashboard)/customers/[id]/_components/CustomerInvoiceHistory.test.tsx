@@ -90,6 +90,20 @@ jest.mock("next/link", () => ({
   ),
 }));
 
+// IF-9b: rows per page come from the list kit (the person's choice, else the business default, else 20).
+let mockLimit = 20;
+const mockSetLimit = jest.fn((n: number) => {
+  mockLimit = n;
+});
+jest.mock("@/components/list-kit/useListPageSize", () => ({
+  useListPageSize: () => ({
+    limit: mockLimit,
+    setLimit: (n: number) => mockSetLimit(n),
+    limits: [10, 20, 50, 100],
+    ready: true,
+  }),
+}));
+
 const row = (id: string, over: Record<string, unknown> = {}) => ({
   id,
   invoiceNumber: `INV-${id}`,
@@ -118,6 +132,8 @@ beforeEach(() => {
   apiGet.mockReset();
   downloadCsv.mockReset();
   toast.mockReset();
+  mockLimit = 20;
+  mockSetLimit.mockClear();
   rows = [row("1")];
   total = 1;
   isError = false;
@@ -151,21 +167,21 @@ const view = () =>
   );
 
 describe("T10 paging", () => {
-  it("starts on page 1 of 25 newest first and pages through the server", () => {
+  it("starts on page 1 of 20 newest first (IF-9b: was 25) and pages through the server", () => {
     total = 60;
     view();
     expect(useInvoices.mock.calls[0][0]).toEqual({
       customerId: "c1",
       page: 1,
-      limit: 25,
+      limit: 20,
       sortBy: "issueDate",
       sortOrder: "desc",
     });
-    expect(screen.getByText("Showing 1–25 of 60")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–20 of 60 invoices")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(lastParams().page).toBe(2);
-    expect(screen.getByText("Showing 26–50 of 60")).toBeInTheDocument();
+    expect(screen.getByText("Showing 21–40 of 60 invoices")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(lastParams().page).toBe(3);
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
@@ -188,7 +204,7 @@ describe("T10 paging", () => {
       />,
     );
     expect(lastParams().page).toBe(2);
-    expect(screen.getByText("Showing 26–30 of 30")).toBeInTheDocument();
+    expect(screen.getByText("Showing 21–30 of 30 invoices")).toBeInTheDocument();
   });
 
   it("hides the footer when there are no invoices", () => {
@@ -196,6 +212,55 @@ describe("T10 paging", () => {
     total = 0;
     view();
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument();
+  });
+});
+
+describe("IF-9b rows per page", () => {
+  it("125 invoices at 100 per page: page 1 holds 100, page 2 the other 25, no invoice twice", () => {
+    mockLimit = 100;
+    const all = Array.from({ length: 125 }, (_, i) => row(String(i + 1)));
+    total = 125;
+    useInvoices.mockImplementation((params: { page: number; limit: number }) => ({
+      data: {
+        data: all.slice((params.page - 1) * params.limit, params.page * params.limit),
+        meta: {
+          total,
+          page: params.page,
+          limit: params.limit,
+          totalPages: Math.ceil(total / params.limit),
+        },
+      },
+      isLoading: false,
+      isError: false,
+      refetch,
+    }));
+    view();
+    expect(lastParams().limit).toBe(100);
+    const seen = new Set<string>();
+    const pageOne = screen.getAllByRole("link", { name: /^INV-\d+$/ }).map((a) => a.textContent!);
+    expect(pageOne).toHaveLength(100);
+    pageOne.forEach((n) => seen.add(n));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(lastParams()).toEqual(expect.objectContaining({ page: 2, limit: 100 }));
+    const pageTwo = screen.getAllByRole("link", { name: /^INV-\d+$/ }).map((a) => a.textContent!);
+    expect(pageTwo).toHaveLength(25);
+    pageTwo.forEach((n) => {
+      expect(seen.has(n)).toBe(false);
+      seen.add(n);
+    });
+    expect(seen.size).toBe(125);
+  });
+
+  it("a pick in the kit pager is kept and goes back to page 1", () => {
+    total = 60;
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(lastParams().page).toBe(2);
+    fireEvent.change(screen.getByRole("combobox", { name: /Rows per page/ }), {
+      target: { value: "50" },
+    });
+    expect(mockSetLimit).toHaveBeenCalledWith(50);
+    expect(lastParams()).toEqual(expect.objectContaining({ page: 1, limit: 50 }));
   });
 });
 

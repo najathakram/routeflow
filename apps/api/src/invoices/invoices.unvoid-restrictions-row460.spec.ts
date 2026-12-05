@@ -44,6 +44,7 @@ describe("Row 460 (SA-958 §3.1): unvoid is a new sale of the whole invoice, jud
     // The pre-tx read and the locked re-read both see A as VOID.
     p.invoice.findUnique.mockImplementation(async () => ({
       id: "inv-a",
+      tenantId: "test-tenant", // W-1504 PR-2: the reopen row names its tenant
       orderId: "ord-1",
       customerId: "cust-1",
       status: db.invoices.find((i) => i.id === "inv-a")!.status,

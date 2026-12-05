@@ -58,17 +58,27 @@ const TABLE: Row[] = [
     ],
   },
   {
-    file: "invoices/invoices.service.ts",
-    count: 2,
+    // hygiene C1b: writeInvoicePayment moved to invoice-payments.ts (the service keeps a same-signature delegate, 0 writers
+    // left there); the delivery writer is delivery-payment-writer.ts (W-1503 A4), listed below.
+    file: "invoices/invoice-payments.ts",
+    count: 1,
     guardMarker: "counterPay.assertDatedOk",
     writers: [
       {
-        where: "recordPayment (office door; also the counter tender/pickup with tillLockHeld)",
+        where:
+          "writeInvoicePayment, behind InvoicesService.recordPayment (office door; also the counter tender/pickup with tillLockHeld)",
         class: "till-guarded",
         reason: "shared close lock, DB-clock paidAt and counterPay.assertDatedOk (SA-750r3)",
       },
+    ],
+  },
+  {
+    file: "invoices/delivery-payment-writer.ts",
+    count: 1,
+    writers: [
       {
-        where: "recordDeliveryPaymentInTx (driver cash at stop completion)",
+        where:
+          "recordDeliveryPayment (driver cash at stop completion; moved from InvoicesService.recordDeliveryPaymentInTx, W-1503 A4)",
         class: "known-gap",
         reason:
           "method may be CASH, paidAt is the app clock and no close lock is taken; SA ruled it out of scope for v1 (driver cash is not till cash), but a counter order is not structurally barred from a route stop",
