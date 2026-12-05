@@ -169,6 +169,7 @@ describe("operator access group (SA-976 §8, spec T3.6)", () => {
       "invoicing.paymentMethods": "FINANCE",
       "invoicing.defaultPaymentMethod": "FINANCE",
       "invoicing.issuedEditBy": "ADMIN",
+      "invoicing.followUpDailyBatch": "FINANCE",
     });
   });
 });
@@ -297,5 +298,21 @@ describe("W-1474 R3: invoicing.paymentMethods and invoicing.defaultPaymentMethod
   it("both keys stay client-visible (a list of method names) and both have a production reader", () => {
     expect(methods?.clientVisible).toBeUndefined();
     expect(dflt?.clientVisible).toBeUndefined();
+  });
+});
+
+describe("invoicing.followUpDailyBatch (W-1490 PR-A1)", () => {
+  const e = ENTRIES.find((x) => x.key === "invoicing.followUpDailyBatch");
+
+  it("accepts 5/10/20/50 and defaults to 10", () => {
+    expect(e?.kind).toBe("enum");
+    expect(e?.default).toBe(10);
+    for (const ok of [5, 10, 20, 50]) expect(e?.schema.safeParse(ok).success).toBe(true);
+    for (const bad of [0, 7, 100, "10", null]) expect(e?.schema.safeParse(bad).success).toBe(false);
+  });
+
+  it("is the TENANT office rule: one scope, never shown to a buyer or driver client", () => {
+    expect([...(e?.scopes ?? [])]).toEqual(["TENANT"]);
+    expect(e?.clientVisible).toBe(false);
   });
 });

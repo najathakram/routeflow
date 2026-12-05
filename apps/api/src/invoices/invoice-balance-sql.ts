@@ -159,6 +159,39 @@ export async function overdueInvoiceIds(
   return rows.map((r) => r.id);
 }
 
+/**
+ * B1513: the ids of the tenant's invoices in `statuses` that are due from `from` through `to` (both literal stamps of
+ * the tenant's calendar days) AND still owe a balance. The "Due soon" list pages over `id IN ids`, so an invoice whose
+ * confirmed payments already cover its total (status not yet PAID) is not listed. Capped like `overdueInvoiceIds`.
+ */
+export async function dueWindowInvoiceIds(
+  db: RawSqlDb,
+  tenantId: string,
+  from: Date,
+  to: Date,
+  scope: OverdueScope,
+): Promise<string[]> {
+  requireTenant(tenantId);
+  if (scope.statuses.length === 0) return [];
+  const rows = (await db.$queryRaw(
+    Prisma.sql`SELECT "i"."id" AS "id" FROM "Invoice" "i"
+      WHERE "i"."tenantId" = ${tenantId}
+        AND "i"."status" IN (${statusIn(scope.statuses)})
+        AND "i"."dueDate" >= ${cutoffSql(from)} AND "i"."dueDate" <= ${cutoffSql(to)}
+        ${scope.customerId ? Prisma.sql`AND "i"."customerId" = ${scope.customerId}` : Prisma.empty}
+        AND ${balanceDueSql("i")}
+      ORDER BY "i"."id"
+      LIMIT ${OVERDUE_IDS_CAP + 1}`,
+  )) as { id: string }[];
+  if (rows.length > OVERDUE_IDS_CAP) {
+    throw new UnprocessableEntityException({
+      code: API_ERROR_CODES.OVERDUE_FILTER_TOO_BROAD,
+      message: "Too many invoices are due to list at once. Filter by customer and try again.",
+    });
+  }
+  return rows.map((r) => r.id);
+}
+
 /** How many invoices `overdueInvoiceIds` would select — uncapped (a dashboard number must not 422). */
 export async function overdueInvoiceCount(
   db: RawSqlDb,

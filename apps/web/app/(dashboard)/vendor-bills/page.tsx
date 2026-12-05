@@ -934,7 +934,7 @@ function InventoryPurchasesTab() {
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
   const [needsMappingOnly, setNeedsMappingOnly] = React.useState(false);
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [sortCol, setSortCol] = React.useState("billDate");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);

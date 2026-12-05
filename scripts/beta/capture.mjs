@@ -18,7 +18,7 @@ export function assertTenant(slug) {
 }
 
 /**
- * deps: { install(), up(), proofStack() -> {status, stdout}, seed(), runner({rows, outDir, baseUrl}) -> {failed} }.
+ * deps: { install(), up(), proofStack() -> {status, stdout}, seed(), resolveRows(rows) -> rows, runner({rows, outDir, baseUrl}) -> {failed} }.
  * Returns 0 (all rows ran), 3 (stale image: nothing captured) or 4 (a row failed mechanically: still judged, as a FAIL).
  */
 export function capture({ head, slug, baseUrl, rows, outDir }, deps) {
@@ -35,6 +35,8 @@ export function capture({ head, slug, baseUrl, rows, outDir }, deps) {
     return 3;
   }
   deps.seed();
-  const res = deps.runner({ rows, outDir, baseUrl });
+  // Ids are DB-generated, so they resolve only now that the seed has run (deps.resolveRows throws naming the key).
+  const finalRows = deps.resolveRows ? deps.resolveRows(rows) : rows;
+  const res = deps.runner({ rows: finalRows, outDir, baseUrl });
   return res.failed > 0 ? 4 : 0;
 }
