@@ -31,7 +31,9 @@ const USES_SQL_PREDICATE: Record<string, string> = {
   // The list's status + due-day clauses are only the first stage: `applyOverdueBalanceFilter`
   // (called by InvoicesService.findAll) adds `id IN overdueInvoiceIds(...)`.
   "invoices/invoice-list-query.ts":
-    "the list filter -> applyOverdueBalanceFilter -> overdueInvoiceIds",
+    "the list filter -> applyOverdueBalanceFilter -> overdueInvoiceIds; B1513 Due soon -> applyDueSoonBalanceFilter -> dueWindowInvoiceIds",
+  "collections/follow-up-worklist.ts":
+    "W-1490 the Follow up worklist: overdue (dueDate < the tenant's today) AND balanceDueSql, paged and sorted in SQL",
 };
 
 /**

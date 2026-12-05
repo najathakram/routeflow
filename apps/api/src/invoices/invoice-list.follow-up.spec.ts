@@ -16,12 +16,13 @@ function harness(rows: unknown[] = []) {
     invoice: { findMany, count: jest.fn().mockResolvedValue(rows.length) },
     auditLog: { groupBy: jest.fn().mockResolvedValue([]) },
   };
-  const prisma = { forTenant: () => db, getTenantId: () => "t1" };
+  const queryRaw = jest.fn().mockResolvedValue([{ id: "i1" }]);
+  const prisma = { forTenant: () => db, getTenantId: () => "t1", $queryRaw: queryRaw };
   const deps = {
     prisma,
     resolveTenantInvoiceDefaults: async () => ({ timezone: "America/New_York" }),
   } as unknown as InvoiceListDeps;
-  return { deps, findMany };
+  return { deps, findMany, queryRaw };
 }
 
 const payment = (amount: number, status: string) => ({
@@ -77,6 +78,30 @@ describe("P-30 PR-1 Due soon (dueWithinDays) on the tenant's day", () => {
     const chip: any = {};
     applyInvoiceSearchAndDateFilters(chip, { dueFrom: today, dueTo: today } as never);
     expect(soon).toEqual(chip.dueDate);
+  });
+});
+
+describe("B1513 Due soon lists only invoices that still owe", () => {
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(NOW_NY_2330_ON_1123);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("pages over the ids the balance predicate returns (a paid-up invoice is not among them), for the window's days", async () => {
+    const { deps, findMany, queryRaw } = harness();
+    queryRaw.mockResolvedValue([{ id: "owes-1" }, { id: "owes-2" }]); // the SQL left the covered invoice out
+    await listInvoices(deps, { dueWithinDays: 7 } as never);
+    expect(findMany.mock.calls[0][0].where.id).toEqual({ in: ["owes-1", "owes-2"] });
+    const sql = String((queryRaw.mock.calls[0][0] as { sql: string }).sql);
+    expect(sql).toMatch(/"dueDate" >=/);
+    expect(sql).toMatch(/> 0.005/); // the balance predicate
+  });
+
+  it("no dueWithinDays: no balance read, no id set", async () => {
+    const { deps, findMany, queryRaw } = harness();
+    await listInvoices(deps, {} as never);
+    expect(queryRaw).not.toHaveBeenCalled();
+    expect(findMany.mock.calls[0][0].where.id).toBeUndefined();
   });
 });
 
