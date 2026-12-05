@@ -55,6 +55,8 @@ const EXPECTED: Record<string, UserRole[]> = {
   receivePO: OP,
   closePO: OP,
   cancelPO: OP,
+  createPoCharge: OP,
+  voidPoCharge: ADMIN,
   getForecasting: OP,
   setReorderPoint: OP,
 };

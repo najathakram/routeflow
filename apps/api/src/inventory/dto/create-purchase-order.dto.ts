@@ -1,11 +1,13 @@
 import {
   IsArray,
   IsDateString,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateNested,
   ValidatorConstraint,
@@ -123,4 +125,12 @@ export class ReceivePurchaseOrderDto {
   @Type(() => ReceivePurchaseOrderItemDto)
   items: ReceivePurchaseOrderItemDto[];
   @IsOptional() @IsString() notes?: string;
+}
+
+/** W-1482 PR C: an expected extra cost on a PO (freight, duty). ESTIMATE only; the writer rounds once. */
+export class CreatePoChargeDto {
+  @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) amount: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) taxAmount?: number;
+  @IsOptional() @IsIn(["VALUE", "QUANTITY", "MANUAL"]) basis?: "VALUE" | "QUANTITY" | "MANUAL";
+  @IsOptional() @IsString() @MaxLength(120) label?: string;
 }
