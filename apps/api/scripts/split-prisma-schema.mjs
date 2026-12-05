@@ -234,6 +234,7 @@ const MODEL_DOMAIN = {
   InvoiceScan: "finance",
   SupplierStatementScan: "finance",
   AdvancePayment: "finance",
+  CustomerRefund: "finance", // SA-1552 PR0: one refund model
   PaymentIdempotencyKey: "finance",
   SupplierCredit: "finance",
   RecurringInvoice: "finance",

@@ -240,6 +240,8 @@ model Tenant {
   emailDeliveries EmailDelivery[]
   counterDayCloses   CounterDayClose[]
   counterParkedCarts CounterParkedCart[]
+  // SA-1552 PR0: this tenant's customer refunds (CustomerRefund).
+  customerRefunds    CustomerRefund[]
   staffRoles         StaffRole[]
   surfaceLayouts     SurfaceLayout[]
 

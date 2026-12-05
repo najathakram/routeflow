@@ -280,6 +280,8 @@ model Customer {
   commissionAccruals   CommissionAccrual[]
   // SA-1295 A2: imported history that names this customer (back-relation only; SET NULL is a backstop for a hard delete).
   legacySalesDocuments LegacySalesDocument[]
+  // SA-1552 PR0: refunds paid to this customer (CustomerRefund).
+  refunds CustomerRefund[]
 
   @@index([zohoContactId])
   @@index([businessName])
@@ -725,6 +727,9 @@ model Order {
   orderCreditNotes     OrderCreditNote[]
   mergeIdempotencyKeys OrderIdempotencyKey[]
   reviewFlags          OrderReviewFlag[]
+
+  // SA-1552 PR0: refunds for this order's sale (CustomerRefund.orderId: history, not the money paid back).
+  customerRefunds CustomerRefund[]
 
   // RF-014: prevent duplicate order numbers within the same tenant.
   // NULL values are treated as distinct by PostgreSQL, so rows with
@@ -1276,6 +1281,8 @@ model Return {
   tenant   Tenant?      @relation(fields: [tenantId], references: [id])
   customer Customer     @relation(fields: [customerId], references: [id])
   items    ReturnItem[]
+  // SA-1552 PR0: the refund paid for this return (CustomerRefund.returnId, one per return).
+  customerRefund CustomerRefund?
 
   @@unique([tenantId, returnNumber])
   @@unique([tenantId, returnKey])

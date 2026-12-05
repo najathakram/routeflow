@@ -112,6 +112,9 @@ const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
   // Post-dated check payments PR-1 (2026-09-15): CheckReturnReason is a brand-new Prisma enum
   // (not a value added to an existing one) — see the triage tripwire below.
   ["CHECK_RETURN_REASON_VALUES", "CheckReturnReason"],
+  // SA-1552 PR0: two brand-new Prisma enums for CustomerRefund — see the triage tripwire below.
+  ["CUSTOMER_REFUND_SOURCE_KIND_VALUES", "CustomerRefundSourceKind"],
+  ["CUSTOMER_REFUND_STATUS_VALUES", "CustomerRefundStatus"],
   // Feature grants PR-1 (2026-09-16): FeatureOverrideEffect is a brand-new Prisma enum — see
   // the triage tripwire below.
   ["FEATURE_OVERRIDE_EFFECT_VALUES", "FeatureOverrideEffect"],
