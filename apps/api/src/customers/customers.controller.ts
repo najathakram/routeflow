@@ -63,8 +63,9 @@ export class CustomersController {
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get()
   @Roles(UserRole.OPERATOR)
-  findAll(@Query() query: ListCustomersDto) {
-    return this.customersService.findAll(query);
+  findAll(@Query() query: ListCustomersDto, @CurrentUser() user: JwtPayload) {
+    // IF-5a: the balance on each row follows the statement routes' permission (balance-access.ts).
+    return this.customersService.findAll(query, user);
   }
 
   @Post()
@@ -77,8 +78,12 @@ export class CustomersController {
 
   @Get("export")
   @Roles(UserRole.OPERATOR)
-  async exportCsv(@Query() query: ListCustomersDto, @Res() res: Response) {
-    const csv = await this.customersService.exportCustomers(query);
+  async exportCsv(
+    @Query() query: ListCustomersDto,
+    @CurrentUser() user: JwtPayload,
+    @Res() res: Response,
+  ) {
+    const csv = await this.customersService.exportCustomers(query, user);
     res.set({
       "Content-Type": "text/csv",
       "Content-Disposition": 'attachment; filename="customers.csv"',
@@ -283,6 +288,13 @@ export class CustomersController {
   @Roles(UserRole.OPERATOR)
   getAdvancePayments(@Param("id") id: string) {
     return this.customersService.getAdvancePayments(id);
+  }
+
+  @RequirePermission("FINANCE", "CUSTOMERS")
+  @Get(":id/advance-payments/history")
+  @Roles(UserRole.OPERATOR)
+  getAdvancePaymentHistory(@Param("id") id: string) {
+    return this.customersService.getAdvancePaymentHistory(id);
   }
 
   @RequirePermission("FINANCE")

@@ -1,8 +1,9 @@
-import { Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { createAdvanceInTx } from "../customers/advance-balance-write";
 import { paidInstantOf, settledInstantOf } from "../common/paid-instant";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { retryOnTxConflict } from "../common/tx-retry";
@@ -19,6 +20,14 @@ import type {
 import { auditDeliberateOverpayment } from "./invoice-audit";
 import { assertStandalonePayable, lockInvoicesForPayment } from "./invoice-send-guard";
 import { statusFromPayments } from "./invoice-status";
+import {
+  HAND_SPLIT_MODE,
+  checkHandSplit,
+  mayHandSplit,
+  planScopeOf,
+  withFreshPlan,
+} from "./payment-allocation.service";
+import { resolveCheckFields } from "./payment-check-fields";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
 
@@ -43,6 +52,13 @@ export class StandalonePaymentWriter {
   ) {}
 
   async writeStandalonePayment(dto: StandalonePaymentDto, opts: StandalonePaymentOpts) {
+    // CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
+    // here with the invoice record's message, before any read or write.
+    if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
+      throw new BadRequestException(
+        "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
+      );
+    }
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const paymentGroupId = randomUUID();
     const paidAt = paidInstantOf(dto.paidAt, tz); // SA-943: tenant-local day, today = now
@@ -63,6 +79,19 @@ export class StandalonePaymentWriter {
     // back to the shared "singleton" counter (which is how two tenants' first
     // settlements used to collide on the GLOBAL paymentNumber unique).
     const { tenantShort, start } = await this.nextPaymentNumber(dto.allocations.length);
+    // W-1503 A3: only the staff record route sets `handSplit`; the grant is read once, outside the retried tx.
+    const hand = opts.handSplit && {
+      at: planScopeOf(this.prisma),
+      mayHand: await mayHandSplit(this.prisma, opts.handSplit.principal),
+      mode: opts.handSplit.mode ?? HAND_SPLIT_MODE,
+      label: `standalone payment group=${paymentGroupId}`,
+    };
+    const handReq = {
+      customerId: dto.customerId,
+      totalAmount: dto.totalAmount,
+      allocations: dto.allocations,
+      scopeInvoiceIds: dto.scopeInvoiceIds,
+    };
 
     // #2472 (1): a multi-invoice payment can deadlock (40P01) with completeWithPayment — re-run it.
     // W-769: displaced rows are collected per attempt (a retried tx starts empty) and handed out once, after commit
@@ -112,20 +141,30 @@ export class StandalonePaymentWriter {
         // The fresh balance is the invoice list's figure, read under the lock above (it replaces the inline
         // total - Σ confirmed math the buyer path used). WITHIN_BALANCE: the buyer paths' allocation was computed
         // outside the row locks, so a concurrent payment can stale it; on a refusal the caller recomputes and retries.
-        const { unchecked } = assertAllocationBasis(
-          opts.allocationCheck,
-          dto.allocations.map((alloc, i) => ({
-            invoiceId: alloc.invoiceId,
-            invoiceNumber: listed[i].invoiceNumber,
-            amount: alloc.amount,
-            seenBalance: alloc.seenBalance,
-            balance: freshAllocationBalance(listed[i]),
-          })),
-        );
+        let unchecked: string[];
+        try {
+          ({ unchecked } = assertAllocationBasis(
+            opts.allocationCheck,
+            dto.allocations.map((alloc, i) => ({
+              invoiceId: alloc.invoiceId,
+              invoiceNumber: listed[i].invoiceNumber,
+              amount: alloc.amount,
+              seenBalance: alloc.seenBalance,
+              balance: freshAllocationBalance(listed[i]),
+            })),
+          ));
+        } catch (e) {
+          // W-1503 A3 (= M1-10): the staff 409 carries the fresh plan for the same hand-set pins and scope.
+          if (hand && e instanceof ConflictException)
+            throw await withFreshPlan(tx, hand.at, e, handReq);
+          throw e;
+        }
         if (unchecked.length > 0)
           logger.warn(
             `standalone payment group=${paymentGroupId}: no seenBalance on ${unchecked.join(", ")} (an old client; required from A7)`,
           );
+        // W-1503 A3 step 5: the staff list against the plan over the fresh open set, before the first write.
+        if (hand) await checkHandSplit(tx, handReq, hand);
 
         const payments: any[] = [];
         for (let i = 0; i < dto.allocations.length; i++) {
@@ -149,7 +188,7 @@ export class StandalonePaymentWriter {
               paidAt,
               settledAt,
               bankCharges: roundMoneyOrNull(dto.bankCharges),
-              reference: dto.reference,
+              ...resolveCheckFields(dto), // W-1474 R2: reference + check columns
               notes: dto.notes,
               status: status as any,
               paymentNumber,
@@ -207,18 +246,26 @@ export class StandalonePaymentWriter {
         // Handle excess amount → create AdvancePayment (rounded up front, SA-112)
         const advance =
           excess > 0.001 &&
-          (await tx.advancePayment.create({
-            data: {
+          (await createAdvanceInTx(
+            tx,
+            {
               customerId: dto.customerId,
               amount: excess,
               balance: excess,
               method: dto.method as any,
-              reference: dto.reference,
+              reference: resolveCheckFields(dto).reference, // W-1474 R2: an advance has no check columns
               notes: dto.notes,
               receivedAt: paidAt,
               sourcePaymentId: payments[0]?.id ?? null, // SA-879: the group's own excess, linked to its first row
             },
-          }));
+            // W-1504 R7: the payments it came from and the invoices they paid
+            {
+              refs: [
+                ...payments.map((p) => ({ type: "InvoicePayment", id: p.id })),
+                ...dto.allocations.map((a) => ({ type: "Invoice", id: a.invoiceId })),
+              ],
+            },
+          ));
 
         const result: StandalonePaymentResult = {
           payments,

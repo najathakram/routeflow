@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { Card, useToast } from "@routeflow/ui/web";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
+import { ListPager } from "@/components/list-kit/ListPager";
+import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { apiClient } from "@/lib/api-client";
 import { useDownloadInvoicePdf, useInvoices, type Invoice } from "@/lib/api/invoices";
 import type { CustomerStatement } from "@/lib/api/customers";
@@ -21,7 +23,6 @@ import {
   HISTORY_CSV_HEADERS,
   HISTORY_EXPORT_LIMIT,
   HISTORY_FILTERS,
-  HISTORY_PAGE_SIZE,
   SEARCH_DEBOUNCE_MS,
   historyCsvRows,
   historyExportParams,
@@ -65,6 +66,8 @@ export function CustomerInvoiceHistory({
   const [sortBy, setSortBy] = React.useState<HistorySortKey>("issueDate");
   const [sortOrder, setSortOrder] = React.useState<"asc" | "desc">("desc");
   const [page, setPage] = React.useState(1);
+  const pageSize = useListPageSize("customerInvoices");
+  const limit = pageSize.limit;
   const printInvoice = usePrintInvoice();
   const [printingIds, setPrintingIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const downloadPdf = useDownloadInvoicePdf();
@@ -84,16 +87,18 @@ export function CustomerInvoiceHistory({
 
   const {
     data: invoicesData,
-    isLoading: invoicesLoading,
+    isLoading: invoicesQueryLoading,
     isError: invoicesFailed,
     refetch,
-  } = useInvoices(historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page }));
+  } = useInvoices(
+    historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page, limit }),
+    { enabled: pageSize.ready },
+  );
+  const invoicesLoading = invoicesQueryLoading || (!pageSize.ready && !invoicesData);
   const invoices = invoicesData?.data ?? [];
   const meta = invoicesData?.meta;
   const total = meta?.total ?? invoices.length;
   const totalPages = meta?.totalPages ?? 1;
-  const from = total === 0 ? 0 : (page - 1) * HISTORY_PAGE_SIZE + 1;
-  const to = Math.min(page * HISTORY_PAGE_SIZE, total);
   const narrowed = filter !== "all" || search.trim() !== "";
 
   // R-455: when the total shrinks under the current page (an invoice voided or paid elsewhere, then a refetch), step
@@ -443,26 +448,17 @@ export function CustomerInvoiceHistory({
         )}
 
         {!invoicesLoading && !invoicesFailed && total > 0 && (
-          <div className="mt-4 flex items-center justify-end gap-3 pt-6 text-xs text-navy/70">
-            <span>
-              Showing {from}–{to} of {total}
-            </span>
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg bg-surface-secondary px-3 py-1.5 font-semibold text-navy hover:bg-surface-border disabled:opacity-50"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-              className="rounded-lg bg-surface-secondary px-3 py-1.5 font-semibold text-navy hover:bg-surface-border disabled:opacity-50"
-            >
-              Next
-            </button>
+          <div className="mt-4 pt-6">
+            <ListPager
+              page={page}
+              setPage={setPage}
+              limit={limit}
+              total={total}
+              totalPages={totalPages}
+              noun="invoices"
+              limits={pageSize.limits}
+              onLimitChange={pageSize.setLimit}
+            />
           </div>
         )}
       </Card>

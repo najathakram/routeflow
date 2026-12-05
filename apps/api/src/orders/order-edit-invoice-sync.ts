@@ -1,5 +1,25 @@
+import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
+import type { OutOfStepReason } from "../invoices/invoice-order-match";
+
+/** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
+export interface InvoiceOutOfStep {
+  invoiceId: string;
+  reason: OutOfStepReason;
+}
+
+export interface InvoiceSyncResult {
+  issuedPartialsUnchanged: Array<{ invoiceId: string; invoiceNumber: string | null }>;
+  invoiceOutOfStep?: InvoiceOutOfStep;
+}
+
+/** Where a bailed post-commit update is reported (B1659): a tenant client for the invoice read, and the error log. */
+export interface InvoiceSyncReport {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
+  db: any;
+  logger: { error(message: string): void };
+}
 
 /**
  * The invoice half of OrdersService.reconcileOrderAfterEdit (verbatim move, SA-065: its file sat at its ceiling).
@@ -7,6 +27,10 @@ import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
  * `routing` is passed in rather than derived here: `skipInPlaceResync` depends on which line rows the caller can see
  * (the fold holds the PRE-EDIT snapshot; a replay has only current rows), even though the RULE is shared:
  * `shouldSkipInPlaceResync` in merge-idempotency.ts.
+ *
+ * B1659: the edit judge already refused (in the edit tx) every post-delivery edit that cannot reach the invoices, so a
+ * null from the in-place resync here is the race window only (an invoice edit landed between the commit and this
+ * call). It is reported, never silent: `invoiceOutOfStep` on the result, one error log, and the detector lists it.
  */
 export async function syncInvoicesAfterEdit(
   invoices: InvoicesService,
@@ -14,8 +38,10 @@ export async function syncInvoicesAfterEdit(
   routing: { postDeliveryEdit: boolean; skipInPlaceResync: boolean; restatedInTx?: boolean },
   actor: string | null,
   staffEdit: boolean,
-): Promise<Array<{ invoiceId: string; invoiceNumber: string | null }>> {
+  report?: InvoiceSyncReport,
+): Promise<InvoiceSyncResult> {
   let rebuilt = true; // did a rebuild path restate the invoices? (else the partials follow price edits)
+  let invoiceOutOfStep: InvoiceOutOfStep | undefined;
   // Keep the order's linked invoice(s) in lockstep with the edit.
   //  - Undelivered edit: re-sync the open pending-mirror draft at order basis
   //    (no-op when there's no open draft) — unchanged.
@@ -34,8 +60,9 @@ export async function syncInvoicesAfterEdit(
         ? invoices.resyncOrderInvoicesForEdit(orderId, undefined, undefined, actor)
         : invoices.resyncOrderInvoicesForEdit(orderId));
       rebuilt = resynced !== null; // null: nothing linked, or an unclean partition (bailed)
+      if (!rebuilt) invoiceOutOfStep = await reportBail(orderId, report);
     } else {
-      rebuilt = false; // partially invoiced: the in-place re-sync is skipped
+      rebuilt = false; // partially invoiced and in step (the judge's PART_IN_STEP): the in-place re-sync is skipped
     }
   } else {
     const res = await invoices.reconcileOrderDraftInvoice(orderId, {
@@ -47,5 +74,37 @@ export async function syncInvoicesAfterEdit(
   // SA-760 Q-760-1 (owner 10-10): where no rebuild restated the invoices, a staff edit's PRICE changes reach
   // the order's DRAFT partials (price only, under the R-1 lock order); issued partials never change.
   const followed = staffEdit && !rebuilt ? await invoices.followPartialPrices(orderId) : null;
-  return followed?.issuedPartialsUnchanged ?? [];
+  const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
+  return invoiceOutOfStep
+    ? { issuedPartialsUnchanged, invoiceOutOfStep }
+    : { issuedPartialsUnchanged };
+}
+
+/** A null resync on an order that HAS a live invoice: logged once at ERROR, returned as the marker. */
+async function reportBail(
+  orderId: string,
+  report: InvoiceSyncReport | undefined,
+): Promise<InvoiceOutOfStep | undefined> {
+  if (!report) return undefined;
+  const live = await report.db.invoice.findFirst({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
+    select: { id: true },
+  });
+  if (!live) return undefined; // nothing linked: nothing to update
+  report.logger.error(
+    `B1659: order ${orderId} was saved but its invoice ${live.id} was not updated (the restatement bailed)`,
+  );
+  return { invoiceId: live.id, reason: "RESYNC_BAILED" };
+}
+
+/** The edit response: the order, plus what its invoices did not follow (SA-760 Q-760-1 partials, B1659 marker). */
+export function withEditNotices<T>(edited: T, synced: InvoiceSyncResult) {
+  const { issuedPartialsUnchanged, invoiceOutOfStep } = synced;
+  if (issuedPartialsUnchanged.length === 0 && !invoiceOutOfStep) return edited; // as master: the order alone
+  return {
+    ...(edited as object),
+    ...(issuedPartialsUnchanged.length > 0 ? { issuedPartialsUnchanged } : {}),
+    ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
+  };
 }

@@ -48,10 +48,20 @@ describe("SA-840 A-2 pin: priceReturn reads credits it is GIVEN", () => {
     expect(sig![1]).not.toMatch(/credited[^,\n]*=/);
   });
 
-  it("all four callers pass a fourth argument", () => {
+  it("all four callers pass a fourth and a fifth argument (R-738: priorBilled)", () => {
     const calls = [...src.matchAll(/this\.priceReturn\(/g)];
     expect(calls).toHaveLength(4);
-    for (const m of calls) expect(argsOf(src, m.index! + m[0].length - 1).length).toBe(4);
+    for (const m of calls) expect(argsOf(src, m.index! + m[0].length - 1).length).toBe(5);
+  });
+
+  it("R-738: priorBilled is required, and each caller reads it (priorBilledFor) or names NO_PRIOR_BILLED", () => {
+    const sig = src.match(/private priceReturn\(([\s\S]*?)\n  \): \{/);
+    expect(sig![1]).toMatch(/\n\s+priorBilled: PriorBilled,/);
+    const fifth = [...src.matchAll(/this\.priceReturn\(/g)].map(
+      (m) => argsOf(src, m.index! + m[0].length - 1)[4],
+    );
+    expect(fifth.filter((a) => /^NO_PRIOR_BILLED$/.test(a.trim()))).toHaveLength(1); // findAll's, like NO_CREDITS
+    expect(fifth.filter((a) => /this\.priorBilledFor\(/.test(a))).toHaveLength(3);
   });
 
   it("no caller prices on an inline empty Map: the credits are read (creditsForPricing) or NO_CREDITS is named", () => {

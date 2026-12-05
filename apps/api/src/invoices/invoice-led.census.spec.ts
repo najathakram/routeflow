@@ -1,7 +1,8 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as carrierGuard from "../orders/order-carrier-guard";
-import { loadDeliveredLineFacts } from "../orders/delivered-line-facts";
+import { issuedEditAsker, loadDeliveredLineFacts } from "../orders/delivered-line-facts";
+import * as issuedEdit from "./issued-edit-permission";
 import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "./invoice-led";
 
 /**
@@ -11,7 +12,11 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "./invoice-led";
  */
 const SRC = path.resolve(__dirname, "..");
 const KEY_FILES = ["invoices/invoice-led.ts", "billing/feature-registry.ts"];
-const CALLERS = ["orders/delivered-line-facts.ts"];
+const CALLERS = [
+  "orders/delivered-line-facts.ts",
+  "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
+  "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
+];
 const NO_STOCK_WRITER = (rel: string) =>
   rel.startsWith("inventory/") || rel.startsWith("returns/") || rel === "orders/order-stock.ts";
 
@@ -83,7 +88,12 @@ describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
     invoice: { findFirst: jest.fn(async () => null) },
     order: { findUnique: jest.fn(async () => ({ routeRunId: null, routeRunStopId: null })) },
   };
-  const load = (mode: string, user: { role?: string } | undefined, tenantId: string | null) =>
+  const load = (
+    mode: string,
+    user: { role?: string } | undefined,
+    tenantId: string | null,
+    mayEditIssued: () => Promise<boolean> = jest.fn(async () => true),
+  ) =>
     loadDeliveredLineFacts({
       deps: { featureConfig: { getEffectiveMode: jest.fn(async () => mode) } } as never,
       db,
@@ -92,6 +102,7 @@ describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
       status: "DELIVERED",
       user,
       tenantId,
+      mayEditIssued,
     });
 
   beforeEach(() => {
@@ -105,12 +116,33 @@ describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
     expect((await load("on", { role: "TENANT_ADMIN" }, null)).invoiceLed).toBe(false);
   });
 
-  it("mayCorrectIssued is the invoice edit policy's predicate (isAdminInTenant): a tenant admin with a tenant", async () => {
-    expect((await load("on", { role: "TENANT_ADMIN" }, "t1")).mayCorrectIssued).toBe(true);
-    for (const role of ["OPERATOR", "DRIVER", "SUPER_ADMIN"])
-      expect((await load("on", { role }, "t1")).mayCorrectIssued).toBe(false);
-    expect((await load("on", { role: "TENANT_ADMIN" }, null)).mayCorrectIssued).toBe(false);
-    expect((await load("on", undefined, "t1")).mayCorrectIssued).toBe(false);
+  it("mayCorrectIssued is the issued-invoice edit policy's answer (mayEditIssuedInvoice), asked only when invoice-led", async () => {
+    for (const answer of [true, false]) {
+      const ask = jest.fn(async () => answer);
+      expect((await load("on", { role: "OPERATOR" }, "t1", ask)).mayCorrectIssued).toBe(answer);
+      expect(ask).toHaveBeenCalledTimes(1);
+    }
+    const unasked = jest.fn(async () => true);
+    expect((await load("unset", { role: "TENANT_ADMIN" }, "t1", unasked)).mayCorrectIssued).toBe(
+      false,
+    );
+    expect(unasked).not.toHaveBeenCalled(); // switch off: the policy is never read
+  });
+
+  it("issuedEditAsker asks `mayEditIssuedInvoice` once per request and reuses the answer", async () => {
+    const policy = jest.spyOn(issuedEdit, "mayEditIssuedInvoice").mockResolvedValue(true);
+    const prisma = { forTenant: () => ({}), getTenantId: () => "t1" };
+    const user = { role: "OPERATOR", sub: "u1" };
+    const ask = issuedEditAsker(prisma, user, "t1");
+    expect([await ask(), await ask()]).toEqual([true, true]);
+    expect(policy).toHaveBeenCalledTimes(1);
+    expect(policy).toHaveBeenCalledWith(prisma, user, "t1");
+    // no user id, or a role that is not a UserRole: asked as no one (fail closed)
+    for (const bad of [{ role: "OPERATOR" }, { role: "NOT_A_ROLE", sub: "u1" }, undefined]) {
+      policy.mockClear();
+      await issuedEditAsker(prisma, bad, "t1")();
+      expect(policy).toHaveBeenCalledWith(prisma, undefined, "t1");
+    }
   });
 
   it("restockAdminOnly is off until its settings row lands (owner box 1: anyone who may correct invoices restocks)", async () => {

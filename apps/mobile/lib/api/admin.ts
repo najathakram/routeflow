@@ -343,6 +343,8 @@ export interface AdminCustomer {
   /** Zeroes ALL invoice tax server-side — the builders' tax preview must match.
    *  Already returned by GET /customers(/:id); was simply untyped. */
   isTaxExempt?: boolean;
+  /** C-9: the customer's own payment term ("Net 15"); the invoice composer opens on it. */
+  defaultPaymentTerms?: string | null;
   userId?: string;
   createdAt: string;
 }

@@ -122,6 +122,20 @@ test("code PR that updates the code map in the same diff needs no trailer", () =
   });
   assert.deepEqual(r.errors, []);
 });
+// Only the hand-written map counts: the fleet job's generated/ tables and _meta.json are machine-owned.
+test("code PR whose only map change is generated/ or _meta.json still needs the trailer", () => {
+  for (const mapFile of [
+    ".claude/code-map/generated/api/orders.md",
+    ".claude/code-map/_meta.json",
+  ]) {
+    const r = evaluatePrForm({
+      ...base,
+      headMessage: "feat: x",
+      files: [f("apps/api/src/a.ts"), f(mapFile)],
+    });
+    assert.match(r.errors.join(), /Bookkeeping-Follow-Up/, mapFile);
+  }
+});
 test("test-only changes are not code", () => {
   const r = evaluatePrForm({
     ...base,

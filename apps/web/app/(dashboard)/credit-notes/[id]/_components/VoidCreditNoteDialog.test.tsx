@@ -2,6 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { seedSession } from "@/test-utils/session";
 import { VoidCreditNoteDialog } from "./VoidCreditNoteDialog";
 import { CREDIT_NOTE_ERROR_COPY } from "@/lib/credit-note-error-copy";
 
@@ -18,7 +19,23 @@ jest.mock("@/lib/api/credit-notes", () => ({
   useVoidWithReversal: () => ({ mutate: voidMutate, isPending: false }),
 }));
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: jest.fn(),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
+}));
+// B1660: who may undo a return (role, the ORDERS group, the inline-returns addon).
+let mockHasAddon = true;
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useHasAddon: () => mockHasAddon,
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
 }));
 
 const SECRET = "RAW SERVER TEXT cn=CN-2026-0042 cust=Acme Mart";
@@ -28,6 +45,7 @@ const openDialog = (onClose = jest.fn()) =>
   );
 
 describe("VoidCreditNoteDialog (#2418 U1)", () => {
+  afterEach(() => seedSession(null));
   beforeEach(() => {
     jest.clearAllMocks();
     previewData = {
@@ -96,21 +114,43 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
   });
 
   it.each([[API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED], [undefined]])(
-    "a failed void (code %s) toasts fixed copy and never the server message",
+    "a failed void (code %s) shows fixed copy and never the server message",
     async (code) => {
-      voidMutate.mockImplementation((_v: unknown, opts: any) =>
-        opts.onError({ response: { data: { code, message: SECRET } } }),
-      );
+      seedSession("OPERATOR");
+      voidMutate.mockImplementation((_v: unknown, opts: any) => {
+        // B1660: the note turned out to back a return (it did not when the preview was read): a fresh preview names it.
+        if (code)
+          previewData = {
+            ...previewData,
+            refusalCode: code,
+            backingReturn: {
+              id: "ret-7",
+              returnNumber: "RET-7",
+              kind: "INLINE",
+              status: "REFUNDED",
+            },
+          };
+        opts.onError({ response: { data: { code, message: SECRET } } });
+      });
       const user = userEvent.setup();
       openDialog();
       const dialog = within(await screen.findByRole("dialog"));
       await user.click(dialog.getByRole("button", { name: "Void credit note" }));
 
-      const expected = code
-        ? CREDIT_NOTE_ERROR_COPY[code as keyof typeof CREDIT_NOTE_ERROR_COPY]
-        : "Nothing was changed. Please try again.";
-      expect(await screen.findByText(expected)).toBeInTheDocument();
+      if (code) {
+        // B1660: the return-backed notice and its real exit, not the bare "change it from the return" toast.
+        expect(await screen.findByText(/This credit came from return/)).toBeInTheDocument();
+        expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+        expect(
+          screen.queryByText(CREDIT_NOTE_ERROR_COPY[API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED]),
+        ).not.toBeInTheDocument();
+      } else {
+        expect(
+          await screen.findByText("Nothing was changed. Please try again."),
+        ).toBeInTheDocument();
+      }
       expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
+      seedSession(null);
     },
   );
   it("SA-839 §3: a void whose reversal sat in a filed month adds the amended-month line to the toast", async () => {
@@ -141,5 +181,68 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await user.click(dialog.getByRole("button", { name: "Void credit note" }));
     expect(await screen.findByText("CN-2026-0007 has been voided.")).toBeInTheDocument();
+  });
+
+  describe("B1660: a credit memo that came from a return", () => {
+    const backed = (kind: "INLINE" | "STANDARD") => ({
+      refusal: SECRET,
+      refusalCode: API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED,
+      restoresTotal: 0,
+      invoices: [],
+      backingReturn: { id: "ret-7", returnNumber: "RET-7", kind, status: "REFUNDED" },
+    });
+    beforeEach(() => {
+      seedSession("OPERATOR");
+      mockHasAddon = true;
+      mockDenied = [];
+    });
+    afterEach(() => seedSession(null));
+
+    it("return-backed INLINE: shows 'This credit came from return RET-7' and an 'Undo this return' button; no Void button, no Reason box", async () => {
+      previewData = backed("INLINE");
+      openDialog();
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(await dialog.findByText(/This credit came from return/)).toBeInTheDocument();
+      expect(dialog.getByRole("link", { name: "RET-7" })).toHaveAttribute("href", "/returns/ret-7");
+      expect(await dialog.findByRole("button", { name: "Undo" })).toBeEnabled();
+      expect(dialog.queryByRole("button", { name: "Void credit note" })).not.toBeInTheDocument();
+      expect(dialog.queryByTestId("void-reason")).not.toBeInTheDocument();
+      expect(dialog.queryByTestId("void-refusal")).not.toBeInTheDocument();
+      expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
+      // Memo side: the sheet opens from="memo", so it reads "Undo credit memo ...?".
+      await userEvent.setup().click(dialog.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByRole("heading", { name: /^Undo credit memo/ })).toBeInTheDocument();
+    });
+
+    it.each([["ORDERS"], ["FINANCE"]])(
+      "return-backed INLINE, user lacks %s: 'Ask your manager to undo this return.' and no button",
+      async (group) => {
+        mockDenied = [group];
+        previewData = backed("INLINE");
+        openDialog();
+        expect(
+          await screen.findByText("Ask your manager to undo this return."),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+      },
+    );
+
+    it("return-backed INLINE, addon off: 'Contact support to undo this return.' and no button", async () => {
+      mockHasAddon = false;
+      previewData = backed("INLINE");
+      openDialog();
+      expect(await screen.findByText("Contact support to undo this return.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    });
+
+    it("B1660 PR-2b: return-backed STANDARD: the same line and an Undo button, no support line", async () => {
+      previewData = backed("STANDARD");
+      openDialog();
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(await dialog.findByText(/This credit came from return/)).toBeInTheDocument();
+      expect(dialog.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+      expect(dialog.queryByText(/contact support/i)).not.toBeInTheDocument();
+      expect(dialog.queryByRole("button", { name: "Void credit note" })).not.toBeInTheDocument();
+    });
   });
 });

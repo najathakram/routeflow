@@ -288,7 +288,10 @@ describe("(h) DELIVERED -> CONFIRMED stays allowed and its reason is recorded (S
     const data = prisma.order.update.mock.calls[0][0].data;
     expect(data.status).toBe("CONFIRMED");
     expect(data.deliveredAt).toBeNull();
-    expect(data.notes).toContain("earlier note");
-    expect(data.notes).toContain("status changed to CONFIRMED: customer refused the pallet");
+    expect(data).not.toHaveProperty("statusNote"); // B1624: the claim carries no reason field
+    // B1624: the reason joins the notes read after the status claim, in a second, notes-only write.
+    const notes = prisma.order.update.mock.calls[1][0].data.notes;
+    expect(notes).toContain("earlier note");
+    expect(notes).toContain("status changed to CONFIRMED: customer refused the pallet");
   });
 });

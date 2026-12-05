@@ -1,3 +1,4 @@
+import { PACK_WRITE_PATH_COMPLETE } from "./pack-write-path";
 import { roundMoney } from "./pricing";
 import {
   baseLabelOf,
@@ -84,6 +85,12 @@ export interface LadderViewOptions {
   tierOrderUnits?: Partial<Record<2 | 3 | 4 | 5, UnitRef | null>>;
   /** `Product.packAuto`: bit i set = the pack's cell i (0 = Retail, 1..4 = tiers 2..5) is Auto. Missing = 0. */
   packAuto?: number | null;
+  /**
+   * SA-795 (h). Defaults to PACK_WRITE_PATH_COMPLETE. While false, the pack tier COLUMN is the billing truth:
+   * materializePack stores a real Auto tier as 0 (fold A2), so a positive number under an Auto bit that is not a
+   * copy of Retail was written outside the write path and is what getTierPrice bills. After the flip the bit is the truth.
+   */
+  writePathComplete?: boolean;
 }
 
 const unitRef = (u: LadderViewUnit): UnitRef => u.id ?? `label:${u.label}`;
@@ -109,9 +116,18 @@ export function buildLadderView(
   const packFactor = packFactorOf(product);
   const auto = Math.trunc(Number(opts.packAuto)) || 0;
   const bit = (i: number) => ((auto >> i) & 1) === 1;
-  // A materialized pack cell (its bit is set) is Auto even though it holds a number (SA-795 P8).
-  const packTier = (v: LadderProduct["priceTier2"], i: number) =>
-    bit(i) ? null : explicitPrice(v);
+  // SA-795 P8, B1581 (S1 amendment 1). After the write path is complete, a materialized pack tier (its bit is set) is
+  // Auto even though it holds a number. Before that, fold A2 stores a real Auto tier as 0, so a positive number under
+  // the bit that is not a copy of Retail was typed by an outside writer and is what getTierPrice bills: it reads as set.
+  // i is 1..4 only (tiers 2..5); the Retail bit 0 keeps its own rule below.
+  const complete = opts.writePathComplete ?? PACK_WRITE_PATH_COMPLETE;
+  const retail = roundMoney(Number(product.pricePerUnit) || 0);
+  const packTier = (v: LadderProduct["priceTier2"], i: number) => {
+    const typed = explicitPrice(v);
+    if (!bit(i)) return typed;
+    if (complete) return null;
+    return typed != null && roundMoney(typed) !== retail ? typed : null;
+  };
   const rows: LadderRow[] = [
     {
       ref: "pack",

@@ -193,6 +193,7 @@ describe("staffMay call inventory: every call passes deniedGroups (W-870)", () =
     }).toEqual({
       staffMay: {
         "auth/permissions/price-edit-answer.ts": 1, // mayEditPrice, the one price answer
+        "invoices/payment-allocation.service.ts": 1, // W-1503 A3: mayHandSplit, the SPLIT_PAYMENT_BY_HAND answer
         "orders/counter-sale/till-permission.guard.ts": 2,
         "orders/fulfil-path-resolver.ts": 1,
         "orders/order-date.ts": 1, // W-1188: SET_ORDER_DATE, the one order-date gate (deniedGroups required)
@@ -224,7 +225,7 @@ describe("the price-edit answer never reads the global permissions mode (W-870, 
 describe("InvoicesService.voidInvoice takes its principal as a required parameter (W-870)", () => {
   it("the declaration has no optional user: an omitted principal cannot skip the VOID_SALE door", () => {
     const src = fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8");
-    expect(src).toMatch(/async voidInvoice\(id: string, user: TillUser\)/);
+    expect(src).toMatch(/async voidInvoice\(id: string, user: TillUser[,)]/);
     expect(src).not.toMatch(/async voidInvoice\([^)]*user\?/);
   });
 });

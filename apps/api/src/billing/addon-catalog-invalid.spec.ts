@@ -224,6 +224,7 @@ describe("B1102 background readers skip the add-on, log, audit and never throw",
     expect(lines).toEqual({
       lineItems: [],
       skus: [],
+      names: [],
       invalid: [{ sku: "FORECASTING", value: TYPO }],
     });
     expect(audits).toEqual([]);

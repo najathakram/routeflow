@@ -237,70 +237,122 @@ describe("ImportService — import robustness (F17)", () => {
       expect(result.imported).toBe(1);
     });
 
-    it("REG-B98 (T-B98): importInventory reads a comma-thousands Closing Stock exactly and skips a non-numeric one instead of zeroing stock", async () => {
-      const csv = "Item Name,Closing Stock\n" + 'Widget A,"2,100.00"\n' + "Widget B,N/A\n";
+    // B1562-B1565 (import-stock decision 2026-12-02, PR-1). One existing product the importer can find: master finds it
+    // with findFirst, the shared resolver with one prefetch (findMany), so each test is red or green on behaviour only.
+    const COLA = {
+      id: "prod-cola",
+      name: "QA Cola 24pk",
+      sku: "QA-COLA24",
+      barcode: null,
+      kind: "STANDARD",
+      isActive: true,
+      parentProductId: null,
+      parent: null,
+      unitsPerBox: 24,
+      unit: "case",
+      packLabel: null,
+      baseUnitLabel: null,
+      currentStock: 50,
+    };
+    const withCola = () => {
+      prisma.product.findFirst.mockResolvedValue(COLA);
+      prisma.product.findMany.mockResolvedValue([COLA]);
+      stock.setState((ids) => ids.map((id) => ({ id, currentStock: 50 })));
+    };
+    const movements = () => prisma.stockMovement.create.mock.calls.map((c: any[]) => c[0].data);
 
-      stock.setState((ids) => ids.map((id) => ({ id, currentStock: 0 }))); // the new product opens at 0
-      const result = await service.importInventory(Buffer.from(csv), "user-1");
+    it("REG-B98 (T-B98): a comma-thousands figure is read exactly, and a non-numeric one skips the row instead of zeroing stock", async () => {
+      withCola();
+      const csv =
+        "Item Name,SKU,Closing Stock\n" +
+        'QA Cola 24pk,QA-COLA24,"2,100.00"\n' +
+        "QA Cola 24pk,QA-COLA24,N/A\n";
 
-      // The NaN-vs-0 contract is load-bearing: an unparseable cell must skip the
-      // row, never fall through and write the stock level down to 0.
-      expect(result.created).toBe(1);
+      const result: any = await service.importInventory(Buffer.from(csv), "user-1");
+
+      // The NaN-vs-0 contract is load-bearing: an unparseable cell must skip the row, never write the stock to 0.
+      expect(result.updated).toBe(1);
       expect(result.skipped).toBe(1);
-      expect(prisma.product.create).toHaveBeenCalledTimes(1);
-      const data = (prisma.product.create.mock.calls[0][0] as any).data;
-      expect(data.name).toBe("Widget A");
-      // SA-927: the product is created at 0 and the opening balance goes in as one PURCHASE row
-      // through the stock writer (stockAfter 2100), so the counter and the ledger agree from the start
-      // the create leaves currentStock to its schema default 0
-      expect(data).not.toHaveProperty("currentStock");
-      const opening = prisma.stockMovement.create.mock.calls[0][0].data;
-      expect(Number(opening.quantity)).toBe(2100);
-      expect(Number(opening.stockAfter)).toBe(2100);
+      expect(movements()).toHaveLength(1);
+      expect(Number(movements()[0].stockAfter)).toBe(2100);
     });
 
-    // B562 follow-up: a new product's opening balance used to land straight
-    // on currentStock with no StockMovement, permanently "gapping" its
-    // ledger — inventory.service.ts's replayProduct (replayed from stock=0)
-    // could never account for that quantity, so it would refuse EVERY future
-    // backdated purchase/adjustment on this product. Modelling the opening
-    // stock as a PURCHASE movement (like a real recordPurchase) gives the
-    // replay a legitimate baseline instead of a permanent false-positive gap.
-    it("B562 follow-up: a NEW product's opening stock is modelled as a PURCHASE movement, not a silent ledger gap", async () => {
-      prisma.product.findFirst.mockResolvedValue(null); // no existing match — creates new
-      prisma.product.create.mockResolvedValue({ id: "new-prod-1" });
-      stock.setState((ids) => ids.map((id) => ({ id, currentStock: 0 }))); // the new product opens at 0
+    it("B1562 `Closing stock` header: the stock is set to the file's figure", async () => {
+      withCola();
 
-      const result = await service.importInventory(
-        Buffer.from("Item Name,Closing Stock\nWidget C,25\n"),
+      await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing stock\nQA Cola 24pk,QA-COLA24,12\n"),
         "user-1",
       );
 
-      expect(result.created).toBe(1);
-      expect(prisma.stockMovement.create).toHaveBeenCalledTimes(1);
-      const data = prisma.stockMovement.create.mock.calls[0][0].data;
-      expect(data.productId).toBe("new-prod-1");
-      expect(data.type).toBe("PURCHASE");
-      expect(Number(data.quantity)).toBe(25);
-      expect(Number(data.stockAfter)).toBe(25); // SA-927a: the row now records the balance it opened
-      expect(data.performedById).toBe("user-1");
-      // Pre-merge review gate Q1: this CSV import carries no cost column at
-      // all, so the movement must carry no unitCost (undefined) — never a
-      // real 0, which would poison the first weighted-average replay.
-      expect(data.unitCost).toBeUndefined();
+      expect(movements()).toHaveLength(1);
+      expect(Number(movements()[0].quantity)).toBe(-38);
+      expect(Number(movements()[0].stockAfter)).toBe(12);
     });
 
-    it("writes no opening movement for a new product with zero stock (unchanged prior behavior)", async () => {
-      prisma.product.findFirst.mockResolvedValue(null);
-      prisma.product.create.mockResolvedValue({ id: "new-prod-2" });
+    it("B1562 blank stock cell: the row is skipped with a reason and the stock is unchanged", async () => {
+      withCola();
 
-      const result = await service.importInventory(
-        Buffer.from("Item Name,Closing Stock\nWidget D,0\n"),
+      const result: any = await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing Stock\nQA Cola 24pk,QA-COLA24,\n"),
         "user-1",
       );
 
-      expect(result.created).toBe(1);
-      expect(prisma.stockMovement.create).not.toHaveBeenCalled();
+      expect(movements()).toHaveLength(0);
+      expect(result.updated).toBe(0);
+      expect(result.skipped).toBe(1);
+      expect(result.errors).toEqual([
+        "QA Cola 24pk: blank Closing Stock cell; stock left as it is",
+      ]);
+    });
+
+    it("no stock column: a 400 naming the accepted headers, nothing written", async () => {
+      withCola();
+
+      await expect(
+        service.importInventory(Buffer.from("Item Name,SKU\nQA Cola 24pk,QA-COLA24\n"), "user-1"),
+      ).rejects.toThrow(/No stock column.*Closing Stock.*Stock On Hand/);
+      expect(movements()).toHaveLength(0);
+    });
+
+    it("two stock columns: a 400 naming both and the accepted headers, nothing written", async () => {
+      withCola();
+
+      await expect(
+        service.importInventory(
+          Buffer.from("Item Name,SKU,Closing Stock,Stock\nQA Cola 24pk,QA-COLA24,12,13\n"),
+          "user-1",
+        ),
+      ).rejects.toThrow(/2 stock columns \(Closing Stock, Stock\)\. Keep one of: Closing Stock/);
+      expect(movements()).toHaveLength(0);
+    });
+
+    it("B1565 unknown item: nothing is created and the row is listed as unmatched", async () => {
+      // no product in the tenant (findFirst null, findMany [] by default)
+      const result: any = await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing Stock\nQA New Gum,QA-GUM-1,30\n"),
+        "user-1",
+      );
+
+      expect(result.created).toBe(0);
+      expect(prisma.product.create).not.toHaveBeenCalled();
+      expect(movements()).toHaveLength(0);
+      expect(result.skipped).toBe(1);
+      expect(result.unmatched).toEqual([
+        { row: 2, label: "QA New Gum", reason: "matched no product" },
+      ]);
+    });
+
+    it("C11 keyword row: a code-less row named like a summary line is skipped WITH its reason", async () => {
+      const result: any = await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing Stock\nQA Purchase Pads,,40\n"),
+        "user-1",
+      );
+
+      expect(result.skipped).toBe(1);
+      expect(result.errors).toEqual([
+        'QA Purchase Pads: name contains "invoice", "purchase" or "account", read as a report summary row; add its SKU to count it',
+      ]);
     });
 
     it("REG-B98 (T-B98): a comma/currency Balance Due drives PAID vs PARTIAL, and an absent Balance Due still falls back to the Zoho status label", async () => {

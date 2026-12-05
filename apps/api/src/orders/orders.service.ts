@@ -44,16 +44,14 @@ import {
   type CategoryTaxType,
   type PromotionRule,
 } from "@routeflow/pricing";
-import {
-  loadCustomerPriceHistory,
-  type CustomerPriceHistory,
-} from "./customer-price-history-query";
+import { type CustomerPriceHistory } from "./customer-price-history-query";
 import { lockRowsNoWait, type LockMode } from "../common/db-locks";
 import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
-import { judgeEditTail } from "./edit-overpay-judge";
-import { syncInvoicesAfterEdit } from "./order-edit-invoice-sync";
+import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edit-overpay-judge";
+import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
+import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import {
@@ -120,13 +118,14 @@ import * as driverAccess from "./driver-edit-access";
 import { assertRemovalsNameALine, writeLineRemoval, writeLineUpdate } from "./order-line-removal";
 import {
   assertQtyNotBelowDelivered,
+  entryTouchesLine,
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards } from "./replace-after-delivery";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
-import { buildStatusUpdateData } from "./order-status-claim";
+import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
 import { assertDeliveredDemotionAllowed } from "./delivered-demotion.guard";
 import { AppliedCreditNoteDto, CreateOrderDto } from "./dto/create-order.dto";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
@@ -192,6 +191,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
 import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
+import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
   decrementStockForSale,
   restoreStockForReopen,
@@ -246,7 +246,7 @@ import * as flags from "./offline/review-flags";
 import { resolveLineUnits } from "../products/line-units";
 import * as unitLines from "./unit-line-build";
 import * as unitEdit from "./unit-line-edit";
-import { customerPricing, omitCustomerLayerHistory } from "./units-prices-v2";
+import { buyerRememberedPrices, customerPricing } from "./units-prices-v2";
 import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
@@ -338,6 +338,7 @@ export class OrdersService implements OnApplicationBootstrap {
     @Optional() private readonly inlineReturns?: InlineReturnsService,
     // #2717 M3: the `mixed_packs` mode read; absent = off (no composition work at all).
     @Optional() readonly featureConfig?: FeatureConfigService,
+    @Optional() private readonly fromOrder?: UpdateFromOrderService, // B1659 C1b
   ) {}
 
   /**
@@ -426,9 +427,7 @@ export class OrdersService implements OnApplicationBootstrap {
    * and `distinct: productId` would let a newer Case row shadow a real pack override.
    */
   async getCustomerPriceHistory(customerId: string): Promise<CustomerPriceHistory> {
-    const history = await loadCustomerPriceHistory(this.prisma.forTenant(), customerId);
-    // S19 R3 (SA-811a): a pack in the customer layer pre-fills the resolver's price, never the last-given one.
-    return omitCustomerLayerHistory(this, customerId, history);
+    return buyerRememberedPrices(this, customerId);
   }
 
   private fulfilDeps() {
@@ -1643,13 +1642,14 @@ export class OrdersService implements OnApplicationBootstrap {
             // of a second decrement.
             const claimed = await tx.order.updateMany({
               where: { id, status: OrderStatus.DRAFT },
-              data: statusUpdateData,
+              data: claimData(statusUpdateData),
             });
             if (claimed.count === 0) {
               throw new ConflictException(
                 "This order is no longer DRAFT — someone else already changed its status.",
               );
             }
+            await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote); // B1624: under the claim's row lock
             const activeItems: Array<StockLineUnits & { productId: string | null; qty: any }> =
               await tx.orderItem.findMany({
                 where: { orderId: id, status: { not: "CANCELLED" } },
@@ -1688,13 +1688,14 @@ export class OrdersService implements OnApplicationBootstrap {
             // reverse transition — see the DRAFT→PENDING branch above.
             const claimed = await tx.order.updateMany({
               where: { id, status: OrderStatus.PENDING },
-              data: statusUpdateData,
+              data: claimData(statusUpdateData),
             });
             if (claimed.count === 0) {
               throw new ConflictException(
                 "This order is no longer PENDING — someone else already changed its status.",
               );
             }
+            await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote); // B1624: under the claim's row lock
             const activeItems = await tx.orderItem.findMany({
               where: { orderId: id, status: { not: "CANCELLED" } },
               select: STOCK_SETTLE_SELECT,
@@ -1746,7 +1747,7 @@ export class OrdersService implements OnApplicationBootstrap {
         return driverAccess.confirmPendingAsDriver(this.prisma, id, user, statusUpdateData);
       // B1095: CAS on the status validated against (a cancel committed since the pre-read = 409), in the
       // SAME tx as the ship-state marker when there is one (SA-689): order-ship-state.ts.
-      return updateStatusWithShipMarker(this, order, dto, user, statusUpdateData);
+      return updateStatusWithShipMarker(this, order, dto, user, statusUpdateData, opts); // B1659: requireInvoiceInStep
     })();
 
     this.gateway.emitOrderStatusChanged(this.prisma.getTenantId(), {
@@ -1933,16 +1934,16 @@ export class OrdersService implements OnApplicationBootstrap {
     orderId: string,
     dto: UpdateOrderItemsDto,
     user?: JwtPayload,
-    // B215/B465: `isCreateMerge` is set ONLY by the staff create-merge branch (OrdersController.create),
-    // never reachable from a request body (the PATCH routes call with three arguments). B1094: the
-    // buyer merge adds a fourth argument carrying ONLY `idempotency`. isCreateMerge: this replace-all IS the create path's own auto-merge, so a
-    // line NEW to the order (no existing counterpart) skips the reason-required guard below,
-    // matching separate create's own unchecked behavior — never inferred from the DTO/order
-    // state, only ever set here by the one call site that means it.
+    // B215/B465: `isCreateMerge` is set ONLY by the staff create-merge branch (OrdersController.create), never reachable from a
+    // request body (the PATCH routes call with three arguments). B1094: the buyer merge adds a fourth argument carrying ONLY
+    // `idempotency`. isCreateMerge: this replace-all IS the create path's own auto-merge, so a line NEW to the order (no existing
+    // counterpart) skips the reason-required guard below, matching separate create's own unchecked behavior — never inferred
+    // from the DTO/order state, only ever set here by the one call site that means it.
     opts?: {
       idempotency?: { key: string; responseHash: string };
       isCreateMerge?: boolean;
       buyerLineIds?: boolean; // B297 row 352: ONLY the buyer's PATCH items route (entries name lines)
+      sale?: Parameters<typeof deliveredLineEdit>[0]["sale"]; // IF-1S PR 3: ONLY the invoice translator (invoices/correction/): a sale correction
     },
   ) {
     assertNoDuplicateLineIds(dto.items); // F3: one line named twice, before any read or write
@@ -1964,10 +1965,9 @@ export class OrdersService implements OnApplicationBootstrap {
       user,
       "OrdersService.updateOrderItems",
     );
-    // #2565: a buyer's ownership is settled FIRST, unconditionally — before any status or shape
-    // answer and before any side effect (the linked-invoice revert below commits on its own
-    // connection). The later buyer checks were each conditional, so a non-owner's diff could revert
-    // another customer's invoice and only then meet the 403. A non-owner gets the bare 403 here.
+    // #2565: a buyer's ownership is settled FIRST, unconditionally — before any status or shape answer and before any side
+    // effect (the linked-invoice revert below commits on its own connection). The later buyer checks were each conditional,
+    // so a non-owner's diff could revert another customer's invoice and only then meet the 403. A non-owner gets the bare 403.
     if (user?.role === UserRole.CUSTOMER) {
       const owner = await this.prisma
         .forTenant()
@@ -1977,13 +1977,10 @@ export class OrdersService implements OnApplicationBootstrap {
       if (opts?.buyerLineIds === true) assertBuyerEditInput(dto);
     }
     keep.assertSafeOverrideReasons(dto.items ?? [], order.lineItems); // row 496: after the owner check, before any write
-    // R1: items are editable at ANY live stage — DRAFT/PENDING/CONFIRMED and now
-    // OUT_FOR_DELIVERY / PARTIALLY_DELIVERED / DELIVERED too (operator + driver). Only
-    // a CANCELLED order is off-limits (nothing to edit). Post-delivery edits re-sync
-    // the linked invoice(s) + regulated ledger and surface the new balance (see the
-    // reconcile routing after the mutation). The former dispatch gate (EDIT_WINDOW_CLOSED
-    // once the RouteRun left SCHEDULED) is removed: dispatched/out-for-delivery orders
-    // now edit directly instead of forcing the post-dispatch change-request flow.
+    // R1: items are editable at ANY live stage — DRAFT/PENDING/CONFIRMED and now OUT_FOR_DELIVERY / PARTIALLY_DELIVERED /
+    // DELIVERED too (operator + driver). Only a CANCELLED order is off-limits (nothing to edit). Post-delivery edits re-sync
+    // the linked invoice(s) + regulated ledger and surface the new balance (see the reconcile routing after the mutation).
+    // The former dispatch gate (EDIT_WINDOW_CLOSED once the RouteRun left SCHEDULED) is removed: dispatched orders edit directly.
     if (order.status === "CANCELLED") {
       throw new BadRequestException("Items can't be edited on a cancelled order");
     }
@@ -2056,6 +2053,7 @@ export class OrdersService implements OnApplicationBootstrap {
       user,
       isDiffPayload,
       prisma: this.prisma,
+      sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
     const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
@@ -2090,7 +2088,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // a paid one throws cleanly before any mutation so money never detaches from a sent
     // document. No-op when there's no such invoice.
     await inlineReturn.preflightInlineReturn(inlineRet, order, user, !postDeliveryEdit); // #2178
-    if (!postDeliveryEdit && !carrier.billsShip) {
+    if (!postDeliveryEdit && !carrier.billsShip && !opts?.sale) {
       // Row 586: read-only here (a paid mirror still refuses cleanly before any mutation); the revert itself runs in the
       // edit tx under the Order lock (carrierRevertUnderLock), so a binding 409 rolls it back instead of stranding DRAFT.
       await this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, undefined, {
@@ -2162,7 +2160,7 @@ export class OrdersService implements OnApplicationBootstrap {
           })
         : false;
 
-    await inlineReturn.reserveEditReturnNumber(inlineRet); // #2094: after every refusal above
+    if (dto.invoiceUpdate?.dryRun !== true) await inlineReturn.reserveEditReturnNumber(inlineRet); // #2094; a dry run burns none
 
     // P5-08b: the entire mutation phase — item writes, totals recompute, the
     // stock/credit guards, and the order-header update — runs in ONE tenant
@@ -2203,6 +2201,24 @@ export class OrdersService implements OnApplicationBootstrap {
         // to note / reason / rename so the write loop never reprices a delivered line (a CORRECT line's real change passes).
         const modes = await dl.assertLocked(tx, heldItems);
         dto.items = dl.reduce(modes, heldItems, dto.items) as typeof dto.items;
+        // B1607: an edit the in-place re-sync will restate (post-delivery, not partly invoiced: the same two facts
+        // `judgeEditTail` reads) never reaches a WRITTEN_OFF invoice. Refused here, under the Order lock, before any write.
+        if (postDeliveryEdit && !shouldSkipInPlaceResync(heldItems))
+          await assertNoWrittenOffInvoice(
+            tx,
+            orderId,
+            (dto.items ?? []).some((e) => {
+              const id = e.id ?? e.orderItemId;
+              const d = id ? modes.get(id) : undefined;
+              const held = id ? heldItems.find((l) => l.id === id) : undefined;
+              return (
+                d?.mode === "LOCKED" &&
+                d.reason === "WRITTEN_OFF" &&
+                !!held &&
+                entryTouchesLine(e, held)
+              );
+            }),
+          );
 
         // units_v1 (A1, #1102 precedent): the pre-lock resolution above can go stale under a
         // concurrent edit of the SAME line — re-run it against the just-locked, authoritative
@@ -2235,7 +2251,10 @@ export class OrdersService implements OnApplicationBootstrap {
           orderId,
           carrier,
           postDeliveryEdit,
-          () => this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, revertOpts),
+          () =>
+            opts?.sale // IF-1S PR 3: a sale correction restates its invoice in place in this tx, never the draft revert
+              ? Promise.resolve()
+              : this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, revertOpts),
         );
 
         // Customer/Driver path: replace items by productId. A4: a DRIVER diff payload skips this branch
@@ -2510,6 +2529,7 @@ export class OrdersService implements OnApplicationBootstrap {
             held: heldById,
             flooredDelivered,
             repriceTierOnQtyOnly: user?.role === UserRole.CUSTOMER,
+            lineModes: modes, // IF-1S PR 6: the unit floor reads the edit's own decisions
             categoryMap: await loadCategoryMapForProducts(tx, unitCtx.products), // B297
             authorOf, // SA ruling #3418: a unit line's author marker
           };
@@ -3055,12 +3075,13 @@ export class OrdersService implements OnApplicationBootstrap {
                   item,
                   (u) => this.warnSplit("orders.update", { ...item, productId: li.productId }, u),
                 );
-                if (qty <= 0) continue;
+                if (qty <= 0 && item.billOnly !== true) continue; // IF-1S PR 2: a "kept" take-off bills 0
                 assertQtyNotBelowDelivered(
                   flooredDelivered.get(li.id) ?? li.deliveredQty,
                   li.qty,
                   qty,
                   modes.get(li.id),
+                  item.billOnly === true, // IF-1S PR 2: only an honoured mark survives dl.reduce
                 ); // SA-1149 D2: after normalizeBoxesPieces
 
                 const existingUnitPrice = Number(li.unitPrice);
@@ -3353,6 +3374,7 @@ export class OrdersService implements OnApplicationBootstrap {
             postDeliveryEdit,
             role: user?.role,
             priorOrderTotal,
+            invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
@@ -3419,7 +3441,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // REPLAYED merge can re-run exactly this and nothing else (replayMergeReconcile): the fold
     // above runs at most once per key, while everything in here is idempotent and may run N
     // times. The status event BELOW stays fold-only (the revision rides the fold tx).
-    const { issuedPartialsUnchanged } = await this.reconcileOrderAfterEdit(
+    const synced = await this.reconcileOrderAfterEdit(
       orderId,
       order.customerId,
       isStaffCreditEdit ? dto.appliedCreditNotes : undefined,
@@ -3439,8 +3461,8 @@ export class OrdersService implements OnApplicationBootstrap {
     }
 
     const edited = await cancelledLines.readEditedOrder(this.prisma, orderId);
-    // SA-760 Q-760-1: an issued partial whose line price moved stays as issued; the UI is told.
-    return issuedPartialsUnchanged.length > 0 ? { ...edited, issuedPartialsUnchanged } : edited;
+    // SA-760 Q-760-1: an issued partial whose line price moved stays as issued; B1659: an invoice not updated. The UI is told.
+    return withEditNotices(edited, synced);
   }
 
   /**
@@ -3468,21 +3490,20 @@ export class OrdersService implements OnApplicationBootstrap {
     routing: { postDeliveryEdit: boolean; skipInPlaceResync: boolean; restatedInTx?: boolean },
     actor: string | null = null, // SA-763r P-3: the editing user, for the revision audit rows
     staffEdit = false, // SA-760 Q-760-1: only a staff edit re-prices DRAFT partials
-  ): Promise<{
-    issuedPartialsUnchanged: Array<{ invoiceId: string; invoiceNumber: string | null }>;
-  }> {
+  ): ReturnType<typeof syncInvoicesAfterEdit> {
     // The invoices follow the edit (order-edit-invoice-sync.ts), then the credit-note intents: sync operator selection
     // changes and settle (shrink or top-up) against the order's current invoices. Runs even when line-resync was
     // skipped for partial billing — the credits are payment-level, not line-level.
-    const issuedPartialsUnchanged = await syncInvoicesAfterEdit(
+    const synced = await syncInvoicesAfterEdit(
       this.invoicesService,
       orderId,
       routing,
       actor,
       staffEdit,
+      { db: this.prisma.forTenant(), logger: this.logger }, // B1659: a bailed update is reported
     );
     await this.syncAndSettleOrderCredits(orderId, customerId, appliedCreditNotes);
-    return { issuedPartialsUnchanged };
+    return synced;
   }
 
   private async syncCreateCredits(id: string, cId: string, n?: AppliedCreditNoteDto[]) {
@@ -3851,6 +3872,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // before any mutation. Throws if it carries payments (money never detaches).
         // `lockRows`: the un-send's payment count is read under the same Invoice row lock
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
+        await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
@@ -4314,7 +4336,11 @@ export class OrdersService implements OnApplicationBootstrap {
     );
 
     // Post-commit: mirror the draft invoice in lockstep. Never a new money formula.
-    await this.invoicesService.reconcileOrderDraftInvoice(order.id, { basis: "order" });
+    const lonePartial = shouldSkipInPlaceResync(order.lineItems); // B1659 R9: partly invoiced; a mirror made short is rebuilt
+    await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
+      basis: "order",
+      shortDraftIsPartial: lonePartial,
+    });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs
     // (Order lock first, Serializable, retried). The change request is already committed: a settle failure is logged at

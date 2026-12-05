@@ -162,4 +162,37 @@ describe("SA-824 payment Idempotency-Key helpers", () => {
       await expect(run(2)).rejects.toThrow(/expected exactly 1/);
     });
   });
+
+  describe("W-1474 R2: check fields in the request hash", () => {
+    const body = {
+      amount: 120,
+      method: "CHECK" as PaymentMethod,
+      paidAt: "2026-11-02",
+      reference: "1001",
+    };
+
+    it("a body with no check field hashes as on master", () => {
+      expect(paymentRequestHash(invoicePaymentKey("inv-1", body).req)).toBe(
+        "39a3f4e0d6ec2fe0294f10d4a118dd12c3921a3beda0627d613226fd5790ddf8",
+      );
+    });
+
+    it("the same key with the check number changed is a different request", () => {
+      const a = paymentRequestHash(
+        invoicePaymentKey("inv-1", { ...body, checkNumber: "1001" } as any).req,
+      );
+      const b = paymentRequestHash(
+        invoicePaymentKey("inv-1", { ...body, checkNumber: "1002" } as any).req,
+      );
+      expect(a).not.toBe(b);
+    });
+
+    it("a blank check field hashes as an absent one", () => {
+      const a = paymentRequestHash(invoicePaymentKey("inv-1", body).req);
+      const b = paymentRequestHash(
+        invoicePaymentKey("inv-1", { ...body, checkNumber: "  ", bankName: "" } as any).req,
+      );
+      expect(b).toBe(a);
+    });
+  });
 });

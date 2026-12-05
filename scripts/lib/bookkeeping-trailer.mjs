@@ -39,6 +39,29 @@ export function branchCommitMessages(git) {
   ];
 }
 
+// WHAT counts as a map update (lead ruling on R-726, 2026-12-01): the HAND-written map only. The fleet job
+// code-map-refresh owns `.claude/code-map/generated/**` and `_meta.json` (its `generated` block), and its auto PR
+// carries nothing else. Counting those let the auto PR's squash commit re-anchor stop.mjs Gate 2b, and a PR whose
+// only map change was machine-owned skip the trailer, so code since the last hand landing went unflagged. Both
+// gates read this one rule: stop.mjs (isHandMapPath for files, HAND_MAP_PATHSPECS for the `git log` anchor) and
+// pr-form.mjs (isHandMapPath).
+const MAP_PREFIX = ".claude/code-map/";
+const MACHINE_MAP_DIR = ".claude/code-map/generated/";
+const MACHINE_MAP_FILE = ".claude/code-map/_meta.json";
+
+/** True for a path in the hand-written code map (not generated/**, not _meta.json). */
+export function isHandMapPath(file) {
+  const p = String(file).replace(/\\/g, "/");
+  return p.startsWith(MAP_PREFIX) && !p.startsWith(MACHINE_MAP_DIR) && p !== MACHINE_MAP_FILE;
+}
+
+/** git pathspecs for the same set, e.g. `git log -1 --format=%H -- ...HAND_MAP_PATHSPECS`. */
+export const HAND_MAP_PATHSPECS = [
+  MAP_PREFIX.slice(0, -1),
+  `:(exclude)${MACHINE_MAP_DIR.slice(0, -1)}`,
+  `:(exclude)${MACHINE_MAP_FILE}`,
+];
+
 /** The newest non-merge commit in a compare API commit list (oldest first): the branch's last real commit. */
 export const lastOwnCommit = (commits) =>
   [...(commits ?? [])].reverse().find((c) => (c?.parents?.length ?? 0) <= 1);

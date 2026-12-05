@@ -35,6 +35,7 @@ import {
   ALL_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS as METHOD_LABELS,
   PAYMENT_METHOD_COLORS as METHOD_COLORS,
+  BANK_DATE_LABEL,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -56,7 +57,6 @@ import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 const fieldCls =
   "w-full rounded-lg border border-surface-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500";
 
-const BANK_DATE_LABEL = "Money received in bank";
 const BANK_DATE_HELP =
   "When the funds actually landed in your account — e.g. a post-dated check's clearing date. Leave blank if unknown.";
 

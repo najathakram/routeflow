@@ -61,7 +61,7 @@ const CENSUS: Record<string, string> = {
   "customers/customer-statement.ts":
     "operator-only autoApplyCredit (the sweep amount), not the wallet",
   "customers/customers.service.ts": "does the customer own any open note (delete guard)",
-  "invoices/invoices.service.ts": "credit-note payment edit headroom",
+  "invoices/invoice-void-tx.ts": "credit-note payment edit headroom",
 };
 
 describe("SA-1208 D7 sites pin: available credit has one home", () => {
@@ -121,11 +121,13 @@ describe("SA-1214 A1 sites pin: advance balances are summed in available-credit.
  */
 const ADVANCE_READERS: Record<string, string> = {
   "customers/account-statement.ts": "OFFERS: the portal credit list, via isAdvanceAvailable",
+  "customers/advance-history.ts": "the unfiltered staff history, flagged by isAdvanceAvailable",
   "customers/available-credit.ts": "the one reader (and filterAvailableAdvances)",
   "customers/customer-delete-preflight.ts": "liability check, any status by design",
   "customers/customer-statement.ts": "OFFERS: the ledger rows and tiles, via the helper",
   "customers/customers.service.ts":
     "OFFERS: getAdvancePayments and the apply, via filterAvailableAdvances",
+  "invoices/check-bounce.ts": "W-1473 C3: finds the credit kept from a bounced check, to freeze it",
   "invoices/invoices.service.ts": "writers, restores and voids of advances",
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",
   "invoices/payment-receipt-group.ts": "receipt 'unapplied' line, gated on a confirmed header",
@@ -133,8 +135,12 @@ const ADVANCE_READERS: Record<string, string> = {
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
   "routes/routes.service.ts": "run-cash settle writer",
 };
-/** Each offering file and how many predicate CALLS it must keep (one per site: customers.service has the list and the apply). */
+/**
+ * Each file that decides availability and how many predicate CALLS it must keep (one per site: customers.service has
+ * the list and the apply; the B1397 history FLAGS each row with the same predicate, never a second rule).
+ */
 const MUST_FILTER: Array<[string, number]> = [
+  ["customers/advance-history.ts", 1],
   ["customers/customers.service.ts", 2],
   ["invoices/payment-list-query.ts", 1],
   ["customers/account-statement.ts", 1],

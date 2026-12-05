@@ -240,6 +240,8 @@ model Tenant {
   emailDeliveries EmailDelivery[]
   counterDayCloses   CounterDayClose[]
   counterParkedCarts CounterParkedCart[]
+  staffRoles         StaffRole[]
+  surfaceLayouts     SurfaceLayout[]
 
   @@index([slug])
   @@index([status])
@@ -322,6 +324,8 @@ enum OperatorPermissionGroup {
   REPORTS
   /// SA-1050: write off / reinstate a bad-debt invoice. The first group denied by default.
   BAD_DEBT
+  /// W-1496 T3a: the counter (point of sale) screens. Read by nothing until T3b moves USE_POS_MODE here.
+  COUNTER
 }
 
 // ─── Models (tenancy) ───────────────────────────────────────────────────────────────────
@@ -347,6 +351,18 @@ model User {
   deniedPermissionGroups OperatorPermissionGroup[] @default([BAD_DEBT])
   /// Bumped on every write to deniedPermissionGroups (compare-and-set token).
   permissionsVersion  Int        @default(0)
+  /// W-1496 T3a (SA-1550 #4): the named role this user was last stamped from. Composite FK with StaffRole on (tenantId, id), so a
+  /// role of another business can never be linked; deleting a linked role is REFUSED (Restrict; T3c nulls the links first). Nothing
+  /// reads it until T3c. CHECK "User_staffRoleId_tenant_chk" (SQL only): a linked user always has a tenant (MATCH SIMPLE skips a NULL).
+  /// Write it ONLY as this scalar, never through the `staffRole` relation (trigger "User_staffRole_tenant_lock", SQL only, and
+  /// staff-role-link-writes.pin.spec.ts): the relation key shares tenantId, so a relation write would set tenantId too.
+  staffRoleId         String?
+  /// W-1496 T3a (SA-1550 #4): the name of the role this user was based on, written whenever the link is cleared ("Custom (based on X)").
+  /// Nothing writes it in T3a.
+  staffRoleBasisName  String?
+  /// W-1496 T3a: capability overrides on top of the groups; disjoint from grantedCapabilities (CHECK in SQL, Prisma cannot model it).
+  deniedCapabilities  String[]   @default([])
+  grantedCapabilities String[]   @default([])
   createdAt           DateTime   @default(now())
   updatedAt           DateTime   @updatedAt
   // Email verification for staff accounts (sitting 3, SA-741r2): nullable, nothing reads or writes it yet.
@@ -355,6 +371,7 @@ model User {
   tenantId            String?
 
   tenant               Tenant?              @relation(fields: [tenantId], references: [id])
+  staffRole            StaffRole?           @relation(fields: [tenantId, staffRoleId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   customer             Customer?
   driver               Driver?
   deviceTokens         DeviceToken[]
@@ -392,6 +409,32 @@ model User {
   @@index([role])
   @@index([status])
   @@index([deletedAt])
+  @@index([tenantId, staffRoleId])
+}
+
+/// W-1496 T3a (SA-1548 D2): a named permission template per business (Admin / Operator / Warehouse ...). Templates are WRITTEN onto
+/// the user row at assign time (T3c); requests never read this table. Ships empty and dark. The disjoint-capabilities CHECK
+/// ("StaffRole_capabilities_disjoint") lives in the migration SQL only.
+model StaffRole {
+  id                  String                    @id @default(uuid())
+  tenantId            String
+  name                String
+  description         String?
+  deniedGroups        OperatorPermissionGroup[] @default([BAD_DEBT])
+  deniedCapabilities  String[]                  @default([])
+  grantedCapabilities String[]                  @default([])
+  /// Compare-and-set token, bumped on every write.
+  version             Int                       @default(0)
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  users  User[]
+
+  @@unique([tenantId, name])
+  /// Target of the composite User(tenantId, staffRoleId) foreign key.
+  @@unique([tenantId, id])
+  @@index([tenantId])
 }
 
 model UserPreference {

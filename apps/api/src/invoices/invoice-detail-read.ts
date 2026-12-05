@@ -65,3 +65,10 @@ export async function revisedAtByInvoice(
   });
   return new Map(rows.filter((r) => r.entityId).map((r) => [r.entityId, r._max.createdAt]));
 }
+
+/** IF-2b: the `invoice.revised` rows of one invoice (the revision record; read by the revisions list and the count). */
+export const revisedRowsOf = (invoiceId: string) => ({
+  entityType: "invoice",
+  entityId: invoiceId,
+  action: AUDIT_ACTIONS.INVOICE_REVISED,
+});

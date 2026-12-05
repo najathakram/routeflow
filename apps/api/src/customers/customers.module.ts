@@ -35,6 +35,7 @@ import { EmailModule } from "../email/email.module";
 // "Usually buys" / "Order again" never suggest a banned product: the same read-only choke-point check
 // the order save runs (the engine behind checkLinesSellable).
 import { SellingRestrictionsModule } from "../selling-restrictions/selling-restrictions.module";
+import { SystemConfigModule } from "../system-config/system-config.module";
 
 @Module({
   imports: [
@@ -46,6 +47,9 @@ import { SellingRestrictionsModule } from "../selling-restrictions/selling-restr
     RegulatedModule,
     EmailModule,
     SellingRestrictionsModule,
+    // W-1475 S4a: StatementPdfService reads the remittance tab for the "How to pay" rows. SystemConfigModule imports
+    // only Prisma, Config and EmailModule, none of which import this module back.
+    SystemConfigModule,
   ],
   controllers: [
     CustomersController,
