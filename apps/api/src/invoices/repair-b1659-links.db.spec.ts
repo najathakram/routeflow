@@ -299,6 +299,7 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     sha: string;
     stdout: string;
     body: {
+      counts: Record<string, number>;
       orders: Array<{
         orderId: string;
         class: string;
