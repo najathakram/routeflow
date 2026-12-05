@@ -2845,7 +2845,8 @@ export class InventoryService {
                   return idem.check<StoredCharge>(key, tenantId, scope, tx);
                 },
                 save: async (stored: StoredCharge) => {
-                  await idem.save(key, tenantId, scope, stored, tx);
+                  // Fails closed (C5 amendment): a store error aborts the create, so no charge commits without its key.
+                  await idem.saveOrThrow(key, tenantId, scope, stored, tx);
                 },
               }
             : undefined;

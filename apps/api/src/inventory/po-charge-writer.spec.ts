@@ -123,6 +123,39 @@ describe("createEstimateCharge", () => {
     ).toEqual(first);
   });
 
+  it("a failing key save rejects the create (the charge never commits without its key)", async () => {
+    const { db } = fakeDb();
+    const replay = {
+      check: jest.fn(async () => null),
+      save: jest.fn(async () => {
+        throw new Error("store down");
+      }),
+    };
+    await expect(
+      createEstimateCharge(db as never, { ...base, input: { amount: 10 }, replay }),
+    ).rejects.toThrow("store down");
+  });
+
+  it("the key check runs before the PO gates and the create", async () => {
+    const { db } = fakeDb();
+    const order: string[] = [];
+    const replay = {
+      check: jest.fn(async () => {
+        order.push("check");
+        return null;
+      }),
+      save: jest.fn(async () => {
+        order.push("save");
+      }),
+    };
+    db.purchaseOrder.findUnique.mockImplementation(async () => {
+      order.push("gate");
+      return { id: "po-1", status: "SENT" };
+    });
+    await createEstimateCharge(db as never, { ...base, input: { amount: 10 }, replay });
+    expect(order).toEqual(["check", "gate", "save"]);
+  });
+
   it("the body hash ignores rounding noise and label padding", () => {
     expect(poChargeBodyHash({ amount: 10.001, label: " a " })).toBe(
       poChargeBodyHash({ amount: 10, label: "a", taxAmount: 0, basis: "VALUE" }),

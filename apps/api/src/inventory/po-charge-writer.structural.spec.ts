@@ -34,4 +34,25 @@ describe("po charge writer sites", () => {
   it("the charge writer imports nothing from the receipt writer (L-340)", () => {
     expect(read("po-charge-writer.ts")).not.toMatch(/po-receipt-writer/);
   });
+
+  it("C5: the key goes only through po-charge-replay.ts and saves fail closed; no migration adds a key column", () => {
+    const svc = strip(read("inventory.service.ts"));
+    const body = svc.slice(svc.indexOf("async createPoCharge"), svc.indexOf("async voidPoCharge"));
+    expect(body).toContain("poChargeKeyScope(poId)");
+    expect(body).toContain("saveOrThrow(");
+    expect(body).not.toMatch(/idem.save(/);
+    const writer = strip(read("po-charge-writer.ts"));
+    expect(writer).not.toMatch(/idempotenc/i);
+    const migrations = path.resolve(__dirname, "../../prisma/migrations");
+    const names = fs
+      .readdirSync(migrations)
+      .filter((n) => /w1482|charge_key|po_charge_idem/i.test(n));
+    expect(names).toEqual([]);
+  });
+
+  it("C5: the key check comes after the PO row lock in createPoCharge", () => {
+    const svc = strip(read("inventory.service.ts"));
+    const body = svc.slice(svc.indexOf("async createPoCharge"), svc.indexOf("async voidPoCharge"));
+    expect(body.indexOf("lockPurchaseOrder(")).toBeLessThan(body.indexOf("acquireLock("));
+  });
 });
