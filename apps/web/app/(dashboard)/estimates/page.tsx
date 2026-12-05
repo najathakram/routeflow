@@ -80,7 +80,7 @@ export default function EstimatesPage() {
   const [search, setSearch, debouncedSearch] = useUrlSearch();
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
   const LIMIT = 20;
 

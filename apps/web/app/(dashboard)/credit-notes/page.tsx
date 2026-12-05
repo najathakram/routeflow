@@ -68,7 +68,7 @@ export default function CreditNotesPage() {
   const [search, setSearch, debouncedSearch] = useUrlSearch();
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [limit, setLimit] = React.useState(20);
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
   const modes = useCreditMemoModes();

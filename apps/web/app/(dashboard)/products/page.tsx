@@ -811,7 +811,7 @@ export default function ProductsPage() {
   // Names of the products in the last bulk delete, taken before the selection clears, for the skip report.
   const [skipNames, setSkipNames] = React.useState<ReadonlyMap<string, string>>(new Map());
   const [hiddenOnly, setHiddenOnly] = React.useState(false);
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   // IF-9b (lead ruling A): the person's rows per page (10-200), else the business default, else 50. "Show all" is
   // Products' own extra and never saved.
   const sizeChoice = useListPageSize("products");
