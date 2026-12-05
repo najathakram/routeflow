@@ -639,6 +639,46 @@ describeDb(
       expect({ upb: stored.unitsPerBox, qty: Number(stored.qty) }).toEqual({ upb: 12, qty: 10 });
     }, 120_000);
 
+    // R-1760 MF1: a plain "each" line (no own snapshot) with a credit note, edited to a Case x12 unit at a qty that fits
+    // (3 cases >= the 2 credited, $360 >= $20). Wrong value on master: it resolves, and the 2 pieces read as 2 cases.
+    it("REG-B1595 T6: a cited plain each line (no snapshot) edited to 3 Case x12 at $360 is 409 by unit, nothing written", async () => {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT" });
+      const run = tenantCtx.run(s.tenantId, () =>
+        prisma.$transaction((tx) =>
+          assertNoCutBelowCredit(tx, s.tenantId, s.order.id, {
+            projected: [
+              {
+                invoiceId: s.invoice.id,
+                projectedTotal: 460,
+                lines: [
+                  {
+                    orderItemId: s.lineA.id,
+                    productId: s.lineA.productId,
+                    qty: 3,
+                    subtotal: 360,
+                    unitsPerBox: 12,
+                  },
+                ],
+              },
+            ],
+            held: [],
+            postDelivery: false,
+            locked: false,
+          }),
+        ),
+      );
+      expect(await outcome(run)).toMatchObject({
+        status: 409,
+        body: {
+          code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+          by: "unit",
+          invoiceItemId: s.invLineA.id,
+        },
+      });
+      const stored = await prisma.invoiceItem.findUniqueOrThrow({ where: { id: s.invLineA.id } });
+      expect({ upb: stored.unitsPerBox, qty: Number(stored.qty) }).toEqual({ upb: null, qty: 10 });
+    }, 120_000);
+
     it("REG-B1536: turn an issued invoice back to draft, then remove a line that an unapplied credit note of 150.00 cites: 409 reason CREDIT, total unchanged", async () => {
       const t = await tenant();
       const invoice = await prisma.invoice.create({

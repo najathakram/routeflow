@@ -401,7 +401,13 @@ export async function assertNoCutBelowCredit(
   const invoices: Array<{ id: string; status: string; depositPercent: unknown; items?: Stored[] }> =
     (await tx.invoice.findMany({
       where: { orderId, status: { not: InvoiceStatus.VOID } },
-      select: { id: true, status: true, depositPercent: true, items: true },
+      select: {
+        id: true,
+        status: true,
+        depositPercent: true,
+        // product.unitsPerBox: the stored line's axis falls back to its product's pack (sameAxis, as the headroom reads it)
+        items: { include: { product: { select: { unitsPerBox: true } } } },
+      },
       orderBy: { id: "asc" },
     })) ?? [];
   let after: ReadonlyArray<OrderLine> | undefined;
