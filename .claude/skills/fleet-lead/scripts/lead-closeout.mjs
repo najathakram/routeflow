@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLeanRole } from "../../../hooks/lib/lane-role.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -110,6 +111,11 @@ if (cmd === "digest" || cmd === undefined) {
   console.log(
     `fleet-lead digest — ${entries.length} log entries, SKILL.md ${Buffer.byteLength(skill)} B`,
   );
+  // A builder or reviewer lane needs one line, not the lead's log: the lead lane keeps the full digest.
+  if (!process.argv.includes("--full") && isLeanRole(process.env)) {
+    console.log("builder/reviewer lane: the lead log is the lead's; run digest --full to read it");
+    process.exit(0);
+  }
   for (const e of entries.slice(-n))
     console.log(
       `- ${e.date} ${e.anchor || ""} | ${e.what.slice(0, 90)} → guard: ${e.guard.slice(0, 70)}`,

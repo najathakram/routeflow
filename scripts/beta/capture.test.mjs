@@ -51,3 +51,23 @@ test("a clean run returns 0, a failed row returns 4, too many rows is refused", 
   assert.equal(capture(args, mk({ runner: () => ({ failed: 1 }) }).deps), 4);
   assert.throws(() => capture({ ...args, rows: Array(16).fill({ name: "r" }) }, mk().deps), /15/);
 });
+
+test("ids are resolved after the seed and the runner gets the resolved rows", () => {
+  const order = [];
+  let seen;
+  const { deps } = mk({
+    seed: () => order.push("seed"),
+    resolveRows: (rows) => {
+      order.push("resolve");
+      return rows.map((r) => ({ ...r, path: "/resolved" }));
+    },
+    runner: ({ rows }) => {
+      order.push("run");
+      seen = rows;
+      return { failed: 0 };
+    },
+  });
+  assert.equal(capture(args, deps), 0);
+  assert.deepEqual(order, ["seed", "resolve", "run"]);
+  assert.equal(seen[0].path, "/resolved");
+});
