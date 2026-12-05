@@ -74,8 +74,14 @@ describe("SA-1081 through rebuildKeptItems (the draft rebuild's item step)", () 
       update: jest.fn().mockResolvedValue({}),
     },
     // B1594: a re-created line hands its credits and returns to its successor
-    creditNoteItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    returnItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    creditNoteItem: {
+      count: jest.fn().mockResolvedValue(0),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    returnItem: {
+      count: jest.fn().mockResolvedValue(0),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
   });
 
   it("reads each row's product with the name fields", async () => {
@@ -83,7 +89,7 @@ describe("SA-1081 through rebuildKeptItems (the draft rebuild's item step)", () 
     await rebuildKeptItems(d, "inv-1", [], [built()]);
     expect(d.invoiceItem.findMany).toHaveBeenCalledWith({
       where: { invoiceId: "inv-1" },
-      include: { product: { select: LINE_NAME_PRODUCT_SELECT } },
+      include: { product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } } },
     });
   });
 

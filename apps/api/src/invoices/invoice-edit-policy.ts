@@ -77,7 +77,10 @@ export interface InvoiceEditChange {
    * IF-2a: per STORED line id, what the save would write (a removed line is `{ qty: 0, subtotal: 0 }`). The subtotal
    * is the planner's `computeLineSubtotal` figure, rounded; `productChanged` is the matcher's flag.
    */
-  lineChanges?: Record<string, { qty: number; subtotal: number; productChanged?: boolean }>;
+  lineChanges?: Record<
+    string,
+    { qty: number; subtotal: number; productChanged?: boolean; unitChanged?: boolean }
+  >;
 }
 
 export interface InvoiceEditInputs {
@@ -150,6 +153,9 @@ export function invoiceEditDecision(
   change?: InvoiceEditChange,
 ): InvoiceEditDecision {
   if (i.status === InvoiceStatus.DRAFT) {
+    // B1536: a draft save's `lineChanges` are its cuts only (`cutsOf`); the detail read (none) is EDIT as before
+    if (Object.keys(change?.lineChanges ?? {}).length && creditRefusalOf(i, change))
+      return refuse("CREDIT", i);
     return { action: i.orderId && i.pendingMirror ? "EDIT_ORDER" : "EDIT", blocked: null };
   }
   if (i.status === InvoiceStatus.VOID) return refuse("VOID", i);
@@ -183,7 +189,7 @@ export function invoiceEditDecision(
     const confirmed = i.payments?.confirmed ?? 0;
     if (live > confirmed) return refuse("PENDING_PAYMENT", i);
     if (!on && confirmed > 0) return refuse("PAID", i);
-    if (on ? creditRefuses(i, change) : i.creditAgainst) return refuse("CREDIT", i);
+    if (on ? creditRefusalOf(i, change) : i.creditAgainst) return refuse("CREDIT", i);
     if (i.hasUnitLine) return refuse("UNIT_LINE", i);
     if (i.totalNotFromLines) return refuse("TOTAL_NOT_FROM_LINES", i);
     if (change?.newTotal !== undefined && change.newTotal <= 0) return refuse("ZERO_TOTAL", i);
@@ -197,27 +203,49 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * IF-2a: does a money edit cut into what a credit note or a return already took? A cited line refuses when its new
  * quantity is below credited plus returned, its new subtotal is below the money credited, or its product changes
  * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
- * increases, pass. The detail read (no `lineChanges`) judges only the uncited case.
+ * increases, pass. The detail read (no `lineChanges`) judges only the uncited case. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
 
-function creditRefuses(i: InvoiceEditInputs, change?: InvoiceEditChange): boolean {
-  if (i.uncitedCredit) return true;
+export function creditRefusalOf(
+  i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
+  change?: InvoiceEditChange,
+): { lineId: string; by: "product" | "unit" | "qty" | "money" } | { uncited: true } | null {
+  if (i.uncitedCredit) return { uncited: true };
   const changes = change?.lineChanges ?? {};
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
-    if (next.productChanged) return true;
-    if (next.qty < credited.qty - QTY_EPS) return true;
+    if (next.productChanged) return { lineId, by: "product" };
+    // B1595 M2 (R-1781): a credit item's qty sits on its line's own axis, so a unit or pack change on a cited line is refused, never converted
+    if (next.unitChanged) return { lineId, by: "unit" };
+    if (next.qty < credited.qty - QTY_EPS) return { lineId, by: "qty" };
     // The credit-note headroom lets a line's credits exceed its subtotal by its drift allowance (SA-1054 A-3): same here.
     if (
       roundMoney(credited.amount) >
       roundMoney(next.subtotal) + creditDriftTol(credited.items ?? 0)
     )
-      return true;
+      return { lineId, by: "money" };
   }
-  return false;
+  return null;
+}
+
+/** B1595 (decision R2): only the lines a change lowers, drops or re-products, so an increase never meets the floor. */
+export function cutsOf(
+  stored: ReadonlyArray<{ id: string; qty?: unknown; subtotal?: unknown }>,
+  changes: NonNullable<InvoiceEditChange["lineChanges"]>,
+): NonNullable<InvoiceEditChange["lineChanges"]> {
+  const out: NonNullable<InvoiceEditChange["lineChanges"]> = {};
+  for (const s of stored) {
+    const n = changes[s.id];
+    if (!n) continue;
+    const lower =
+      n.qty < Number(s.qty ?? 0) - QTY_EPS ||
+      roundMoney(n.subtotal) < roundMoney(Number(s.subtotal ?? 0));
+    if (lower || n.productChanged || n.unitChanged) out[s.id] = n;
+  }
+  return out;
 }
 
 /** Plain server-side words for the 409 body (the clients render their own fixed copy from `reason`). */

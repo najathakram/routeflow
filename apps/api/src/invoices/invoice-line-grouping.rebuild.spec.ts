@@ -241,8 +241,14 @@ describe("rebuildKeptItems (the sibling-draft rebuild's item step)", () => {
       update: jest.fn().mockResolvedValue({}),
     },
     // B1594: a re-created line hands its credits and returns to its successor
-    creditNoteItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    returnItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    creditNoteItem: {
+      count: jest.fn().mockResolvedValue(0),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    returnItem: {
+      count: jest.fn().mockResolvedValue(0),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
   });
   // what the builder makes today: the product has since moved to "Drinks"
   const rebuilt = (over: Record<string, unknown> = {}) => {

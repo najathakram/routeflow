@@ -3,6 +3,8 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import {
   EDITABLE_ISSUED_STATUSES,
   INVOICE_EDIT_REFUSAL_MESSAGES,
+  creditRefusalOf,
+  cutsOf,
   invoiceEditDecision,
   invoiceStaffDetailFields,
   loadInvoiceEditInputs,
@@ -374,5 +376,67 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     expect(Object.keys(out)).toEqual(
       expect.arrayContaining(["sendState", "sendLocked", "editAction", "editBlocked"]),
     );
+  });
+});
+
+describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an increase", () => {
+  const stored = [
+    { id: "l1", qty: 15, subtotal: 150 },
+    { id: "l2", qty: 5, subtotal: 50 },
+  ];
+  const credited = {
+    creditByLine: { l1: { qty: 15, amount: 150, items: 1 } },
+    uncitedCredit: false,
+  };
+
+  it("cutsOf keeps only lowered, dropped or re-producted lines", () => {
+    expect(
+      cutsOf(stored, {
+        l1: { qty: 0, subtotal: 0 },
+        l2: { qty: 6, subtotal: 60 },
+      }),
+    ).toEqual({ l1: { qty: 0, subtotal: 0 } });
+    expect(cutsOf(stored, { l2: { qty: 5, subtotal: 50, productChanged: true } })).toEqual({
+      l2: { qty: 5, subtotal: 50, productChanged: true },
+    });
+  });
+
+  it("removing the credited line of a DRAFT is CREDIT (today: EDIT, the total drops to 50.00)", () => {
+    const d = invoiceEditDecision(base({ status: InvoiceStatus.DRAFT, ...credited }), {
+      money: true,
+      lineChanges: cutsOf(stored, { l1: { qty: 0, subtotal: 0 } }),
+    });
+    expect(d.blocked).toMatchObject({ reason: "CREDIT" });
+  });
+
+  it("raising the credited line, or cutting an uncredited one, is still EDIT", () => {
+    const changes: Array<Parameters<typeof cutsOf>[1]> = [
+      { l1: { qty: 20, subtotal: 200 } },
+      { l2: { qty: 1, subtotal: 10 } },
+    ];
+    for (const change of changes)
+      expect(
+        invoiceEditDecision(base({ status: InvoiceStatus.DRAFT, ...credited }), {
+          money: true,
+          lineChanges: cutsOf(stored, change),
+        }),
+      ).toEqual({ action: "EDIT", blocked: null });
+  });
+
+  // B1595 M2 (R-1781, T-policy): a unit change on a cited line is a cut whatever the qty, refused as by "unit"
+  it("a unit change on a credited line is a cut even when the qty and money rise, refused by unit", () => {
+    const next = { l1: { qty: 20, subtotal: 200, unitChanged: true } };
+    expect(cutsOf(stored, next)).toEqual(next);
+    expect(creditRefusalOf(credited, { money: true, lineChanges: next })).toEqual({
+      lineId: "l1",
+      by: "unit",
+    });
+    // no credit on the line: nothing cites it, so the same change is not refused
+    expect(
+      creditRefusalOf(
+        { creditByLine: {}, uncitedCredit: false },
+        { money: true, lineChanges: { l2: { qty: 20, subtotal: 200, unitChanged: true } } },
+      ),
+    ).toBeNull();
   });
 });
