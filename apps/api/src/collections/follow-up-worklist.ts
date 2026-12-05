@@ -89,11 +89,11 @@ export async function followUpWorklist(
     for (const c of found) names.set(c.id, c.businessName);
   }
 
-  // Display only: the page's PENDING payments, one read (never a balance, never subtracted).
+  // Display only: the page's PENDING payments by invoice id (as the list does; legacy rows may lack a tenantId), one read (never a balance, never subtracted).
   const pending = new Map<string, Array<{ amount: unknown; status: string }>>();
   if (page.length) {
     const found = (await deps.db.$queryRaw(
-      Prisma.sql`SELECT "invoiceId", "amount", "status" FROM "InvoicePayment" WHERE "tenantId" = ${tenantId} AND "status" = 'PENDING' AND "invoiceId" IN (${Prisma.join(page.map((r) => r.invoiceId))})`,
+      Prisma.sql`SELECT "invoiceId", "amount", "status" FROM "InvoicePayment" WHERE "status" = 'PENDING' AND "invoiceId" IN (${Prisma.join(page.map((r) => r.invoiceId))})`,
     )) as Array<{ invoiceId?: string; amount: unknown; status: string }>;
     for (const p of found)
       if (p.invoiceId) pending.set(p.invoiceId, [...(pending.get(p.invoiceId) ?? []), p]);
