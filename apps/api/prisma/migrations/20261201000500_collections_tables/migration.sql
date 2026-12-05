@@ -189,6 +189,10 @@ ALTER TABLE "PaymentReviewDismissal" ADD CONSTRAINT "PaymentReviewDismissal_tena
 -- AddForeignKey
 ALTER TABLE "PaymentReviewDismissal" ADD CONSTRAINT "PaymentReviewDismissal_paymentId_fkey" FOREIGN KEY ("paymentId") REFERENCES "InvoicePayment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- SA-816 (d)1: the standalone not-NaN CHECK the guard reads (the inline *_valid CHECKs above also bound the amount).
+ALTER TABLE "CollectionEntry" ADD CONSTRAINT "CollectionEntry_promiseAmount_not_nan" CHECK ("promiseAmount" <> 'NaN'::numeric);
+ALTER TABLE "InvoiceFollowUpState" ADD CONSTRAINT "InvoiceFollowUpState_promiseAmount_not_nan" CHECK ("promiseAmount" <> 'NaN'::numeric);
+
 -- AlterTable (LAST: ACCESS EXCLUSIVE on "InvoicePayment" is held from here to COMMIT only)
 ALTER TABLE "InvoicePayment" ADD COLUMN "disputedAt" TIMESTAMP(3), ADD COLUMN "disputedById" TEXT, ADD COLUMN "disputeNote" TEXT;
 
