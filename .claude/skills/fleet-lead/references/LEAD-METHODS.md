@@ -1,0 +1,53 @@
+# Lead methods that made landing fast and cheap (2026-12-05)
+
+Read this after `.claude/STANDING-RULES.md`. The standing rules are the owner's rulings (review tiers, FAST lane,
+targeted tests, betas on Haiku/Sonnet, PR age, DB slot, usage thresholds). This file is how the lead works
+inside them. Each method names the incident that earned it; the anchors are in `LEAD-LOG.md`.
+
+## Landing
+
+1. **One landing train, not hand merges.** A background script reads a list of `<PR> <tier> <beta> [after=<PR>]`
+   rows every ~4 min. When CI is green and the verdicts and BETA line are posted at the head, it runs the gated
+   merge, waits for the 4 Railway deploys and a 200 from health, then drops the row. Tier 1 = two PASSes (money,
+   screens), tier 2 = one. The PC copy is machine-local (`local-assets/pr-audit-2026-12-05/train.sh`), and its
+   productised build is ops item W-1738. Read `train.log`; never restart it blindly.
+2. **Refusals name their cause.** "tested base too stale" means the builder merges master. A missing trailer
+   means an empty commit carrying `Bookkeeping-Follow-Up: pending`. Docs-only PRs are exempt from the trailer.
+3. **Carry, don't re-read.** After a clean master merge whose PR-own patch-id is unchanged, a reader posts a
+   carry of their verdict at the new head. The BETA line carries the same way: `BETA · #N at <sha> · PC ·
+   carried · PASS (carried from <comment id>; <why no screen changed>)`. The train counts only lines that
+   start with `BETA`, so a carry written inside a verdict does not count.
+4. **Delta re-pins only.** A reader reads the delta from its last verdicted head, and holds the re-pin until
+   the builder's CI-fix head is pushed: one read, not two.
+
+## Lanes
+
+5. **Lanes talk directly** (`local-assets/fleet/LANES.md`). The lead routes only pushes, verdicts, blocks and
+   owner answers, in three lines or fewer. Each reader owns a block of R-ids, so there are no id collisions.
+6. **A red CI goes to the builder with the first `##[error]` per job**, not a summary. Most reds today were
+   source pins flagging new files, not logic bugs.
+7. **Account switch or quota stop:** every lane commits open work locally, writes
+   `local-assets/fleet/cards/<lane>.md` (tree, branch, local and remote sha, uncommitted files, next commands),
+   and stops. Never clean a tree to stop it.
+
+## Cost
+
+8. **Subagents for wide reads.** Ops cleanup, asks triage and list status ran as 3-4 parallel Sonnet agents,
+   each writing a table to `local-assets/ops-clean-<date>/`, so the lead kept only the summaries.
+   A FAST-lane review is a single Sonnet subagent that posts its `VERDICT` line.
+9. **Tenant switches ship as code defaults, not prod writes.** Turning a per-tenant setting on for everyone
+   is a small PR (absent = on, `"false"` = off). No live-tenant DB writes, and any business can opt out.
+10. **Read the code before estimating.** Every effort figure in an owner box cites the `path:line` that was read.
+    A relayed "days of product work" was wrong once (the path already existed behind one guard).
+
+## Safety
+
+11. **Nothing with uncommitted work is deleted** (owner 12-05). Save a patch to
+    `local-assets/salvage-<date>/` first, and let the builder who wrote it judge each hunk (on master,
+    superseded, or unlanded) in `VERDICTS.md`.
+12. **Infra self-checks first each session.** Check `~/.routeflow/fleet/jobs/*.json` for `ok:false`, the
+    scheduler heartbeat, and `/api/snapshot` on :4317. A stale `index.lock` froze the scheduler for 37 h, and
+    a hand-started monitor hung; #5132 makes both heal themselves.
+13. **The train's tree-install needs 20 GB free on C:.** Below that, builders merge master by hand. Docker's
+    build cache frees space only inside `docker_data.vhdx`; Windows gets it back only after a diskpart
+    compact with Docker stopped (the owner runs it as admin).
