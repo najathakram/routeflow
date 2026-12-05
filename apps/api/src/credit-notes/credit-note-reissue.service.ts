@@ -19,6 +19,12 @@ import { CreditNotesService } from "./credit-notes.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { asReadableConflict, cnBad, cnConflict, codeOf, messageOf } from "./credit-note-errors";
 import { SOURCE_DELETED_MESSAGE, hasSourceDeletedMarker } from "./sourced-credit-guard";
+import {
+  noteActor,
+  snapshotCreditNoteInTx,
+  sourceRefs,
+  writeCreditNoteEventInTx,
+} from "./credit-audit";
 
 export interface ReissueInput {
   amount: number;
@@ -295,32 +301,31 @@ export class CreditNoteReissueService {
               cnItemsData,
               tenantId,
               customer,
+              sourceRefs({ invoiceId: old.invoiceId, replaces: old.id }),
             );
 
-            // SA-535a(2): SUPERSEDED on the old note, REISSUED on the new one (SA-442 vocabulary).
-            await tx.auditLog.create({
-              data: {
-                tenantId,
-                userId: actorId,
-                action: "SUPERSEDED",
-                entityType: "CreditNote",
-                entityId: old.id,
-                meta: { replacedById: created.id, replacedByNumber: created.creditNoteNumber },
-              },
+            // SA-535a(2): SUPERSEDED on the old note, REISSUED on the new one (SA-442 vocabulary). W-1504 PR-3c: both
+            // are v1 rows, each ref'ing the other note, their old meta keys kept in extra.
+            const actor = noteActor(actorId);
+            await writeCreditNoteEventInTx(tx, {
+              action: "credit-note.superseded",
+              noteId: old.id,
+              before: await snapshotCreditNoteInTx(tx, old.id),
+              refs: [{ type: "CreditNote", id: created.id }],
+              extra: { replacedById: created.id, replacedByNumber: created.creditNoteNumber },
+              actor,
             });
-            await tx.auditLog.create({
-              data: {
-                tenantId,
-                userId: actorId,
-                action: "REISSUED",
-                entityType: "CreditNote",
-                entityId: created.id,
-                meta: {
-                  replaces: old.id,
-                  replacesNumber: old.creditNoteNumber,
-                  unapplied: reopened,
-                } as any,
+            await writeCreditNoteEventInTx(tx, {
+              action: "credit-note.reissued",
+              noteId: created.id,
+              before: null, // the new note did not exist before this write (R-1850 nit)
+              refs: [{ type: "CreditNote", id: old.id }],
+              extra: {
+                replaces: old.id,
+                replacesNumber: old.creditNoteNumber,
+                unapplied: reopened,
               },
+              actor,
             });
 
             const stored: StoredReissue = {

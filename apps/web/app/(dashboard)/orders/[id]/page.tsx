@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { useEditFromInvoice } from "./_components/useEditFromInvoice";
 import {
   AlertTriangle,
   User,
@@ -419,24 +420,24 @@ export default function OrderDetailPage() {
     };
   }, [isEditing, dismiss]);
 
+  // IF-2.13: arrived from an issued invoice's "Edit on order" link (enters edit mode once; null otherwise).
+  const editInv = useEditFromInvoice({
+    ready: !!order,
+    locked: !!order?.editItemsLocked,
+    enterEditMode,
+  });
+
   React.useEffect(() => {
     if (order) {
-      setTitle(order.orderNumber);
+      setTitle(editInv && isEditing ? `Editing invoice ${editInv}` : order.orderNumber);
       setLocalStatus(order.status as ApiOrderStatus);
       // Auto-enter edit mode for draft orders so the user can immediately add items
       if (order.status === "DRAFT" && !draftAutoEntered) {
         setDraftAutoEntered(true);
-        setEditItems(
-          order.lineItems.filter((li) => li.status !== "CANCELLED").map(buildEditItemFromLine),
-        );
-        setPendingDeletes([]);
-        setEditShippingFee(Number(order.shippingFee ?? 0));
-        setEditCredits(creditSelectionsFromOrder(order));
-        setCreditsTouched(false);
-        setIsEditing(true);
+        enterEditMode();
       }
     }
-  }, [order, setTitle, draftAutoEntered]);
+  }, [order, setTitle, draftAutoEntered, editInv, isEditing]);
 
   if (isLoading) {
     return (

@@ -424,7 +424,7 @@ export default function FinancePaymentsPage() {
   const [customerId, setCustomerId] = React.useState("");
   const [sortBy, setSortBy] = React.useState("paidAt");
   const [sortDir, setSortDir] = React.useState("desc");
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [showModal, setShowModal] = React.useState(false);
   const [voidConfirm, setVoidConfirm] = React.useState<{
     invoiceId: string;

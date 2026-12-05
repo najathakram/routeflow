@@ -88,6 +88,7 @@ describe("the Sales / Purchasing / Finance preset", () => {
     expect(childHrefs(nav, "warehouse")).toEqual(["/inventory", "/products", "/promotions"]);
     expect(childHrefs(nav, "finance")).toEqual([
       "/invoices",
+      "/statements",
       "/finance/payments",
       "/finance/payment-requests",
       "/credit-notes",

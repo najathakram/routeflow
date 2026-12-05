@@ -1,0 +1,9 @@
+{
+  "invoice.fixture": { "path": "/invoices", "search": "E2E-FIX-INV-001", "field": "invoiceNumber" },
+  "customer.fixture": {
+    "path": "/customers",
+    "search": "E2E Fixture Cafe One",
+    "field": "businessName"
+  },
+  "product.fixture": { "path": "/products", "search": "E2E-FIX-001", "field": "sku" }
+}

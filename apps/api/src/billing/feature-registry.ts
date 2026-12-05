@@ -1272,6 +1272,38 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     },
   },
   {
+    key: "invoice_edit_moves_stock",
+    grant: { override: false, plan: false, mode: true },
+    nature: { purpose: "business", category: "hand_over" },
+    keywords: ["invoice edit", "stock", "invoice-led", "sent invoice"],
+    incomplete: {
+      missing:
+        "Turn on only after IF-1S PRs 0-5 and PR 8 are on master; the owner decides per business.",
+    },
+    kind: "boolean",
+    area: "sales",
+    label: "Invoice edits move stock",
+    description: "Editing a sent invoice's lines changes the order and moves stock to match.",
+    gate: {
+      via: "none",
+      state: "none",
+      added: "2026-12-05",
+      routes: [],
+      grantPath: NEW_ROW_GRANT_PATH,
+      backfill: NEW_ROW_BACKFILL,
+    },
+    billing: { skus: [], selfService: false },
+    defaultGranted: false,
+    // IF-1S switch: read only by isInvoiceLed (invoices/invoice-led.ts); the mode is never a tenant setting.
+    config: {
+      fallbackMode: "off",
+      modes: {
+        off: { label: "Off (today's behavior)", available: true, settings: [] },
+        on: { label: "On", available: true, settings: [] },
+      },
+    },
+  },
+  {
     key: "routes_dispatch",
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "hand_over" },
