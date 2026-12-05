@@ -52,8 +52,25 @@ const DATED_RE = /(?:\d{2}-\d{2}\s*|T)$/;
 const RANGE_END_RE = /\d{2}:\d{2}Z?\s*[-–]\s*$/;
 const LANDED_RE = /\b(?:merged|landed|deleted|squashed)\b/i;
 
+// A hex run is a commit claim only when the clause presents it as one. Order, line and invoice ids are hex too
+// ("line 940f31e6"): a noun that names another kind of id right before the token, with no commit cue, is not a sha.
+const COMMIT_CUE_RE =
+  /\b(?:commit|sha|head|pushed|push|merged?|pinned|re-?pin|tip|rev|cherry-?pick|checkout|reset|rebased?)\b|(?:@|\bat|\bfrom|\bto)\s*`?$/i;
+const OTHER_ID_RE =
+  /\b(?:order|line|invoice|item|customer|tenant|uuid|ledger|row|payment|product|route|id)s?\b[\s:#`"'-]*$/i;
+// A branch named as one to create ("new branch X", "branch X, worktree ...", "--branch X") need not exist yet.
+const BRANCH_CREATE_BEFORE_RE =
+  /(?:\b(?:new|creat\w+|cut\w*|start\w*)\s+(?:a\s+|the\s+)?branch\s+|--branch[\s=]+|\bpush\s+as\s+)$/i;
+const BRANCH_CREATE_AFTER_RE = /^\s*[,(]?\s*(?:worktree|tree)\b/i;
+
 const isSha = (t) => /\d/.test(t) && /[a-f]/.test(t) && !/^\d+e\d+$/.test(t);
 const short = (sha) => (sha ? sha.slice(0, 9) : "none");
+
+/** Pure: a hex token is a commit claim unless the word right before it names another kind of id (order, line ...). */
+function isCommitClaim(clause, m) {
+  const before = clause.slice(0, m.index);
+  return !(OTHER_ID_RE.test(before) && !COMMIT_CUE_RE.test(before.slice(-30)));
+}
 
 /** Clauses with their line text; fenced blocks removed (line count kept so header detection still works). */
 function clausesOf(text) {
@@ -88,7 +105,7 @@ export function extractTokens(text) {
   for (const c of clausesOf(text)) {
     const prMs = matchesOf(PR_RE, c.text);
     for (const m of prMs) prs.push(m[1]);
-    const shaMs = matchesOf(SHA_RE, c.text).filter((m) => isSha(m[0]));
+    const shaMs = matchesOf(SHA_RE, c.text).filter((m) => isSha(m[0]) && isCommitClaim(c.text, m));
     const ambiguous = prMs.length >= 2 && shaMs.length >= 2;
     for (const m of shaMs) {
       const before = c.text.slice(0, m.index);
@@ -104,7 +121,13 @@ export function extractTokens(text) {
     }
     for (const m of matchesOf(BRANCH_RE, c.text))
       if (!FILE_EXT_RE.test(m[0]) && BRANCH_SHAPE_RE.test(m[0]))
-        branches.push({ token: m[0], landed: LANDED_RE.test(c.text) });
+        branches.push({
+          token: m[0],
+          landed: LANDED_RE.test(c.text),
+          creating:
+            BRANCH_CREATE_BEFORE_RE.test(c.text.slice(0, m.index)) ||
+            BRANCH_CREATE_AFTER_RE.test(c.line.slice(c.lineOffset + m.index + m[0].length)),
+        });
     for (const m of matchesOf(STAMP_RE, c.text)) {
       const before = c.line.slice(0, c.lineOffset + m.index);
       // Dates and range ends are never "now" claims; a line's own header stamp always is; elsewhere deadlines skip.
@@ -185,10 +208,11 @@ export function checkFacts(text, sources) {
         unv("sha", s.token, found === false ? "local clone older than 30 min" : "git unavailable");
     }
   }
-  for (const { token: b, landed } of t.branches) {
+  for (const { token: b, landed, creating } of t.branches) {
     if (!sources.branches) unv("branch", b, "git ls-remote unavailable");
     else if (sources.branches.has(b)) continue;
     else if (landed) unv("branch", b, "absent on origin; merged branches are deleted");
+    else if (creating) unv("branch", b, "named as a branch to create");
     else hit("branch", b, `${b} exists`, "no such branch on origin");
   }
   for (const s of t.stamps) {
