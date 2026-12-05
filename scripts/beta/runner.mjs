@@ -1,5 +1,6 @@
 // Playwright runner: signs in as the seeded local test admin and walks each row at every width.
 // Run as a child process: node runner.mjs <spec.json>. Playwright comes from apps/web's install; no new dependency.
+import { locate } from "./steps.mjs";
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import path from "node:path";
@@ -67,9 +68,8 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
           const [verb, arg] = Object.entries(step)[0];
           try {
             if (verb === "goto") await page.goto(arg);
-            else if (verb === "click")
-              await page.getByRole(arg.role, { name: arg.name }).click({ timeout: 15_000 });
-            else if (verb === "fill") await page.getByLabel(arg.label).fill(arg.value);
+            else if (verb === "click") await locate(page, "click", arg).click({ timeout: 15_000 });
+            else if (verb === "fill") await locate(page, "fill", arg).fill(arg.value);
             else if (verb === "waitFor")
               await page.getByText(arg.text).first().waitFor({ timeout: 15_000 });
             else if (verb === "press") await page.keyboard.press(arg);
