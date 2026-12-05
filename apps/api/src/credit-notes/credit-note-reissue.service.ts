@@ -318,7 +318,7 @@ export class CreditNoteReissueService {
             await writeCreditNoteEventInTx(tx, {
               action: "credit-note.reissued",
               noteId: created.id,
-              before: await snapshotCreditNoteInTx(tx, created.id),
+              before: null, // the new note did not exist before this write (R-1850 nit)
               refs: [{ type: "CreditNote", id: old.id }],
               extra: {
                 replaces: old.id,
