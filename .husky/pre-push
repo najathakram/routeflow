@@ -197,14 +197,25 @@ fi
 # is precisely the residual risk CI's single Linux job exists to cover.
 marker="$(git rev-parse --git-dir)/rf-verified"
 tree="$(git rev-parse HEAD^{tree} 2>/dev/null || echo none)"
-# Fast local check (owner 2026-10-10): decide the mode once. RF_VERIFY_MODE=fast is the single explicit
-# switch the verify chain reads; any other answer (or a failed call) is FULL-plan behaviour and unsets it,
-# so a stray inherited value can never narrow a FULL_VERIFY=1 / CI-shaped run.
+# Decide the mode once. RF_VERIFY_MODE is the single explicit switch the verify chain reads.
 # B1 (owner box 2026-12-01 "Yes, move to CI"): the feature-branch default is `static`: type checks (api's check-types is
 # the spec type ratchet) and lint, NO Jest. Every suite runs in CI; a merge still needs every CI check green.
 # RF_VERIFY_JEST=1 opts back into `fast` (related tests); FULL_VERIFY=1 is `full`.
-verify_mode="$(node scripts/verify-mode.mjs --branch "$branch" 2>/dev/null)" || verify_mode=full
-case "$verify_mode" in fast) export RF_VERIFY_MODE=fast ;; static) export RF_VERIFY_MODE=static ;; *) unset RF_VERIFY_MODE ;; esac
+# Owner 12-03 ("Always, run only the required tests. Full tests can always run on GIT"): the mode comes from the
+# ALWAYS-CURRENT master copy (scripts/verify-mode-current.mjs asks the ops tree's verify-mode.mjs about this tree, with
+# the pushed refs, so a detached tree is judged by the branch it pushes). A tree's own old commit no longer decides.
+# Only an explicit `full` runs everything; a failed call or any other answer is `static`, never full.
+# R-1410: the mode word alone is not enough. verify-turbo's lane and scope and verify-chain's diff read the checked-out
+# branch, which a detached tree reports as "HEAD" (every suite). Export the branch the push is judged by, from the same
+# current copy; scripts/lib/verify-scope.mjs resolveVerifyBranch uses it only for a detached checkout.
+verify_branch="$(printf '%s\n' "$refs" | node scripts/verify-mode-current.mjs --print-branch --branch "$branch")" || verify_branch=""
+if [ -n "$verify_branch" ]; then export RF_VERIFY_BRANCH="$verify_branch"; else unset RF_VERIFY_BRANCH; fi
+verify_mode="$(printf '%s\n' "$refs" | node scripts/verify-mode-current.mjs --branch "$branch")" || verify_mode=static
+case "$verify_mode" in
+  fast) export RF_VERIFY_MODE=fast ;;
+  full) unset RF_VERIFY_MODE ;;
+  *) verify_mode=static; export RF_VERIFY_MODE=static ;;
+esac
 # RF_VERIFY_LANE (CI-only, plans no jest) must never reach a local push: unset it so it cannot stage a pass token.
 unset RF_VERIFY_LANE
 # Fail fast (SA-1251): lint before the heavy slot, stop at the first failing step, name the failing task. Local hook only.

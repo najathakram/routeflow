@@ -124,9 +124,17 @@ ask what the code can already tell you.
 
 ## 7. Finish
 
+Run only the required tests locally (owner 12-03: "Always, run only the required tests. Full tests can
+always run on GIT"). The full suites run in CI, and a merge needs CI green.
+
 ```bash
-npm run verify                    # validate-lock + scan + check-types + lint + test
+npm run check-types -w <each workspace you touched>   # api's is the spec type ratchet
+npx jest <the specs you touched or added>             # red first, then green
+# a DB spec too when you touched DB code (RUN_DB_SPECS=1, your own Postgres, a test tenant)
 ```
+
+The pre-push hook adds types + lint (`static`). Do not run `npm run verify` or a full suite locally
+unless the lead asks (`FULL_VERIFY=1`).
 
 Green locally, then:
 
