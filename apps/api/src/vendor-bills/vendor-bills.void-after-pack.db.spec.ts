@@ -550,7 +550,8 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         action: "vendor-bill.void-without-receipt",
       },
     });
-    const left = (audit.meta as { lotsLeft: { lotIds: string[] }[] }).lotsLeft;
+    // W-1504 PR-4: the adopted row keeps its old keys under the v1 envelope's `extra`.
+    const left = (audit.meta as { extra: { lotsLeft: { lotIds: string[] }[] } }).extra.lotsLeft;
     expect(left[0].lotIds.sort()).toEqual(before.map((l) => l.id).sort());
   });
 

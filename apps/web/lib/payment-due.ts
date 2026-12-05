@@ -1,7 +1,18 @@
-import type { PaymentDueShown, PaymentDueView } from "@routeflow/types";
+import type {
+  CheckoutShown,
+  PaymentDueShown,
+  PaymentDueView,
+  SelfPayView,
+  SubscriptionView,
+} from "@routeflow/types";
 import { fromCents } from "@routeflow/pricing";
 import { formatMoney } from "./format";
-import { hasCardReminder, type BannerDismiss, type BannerRole } from "./subscription-banner-state";
+import {
+  hasCardReminder,
+  lockThreatOf,
+  type BannerDismiss,
+  type BannerRole,
+} from "./subscription-banner-state";
 
 /**
  * Row 542: the pure copy model behind the payment-due banner and its failed-renewal variant. Everything the user
@@ -22,6 +33,22 @@ export function shownTermsOf(view: PaymentDueView): PaymentDueShown {
     amountCents: view.amountCents,
     periodStart: view.periodStart,
     cardBy: view.cardBy,
+  };
+}
+
+/**
+ * AUTOPAY-1 W1 (item 5): the Pay now confirm's terms, sent with the click so the server can refuse a stale read (409
+ * PAYMENT_TERMS_CHANGED). A straight copy of the `selfPay` fields the confirm printed (fix 1 S3: the lines too); compared,
+ * never charged.
+ */
+export function checkoutShownOf(
+  selfPay: Pick<SelfPayView, "monthly" | "firstFullChargeAt" | "checkoutLines">,
+): CheckoutShown {
+  // fix 1 S3: the lines the confirm printed, copied verbatim (never rebuilt), so the server compares them too
+  return {
+    monthly: selfPay.monthly,
+    firstFullChargeAt: selfPay.firstFullChargeAt,
+    checkoutLines: (selfPay.checkoutLines ?? []).map((l) => ({ ...l })),
   };
 }
 
@@ -127,13 +154,23 @@ export function cardReminderDismiss(
   return { scope: "day", key: `card-reminder:${due.cardBy}` };
 }
 
-/** The failed-renewal variant (replaces the strip's grace / overdue kinds). */
-export function failedRenewalCopy(role: BannerRole): PaymentDueCopy {
+/**
+ * The failed-renewal variant (replaces the strip's grace / overdue kinds). AUTOPAY-1 PR-D: when the pause will really
+ * lock (`lockThreatOf`, the strip's own gate, which reads only `autoLockHeld` = the unpaid-invoice `payment_overdue`
+ * lock) it adds the read-only date, the SERVER's label (`graceEndsLabel`), never one derived here.
+ */
+export function failedRenewalCopy(
+  role: BannerRole,
+  view?: Pick<SubscriptionView, "pauseEnforced" | "autoLockHeld" | "graceEndsLabel"> | null,
+): PaymentDueCopy {
   const admin = role === "admin";
+  const pauseDate = view && lockThreatOf(view) ? view.graceEndsLabel : null;
   return {
     kind: "failed-renewal",
     title: "Your last payment didn't go through.",
-    body: "Update your card to keep using RouteFlow.",
+    body: pauseDate
+      ? `Update your card to keep using RouteFlow. Your account becomes read-only on ${pauseDate}.`
+      : "Update your card to keep using RouteFlow.",
     primary: admin ? { label: "Update card", intent: "update-card" } : null,
     secondary: VIEW_BILLING,
     note: admin ? null : "Ask your account admin to update the card.",

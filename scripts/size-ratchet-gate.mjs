@@ -9,6 +9,10 @@
 //
 // No arguments and no environment switch, by design: there is no way to skip or narrow it. A red
 // here means "extract the slice you added into its own module", never "raise the baseline".
+// One exemption, decided from git itself (lead 2026-12-01): .husky/pre-push pipes git's pre-push stdin here, and a
+// push whose EVERY ref changes only docs paths (scripts/lib/docs-only.mjs, the SKIP_VERIFY audit's own test) changes
+// nothing the ratchet measures, so it passes without jest and a fresh tree with no install can push bookkeeping.
+// Empty stdin, a deletion-only push or an uncomputable diff is never docs-only: jest runs as before.
 // It always checks the tree it lives in (this file's ../); scripts/size-ratchet-gate.self-test.mjs
 // relies on that to run a verbatim copy against a planted tree.
 //
@@ -16,10 +20,11 @@
 // or jest cannot start. jest is spawned with node directly (no npx, no shell), so it behaves the
 // same from Git Bash on Windows as on the Mac.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDocsOnlyPush } from "./lib/docs-only.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const API = path.join(ROOT, "apps", "api");
@@ -28,6 +33,19 @@ const SPEC = path.join(API, "src", "common", "size-ratchet.spec.ts");
 if (!existsSync(SPEC)) {
   console.error(`size-ratchet gate: ${path.relative(ROOT, SPEC)} is missing — refusing the push.`);
   process.exit(1);
+}
+
+let refs = "";
+try {
+  refs = process.stdin.isTTY ? "" : readFileSync(0, "utf8");
+} catch {
+  refs = ""; // no readable stdin (EBADF/EAGAIN): unknown, so jest runs
+}
+if (isDocsOnlyPush(refs, ROOT)) {
+  console.log(
+    "size-ratchet gate: docs-only push (every pushed ref changes only docs paths), nothing to measure.",
+  );
+  process.exit(0);
 }
 
 let jestBin;

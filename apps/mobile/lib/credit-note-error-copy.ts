@@ -97,7 +97,11 @@ export const RETURN_MIXED_UNIT_PRODUCT_COPY =
 
 /** B959: nothing the customer returned was billed on the order. */
 export const RETURN_NOTHING_BILLED_COPY =
-  "None of the returned items were billed on this order, so there is nothing to refund. Cancel the return.";
+  "None of the returned items were billed on this order, so there is nothing to refund. Leave the return as received: the goods stay in stock and nothing more is owed.";
+
+/** Amendment 2 (IF-1S): never invoiced, and earlier refunds on the order already cover these items. The return stays received. */
+export const RETURN_ALREADY_REFUNDED_COPY =
+  "Earlier refunds on this order already cover these items, so there is nothing left to refund. Leave the return as received: the goods stay in stock and nothing more is owed.";
 
 /**
  * SA-740r2 item 2: a recorded (cash / card / check) refund of a STANDARD return needs the order's invoices paid in full. The exits
@@ -120,7 +124,7 @@ export const REFUND_EXCEEDS_CASH_PAID_COPY =
 
 /**
  * The refund toast text: the fixed copy for REFUND_NEEDS_PAID_INVOICE, REFUND_PAID_WITH_STORE_CREDIT, REFUND_EXCEEDS_CASH_PAID,
- * RETURN_REFUND_OVER_LINE_HEADROOM, RETURN_REFUND_BASIS_CHANGED, RETURN_NOTHING_BILLED and RETURN_MIXED_UNIT_PRODUCT (by `response.data.code`), else the
+ * RETURN_REFUND_OVER_LINE_HEADROOM, RETURN_REFUND_BASIS_CHANGED, RETURN_NOTHING_BILLED, RETURN_ALREADY_REFUNDED and RETURN_MIXED_UNIT_PRODUCT (by `response.data.code`), else the
  * caller's own text. Never the server message for these codes.
  */
 export function refundErrorMessage(err: unknown, otherwise?: string): string | undefined {
@@ -131,6 +135,7 @@ export function refundErrorMessage(err: unknown, otherwise?: string): string | u
     return REFUND_PAID_WITH_STORE_CREDIT_COPY;
   if (code === API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID) return REFUND_EXCEEDS_CASH_PAID_COPY;
   if (code === API_ERROR_CODES.RETURN_NOTHING_BILLED) return RETURN_NOTHING_BILLED_COPY;
+  if (code === API_ERROR_CODES.RETURN_ALREADY_REFUNDED) return RETURN_ALREADY_REFUNDED_COPY;
   if (code === API_ERROR_CODES.RETURN_REFUND_BASIS_CHANGED) return RETURN_REFUND_BASIS_CHANGED_COPY;
   if (code === API_ERROR_CODES.RETURN_MIXED_UNIT_PRODUCT) return RETURN_MIXED_UNIT_PRODUCT_COPY;
   return code === API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM

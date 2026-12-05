@@ -4,6 +4,7 @@ import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import type { AfterCommit } from "../common/after-commit";
 import { statusFromPayments } from "./invoice-status";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
+import { auditPaymentEvent, type PaymentVoidWhy } from "./payment-audit";
 
 /** The collaborators the single-payment void needs, bound by the caller (InvoicesService passes its own). */
 export interface PaymentVoidTxDeps {
@@ -23,6 +24,9 @@ export interface PaymentVoidTxDeps {
  * run-advance reversal, the invoice status recompute and the queued gateway emit. `tz` is the tenant's zone, read
  * once by the caller before opening the transaction. voidPayment wraps it in its own tx; the counter-sale void
  * calls it for every counter tender row inside the void's Serializable tx.
+ *
+ * W-1503 H-2: the VOID write stamps `voidedAt` in the same update, and the void writes one `payment.voided` audit
+ * row (actor and reason from `why`) in this transaction.
  */
 export async function voidPaymentInTx(
   deps: PaymentVoidTxDeps,
@@ -31,6 +35,7 @@ export async function voidPaymentInTx(
   invoiceId: string,
   paymentId: string,
   tz: string | null,
+  why: PaymentVoidWhy,
 ) {
   // PR-2 review (routeflow-Lead, 2026-09-16): same Invoice FOR UPDATE lock as
   // updatePayment/recordPayment/deletePayment, taken BEFORE touching the
@@ -57,12 +62,36 @@ export async function voidPaymentInTx(
   // notes had before their unapply primitive).
   if ((payment.method as any) === "ADVANCE" && (payment as any).advancePaymentId) {
     // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
-    await creditAdvanceBalanceInTx(tx, (payment as any).advancePaymentId, Number(payment.amount));
+    await creditAdvanceBalanceInTx(
+      tx,
+      (payment as any).advancePaymentId,
+      Number(payment.amount),
+      {},
+      {
+        action: "customer-credit.recredited",
+        refs: [
+          { type: "InvoicePayment", id: paymentId },
+          { type: "Invoice", id: invoiceId },
+        ],
+      },
+    );
   }
 
+  const voidedAt = new Date();
   await tx.invoicePayment.update({
     where: { id: paymentId },
-    data: { status: "VOID" as any },
+    data: { status: "VOID" as any, voidedAt },
+  });
+  await auditPaymentEvent(tx, {
+    tenantId: deps.tenantId,
+    kind: "voided",
+    paymentId,
+    invoiceId,
+    groupId: payment.paymentGroupId ?? null,
+    actor: why.actor,
+    reason: why.reason,
+    before: payment,
+    after: { ...payment, status: "VOID", voidedAt },
   });
 
   // Recompute invoice status treating this payment as $0. F03/R1: CONFIRMED

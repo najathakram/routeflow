@@ -176,6 +176,7 @@ describe("CounterSaleVoidService: a same-day cash + card sale (test 4)", () => {
       "inv-1",
       "pay-1",
       "America/Chicago",
+      { reason: "SALE_VOIDED", actor: expect.objectContaining({ via: "COUNTER" }) },
     );
     expect(b.invoices.voidPaymentInTx).toHaveBeenNthCalledWith(
       2,
@@ -184,6 +185,7 @@ describe("CounterSaleVoidService: a same-day cash + card sale (test 4)", () => {
       "inv-2",
       "pay-2",
       "America/Chicago",
+      { reason: "SALE_VOIDED", actor: expect.objectContaining({ via: "COUNTER" }) },
     );
     // the order cancel unwind from DELIVERED: CAS claim, stock back, both invoices voided
     const claim = b.prisma.order.updateMany.mock.calls[0][0];
@@ -196,8 +198,18 @@ describe("CounterSaleVoidService: a same-day cash + card sale (test 4)", () => {
     expect(b.prisma.product.update.mock.calls[0][0].where).toEqual({ id: "prod-1" });
     expect(Number(b.prisma.product.update.mock.calls[0][0].data.currentStock)).toBe(55);
     const voided = b.module.get(InvoicesService) as unknown as Record<string, jest.Mock>;
-    expect(voided.voidInvoiceInTx).toHaveBeenCalledWith(b.tx, "inv-1", ORDER_ID);
-    expect(voided.voidInvoiceInTx).toHaveBeenCalledWith(b.tx, "inv-2", ORDER_ID);
+    expect(voided.voidInvoiceInTx).toHaveBeenCalledWith(
+      b.tx,
+      "inv-1",
+      ORDER_ID,
+      expect.objectContaining({ reason: null }),
+    );
+    expect(voided.voidInvoiceInTx).toHaveBeenCalledWith(
+      b.tx,
+      "inv-2",
+      ORDER_ID,
+      expect.objectContaining({ reason: null }),
+    );
     // SA-1136 O1-11: the cancel unwind records what the sale left (DELIVERED), then ONE void row with the reason, the
     // hand-back and the actor, both written in the tx
     expect(b.prisma.auditLog.create).toHaveBeenCalledTimes(2);

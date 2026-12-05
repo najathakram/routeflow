@@ -141,3 +141,12 @@ describe("BuyerDashboardPage — Pending deliveries tile follows the route gate 
     expect(screen.getByText("Pending deliveries")).toBeInTheDocument();
   });
 });
+
+describe("BuyerDashboardPage: the spend tile reads the 30-day figure (SA-1217 LOW-6)", () => {
+  it("is labelled Last 30 days, never This month", () => {
+    mockCaps = caps(null, true);
+    renderWithProviders(<BuyerDashboardPage />);
+    expect(screen.queryByText("This month")).toBeNull();
+    expect(screen.getAllByText("Last 30 days")).toHaveLength(2); // the tile and the summary row
+  });
+});

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // code-map-job.mjs: the fleet job that keeps the mechanical code map current (2026-12-01).
-// usage: code-map-job.mjs [--branch docs/code-map-auto] [--min-gap-min 60] [--live-dir <dir>] [--no-push] [--dry-run]
+// usage: code-map-job.mjs [--branch docs/code-map-auto (prefix)] [--min-gap-min 60] [--live-dir <dir>] [--no-push] [--dry-run]
 //   --no-push: rewrite the live copy only (a manual refresh never pushes)
 //
 // Every 5 min, when origin/master moved (runner-refresh fetches it), regenerate the map from origin/master's
@@ -11,10 +11,13 @@
 //   2. at most once per --min-gap-min (hourly), when the map changed, open or update ONE docs-only PR
 //      "docs(code-map): auto-refresh to <sha>" (generated/** + the _meta.json stamp) for the merge desk.
 // No checkout, no branch switch, no force: the commit is built with a throwaway index (read-tree master,
-// add the generated blobs, write-tree) and, when the bot branch already exists, it is a MERGE of
-// [branch head, origin/master] whose tree is master + the generated files, so a plain push fast-forwards
-// it and the PR diff is only the map. The push runs the normal pre-push hooks of this checkout (leak guard,
-// push guard, size ratchet); verify is skipped through the audited docs-only hatch.
+// add the generated blobs, write-tree) as ONE commit whose only parent is origin/master, pushed to a FRESH
+// branch <prefix>-<master10> (a new name for every master, so no old bot history ever rides along: a
+// merge-chained branch dragged an old commit into the secrets-scan range of #4765). The job opens a new PR
+// for it and closes the previous open bot PR(s) "superseded by #N". Old bot branches are left on origin
+// (nothing is deleted or forced); a janitor pass can prune them later. The push runs the normal pre-push
+// hooks of this checkout (leak guard, push guard, size ratchet); verify is skipped through the audited
+// docs-only hatch.
 // Every generated text and the PR body pass scripts/leak-check.mjs --text-file before anything leaves.
 // A failure writes ~/.routeflow/fleet/code-map-alert.txt (ops-health shows it) and exits 1; success clears it.
 import { execFileSync } from "node:child_process";
@@ -151,7 +154,7 @@ async function prettierFormat(outputs) {
 }
 
 /** Build the commit with a throwaway index; returns {commit, tree, parents} or null when nothing changes. */
-export function buildCommit({ deps, master, files, removed, head, message, tmpDir }) {
+export function buildCommit({ deps, master, files, removed, prevHead, message, tmpDir }) {
   const env = { ...process.env, GIT_INDEX_FILE: path.join(tmpDir, "code-map-index") };
   const g = (args, opts = {}) => deps.git(args, { env, ...opts }).trim();
   g(["read-tree", master]);
@@ -162,7 +165,8 @@ export function buildCommit({ deps, master, files, removed, head, message, tmpDi
   for (const p of removed) g(["update-index", "--force-remove", "--", p]);
   const tree = g(["write-tree"]);
   if (tree === g(["rev-parse", `${master}^{tree}`])) return null; // master already has this map
-  // the open PR already carries this generated map (master moved on, but not in a way the map shows)
+  // the previous refresh already carries this generated map (master moved on, but not in a way the map
+  // shows): no new branch or PR. prevHead is only compared, never a parent.
   const genOf = (rev) => {
     try {
       return g(["rev-parse", "--verify", "--quiet", `${rev}:${GEN_DIR}`]);
@@ -170,8 +174,8 @@ export function buildCommit({ deps, master, files, removed, head, message, tmpDi
       return null;
     }
   };
-  if (head && genOf(tree) && genOf(tree) === genOf(head)) return null;
-  const parents = head ? [head, master] : [master];
+  if (prevHead && genOf(tree) && genOf(tree) === genOf(prevHead)) return null;
+  const parents = [master];
   const commit = g(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", message]);
   return { commit, tree, parents };
 }
@@ -179,7 +183,7 @@ export function buildCommit({ deps, master, files, removed, head, message, tmpDi
 export async function runJob({
   deps = realDeps(),
   dir = fleetDir(),
-  branch = DEFAULT_BRANCH,
+  branchPrefix = DEFAULT_BRANCH,
   minGapMin = DEFAULT_MIN_GAP_MIN,
   dryRun = false,
   now = Date.now(),
@@ -253,55 +257,56 @@ export async function runJob({
         `leak-check refused the generated map (exit ${e.status ?? "?"}); nothing pushed`,
       );
     }
-    let head = null;
-    const ls = deps.git(["ls-remote", "origin", `refs/heads/${branch}`]).trim();
-    if (ls) {
-      head = ls.split(/\s+/)[0];
-      deps.git(["fetch", "origin", `refs/heads/${branch}`]);
-    }
+    const branch = `${branchPrefix}-${master.slice(0, 10)}`;
     const built = buildCommit({
       deps,
       master,
       files,
       removed: b.stale,
-      head,
+      prevHead: state.head ?? null,
       message: `${title}\n\n${b.stats.files} files, ${b.stats.modules} modules; ${b.stats.needsProse} modules need prose.\nGenerated by scripts/code-map-gen.mjs (fleet job code-map-refresh).`,
       tmpDir,
     });
     const base = `master ${master.slice(0, 10)}: ${b.stats.files} files, ${b.stats.modules} modules, ${b.stats.needsProse} need prose${liveNote}`;
     if (!built) {
       if (!dryRun) settle({ lastPushedMaster: master });
-      return { ok: true, line: `${base}; the PR branch already holds this map` };
+      return { ok: true, line: `${base}; master already holds this map` };
     }
     if (dryRun)
       return {
         ok: true,
         line: `${base}; dry run: would push ${built.commit.slice(0, 10)} to ${branch}`,
       };
-    deps.git(["push", "origin", `${built.commit}:refs/heads/${branch}`], {
-      env: {
-        ...process.env,
-        SKIP_VERIFY: "1",
-        SKIP_VERIFY_REASON:
-          "code-map auto-refresh: docs-only (.claude/code-map/**), built from origin/master",
-      },
-      timeout: 220_000,
-    });
+    // the fresh branch name is derived from master, so a branch already on origin is this same refresh
+    // (an earlier run pushed, then the PR call failed): keep it, push nothing, never force
+    const already = deps.git(["ls-remote", "origin", `refs/heads/${branch}`]).trim();
+    const commit = already ? already.split(/\s+/)[0] : built.commit;
+    if (!already)
+      deps.git(["push", "origin", `${built.commit}:refs/heads/${branch}`], {
+        env: {
+          ...process.env,
+          SKIP_VERIFY: "1",
+          SKIP_VERIFY_REASON:
+            "code-map auto-refresh: docs-only (.claude/code-map/**), built from origin/master",
+        },
+        timeout: 220_000,
+      });
     const open = JSON.parse(
       deps.gh([
         "pr",
         "list",
         "--repo",
         repo,
-        "--head",
-        branch,
         "--state",
         "open",
+        "--limit",
+        "200",
         "--json",
-        "number",
+        "number,headRefName",
       ]) || "[]",
     );
-    let pr = open[0]?.number ?? null;
+    const isBot = (n) => n === branchPrefix || n.startsWith(`${branchPrefix}-`);
+    let pr = open.find((p) => p.headRefName === branch)?.number ?? null;
     if (pr) deps.gh(["pr", "edit", String(pr), "--repo", repo, "--title", title, "--body", body]);
     else {
       const url = deps.gh([
@@ -320,16 +325,32 @@ export async function runJob({
       ]);
       pr = Number((/\/pull\/(\d+)/.exec(url) || [])[1]) || null;
     }
+    // the previous bot PR(s) (including the legacy <prefix> branch of #4765) are replaced by this one
+    if (pr)
+      for (const old of open.filter((p) => p.number !== pr && isBot(p.headRefName)))
+        deps.gh([
+          "pr",
+          "close",
+          String(old.number),
+          "--repo",
+          repo,
+          "--comment",
+          `superseded by #${pr}`,
+        ]);
     writeAtomic(stateFile(dir), {
       lastMaster: master,
       lastPushedMaster: master,
       lastPushAt: at,
       lastRunAt: at,
-      head: built.commit,
+      head: commit,
+      branch,
       pr,
       stats: b.stats,
     });
-    return { ok: true, line: `${base}; pushed ${built.commit.slice(0, 10)}, PR #${pr ?? "?"}` };
+    return {
+      ok: true,
+      line: `${base}; pushed ${commit.slice(0, 10)} to ${branch}, PR #${pr ?? "?"}`,
+    };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -350,7 +371,7 @@ export async function main(argv = process.argv.slice(2), { dir = fleetDir(), ...
   try {
     r = await runJob({
       dir,
-      branch: o.branch || DEFAULT_BRANCH,
+      branchPrefix: o.branch || DEFAULT_BRANCH,
       minGapMin: Number(o["min-gap-min"] ?? DEFAULT_MIN_GAP_MIN),
       dryRun: !!o["dry-run"],
       noPush: !!o["no-push"],

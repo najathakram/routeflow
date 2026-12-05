@@ -22,6 +22,7 @@ import { invoiceDisplayCategoryTax, invoiceDisplayLines, roundMoney } from "@rou
 import { splitConfirmed } from "./payment-predicates";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { bcidFor } from "../common/barcode-bcid";
+import { FALLBACK_ZONE, resolveZone } from "../common/tenant-time-zone";
 import { toLineComponentViews } from "../orders/component-view";
 import { readFamilyPriceMode } from "../products/family-price";
 import { pdfItemDisplay, pdfSubLine } from "./invoice-pdf-item";
@@ -122,24 +123,30 @@ export class InvoicePdfService {
       logoDataUri?: string;
     };
     let tenantInfo: TenantInfo | null = null;
+    let tenantZone = FALLBACK_ZONE; // SA-1209 D3: the "Generated" stamp prints in the tenant's zone, UTC when none
     if (invTenantId) {
-      const cfg = await this.prisma.tenantConfig.findUnique({
-        where: { tenantId: invTenantId },
-        select: {
-          businessName: true,
-          addressLine1: true,
-          addressLine2: true,
-          city: true,
-          state: true,
-          zip: true,
-          country: true,
-          phone: true,
-          website: true,
-          customerEmail: true,
-          primaryColor: true,
-          logoKey: true,
-        },
-      });
+      // SA-738r (R-536): the zone is read by the one reader, beside the letterhead read, never off this row
+      const [cfg, resolved] = await Promise.all([
+        this.prisma.tenantConfig.findUnique({
+          where: { tenantId: invTenantId },
+          select: {
+            businessName: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            zip: true,
+            country: true,
+            phone: true,
+            website: true,
+            customerEmail: true,
+            primaryColor: true,
+            logoKey: true,
+          },
+        }),
+        resolveZone(this.prisma, { tenantId: invTenantId }),
+      ]);
+      tenantZone = resolved.zone;
       if (cfg) {
         tenantInfo = { ...cfg };
         if (cfg.logoKey) {
@@ -171,8 +178,11 @@ export class InvoicePdfService {
     const showBarcodes = !layout.hideBarcodes;
     // SA-1197 C4/C5/C8: the send hands in its one read; a download reads for itself (no query when the switch is off or the
     // invoice cannot carry the block). The rows are decided once here; the template prints what it is given.
+    // One clock per render: the account line's own read and the Generated stamp print the same minute.
+    const renderedAt = new Date();
     const accountRows = accountBlockRows(
-      account ?? (await readInvoiceAccountBalance(this.prisma, inv, layout)),
+      account ??
+        (await readInvoiceAccountBalance(this.prisma, inv, layout, renderedAt, tenantZone)),
       { hideBalanceDue: layout.hideBalanceDue },
     );
 
@@ -262,7 +272,8 @@ export class InvoicePdfService {
       ...(qrDataUri ? { qrDataUri } : {}),
       tenant: tenantInfo,
       variant,
-      generatedAt: new Date(),
+      generatedAt: renderedAt,
+      tenantZone,
       depositAmount,
       totalPaid,
       creditApplied,

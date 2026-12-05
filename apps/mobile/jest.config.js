@@ -102,6 +102,9 @@ module.exports = {
     "^@routeflow/types/counter-copy$": "<rootDir>/../../packages/types/counter-copy.ts",
     // W-1487: the one payment-terms table (pure, no imports), same subpath trick.
     "^@routeflow/types/payment-terms$": "<rootDir>/../../packages/types/payment-terms.ts",
+    // W-1470 PR-3: the two-fact invoice status (imports the status table, relative only), same subpath trick.
+    "^@routeflow/types/invoice-status-two-fact$":
+      "<rootDir>/../../packages/types/invoice-status-two-fact.ts",
     // W-769: the shared no-longer-fits sentence (pure, no imports), same subpath trick.
     "^@routeflow/types/no-longer-fits-copy$":
       "<rootDir>/../../packages/types/no-longer-fits-copy.ts",
@@ -112,6 +115,9 @@ module.exports = {
     // Row 505: the fulfilment capability shape + UNSET fallback (pure, no imports), same subpath trick.
     // SA-1101: the shared terminal-order-status lists (pure, no imports), same subpath trick.
     "^@routeflow/types/api/enums$": "<rootDir>/../../packages/types/api/enums.ts",
+    // B1579: the clearable invoice text rule (pure), shared with web; same subpath trick (the package root is stubbed).
+    "^@routeflow/types/api/invoice-text-field$":
+      "<rootDir>/../../packages/types/api/invoice-text-field.ts",
     "^@routeflow/types/api/estimate-moves$": "<rootDir>/../../packages/types/api/estimate-moves.ts",
     "^@routeflow/types/api/restrictions$": "<rootDir>/../../packages/types/api/restrictions.ts",
     "^@routeflow/types/api/product-name$": "<rootDir>/../../packages/types/api/product-name.ts",

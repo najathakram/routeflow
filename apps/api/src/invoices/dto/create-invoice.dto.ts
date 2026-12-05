@@ -18,8 +18,11 @@ import {
 } from "class-validator";
 import { Transform, Type } from "class-transformer";
 import { CheckStatus, PaymentMethod } from "@prisma/client";
+import { MAX_ALLOCATION_ROWS } from "@routeflow/pricing";
 import type { KeyedWriterOpts, PaymentKeyRefs } from "../payment-idempotency";
 import type { AllocationCheck } from "../allocation-guard";
+import type { HandSplitMode } from "../payment-allocation.service";
+import type { PermissionPrincipal } from "../../auth/permissions/operator-permissions.service";
 import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { Trim } from "../../common/transforms/trim.transform";
@@ -147,6 +150,12 @@ export interface StandalonePaymentOpts extends KeyedWriterOpts<StandalonePayment
   allocationCheck: AllocationCheck;
   /** The operator's user id, for the deliberate-overpayment audit row. */
   actor?: string | null;
+  /**
+   * W-1503 A3: set by the staff record route ONLY, never derived from `source` (the buyer cash approval is
+   * STAFF_ALLOCATION too). Runs the hand-split check after A2's, and a 409 carries the fresh plan. `mode` defaults to
+   * HAND_SPLIT_MODE (shadow).
+   */
+  handSplit?: { principal: PermissionPrincipal; mode?: HandSplitMode };
   /** W-769: told, inside the tx, of the unconfirmed rows a PAID allocation displaced (the captured settle alerts after commit). */
   onDisplaced?: (invoiceId: string, displaced: string[]) => void;
   /**
@@ -162,6 +171,10 @@ export class RecordInvoicePaymentDto {
   @IsNumber() @Min(0.01) amount: number;
   @IsEnum(PaymentMethod) method: PaymentMethod;
   @IsOptional() @IsString() reference?: string;
+  /** W-1474 R2: a CHECK's details (payment-check-fields.ts): the check number is the reference; a post-dated date is stored. */
+  @IsOptional() @IsString() @MaxLength(64) checkNumber?: string;
+  @IsOptional() @IsString() checkDate?: string;
+  @IsOptional() @IsString() @MaxLength(120) bankName?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsDateString() paidAt?: string;
   /** Date the money lands in the bank. May be in the future (post-dated check). */
@@ -177,6 +190,10 @@ export class UpdatePaymentDto {
   @IsEnum(PaymentMethod) method: PaymentMethod;
   /** W-663: omit to keep the stored reference; send null to clear it (an emptied edit field). */
   @IsOptional() @IsString() reference?: string | null;
+  /** W-1474 R2: a CHECK's details (payment-check-fields.ts): the check number is the reference; a post-dated date is stored. */
+  @IsOptional() @IsString() @MaxLength(64) checkNumber?: string | null;
+  @IsOptional() @IsString() checkDate?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) bankName?: string | null;
   /** W-663: omit to keep the stored notes; send null to clear them. */
   @IsOptional() @IsString() notes?: string | null;
   @IsOptional() @IsDateString() paidAt?: string;
@@ -197,6 +214,8 @@ export class AllocationDto {
    * Idempotency-Key request hash, so a resend with fresher figures is the same request.
    */
   @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) seenBalance?: number;
+  /** W-1503 A3: an amount the person typed (a preview pin, "Set by you"). Not in the request hash. */
+  @IsOptional() @IsBoolean() handSet?: boolean;
 }
 
 export class StandalonePaymentDto {
@@ -208,6 +227,10 @@ export class StandalonePaymentDto {
   @IsOptional() @IsDateString() settledAt?: string | null;
   @IsOptionalNotNull() @IsNumber() @Min(0) bankCharges?: number;
   @IsOptional() @IsString() reference?: string;
+  /** W-1474 R2: a CHECK's details (payment-check-fields.ts): the check number is the reference; a post-dated date is stored. */
+  @IsOptional() @IsString() @MaxLength(64) checkNumber?: string;
+  @IsOptional() @IsString() checkDate?: string;
+  @IsOptional() @IsString() @MaxLength(120) bankName?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsEnum(["DRAFT", "PAID"]) status?: string;
   /** Row 498: a STAFF resend of a payment refused 409 DUPLICATE_PAYMENT_REF; recorded with one audit row. Ignored for any other role. */
@@ -221,6 +244,12 @@ export class StandalonePaymentDto {
   @ValidateNested({ each: true })
   @Type(() => AllocationDto)
   allocations: AllocationDto[];
+  /** W-1503 A3: the invoices the person picked (absent = every open invoice). Not in the request hash. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ALLOCATION_ROWS)
+  @IsString({ each: true })
+  scopeInvoiceIds?: string[];
 }
 
 export class WriteOffDto {

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
 
 /**
@@ -29,20 +30,18 @@ jest.mock("@/lib/api/invoices", () => ({
   useExportPayments: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useRecordPaymentStandalone: () => ({ mutateAsync: recordMutateAsync, isPending: false }),
   useUploadPaymentImage: () => ({ mutateAsync: jest.fn(), isPending: false }),
-  useInvoices: () => ({
-    data: {
-      data: [
-        {
-          id: "inv-1",
-          invoiceNumber: "INV-1",
-          status: "SENT",
-          balanceDue: 100,
-          issueDate: "2026-09-01",
-          createdAt: "2026-09-01T00:00:00.000Z",
-        },
-      ],
-    },
-  }),
+}));
+// W-1503 A5c: the dialog draws the server's plan over the customer's one open invoice ($100).
+const mockPreview = jest.fn(
+  previewRoute(() => [
+    { id: "inv-1", invoiceNumber: "INV-1", issueDate: "2026-09-01T00:00:00.000Z", balanceDue: 100 },
+  ]),
+);
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
+    post: (...a: [string, unknown]) => mockPreview(...a),
+  },
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -66,6 +65,7 @@ describe("Payments page Record payment: the success toast links to the receipt",
     });
     openModalWithCustomer();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    await planReady();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
 
     await waitFor(() =>
@@ -82,6 +82,7 @@ describe("Payments page Record payment: the success toast links to the receipt",
     recordMutateAsync.mockRejectedValue({ response: { status: 500, data: {} } });
     openModalWithCustomer();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    await planReady();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
@@ -91,10 +92,10 @@ describe("Payments page Record payment: the success toast links to the receipt",
     expect(mockToast.mock.calls.some((c) => c[0].action?.label === "View receipt")).toBe(false);
   });
 
-  it("calls the part of a payment no invoice took credit, not 'Unallocated (→ advance)'", () => {
+  it("calls the part of a payment no invoice took credit, not 'Unallocated (→ advance)'", async () => {
     openModalWithCustomer();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "500" } });
-    expect(screen.getByText(/Kept as credit/)).toBeInTheDocument();
+    expect(await screen.findByText(/Kept as credit/)).toBeInTheDocument();
     expect(screen.queryByText(/Unallocated/)).not.toBeInTheDocument();
     expect(screen.queryByText(/advance/i)).not.toBeInTheDocument();
   });

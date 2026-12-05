@@ -121,11 +121,32 @@ fi
 # Override (audited): PUSH_GUARD_OVERRIDE_REASON.
 printf '%s\n' "$refs" | node scripts/push-guard.mjs || exit 1
 
+# Fix-revert probe marker: refuses a push whose net outgoing change (each pushed sha against
+# origin/master) ADDS a line carrying the probe marker, and prints each file:line. A probe edit left in
+# a tree switched off a credit floor after the 2026-12-02 reboot. Markdown is not judged. Before the
+# SKIP_VERIFY hatch, so skipping verify cannot carry a probe out. No override: restore the file.
+printf '%s\n' "$refs" | node scripts/red-probe-guard.mjs || exit 1
+
+# Fleet builder record (W-1600): hands the pushed refs to a DETACHED waiter that posts fleet/builder
+# (sess=$CLAUDE_CODE_SESSION_ID) once the remote ref equals the pushed sha, so the merge desk and the
+# review queue know which session built the head, for pushes from any tool (Bash, PowerShell,
+# background). Before the SKIP_VERIFY hatch so skipped-verify pushes record too; it returns at once
+# and can never fail the push. Without CLAUDE_CODE_SESSION_ID (a human push) it says so in one line.
+# The EXIT trap writes this hook's own exit status to a marker: a push refused below (ratchet,
+# verify) stops its waiter at once instead of leaving it polling. Guarded by the file's existence so a
+# planted tree without it (the B892 spec's fixture) runs no node on a missing module.
+if [ -f scripts/fleet/record-builder.mjs ]; then
+  rf_builder_marker="$(git rev-parse --absolute-git-dir)/rf-builder-hook-$$"
+  trap '{ echo $? > "$rf_builder_marker"; } 2>/dev/null || true' EXIT
+  printf '%s\n' "$refs" | node scripts/fleet/record-builder.mjs --pre-push "$1" --hook-marker "$rf_builder_marker" || true
+fi
+
 # #2865: the size ratchet (apps/api size-ratchet.spec.ts, CI's test:repo-truth lane) runs on EVERY
 # push, ahead of the SKIP_VERIFY hatch and the verified-tree fast path, so skipping verify can no
 # longer carry an over-cap file into a public CI window. Only that one spec, a few seconds. There is
 # no override: a red here means extract the new code into its own module, never raise the baseline.
-node scripts/size-ratchet-gate.mjs || exit 1
+# It reads $refs on stdin: a push whose every ref is docs-only (the SKIP_VERIFY audit's own test) needs no jest.
+printf '%s\n' "$refs" | node scripts/size-ratchet-gate.mjs || exit 1
 
 # DARK: report-only risk class of this branch (green < amber < red < black; scripts/risk-class.mjs).
 # Never blocks: output only, any failure is ignored.

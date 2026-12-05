@@ -95,6 +95,8 @@ function build(tenantId: string | null) {
     // SA-495a (#2520): credit settlement resolves the tenant zone once (no zone configured here).
     tenantConfig: { findUnique: jest.fn().mockResolvedValue(null) },
     tenantTransaction: jest.fn((fn: (t: any) => unknown) => fn(tx)),
+    // B1659: reconcile hands the sync a tenant client to name a bailed invoice; the same recorded tx serves it.
+    forTenant: jest.fn(() => tx),
   };
   const creditNotes = new CreditNotesService(
     prisma as any,

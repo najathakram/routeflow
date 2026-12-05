@@ -13,6 +13,8 @@ export function autoApplyCandidateWhere(args: {
   customerId: string;
   now: Date;
   excludeCreditNoteIds?: string[];
+  /** B1660 PR-3d (R-1652): the save-time pass asks about ONE new memo; every other predicate below still applies. */
+  onlyCreditNoteId?: string;
 }) {
   return {
     customerId: args.customerId,
@@ -22,6 +24,7 @@ export function autoApplyCandidateWhere(args: {
     customer: NOT_WALK_IN_WHERE,
     OR: [{ expiresAt: null }, { expiresAt: { gt: args.now } }],
     ...(args.excludeCreditNoteIds?.length ? { id: { notIn: args.excludeCreditNoteIds } } : {}),
+    ...(args.onlyCreditNoteId ? { id: args.onlyCreditNoteId } : {}),
   };
 }
 
@@ -92,6 +95,8 @@ export async function sweepableCredits(
     customerId: string;
     now: Date;
     excludeCreditNoteIds?: string[];
+    /** R-1652: the one new memo the save-time pass may take; the same predicate answers whether it can. */
+    onlyCreditNoteId?: string;
   },
 ): Promise<any[]> {
   if (!(await creditAutoApplyOnSend(db, args.tenantId))) return [];
@@ -100,6 +105,7 @@ export async function sweepableCredits(
       customerId: args.customerId,
       now: args.now,
       excludeCreditNoteIds: args.excludeCreditNoteIds,
+      onlyCreditNoteId: args.onlyCreditNoteId,
     }),
     orderBy: { createdAt: "asc" },
   });

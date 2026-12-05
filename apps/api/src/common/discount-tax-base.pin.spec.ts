@@ -15,8 +15,9 @@ import * as path from "path";
  * (Pin 1b, a one-file count of the four `applyOrderDerivedTaxRate` calls, is gone: SA-1153 replaced it with the ordered per-file
  * table of every mode call, `invoices/discount-tax-base.mode-sites.pin.spec.ts`. Two pins on one rule are not kept.)
  *
- * Out of scope by the owner's 2026-10-24 ruling (no old-native fixes): apps/mobile/lib/invoice-totals.ts (the native mirror,
- * "the invoice-level discount comes off AFTER tax") and the mobile invoice-edit tax fill, which keep LEGACY.
+ * The native mirror the owner's 2026-10-24 ruling left out of scope is gone: C-10 (invoice parity gap audit, 2026-12-01) made
+ * apps/mobile/lib/invoice-totals.ts a wrapper over @routeflow/pricing, and the mobile footers and invoice-edit tax fill take
+ * their mode from apps/mobile/lib/discount-tax-base.ts, the twin of web's.
  */
 const ROOT = path.resolve(__dirname, "../../../..");
 // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
@@ -67,10 +68,8 @@ const CALLS = [
   "applyOrderDerivedTaxRate",
   "invoiceFooterTotals",
 ];
-// the old native mirror: out of scope (named in the PR body), and a handful of wrappers that forward their caller's options
+// a handful of wrappers that forward their caller's options
 const OUT_OF_SCOPE = new Set([
-  "apps/mobile/lib/invoice-totals.ts",
-  "apps/mobile/lib/sale-mode.ts", // calls the native mirror above, not @routeflow/pricing
   "apps/api/scripts/report-b1043-stale-tax-state.mjs", // its own wrapper over pricing, LEGACY by default (rule 3 pins it)
 ]);
 
@@ -137,8 +136,8 @@ describe("SA-1141 discount tax base pin", () => {
       "apps/api/scripts/report-standard-refund-tax-shortfall.mjs": 1,
       // the web footers: an older server's response without the wire field reads as LEGACY
       "apps/web/lib/discount-tax-base.ts": 3,
-      // the frozen native screens (out of scope, 2026-10-24 ruling)
-      "apps/mobile/lib/invoice-edit-tax.ts": 2,
+      // the mobile footers (C-10), the same seam as web's
+      "apps/mobile/lib/discount-tax-base.ts": 3,
     });
   });
 

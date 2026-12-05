@@ -10,6 +10,7 @@ import {
   type OrderOverpayInfo,
 } from "@/lib/order-overpay";
 import { RecordInlineReturnDialog } from "../../../returns/_components/RecordInlineReturnDialog";
+import { useOrderInvoiceSyncGuard } from "./OrderInvoiceSyncNotice";
 
 /**
  * P-4: a refused edit (`409 ORDER_EDIT_WOULD_OVERPAY`) shows FIXED copy and a "Record a return" button that opens the
@@ -17,9 +18,19 @@ import { RecordInlineReturnDialog } from "../../../returns/_components/RecordInl
  * size-ratchet.spec.ts) adds only a hook call, a capture line and a render.
  */
 export function useOrderOverpayGuard(
-  order: { id: string; customerId: string; customer?: { businessName?: string } } | undefined,
+  order:
+    | {
+        id: string;
+        customerId: string;
+        customer?: { businessName?: string };
+        invoices?: Array<{ id: string; status: string }>;
+      }
+    | undefined,
   editing = true,
+  /** B1659 PR-C2: the page's own save, re-run by "Update invoice and save" with `ack()` spread into its body. */
+  resave?: () => void,
 ) {
+  const sync = useOrderInvoiceSyncGuard(order, editing, resave);
   const [info, setInfo] = React.useState<OrderOverpayInfo | null>(null);
   const [returnOpen, setReturnOpen] = React.useState(false);
   const hasInlineReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
@@ -45,13 +56,17 @@ export function useOrderOverpayGuard(
   // to the global toast (mutation-error-toast.ts no longer swallows the code).
   const capture = (err: unknown): boolean => {
     const parsed = editing ? parseOrderEditWouldOverpay(err) : null;
-    if (parsed) setInfo(parsed);
-    return parsed !== null;
+    if (parsed) {
+      setInfo(parsed);
+      sync.dismissSheet(); // the open sheet must not hide this notice
+    }
+    return parsed !== null || sync.capture(err);
   };
   /** `meta.localErrorToast` predicate for the edit-save mutation: skip the global toast when the notice shows. */
-  const ownsToast = (err: unknown): boolean => editing && parseOrderEditWouldOverpay(err) !== null;
+  const ownsToast = (err: unknown): boolean =>
+    (editing && parseOrderEditWouldOverpay(err) !== null) || sync.ownsToast(err);
 
-  const node = info ? (
+  const overpayNode = info ? (
     <div
       ref={noticeRef}
       role="alert"
@@ -86,5 +101,11 @@ export function useOrderOverpayGuard(
     </div>
   ) : null;
 
-  return { capture, ownsToast, node };
+  const node = (
+    <>
+      {overpayNode}
+      {sync.node}
+    </>
+  );
+  return { capture, ownsToast, ack: sync.ack, node };
 }

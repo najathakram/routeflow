@@ -9,6 +9,8 @@ import { StatementPdfTemplate, StatementTenantInfo } from "./statement-pdf-templ
 import type { AccountStatement } from "@routeflow/types";
 import { buildAccountStatement } from "../customers/account-statement";
 import { AccountStatementPdfTemplate } from "../customers/account-statement-pdf-template";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { howToPayRows } from "../system-config/how-to-pay";
 
 /**
  * P5-15: renders the monthly statement PDF and returns a presigned download
@@ -27,6 +29,7 @@ export class StatementPdfService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly statementService: StatementService,
+    private readonly systemConfig: SystemConfigService,
   ) {}
 
   async generateAndUpload(customerId: string, month: string): Promise<string> {
@@ -106,8 +109,17 @@ export class StatementPdfService {
     }
   }
 
-  /** The letterhead data for a render: the tenant's config plus its logo as a data URI (a logo that fails to load is skipped). */
+  /**
+   * The letterhead data for a render: the tenant's config plus its logo as a data URI (a logo that fails to load is
+   * skipped), and the "How to pay" rows (W-1475 S4a). Print, the month PDF and the emailed PDF all start here, so each
+   * reads the remittance tab once and they cannot disagree.
+   */
   async loadTenant(): Promise<StatementTenantInfo | null> {
-    return loadPdfLetterhead(this.prisma, this.storage, this.logger);
+    const letterhead = await loadPdfLetterhead(this.prisma, this.storage, this.logger);
+    if (!letterhead) return null;
+    return {
+      ...letterhead,
+      howToPay: howToPayRows(await this.systemConfig.getRemittanceConfig()),
+    };
   }
 }

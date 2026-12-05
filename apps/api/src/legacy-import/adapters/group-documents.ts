@@ -2,7 +2,12 @@ import { roundMoney } from "@routeflow/pricing";
 import type { LegacyIssue, LegacyIssueCode } from "../parse/legacy-issue";
 import type { CanonicalLine, LineKind } from "./canonical";
 import { classifyLine } from "./classify-line";
-import { buildFallbackSourceKey, signClassOf, type SignClass } from "./sign-class";
+import {
+  buildFallbackSourceKey,
+  normaliseDocNumber,
+  signClassOf,
+  type SignClass,
+} from "./sign-class";
 
 export interface GroupedLine extends CanonicalLine {
   /** 1-based position inside the document (file order). */
@@ -82,7 +87,8 @@ export function groupDocuments(
   const issues: LegacyIssue[] = [];
   const dropped = new Map<string, DroppedRow["code"]>();
   for (const d of opts.dropped ?? [])
-    if (!dropped.has(d.docNumber)) dropped.set(d.docNumber, d.code);
+    if (!dropped.has(normaliseDocNumber(d.docNumber)))
+      dropped.set(normaliseDocNumber(d.docNumber), d.code);
 
   const byDoc = new Map<string, CanonicalLine[]>();
   for (const line of lines) {
@@ -99,15 +105,17 @@ export function groupDocuments(
       });
       continue;
     }
-    const bucket = byDoc.get(line.docNumber);
+    // IF-3b ruling 1c: grouped by the normalised number; the document keeps its first line's text.
+    const bucket = byDoc.get(normaliseDocNumber(line.docNumber));
     if (bucket) bucket.push(line);
-    else byDoc.set(line.docNumber, [line]);
+    else byDoc.set(normaliseDocNumber(line.docNumber), [line]);
   }
 
   const documents: GroupedDocument[] = [];
-  for (const [docNumber, docLines] of byDoc) {
+  for (const [numberKey, docLines] of byDoc) {
     const holds = new Set<LegacyIssueCode>();
     const first = docLines[0];
+    const docNumber = first.docNumber;
     const report = (
       code: LegacyIssueCode,
       message: string,
@@ -126,7 +134,7 @@ export function groupDocuments(
     };
 
     // The parser already reported the dropped row itself (with this document number).
-    const droppedCode = dropped.get(docNumber);
+    const droppedCode = dropped.get(numberKey);
     if (droppedCode) holds.add(droppedCode);
 
     for (const l of docLines) {
