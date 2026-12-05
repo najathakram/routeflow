@@ -62,12 +62,13 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: /^Save as 
 const checkBtn = () => screen.queryByRole("button", { name: "Check payment status" });
 const amountField = () => screen.getAllByPlaceholderText("0.00")[0];
 
-async function openPaymentsPage(customer = "cust-1") {
+async function openPaymentsPage(customer = "cust-1", { planned = true } = {}) {
   const view = renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
   await screen.findAllByRole("option", { name: /Acme Foods/ });
   fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: customer } });
   fireEvent.change(amountField(), { target: { value: "50" } });
+  if (planned) await planReady(); // W-1503 A5c: the page's dialog saves only the plan of what is typed
   return view;
 }
 
@@ -105,7 +106,7 @@ describe("one payment target, one holder, whichever dialog is open (SA-824)", ()
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     modal.unmount();
-    await openPaymentsPage("cust-1");
+    await openPaymentsPage("cust-1", { planned: false }); // Save stays off: no plan wait
     expect(checkBtn()).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Save as paid$/i })).toBeDisabled();
     expect(mockPost).toHaveBeenCalledTimes(1);
