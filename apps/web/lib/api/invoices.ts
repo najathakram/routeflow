@@ -51,6 +51,7 @@ import type {
   UpdateInvoiceItem,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import { keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
@@ -526,6 +527,7 @@ export function useUpdateInvoice() {
         acceptLineTotal?: AcceptLineTotal;
       }
   >({
+    meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);

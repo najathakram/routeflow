@@ -950,6 +950,12 @@ export default function EditInvoicePage() {
         preview={review.preview}
         saving={updateInvoice.isPending}
         consent={consent}
+        stale={stale}
+        onReload={() => {
+          setReview(null);
+          setConsent(null);
+          void reloadStale();
+        }}
         onSave={() => saveDto(review.dto)}
         onBack={() => {
           setReview(null);

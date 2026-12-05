@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { InvoiceEditPreview, InvoiceRevisionEntry } from "@routeflow/types";
 import { apiClient } from "../api-client";
+import { isIssuedEditLocalRefusal } from "../issued-edit-local-refusal";
 import type { CreateInvoiceDto, UpdateInvoiceItem } from "./invoices";
 
 /** IF-2.13: what an issued edit would change, from the server's planner; nothing is written. Fired by the Review step. */
@@ -10,6 +11,7 @@ export function useInvoiceEditPreview() {
     Error,
     { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & { items: UpdateInvoiceItem[] }
   >({
+    meta: { localErrorToast: isIssuedEditLocalRefusal },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/edit-preview`, dto).then((r) => r.data),
   });

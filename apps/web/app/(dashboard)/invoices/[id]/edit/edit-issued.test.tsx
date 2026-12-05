@@ -227,4 +227,16 @@ describe("IF-2.13 editing an issued invoice", () => {
       await screen.findByText(/total was set at an older tax rate: 99\.99 now becomes 100\.00/),
     ).toBeInTheDocument();
   });
+
+  it("a stale save shows the stale notice on the review step itself", async () => {
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    const notice = await screen.findByTestId("invoice-stale-notice");
+    expect(notice).toHaveTextContent(/not saved/);
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
 });

@@ -2,6 +2,7 @@
 
 import type { InvoiceEditPreview } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
+import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
@@ -39,6 +40,8 @@ export function IssuedEditReview({
   preview,
   saving,
   consent,
+  stale,
+  onReload,
   onSave,
   onBack,
 }: {
@@ -46,6 +49,9 @@ export function IssuedEditReview({
   saving: boolean;
   /** Set when the server asked for consent: its own figures, shown and echoed, never computed here. */
   consent?: { storedTotal: number; newTotal: number; cause?: string } | null;
+  /** A 409 INVOICE_STALE on save: the same notice the editor shows, here, since this step replaces it. */
+  stale?: boolean;
+  onReload?: () => void;
   onSave: () => void;
   onBack: () => void;
 }) {
@@ -53,6 +59,18 @@ export function IssuedEditReview({
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
+      {stale && (
+        <div
+          role="alert"
+          data-testid="invoice-stale-notice"
+          className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
+        >
+          <p>{INVOICE_STALE_COPY}</p>
+          <Button className="mt-2" variant="secondary" size="sm" onClick={onReload}>
+            Reload
+          </Button>
+        </div>
+      )}
       {preview.route === "credit_note" && (
         <p className="text-sm text-navy">
           Paid {fmt(preview.paid)}. The new total {fmt(preview.totalAfter)} is {fmt(preview.excess)}{" "}
