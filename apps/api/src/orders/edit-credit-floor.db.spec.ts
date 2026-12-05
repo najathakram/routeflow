@@ -597,7 +597,7 @@ describeDb(
       const s = await seed({ order: "CONFIRMED", invoice: "DRAFT" });
       await prisma.invoiceItem.update({
         where: { id: s.invLineA.id },
-        data: { unitsPerBox: 12, unitLabel: "case" },
+        data: { unitsPerBox: 12, unitLabel: "case", pieces: 10 },
       });
       const judge = (planned: Record<string, unknown>) =>
         tenantCtx.run(s.tenantId, () =>
