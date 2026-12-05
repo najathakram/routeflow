@@ -161,10 +161,14 @@ describe("report-p5-gates.mjs", () => {
       } };
       const verdict = { o1: ["COUNTER_DRIFT", "BROKEN_LINK"], o2: ["DELIVERED_UNBILLED"], o3: null, o4: ["OVER_BILLED"] };
       const calls = [];
+      // t1 has two pages (cursor "o2" after the first); an order that is not a candidate (x9) is never counted
+      const pages = { t1: { first: ["o1", "o2", "x9"], second: ["o3"] }, t2: { first: ["o4"], second: [] } };
       const finder = async (_db, tenantId, opts) => {
-        calls.push([tenantId, opts.orderId, opts.onlyHigh]);
-        const reasons = verdict[opts.orderId];
-        return { found: reasons ? [{ orderId: opts.orderId, reasons }] : [], next: null };
+        calls.push([tenantId, opts.after ?? null, opts.onlyHigh, opts.orderId ?? null]);
+        const ids = (opts.after ? pages[tenantId].second : pages[tenantId].first);
+        const found = ids.filter((id) => id === "x9" || verdict[id]).map((id) => ({ orderId: id, reasons: verdict[id] ?? ["COUNTER_DRIFT"] }));
+        const next = !opts.after && pages[tenantId].second.length ? "o2" : null;
+        return { found, next };
       };
       const r = await m.readHalfSave(db, finder);
       console.log(JSON.stringify({ r, calls, queries }));
@@ -181,12 +185,11 @@ describe("report-p5-gates.mjs", () => {
       { tenantId: "t1", orders: [{ orderId: "o1", reasons: ["BROKEN_LINK", "COUNTER_DRIFT"] }] },
       { tenantId: "t2", orders: [{ orderId: "o4", reasons: ["OVER_BILLED"] }] },
     ]);
-    // each candidate goes through the finder alone, every finding kept (onlyHigh false), tenant explicit
+    // paged per tenant (one call per page, never one per order), every finding kept (onlyHigh false), tenant explicit
     expect(out.calls).toEqual([
-      ["t1", "o1", false],
-      ["t1", "o2", false],
-      ["t1", "o3", false],
-      ["t2", "o4", false],
+      ["t1", null, false, null],
+      ["t1", "o2", false, null],
+      ["t2", null, false, null],
     ]);
     expect(out.queries).toHaveLength(1);
     expect(out.queries[0].trim()).toMatch(/^SELECT/);

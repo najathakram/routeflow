@@ -114,7 +114,7 @@ export async function readOverDelivery(db) {
   };
 }
 
-/** Read 2. `finder` is the compiled `findOutOfStepOrders`; it judges one order at a time with `onlyHigh: false`. */
+/** Read 2. `finder` is the compiled `findOutOfStepOrders`; it is paged per tenant with `onlyHigh: false`. */
 export async function readHalfSave(db, finder) {
   const candidates = await db.$queryRawUnsafe(HALF_SAVE_CANDIDATES_SQL);
   const byCode = {};
@@ -122,22 +122,35 @@ export async function readHalfSave(db, finder) {
   let judged = 0;
   let noTenant = 0;
   let deliveredUnbilledOnly = 0;
+  // Page the finder per tenant (cursor over the tenant's invoiced orders), never one call per order: prod has
+  // tens of thousands of candidates and the read-only transaction is 120 s. A finding counts only if it is a candidate.
+  const byTenant = new Map(); // tenantId -> Set of candidate order ids
   for (const c of candidates) {
     if (!c.tenantId) {
       noTenant += 1;
       continue;
     }
-    const { found } = await finder(db, c.tenantId, { orderId: c.id, onlyHigh: false });
-    judged += 1;
-    const f = found[0];
-    if (!f) continue;
-    const codes = new Set(f.reasons);
-    for (const code of codes) byCode[code] = (byCode[code] ?? 0) + 1;
-    if (KEEP_CODES.some((k) => codes.has(k))) {
-      const list = kept.get(c.tenantId) ?? [];
-      list.push({ orderId: c.id, reasons: [...codes].sort() });
-      kept.set(c.tenantId, list);
-    } else if (codes.has("DELIVERED_UNBILLED")) deliveredUnbilledOnly += 1;
+    const ids = byTenant.get(c.tenantId) ?? new Set();
+    ids.add(c.id);
+    byTenant.set(c.tenantId, ids);
+  }
+  for (const [tenantId, ids] of byTenant) {
+    judged += ids.size;
+    let after;
+    do {
+      const page = await finder(db, tenantId, { after, onlyHigh: false });
+      for (const f of page.found) {
+        if (!ids.has(f.orderId)) continue;
+        const codes = new Set(f.reasons);
+        for (const code of codes) byCode[code] = (byCode[code] ?? 0) + 1;
+        if (KEEP_CODES.some((k) => codes.has(k))) {
+          const list = kept.get(tenantId) ?? [];
+          list.push({ orderId: f.orderId, reasons: [...codes].sort() });
+          kept.set(tenantId, list);
+        } else if (codes.has("DELIVERED_UNBILLED")) deliveredUnbilledOnly += 1;
+      }
+      after = page.next ?? undefined;
+    } while (after);
   }
   return {
     candidates: candidates.length,
