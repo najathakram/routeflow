@@ -8,6 +8,7 @@ jest.mock("../invoices/invoice-pdf.service", () => ({ InvoicePdfService: jest.fn
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { randomUUID } from "crypto";
+import { Prisma } from "@prisma/client";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { dueWindowInvoiceIds } from "../invoices/invoice-balance-sql";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
@@ -148,6 +149,41 @@ describeDb(
       const page = await followUpWorklist({ db: prisma, policies }, s.tenantId, { now: NOW });
       expect(page.rows.map((r) => r.invoiceId)).toEqual([d91, d90, d89]);
     });
+
+    it("C1: the worklist read at 5,000 open invoices on a qa tenant (plan recorded, page bounded)", async () => {
+      const s = await seedTenant("scale");
+      const rows = Array.from({ length: 5000 }, (_, n) => ({
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceNumber: `INV-W1490-${RUN}-scale-${n}`,
+        status: "SENT" as const,
+        subtotal: 100 + (n % 50),
+        total: 100 + (n % 50),
+        dueDate: new Date(Date.UTC(2026, 11, 4) - (n % 200) * 86_400_000),
+      }));
+      await prisma.invoice.createMany({ data: rows });
+      await prisma.$executeRaw`ANALYZE "Invoice"`;
+      // Capture the reader's own SQL, then EXPLAIN it (the reader maps rows, so the spy returns none)
+      let captured: Prisma.Sql | undefined;
+      const spy = {
+        $queryRaw: async (q: Prisma.Sql) => {
+          captured = q;
+          return [];
+        },
+      };
+      await followUpWorklist({ db: spy as never, policies }, s.tenantId, { now: NOW });
+      expect(captured).toBeDefined();
+      const plan = (await prisma.$queryRaw(
+        Prisma.sql`EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) ${captured!}`,
+      )) as Array<{ "QUERY PLAN": string }>;
+      const text = plan.map((p) => p["QUERY PLAN"]).join("\n");
+      console.log(`W-1490 C1 EXPLAIN at 5,000 open invoices (qa tenant):\n${text}`);
+      const ms = Number(/Execution Time: ([\d.]+) ms/.exec(text)?.[1] ?? Number.NaN);
+      expect(ms).toBeLessThan(1000); // one bounded read of a page, not a runaway pass
+      const page = await followUpWorklist({ db: prisma, policies }, s.tenantId, { now: NOW });
+      expect(page.rows).toHaveLength(10);
+      expect(page.hasMore).toBe(true);
+    }, 120_000);
 
     it("Due soon excludes paid invoices (B1513): a covered invoice with a stale status is not in the window", async () => {
       const s = await seedTenant("duesoon");

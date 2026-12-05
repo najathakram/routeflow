@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { AGING_INTERVAL_DAYS, roundMoney } from "@routeflow/pricing";
 import { daysLateOn, tenantTodayDay } from "../common/calendar-date";
 import { balanceDueSql, confirmedPaidSql, type RawSqlDb } from "../invoices/invoice-balance-sql";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
@@ -77,7 +77,7 @@ export async function followUpWorklist(
            AND "i"."dueDate" < ${today}::date
            AND ${balanceDueSql("i")}
       ) "w"
-      ORDER BY CASE WHEN "w"."days" > 90 THEN 4 WHEN "w"."days" >= 61 THEN 3 WHEN "w"."days" >= 31 THEN 2 ELSE 1 END DESC,
+      ORDER BY CASE WHEN "w"."days" > ${AGING_INTERVAL_DAYS * 3} THEN 4 WHEN "w"."days" > ${AGING_INTERVAL_DAYS * 2} THEN 3 WHEN "w"."days" > ${AGING_INTERVAL_DAYS} THEN 2 ELSE 1 END DESC,
                "w"."balance" DESC, "w"."dueDate" ASC, "w"."id" ASC
       LIMIT ${limit + 1} OFFSET ${offset}`,
   )) as Array<{
