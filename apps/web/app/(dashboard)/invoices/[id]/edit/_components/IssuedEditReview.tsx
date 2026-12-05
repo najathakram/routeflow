@@ -97,11 +97,14 @@ export function IssuedEditReview({
           <dd>{STATUS[preview.statusAfter ?? preview.statusBefore] ?? preview.statusBefore}</dd>
         </dl>
       )}
-      {canSave && preview.stockEffect.length > 0 && (
+      {canSave && preview.stockEffect.length > 0 && preview.stockOwner === "order" && (
         <p className="text-xs text-navy/70">
-          {preview.stockOwner === "order"
-            ? "Stock stays with the order. This edit doesn't move it."
-            : "This invoice doesn't track stock, so nothing moves."}
+          Stock stays with the order. This edit doesn&apos;t move it.
+        </p>
+      )}
+      {canSave && preview.stockEffect.length > 0 && preview.stockOwner === "none" && (
+        <p className="text-xs text-navy/70">
+          This invoice doesn&apos;t track stock, so nothing moves.
         </p>
       )}
       <div className="flex gap-2">
@@ -110,7 +113,7 @@ export function IssuedEditReview({
             {consent ? `Save at ${fmt(consent.newTotal)}` : "Save changes"}
           </Button>
         )}
-        <Button variant="secondary" onClick={onBack} disabled={saving}>
+        <Button variant={canSave ? "secondary" : "primary"} onClick={onBack} disabled={saving}>
           Back to editing
         </Button>
       </div>
