@@ -24,6 +24,8 @@ let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
   hasMore: false,
 };
 let mockAdvances: unknown[] = [];
+let mockDrafts: unknown[] = [];
+const mockUsePayments = jest.fn();
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: mockReplace }),
@@ -39,6 +41,10 @@ jest.mock("@/lib/api/invoices", () => ({
       isLoading: false,
       isError: false,
     };
+  },
+  useInvoicePayments: (...args: unknown[]) => {
+    mockUsePayments(...args);
+    return { data: { data: mockDrafts, meta: { total: mockDrafts.length } }, isLoading: false };
   },
   useSendInvoiceReminder: () => ({ mutate: jest.fn(), isPending: false }),
 }));
@@ -90,6 +96,8 @@ beforeEach(() => {
   mockUseWorklist.mockClear();
   mockWorklist = { rows: [], batch: 10, hasMore: false };
   mockAdvances = [];
+  mockDrafts = [];
+  mockUsePayments.mockClear();
 });
 const wl = (id: string, customerId: string, extra: Record<string, unknown> = {}) => ({
   invoiceId: id,
@@ -230,22 +238,50 @@ describe("FollowUpView Answer menu (W-1490 PR-A2)", () => {
     expect(modalProps).toHaveBeenLastCalledWith(expect.objectContaining({ focusInvoiceId: "a" }));
   });
 
-  it("Already recorded lists the customer's payments, capped at 20, and stores nothing", () => {
+  const advance = (n: number, day: string) => ({
+    id: `p${n}`,
+    amount: 10 + n,
+    method: "CASH",
+    createdAt: `2026-11-${day}T00:00:00.000Z`,
+    available: true,
+    unavailableReason: null,
+  });
+  const draft = (n: number, day: string) => ({
+    id: `d${n}`,
+    amount: 40 + n,
+    method: "CHECK",
+    createdAt: `2026-11-${day}T00:00:00.000Z`,
+    paidAt: `2026-11-${day}T00:00:00.000Z`,
+    invoice: { id: "x", invoiceNumber: `INV-D${n}`, customerId: "c1" },
+  });
+
+  it("Already recorded shows the customer's DRAFT payment and advance in their own groups", () => {
     mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
-    mockAdvances = Array.from({ length: 25 }, (_, n) => ({
-      id: `p${n}`,
-      amount: 10 + n,
-      method: "CASH",
-      createdAt: "2026-11-20T00:00:00.000Z",
-      available: true,
-      unavailableReason: null,
-    }));
+    mockAdvances = [advance(1, "20")];
+    mockDrafts = [draft(1, "21")];
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Already recorded" }));
+    const panel = screen.getByRole("dialog", { name: /Payments on file/ });
+    expect(mockUsePayments).toHaveBeenLastCalledWith({
+      customerId: "c1",
+      status: "DRAFT",
+      limit: 20,
+    });
+    expect(within(panel).getByText("Payments not yet confirmed")).toBeTruthy();
+    expect(within(panel).getByText("Advances")).toBeTruthy();
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(2);
+    expect(modalProps).not.toHaveBeenCalled();
+  });
+
+  it("caps the combined list at 20 and counts both: 25 rows show the latest 20 of 25", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    mockAdvances = Array.from({ length: 15 }, (_, n) => advance(n, "10"));
+    mockDrafts = Array.from({ length: 10 }, (_, n) => draft(n, "15"));
     open("a");
     fireEvent.click(screen.getByRole("menuitem", { name: "Already recorded" }));
     const panel = screen.getByRole("dialog", { name: /Payments on file/ });
     expect(within(panel).getAllByRole("listitem")).toHaveLength(20);
     expect(within(panel).getByText("Showing the latest 20 of 25.")).toBeTruthy();
-    expect(modalProps).not.toHaveBeenCalled();
   });
 });
 
