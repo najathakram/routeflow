@@ -182,4 +182,19 @@ describe("EmailInvoiceAction with a CC list (IF-8b)", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(/It has changed since it was sent/);
     expect(screen.getByRole("dialog")).toHaveTextContent("owner@shop.test");
   });
+
+  it("R-1766: when the CC read failed the Send stays blocked and Try again asks for a new read", () => {
+    const onSend = jest.fn();
+    const onCcRetry = jest.fn();
+    renderWithProviders(
+      <EmailInvoiceAction lockedLabel="x" onSend={onSend} ccFailed onCcRetry={onCcRetry} />,
+    );
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send).toBeDisabled();
+    fireEvent.click(send);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Couldn't check who is copied/);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onCcRetry).toHaveBeenCalledTimes(1);
+  });
 });

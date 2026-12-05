@@ -228,7 +228,7 @@ export function SendInvoiceModal({
             ) : (
               <button
                 onClick={handleSendEmail}
-                disabled={sendInvoiceEmail.isPending || invoiceCc.isLoading} // R-1766: not before the CC line is read
+                disabled={sendInvoiceEmail.isPending || invoiceCc.isLoading || invoiceCc.isError} // R-1766: not before the CC line is read
                 className="flex w-full items-center gap-3 rounded-xl border border-surface-border bg-white px-4 py-3 text-left transition-colors hover:bg-surface-raised disabled:opacity-50"
               >
                 <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-raised">
@@ -246,6 +246,18 @@ export function SendInvoiceModal({
             ))}
           {data.customerEmail && !emailSent && (
             <div className="px-1">
+              {invoiceCc.isError && (
+                <p className="mb-1 text-xs text-navy/70" role="alert">
+                  Couldn't check who is copied on invoices.{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => void invoiceCc.refetch()}
+                  >
+                    Try again
+                  </button>
+                </p>
+              )}
               <InvoiceCcLine
                 recipients={ccShown}
                 removed={ccDrop.removed}

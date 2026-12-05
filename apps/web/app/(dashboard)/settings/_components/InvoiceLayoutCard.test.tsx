@@ -215,6 +215,53 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
   });
 });
 
+// IF-4b: the account block's second form. The checkbox exists only while the block is on; checking it sends
+// `accountBalanceMode: "account"` (unchecking: "owed"), and the preview adds the two credit rows.
+describe("InvoiceLayoutCard: statement figures on the open balance block (IF-4b)", () => {
+  const NAME = "Show credit available and balance after credit";
+
+  it("is absent while the open balance block is off", () => {
+    renderWithProviders(<Harness />);
+    expect(screen.queryByRole("checkbox", { name: NAME })).toBeNull();
+  });
+
+  it("starts unchecked (absent = owed) and checking it PATCHes account; the preview shows the credit rows", async () => {
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    const box = screen.getByRole("checkbox", { name: NAME });
+    expect(box).not.toBeChecked();
+    expect(within(preview()).queryByText("Credit available")).toBeNull();
+    await userEvent.click(box);
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { accountBalanceMode: "account" });
+    await waitFor(() =>
+      expect(within(preview()).getByText("Credit available")).toBeInTheDocument(),
+    );
+    expect(within(preview()).getByText("Balance after credit")).toBeInTheDocument();
+  });
+
+  it("stored account reads checked, and unchecking PATCHes owed", async () => {
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(
+      <Harness
+        stored={{ ...ON, showAccountBalance: true, accountBalanceMode: "account" } as typeof ON}
+      />,
+    );
+    const box = screen.getByRole("checkbox", { name: NAME });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { accountBalanceMode: "owed" });
+  });
+
+  it("no preview label says Previous balance", () => {
+    renderWithProviders(
+      <Harness
+        stored={{ ...ON, showAccountBalance: true, accountBalanceMode: "account" } as typeof ON}
+      />,
+    );
+    expect(within(preview()).queryByText(/previous balance/i)).toBeNull();
+  });
+});
+
 // R-32 L5 / R-33 L4: the preview prints the zone the real block would print. /settings answering with no zone, or with a
 // zone the browser does not know, means UTC (as the API reads it), never America/Chicago and never a RangeError.
 describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", () => {

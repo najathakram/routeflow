@@ -28,6 +28,8 @@ export function EmailInvoiceAction({
   onSend,
   ccRecipients,
   ccPending,
+  ccFailed,
+  onCcRetry,
   to,
 }: {
   sendState?: InvoiceSendState | null;
@@ -40,6 +42,9 @@ export function EmailInvoiceAction({
   ccRecipients?: readonly string[];
   /** R-1766: the CC line is still being read; the send waits so it never carries a list staff did not see. */
   ccPending?: boolean;
+  /** R-1766: the CC read failed; the send stays blocked (it would carry a list staff never saw) until a retry reads it. */
+  ccFailed?: boolean;
+  onCcRetry?: () => void;
   /** The customer's address this send goes to. */
   to?: string | null;
 }) {
@@ -76,10 +81,18 @@ export function EmailInvoiceAction({
         leftIcon={<Send className="h-3.5 w-3.5" />}
         onClick={() => (asksFirst ? setAsking(true) : onSend())}
         loading={loading}
-        disabled={ccPending}
+        disabled={ccPending || ccFailed}
       >
         {copy.action}
       </Button>
+      {ccFailed && (
+        <span className="inline-flex items-center gap-2 text-xs text-navy/70" role="alert">
+          Couldn't check who is copied on invoices.
+          <Button size="sm" variant="secondary" onClick={() => onCcRetry?.()}>
+            Try again
+          </Button>
+        </span>
+      )}
       {cc.length > 0 && (
         <SendInvoiceDialog
           open={asking}

@@ -15,6 +15,9 @@ export const INVOICE_ACCOUNT_LABELS = {
   openBalance: "Open balance",
   /** The single line when the tenant hides Balance Due (SA-1197 Q6 (c)). */
   openBalanceOn: "Open balance on {asOf}",
+  /** IF-4b account mode: the statement's own figures. No label says "Previous balance". */
+  creditAvailable: "Credit available",
+  afterCredit: "Balance after credit",
 } as const;
 
 export type InvoiceAccountRowKind = keyof typeof INVOICE_ACCOUNT_LABELS;

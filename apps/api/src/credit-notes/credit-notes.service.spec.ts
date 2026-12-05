@@ -1917,7 +1917,14 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
           entityType: "CreditNote",
           entityId: "cn-1",
           userId: "user-1",
-          meta: { before: { reason: "old" }, after: { reason: "new" } },
+          // W-1504 PR-3c: the v1 envelope; before/after are only the fields that changed.
+          meta: expect.objectContaining({
+            v: 1,
+            before: { reason: "old" },
+            after: { reason: "new" },
+            reason: null,
+            refs: [],
+          }),
         }),
       });
     });
@@ -1951,10 +1958,13 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
       expect(prisma.creditNote.update.mock.calls[0][0].data).toEqual({
         expiresAt: new Date("2031-05-01T00:00:00.000Z"),
       });
-      expect(prisma.auditLog.create.mock.calls[0][0].data.meta).toEqual({
-        before: { expiresAt: null },
-        after: { expiresAt: new Date("2031-05-01T00:00:00.000Z") },
-      });
+      expect(prisma.auditLog.create.mock.calls[0][0].data.meta).toEqual(
+        expect.objectContaining({
+          v: 1,
+          before: { expiresAt: null },
+          after: { expiresAt: new Date("2031-05-01T00:00:00.000Z") },
+        }),
+      );
     });
 
     // SA-608 follow-up: the no-op filter runs BEFORE the status / past-date checks, so re-saving an
@@ -2012,6 +2022,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         [],
         null,
         { id: "c1" },
+        [],
       );
       expect(prisma.creditNote.create.mock.calls[0][0].data.amount).toBe(20);
     });

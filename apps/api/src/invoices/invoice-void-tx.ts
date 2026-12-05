@@ -3,6 +3,8 @@ import { CreditNoteStatus, InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
+import { lockSourcedCreditNotes } from "../credit-notes/credit-note-locks";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
@@ -166,6 +168,9 @@ export async function assertNoLiveReturnCreditCut(
   tx: any,
   invoiceId: string,
 ): Promise<SourcedNote[]> {
+  // W-1504 PR-3c (R-1475 LOW-1): the sourced notes are locked after the invoice (Invoice -> CreditNote, B1052) and read
+  // under that lock, so a concurrent apply can't leave the guard or the core's flip deciding from a stale amountUsed.
+  await lockSourcedCreditNotes(tx, invoiceId);
   const notes: SourcedNote[] = await tx.creditNote.findMany({
     where: sourcedLiveNotesWhere(invoiceId),
     select: { id: true, amount: true, amountUsed: true, invoiceId: true },
@@ -224,6 +229,7 @@ async function voidInvoiceCoreInTx(
     // not source (T11).
     if (cn.invoiceId !== id) continue;
     const decided = noteVoidOutcome(cn);
+    const before = await snapshotCreditNoteInTx(tx, cn.id); // W-1504 PR-3b
     await tx.creditNote.update({
       where: { id: cn.id },
       data:
@@ -233,6 +239,15 @@ async function voidInvoiceCoreInTx(
             // === 0) — the same "fully consumed" condition applyCreditInTx (:450-461) flips
             // to APPLIED, so a capped note must read APPLIED too, never a stale ISSUED.
             { amount: decided.newAmount, status: CreditNoteStatus.APPLIED },
+    });
+    // W-1504 PR-3b: an unused note is voided; a used one is capped to what it paid, never labelled "voided".
+    // The outcome is noteVoidOutcome's (B1664): the one rule the guard and the core share.
+    await writeCreditNoteEventInTx(tx, {
+      action: decided.outcome === "voided" ? "credit-note.voided" : "credit-note.capped",
+      noteId: cn.id,
+      before,
+      refs: [{ type: "Invoice", id }],
+      extra: { cause: "invoice-void" },
     });
     outcomes.push({ id: cn.id, outcome: decided.outcome });
   }
