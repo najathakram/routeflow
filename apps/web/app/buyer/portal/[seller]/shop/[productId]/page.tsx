@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Heart, Loader2, Package } from "lucide-react";
 import { useBuyerAuth } from "@/lib/buyer-auth-context";
@@ -33,8 +33,7 @@ function fmt(n: number) {
 
 export default function BuyerProductDetailPage() {
   const params = useParams();
-  const router = useRouter();
-  const { buyer, activeSeller, isLoading: authLoading } = useBuyerAuth();
+  const { buyer, isLoading: authLoading } = useBuyerAuth();
   const sellerSlug = params.seller as string;
   const productId = params.productId as string;
   const backHref = `/buyer/portal/${sellerSlug}/shop`;
@@ -66,17 +65,6 @@ export default function BuyerProductDetailPage() {
     if (isAlertSubscribed) unsubscribeStockAlert.mutate(productId);
     else subscribeStockAlert.mutate(productId);
   };
-
-  // Redirect checks — mirror shop/page.tsx and orders/[id]/page.tsx.
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
 
   const cartItem = cart.items.find((i) => i.productId === productId);
 

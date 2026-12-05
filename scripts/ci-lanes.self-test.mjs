@@ -5,12 +5,13 @@
  * Pure: no jest, no network (the parity input is injected).
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   LANES,
+  turboLaneArgs,
   LANE_WORKFLOWS,
   NOT_IN_VERIFY,
   OUT_OF_VERIFY_LANES,
@@ -95,7 +96,29 @@ check(
 );
 
 // -- the lane table --------------------------------------------------------------------------------
-check("LT1 eight lanes, ids unique", [LANES.length, new Set(LANES.map((l) => l.id)).size], [8, 8]);
+check("LT1 nine lanes, ids unique", [LANES.length, new Set(LANES.map((l) => l.id)).size], [9, 9]);
+// B4 (infra review 2026-12-01): web was the longest lane (14-19 min on green runs; the next is chain at 11-15), so
+// it runs as two jest shards. Each shard lane runs web's test and test:repo-truth with --shard=k/2; both write
+// web.json, so the final Verify unions them and calls it whole only when both uploaded (MC1/MC2 rules).
+const webLanes = LANES.filter((l) => l.turbo?.includes("@routeflow/web"));
+check(
+  "WS1 web runs as two shard lanes, each passing its own --shard to jest after the worker cap",
+  [
+    webLanes.map((l) => l.id),
+    webLanes.map((l) => turboLaneArgs(l).slice(-3).join(" ")),
+    webLanes.every((l) => l.campaign?.includes("web")),
+  ],
+  [
+    ["web-1/2", "web-2/2"],
+    ["-- --maxWorkers=2 --shard=1/2", "-- --maxWorkers=2 --shard=2/2"],
+    true,
+  ],
+);
+check(
+  "WS2 an unsharded turbo lane's argv is unchanged (mobile+packages)",
+  turboLaneArgs(LANES.find((l) => l.id === "mobile+packages")).slice(-2),
+  ["--", "--maxWorkers=2"],
+);
 check(
   "LT2 one chain lane, three api-unit shards of 3",
   [
@@ -295,14 +318,16 @@ check(
   [true, true],
 );
 // PR-2 (2026-11-30): the final `Verify` job is the desk's gate. It needs the lanes, runs even when one
-// failed (always()), and is green only on a lanes result of exactly "success".
+// failed (!cancelled(): a run cancelled as superseded drops its Verify, 12-03), and is green only on
+// a lanes result of exactly "success".
 const verifyJob = job("verify");
 check(
-  "WI2 the final job is `verify:` named exactly Verify, needs lanes, always(), red unless success",
+  "WI2 the final job is `verify:` named exactly Verify, needs lanes, !cancelled(), red unless success",
   [
     /^\s{4}name: Verify\s*$/m.test(verifyJob),
     /^\s{4}needs: lanes\s*$/m.test(verifyJob),
-    /always\(\) && \(/.test(verifyJob),
+    /^\s{6}!cancelled\(\) && \(/m.test(verifyJob) &&
+      !/always\(\)/.test(verifyJob.replace(/^\s*#.*$/gm, "")),
     /LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/.test(verifyJob),
     /if \[ "\$LANES_RESULT" != "success" \]; then/.test(verifyJob) && /exit 1/.test(verifyJob),
     /npm (ci|run verify)/.test(verifyJob),
@@ -409,10 +434,11 @@ const allApi = Object.fromEntries(
 );
 const whole = mergeCampaignReports({
   ...allApi,
-  web: { "web.json": rep("abc", 7, { partial: false }) },
+  "web-1/2": { "web.json": rep("abc", 7, { partial: false }) },
+  "web-2/2": { "web.json": rep("abc", 9, { partial: false }) },
 });
 check(
-  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt), web.json as-is",
+  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt); both web shards: one web.json",
   [
     whole.problems,
     whole.files["api.json"].partial,
@@ -420,8 +446,9 @@ check(
     whole.files["api.json"].numTotalTests,
     whole.files["api.json"].generatedAt,
     whole.files["web.json"].generatedAt,
+    whole.files["web.json"].partial,
   ],
-  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z"],
+  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z", false],
 );
 const noShard = { ...allApi };
 delete noShard["api-unit-2/3"];
@@ -433,14 +460,15 @@ check(
 );
 check(
   "MC3 a one-writer report keeps its own partial flag (never laundered)",
-  mergeCampaignReports({ web: { "web.json": rep("abc", 7) } }).files["web.json"].partial,
+  mergeCampaignReports({ "mobile+packages": { "mobile.json": rep("abc", 7) } }).files["mobile.json"]
+    .partial,
   true,
 );
 check(
   "MC4 an unknown lane, a report its lane does not list, and lanes on different commits are problems",
   [
     mergeCampaignReports({ nope: {} }).problems.length,
-    mergeCampaignReports({ web: { "api.json": rep("abc", 1) } }).problems.length > 0,
+    mergeCampaignReports({ "web-1/2": { "api.json": rep("abc", 1) } }).problems.length > 0,
     mergeCampaignReports({ ...allApi, "api-scripts": { "api.json": rep("zzz", 4) } })
       .problems.join("|")
       .includes("different commits"),
@@ -465,7 +493,7 @@ check(
   ],
   [true, true, true, true, false],
 );
-// -- runner switch: dispatch runner=self-hosted-lanes runs the 8 PR lanes on the laptop pool ----------
+// -- runner switch: dispatch runner=self-hosted-lanes runs the 9 PR lanes on the laptop pool ----------
 // The pool's runners carry [self-hosted, Linux, X64, routeflow-lane, laptop] (#4608); a job lands on a
 // runner holding every label it asks for, so the lanes ask for the four the whole pool shares.
 /**
@@ -513,16 +541,16 @@ check(
   },
 );
 check(
-  "MX12b the dispatch input offers exactly hosted + every runs-on runner; self-hosted-lanes gets the PR list",
+  "MX12b the dispatch input offers exactly hosted + every runs-on runner; self-hosted-lanes gets the PR list (9 lanes)",
   [
     runnerOptions(ciCode.join("\n")),
-    // the matrix keys `full` on the exact value, so self-hosted-lanes falls through to the 8 PR lanes
+    // the matrix keys `full` on the exact value, so self-hosted-lanes falls through to the 9 PR lanes
     /^ {8}lane: \$\{\{ fromJSON\(inputs\.runner == 'self-hosted' && '\["full"\]' \|\|/m.test(
       lanesJob,
     ),
     matrixFromWorkflow(ci).pr.length,
   ],
-  [["hosted", ...Object.keys(runsOnMap(lanesJob) ?? {}).filter((k) => k !== "default")], true, 8],
+  [["hosted", ...Object.keys(runsOnMap(lanesJob) ?? {}).filter((k) => k !== "default")], true, 9],
 );
 check(
   "MX12c no token persisted on either self-hosted runner; neither self-hosted dispatch starts E2E",
@@ -708,6 +736,29 @@ check(
   [/draft != true/.test(job("parity")), /dependabot\[bot\]/.test(job("parity"))],
   [true, true],
 );
+
+// REG-CISCOPE-7 (CI-SCOPE-1): the gates name jobs that exist. fleet requiredChecks are ci.yml jobs; master-green's
+// REQUIRED names are jobs in some workflow (light-check and tool-tests have their own). Red if Parity is ever folded.
+{
+  const jobNames = (text) => [...text.matchAll(/^ {4}name: (.+?)\s*$/gm)].map((m) => m[1]);
+  const wfDir = path.join(ROOT, ".github", "workflows");
+  const anyWorkflow = readdirSync(wfDir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .flatMap((f) => jobNames(readFileSync(path.join(wfDir, f), "utf8")));
+  const fleet = JSON.parse(
+    readFileSync(path.join(ROOT, "scripts", "fleet", "config.json"), "utf8"),
+  );
+  const { REQUIRED } = await import("./ci/master-green.mjs");
+  check(
+    "REG-CISCOPE-7 required check names exist as jobs (requiredChecks in ci.yml, master-green REQUIRED in a workflow)",
+    [
+      fleet.requiredChecks.filter((n) => !jobNames(ci).includes(n)),
+      REQUIRED.filter((n) => !anyWorkflow.includes(n)),
+      fleet.requiredChecks.length > 0 && REQUIRED.includes("Parity"),
+    ],
+    [[], [], true],
+  );
+}
 
 console.log(`ci-lanes self-test: ${total - failures} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

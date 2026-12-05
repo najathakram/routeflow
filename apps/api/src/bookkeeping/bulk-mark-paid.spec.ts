@@ -147,6 +147,45 @@ describe("BookkeepingService.bulkMarkPaid", () => {
     });
   });
 
+  it("W-1504 R8: each bill paid writes one supplier-bill.payment-recorded row, by the user who asked", async () => {
+    const b = bill({
+      id: "bill-9",
+      billNumber: "BILL-9",
+      totalOwed: 100,
+      totalPaid: 20,
+      payments: [{ amount: 20 }],
+    });
+    stubList([b]);
+    stubLedger([b]);
+    prisma.billPayment.create.mockResolvedValueOnce({ id: "pay-9" });
+    prisma.vendorBill.update.mockResolvedValueOnce({
+      id: "bill-9",
+      status: "PAID",
+      totalOwed: 100,
+      totalPaid: 100,
+    });
+
+    await service.bulkMarkPaid({ ids: [b.id], method: "CASH" as any } as any, "user-1");
+
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({
+      action: "supplier-bill.payment-recorded",
+      entityType: "VendorBill",
+      entityId: "bill-9",
+      userId: "user-1",
+      meta: {
+        v: 1,
+        via: "STAFF",
+        before: { status: "RECEIVED", total: 100, totalPaid: 20 },
+        after: { status: "PAID", total: 100, totalPaid: 100 },
+        refs: [
+          { type: "VendorBill", id: "bill-9", label: "BILL-9" },
+          { type: "BillPayment", id: "pay-9" },
+        ],
+      },
+    });
+  });
+
   it("sums the remaining balances actually paid into totalAmount", async () => {
     const a = bill({ id: "bill-a", billNumber: "BILL-A", totalOwed: 100 });
     const b = bill({

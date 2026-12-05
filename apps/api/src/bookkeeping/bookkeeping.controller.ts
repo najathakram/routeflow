@@ -145,8 +145,8 @@ export class BookkeepingController {
   // list) is the primary caller; ids may also be Expense ids (see service).
   @Post("bills/bulk-mark-paid")
   @HttpCode(HttpStatus.OK)
-  bulkMarkPaid(@Body() dto: BulkMarkPaidDto) {
-    return this.bookkeepingService.bulkMarkPaid(dto);
+  bulkMarkPaid(@Body() dto: BulkMarkPaidDto, @CurrentUser() user: JwtPayload) {
+    return this.bookkeepingService.bulkMarkPaid(dto, user.sub);
   }
 
   @Post("expenses")
@@ -285,6 +285,15 @@ export class BookkeepingController {
   @RequirePlanFlag("flag.reports")
   getBadDebtsReport() {
     return this.bookkeepingService.getBadDebtsReport();
+  }
+
+  // W-1473 C7: credit customers hold (unapplied advances + open notes), a liability; read-only.
+  @RequirePermission("REPORTS")
+  @Get("reports/customer-credit-held")
+  @UseGuards(PlanFlagGuard)
+  @RequirePlanFlag("flag.reports")
+  getCustomerCreditHeld() {
+    return this.bookkeepingService.getCustomerCreditHeld();
   }
 
   @RequirePermission("REPORTS")

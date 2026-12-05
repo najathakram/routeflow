@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
-import { API_ERROR_CODES } from "../common/api-error-codes";
+import { API_ERROR_CODES, IDEMPOTENCY_KEY_CONFLICT } from "../common/api-error-codes";
 import { createHash } from "crypto";
 import { assertReplayCarriesReturnKey } from "./order-inline-return";
 import { assertReplaySameCart } from "./replay-same-cart";
@@ -56,19 +56,8 @@ export function mergeRequestHash(input: {
     .digest("hex");
 }
 
-/**
- * B215: the machine-readable `code` on both Idempotency-Key 409 bodies from
- * `findOrderIdByIdempotencyKey`. Clients branch on this (mobile NewOrderScreen offers
- * "Open order" using the body's `orderId`) the same way they branch on the merge branch's
- * `MERGE_CHOICE_REQUIRED` and the lock path's `LOCK_UNAVAILABLE`. There is no shared
- * error-code const module in `packages/types` yet — these codes are declared next to the
- * code that throws them, so this lives here rather than beside `MERGE_CHOICE_REQUIRED`
- * (an inline literal in orders.controller.ts).
- *
- * Bodies: `{ code, reason: "CART_MISMATCH" | "HELD_BY_OTHER_ORDER", orderId, message }` —
- * `orderId` is always the order that HOLDS the key.
- */
-export const IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT";
+/** B215: the Idempotency-Key 409 code. Defined once in common/api-error-codes, which imports no service (R-1307). */
+export { IDEMPOTENCY_KEY_CONFLICT };
 
 /**
  * B215/R2 (round 2): a post-delivery merge REPLAY whose partial-billing routing cannot be

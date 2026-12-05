@@ -283,6 +283,29 @@ describe("StatementApplyService — applyStatement (WP3)", () => {
         appliedById: "user-1",
       }),
     });
+
+    // W-1504 R8: the apply is ONE supplier payment row on the supplier; each bill, payment and the scan are refs.
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+    const row = prisma.auditLog.create.mock.calls[0][0].data;
+    expect(row).toMatchObject({
+      action: "supplier-payment.recorded",
+      entityType: "Supplier",
+      entityId: "sup-1",
+      userId: "user-1",
+      meta: {
+        v: 1,
+        before: null,
+        after: { amount: 150, allocated: 150, excess: 0 },
+        extra: { paymentGroupId: result.paymentGroupId },
+      },
+    });
+    expect(row.meta.refs).toEqual([
+      { type: "VendorBill", id: "bill-1", label: "BILL-2026-0001" },
+      { type: "BillPayment", id: "pay-1" },
+      { type: "VendorBill", id: "bill-2", label: "BILL-2026-0001" },
+      { type: "BillPayment", id: "pay-2" },
+      { type: "SupplierStatementScan", id: "scan-1" },
+    ]);
   });
 
   it("never mints SupplierCredit from the gap between a statement line and the confirmed amount", async () => {
@@ -494,6 +517,8 @@ describe("StatementApplyService — applyStatement (WP3)", () => {
     expect(result.payments).toEqual([]);
     expect(result.bills).toEqual([]);
     expect(prisma.billPayment.create).not.toHaveBeenCalled();
+    // W-1504 R8: nothing paid, nothing audited.
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
   it("rejects an impliedPaid DRAFT bill — marking it paid would lock it out of the draft lifecycle", async () => {

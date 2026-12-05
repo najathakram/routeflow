@@ -46,6 +46,7 @@ import {
   currentBranch,
   decideScope,
   fastStampLine,
+  prScopeInput,
   isFastMode,
   isStaticMode,
   STATIC_NOT_PROOF_LINE,
@@ -89,6 +90,14 @@ import {
   planFsReadSpecs,
   planPins,
   planTurboCalls,
+  planStaticPins,
+  listPinSpecs,
+  STATIC_SCAN_SPECS,
+  PIN_SPEC_PATTERN,
+  STATIC_PIN_WORKERS,
+  staticPinWorkers,
+  staticPinsLine,
+  makePinJest,
   laneRefusal,
   localLane,
 } from "./verify-turbo.mjs";
@@ -303,6 +312,7 @@ function runMoveFixture() {
 }
 
 const gitRoot = ROOT;
+const ciYmlText = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
 const someFiles = ["apps/web/lib/a.ts"];
 check(
   "S6a FULL_VERIFY=1 is the only override -> full",
@@ -337,6 +347,68 @@ check(
   decideScope(gitRoot, { VERIFY_SCOPE: "full" }, { branch: "feat/x", files: someFiles, stale: [] })
     .mode,
   "scoped",
+);
+
+// ---- REG-CISCOPE (CI-SCOPE-1, panel decision 2026-12-03-ci-capacity) --------------------------
+// The chain lane's pull_request run passes resolve's base sha as an explicit input: that path skips the CI and
+// detached-HEAD full rules and stale widening (the static lane runs no jest), and nothing else ever narrows CI.
+const PR_IN = { prBase: "1a2b3c4d5e".repeat(4) };
+const ALL_STALE = ["@routeflow/api", "@routeflow/mobile", "@routeflow/pricing", "@routeflow/web"];
+const prRun = (files) =>
+  decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files, stale: ALL_STALE }, PR_IN);
+const cs1 = prRun(["apps/web/app/x.tsx"]);
+check(
+  "REG-CISCOPE-1 PR input scopes the tested merge (CI, branch HEAD and stale widening passed)",
+  [cs1.mode, cs1.workspaces?.map(shortName), cs1.prBase],
+  ["scoped", ["pricing", "web"], PR_IN.prBase],
+);
+check(
+  "REG-CISCOPE-2 no PR input (or an empty one): CI stays full",
+  [
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles, stale: [] }),
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles }, { prBase: "" }),
+  ],
+  [
+    { mode: "full", reason: "CI" },
+    { mode: "full", reason: "CI" },
+  ],
+);
+check(
+  "REG-CISCOPE-3 push and dispatch never narrow: only the chain lane's pull_request run sets the input, only CI reads it",
+  [
+    ciYmlText
+      .split("\n")
+      .filter((l) => l.includes("RF_VERIFY_PR_BASE:"))
+      .map((l) => l.trim()),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: PR_IN.prBase }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "" }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "master" }),
+    prScopeInput({ RF_VERIFY_PR_BASE: PR_IN.prBase }),
+  ],
+  [
+    [
+      "RF_VERIFY_PR_BASE: ${{ github.event_name == 'pull_request' && matrix.lane == 'chain' && needs.resolve.outputs.base || '' }}",
+    ],
+    PR_IN,
+    {},
+    {},
+    {},
+  ],
+);
+check(
+  "REG-CISCOPE-4 relative-import reverse dependency selects api (api spec imports apps/web/lib/payment-due)",
+  prRun(["apps/web/lib/payment-due.ts"]).workspaces?.includes("@routeflow/api"),
+  true,
+);
+check(
+  "REG-CISCOPE-5 FULL_PATTERNS beat the PR input",
+  [prRun([".github/workflows/ci.yml"]).mode, prRun(["package-lock.json"]).mode],
+  ["full", "full"],
+);
+check(
+  "REG-CISCOPE-6 scripts/** selects api under the PR input",
+  prRun(["scripts/x.mjs"]).workspaces?.includes("@routeflow/api"),
+  true,
 );
 
 // ---- SP: stale campaign reports pull their workspace into an AFFECTED-scope run ----------------
@@ -1263,6 +1335,13 @@ check(
   ),
   ["KEEP_ME"],
 );
+// VT0b (12-03, after CI-SCOPE-1 #4983): the chain lane exports RF_VERIFY_PR_BASE on every pull_request run. A nested
+// main() that inherited it took the PR-scoped path, so VX19-VX24 and VT2 saw scoped calls instead of one full call.
+check(
+  "VT0b cleanVerifyEnv drops RF_VERIFY_PR_BASE (the chain lane's PR input)",
+  Object.keys(cleanVerifyEnv({ RF_VERIFY_PR_BASE: "a".repeat(40), KEEP_ME: "1" })),
+  ["KEEP_ME"],
+);
 
 // HS: every heavy local entry point takes the machine-wide slot INSIDE the script (so root
 // package.json, which busts every turbo cache when edited, never changes). A future heavy entry point
@@ -1804,7 +1883,10 @@ check(
   );
   check(
     "SV5b the static stamp says what was skipped and where it runs",
-    /type checks \+ lint/.test(STATIC_NOT_PROOF_LINE) && /CI/.test(STATIC_NOT_PROOF_LINE),
+    // R-662: exactly what runs (*.pin.spec + the named walkers), never "repo-scan pins" (most tripwires are not .pin).
+    STATIC_NOT_PROOF_LINE.includes(
+      "type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI",
+    ) && !/repo-scan pins/.test(STATIC_NOT_PROOF_LINE),
     true,
   );
   const files = ["apps/web/lib/a.ts"];
@@ -1916,6 +1998,172 @@ check(
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+}
+// SPIN: STATIC PINS (B1 follow-up, lead 2026-12-01). #4724 went red in CI on pricing's no-hand-rolled-money-rounding and
+// #4730 on api's fixture-git-env-scrub: both SCAN the repo, so a static push (no Jest) never ran them. Every repo-scan
+// spec now runs on a local static push, one call per workspace; CI's chain lane (lane "static", no staticPins) is
+// unchanged because its jest lanes run these already.
+{
+  const workspaces = [
+    { name: "@routeflow/api", dir: "apps/api" },
+    { name: "@routeflow/pricing", dir: "packages/pricing" },
+    { name: "web", dir: "apps/web" },
+  ];
+  const pinFiles = [
+    "packages/pricing/src/no-hand-rolled-money-rounding.pin.spec.ts",
+    "apps/api/src/billing/plan-key-writers.pin.spec.ts",
+    "apps/api/src/billing/plan-key-writers.pin.spec.ts",
+  ];
+  const calls = planStaticPins({ pinFiles, workspaces });
+  const paths = (c) => c.argv.slice(c.argv.indexOf("--") + 1);
+  const flags = (c) => c.argv.slice(0, c.argv.indexOf("--"));
+  const serialApi = paths(calls[1]);
+  check(
+    "SPIN1 per workspace (sorted): pins as ONE pattern in parallel (4 workers); other scan specs by path, in band",
+    [
+      calls.map((c) => [c.cwd, c.pins, c.staticPins]),
+      calls.map(flags),
+      calls.map((c) => paths(c).filter((p) => p === PIN_SPEC_PATTERN).length),
+      serialApi.includes("src/common/no-bare-cron.spec.ts"),
+      REPO_WIDE_PINS.every((p) => serialApi.includes(p.file.replace(/^apps\/api\//, ""))),
+      calls.some((c) => paths(c).some((p) => p.includes("plan-key-writers"))),
+      [STATIC_SCAN_SPECS, STATIC_PIN_WORKERS],
+      // spec FILES per call (a duplicate pin path counts once; the pattern is never counted as a spec)
+      calls.map((c) => c.specCount),
+    ],
+    [
+      [
+        ["apps/api", true, true],
+        ["apps/api", true, true],
+        ["packages/pricing", true, true],
+      ],
+      [
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=4"],
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--runInBand"],
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=4"],
+      ],
+      [1, 0, 1],
+      true,
+      true,
+      false,
+      [["apps/api/src/common/no-bare-cron.spec.ts"], 4],
+      [1, serialApi.length, 1],
+    ],
+  );
+  check(
+    "SPIN2 VERIFY_EXCLUDE drops a workspace's pin call; a file outside every workspace is ignored",
+    planStaticPins({
+      pinFiles: [...pinFiles, "tools/x/y.pin.spec.ts"],
+      workspaces,
+      excluded: ["@routeflow/api"],
+    }).map((c) => c.cwd),
+    ["packages/pricing"],
+  );
+  const scope = { mode: "scoped", workspaces: ["@routeflow/api"], changed: [] };
+  const local = planTurboCalls({ scope, lane: "static", staticPins: calls });
+  const ci = planTurboCalls({ scope, lane: "static" });
+  check(
+    "SPIN3 the LOCAL static plan = tsc/eslint calls + the pin calls; CI's chain lane (no staticPins) has no pin call",
+    [
+      local.calls.filter((c) => c.staticPins).length,
+      local.calls.filter((c) => !c.pins).map((c) => c.args),
+      ci.calls.some((c) => c.pins || c.jest),
+      planTurboCalls({ scope, staticPins: calls }).calls.some((c) => c.staticPins),
+    ],
+    [3, ci.calls.map((c) => c.args), false, false],
+  );
+  const real = listPinSpecs(ROOT);
+  check(
+    "SPIN4 listPinSpecs reads the real tracked set: only *.pin.spec.ts(x), and it includes the pin #4724 tripped",
+    [
+      real.length > 0 && real.every((f) => /\.pin\.spec\.tsx?$/.test(f)),
+      real.includes("packages/pricing/src/no-hand-rolled-money-rounding.pin.spec.ts"),
+      existsSync(join(ROOT, STATIC_SCAN_SPECS[0])),
+      // cmd.exe caps a command line at 8191 chars (npx runs through it on Windows): the real plan stays far below.
+      planStaticPins({ pinFiles: real, workspaces: loadWorkspaces(ROOT) }).every(
+        (c) => c.argv.join(" ").length < 3000,
+      ),
+      new RegExp(PIN_SPEC_PATTERN).test("C:\\r\\apps\\api\\src\\x\\a.pin.spec.ts") &&
+        !new RegExp(PIN_SPEC_PATTERN).test("apps/api/src/x/a.spec.ts"),
+    ],
+    [true, true, true, true, true],
+  );
+  const src = readFileSync(join(ROOT, "scripts", "verify-turbo.mjs"), "utf8");
+  check(
+    "SPIN5 main() plans the pins only for a LOCAL static run and hands them to planTurboCalls",
+    [
+      /const staticPins = staticRun\s*\?\s*planStaticPins\(\{\s*pinFiles: listPinSpecs\(ROOT\)/.test(
+        src,
+      ),
+      /planTurboCalls\(\{[^}]*\bstaticPins,/.test(src),
+    ],
+    [true, true],
+  );
+  // R-662 LOW: the pins honour the low-memory jest cap (chooseVerifyDefaults' JEST_MAX_WORKERS=2 below 24 GB).
+  check(
+    "SPIN6 pin workers: a numeric JEST_MAX_WORKERS below 4 lowers them (low-memory 2); unset / higher / a percentage keep 4",
+    [
+      ["", "2", "1", "8", "50%", "0", undefined].map(staticPinWorkers),
+      flags(planStaticPins({ pinFiles, workspaces, workers: 2 })[0]),
+      chooseVerifyDefaults({ totalMemBytes: 16 * 1024 ** 3, env: {} }).jestMaxWorkers,
+      /workers: staticPinWorkers\(JEST_MAX_WORKERS\)/.test(src),
+    ],
+    [
+      [4, 2, 1, 4, 4, 4, 4],
+      ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=2"],
+      "2",
+      true,
+    ],
+  );
+  // R-662 LOW: a failing pin call refuses the push. main()'s pin runner is makePinJest; its status goes to executePlan,
+  // whose non-zero result writes no pass token (stageRun). A runner that drops the status would let a red pin through.
+  const statusOf = async (status) => {
+    const seen = [];
+    const runPin = makePinJest({
+      root: "/r",
+      jestMaxWorkers: "",
+      spawn: async (cmd, argv, opts) => {
+        seen.push([cmd, argv, opts.cwd]);
+        return { status: argv.includes(PIN_SPEC_PATTERN) ? status : 0 };
+      },
+    });
+    return {
+      st: await executePlan(
+        local.calls.filter((c) => c.staticPins),
+        runPin,
+      ),
+      seen,
+    };
+  };
+  const red = await statusOf(1);
+  const killed = await statusOf(null);
+  const green = await statusOf(0);
+  check(
+    "SPIN7 a failing pin call refuses the push: the runner's status reaches executePlan (1 -> 1, a signal's null -> 1, 0 -> 0)",
+    [
+      red.st,
+      killed.st,
+      green.st,
+      red.seen.map(([cmd, , cwd]) => [cmd, cwd.replace(/\\/g, "/")]),
+      /const pinJest = makePinJest\(\{ root: ROOT, jestMaxWorkers: JEST_MAX_WORKERS \}\)/.test(src),
+    ],
+    [
+      1,
+      1,
+      0,
+      [
+        ["npx", "/r/apps/api"],
+        ["npx", "/r/apps/api"],
+        ["npx", "/r/packages/pricing"],
+      ],
+      true,
+    ],
+  );
+  check(
+    "SPIN8 the STATIC PINS line counts spec files and names its scope (*.pin.spec + named walkers; the rest in CI)",
+    staticPinsLine(calls),
+    `+ STATIC PINS: ${2 + serialApi.length} specs (*.pin.spec + named walkers) run in apps/api, packages/pricing; other repo-scan tripwires run in CI.`,
+  );
 }
 // FP: a fast push is not proof (lead ruling 2026-10-28). Every fast run says so, and a diff that can
 // break a repo-wide pin (scripts, hooks, manifests, api common) also runs the pins + `-script` specs.

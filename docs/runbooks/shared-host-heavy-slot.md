@@ -64,6 +64,13 @@ slot. On 12-01, three `push` holds ended at the 60-min seat timeout (A6, infra r
 CLI now runs those two commands without a slot and says so. A verify that finds itself inside a slot
 hold with every seat taken is refused at once (exit 75) instead of waiting.
 
+**The API type check takes its own slot, too.** `npm run check-types -w apps/api` (or the ratchet
+script itself) first waits for the free-RAM floor while holding nothing, then takes its own slot, so
+the CLI runs it without one. Inside a slot, the API type-check gate's RAM wait is bounded by
+`RF_API_TYPECHECK_RAM_WAIT_MIN` (default 10). Past that, the check fails loudly with exit 75 and the
+line `not enough free RAM for api check-types: X GB < floor Y GB`. On 12-02 a Mac slot sat 39 min
+on that wait (4.4 GB free, 6.4 GB floor) while 7 queued jobs, 2 of them pushes, starved.
+
 ## Before you push
 
 - After merging master, run `npx prisma generate` in `apps/api` (the preflight now refuses a stale

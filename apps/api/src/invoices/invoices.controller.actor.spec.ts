@@ -12,8 +12,11 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
     update: jest.fn(),
     voidInvoice: jest.fn(),
     unvoidInvoice: jest.fn(),
+    revertInvoiceToDraft: jest.fn(),
+    reopenInvoice: jest.fn(),
+    deleteInvoice: jest.fn(),
   };
-  const controller = new InvoicesController(service as never, {} as never);
+  const controller = new InvoicesController(service as never, {} as never, {} as never);
   const user = { sub: "user-1" } as JwtPayload;
 
   beforeEach(() => jest.clearAllMocks());
@@ -28,9 +31,19 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
     });
   });
 
-  it("void passes the id and the acting user (W-870: VOID_SALE needs the principal)", async () => {
-    await controller.void("inv-1", user);
-    expect(service.voidInvoice).toHaveBeenCalledWith("inv-1", user);
+  it("void passes the id, the acting user and the reason body (W-870: VOID_SALE needs the principal; W-1504 PR-2: the reason reaches the audit row)", async () => {
+    const dto = { reason: "Duplicate" };
+    await controller.void("inv-1", dto, user);
+    expect(service.voidInvoice).toHaveBeenCalledWith("inv-1", user, dto);
+  });
+
+  it("W-1504 PR-2: revert-to-draft, reopen and delete pass the acting user (their audit rows name who did it)", async () => {
+    await controller.revertToDraft("inv-1", user);
+    await controller.reopenInvoice("inv-1", user);
+    await controller.deleteInvoice("inv-1", user);
+    expect(service.revertInvoiceToDraft).toHaveBeenCalledWith("inv-1", user);
+    expect(service.reopenInvoice).toHaveBeenCalledWith("inv-1", user);
+    expect(service.deleteInvoice).toHaveBeenCalledWith("inv-1", user);
   });
 
   it("unvoid passes the id, the actor AND the ack body (row 460: without them the unvoid is judged for nobody and a warned one can never be acknowledged)", async () => {
@@ -53,23 +66,40 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
 /** W-1443 (R-239 M1): the private copy goes to the person who pressed Send, never in a support session. */
 describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
   const service = { sendEmail: jest.fn() };
-  const controller = new InvoicesController(service as never, {} as never);
+  const controller = new InvoicesController(service as never, {} as never, {} as never);
   beforeEach(() => jest.clearAllMocks());
 
   it("names the sender as copyActorId", async () => {
-    await controller.sendEmail("inv-1", {}, { sub: "u-ops" } as JwtPayload);
+    const user = { sub: "u-ops" } as JwtPayload;
+    await controller.sendEmail("inv-1", {}, user);
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-ops", {
       copyActorId: "u-ops",
+      principal: user, // C-2: the credit gate's denial shows staff the figures
     });
   });
 
   it("a support session (impersonatedBy set) gets no copy, even though sub is a real admin", async () => {
-    await controller.sendEmail("inv-1", {}, {
-      sub: "u-admin",
-      impersonatedBy: "sa-1",
-    } as JwtPayload);
+    const user = { sub: "u-admin", impersonatedBy: "sa-1" } as JwtPayload;
+    await controller.sendEmail("inv-1", {}, user);
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-admin", {
       copyActorId: null,
+      principal: user,
     });
+  });
+});
+
+/** W-1503 A3: the staff record route, and only it, asks for the hand-split check, naming the person. */
+describe("InvoicesController.recordStandalonePayment - handSplit (W-1503 A3)", () => {
+  const service = { recordStandalonePayment: jest.fn() };
+  const controller = new InvoicesController(service as never, {} as never, {} as never);
+
+  it("passes the acting user as the hand-split principal, with SEEN_MATCHES", async () => {
+    const user = { sub: "op-1", role: "OPERATOR", tenantId: "t-1" } as JwtPayload;
+    const dto = { customerId: "c1", totalAmount: 10, method: "CASH", allocations: [] } as never;
+    await controller.recordStandalonePayment(dto, user);
+    expect(service.recordStandalonePayment).toHaveBeenCalledWith(
+      dto,
+      expect.objectContaining({ allocationCheck: "SEEN_MATCHES", handSplit: { principal: user } }),
+    );
   });
 });

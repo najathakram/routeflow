@@ -126,8 +126,9 @@ describe("SA-1208 M1-02: the receipt reader is read-only", () => {
     const writers = files.filter((f) =>
       /invoicePayment\s*\.\s*update(Many)?\s*\(/.test(codeOnly(f.text)),
     );
+    // hygiene C1b: moved to invoice-payments.ts (setCheckStatus, the bounce writer, left invoices.service.ts)
     expect(writers.map((f) => f.file)).toEqual(
-      expect.arrayContaining(["invoices/payment-void-tx.ts", "invoices/invoices.service.ts"]),
+      expect.arrayContaining(["invoices/payment-void-tx.ts", "invoices/invoice-payments.ts"]),
     );
     expect(writers.filter((f) => updatesByGroup(f.text)).map((f) => f.file)).toEqual([]);
   });
@@ -183,7 +184,7 @@ ${body}
   it("only two files set a payment VOID, and each does it for one row by its own paymentId", () => {
     const writes = files.flatMap((f) => voidWrites(f.file, f.text));
     expect(writes.map((c) => c.file).sort()).toEqual([
-      "invoices/invoices.service.ts",
+      "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts (setCheckStatus BOUNCED)
       "invoices/payment-void-tx.ts",
     ]);
     expect(writes.filter((c) => !addressedByOwnId(c)).map((c) => `${c.file}:${c.line}`)).toEqual(

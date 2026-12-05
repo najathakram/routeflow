@@ -23,6 +23,10 @@ const SITES: Record<string, { class: RotationClass; why: string }> = {
     class: "LEDGER_SYNCED",
     why: "order lines resync via syncLines; F4 gates a freeform regulated change through the same helper",
   },
+  "invoices/update-from-order.ts#write": {
+    class: "LEDGER_SYNCED",
+    why: "B1659 C1: the deleted rows are replaced in the same transaction and deps.ledger (resyncInvoiceLedger) rewrites the ledger over the updated items before the audit row",
+  },
   "invoices/kept-invoice-lines.ts#rebuildKeptItems": {
     class: "LEDGER_SYNCED",
     why: "the sibling-draft rebuild step (extracted from rebuildSiblingDrafts): that caller always reverses and rewrites through resyncInvoiceLedger",
@@ -51,6 +55,12 @@ const SITES: Record<string, { class: RotationClass; why: string }> = {
     class: "REFUSED_WHEN_REGULATED",
     why: "SA-896 (b): 409 FINANCIAL_WIPE_BLOCKED_REGULATED while any ledger row, tobacco report or filing exists",
   },
+};
+
+/** Test-only teardown sites (file#function -> why): never production, so no ledger class applies. Stale entries fail too. */
+const TEST_ONLY: Record<string, string> = {
+  "invoices/testing/issued-edit-db-harness.ts#cleanupTenant":
+    "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): afterAll teardown deletes every row of its own throwaway qa-* tenant, ledger included",
 };
 
 const SRC = join(__dirname, "..");
@@ -160,9 +170,9 @@ describe("Row 683 pin R-P2: every InvoiceItem rotation is classified", () => {
         rotationSites(siteKey(relative(SRC, f)), readFileSync(f, "utf8")),
       ),
     );
-    const unclassified = [...found].filter((k) => !SITES[k]);
+    const unclassified = [...found].filter((k) => !SITES[k] && !TEST_ONLY[k]);
     expect(unclassified).toEqual([]);
-    const stale = Object.keys(SITES).filter((k) => !found.has(k));
+    const stale = [...Object.keys(SITES), ...Object.keys(TEST_ONLY)].filter((k) => !found.has(k));
     expect(stale).toEqual([]);
   });
 });

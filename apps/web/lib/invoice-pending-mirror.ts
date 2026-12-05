@@ -44,6 +44,17 @@ export function pendingMirrorCopy(storeOnly: boolean | null): { note: string } {
 }
 
 /**
+ * Beta O-06: what follows the order link in the pending-mirror banner ("This invoice follows order #n" + this). It must never
+ * claim the invoice updates itself: it does not whenever the order is out of step, and the clerk's fix is Update from order.
+ * `null` (the business's fulfilment is not known yet) names neither moment, as `pendingMirrorCopy` does.
+ */
+export function pendingMirrorBannerTail(storeOnly: boolean | null): string {
+  const moment =
+    storeOnly === null ? "handed over or delivered" : storeOnly ? "handed over" : "delivered";
+  return ` until it's ${moment}. To change what's billed, edit the order. If the invoice doesn't match the order, choose Update from order.`;
+}
+
+/**
  * UX guide B6: a DRAFT stays DRAFT after a prepayment (`statusFromPayments` keeps it terminal, by design), so say
  * what the money did. "full" = DRAFT, total > 0 and nothing left to pay; "part" = DRAFT with some paid and some due;
  * otherwise "none". A missing `balanceDue` claims nothing; a credit-note application (`creditApplied`) is not money received, so it never earns the chip. One predicate for every page that shows the chip.

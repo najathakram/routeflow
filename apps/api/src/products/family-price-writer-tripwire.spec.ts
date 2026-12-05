@@ -28,6 +28,8 @@ const ROUTED: Record<string, string[]> = {
 
 /** File -> why a direct column write there can never reach a governed (variant or recipe) row. */
 const EXEMPT: Record<string, string> = {
+  "invoices/testing/issued-edit-db-harness.ts":
+    "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): it creates throwaway standalone Product rows (pricePerUnit) in its own `qa-*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/order-stock-world.ts":
     "Test-only seeding fixture of the B284 order-stock DB specs (inventory/testing, imported only by *.db.spec.ts): it creates throwaway Product, Customer and User rows in `qa-*` tenants, never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/count-db-harness.ts":
@@ -40,14 +42,20 @@ const EXEMPT: Record<string, string> = {
     "WS8 families: createFamily mints brand-new rows and, by plan, ignores the mixed_packs mode (the variant price is the " +
     "caller's unless copyFamilyPrice is set); a price EDIT in updateVariants is the variant's own (SA-1082 A-1) while mixed_packs is on, " +
     "and an added variant takes all five family columns read under the family row lock (familyPricesForNewVariant).",
+  "products/pack-rematerialize.ts":
+    "W-930 slice 6 (plan-w1504 R-1315): with the flip closed it returns before any read or write. After the flip it " +
+    'branches on priceAuthority(subject, mode, "base"). Case 1, a governed recipe ' +
+    '("family"), returns before any write, so the five columns stay the family\'s copy; this is the guard, since ' +
+    "assertUnitPriceWritable does not cover a factor edit, a remove or another level's price. Case 2, the FAMILY itself in " +
+    'mode on ("family-page"), writes its own pack and then, when a price column changed, propagates through ' +
+    "propagateFamilyPrice under the family row lock, as the family save does. Every other row (case 3, and a FAMILY in mode " +
+    "off) writes only its own pack. At 0% on a pack-anchored ladder it stores the same typed prices.",
   "products/product-price-write.service.ts":
     "Units v2 price write: assertNotGoverned refuses a FAMILY and a family-linked RECIPE row before any write, so it writes " +
     "the five columns of a standalone product or of a variant, whose price is its own (SA-1082 A-1).",
   "products/family-price.ts":
     "moveFamilyVariants is the one writer of a variant's prices from its family: named by the person saving, re-checked " +
     "under the locks (SA-1082 A-1). propagateFamilyPrice writes recipes only; family-price-writer-tripwire VM-11 pins both.",
-  "import/import.service.ts":
-    "Zoho import creates a brand-new STANDALONE product (no parentProductId): nothing to inherit.",
   "import/variant-resolution.service.ts":
     "completeSetup updates a detailsIncomplete row; only createBrandNew sets that flag, and it " +
     "creates a standalone product. createVariant goes through ProductsService.create (routed).",
@@ -136,11 +144,7 @@ describe("family price writer tripwire: apps/api/src (Q2 i, L-223)", () => {
   }
 
   it("finds the known direct writers (the scan is not vacuous)", () => {
-    for (const known of [
-      "products/products.service.ts",
-      "import/import.service.ts",
-      "import/variant-resolution.service.ts",
-    ]) {
+    for (const known of ["products/products.service.ts", "import/variant-resolution.service.ts"]) {
       expect(flagged.has(known)).toBe(true);
     }
   });

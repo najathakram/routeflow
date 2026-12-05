@@ -17,7 +17,9 @@
 //
 // Usage: node scripts/local-db-specs.mjs [--keep] -- "<command string>"
 //        node scripts/local-db-specs.mjs [--keep] -- <cmd> <arg>...   (argv, no shell: patterns stay literal)
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -116,6 +118,59 @@ export function commandSpawn(tokens) {
   return { cmd: tokens[0], args: tokens.slice(1), shell: false };
 }
 
+/**
+ * B1614: the spec run itself (the command after `--`), as a function so a spec can drive it with a
+ * fake `spawn` (no database, no jest). `cwd` is where the command runs: this process's own cwd, as
+ * before (the child inherits it). Resolves the exit code.
+ */
+export async function runSpecCommand({ tokens, env, spawn = spawnAsync, cwd = process.cwd() }) {
+  const spec = commandSpawn(tokens);
+  // run-db-tests.mjs writes what jest collected here; a green run that never wrote it, or that
+  // collected 0 tests or 0 suites, ran no DB spec at all and must not read as a pass.
+  const reportDir = mkdtempSync(path.join(os.tmpdir(), "rf-db-lane-"));
+  const reportPath = path.join(reportDir, "report.json");
+  try {
+    const run = await spawn(spec.cmd, spec.args, {
+      shell: spec.shell,
+      stdio: "inherit",
+      env: { ...env, RF_DB_LANE_REPORT: reportPath },
+      cwd,
+    });
+    if (run.error) console.error(`${TAG}: ${run.error.message}`);
+    const status = run.status ?? 1;
+    if (status !== 0) return status;
+    let report;
+    try {
+      report = JSON.parse(readFileSync(reportPath, "utf8"));
+    } catch {
+      console.error(
+        `${TAG}: the command exited 0 but did not run through apps/api/scripts/run-db-tests.mjs ` +
+          `(cwd ${cwd}), so no DB spec is known to have run. Run the lane as ` +
+          `\`node scripts/local-db-specs.mjs -- node apps/api/scripts/run-db-tests.mjs [paths]\`.`,
+      );
+      return 1;
+    }
+    // B1616: `ran` (tests that were not skipped or todo) is absent from an older report.
+    if (report.ran !== undefined && !(report.ran > 0)) {
+      console.error(
+        `${TAG}: run-db-tests.mjs skipped all ${report.tests} collected tests (cwd ${report.cwd}); ` +
+          `none ran. A DB run where nothing ran is not a pass.`,
+      );
+      return 1;
+    }
+    if (!(report.tests > 0) || !(report.suites > 0)) {
+      console.error(
+        `${TAG}: run-db-tests.mjs collected ${report.tests} tests in ${report.suites} suites ` +
+          `(cwd ${report.cwd}). A DB run with nothing collected is not a pass.`,
+      );
+      return 1;
+    }
+    return 0;
+  } finally {
+    rmSync(reportDir, { recursive: true, force: true });
+  }
+}
+
 const HELP = `${TAG}.mjs — run the DB spec lane on its own fresh database
 
 Usage: node scripts/local-db-specs.mjs [--keep] -- "<command string>"
@@ -197,14 +252,7 @@ async function main() {
         console.error(`${TAG}: migrate deploy failed on ${name}; not running the specs`);
         return migrate.status || 1;
       }
-      const spec = commandSpawn(opts.tokens);
-      const run = await spawnAsync(spec.cmd, spec.args, {
-        shell: spec.shell,
-        stdio: "inherit",
-        env,
-      });
-      if (run.error) console.error(`${TAG}: ${run.error.message}`);
-      return run.status ?? 1;
+      return runSpecCommand({ tokens: opts.tokens, env });
     });
   } catch (e) {
     // The slot wait ran out (or was interrupted): nothing ran. Still drop the database below.

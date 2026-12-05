@@ -269,14 +269,43 @@ function canaryEligible(p) {
 /**
  * JS/TS text with comment and string / template-literal TEXT blanked to spaces, same length and same line
  * breaks as the input, so an offset in the result is an offset in the source (template `${...}` expressions
- * stay code). Regex literals are not special-cased: good enough for a whole-word check.
+ * stay code). Regex literal TEXT is blanked too (it is not a call site), so a quote, backtick or `//` inside
+ * a regex no longer opens a string, template or comment that hid the real code after it (R-649, 12-01). A
+ * `/` starts a regex only where an operand is expected: at the start, after an operator or opening
+ * punctuation, or after a keyword such as `return`; after an identifier, a number, `)` or `]` it is
+ * division. `/>` and `</` are JSX, never a regex.
  */
+// keywords after which a `/` starts a regex literal, not a division
+const REGEX_AFTER_WORD = new Set([
+  "return",
+  "typeof",
+  "instanceof",
+  "in",
+  "of",
+  "new",
+  "delete",
+  "void",
+  "throw",
+  "case",
+  "do",
+  "else",
+  "yield",
+  "await",
+]);
+const REGEX_AFTER_PUNCT = "(,=:[!&|?{};+-*%~^}>";
 function stripCommentsAndStrings(src) {
   const s = String(src || "");
   const out = [];
   const tpl = []; // brace depth of each open template `${` expression
-  let mode = "code"; // code | line | block | sq | dq | tpl
+  let mode = "code"; // code | line | block | sq | dq | tpl | re
   let i = 0;
+  let last = ""; // the last non-space code character ("" at the start; a closed string or regex is "a")
+  let word = ""; // the identifier that ends at `last`, when `last` is an identifier character
+  let reClass = false; // inside a regex [...] class, where "/" does not end the literal
+  const regexStarts = () =>
+    last === "" ||
+    REGEX_AFTER_PUNCT.includes(last) ||
+    (/[\w$]/.test(last) && REGEX_AFTER_WORD.has(word));
   while (i < s.length) {
     const c = s[i];
     const n = s[i + 1];
@@ -287,8 +316,17 @@ function stripCommentsAndStrings(src) {
         i += 2;
         continue;
       }
+      if (c === "/" && n !== ">" && regexStarts()) {
+        mode = "re";
+        reClass = false;
+        out.push(" ");
+        i++;
+        continue;
+      }
       if (c === "'" || c === '"' || c === "`") {
         mode = c === "'" ? "sq" : c === '"' ? "dq" : "tpl";
+        last = "a"; // a string is an operand: a "/" after it divides
+        word = "";
         out.push(" ");
       } else if (tpl.length && c === "{") {
         tpl[tpl.length - 1]++;
@@ -299,6 +337,11 @@ function stripCommentsAndStrings(src) {
         out.push(" ");
       } else {
         if (tpl.length && c === "}") tpl[tpl.length - 1]--;
+        if (!/\s/.test(c)) {
+          const id = /[\w$]/.test(c);
+          word = id ? (/[\w$]/.test(s[i - 1] || "") ? word + c : c) : "";
+          last = c;
+        }
         out.push(c);
       }
       i++;
@@ -315,9 +358,24 @@ function stripCommentsAndStrings(src) {
     } else if (c === "\\") {
       out.push(n === "\n" ? " \n" : n === undefined ? " " : "  "); // escape inside a string or template
       i += 2;
+    } else if (mode === "re") {
+      // a newline ends a broken literal; "/" outside a [...] class ends it; the flags read as code
+      if (c === "\n") mode = "code";
+      else if (reClass) reClass = c !== "]";
+      else if (c === "[") reClass = true;
+      else if (c === "/") {
+        mode = "code";
+        last = "a";
+        word = "";
+      }
+      out.push(c === "\n" ? "\n" : " ");
+      i++;
     } else if (mode === "tpl") {
-      if (c === "`") mode = "code";
-      else if (c === "$" && n === "{") {
+      if (c === "`") {
+        mode = "code";
+        last = "a"; // a template is an operand
+        word = "";
+      } else if (c === "$" && n === "{") {
         tpl.push(0);
         mode = "code";
         out.push(" ");
@@ -461,6 +519,31 @@ function foreignChanges(porcelain) {
     });
 }
 
+/**
+ * graph.json's own stamp: graphify writes "built_at_commit": "<sha>" as the LAST key, and the MCP server
+ * reports it ("graph built at <sha>: graph may be stale"). Pure: give it the file's tail (GRAPH_STAMP_TAIL
+ * bytes is plenty). Returns { sha, index } (index = where the 40 sha characters start in `tail`) or null.
+ * Anchored on the closing brace, so a key of that name anywhere else is never matched.
+ */
+const GRAPH_STAMP_TAIL = 512;
+const GRAPH_STAMP_RE = /"built_at_commit"\s*:\s*"([0-9a-f]{40})"\s*\}\s*$/;
+function parseGraphStamp(tail) {
+  const m = GRAPH_STAMP_RE.exec(String(tail ?? ""));
+  if (!m) return null;
+  return { sha: m[1], index: m.index + m[0].indexOf(m[1]) };
+}
+
+/**
+ * One status line for the stamp the MCP server reports (graph.json's) against BUILT_AT's sha: when they differ,
+ * the MCP is telling every session about an older graph than the host has, so read the host through the CLI.
+ */
+function servedStampLine({ stamp, builtSha }) {
+  if (!stamp)
+    return "served: no built_at_commit stamp in graph.json (the MCP cannot report its sha)";
+  if (!builtSha || stamp === builtSha) return `served: @${stamp.slice(0, 9)} (matches BUILT_AT)`;
+  return `graph STALE @${stamp.slice(0, 9)}, use host: the MCP reports an older stamp than BUILT_AT ${builtSha.slice(0, 9)} (node scripts/graph.mjs ...)`;
+}
+
 // graphify's own incremental entry point (its post-commit hook makes the same call): re-extract the listed
 // files only; graphify intersects them with its detected code set, so docs and deleted paths are safe to pass.
 const INCREMENTAL_PY = [
@@ -484,6 +567,9 @@ function changedFiles(host, from, to, gitFn) {
 }
 
 module.exports = {
+  GRAPH_STAMP_TAIL,
+  parseGraphStamp,
+  servedStampLine,
   INCREMENTAL_PY,
   changedFiles,
   SCOPE_DIRS,

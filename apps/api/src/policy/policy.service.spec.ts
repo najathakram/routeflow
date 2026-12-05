@@ -157,6 +157,8 @@ describe("PolicyService.effectiveForClient", () => {
     expect(await svc.effectiveForClient(T)).toEqual({
       "orders.driverAtDoorEdit": "amend",
       "invoicing.priceDisclosure": '["discount"]',
+      "invoicing.paymentMethods": '["CASH","CHECK","ZELLE","ACH","CREDIT_CARD","OTHER"]',
+      "invoicing.defaultPaymentMethod": "none",
     });
   });
 
@@ -165,6 +167,9 @@ describe("PolicyService.effectiveForClient", () => {
     expect(await svc.effectiveForClient(T)).toEqual({
       "orders.driverAtDoorEdit": "amend",
       "invoicing.priceDisclosure": '["originalPrice","discount","msrp"]',
+      // W-1474 R3: the payment-method list and default, client-visible (method names only).
+      "invoicing.paymentMethods": '["CASH","CHECK","ZELLE","ACH","CREDIT_CARD","OTHER"]',
+      "invoicing.defaultPaymentMethod": "none",
     });
   });
 

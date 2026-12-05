@@ -35,6 +35,7 @@ import { MrrService } from "../billing/mrr.service";
 import { FeatureOverrideService } from "../billing/feature-override.service";
 import { PlanTransitionConfigService } from "../billing/plan-transition-config.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { assertSubscribeNotYearlyRow } from "../billing/subscribe-cycle-guard";
 import { StripeService } from "../billing/stripe.service";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
 import { ScheduledPriceChangeService } from "../billing/scheduled-price-change";
@@ -2930,6 +2931,56 @@ describe("PlatformAdminService — audit provenance", () => {
     });
   });
 
+  // B1400 round 1 (R-528 MEDIUM 2): staff activation writes the interval beside the cycle, through the one mapping.
+  // The yearly-row refusal trusts the interval first, so a cycle written alone leaves a stale interval in charge.
+  describe("B1400: staff activation writes billingInterval with cycle", () => {
+    const activate = async (billingPeriodDays: number) => {
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        class: "PRODUCTION",
+      } as any);
+      prisma.tenant.update.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        status: "ACTIVE",
+        plan: "PROFESSIONAL",
+      } as any);
+      planCatalogService.getPublishedVersion.mockResolvedValue({
+        id: "v-1",
+        definitions: [{ planKey: "SCALE", monthlyPrice: 349, isCustom: false }],
+      } as any);
+      await service.activateManualSubscription(
+        TENANT_ID,
+        { plan: "PROFESSIONAL", billingPeriodDays, paymentMethod: "BANK_TRANSFER" } as any,
+        ADMIN_ID,
+      );
+      return (prisma as any).tenantSubscription.upsert.mock.calls[0][0];
+    };
+
+    it("a 365-day activation over a past monthly checkout writes ANNUAL + year, and the row is refused as yearly [interval not written: still month, passes]", async () => {
+      const args = await activate(365);
+      expect(args.create).toMatchObject({ cycle: "ANNUAL", billingInterval: "year" });
+      expect(args.update).toMatchObject({ cycle: "ANNUAL", billingInterval: "year" });
+      const row = { billingInterval: "month", cycle: "MONTHLY", ...args.update };
+      let code: unknown = "not refused";
+      try {
+        assertSubscribeNotYearlyRow(row);
+      } catch (e: any) {
+        code = e.getResponse?.().code;
+      }
+      expect(code).toBe(API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN);
+    });
+
+    it("a 30-day activation over a past yearly checkout writes MONTHLY + month, and the row passes [interval not written: still year, refused]", async () => {
+      const args = await activate(30);
+      expect(args.create).toMatchObject({ cycle: "MONTHLY", billingInterval: "month" });
+      expect(args.update).toMatchObject({ cycle: "MONTHLY", billingInterval: "month" });
+      const row = { billingInterval: "year", cycle: "ANNUAL", ...args.update };
+      expect(() => assertSubscribeNotYearlyRow(row)).not.toThrow();
+    });
+  });
+
   // SA-788 (c) C-R1: the activation result lists the tenant's add-ons before and after (read under the tenant lock at
   // the start of the transaction and again just before commit), and what changed - including a row this activation
   // priced. On master the result has no `addons` at all.
@@ -3696,6 +3747,175 @@ describe("PlatformAdminService — audit provenance", () => {
       });
       expect(billingServiceMock.pushResolvedPriceToStripe).toHaveBeenCalledTimes(1);
     });
+
+    // AUTOPAY-1 PR-A4: a card payer's admins get one email per fee change, AFTER the audit row; the figures are Stripe's.
+    describe("AUTOPAY-1 PR-A4: the fee-change email to a card payer's admins", () => {
+      const PERIOD_END = new Date("2026-12-15T06:00:00.000Z");
+      const cardPayer = {
+        ...preRow,
+        stripeSubId: "sub_1",
+        periodEnd: PERIOD_END,
+        billingInterval: "month",
+      };
+      const nextCycle = { synced: true, oldAmount: 99, newAmount: 129, proration: "none" as const };
+      let notifyFeeChanged: jest.Mock;
+      beforeEach(() => {
+        notifyFeeChanged = jest.fn().mockResolvedValue({ status: "sent", recipients: 2 });
+        (service as any).billingNotifications = { notifyFeeChanged };
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue(cardPayer);
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
+      });
+
+      it("A4.1 a next-cycle change on a card payer, 99 -> 129: one notice with Stripe's figures and the period end", async () => {
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).toHaveBeenCalledTimes(1);
+        expect(notifyFeeChanged).toHaveBeenCalledWith(TENANT_ID, {
+          version: VERSION,
+          oldAmount: 99,
+          newAmount: 129,
+          interval: "month",
+          prorated: false,
+          onDay: PERIOD_END,
+        });
+        expect((res as any).notice).toBe("sent");
+        // the email goes after the audit row
+        expect(auditLog.mock.invocationCallOrder[0]).toBeLessThan(
+          notifyFeeChanged.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("A4.2 now_prorated that Stripe sent as create_prorations is prorated; asked but sent none is next cycle", async () => {
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue({
+          ...nextCycle,
+          proration: "create_prorations",
+        });
+        await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129, effective: "now_prorated" } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ prorated: true });
+
+        notifyFeeChanged.mockClear();
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
+        await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129, effective: "now_prorated" } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({
+          prorated: false,
+          onDay: PERIOD_END,
+        });
+      });
+
+      // #4828 MINOR 1: the interval is the row's billing interval, else its cycle (billingIntervalOf), never the raw column
+      it.each([
+        ["a yearly row with no stamped interval says year", "ANNUAL", "year"],
+        ["a monthly row with no stamped interval says month", "MONTHLY", "month"],
+      ])("A4.10 %s", async (_n, cycle, interval) => {
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+          ...cardPayer,
+          billingInterval: null,
+          cycle,
+        });
+        await service.updateTenantPriceOverride(TENANT_ID, { monthly: 129 } as any, ADMIN_ID);
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ interval });
+      });
+
+      // #4828 MINOR 2: the email goes AFTER the tenant price lock is released (a business's own checkout click waits on it)
+      it("A4.11 the lock is released before the fee-change email is sent", async () => {
+        const withLock = (require("../common/db-locks") as any).withAdvisoryLock as jest.Mock;
+        const order: string[] = [];
+        withLock.mockImplementationOnce(async (_opts: unknown, fn: () => Promise<unknown>) => {
+          order.push("lock:held");
+          const value = await fn();
+          order.push("lock:released");
+          return { acquired: true, value };
+        });
+        notifyFeeChanged.mockImplementation(async () => {
+          order.push("notify");
+          return { status: "sent", recipients: 2 };
+        });
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(order).toEqual(["lock:held", "lock:released", "notify"]);
+        expect((res as any).notice).toBe("sent");
+      });
+
+      it("A4.3 no card subscription: no email, notice none", async () => {
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+          ...cardPayer,
+          stripeSubId: null,
+        });
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).not.toHaveBeenCalled();
+        expect((res as any).notice).toBe("none");
+      });
+
+      it("A4.4 notify false: no email, notice none", async () => {
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129, notify: false } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).not.toHaveBeenCalled();
+        expect((res as any).notice).toBe("none");
+      });
+
+      it("A4.5 the email's figures equal the audit row's sync.oldAmount / sync.newAmount", async () => {
+        await service.updateTenantPriceOverride(TENANT_ID, { monthly: 129 } as any, ADMIN_ID);
+        const sync = auditLog.mock.calls[0][0].meta.sync;
+        const sent = notifyFeeChanged.mock.calls[0][1];
+        expect([sent.oldAmount, sent.newAmount]).toEqual([sync.oldAmount, sync.newAmount]);
+      });
+
+      it.each([
+        ["throws", () => Promise.reject(new Error("smtp down"))],
+        ["returns failed", () => Promise.resolve({ status: "failed", recipients: 0 })],
+      ])(
+        "A4.7 the notice %s: the override still returns its pricing, notice failed, audit written",
+        async (_label, impl) => {
+          notifyFeeChanged.mockImplementation(impl);
+          const res = await service.updateTenantPriceOverride(
+            TENANT_ID,
+            { monthly: 129 } as any,
+            ADMIN_ID,
+          );
+          expect(res).toMatchObject({ monthly: 80, sync: nextCycle, notice: "failed" });
+          expect(auditLog).toHaveBeenCalledTimes(1);
+        },
+      );
+
+      it.each([
+        ["unchanged", { ...nextCycle, unchanged: true }],
+        ["the same amount", { ...nextCycle, newAmount: 99 }],
+        [
+          "not synced (no active Stripe subscription)",
+          { synced: false, reason: "no_active_stripe_subscription" },
+        ],
+      ])("A4.8 a push that is %s: no email, notice none", async (_label, push) => {
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(push);
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).not.toHaveBeenCalled();
+        expect((res as any).notice).toBe("none");
+      });
+    });
   });
 
   describe("updatePlanPrices — SA-733 D8 takes the same per-tenant price lock", () => {
@@ -4023,6 +4243,110 @@ describe("PlatformAdminService — audit provenance", () => {
     expect(res.data[1].actionLabel).toBeNull();
     expect(res.data[1].actor).toBeNull();
     expect(res.data[1].tenant).toBeNull();
+  });
+
+  it("R-636 follow-up: a row with no userId names its actor from impersonatedBy (a platform admin acting directly)", async () => {
+    (prisma as any).auditLog.findMany.mockResolvedValue([
+      {
+        id: "log-3",
+        tenantId: TENANT_ID,
+        userId: null,
+        impersonatedBy: "super-1",
+        action: "user.status-changed",
+        entityType: "User",
+        entityId: "u-9",
+        ip: null,
+        meta: {},
+        createdAt: new Date(),
+      },
+      {
+        id: "log-4",
+        tenantId: null,
+        userId: "super-1",
+        impersonatedBy: null,
+        action: "PATCH /platform-admin/tenants/x/status",
+        entityType: "platform-admin",
+        entityId: "tenants",
+        ip: null,
+        meta: null,
+        createdAt: new Date(),
+      },
+    ]);
+    (prisma as any).auditLog.count.mockResolvedValue(2);
+    prisma.user.findMany.mockResolvedValue([
+      { id: "super-1", username: "aaron", email: "aaron@rf.co", role: "SUPER_ADMIN" },
+    ] as any);
+    prisma.tenant.findMany.mockResolvedValue([
+      { id: TENANT_ID, slug: "acme", name: "Acme Corp" },
+    ] as any);
+
+    const res = await service.getAuditLogs({}, 1, 50);
+
+    const platformActor = {
+      id: "super-1",
+      username: "aaron",
+      email: "aaron@rf.co",
+      isPlatform: true,
+    };
+    expect(res.data[0].actor).toEqual(platformActor);
+    // the backoffice row (no tenant) written by the interceptor still names the admin by userId
+    expect(res.data[1].actor).toEqual(platformActor);
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ["super-1"] } } }),
+    );
+  });
+
+  it("R-640: on an impersonation row (both ids set) the actor is userId, never impersonatedBy", async () => {
+    (prisma as any).auditLog.findMany.mockResolvedValue([
+      {
+        id: "log-5",
+        tenantId: TENANT_ID,
+        userId: "user-1",
+        impersonatedBy: "super-1",
+        action: "order.updated",
+        entityType: "Order",
+        entityId: "o-1",
+        ip: null,
+        meta: {},
+        createdAt: new Date(),
+      },
+    ]);
+    (prisma as any).auditLog.count.mockResolvedValue(1);
+    prisma.user.findMany.mockResolvedValue([
+      { id: "user-1", username: "maria", email: "maria@acme.test", role: "ADMIN" },
+      { id: "super-1", username: "aaron", email: "aaron@rf.co", role: "SUPER_ADMIN" },
+    ] as any);
+    prisma.tenant.findMany.mockResolvedValue([
+      { id: TENANT_ID, slug: "acme", name: "Acme Corp" },
+    ] as any);
+
+    const res = await service.getAuditLogs({}, 1, 50);
+
+    // wrong value (impersonatedBy ?? userId): the platform admin, aaron
+    expect(res.data[0].actor).toEqual({
+      id: "user-1",
+      username: "maria",
+      email: "maria@acme.test",
+      isPlatform: false,
+    });
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ["user-1"] } } }),
+    );
+  });
+
+  it("R-636 follow-up: the userId filter also matches a row whose userId is null and whose impersonatedBy is that user", async () => {
+    (prisma as any).auditLog.findMany.mockResolvedValue([]);
+    (prisma as any).auditLog.count.mockResolvedValue(0);
+    prisma.user.findMany.mockResolvedValue([] as any);
+    prisma.tenant.findMany.mockResolvedValue([] as any);
+
+    await service.getAuditLogs({ userId: "super-1" }, 1, 50);
+
+    const where = { OR: [{ userId: "super-1" }, { userId: null, impersonatedBy: "super-1" }] };
+    expect((prisma as any).auditLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    expect((prisma as any).auditLog.count).toHaveBeenCalledWith({ where });
   });
 
   it("exposes known action facets for the filter dropdown", () => {
@@ -5183,8 +5507,18 @@ describe("PlatformAdminService — audit provenance", () => {
     it("writes the supplied zone into the new TenantConfig row", async () => {
       await service.createTenant(dto);
       expect(prisma.tenantConfig.create).toHaveBeenCalledWith({
-        data: { tenantId: TENANT_ID, businessName: "Acme Wholesale", timezone: "America/Chicago" },
+        data: {
+          tenantId: TENANT_ID,
+          businessName: "Acme Wholesale",
+          timezone: "America/Chicago",
+          creditAutoApplyOnSend: true,
+        },
       });
+    });
+
+    it("T8 (R-1617): a super-admin created tenant starts with Automatically apply credits ON", async () => {
+      await service.createTenant(dto);
+      expect(prisma.tenantConfig.create.mock.calls[0][0].data.creditAutoApplyOnSend).toBe(true);
     });
 
     it("stores the case-corrected name of a valid zone", async () => {

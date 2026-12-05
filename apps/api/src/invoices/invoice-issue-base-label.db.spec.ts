@@ -239,6 +239,7 @@ describeDb("SA-1029 A-1 base-word freeze from one pre-tx read — real Postgres"
           orderId: order.id,
           productId: product.id,
           qty: pack ? 2 : 3,
+          invoicedQty: pack ? 2 : 3, // B1659: the invoice below bills the whole line, so the line counts it
           unitPrice: pack ? 48 : 2,
           subtotal: pack ? 96 : 6,
         },
@@ -393,6 +394,12 @@ describeDb("SA-1029 A-1 base-word freeze from one pre-tx read — real Postgres"
         where: { id: s.invoice.id },
         data: { status: from, sentAt: new Date() },
       });
+      // a VOID invoice released its claim on the order's lines (B1659: the lines count live invoices only)
+      if (from === "VOID")
+        await prisma.orderItem.updateMany({
+          where: { orderId: s.invoice.orderId! },
+          data: { invoicedQty: 0 },
+        });
       await prisma.product.update({
         where: { id: s.products[0].id },
         data: { baseUnitLabel: "Pack" },

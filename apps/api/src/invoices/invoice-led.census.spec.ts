@@ -1,0 +1,151 @@
+import * as fs from "fs";
+import * as path from "path";
+import * as carrierGuard from "../orders/order-carrier-guard";
+import { issuedEditAsker, loadDeliveredLineFacts } from "../orders/delivered-line-facts";
+import * as issuedEdit from "./issued-edit-permission";
+import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "./invoice-led";
+
+/**
+ * IF-1S PR 1 (decision 2026-12-01, "Switch"): the invoice-led switch is read in ONE file, by a closed caller list, and by
+ * no stock writer. The branch decides what a line edit may do; it never reaches `applyStockMovements`. A new caller is
+ * added to CALLERS in the same diff that adds it, and a reader checks why.
+ */
+const SRC = path.resolve(__dirname, "..");
+const KEY_FILES = ["invoices/invoice-led.ts", "billing/feature-registry.ts"];
+const CALLERS = [
+  "orders/delivered-line-facts.ts",
+  "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
+  "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
+];
+const NO_STOCK_WRITER = (rel: string) =>
+  rel.startsWith("inventory/") || rel.startsWith("returns/") || rel === "orders/order-stock.ts";
+
+function sources(dir: string, out: string[] = []): string[] {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) sources(p, out);
+    else if (/\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name)) out.push(p);
+  }
+  return out;
+}
+const rel = (p: string) => path.relative(SRC, p).split(path.sep).join("/");
+const files = sources(SRC).map((p) => ({ rel: rel(p), text: fs.readFileSync(p, "utf8") }));
+const importsInvoiceLed = (text: string) =>
+  /from\s+["'](?:\.\.?\/)+(?:invoices\/)?invoice-led["']/.test(text) ||
+  /require\(\s*["'](?:\.\.?\/)+(?:invoices\/)?invoice-led["']\s*\)/.test(text);
+
+describe("IF-1S invoice-led switch census", () => {
+  it("the setting key is read in one file, by a closed caller list, and by no stock writer", () => {
+    expect(files.length).toBeGreaterThan(500); // the walk saw the tree
+    const keyFiles = files
+      .filter((f) => f.text.includes(INVOICE_EDIT_MOVES_STOCK_KEY))
+      .map((f) => f.rel);
+    expect(keyFiles).toContain("invoices/invoice-led.ts");
+    expect(keyFiles.filter((f) => !KEY_FILES.includes(f))).toEqual([]);
+
+    const callers = files.filter(
+      (f) => f.rel !== "invoices/invoice-led.ts" && importsInvoiceLed(f.text),
+    );
+    expect(callers.map((f) => f.rel).sort()).toEqual([...CALLERS].sort());
+    expect(callers.filter((f) => NO_STOCK_WRITER(f.rel)).map((f) => f.rel)).toEqual([]);
+  });
+
+  it("the census recognises an import of the helper (a renamed path cannot slip past it)", () => {
+    expect(importsInvoiceLed(`import { isInvoiceLed } from "../invoices/invoice-led";`)).toBe(true);
+    expect(importsInvoiceLed(`import { isInvoiceLed } from "./invoice-led";`)).toBe(true);
+    expect(importsInvoiceLed(`const m = require("../invoices/invoice-led");`)).toBe(true);
+    expect(importsInvoiceLed(`import { x } from "./invoice-led-other";`)).toBe(false);
+  });
+});
+
+describe("isInvoiceLed", () => {
+  const cfg = (mode: string | Error) => ({
+    getEffectiveMode: jest.fn(async () => {
+      if (mode instanceof Error) throw mode;
+      return mode;
+    }),
+  });
+
+  it("is on only for the literal mode 'on', read under the one key", async () => {
+    const on = cfg("on");
+    expect(await isInvoiceLed(on, "t1")).toBe(true);
+    expect(on.getEffectiveMode).toHaveBeenCalledWith("t1", "invoices.editMovesStock");
+  });
+
+  it("is off by default: unset (no registry row), off, any other value, a read error, no tenant, no service", async () => {
+    for (const mode of ["unset", "off", "On", " on", "true", new Error("db down")])
+      expect(await isInvoiceLed(cfg(mode), "t1")).toBe(false);
+    expect(await isInvoiceLed(cfg("on"), null)).toBe(false);
+    expect(await isInvoiceLed(cfg("on"), undefined)).toBe(false);
+    expect(await isInvoiceLed(undefined, "t1")).toBe(false);
+  });
+});
+
+describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
+  const db = {
+    deliveryMutation: { findMany: jest.fn(async () => []) },
+    return: { count: jest.fn(async () => 0) },
+    invoice: { findFirst: jest.fn(async () => null) },
+    order: { findUnique: jest.fn(async () => ({ routeRunId: null, routeRunStopId: null })) },
+  };
+  const load = (
+    mode: string,
+    user: { role?: string } | undefined,
+    tenantId: string | null,
+    mayEditIssued: () => Promise<boolean> = jest.fn(async () => true),
+  ) =>
+    loadDeliveredLineFacts({
+      deps: { featureConfig: { getEffectiveMode: jest.fn(async () => mode) } } as never,
+      db,
+      order: { id: "o1", status: "DELIVERED", tenantId: "t1" } as never,
+      held: [],
+      status: "DELIVERED",
+      user,
+      tenantId,
+      mayEditIssued,
+    });
+
+  beforeEach(() => {
+    jest.spyOn(carrierGuard, "carrierEditGuard").mockResolvedValue({ withCarrier: false } as never);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it("invoiceLed is the tenant switch read through isInvoiceLed, for the REQUEST's tenant", async () => {
+    expect((await load("on", { role: "TENANT_ADMIN" }, "t1")).invoiceLed).toBe(true);
+    expect((await load("unset", { role: "TENANT_ADMIN" }, "t1")).invoiceLed).toBe(false);
+    expect((await load("on", { role: "TENANT_ADMIN" }, null)).invoiceLed).toBe(false);
+  });
+
+  it("mayCorrectIssued is the issued-invoice edit policy's answer (mayEditIssuedInvoice), asked only when invoice-led", async () => {
+    for (const answer of [true, false]) {
+      const ask = jest.fn(async () => answer);
+      expect((await load("on", { role: "OPERATOR" }, "t1", ask)).mayCorrectIssued).toBe(answer);
+      expect(ask).toHaveBeenCalledTimes(1);
+    }
+    const unasked = jest.fn(async () => true);
+    expect((await load("unset", { role: "TENANT_ADMIN" }, "t1", unasked)).mayCorrectIssued).toBe(
+      false,
+    );
+    expect(unasked).not.toHaveBeenCalled(); // switch off: the policy is never read
+  });
+
+  it("issuedEditAsker asks `mayEditIssuedInvoice` once per request and reuses the answer", async () => {
+    const policy = jest.spyOn(issuedEdit, "mayEditIssuedInvoice").mockResolvedValue(true);
+    const prisma = { forTenant: () => ({}), getTenantId: () => "t1" };
+    const user = { role: "OPERATOR", sub: "u1" };
+    const ask = issuedEditAsker(prisma, user, "t1");
+    expect([await ask(), await ask()]).toEqual([true, true]);
+    expect(policy).toHaveBeenCalledTimes(1);
+    expect(policy).toHaveBeenCalledWith(prisma, user, "t1");
+    // no user id, or a role that is not a UserRole: asked as no one (fail closed)
+    for (const bad of [{ role: "OPERATOR" }, { role: "NOT_A_ROLE", sub: "u1" }, undefined]) {
+      policy.mockClear();
+      await issuedEditAsker(prisma, bad, "t1")();
+      expect(policy).toHaveBeenCalledWith(prisma, undefined, "t1");
+    }
+  });
+
+  it("restockAdminOnly is off until its settings row lands (owner box 1: anyone who may correct invoices restocks)", async () => {
+    expect((await load("on", { role: "TENANT_ADMIN" }, "t1")).restockAdminOnly).toBe(false);
+  });
+});

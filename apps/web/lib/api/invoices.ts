@@ -2,6 +2,7 @@ import type {
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
+  InvoiceSettingsDto,
   InvoiceStatus,
   LineComponentView,
   OverrideStampView,
@@ -20,6 +21,9 @@ import {
   type DiscountTaxBaseValue,
 } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { FulfillPath } from "@routeflow/types";
+import { useState } from "react";
+import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -187,6 +191,8 @@ export interface InvoicePayment {
   imageMimeType?: string | null;
   /** W-769: an unconfirmed row that real money displaced (derived by the api, one predicate). */
   noLongerFits?: boolean;
+  /** W-1503 H-2/H-3: when a VOID row was voided (null on rows voided before H-2). */
+  voidedAt?: string | null;
 }
 
 export interface Invoice {
@@ -256,7 +262,7 @@ export interface Invoice {
   order?: {
     status: string;
     orderNumber?: string | null;
-    fulfillPath?: "ROUTE" | "SHIP" | "PICKUP" | null;
+    fulfillPath?: FulfillPath | null;
     /** Row 342, STAFF reads only: where and by whom the order was handed over (absent for a buyer / older API). */
     registerKey?: string | null;
     handedOverBy?: string | null;
@@ -452,8 +458,16 @@ export interface CreateInvoiceDto extends RestrictionAck {
 
 export function useCreateInvoice() {
   const qc = useQueryClient();
+  // IF-1a: one Idempotency-Key per create attempt (reused while the body is unchanged or the outcome unknown), so a
+  // retry replays the first invoice instead of writing a second. One holder per mounted form; mobile mirrors this.
+  const [keys] = useState(createAttemptKeyHolder);
   return useMutation<Invoice, Error, CreateInvoiceDto>({
-    mutationFn: (dto) => apiClient.post("/invoices", dto).then((r) => r.data),
+    mutationFn: (dto) =>
+      withAttemptKey(keys, dto, (key) =>
+        apiClient
+          .post("/invoices", dto, { headers: { "Idempotency-Key": key } })
+          .then((r) => r.data),
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
     // Row 466: a send that failed after the draft committed still created an invoice.
     onError: (err) => {
@@ -605,9 +619,11 @@ export function useSendInvoiceReminder() {
   });
 }
 
-export function useVoidInvoice() {
+/** `localErrorToast`: the invoice page words every void failure itself (one toast, B1664), so the app-wide one stays off. */
+export function useVoidInvoice(options?: { localErrorToast?: boolean }) {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, string>({
+    meta: options?.localErrorToast ? { localErrorToast: true } : undefined,
     mutationFn: (id) => apiClient.post(`/invoices/${id}/void`).then((r) => r.data),
     onSuccess: (_, id) => {
       // Voiding releases OrderItem.invoicedQty, so the source order's
@@ -781,7 +797,8 @@ export function useDeleteInvoicePayment() {
   return useMutation<Invoice, Error, { invoiceId: string; paymentId: string }>({
     mutationFn: ({ invoiceId, paymentId }) =>
       apiClient.delete(`/invoices/${invoiceId}/payments/${paymentId}`).then((r) => r.data),
-    meta: { localErrorToast: isDayClosedRefusal },
+    // R-1311: the invoice page renders every refusal of a staff void itself (one toast).
+    meta: { localErrorToast: true },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
     },
@@ -1110,27 +1127,8 @@ export interface PriceAdjustmentDto {
 
 // ─── Invoice Settings ──────────────────────────────────────────────────────
 
-export interface InvoiceSettings {
-  defaultTerms: string;
-  hideOriginalPrice?: boolean;
-  /** SA-1031: true = the invoice PDF prints no product barcode (or the code under it). Absent/false = shown. */
-  hideBarcodes?: boolean;
-  /** Owner ruling 2026-11-04: true = no Per piece column on the invoice page, PDF or email. Absent/false = shown. */
-  hidePerPiece?: boolean;
-  /** true = no Amount Paid line or payments list on printed invoices. Absent/false = shown. */
-  hideAmountPaid?: boolean;
-  /** true = no Balance Due line on printed invoices. Absent/false = shown. */
-  hideBalanceDue?: boolean;
-  /** SA-1197: true = an account customer's invoices print the open balance block. Absent/false = off. */
-  showAccountBalance?: boolean;
-  /** Tenant-wide deposit default (0–100). null/absent = no tenant deposit policy;
-   *  a customer's own `defaultDepositPercent` still wins when set. */
-  depositDefaultPercent?: number | null; // GET: null when never set; PATCH: a number (0 clears), never null
-  /** When true, an order's mirror invoice is ISSUED (SENT, no email) at
-   *  placement so the deposit can be paid immediately; the order stays
-   *  editable until delivery. */
-  depositCollectAtOrder?: boolean;
-}
+/** W-1486: the DTO lives in @routeflow/types (packages/types/api/invoice-template.ts) beside the template list. */
+export type InvoiceSettings = InvoiceSettingsDto;
 
 export function useInvoiceSettings() {
   return useQuery<InvoiceSettings>({

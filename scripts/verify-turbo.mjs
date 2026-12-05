@@ -19,6 +19,7 @@
 // `--changedSince` follows imports, not file reads, so a source pin (a spec that reads a page's text with fs) would not
 // run when only that page changed: FAST also runs, by path, every non-api spec whose read file the diff touched
 // (`planFsReadSpecs`, derived by `findSameWorkspaceReaders`; #4108).
+import { execFileSync } from "node:child_process";
 import { cpus as osCpus, freemem, totalmem } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
@@ -34,6 +35,7 @@ import {
   fastStampLine,
   isFastMode,
   isStaticMode,
+  prScopeInput,
   STATIC_NOT_PROOF_LINE,
   STATIC_VERIFY_BANNER,
   loadScriptSpecs,
@@ -265,7 +267,102 @@ export function planTurboCalls(opts) {
     const args = c.args.filter((a) => a !== "test" && a !== "test:repo-truth");
     if (args.some((a) => !a.startsWith("--"))) calls.push({ ...c, args });
   }
+  // The LOCAL static run (never CI's chain lane, whose jest lanes run these) appends the pin calls (*.pin.spec + named walkers).
+  calls.push(...(opts.staticPins ?? []));
   return { ...plan, calls, note: calls.length ? null : plan.note };
+}
+
+/** Repo-scan specs a static push runs that are not named `*.pin.spec.ts` (REPO_WIDE_PINS adds the api walkers). */
+export const STATIC_SCAN_SPECS = ["apps/api/src/common/no-bare-cron.spec.ts"];
+const PIN_FILE_RE = /\.pin\.spec\.tsx?$/;
+/** The jest path pattern for every pin spec of one workspace. */
+export const PIN_SPEC_PATTERN = "\\.pin\\.spec\\.tsx?$";
+
+/**
+ * STATIC pins (B1 follow-up, lead 2026-12-01; #4724 went red in CI on pricing's no-hand-rolled-money-rounding, #4730
+ * on api's fixture-git-env-scrub). A static push skips Jest, but these specs SCAN the repo (any workspace's files,
+ * scripts/, hooks), so no affected-scope rule relates them to the diff: every one runs on every static push, one
+ * jest call set per workspace, from that workspace. `pinFiles` is the tracked `*.pin.spec.ts(x)` list (repo paths);
+ * `workspaces` is loadWorkspaces' [{ name, dir }]. A workspace named in `excluded` (VERIFY_EXCLUDE) is dropped.
+ * Cost (measured 12-01 in an installed tree): all api scan specs in ONE --runInBand call took 283 s, as long as the
+ * api#test run B1 removed. So each workspace gets up to two calls: its pin specs as ONE path pattern (PIN_SPEC_PATTERN,
+ * not 89 paths: on Windows npx runs through cmd.exe, whose 8191-character line a path list would cross) in parallel
+ * under `workers` (STATIC_PIN_WORKERS, or fewer: staticPinWorkers), and the other scan specs by path, --runInBand
+ * (REPO_WIDE_PINS spawn real children, the same reason as withPins). Each call carries `specCount`, the number of
+ * spec FILES it runs (a pattern call counts its pin files, not the pattern).
+ * SCOPE (R-662): this is `*.pin.spec` plus the NAMED walkers only. Many repo-scan tripwires are not named `.pin`
+ * (writer censuses, enum parity, ...); those run in CI only until they are registered (follow-up row).
+ * `--testPathIgnorePatterns=/node_modules/` replaces each workspace's own ignore list, so api's repo-truth-lane pins
+ * (invoice-delete-sites.pin, write-off-ledger.pin) run here too, on purpose: they are pins. Pure.
+ */
+export const STATIC_PIN_WORKERS = 4;
+/** Pin workers under the run's jest cap (R-662): a numeric JEST_MAX_WORKERS (the low-memory default is 2) lowers it. */
+export function staticPinWorkers(jestMaxWorkers) {
+  const n = /^[1-9]\d*$/.test(String(jestMaxWorkers ?? "")) ? Number(jestMaxWorkers) : Infinity;
+  return Math.min(STATIC_PIN_WORKERS, n);
+}
+export function planStaticPins({
+  pinFiles,
+  workspaces,
+  excluded = [],
+  workers = STATIC_PIN_WORKERS,
+}) {
+  const byDir = new Map();
+  const add = (file) => {
+    const ws = workspaces.find((w) => file.startsWith(`${w.dir}/`));
+    if (!ws || excluded.includes(ws.name)) return;
+    if (!byDir.has(ws.dir)) byDir.set(ws.dir, { pins: new Set(), serial: new Set() });
+    const rel = file.slice(ws.dir.length + 1);
+    byDir.get(ws.dir)[PIN_FILE_RE.test(file) ? "pins" : "serial"].add(rel);
+  };
+  for (const f of [...pinFiles, ...STATIC_SCAN_SPECS, ...REPO_WIDE_PINS.map((p) => p.file)]) add(f);
+  // "--" ends the array option (see withPins); every flag sits before it.
+  const call = (cwd, flags, paths, specCount) => ({
+    pins: true,
+    staticPins: true,
+    cwd,
+    specCount,
+    argv: ["jest", "--testPathIgnorePatterns=/node_modules/", ...flags, "--", ...paths],
+  });
+  return [...byDir.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([dir, { pins, serial }]) => [
+      ...(pins.size ? [call(dir, [`--maxWorkers=${workers}`], [PIN_SPEC_PATTERN], pins.size)] : []),
+      ...(serial.size ? [call(dir, ["--runInBand"], [...serial].sort(), serial.size)] : []),
+    ]);
+}
+
+/** The run's "+ STATIC PINS" line (pure): spec FILES, not argv entries (R-662: the pattern used to count as 1). */
+export function staticPinsLine(calls) {
+  const n = calls.reduce((sum, c) => sum + (c.specCount ?? 0), 0);
+  const dirs = [...new Set(calls.map((c) => c.cwd))].join(", ");
+  return `+ STATIC PINS: ${n} specs (*.pin.spec + named walkers) run in ${dirs}; other repo-scan tripwires run in CI.`;
+}
+
+/**
+ * The pin, static-pin and by-path source-read calls: plain jest from the call's own workspace. Its status IS the call's
+ * (R-662: a failing pin refuses the push through executePlan; a signal's null is a failure). The pin call is serialized
+ * by its own flags; the by-path call gets a worker cap (pinArgv), put before the paths: a flag appended after the "--"
+ * separator would be read as a path pattern.
+ */
+export function makePinJest({ root, jestMaxWorkers, spawn = spawnAsync }) {
+  return async (c) => {
+    const r = await spawn("npx", pinArgv(c, jestMaxWorkers), {
+      cwd: join(root, c.cwd),
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+    return r.status ?? 1;
+  };
+}
+
+/** Every tracked `*.pin.spec.ts(x)` (repo paths). Throws when git cannot list them: a static push fails closed. */
+export function listPinSpecs(root) {
+  const out = execFileSync("git", ["ls-files", "-z", "--", "*.pin.spec.ts", "*.pin.spec.tsx"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  return out.split("\0").filter(Boolean);
 }
 
 /**
@@ -655,19 +752,9 @@ export async function main() {
     return r.status ?? 1;
   }
 
-  /** The repo-pin and by-path source-read calls: plain jest from the call's own workspace. */
-  async function pinJest(c) {
-    // The pin call is serialized by its own --runInBand; the by-path call gets a worker cap (pinArgv), put before the
-    // paths: a flag appended after the "--" separator would be read as a path pattern.
-    const r = await spawnAsync("npx", pinArgv(c, JEST_MAX_WORKERS), {
-      cwd: join(ROOT, c.cwd),
-      stdio: "inherit",
-      shell: process.platform === "win32",
-    });
-    return r.status ?? 1;
-  }
+  const pinJest = makePinJest({ root: ROOT, jestMaxWorkers: JEST_MAX_WORKERS });
 
-  const scope = decideScope(ROOT);
+  const scope = decideScope(ROOT, process.env, {}, prScopeInput(process.env));
   // FAST VERIFY: the explicit switch (hook-exported RF_VERIFY_MODE=fast) + the branch policy + a
   // computable merge-base. Anything else is the unchanged plan.
   const runMode = chooseRunMode({
@@ -702,6 +789,16 @@ export async function main() {
         `always-run tripwires: @routeflow/pricing tests, @routeflow/api test:repo-truth). ` +
         `FULL_VERIFY=1 runs everything.`,
     );
+    if (scope.prBase) {
+      console.log(
+        `scope: ${scope.workspaces.join(", ")} (pull_request, base ${scope.prBase.slice(0, 7)}); full on push/train`,
+      );
+    }
+    if (scope.importedBy?.length) {
+      console.log(
+        `+ RELATIVE IMPORTERS: ${scope.importedBy.join(", ")} import a changed file by path.`,
+      );
+    }
     if (scope.stale?.length) {
       console.log(
         `+ STALE REPORTS: ${scope.stale.join(", ")} — campaign-check would refuse their report, so ` +
@@ -734,6 +831,16 @@ export async function main() {
     fsRead = reads.specs;
     if (reads.line) console.log(reads.line);
   }
+  // B1 follow-up: a LOCAL static push still runs every *.pin.spec and the named walkers (they see no diff, so no scope narrows them).
+  const staticPins = staticRun
+    ? planStaticPins({
+        pinFiles: listPinSpecs(ROOT),
+        workspaces: loadWorkspaces(ROOT),
+        excluded,
+        workers: staticPinWorkers(JEST_MAX_WORKERS),
+      })
+    : null;
+  if (staticPins?.length) console.log(staticPinsLine(staticPins));
   const plan = planTurboCalls({
     scope,
     excluded,
@@ -743,6 +850,7 @@ export async function main() {
     pins,
     fsRead,
     repoTruth: workspacesWithScript(ROOT, "test:repo-truth").map((w) => w.name),
+    staticPins,
   });
   if (plan.note) console.log(plan.note);
   // Fail fast BEFORE queueing for the slot: a generated Prisma client that predates this checkout's

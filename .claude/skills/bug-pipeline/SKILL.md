@@ -271,6 +271,8 @@ the F13 baseline (measured on the pre-rebuild engine). Trades are made on ledger
 
 **Repro-first and anti-tamper checks (DARK, R4).** Before opening the PR, run `node scripts/fix-revert-probe.mjs` and paste its table in the PR body: at least one test file should read `repro` (fails without the fix, passes with it); `not-repro` means that test does not prove the fix. `node scripts/test-tamper-check.mjs` flags a weakened test (removed assertion, loosened matcher, `.skip`); an intended edit carries `// tamper-ok: <reason>`. Both exit 0 and only report until the flip review.
 
+**Probe marker (enforced).** Every source edit a probe makes by hand (a `return;`, a commented-out guard, a flipped condition) carries the marker `RED-PROBE` in a comment on the edited line, e.g. `return; // RED-PROBE`. The pre-push gate (`scripts/red-probe-guard.mjs`) refuses any push whose net change adds a line with that marker and prints each file:line, so a probe that is never restored cannot ship. Restore the file; there is no override.
+
 ## DO NOT
 
 - Do not fork the engine — `mode` is the only divergence point; a hand-edited engine copy drifts silently.

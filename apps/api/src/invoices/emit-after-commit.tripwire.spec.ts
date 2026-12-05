@@ -11,9 +11,40 @@ import * as ts from "typescript";
  * (common/after-commit.ts). Credit notes already emit outside the tx (B343); this pins that.
  */
 const SRC = path.resolve(__dirname, "..");
-// withPaymentEditRef (row 752, payment-edit-ref.ts) opens updatePayment's withAfterCommit under the payment-ref lock
-const TX_OPENERS = /(^|\.)(tenantTransaction|\$transaction|withAfterCommit|withPaymentEditRef)$/;
+// withPaymentEditRef (row 752, payment-edit-ref.ts) opens updatePayment's withAfterCommit under the payment-ref lock;
+// runCheckStatusTx (W-1473 C3, check-bounce.ts) opens setCheckStatus's withAfterCommit under the check's customer lock
+const TX_OPENERS =
+  /(^|\.)(tenantTransaction|\$transaction|withAfterCommit|withPaymentEditRef|runCheckStatusTx)$/;
 const DIRECT_EMIT = /(^|\.)gateway\.emit\w+$/;
+
+/** The folders a payments body may live in: invoices/ today, payments/ once C1b moves it (db-path-gate.spec GUARDED). */
+const GUARDED = ["invoices", "payments"];
+
+/** Every non-spec .ts file under the guarded folders, as "<folder>/<rel>" with "/" separators. */
+function invoicesSources(dirs = GUARDED.map((d) => path.join(SRC, d))): string[] {
+  const out: string[] = [];
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue; // payments/ does not exist until C1b
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) out.push(...invoicesSources([p]));
+      else if (/\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name))
+        out.push(path.relative(SRC, p).replace(/\\/g, "/"));
+    }
+  }
+  return out.sort();
+}
+
+// Hygiene C1a: every invoices and payments source file, not a hand list, so a moved body stays scanned.
+const SCAN_LIST = [...invoicesSources(), "credit-notes/credit-notes.service.ts"];
+
+/** Matches of `re` summed over every guarded source file (a body may move between them; the total may not drop). */
+function invoicesTotal(re: RegExp): number {
+  return invoicesSources().reduce(
+    (n, rel) => n + (fs.readFileSync(path.join(SRC, rel), "utf8").match(re)?.length ?? 0),
+    0,
+  );
+}
 
 /** Every direct `gateway.emit*` call that sits inside a tx-opener's function argument. */
 function emitsInsideTx(fileName: string, text: string): string[] {
@@ -56,28 +87,48 @@ describe("#2175 tripwire: no gateway.emit* inside a transaction callback", () =>
     for (const src of clean) expect(emitsInsideTx("control.ts", src)).toEqual([]);
   });
 
-  it.each([
-    "invoices/invoices.service.ts",
-    "invoices/payment-void-tx.ts",
-    "credit-notes/credit-notes.service.ts",
-  ])("%s has no direct emit inside a transaction callback", (rel) => {
+  it.each(SCAN_LIST)("%s has no direct emit inside a transaction callback", (rel) => {
     expect(emitsInsideTx(rel, fs.readFileSync(path.join(SRC, rel), "utf8"))).toEqual([]);
   });
 
+  it("the scan list is every invoices file with withAfterCommit(", () => {
+    const opensAfterCommit = invoicesSources().filter((rel) =>
+      /withAfterCommit\(/.test(fs.readFileSync(path.join(SRC, rel), "utf8")),
+    );
+    expect(opensAfterCommit.length).toBeGreaterThanOrEqual(2);
+    expect(opensAfterCommit.filter((rel) => !SCAN_LIST.includes(rel))).toEqual([]);
+  });
+
   it("never passes vacuously: the queued sites exist, and credit notes still emit (after the tx)", () => {
-    const inv = fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8");
     const cn = fs.readFileSync(path.join(SRC, "credit-notes/credit-notes.service.ts"), "utf8");
-    // recordPayment, updatePayment, deletePayment, deleteInvoice, setCheckStatus x2, recordDeliveryPaymentInTx
-    // (voidPayment's emit moved verbatim to payment-void-tx.ts, SA-762r: voidPaymentInTx, queued on the caller's after)
-    const voidTx = fs.readFileSync(path.join(SRC, "invoices/payment-void-tx.ts"), "utf8");
-    expect(inv.match(/after\.defer\(this\.gateway\)\.emitInvoiceUpdated\(/g)).toHaveLength(7);
-    expect(voidTx.match(/after\.defer\(deps\.gateway\)\.emitInvoiceUpdated\(/g)).toHaveLength(1);
+    // Totals over every invoices file, `this.` and `deps.` receivers alike (hygiene C1a): a body moved out of
+    // invoices.service.ts by the SA-065 recipe keeps its count. A total may never drop.
+    // recordPayment, updatePayment, deleteInvoice, setCheckStatus x2, recordDeliveryPaymentInTx (6, in invoices.service.ts
+    // today) + voidPaymentInTx (1, payment-void-tx.ts, SA-762r, queued on the caller's after; deletePayment emits through
+    // it since W-1503 H-3)
+    const deferRe = /after\.defer\((?:this|deps)\.gateway\)\.emitInvoiceUpdated\(/g;
+    expect(invoicesTotal(deferRe)).toBe(7);
     // + voidPayment's wrapper (lock, window check, then voidPaymentInTx on the same `after`)
-    expect(inv.match(/withAfterCommit\(this\.prisma, async \(tx, after\) =>/g)).toHaveLength(5);
+    expect(invoicesTotal(/withAfterCommit\((?:this|deps)\.prisma, async \(tx, after\) =>/g)).toBe(
+      4,
+    );
+    // + setCheckStatus (W-1473 C3): its transaction is opened by runCheckStatusTx, a TX_OPENER above
+    expect(
+      invoicesTotal(
+        /runCheckStatusTx\((?:this|deps)\.prisma, args, async \(tx, after, bounce\) =>/g,
+      ),
+    ).toBe(1);
+    const bounceOpener =
+      "checkBounce.runCheckStatusTx(p, a, async (tx, after, bounce) => { this.gateway.emitInvoiceUpdated(t, p); });";
+    expect(emitsInsideTx("control.ts", bounceOpener)).toHaveLength(1);
     // + updatePayment (row 752): its transaction is opened by withPaymentEditRef, a TX_OPENER above
     expect(
-      inv.match(/withPaymentEditRef\(this\.prisma, ids, dto, opts, async \(tx, after, edit\) =>/g),
-    ).toHaveLength(1);
+      invoicesTotal(
+        /withPaymentEditRef\((?:this|deps)\.prisma, ids, dto, opts, async \(tx, after, edit\) =>/g,
+      ),
+    ).toBe(1);
+    // the receiver-agnostic patterns count the moved form (`deps.`) too
+    expect("after.defer(deps.gateway).emitInvoiceUpdated(".match(deferRe)).toHaveLength(1);
     const editOpener =
       "withPaymentEditRef(p, i, d, o, async (tx, after, edit) => { this.gateway.emitInvoiceUpdated(t, p); });";
     expect(emitsInsideTx("control.ts", editOpener)).toHaveLength(1);

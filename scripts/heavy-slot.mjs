@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ensureGitHooks } from "./lib/check-git-hooks.mjs";
 import {
+  DEFAULT_MAX_HOLD_MIN,
   HeavySlotTimeout,
   INSTALL_FLOOR_EXIT_CODE,
   InstallFloorError,
@@ -22,6 +23,7 @@ import {
   unslottedReason,
   withHeavySlot,
 } from "./lib/heavy-slot.mjs";
+import { formatSeatStatus, locksDir, verifyCap } from "./lib/verify-seats.mjs";
 
 const USAGE = `heavy-slot.mjs — one heavy local job at a time per host
 
@@ -30,7 +32,7 @@ Usage:
   node scripts/heavy-slot.mjs status
 
 Env: RF_HEAVY_SLOT_DIR, RF_HEAVY_SLOTS (default 1), RF_HEAVY_SLOT_MAX_WAIT_MIN (default 720),
-     RF_HEAVY_SLOT_MAX_HOLD_MIN (default 180), RF_HEAVY_SLOT=off (run unguarded, loud warning), CI (no slot).
+     RF_HEAVY_SLOT_MAX_HOLD_MIN (default ${DEFAULT_MAX_HOLD_MIN}), RF_HEAVY_SLOT=off (run unguarded, loud warning), CI (no slot).
 `;
 
 /** { help } | { status } | { label, branch, cmd, args }; throws on bad usage. */
@@ -89,6 +91,8 @@ export async function main(
   }
   if (cli.status) {
     console.log(formatStatus(resolveDir()));
+    const { cap, source } = verifyCap({ env: process.env });
+    console.log(formatSeatStatus({ dir: locksDir(process.env), cap, capSource: source }));
     return 0;
   }
   const refusal = bareNpmReason(cli.cmd, cli.args);
