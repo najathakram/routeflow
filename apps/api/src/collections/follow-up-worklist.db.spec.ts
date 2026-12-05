@@ -162,6 +162,19 @@ describeDb(
         dueDate: new Date(Date.UTC(2026, 11, 4) - (n % 200) * 86_400_000),
       }));
       await prisma.invoice.createMany({ data: rows });
+      // Other tenants' paid rows, so this tenant is a real minority of the table and the tenantId index is selective
+      const noise = await seedTenant("noise");
+      await prisma.invoice.createMany({
+        data: Array.from({ length: 45_000 }, (_, n) => ({
+          tenantId: noise.tenantId,
+          customerId: noise.customerId,
+          invoiceNumber: `INV-W1490-${RUN}-noise-${n}`,
+          status: "PAID" as const,
+          subtotal: 10,
+          total: 10,
+          dueDate: new Date(Date.UTC(2026, 10, 1)),
+        })),
+      });
       await prisma.$executeRaw`ANALYZE "Invoice"`;
       // Capture the reader's own SQL, then EXPLAIN it (the reader maps rows, so the spy returns none)
       let captured: Prisma.Sql | undefined;
@@ -179,6 +192,8 @@ describeDb(
       const text = plan.map((p) => p["QUERY PLAN"]).join("\n");
       console.log(`W-1490 C1 EXPLAIN at 5,000 open invoices (qa tenant):\n${text}`);
       const ms = Number(/Execution Time: ([\d.]+) ms/.exec(text)?.[1] ?? Number.NaN);
+      expect(text).toMatch(/Index (Only )?Scan|Bitmap Index Scan/);
+      expect(text).not.toMatch(/Seq Scan on "?Invoice"?/);
       expect(ms).toBeLessThan(1000); // one bounded read of a page, not a runaway pass
       const page = await followUpWorklist({ db: prisma, policies }, s.tenantId, { now: NOW });
       expect(page.rows).toHaveLength(10);
