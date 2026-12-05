@@ -228,7 +228,7 @@ import {
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
-import { writtenOffInvoiceOf } from "./written-off-rule";
+import { bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
 import { newInvoiceText, resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
@@ -2106,7 +2106,7 @@ export class InvoicesService {
       // B1607: a WRITTEN_OFF invoice is never restated (its ledger must keep equalling what it owes). The order edit
       // refuses first under its Order lock; this is the writer's own guard, for a write-off that committed between that
       // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
-      if (await writtenOffInvoiceOf(db, orderId)) return null;
+      if (await bailOnWrittenOff(db, orderId, this.logger)) return null; // logged, ids only
       await relinkExactPairs(db, orderId); // B1659 R4: under the R-1 locks (inOrderBillingTx below); never in loadResyncInputs
       const loaded = await loadResyncInputs(db, orderId);
       if (!loaded) return null;
