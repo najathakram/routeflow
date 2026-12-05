@@ -1,3 +1,4 @@
+import { ForbiddenException } from "@nestjs/common";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -34,7 +35,7 @@ describe("FollowUpController", () => {
 
   it("refuses a request with no tenant context", async () => {
     const c = new FollowUpController(prisma(null) as never, policies as never);
-    await expect(c.list({})).rejects.toThrow(/tenant/);
+    await expect(c.list({})).rejects.toThrow(ForbiddenException);
     expect(mocked).not.toHaveBeenCalled();
   });
 

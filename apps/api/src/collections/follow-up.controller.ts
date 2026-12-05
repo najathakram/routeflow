@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from "@nestjs/common";
+import { Controller, ForbiddenException, Get, Query, UseGuards } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
@@ -29,7 +29,7 @@ export class FollowUpController {
   @Get("follow-up")
   async list(@Query() query: FollowUpListDto): Promise<FollowUpPage> {
     const tenantId = this.prisma.getTenantId();
-    if (!tenantId) throw new Error("the follow-up list needs a tenant context");
+    if (!tenantId) throw new ForbiddenException("the follow-up list needs a tenant context");
     return followUpWorklist(
       {
         db: this.prisma,
