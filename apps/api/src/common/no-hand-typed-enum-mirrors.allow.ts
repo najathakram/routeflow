@@ -190,7 +190,6 @@ apps/web/app/(dashboard)/finance/reports/page.tsx | TxnStatus | 1 | pending:B5 |
 apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersTab.tsx | PurchaseOrderStatus | 1 | pending:B5 | chain {SENT,PARTIAL,RECEIVED}
 apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx | StockCountStatus | 1 | pending:B5 | object {OPEN,REVIEW,COMMITTED,DISCARDED}
 apps/web/app/(dashboard)/inventory/stock-counts/page.tsx | StockCountStatus | 1 | pending:B5 | object {OPEN,REVIEW,COMMITTED,DISCARDED}
-apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx | InvoiceStatus | 1 | pending:B5 | object {SENT,VIEWED,PARTIAL,PAID,VOID,OVERDUE,WRITTEN_OFF} (moved from page.tsx, C-2)
 apps/web/app/(dashboard)/invoices/[id]/page.tsx | CheckStatus | 1 | pending:B5 | object {RECORDED,DEPOSITED,CLEARED,BOUNCED}
 apps/web/app/(dashboard)/invoices/[id]/page.tsx | InvoiceStatus | 1 | pending:B5 | chain {SENT,VIEWED,PARTIAL,PAID,VOID,OVERDUE,WRITTEN_…
 apps/web/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm.tsx | RecurringFrequency | 1 | pending:B5 | union {WEEKLY,BIWEEKLY,MONTHLY}
