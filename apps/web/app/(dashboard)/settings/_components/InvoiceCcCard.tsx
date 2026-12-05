@@ -57,7 +57,7 @@ export function InvoiceCcCard() {
           toast({
             variant: "error",
             title: "Couldn't save the invoice copy list",
-            description: e?.response?.data?.message,
+            description: saveErrorText(e?.response?.status),
           }),
       },
     );
@@ -141,4 +141,13 @@ export function InvoiceCcCard() {
       </div>
     </Card>
   );
+}
+
+/** Our own words for a failed save (no server text is shown, B986). */
+function saveErrorText(status: unknown): string {
+  if (status === 400) {
+    return "Each entry must be one email address (no names, commas or spaces), and at most 3 can be copied.";
+  }
+  if (status === 403) return "Only an account admin can change who is copied on invoices.";
+  return "Please try again.";
 }

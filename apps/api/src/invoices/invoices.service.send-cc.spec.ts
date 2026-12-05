@@ -83,7 +83,11 @@ describe("InvoicesService.sendEmail - CC list (IF-8b)", () => {
   beforeEach(async () => {
     config = {};
     prisma = createMockPrisma();
-    sendInvoice = jest.fn().mockResolvedValue({ delivered: true });
+    // the transport reports the CC addresses it took (IF-8b, R-1766 MF1); by default every one asked for
+    sendInvoice = jest.fn(async (p: { cc?: string[] }) => ({
+      delivered: true,
+      ...(p.cc?.length ? { ccDelivered: p.cc } : {}),
+    }));
     const creditNotes = {
       settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
       autoApplyOldestCreditsInTx: jest
@@ -166,6 +170,28 @@ describe("InvoicesService.sendEmail - CC list (IF-8b)", () => {
     expect(customerCall().cc).toEqual(["owner@shop.test", "books@shop.test"]);
     expect(res).toMatchObject({ success: true, sentTo: "buyer@acme.test" });
     expect((res as any).ccTo).toEqual(["owner@shop.test", "books@shop.test"]);
+  });
+
+  it("R-1766 MF1: an address the transport refused is not named as copied", async () => {
+    config["invoice.ccRecipients"] = LIST;
+    sendInvoice.mockResolvedValueOnce({ delivered: true, ccDelivered: ["owner@shop.test"] });
+    const res = await service.sendEmail(INVOICE_ID, undefined, "final", "u-ops", PRESSED);
+    expect(customerCall().cc).toEqual(["owner@shop.test", "books@shop.test"]);
+    expect((res as any).ccTo).toEqual(["owner@shop.test"]);
+  });
+
+  it("R-1766 MF1: a send that went out without any cc (a retry without cc) carries no ccTo", async () => {
+    config["invoice.ccRecipients"] = LIST;
+    sendInvoice.mockResolvedValueOnce({ delivered: true, ccDelivered: [] });
+    const res = await service.sendEmail(INVOICE_ID, undefined, "final", "u-ops", PRESSED);
+    expect(res).not.toHaveProperty("ccTo");
+  });
+
+  it("R-1766: staff typed another To: the customer on file is dropped from CC as well", async () => {
+    config["invoice.ccRecipients"] = JSON.stringify(["buyer@acme.test", "books@shop.test"]);
+    await service.sendEmail(INVOICE_ID, "other@elsewhere.test", "final", "u-ops", PRESSED);
+    expect(customerCall().to).toBe("other@elsewhere.test");
+    expect(customerCall().cc).toEqual(["books@shop.test"]);
   });
 
   it("no list saved: today's email, no cc key at all", async () => {

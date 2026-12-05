@@ -27,6 +27,7 @@ export function EmailInvoiceAction({
   loading,
   onSend,
   ccRecipients,
+  ccPending,
   to,
 }: {
   sendState?: InvoiceSendState | null;
@@ -37,6 +38,8 @@ export function EmailInvoiceAction({
   onSend: (ccRemove?: string[]) => void;
   /** IF-8b: the business CC list (the api drops the customer's own address too, so `to` is left out here as well). */
   ccRecipients?: readonly string[];
+  /** R-1766: the CC line is still being read; the send waits so it never carries a list staff did not see. */
+  ccPending?: boolean;
   /** The customer's address this send goes to. */
   to?: string | null;
 }) {
@@ -73,6 +76,7 @@ export function EmailInvoiceAction({
         leftIcon={<Send className="h-3.5 w-3.5" />}
         onClick={() => (asksFirst ? setAsking(true) : onSend())}
         loading={loading}
+        disabled={ccPending}
       >
         {copy.action}
       </Button>

@@ -2094,6 +2094,7 @@ export default function InvoiceDetailPage() {
                 onSend={handleSend}
                 ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
                 to={invoice.customer?.email}
+                ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
               />
             )}
             {canSendReminder({ status, balanceDue }) && (

@@ -3293,6 +3293,7 @@ export class InvoicesService {
       staffSend: opts?.staffCc !== undefined,
       remove: opts?.staffCc?.remove,
       to: recipientEmail,
+      also: inv.customer?.email,
     });
     if (cc.length > 0) Object.assign(emailPayload, { cc });
     const sendResult = await this.emailService.sendInvoice(emailPayload);
@@ -3363,7 +3364,8 @@ export class InvoicesService {
       success: true,
       sentTo: recipientEmail,
       ...(copy.copiedTo ? { copiedTo: copy.copiedTo } : {}),
-      ...(cc.length > 0 ? { ccTo: cc } : {}),
+      // R-1766 MF1: only the CC addresses a server took, never the list the send asked for
+      ...(sendResult.ccDelivered?.length ? { ccTo: sendResult.ccDelivered } : {}),
       ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
       ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
     };

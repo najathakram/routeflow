@@ -103,3 +103,20 @@ describe("resolveInvoiceCc (IF-8b)", () => {
     ]);
   });
 });
+
+describe("resolveInvoiceCc: the customer on file (R-1766)", () => {
+  it("staff typed another To: the address on file is dropped too, case aside", async () => {
+    const svc = {
+      get: jest.fn(async (k: string) =>
+        k === "invoice.ccRecipients" ? JSON.stringify(["Buyer@Acme.test", "books@shop.com"]) : null,
+      ),
+    };
+    expect(
+      await resolveInvoiceCc(svc, {
+        staffSend: true,
+        to: "other@elsewhere.test",
+        also: "buyer@acme.test",
+      }),
+    ).toEqual(["books@shop.com"]);
+  });
+});

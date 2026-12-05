@@ -228,7 +228,7 @@ export function SendInvoiceModal({
             ) : (
               <button
                 onClick={handleSendEmail}
-                disabled={sendInvoiceEmail.isPending}
+                disabled={sendInvoiceEmail.isPending || invoiceCc.isLoading} // R-1766: not before the CC line is read
                 className="flex w-full items-center gap-3 rounded-xl border border-surface-border bg-white px-4 py-3 text-left transition-colors hover:bg-surface-raised disabled:opacity-50"
               >
                 <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-raised">

@@ -14,7 +14,7 @@ import {
  */
 export async function resolveInvoiceCc(
   svc: { get(key: string): Promise<string | null> },
-  p: { staffSend: boolean; remove?: readonly string[]; to: string },
+  p: { staffSend: boolean; remove?: readonly string[]; to: string; also?: string | null },
 ): Promise<string[]> {
   try {
     if (!p.staffSend && !readCcAutomaticSends(await svc.get(INVOICE_CC_AUTOMATIC_CONFIG_KEY))) {
@@ -22,6 +22,7 @@ export async function resolveInvoiceCc(
     }
     const list = readStoredCcRecipients(await svc.get(INVOICE_CC_RECIPIENTS_CONFIG_KEY));
     const drop = new Set<string>([p.to.trim().toLowerCase()]);
+    if (p.also) drop.add(p.also.trim().toLowerCase()); // R-1766: the customer on file, when staff typed another To
     if (p.staffSend) for (const r of p.remove ?? []) drop.add(String(r).trim().toLowerCase());
     return list.filter((a) => !drop.has(a.toLowerCase()));
   } catch {
