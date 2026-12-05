@@ -40,7 +40,7 @@ describe("po charge writer sites", () => {
     const body = svc.slice(svc.indexOf("async createPoCharge"), svc.indexOf("async voidPoCharge"));
     expect(body).toContain("poChargeKeyScope(poId)");
     expect(body).toContain("saveOrThrow(");
-    expect(body).not.toMatch(/idem.save(/);
+    expect(body).not.toContain("idem.save(");
     const writer = strip(read("po-charge-writer.ts"));
     expect(writer).not.toMatch(/idempotenc/i);
     const migrations = path.resolve(__dirname, "../../prisma/migrations");
