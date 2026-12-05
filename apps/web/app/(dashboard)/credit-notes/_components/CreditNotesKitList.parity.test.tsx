@@ -1,5 +1,6 @@
 import * as React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
 import CreditNotesKitList, {
   type CreateCreditNoteModalProps,
   type StatTileProps,
@@ -15,6 +16,9 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: (url: string) => window.history.replaceState(null, "", url) }),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => mockDenied }));
 
 const useCreditNotes = jest.fn();
 jest.mock("@/lib/api/credit-notes", () => ({
@@ -75,6 +79,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/credit-notes");
   push.mockClear();
   modalProps.length = 0;
+  mockDenied = [];
   useCreditNotes.mockReset();
   useCreditNotes.mockReturnValue({
     data: { data: NOTES, meta: { total: 45, totalPages: 3, page: 1, limit: 20 } },
@@ -139,7 +144,7 @@ describe("credit notes kit list parity", () => {
   it("opens the handed-in create modal from the header button", () => {
     renderList();
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getAllByRole("button", { name: /New credit note/ })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /New credit memo/ })[0]!);
     expect(screen.getByRole("dialog")).toHaveTextContent("create");
   });
 
@@ -148,5 +153,46 @@ describe("credit notes kit list parity", () => {
     for (const header of screen.getAllByRole("columnheader")) {
       expect(header).not.toHaveAttribute("aria-sort");
     }
+  });
+
+  // B1659/B1660 beta F1-F3 (legacy parity: the create button is gated and worded as on the legacy page).
+  it("words the create button 'New credit memo', as the legacy page and the modal do", () => {
+    renderList();
+    expect(screen.getAllByRole("button", { name: "New credit memo" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /New credit note/ })).toBeNull();
+  });
+
+  it("hides the create button from a user denied both memo modes (header and empty state)", () => {
+    mockDenied = ["FINANCE"];
+    renderList();
+    expect(screen.queryByRole("button", { name: /New credit memo/ })).toBeNull();
+    useCreditNotes.mockReturnValue({
+      data: { data: [], meta: { total: 0, totalPages: 1, page: 1, limit: 20 } },
+      isLoading: false,
+      isError: false,
+    });
+    renderList();
+    expect(screen.queryByRole("button", { name: /New credit memo/ })).toBeNull();
+  });
+
+  it("disables the create button in a read-only workspace", () => {
+    render(
+      <ReadOnlyGateProvider view={{ status: "READ_ONLY" } as never}>
+        <CreditNotesKitList StatTile={StatTile} CreateCreditNoteModal={CreateCreditNoteModal} />
+      </ReadOnlyGateProvider>,
+    );
+    for (const b of screen.getAllByRole("button", { name: "New credit memo" })) {
+      expect(b).toBeDisabled();
+    }
+  });
+
+  it("pins the empty and error text to the viewport width, not the scrolling table", () => {
+    useCreditNotes.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+    renderList();
+    const pin = screen.getByTestId("kit-empty-pin");
+    expect(pin).toHaveTextContent("Failed to load credit notes");
+    expect(pin.className).toContain("sticky");
+    expect(pin.className).toContain("left-0");
+    expect(pin.className).toContain("100vw");
   });
 });

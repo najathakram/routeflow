@@ -13,6 +13,8 @@ import {
   type CreditNote,
 } from "@/lib/api/credit-notes";
 import { fmt, todayLocalIso } from "@/lib/formatting";
+import { WriteButton } from "@/lib/read-only-gate";
+import { useCreditMemoModes } from "./CreditMemoForm";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { ListPager } from "@/components/list-kit/ListPager";
 import { ListShell } from "@/components/list-kit/ListShell";
@@ -94,6 +96,8 @@ export default function CreditNotesKitList({
   const [dateTo, setDateTo] = React.useState("");
   const [limit, setLimit] = React.useState(20);
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
+  const modes = useCreditMemoModes();
+  const canCreate = modes.products || modes.amount; // same rule as the legacy page
 
   const { data, isLoading, isError } = useCreditNotes({
     status: statusFilter || undefined,
@@ -283,7 +287,17 @@ export default function CreditNotesKitList({
     </div>
   );
 
-  const emptyState = isError ? (
+  // F3: the table is wider than a phone, so the empty and error text sticks to the left edge at the
+  // viewport's width instead of centring across the scrolling table.
+  const pinToViewport = (node: React.ReactNode) => (
+    <div
+      data-testid="kit-empty-pin"
+      className="sticky left-0 mx-auto w-[calc(100vw-3rem)] max-w-full"
+    >
+      {node}
+    </div>
+  );
+  const emptyBody = isError ? (
     <span className="text-sm text-danger">Failed to load credit notes. Please try again.</span>
   ) : hasActiveFilters ? (
     <EmptyState
@@ -302,12 +316,15 @@ export default function CreditNotesKitList({
       title="No credit notes yet"
       description="Issue a credit note to refund or adjust a customer's balance."
       action={
-        <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-          New credit note
-        </Button>
+        canCreate ? (
+          <WriteButton size="sm" onClick={() => setIsCreateOpen(true)}>
+            New credit memo
+          </WriteButton>
+        ) : undefined
       }
     />
   );
+  const emptyState = pinToViewport(emptyBody);
 
   return (
     <>
@@ -318,12 +335,14 @@ export default function CreditNotesKitList({
               title="Credit notes"
               subtitle="Issued from returns, disputes and manual adjustments, applied against invoices automatically."
               action={
-                <Button
-                  leftIcon={<Plus className="h-4 w-4" />}
-                  onClick={() => setIsCreateOpen(true)}
-                >
-                  New credit note
-                </Button>
+                canCreate ? (
+                  <WriteButton
+                    leftIcon={<Plus className="h-4 w-4" />}
+                    onClick={() => setIsCreateOpen(true)}
+                  >
+                    New credit memo
+                  </WriteButton>
+                ) : undefined
               }
             />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
