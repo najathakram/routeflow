@@ -12,6 +12,7 @@ import { judge } from "./judge.mjs";
 import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
 import { runRecord, allowCarry } from "./record.mjs";
+import { mergeCommit } from "./merge-ref.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -141,6 +142,7 @@ ${t}`)
     unclaim();
     return { ran: true, posted: false, reason: `bad rows: ${String(e.message).slice(0, 200)}` };
   }
+  const built = mergeCommit({ n, head }, (a) => sh("git", a, { cwd: ROOT })); // the merge result CI tests
   const treeName = `beta-${n}-${head.slice(0, 10)}`;
   const tree = path.resolve(ROOT, "..", "wt", treeName);
   const outDir = path.join(ROOT, "local-assets/beta", n, head);
@@ -148,7 +150,7 @@ ${t}`)
   must(
     sh(
       "node",
-      [path.join(ROOT, "scripts/fleet/session-tree.mjs"), treeName, "--at", head, "--install"],
+      [path.join(ROOT, "scripts/fleet/session-tree.mjs"), treeName, "--at", built.sha, "--install"],
       { cwd: ROOT },
     ),
     "session-tree",
@@ -208,7 +210,13 @@ ${t}`)
     );
     if (code === 3) {
       requeue();
-      return { ran: true, posted: false, reason: "stale image" };
+      return {
+        ran: true,
+        posted: false,
+        reason: "stale image",
+        built: built.kind,
+        builtSha: built.sha,
+      };
     }
     const flow = readFileSync(path.join(outDir, "flow.log"), "utf8")
       .split("\n")
@@ -229,13 +237,15 @@ ${t}`)
         {
           n,
           head,
-          line1: runLine({ n, head, host, verdict: res.verdict }),
+          line1: runLine({ n, head, host, verdict: res.verdict, built }),
           findings: res.findings,
           dir: outDir,
         },
         deps,
       ),
       verdict: res.verdict,
+      built: built.kind,
+      builtSha: built.sha,
     };
   } finally {
     sh("npm", ["run", "local:down"], { cwd: tree });
