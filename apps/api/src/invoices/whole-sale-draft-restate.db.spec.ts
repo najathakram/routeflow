@@ -72,7 +72,10 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
   const num = (v: unknown) => Number(v);
 
   /** The sale: order + one DRAFT invoice, target line at `startPieces`, creation SALE rows booked. */
-  async function seed(label: string, opts: { delivered?: boolean; startPieces?: number } = {}) {
+  async function seed(
+    label: string,
+    opts: { delivered?: boolean; startPieces?: number; legacyLinks?: boolean } = {},
+  ) {
     const { prisma, tenantCtx } = h;
     const startPieces = opts.startPieces ?? 1;
     tenantSeq += 1;
@@ -207,6 +210,12 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
       },
       include: { items: true },
     });
+    // A legacy invoice row carries no orderItemId: the back-sync matches it to its order line by product.
+    if (opts.legacyLinks)
+      await prisma.invoiceItem.updateMany({
+        where: { invoiceId: invoice.id },
+        data: { orderItemId: null },
+      });
     const baseItem = invoice.items.find((i: any) => i.orderItemId === baseLine.id)!;
     const targetItem = invoice.items.find((i: any) => i.orderItemId === targetLine.id)!;
     /** One save of the DRAFT with the target line at `pieces`. */
@@ -487,5 +496,18 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
     expect(num(line.subtotal)).toBe(25 * PIECE);
     expect(num(line.invoicedQty)).toBe(25);
     expect(num((await s.orderNow()).total)).toBe(BASE_PRICE + 25 * PIECE);
+  });
+
+  it("T10 R2 resolves a legacy row (no orderItemId) like the back-sync does: an unchanged DELIVERED save is not refused", async () => {
+    const s = await seed("t10", { delivered: true, startPieces: 25, legacyLinks: true });
+    await s.saveTarget(25); // red before the fix: 409 LINE_ALREADY_DELIVERED (the row is not matched by orderItemId)
+    expect(num((await s.orderTarget()).qty)).toBe(25);
+  });
+
+  it("T11 R2 still refuses a real cut on a legacy row (matched by product)", async () => {
+    const s = await seed("t11", { delivered: true, startPieces: 25, legacyLinks: true });
+    const err: any = await s.saveTarget(5).catch((e) => e);
+    expect(err?.getResponse?.()).toMatchObject({ code: "LINE_ALREADY_DELIVERED" });
+    expect(num((await s.orderTarget()).qty)).toBe(25);
   });
 });
