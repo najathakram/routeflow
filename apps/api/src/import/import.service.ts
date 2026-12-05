@@ -134,11 +134,7 @@ import {
   type ImportRestrictedLine,
 } from "./import-restriction-marker";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import {
-  PACK_COST_ABOVE_PIECE_WARNING,
-  packCostAbovePieceCount,
-  withImportPackReading,
-} from "./import-pack-reading";
+import { packCostAbovePieceCount, withImportPackReading } from "./import-pack-reading";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
 import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
@@ -3056,6 +3052,7 @@ export class ImportService {
             changes,
             values: parsed.values,
             regroup,
+            flagged: await this.productsService.unitsPricesFlagged?.(),
           });
           rowWarnings.push(...notes.warnings);
           if (notes.costAbove) packCostAbovePiece += 1;

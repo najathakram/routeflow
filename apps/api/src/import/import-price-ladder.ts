@@ -73,9 +73,11 @@ export async function updatePriceLadder(
     changes: Row;
     typed: ReadonlySet<string>;
     regroup: boolean;
+    /** the units-and-prices flag, as update() reads it: on, a tier that follows the Rate is stored blank (Auto) */
+    flagged?: boolean;
   },
 ): Promise<{ moved: Planned; warnings: string[] }> {
-  const { tenantId, existing, changes, typed, regroup } = input;
+  const { tenantId, existing, changes, typed, regroup, flagged } = input;
   if (!("pricePerUnit" in changes)) return { moved: {}, warnings: [] };
   const rate = roundMoney(Number(changes.pricePerUnit));
   const familyId = existing.parentProductId as string | null | undefined;
@@ -87,13 +89,17 @@ export async function updatePriceLadder(
           id: existing.id as string,
           familyId,
           dto: prices(changes) as never,
-          flagged: false,
+          flagged: flagged === true,
         })
       : {};
   const moved: Planned = {};
   // `from` is the price the tier reads today (the grid's reading: blank, 0 or Auto follows the Rate), not the raw column
   for (const col of Object.keys(moves)) {
-    moved[col] = { from: packTierPrice(existing, Number(col.slice(-1)) as PriceTier), to: rate };
+    // `to` is what update() stores: the new Rate, or 0.00 (Auto) when the flag is on
+    moved[col] = {
+      from: packTierPrice(existing, Number(col.slice(-1)) as PriceTier),
+      to: roundMoney(Number(moves[col])),
+    };
   }
   const after = {
     ...prices(existing),
@@ -183,9 +189,9 @@ const catalogOf = (db: Db) => db.forTenant() as Pick<CatalogTx, "product" | "pro
 /** Everything an UPDATE row says about its prices and pack beyond its own cells (S2, B1580). */
 export async function updateRowNotes(
   db: Db,
-  input: { existing: Row; changes: Row; values: Row; regroup: boolean },
+  input: { existing: Row; changes: Row; values: Row; regroup: boolean; flagged?: boolean },
 ): Promise<{ warnings: string[]; moved: Planned; costAbove: boolean }> {
-  const { existing, changes, values, regroup } = input;
+  const { existing, changes, values, regroup, flagged } = input;
   const intro =
     "unitsPerBox" in changes
       ? packIntroWarnings(existing, changes)
@@ -198,6 +204,7 @@ export async function updateRowNotes(
     changes,
     typed,
     regroup,
+    flagged,
   });
   return {
     warnings: [

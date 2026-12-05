@@ -261,6 +261,11 @@ export class ProductsService {
    * a tenant that never touches MSRP. Callers only invoke this when the DTO
    * actually carries an `msrp` key.
    */
+  /** The tenant's units-and-prices flag, read as update() reads it (the products import previews the same tiers). */
+  async unitsPricesFlagged(): Promise<boolean> {
+    return this.unitsPricesV2.isOn(this.entitlements, this.prisma.getTenantId());
+  }
+
   async assertMsrpAllowed(): Promise<void> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) return; // no tenant context (e.g. SUPER_ADMIN) — nothing to gate

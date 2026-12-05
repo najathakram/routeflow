@@ -18,6 +18,7 @@ import { CustomersService } from "../customers/customers.service";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
 import { ProductsService } from "../products/products.service";
+import { UnitsPricesV2FlagCache } from "../products/new-product-tiers";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
@@ -47,6 +48,8 @@ describeDb("B1580: a products-import Rate write and the tiers it leaves (real Po
   let importService: ImportService;
   let tenantId: string;
   const pricingMode = "off";
+  let unitsV2On = false; // flag.units_prices_v2, per test
+  let productsService: ProductsService;
 
   beforeAll(async () => {
     requireLocalDatabaseUrl();
@@ -92,7 +95,9 @@ describeDb("B1580: a products-import Rate write and the tiers it leaves (real Po
         {
           provide: EntitlementsService,
           useValue: {
-            hasFlag: jest.fn(async (_t: string, k: string) => k !== "flag.units_prices_v2"),
+            hasFlag: jest.fn(async (_t: string, k: string) =>
+              k === "flag.units_prices_v2" ? unitsV2On : true,
+            ),
           },
         },
         { provide: PlanCatalogService, useValue: { upgradeTargetForFlag: jest.fn() } },
@@ -108,6 +113,7 @@ describeDb("B1580: a products-import Rate write and the tiers it leaves (real Po
       ],
     }).compile();
     importService = module.get(ImportService);
+    productsService = module.get(ProductsService);
   });
 
   afterAll(async () => {
@@ -224,5 +230,36 @@ describeDb("B1580: a products-import Rate write and the tiers it leaves (real Po
         after.priceTier5,
       ].map(Number),
     ).toEqual([22, 22, 22, 22, 22]);
+  });
+
+  it("flag.units_prices_v2 ON, Rate changed: the preview lists the tiers as the write stores them (Auto, 0.00), never 22 over a stored 0.00", async () => {
+    const fam = `${RUN} Vape D`;
+    await family(fam);
+    await newVariant(fam, "Mango", `${RUN}-MANGO`, "30.00");
+    const mango = await bySku(`${RUN}-MANGO`);
+    unitsV2On = true;
+    (productsService as any).unitsPricesV2 = new UnitsPricesV2FlagCache(); // the flag read is cached per tenant
+    try {
+      const file = `SKU,Rate
+${RUN}-MANGO,22.00
+`;
+      const preview = await run(file, true);
+      await run(file);
+      const after = await tiers(mango.id);
+      const stored: Record<string, number> = {
+        priceTier2: Number(after.priceTier2),
+        priceTier3: Number(after.priceTier3),
+        priceTier4: Number(after.priceTier4),
+        priceTier5: Number(after.priceTier5),
+      };
+      expect(Number(after.pricePerUnit)).toBe(22);
+      const shown = preview.rows[0].changes as Record<string, { to: number }>;
+      const moved = Object.keys(shown).filter((c) => c !== "pricePerUnit");
+      expect(moved.length).toBeGreaterThan(0);
+      for (const col of moved) expect([col, shown[col].to]).toEqual([col, stored[col]]);
+    } finally {
+      unitsV2On = false;
+      (productsService as any).unitsPricesV2 = new UnitsPricesV2FlagCache();
+    }
   });
 });
