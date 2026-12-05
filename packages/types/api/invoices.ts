@@ -142,6 +142,56 @@ export interface AcceptLineTotal {
   newTax?: number;
 }
 
+/**
+ * IF-2p (invoice-first PR 18): the read-only "What changes" answer for an edit body, before anything is written. Figures
+ * are the save's own (the same planner), so a save of the same body matches them to the cent; the save still recomputes
+ * under its locks (a payment between the two moves only the save). `route` is how the change is carried:
+ * `in_place` (the invoice itself), `through_order` (an order-linked invoice: the order's line edit), `credit_note` (the new
+ * total is below what was paid: `excess`), `dated_note` (a line's sale sits in a filed, locked period: `periodKey`).
+ * `stockEffect` lists each product's quantity change; a billing correction never moves stock by itself, so every row is
+ * `applied: false`. Figures are null on `through_order` (the order edit states its own).
+ */
+export const INVOICE_EDIT_ROUTE_VALUES = [
+  "in_place",
+  "through_order",
+  "credit_note",
+  "dated_note",
+] as const;
+export type InvoiceEditRoute = (typeof INVOICE_EDIT_ROUTE_VALUES)[number];
+
+export interface InvoiceEditPreview {
+  route: InvoiceEditRoute;
+  orderId: string | null;
+  periodKey: string | null;
+  /** Who owns stock for this document: the order behind it, or nobody (an order-less invoice). */
+  stockOwner: "order" | "none";
+  statusBefore: string;
+  statusAfter: string | null;
+  totalBefore: number;
+  totalAfter: number | null;
+  subtotalAfter: number | null;
+  taxBefore: number;
+  taxAfter: number | null;
+  /** taxAfter minus taxBefore, at the invoice's stored rates. */
+  taxDifference: number | null;
+  /** Confirmed payments (and applied credit) on the invoice now. */
+  paid: number;
+  balanceAfter: number | null;
+  /** How far the new total falls below what was paid (0 when it does not). */
+  excess: number;
+  /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
+  resyncs: { commission: boolean; ledger: boolean };
+  /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
+  stockEffect: Array<{
+    productId: string | null;
+    description: string;
+    qtyBefore: number;
+    qtyAfter: number;
+    change: number;
+    applied: false;
+  }>;
+}
+
 // ─── Invoice revisions (IF-2b) ─────────────────────────────────────────────
 //
 // `GET /invoices/:id/revisions`: the invoice's `invoice.revised` audit rows, oldest first. The audit row IS the revision
@@ -180,7 +230,13 @@ export interface InvoiceRevisionFigures {
   notes: string | null;
 }
 
-export type InvoiceRevisionSource = "invoice-edit" | "order-edit";
+export type InvoiceRevisionSource =
+  /** An admin's in-place edit of an issued invoice (`auditInvoiceRevised`). */
+  | "invoice-edit"
+  /** An order edit restated the invoice (`auditRestatement`); also every row written before `source` existed. */
+  | "order-edit"
+  /** An admin's line edit of an issued invoice, corrected through the sale (`SaleRevision.auditExtra`). */
+  | "sale-edit";
 
 export interface InvoiceRevisionEntry {
   /** 1 for the oldest; derived from row order, never stored. */
@@ -191,7 +247,7 @@ export interface InvoiceRevisionEntry {
   /** The support user, when the edit was made under a support session. */
   impersonatedBy: string | null;
   source: InvoiceRevisionSource;
-  /** Optional, always null until the reason lands (PR 12d). */
+  /** The editor's reason: a sale edit's optional reason; null for the other writers and for older rows. */
   reason: string | null;
   fromStatus: string | null;
   toStatus: string | null;

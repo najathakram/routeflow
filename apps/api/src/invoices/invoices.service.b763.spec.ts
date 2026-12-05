@@ -174,6 +174,8 @@ describe("InvoicesService — B763", () => {
       total: 100,
       status: "SENT",
       dueDate: null,
+      issueDate: new Date("2026-11-01T00:00:00Z"),
+      createdAt: new Date("2026-11-01T00:00:00Z"),
       invoiceNumber: "INV-1",
       customerId: "cust-1",
       payments: [],

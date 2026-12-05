@@ -61,7 +61,7 @@ describeDb("W-1473 C7: customer credit held, real Postgres", () => {
   }
 
   async function seedCustomer(tenantId: string, label: string) {
-    const slug = `qa-c7-${RUN}-${label}-${randomUUID().slice(0, 4)}`;
+    const slug = `qa-c7-${RUN}-${label}-${randomUUID()}`;
     const user = await prisma.user.create({
       data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
     });

@@ -1,11 +1,6 @@
-import {
-  billLineUnit,
-  derivedCaseCost,
-  linePack,
-  normalizeBoxesPieces,
-  roundMoney,
-} from "@routeflow/pricing";
+import { billLineUnit, derivedCaseCost, linePack, normalizeBoxesPieces } from "@routeflow/pricing";
 import { fmtPdfDate } from "../common/pdf-date";
+import { fmtPdfMoney } from "../common/pdf-money";
 import { productDisplayName } from "../products/product-display-name";
 
 /**
@@ -77,7 +72,8 @@ const num = (v: Num | null | undefined): number => {
   const n = Number(v == null ? NaN : String(v));
   return Number.isFinite(n) ? n : 0;
 };
-const money = (n: number): string => `$${roundMoney(n).toFixed(2)}`;
+// BF-7: money text comes from fmtPdfMoney (grouping and rounding in one place, pinned by pdf-money.sites.spec.ts)
+const money = fmtPdfMoney;
 /** A per-piece cost keeps the 4 places it is stored with, but never shows fewer than 2. */
 const unitMoney = (n: number): string => {
   const four = n.toFixed(4);

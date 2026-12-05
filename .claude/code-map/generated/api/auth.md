@@ -28,8 +28,8 @@
 - `apps/api/src/auth/guards/impersonation.guard.ts`: `ImpersonationGuard{canActivate(context)}`
 - `apps/api/src/auth/guards/jwt-auth.guard.ts`: `JwtAuthGuard{handleRequest(err, user, info, context)}`
 - `apps/api/src/auth/guards/local-auth.guard.ts`: `LocalAuthGuard`
-- `apps/api/src/auth/guards/no-impersonation.guard.ts`: `NO_IMPERSONATION_KEY`, `type NoImpersonationScope`, `SUPPORT_SESSION_REFUSAL_MESSAGE`, `NoImpersonationGuard{canActivate(context)}`
-- `apps/api/src/auth/guards/roles.guard.ts`: `RolesGuard{canActivate(context)}`
+- `apps/api/src/auth/guards/no-impersonation.guard.ts`: `NO_IMPERSONATION_KEY`, `type NoImpersonationScope`, `SUPPORT_SESSION_REFUSAL_MESSAGE`, `supportSessionRefusal()`, `NoImpersonationGuard{canActivate(context)}`
+- `apps/api/src/auth/guards/roles.guard.ts`: `ROLE_SATISFIES`, `RolesGuard{canActivate(context)}`
 - `apps/api/src/auth/handoff/handoff-code.service.ts`: `HANDOFF_TOKEN_SECRET_MIN_LENGTH`, `HANDOFF_TTL_SECONDS`, `{HandoffRealm}`, `type HandoffSubject`, `interface ConsumedHandoff`, `handoffTokenSecret(env)`, `handoffRoleNotAllowed()`, `handoffCodeInvalid()`, `HandoffCodeService{mint(subject, deviceId), consume(realm, code)}`
 - `apps/api/src/auth/handoff/handoff.dto.ts`: `HandoffMintDto`, `HandoffExchangeDto`
 - `apps/api/src/auth/handoff/read-barrier.ts`: `withReadBarrier(real, parties)`
@@ -46,7 +46,7 @@
 - `apps/api/src/auth/permissions/permission-discovery.ts`: `type Access`, `interface Handler`, `handlersIn(file, source)`, `allHandlers(srcRoot)`, `accessOf(h)`
 - `apps/api/src/auth/permissions/permission-errors.ts`: `permissionDeniedException(groups)`, `permissionsVersionConflictException(currentVersion)`
 - `apps/api/src/auth/permissions/permission-map.pinned.ts`: `PERMISSION_MAP`
-- `apps/api/src/auth/permissions/permission.decorators.ts`: `PERMISSION_KEY`, `PERMISSION_BASE_KEY`, `RequirePermission(...groups)`, `PermissionBase(reason)`
+- `apps/api/src/auth/permissions/permission.decorators.ts`: `PERMISSION_KEY`, `PERMISSION_ALL_KEY`, `PERMISSION_BASE_KEY`, `RequirePermission(...groups)`, `RequireAllPermissions(...groups)`, `PermissionBase(reason)`
 - `apps/api/src/auth/permissions/price-edit-answer.ts`: `mayEditPrice(role, deniedGroups)`, `priceEditReported(role, heldGroups, allGroups)`
 - `apps/api/src/auth/permissions/price-edit.ts`: `priceEditAllowedFor(prisma, user, site)`
 - `apps/api/src/auth/permissions/staff-capabilities.ts`: `STAFF_CAPABILITY_VALUES`, `type StaffCapability`, `type StaffCapabilityRole`, `type StaffCapabilityGroup`, `interface StaffCapabilityRule`, `STAFF_CAPABILITY_RULES`, `staffMay(role, action, deniedGroups)`, `COUNTER_VOID_WINDOW_VALUES`, `type CounterVoidWindow`, `COUNTER_VOID_WINDOW`, `voidWindowAllows(policy, ctx)`

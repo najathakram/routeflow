@@ -254,6 +254,24 @@ describe("BuyerOrderDetailPage — order with a custom line (B586)", () => {
     expect(await screen.findByText(/Refresh and try again/)).toBeInTheDocument();
   });
 
+  it("B1659 N4: a 409 ORDER_INVOICES_NEED_REVIEW shows the buyer sentence, never the server's or the office's words", async () => {
+    mockUpdateItems.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: { code: "ORDER_INVOICES_NEED_REVIEW", message: "Open the invoice and update it" },
+      },
+    });
+    mockOrder = order([LISTED]);
+    renderWithProviders(<BuyerOrderDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /edit items/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText("We couldn't change this order. Contact your supplier to update it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Open the invoice/)).toBeNull();
+    expect(screen.queryByText(/void and re-split/)).toBeNull();
+  });
+
   it("M1-5 (SA-1149): a 409 ORDER_EDIT_DELIVERED_LINES shows the buyer copy, never the server sentence", async () => {
     mockUpdateItems.mockRejectedValueOnce({
       response: {

@@ -511,11 +511,15 @@ export function gatherPrs(opts, src) {
   return { prs: ordered, membersOf };
 }
 
-/** Merge commits inside a train as {sha, subject} (`git log --merges <oid>^1..<oid>`), fetching the commit once if missing. */
-function liveMerges(oid) {
+/**
+ * Merge commits inside a train as {sha, subject} (`git log --merges <oid>^1..<oid>`). The post-merge hook runs this
+ * before anyone has fetched the train's merge commit (GitHub made it), so a missing commit is fetched by its oid alone,
+ * with --no-write-fetch-head: the only side effect is that commit's objects, never FETCH_HEAD or a ref.
+ */
+export function liveMerges(oid, git = (args) => run("git", args)) {
   const have = () => {
     try {
-      run("git", ["cat-file", "-e", `${oid}^{commit}`]);
+      git(["cat-file", "-e", `${oid}^{commit}`]);
       return true;
     } catch {
       return false;
@@ -523,14 +527,16 @@ function liveMerges(oid) {
   };
   if (!have()) {
     try {
-      run("git", ["fetch", "-q", "origin", oid]);
+      git(["fetch", "-q", "--no-write-fetch-head", "origin", oid]);
     } catch {
-      /* named below */
+      // reported below
     }
     if (!have())
-      throw new Error(`git: commit ${oid} is not available locally and could not be fetched`);
+      throw new Error(
+        `git: train merge commit ${oid} is not in this checkout and \`git fetch origin ${oid}\` did not bring it`,
+      );
   }
-  return parseMerges(run("git", ["log", "--merges", "--format=%H %s", `${oid}^1..${oid}`]), oid);
+  return parseMerges(git(["log", "--merges", "--format=%H %s", `${oid}^1..${oid}`]), oid);
 }
 
 /** "<sha> <subject>" lines (a bare sha is fine) -> [{sha, subject}], without the train's own merge. */

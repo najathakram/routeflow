@@ -150,20 +150,6 @@ export default function BuyerOrdersPage() {
     error,
   } = useBuyerOrders({ page, limit: 20, ...activeTab.params });
 
-  // Validate slug matches active seller
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
-
-  // Redirect if no active seller after auth loads
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, router]);
-
   const orders = result?.data ?? [];
   const meta = result?.meta ?? null;
 

@@ -12,9 +12,19 @@ import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { createMockPrisma } from "../testing/prisma-mock";
-import { PREF, PREFERENCE_KEYS as SHARED_KEYS, type PreferenceKey } from "@routeflow/types";
+import {
+  LIST_PAGE_SIZES as SHARED_LIST_PAGE_SIZES,
+  PRODUCT_LIST_PAGE_SIZES as SHARED_PRODUCT_LIST_PAGE_SIZES,
+  PREF,
+  PREFERENCE_KEYS as SHARED_KEYS,
+  type PreferenceKey,
+} from "@routeflow/types";
 import { getMetadataStorage } from "class-validator";
 import { PREFERENCE_KEYS, UpdatePreferencesDto } from "./dto/update-preferences.dto";
+import {
+  LIST_PAGE_SIZES as API_LIST_PAGE_SIZES,
+  PRODUCT_LIST_PAGE_SIZES as API_PRODUCT_LIST_PAGE_SIZES,
+} from "../system-config/list-page-size";
 import { LOW_STOCK_DIGEST_PREF_KEY } from "../inventory/low-stock-digest.service";
 
 describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () => {
@@ -104,12 +114,21 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     "payment.lastMethod": "ACH",
     "orders.posMode": "true",
     invoiceEmailCopy: "true", // W-1443 (SA-1516 T16/T17): opt-in, absent = off
+    "list.customers.pageSize": "100", // IF-9b
+    "list.invoices.pageSize": "10",
+    "list.products.pageSize": "200", // IF-9b PR 2: Products alone offers 200
+    "list.customerInvoices.pageSize": "50",
   };
 
   it("the api allow-list is the shared client key list", () => {
     expect([...PREFERENCE_KEYS].sort()).toEqual([...SHARED_KEYS].sort());
     expect([...PREFERENCE_KEYS].sort()).toEqual(Object.keys(CLIENT_KEYS).sort());
     expect([...PREFERENCE_KEYS].sort()).toEqual(Object.values(PREF).sort());
+  });
+
+  it("IF-9b: the api's page sizes are the shared LIST_PAGE_SIZES", () => {
+    expect([...API_LIST_PAGE_SIZES]).toEqual([...SHARED_LIST_PAGE_SIZES]);
+    expect([...API_PRODUCT_LIST_PAGE_SIZES]).toEqual([...SHARED_PRODUCT_LIST_PAGE_SIZES]);
   });
 
   it("apps/mobile's jest stub of @routeflow/types carries the same PREF (it is hand-copied)", () => {
@@ -161,6 +180,17 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     ["invoiceEmailCopy", "yes"],
     ["invoiceEmailCopy", true],
     ["invoiceEmailCopy", null],
+    ["list.customers.pageSize", "37"],
+    ["list.customers.pageSize", 100],
+    ["list.customers.pageSize", "100.0"],
+    ["list.customers.pageSize", null],
+    ["list.invoices.pageSize", "0"],
+    ["list.invoices.pageSize", "1000"],
+    ["list.invoices.pageSize", "200"], // 200 is Products' only
+    ["list.customerInvoices.pageSize", "200"],
+    ["list.customerInvoices.pageSize", "25"],
+    ["list.products.pageSize", "0"], // "Show all" is never a saved choice
+    ["list.products.pageSize", "37"],
   ])("rejects %s=%p with 400 and writes nothing", async (k, v) => {
     await request(app.getHttpServer())
       .patch("/users/me/preferences")

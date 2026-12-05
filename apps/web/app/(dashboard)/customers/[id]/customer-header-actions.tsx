@@ -1,9 +1,11 @@
 "use client";
 
-import { FileText, Pencil, Wallet } from "lucide-react";
+import * as React from "react";
+import { FileText, Pencil, Receipt, Wallet } from "lucide-react";
 import { Button } from "@routeflow/ui/web";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { CreditMemoForm, useCreditMemoModes } from "../../credit-notes/_components/CreditMemoForm";
 import { RecordReturnAction } from "../../returns/_components/RecordReturnAction";
 
 /**
@@ -25,6 +27,8 @@ export function CustomerHeaderActions({
   onRecordPayment: () => void;
 }) {
   const deniedGroups = useDeniedGroups();
+  const modes = useCreditMemoModes();
+  const [memoOpen, setMemoOpen] = React.useState(false);
   return (
     <div className="flex w-full flex-wrap items-center gap-2.5 md:w-auto md:shrink-0 md:flex-nowrap">
       {!isRemoved && (
@@ -56,6 +60,22 @@ export function CustomerHeaderActions({
       )}
       <ReadOnlyHint className="basis-full text-xs text-slate-600" />
       <RecordReturnAction customerId={customerId} customerName={customerName} />
+      {(modes.products || modes.amount) && (
+        <WriteButton
+          variant="secondary"
+          size="sm"
+          leftIcon={<Receipt className="h-3.5 w-3.5" />}
+          onClick={() => setMemoOpen(true)}
+        >
+          New credit memo
+        </WriteButton>
+      )}
+      <CreditMemoForm
+        open={memoOpen}
+        onClose={() => setMemoOpen(false)}
+        onSuccess={() => setMemoOpen(false)}
+        customer={{ id: customerId, businessName: customerName }}
+      />
     </div>
   );
 }

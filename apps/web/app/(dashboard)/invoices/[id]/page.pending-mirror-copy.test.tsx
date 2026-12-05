@@ -93,35 +93,36 @@ const show = (fulfillPath: string, capability: unknown) => {
 describe("invoice page: the pending-mirror wording follows the order, then the capability", () => {
   it("R3: a PICKUP order at a mixed business says pickup and handed over, never delivery", () => {
     const text = show("PICKUP", MIXED);
-    expect(text).toContain("you'll review and send this invoice after pickup.");
-    expect(text).toContain("until it's handed over.");
+    expect(text).toContain("This invoice follows order #ORD-9 until it's handed over.");
+    expect(text).toContain("choose Update from order.");
+    expect(text).not.toMatch(/automatic/i);
     expect(screen.getByText("Sends after pickup")).toBeInTheDocument();
     expect(text).not.toMatch(/deliver/i);
   });
 
   it("R3a: a ROUTE order at the same business says delivery", () => {
     const text = show("ROUTE", MIXED);
-    expect(text).toContain("you'll review and send this invoice after delivery.");
     expect(text).toContain("until it's delivered.");
+    expect(text).not.toMatch(/automatic/i);
     expect(screen.getByText("Sends after delivery")).toBeInTheDocument();
   });
 
   it("R3b: capability not known: a PICKUP order still says pickup", () => {
     const text = show("PICKUP", undefined);
-    expect(text).toContain("you'll review and send this invoice after pickup.");
+    expect(text).not.toMatch(/automatic/i);
     expect(screen.getByText("Sends after pickup")).toBeInTheDocument();
   });
 
   it("R3b: capability not known: any other order is neutral, naming neither moment", () => {
     const text = show("ROUTE", undefined);
-    expect(text).toContain("once it is handed over or delivered.");
+    expect(text).toContain("until it's handed over or delivered.");
     expect(text).not.toMatch(/after delivery|after pickup/);
     expect(screen.getByText("Sends once handed over or delivered")).toBeInTheDocument();
   });
 
   it("a store-only business with a ROUTE-less order still reads pickup", () => {
     const text = show("SHIP", STORE_ONLY);
-    expect(text).toContain("after pickup.");
+    expect(text).toContain("until it's handed over.");
   });
 
   it("R4: no pill repeats the reason", () => {

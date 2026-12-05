@@ -103,8 +103,14 @@ describe("check-types ratchet rules (B806)", () => {
     const pkg = JSON.parse(readFileSync(path.join(API_DIR, "package.json"), "utf8"));
     expect(pkg.scripts["check-types"]).toBe("node scripts/check-types-ratchet.mjs");
     const cli = readFileSync(path.join(API_DIR, "scripts/check-types-ratchet.mjs"), "utf8");
-    expect(cli).toMatch(/--max-old-space-size=\$\{HEAP_MB\}/);
-    expect(cli).toMatch(/NODE_OPTIONS/);
+    // W-1609 B2: the ratchet runs the chunk runner, which puts the heap on every worker (flag + NODE_OPTIONS).
+    expect(cli).toMatch(/const heapMb = chunkHeapMb\(HEAP_MB, chunks\);/);
+    expect(cli).toMatch(
+      /runChunks\(\{ worker: WORKER, config: CONFIG, chunks, parallel, heapMb \}\)/,
+    );
+    const runner = readFileSync(path.join(API_DIR, "scripts/lib/check-types-chunks.mjs"), "utf8");
+    expect(runner).toMatch(/--max-old-space-size=\$\{heapMb\}/);
+    expect(runner).toMatch(/NODE_OPTIONS: nodeOptions/);
     expect(
       core(
         `import os from "node:os";\nconsole.log(JSON.stringify(c.HEAP_MB === c.chooseHeapMb(os.totalmem(), process.env)));`,

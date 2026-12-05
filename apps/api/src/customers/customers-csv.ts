@@ -8,8 +8,11 @@ export interface CustomerCsvRow {
   phone: string | null;
   customerType: string | null;
   status?: string | null;
-  /** The customer's Open balance, the statement's figure (computed by the caller). */
-  openBalance: number;
+  /**
+   * The customer's Open balance, the statement's figure (computed by the caller). `undefined` when the caller may not
+   * open the statement (IF-5a): the cell is empty, never "0.00".
+   */
+  openBalance: number | undefined;
   /** Sum of open advance-payment balances (computed by the caller). */
   credits: number;
 }
@@ -32,7 +35,7 @@ export function buildCustomersCsv(customers: CustomerCsvRow[]): string {
       csvCell(c.phone),
       csvCell(c.customerType),
       csvCell(c.status),
-      roundMoney(c.openBalance).toFixed(2),
+      c.openBalance === undefined ? "" : roundMoney(c.openBalance).toFixed(2),
       roundMoney(c.credits).toFixed(2),
     ].join(","),
   );

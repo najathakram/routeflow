@@ -1,0 +1,29 @@
+import { Body, Controller, HttpCode, Post, UseGuards } from "@nestjs/common";
+import { UserRole } from "@prisma/client";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { RolesGuard } from "../auth/guards/roles.guard";
+import { Roles } from "../auth/decorators/roles.decorator";
+import { CurrentUser } from "../auth/decorators/current-user.decorator";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { RequirePermission } from "../auth/permissions/permission.decorators";
+import { StockResetPreviewDto } from "./dto/stock-reset.dto";
+import { StockResetService } from "./stock-reset.service";
+
+/**
+ * Row 562 (specs/inventory-reset/PLAN.md §3): reset stock counts to zero or a number before a full count. Operators
+ * and account admins (the role hierarchy); "All products" is account-admin only, decided in the service by the one
+ * fail-closed `mayResetScope`. S2a adds the preview only; it writes nothing.
+ */
+@Controller("inventory/stock-resets")
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.OPERATOR)
+@RequirePermission("CATALOG")
+export class StockResetController {
+  constructor(private readonly resets: StockResetService) {}
+
+  @Post("preview")
+  @HttpCode(200)
+  preview(@CurrentUser() user: JwtPayload, @Body() dto: StockResetPreviewDto) {
+    return this.resets.preview(user, dto);
+  }
+}
