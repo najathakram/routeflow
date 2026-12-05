@@ -67,3 +67,23 @@ export interface CreditNoteSummary {
   topReason: string;
   topReasonPct: number;
 }
+
+/**
+ * B1660 PR-3d (R-1616 / R-1652): what the save-time "Automatically apply credits" pass did with a new memo. Returned as
+ * `autoApplyResult` on POST /credit-notes and POST /credit-memos (NOT `autoApplied`: that is the note's own boolean
+ * column). Defined once here; the api builds it and the memo form words it.
+ */
+export interface MemoAutoApplyResult {
+  /** The tenant's setting was ON for this save. */
+  enabled: boolean;
+  /** Where the pass put the credit, in the order used (settle's own application, for a products memo, is not listed). */
+  applications: Array<{ invoiceId: string; invoiceNumber: string; applied: number }>;
+  /** What is still on the customer's account after the pass. */
+  remaining: number;
+  /** ON and the customer had no unpaid invoice to take it. */
+  noUnpaidInvoices: boolean;
+  /** A products memo kept for its carrying order (the reservation), not released, with credit still open. */
+  held: boolean;
+  /** The pass failed after the memo saved; the credit stays on the account. */
+  failed?: boolean;
+}

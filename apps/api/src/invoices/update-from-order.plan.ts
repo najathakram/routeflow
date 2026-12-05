@@ -50,6 +50,16 @@ const sumFigures = (lines: UpdateFromOrderFigures[]): UpdateFromOrderFigures => 
 
 const samePack = (a: number | null, b: number | null) => a == null || b == null || a === b;
 
+/** The order lines as the ONE pairing rule reads them: id, product, and the name of a product-less (custom) line only. */
+export const pairingLines = (
+  lines: ReadonlyArray<{ id: string; productId?: string | null; name?: string | null }>,
+) =>
+  lines.map((l) => ({
+    id: l.id,
+    productId: l.productId ?? null,
+    name: l.productId ? null : (l.name ?? null),
+  }));
+
 /**
  * The ONE pairing rule (draft lines, and sibling lines for "billed elsewhere"): a live link first; else exactly one live
  * order line of the same product, or for a product-less line exactly one live custom line of the same name. Two or more
@@ -67,6 +77,15 @@ export function pairOf(
     : order.filter((o) => !o.productId && o.name === it.description);
   return { id: hits.length === 1 ? hits[0].id : null, ambiguous: hits.length > 1 };
 }
+
+/**
+ * The live order lines `pairOf` pairs one invoice line to, asked about one candidate at a time, in order-line order: the
+ * group an AMBIGUOUS line could belong to. The same rule, never a second pairing body.
+ */
+export const pairGroup = (
+  it: Pick<PlanInvoiceLine, "productId" | "description" | "orderItemId" | "nsf">,
+  order: ReadonlyArray<Pick<PlanOrderLine, "id" | "productId" | "name">>,
+): string[] => order.filter((o) => pairOf(it, [o], new Set([o.id])).id === o.id).map((o) => o.id);
 
 export function planUpdateFromOrder(input: {
   invoice: PlanInvoiceLine[];

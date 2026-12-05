@@ -281,7 +281,8 @@ async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
   const iu = edit.invoiceUpdate;
   const staff = edit.role === UserRole.OPERATOR || edit.role === UserRole.TENANT_ADMIN;
   const body = isOutOfStepRefusal(e) ? ((e as ConflictException).getResponse() as any) : null;
-  if (!iu || iu.block || !staff || !body?.invoiceId) return e;
+  if (!iu || iu.block || !staff || !body?.invoiceId || body.nextStep !== "UPDATE_FROM_ORDER")
+    return e;
   try {
     return new ConflictException({
       ...body,

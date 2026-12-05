@@ -286,11 +286,12 @@ describeDb("B1659: a pickup hand-over never completes on an out-of-step invoice"
   it("A-12 (F3) a mismatch that commits between the pre-flight and the status write leaves the order OUT_FOR_DELIVERY", async () => {
     const o = await pickupOrder({
       unlinked: false,
-      l2Invoiced: 4,
+      l2Invoiced: 0,
       l1: { qty: 6, invoiced: 6, billed: 6 },
     });
-    // In step at the pre-flight (line 2 billed by nothing yet, but invoicedQty 4: no remainder). The racing edit then adds
-    // a 5th unit to line 1 (a remainder) and its invoice line loses its link: out of step at the status write.
+    // Strictly in step at the pre-flight (line 1 billed 6 of 6; line 2's 4 are an unbilled remainder on an order not yet
+    // DELIVERED). The racing edit then adds a 7th unit to line 1 and an invoice line with no order link (BROKEN_LINK):
+    // out of step at the status write.
     beforeStatusTx = async () => {
       await raw.orderItem.update({ where: { id: o.l1 }, data: { qty: 7 } });
       await raw.invoiceItem.create({
@@ -315,6 +316,16 @@ describeDb("B1659: a pickup hand-over never completes on an out-of-step invoice"
     // Brought in step (the unit billed on the invoice and counted), a retry completes.
     beforeStatusTx = null;
     await raw.orderItem.update({ where: { id: o.l1 }, data: { invoicedQty: 7 } });
+    await raw.orderItem.update({ where: { id: o.l2 }, data: { invoicedQty: 4 } });
+    // (strict, PR-F: the counter is not enough: the invoice must bill the 7th unit on its linked line and relink line 2)
+    await raw.invoiceItem.updateMany({
+      where: { invoiceId: o.invoiceId, orderItemId: o.l1 },
+      data: { qty: 7, subtotal: "70.00" },
+    });
+    await raw.invoiceItem.updateMany({
+      where: { invoiceId: o.invoiceId, orderItemId: null },
+      data: { orderItemId: o.l2 },
+    });
     const retry = await outcome(handOver(o.orderId, `retry-${o.orderId}`));
     expect({ retry, order: (await state(o)).order }).toEqual({
       retry: { refused: false, code: null, message: null },
@@ -322,16 +333,19 @@ describeDb("B1659: a pickup hand-over never completes on an out-of-step invoice"
     });
   }, 60_000);
 
-  it("A-13 (R14 guard) staff added the missing lines on the invoice by hand (invoicedQty = qty everywhere): completes", async () => {
+  it("F-T3 strict at hand-over: a line on the invoice with no order link (BROKEN_LINK + COUNTER_DRIFT), no remainder, refuses before the claim", async () => {
     const o = await pickupOrder({
       unlinked: true,
       l2Invoiced: 4,
       l1: { qty: 6, invoiced: 6, billed: 6 },
     });
     const res = await outcome(handOver(o.orderId));
-    expect({ res, state: await state(o) }).toEqual({
-      res: { refused: false, code: null, message: null },
-      state: { order: "DELIVERED", invoice: "SENT", payments: 0, sent: true, paid: true },
+    // Wrong value at A (the narrow rule needs a remainder): DELIVERED, the DRAFT SENT and PAID. The staff hand-fix is
+    // honoured only through Update from the order, which relinks the line.
+    expect({ res, state: await state(o), claims: await claims(o.orderId) }).toEqual({
+      res: refused,
+      state: { order: "OUT_FOR_DELIVERY", invoice: "DRAFT", payments: 0, sent: false, paid: false },
+      claims: 0,
     });
   }, 60_000);
 

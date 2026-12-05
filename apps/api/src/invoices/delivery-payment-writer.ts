@@ -9,6 +9,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { flagUnconfirmedOverReserved } from "./confirmed-basis";
 import * as du from "./invoice-display-unit";
+import { recordIssuedOutOfStep } from "./invoice-order-match";
 import { statusFromPayments } from "./invoice-status";
 import { PAYABLE } from "./invoice-status-sets";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
@@ -96,6 +97,7 @@ export async function recordDeliveryPayment(
         dueDate: true,
         invoiceNumber: true,
         customerId: true,
+        orderId: true,
         tenantId: true,
         issueDate: true,
         createdAt: true,
@@ -182,6 +184,7 @@ export async function recordDeliveryPayment(
     if (wasDraft) {
       await du.freezeIssueUnitsFromCatalog(tx, inv, catalog); // SA-827
       await du.writeIssueBaseLabels(tx, inv.id, inv.tenantId, baseLabels); // SA-1029: its own call, so no early return gates the word
+      await recordIssuedOutOfStep(tx, inv.tenantId, inv); // B1659 F-5: money in hand is never refused; an out-of-step issue is recorded
     }
     await deps.commissionEngine.syncInvoiceCommissionSafe(inv.id, tx);
     after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {

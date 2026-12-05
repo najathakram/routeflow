@@ -340,10 +340,26 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
 
   it("the void / unvoid / delete paths lock Order -> Invoice before they write invoicedQty", () => {
     const src = read(IS);
-    expect(callSites("adjustInvoicedQtyForInvoice")).toEqual(
-      // W-1504 PR-2: the void core (invoice-void-tx.ts) reaches it through voidDeps, which feeds only voidInvoiceInTx
-      [`${IS}#voidDeps`, `${IS}#unvoidInvoice`, `${IS}#deleteInvoice`].sort(),
+    // F2 (lens-1556 D3, GO recorded there): the +1 re-claim stays the planned adjust (unvoid only); the void and the
+    // delete RE-DERIVE the counters from the invoices that are left (invoiced-qty-derive.ts), and an ambiguous group
+    // re-uses the adjust PLAN for its release, so the plan has exactly those two callers. W-1504 PR-2: the void core
+    // reaches the re-derive through voidDeps (bound there, never called), which feeds only voidInvoiceInTx.
+    expect(callSites("adjustInvoicedQtyForInvoice")).toEqual([`${IS}#unvoidInvoice`]);
+    expect(callSites("planInvoicedQtyAdjustment")).toEqual(
+      [
+        `${IS}#adjustInvoicedQtyForInvoice`,
+        "invoices/invoiced-qty-derive.ts#setInvoicedQty",
+        "invoices/unvoid-billing-claim.ts#planInvoicedQtyAdjustment", // its own definition line is read as a call,
+      ].sort(),
     );
+    expect(callSites("rederiveInvoicedQty")).toEqual(
+      [
+        `${IS}#deleteInvoice`,
+        "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx",
+        "invoices/invoiced-qty-derive.ts#rederiveInvoicedQty", // its own definition line is read as a call
+      ].sort(),
+    );
+    expect(bodyOf(src, "voidDeps")).toMatch(/\n\s+rederiveInvoicedQty,/);
     const unvoid = bodyOf(src, "unvoidInvoice");
     expect(unvoid.indexOf("lockInvoiceRow(")).toBeGreaterThan(-1);
     expect(unvoid.indexOf("lockInvoiceRow(")).toBeLessThan(
@@ -351,7 +367,19 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     );
     const del = bodyOf(src, "deleteInvoice");
     expect(del.indexOf('FROM "Order"')).toBeLessThan(del.indexOf('FROM "Invoice"'));
-    expect(del.indexOf('FROM "Invoice"')).toBeLessThan(del.indexOf("adjustInvoicedQtyForInvoice("));
+    expect(del.indexOf('FROM "Invoice"')).toBeLessThan(del.indexOf("rederiveInvoicedQty(tx"));
+    // the derivation leaves the invoice out BY ID (VOID or about to go), and an ambiguous group reads its lines: the delete
+    // calls it BEFORE the lines and the row go, the void AFTER its VOID claim
+    expect(del.indexOf("rederiveInvoicedQty(tx")).toBeLessThan(
+      del.indexOf("tx.invoiceItem.deleteMany"),
+    );
+    expect(del.indexOf("rederiveInvoicedQty(tx")).toBeLessThan(del.indexOf("tx.invoice.delete("));
+    const voidTxSrc = read("invoices/invoice-void-tx.ts");
+    const core = voidTxSrc.slice(voidTxSrc.indexOf("async function voidInvoiceCoreInTx("));
+    expect(voidTxSrc).toContain("async function voidInvoiceCoreInTx(");
+    expect(core.indexOf("status: InvoiceStatus.VOID")).toBeLessThan(
+      core.indexOf("deps.rederiveInvoicedQty("),
+    );
     // voidInvoiceInTx runs on its caller's tx: voidInvoice locks (Order ->) Invoice first; order-cancel-tx holds the Order
     expect(callSites("voidInvoiceInTx")).toEqual(
       [`${IS}#voidInvoice`, "orders/order-cancel-tx.ts#cancelOrderInTx"].sort(),
@@ -569,9 +597,12 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "credit-notes/credit-note-locks.ts#lockCreditsForSend": "CreditNote > Invoice",
     "credit-notes/credit-note-locks.ts#lockCustomerCreditsForSweep": "Order > Invoice > CreditNote",
     "credit-notes/credit-note-locks.ts#lockInvoiceForCredit": "Order > Invoice",
+    "credit-notes/credit-note-locks.ts#lockMemoSpread": "Order > Invoice > CreditNote",
     "credit-notes/credit-note-locks.ts#lockOrderCreditSettle": "Order > Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#applyCreditInTx": "Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#applyToInvoice": "Order > Invoice > CreditNote",
+    "credit-notes/credit-notes.service.ts#autoApplyMemoAcrossInvoices":
+      "Order > Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#autoApplyOldestCreditsInTx":
       "Order > Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#create": "Return > Order > Invoice", // SA-893: the linked Return locked before the Invoice
@@ -708,5 +739,52 @@ describe("IF-1S PR 3: the invoice-to-sale translator takes no lock of its own", 
     const src = strip(fs.readFileSync(path.join(SRC, files[0]), "utf8"));
     expect(src).toMatch(/\.updateOrderItems\(/);
     expect(src).not.toMatch(/\btx\b/);
+  });
+});
+
+describe("B1659 B-15 (R4): provenance is written only under the order's locks, never by a read", () => {
+  it("relinkExactPairs has exactly its classified callers, and no read path or loadResyncInputs calls it", () => {
+    // resyncOrderInvoicesForEdit: inside `inOrderBillingTx` (Order row, then the invoices, SA-760 R-1).
+    // recomputeOrderFromInvoices: the partial-coverage branch, under lockOrderRow (B-5: an exact pair only).
+    // PR-A's assertEditReachesInvoices: after withOrderBillingLock, before the reach answer (checked below).
+    // (the first entry of each list is the definition itself: callSites matches `name(`.)
+    expect(callSites("relinkExactPairs")).toEqual([
+      "invoices/invoice-line-relink.ts#relinkExactPairs",
+      "invoices/invoice-order-match.ts#assertEditReachesInvoices",
+      "invoices/invoices.service.ts#recomputeOrderFromInvoices",
+      "invoices/invoices.service.ts#resyncOrderInvoicesForEdit",
+    ]);
+    expect(callSites("stampBacksyncLink")).toEqual([
+      "invoices/invoice-line-relink.ts#stampBacksyncLink",
+      "invoices/invoices.service.ts#recomputeOrderFromInvoices",
+    ]);
+    const resync = strip(fs.readFileSync(path.join(SRC, "invoices/resync-plan.ts"), "utf8"));
+    expect(resync).not.toMatch(/relinkExactPairs|stampBacksyncLink|stampOrderItemLinks/);
+    const policy = strip(
+      fs.readFileSync(path.join(SRC, "invoices/invoice-edit-policy.ts"), "utf8"),
+    );
+    expect(policy).not.toMatch(/relinkExactPairs|stampBacksyncLink|stampOrderItemLinks/); // orderReachOf reads
+  });
+
+  it("assertEditReachesInvoices takes the locks, then relinks, then answers; no other function in invoice-order-match.ts relinks", () => {
+    const src = strip(fs.readFileSync(path.join(SRC, "invoices/invoice-order-match.ts"), "utf8"));
+    const body = src.slice(src.indexOf("export async function assertEditReachesInvoices("));
+    const fn = body.slice(0, body.indexOf("\n}\n"));
+    const lock = fn.indexOf("withOrderBillingLock(");
+    const relink = fn.indexOf("relinkExactPairs(");
+    const reach = fn.indexOf("orderInvoiceReach(");
+    expect(lock).toBeGreaterThan(-1);
+    expect(relink).toBeGreaterThan(lock);
+    expect(reach).toBeGreaterThan(relink);
+    expect(src.match(/relinkExactPairs\(/g)).toHaveLength(1); // the reads (orderInvoiceReach, the door) never relink
+  });
+
+  it("relinkFromNonLiveLines (the Update from order apply) has exactly its one classified caller", () => {
+    // `write` runs only inside the apply's `run`, which is `inOrderBillingTx(...)` (Order row, then invoices).
+    expect(
+      callSites("relinkFromNonLiveLines").filter(
+        (s) => !s.startsWith("invoices/invoice-line-relink"),
+      ),
+    ).toEqual(["invoices/update-from-order.ts#write"]);
   });
 });
