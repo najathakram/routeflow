@@ -53,3 +53,23 @@ machine keeps its own copy, and a fresh clone has none of them.
 13. **The train's tree-install needs 20 GB free on C:.** Below that, builders merge master by hand. Docker's
     build cache frees space only inside `docker_data.vhdx`; Windows gets it back only after a diskpart
     compact with Docker stopped (the owner runs it as admin).
+
+## Reuse first (owner 12-05, standing rule 26)
+
+14. **Inventory before design.** Several 12-05 items were rebuilt or estimated in days when an engine already
+    did most of the work (the delivered-line correction path existed behind one guard). Industry data shows the
+    same pattern with AI agents: copy-paste is up and refactoring down (GitClear 2025/2026), and agents read less
+    of the existing code as a task goes on (arXiv 2026). The fix that works is research, then plan, then
+    implement, with the reuse rule written down and checked. For every new action item, bug, feature or change:
+    - **Step 0, before any spec, panel, brief or estimate:** a `## What we already have` block. Sources:
+      `graph.mjs radius/explain` on the domain symbols, the code-map INDEX row, a grep for the domain words, the
+      architect-panel decision records and `LESSONS.md`. Each row gives the engine or helper, path:line, what it
+      already covers, and the gap in lines.
+    - **The plan says "extend X at path:line", not "build Y".** A new module, service or table carries a line
+      saying why no existing one fits. The Design Gate's area sweep and replace-later check read this block.
+    - **Re-read at each phase.** The builder re-runs the inventory before coding, because a planner's list goes
+      stale (method 10).
+    - **Readers check for reinvention, not only the diff.** For each new exported function or component, grep for
+      an existing one doing the same job. A duplicate of an existing engine is a FAIL that names the engine.
+    - **Guards to build** (ops items; the next lead files them): `check-gate.mjs` refuses a spec with no
+      `What we already have` block or a block without path:line; a duplicate-block check on new code in CI.
