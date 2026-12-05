@@ -109,6 +109,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/report-2542-pod-keys.mjs": "read-only",
   "apps/api/scripts/report-addon-comp-candidates.mjs": "read-only",
   "apps/api/scripts/report-noop-addons.mjs": "read-only", // SA-1099 WP5 (R23): SELECT only, default_transaction_read_only = on
+  "apps/api/scripts/report-p5-gates.mjs": "read-only", // R-1711 gates: SELECT only, read-only session and transaction, rolled back
   "apps/api/scripts/report-addon-default-grant-flip.mjs": "read-only",
   "apps/api/scripts/report-addon-gate-blast-radius.mjs": "read-only",
   "apps/api/scripts/report-billing-pause-blast-radius.mjs": "read-only",
@@ -120,6 +121,8 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/report-a4-credit-reversal-census.mjs": "read-only", // SA-1042 A-4 G5: SELECT only, default_transaction_read_only = on
   "apps/api/scripts/report-sa1091-order-bound-census.mjs": "read-only", // SA-1091 piece 1: counts only, default_transaction_read_only = on, ROLLBACK
   "apps/api/scripts/report-low-stock-digest.mjs": "read-only", // ops 545: counts only, default_transaction_read_only = on, ROLLBACK
+  "apps/api/scripts/find-out-of-step-invoices.mjs": "read-only", // B1659 PR-D: ids and reasons only, runReadOnly (read-only session + tx, ROLLBACK), no --apply
+  "apps/api/scripts/report-out-of-step-detail.mjs": "read-only", // B1659 owner report: SELECT only, READ ONLY tx + default_transaction_read_only = on, ROLLBACK, no --apply, target guard
   "apps/api/scripts/report-b297-netting-census.mjs": "read-only",
   "apps/api/scripts/report-corrected-units-sheet.mjs": "read-only", // SA-1088: SELECT only, default_transaction_read_only = on + READ ONLY tx, ROLLBACK, source-scan pinned
   "apps/api/scripts/report-b297-trio-sizing.mjs": "read-only",
@@ -148,6 +151,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/report-b1461-stale-draft-tax.mjs": "read-only",
   "apps/api/scripts/report-b1607-written-off-ledger-drift.mjs": "read-only",
   "apps/api/scripts/report-import-orphan-tenant-link.mjs": "read-only",
+  "apps/api/scripts/report-if3b-opening-readiness.mjs": "read-only", // IF-3b-PR0: counts only, READ ONLY tx, ROLLBACK
   "apps/api/scripts/report-plaintext-secrets.mjs": "read-only",
   "apps/api/scripts/report-order-discounts.mjs": "read-only",
   "apps/api/scripts/report-read-only-sellers-with-buyers.mjs": "read-only",

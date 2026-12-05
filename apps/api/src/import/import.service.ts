@@ -63,6 +63,7 @@ import {
   splitReadOnlyColumns,
 } from "./product-export-round-trip";
 import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
+import * as ladder from "./import-price-ladder";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -133,13 +134,9 @@ import {
   type ImportRestrictedLine,
 } from "./import-restriction-marker";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { costAbovePiecePrice } from "../products/pack-intro-cost-check";
-import {
-  PACK_COST_ABOVE_PIECE_WARNING,
-  packCostAbovePieceCount,
-  withImportPackReading,
-} from "./import-pack-reading";
+import { packCostAbovePieceCount, withImportPackReading } from "./import-pack-reading";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { skipDeniedGatedColumns } from "./import-gated-columns";
@@ -1614,6 +1611,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: existing.id },
                 data: { status, dueDate, paidAt },
@@ -1706,6 +1706,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: prior.id },
                 data: { status, dueDate, paidAt },
@@ -2788,6 +2791,7 @@ export class ImportService {
     const claimedNames = new Map<string, { row: number; sku: string | null }>();
     const claimedProductIds = new Map<string, number>();
     const catalog = productsImportCatalog(this.prisma);
+    const familyTiers = new Map<string, Record<string, unknown> | null>(); // B1580: a family's tiers, read once
     // new families this file creates, by lower-cased name: the name is claimed once, for the family's own rows
     const claimedFamilies = new Set<string>();
     let anyWrite = false;
@@ -2965,12 +2969,7 @@ export class ImportService {
             if (field === "unitsPerBox") {
               const existingVal = existing.unitsPerBox;
               if (existingVal === null || existingVal === undefined) {
-                changes.unitsPerBox = newVal;
-                // SA-961 R1 (informational, nothing written): a cost above price / N was entered per box.
-                if (costAbovePiecePrice(existing, Number(newVal))) {
-                  rowWarnings.push(PACK_COST_ABOVE_PIECE_WARNING);
-                  packCostAbovePiece += 1;
-                }
+                changes.unitsPerBox = newVal; // SA-961 R1: what it keeps is said after the loop (S2)
               } else if (Number(existingVal) !== Number(newVal)) {
                 // SA-284 (d): a differing pack size skips the WHOLE row, never a partial update.
                 packSkipReason = "pack changes are made in the product editor";
@@ -3047,6 +3046,16 @@ export class ImportService {
               existing.parentProductId === fam.target.id &&
               existing.name === fam.label
             );
+          // SA-961 R1, S2, B1580 (informational, nothing written): a pack kept as is, tiers moved or left above the Rate
+          const notes = await ladder.updateRowNotes(this.prisma, {
+            existing,
+            changes,
+            values: parsed.values,
+            regroup,
+            flagged: await this.productsService.unitsPricesFlagged?.(),
+          });
+          rowWarnings.push(...notes.warnings);
+          if (notes.costAbove) packCostAbovePiece += 1;
 
           for (const w of rowWarnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
           const withWarnings = rowWarnings.length > 0 ? { warnings: rowWarnings } : {};
@@ -3092,6 +3101,7 @@ export class ImportService {
           for (const [field, to] of Object.entries(changes)) {
             plannedChanges[field] = { from: (existing as any)[field] ?? null, to };
           }
+          Object.assign(plannedChanges, notes.moved); // B1580: every tier the Rate write moves
           if (fam && regroup) {
             if (existing.name !== fam.label) {
               plannedChanges.name = { from: existing.name ?? null, to: fam.label };
@@ -3204,11 +3214,20 @@ export class ImportService {
           if (to !== undefined) createdPlan[field] = { from: null, to };
         }
         if (fam) createdPlan.family = { from: null, to: fam.target.name };
+        const createNotes = await ladder.createRowNotes(this.prisma, {
+          familyId: fam ? fam.target.id : null,
+          dto,
+          families: familyTiers,
+        });
+        if (createNotes.costAbove) packCostAbovePiece += 1;
+        Object.assign(createdPlan, createNotes.inherited);
+        for (const w of createNotes.warnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
           label: name || createName,
           action: "create",
           changes: createdPlan,
+          ...(createNotes.warnings.length > 0 ? { warnings: createNotes.warnings } : {}),
           ...(fam ? { family: fam.info } : {}),
         };
         rowPlans.push(createPlan);

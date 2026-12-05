@@ -909,8 +909,7 @@ describeDb("SA-1098 PR-2 driver stop on the web — real Postgres", () => {
         await attachInvoicesNeedReview(prisma.forTenant() as never, order, { role: "OPERATOR" });
         return order.invoicesNeedReview;
       });
-    const LEFT_OFF_REASON =
-      "A delivered line on this order isn't on any invoice. Create an invoice for it.";
+    const LEFT_OFF_REASON = "Part of what was delivered on this order isn't on an invoice yet.";
     /** D-41's arrangement: the S line (index 2) is on no draft and cannot be placed. */
     const seedLeftOff = async (label: string) => {
       const sp = await seedSplit(
@@ -929,7 +928,11 @@ describeDb("SA-1098 PR-2 driver stop on the web — real Postgres", () => {
 
     it("D-41b (red): after D-41 the office's order read flags the line left off, with the reason", async () => {
       const sp = await seedLeftOff("d41b");
-      expect(await officeReads(sp)).toEqual({ flagged: true, reason: LEFT_OFF_REASON });
+      expect(await officeReads(sp)).toEqual({
+        flagged: true,
+        reason: LEFT_OFF_REASON,
+        kind: "LINE_SHORT",
+      });
     });
 
     it("D-41c (guard): the office creates an invoice for that line: not refused, the line bills, the flag clears", async () => {
@@ -1053,7 +1056,11 @@ describeDb("SA-1098 PR-2 driver stop on the web — real Postgres", () => {
           [],
         );
         expect(await leftOffRows(sp)).toBe(1);
-        expect(await officeReads(sp)).toEqual({ flagged: true, reason: LEFT_OFF_REASON });
+        expect(await officeReads(sp)).toEqual({
+          flagged: true,
+          reason: LEFT_OFF_REASON,
+          kind: "LINE_SHORT",
+        });
       });
     });
 
@@ -1085,7 +1092,11 @@ describeDb("SA-1098 PR-2 driver stop on the web — real Postgres", () => {
         ]);
         expect(await billedOn(sp, 1)).toBe(0);
         expect(await leftOffRows(sp)).toBe(1);
-        expect(await officeReads(sp)).toEqual({ flagged: true, reason: LEFT_OFF_REASON });
+        expect(await officeReads(sp)).toEqual({
+          flagged: true,
+          reason: LEFT_OFF_REASON,
+          kind: "LINE_SHORT",
+        });
       });
     });
 
@@ -1112,7 +1123,11 @@ describeDb("SA-1098 PR-2 driver stop on the web — real Postgres", () => {
         });
         expect(await billedOn(sp, 0)).toBe(0);
         expect(await leftOffRows(sp)).toBe(1);
-        expect(await officeReads(sp)).toEqual({ flagged: true, reason: LEFT_OFF_REASON });
+        expect(await officeReads(sp)).toEqual({
+          flagged: true,
+          reason: LEFT_OFF_REASON,
+          kind: "LINE_SHORT",
+        });
       });
     });
 
@@ -1172,7 +1187,11 @@ describeDb("SA-1098 PR-2 driver stop on the web — real Postgres", () => {
         expect(await splitState(sp)).toEqual([{ total: 10, lines: [0] }]);
         expect(await billedOn(sp, 1)).toBe(0);
         expect(await leftOffRows(sp)).toBe(1);
-        expect(await officeReads(sp)).toEqual({ flagged: true, reason: LEFT_OFF_REASON });
+        expect(await officeReads(sp)).toEqual({
+          flagged: true,
+          reason: LEFT_OFF_REASON,
+          kind: "LINE_SHORT",
+        });
       });
     });
 

@@ -377,7 +377,8 @@ describe("SA-1049 PR-2 — the detector (G-1, in-memory fixtures)", () => {
       ["../enums", "packages/types/some-table.ts"],
       ["../api/enums", "packages/types/some-table.ts"],
       ["./enums", "packages/types/some-table.ts"],
-      ["./api/enums", "elsewhere/packages/types-copy/some-table.ts"],
+      // R-356d N2: a folder whose path ENDS in packages/types but is not the shared package (the old name rule passed it)
+      ["./api/enums", "elsewhere/packages/types/some-table.ts"],
     ]) {
       expect({
         spec,

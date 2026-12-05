@@ -63,6 +63,9 @@ on:
       - "scripts/lib/scrubbed-git-env.cjs"
       # scripts/fleet/session-tree.test.mjs -> session-tree.mjs -> the install floor it shares with tree-install.
       - "scripts/lib/install-floor.mjs"
+      # .claude/hooks/npm-ci-guard.test.mjs and scripts/janitor.mjs (through launch-once and graph-job): the wt root and the install census.
+      - "scripts/lib/wt-root.mjs"
+      - "scripts/lib/wt-install-census.mjs"
       - "scripts/lib/graph-core.cjs"
       - "scripts/lib/graph-python.mjs"
       - "scripts/lib/graph-limits.mjs"
@@ -80,9 +83,11 @@ on:
 permissions:
   contents: read
 
-# A PR run is keyed on its number; a master push on its commit, so one merge never cancels another's run.
+# A PR run is keyed on its number; a master push on the branch ref, so a burst of merges collapses to the
+# newest one (CI queue, 12-03). master-green reads a cancelled run as no verdict and lets the newest
+# finished master commit decide, so a superseded master run costs nothing.
 concurrency:
-  group: tool-tests-${{ github.event.pull_request.number || github.sha }}
+  group: tool-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -108,6 +113,6 @@ jobs:
 
       - name: Fleet, CI, brief and cost-reader script tests (node --test)
         run: |
-          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs')
+          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs' '.claude/hooks/*.test.mjs')
           if [ -z "$files" ]; then echo "no test files"; exit 0; fi
           node --test $files

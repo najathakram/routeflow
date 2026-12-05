@@ -515,14 +515,15 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
       invoices.updatePayment(
         s.invs[0].id,
         b.id,
-        { amount: 100, method: "CHECK", paidAt: "2026-10-02", status: "VOID", notes: "NSF" } as any,
+        { amount: 100, method: "CHECK", status: "VOID", notes: "NSF" } as any, // B1618: no day move
         { user: TILL_ADMIN },
       ),
     );
     expect(await checkRow(b.id)).toBe("VOID CHECK BOUNCED 100");
     const v = await s.row(s.invs[1].id, 100, "VOID");
     await s.asTenant(() =>
-      invoices.updatePayment(s.invs[1].id, v.id, cash(100, { status: "PAID" }), {
+      // B1618: a reopen passes only as the row was, so no day move
+      invoices.updatePayment(s.invs[1].id, v.id, cash(100, { status: "PAID", paidAt: undefined }), {
         user: TILL_ADMIN,
       }),
     );

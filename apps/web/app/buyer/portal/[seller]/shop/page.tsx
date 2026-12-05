@@ -136,7 +136,7 @@ function LockedCategoriesTile({
 export default function BuyerShopPage() {
   const params = useParams();
   const router = useRouter();
-  const { buyer, activeSeller, isLoading: authLoading } = useBuyerAuth();
+  const { buyer, activeSeller } = useBuyerAuth();
   const sellerSlug = params.seller as string;
 
   const [selection, setSelection] = React.useState<RailSelection>({ kind: "all" });
@@ -242,11 +242,6 @@ export default function BuyerShopPage() {
       subscribeStockAlert.mutate(productId);
     }
   };
-
-  // Redirect checks
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
 
   const products = result?.data ?? [];
   const meta = result?.meta;

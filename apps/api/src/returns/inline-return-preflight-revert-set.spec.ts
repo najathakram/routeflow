@@ -79,7 +79,10 @@ describe("#2178 — the preflight prices against the post-revert matching set", 
   it("preflightCapture: with revertOrderId, excludes exactly what the shared revert selector returns", async () => {
     const svc: any = Object.assign(Object.create(InlineReturnsService.prototype), {
       prisma,
-      quoteService: { priceInlineReturn: jest.fn().mockResolvedValue({ total: 12, chunks: [] }) },
+      quoteService: {
+        gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+        priceInlineReturn: jest.fn().mockResolvedValue({ total: 12, chunks: [] }),
+      },
     });
     db.invoice.findMany.mockResolvedValue([
       { id: "inv-own", invoiceNumber: "INV-1", internalNotes: null, depositPercent: null },
@@ -103,7 +106,10 @@ describe("#2178 — the preflight prices against the post-revert matching set", 
   it("preflightCapture: without revertOrderId, nothing is excluded and the revert set is never read", async () => {
     const svc: any = Object.assign(Object.create(InlineReturnsService.prototype), {
       prisma,
-      quoteService: { priceInlineReturn: jest.fn().mockResolvedValue({ total: 12, chunks: [] }) },
+      quoteService: {
+        gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+        priceInlineReturn: jest.fn().mockResolvedValue({ total: 12, chunks: [] }),
+      },
     });
     await svc.preflightCapture(
       { customerId: "cust-1", orderId: "ord-1", items: request.items },

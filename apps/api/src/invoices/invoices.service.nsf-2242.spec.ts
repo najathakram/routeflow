@@ -171,7 +171,7 @@ describe("#2242 — an order rebuild keeps the NSF fee line", () => {
     expect(data.status).toBe(InvoiceStatus.PARTIAL); // 20 paid of 90
   });
 
-  /** preservedNsfLines reads the invoice's own lines per invoice id; one NSF line per id given. */
+  /** keptLines reads the invoice's own lines per invoice id; one NSF line per id given. */
   function armNsfLines(byInvoice: Record<string, Array<{ id: string; kind: string | null }>>) {
     prisma.invoiceItem.findMany.mockImplementation((args: any) =>
       Promise.resolve(

@@ -15,17 +15,17 @@ type RotationClass =
   "LEDGER_SYNCED" | "WHOLE_INVOICE_DELETE_REVERSED" | "REFUSED_WHEN_REGULATED" | "NON_REGULATED";
 
 const SITES: Record<string, { class: RotationClass; why: string }> = {
-  "invoices/invoices.service.ts#reconcileOrderDraftInvoiceLocked": {
-    class: "LEDGER_SYNCED",
-    why: "F2: regulatedContentChanged → resyncInvoiceLedger (the sole-draft legacy rebuild)",
-  },
   "invoices/invoices.service.ts#update": {
     class: "LEDGER_SYNCED",
     why: "order lines resync via syncLines; F4 gates a freeform regulated change through the same helper",
   },
+  "invoices/update-from-order.ts#write": {
+    class: "LEDGER_SYNCED",
+    why: "B1659 C1: the deleted rows are replaced in the same transaction and deps.ledger (resyncInvoiceLedger) rewrites the ledger over the updated items before the audit row",
+  },
   "invoices/kept-invoice-lines.ts#rebuildKeptItems": {
     class: "LEDGER_SYNCED",
-    why: "the sibling-draft rebuild step (extracted from rebuildSiblingDrafts): that caller always reverses and rewrites through resyncInvoiceLedger",
+    why: "the order-derived rebuild step (sibling drafts, and since B1600 the order reconcile): the sibling caller reverses and rewrites through resyncInvoiceLedger; reconcile does on regulatedContentChanged (F2)",
   },
   "invoices/invoices.service.ts#deleteInvoice": {
     class: "WHOLE_INVOICE_DELETE_REVERSED",

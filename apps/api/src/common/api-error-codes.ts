@@ -26,6 +26,9 @@ export const API_ERROR_CODES = {
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
+  UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
+  UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
+  UPDATE_FROM_ORDER_CHOICE_MISSING: "UPDATE_FROM_ORDER_CHOICE_MISSING",
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
   DELIVERY_DATE_IN_PAST: "DELIVERY_DATE_IN_PAST",
   NSF_LINE_UNTAXED: "NSF_LINE_UNTAXED",
@@ -222,6 +225,9 @@ export const API_ERROR_CODES = {
   INVOICE_HAS_CASH_REFUND: "INVOICE_HAS_CASH_REFUND",
   // Order cancel refused: part of the order was refunded in cash (the invoice void keeps INVOICE_HAS_CASH_REFUND).
   ORDER_HAS_CASH_REFUND: "ORDER_HAS_CASH_REFUND",
+  // B1664: a void (and an order cancel, which voids its invoices) is refused when it would cut the credit memo of a live
+  // return. The 409 body carries `returnId`; the way out is the return undo (B1660), then the void.
+  INVOICE_HAS_LIVE_RETURN_CREDIT: "INVOICE_HAS_LIVE_RETURN_CREDIT",
   HANDOFF_CODE_INVALID: "HANDOFF_CODE_INVALID",
   CHANGE_REQUEST_ALREADY_RESOLVED: "CHANGE_REQUEST_ALREADY_RESOLVED",
   CHANGE_REQUEST_PACK_CHANGED: "CHANGE_REQUEST_PACK_CHANGED",
@@ -331,6 +337,8 @@ export const API_ERROR_CODES = {
   ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
   // W-1503 A3: a hand split by a person without SPLIT_PAYMENT_BY_HAND.
   HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
+  // W-1474 R2: a CHECK body whose reference differs from its check number (the check number is the reference).
+  CHECK_REFERENCE_MISMATCH: "CHECK_REFERENCE_MISMATCH",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
@@ -575,6 +583,12 @@ export const API_ERROR_CODES = {
    */
   PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
   /**
+   * B1618: PATCH /invoices/:id/payments/:paymentId, 409: the stored payment is VOID (bounced included) and the edit changes
+   * its amount, method, reference, paidAt, settledAt or bankCharges. Nothing written; notes stay editable and a reopen
+   * passes only with the stored figures.
+   */
+  PAYMENT_VOID_LOCKED: "PAYMENT_VOID_LOCKED",
+  /**
    * W-1503 H-3 (M2): PATCH /invoices/:id/payments/:paymentId, 409: the payment is VOID and its route stop's at-door
    * over-collection advance was reversed when it was voided (RUN:<run>:STOP:<stop>:REVERSED). Any move out of VOID is
    * refused. Nothing written; record the payment again.
@@ -817,6 +831,16 @@ export const API_ERROR_CODES = {
   REFUND_PAID_WITH_STORE_CREDIT: "REFUND_PAID_WITH_STORE_CREDIT",
   /** SA-727: a return that was refunded in cash/card/check cannot be cancelled (the money already left). 409. */
   RETURN_REFUNDED_CASH: "RETURN_REFUNDED_CASH",
+  /** 409 from POST /returns/:id/undo: the return is refunded to credit but its credit memo is not linked yet (the mint is still running). Retryable; nothing was written (B1660). */
+  RETURN_UNDO_CREDIT_PENDING: "RETURN_UNDO_CREDIT_PENDING",
+  /** 409 from POST /returns/:id/undo: an old return with no refund method on file, so the undo cannot tell how the money went back. Nothing was written (B1660). */
+  RETURN_UNDO_LEGACY: "RETURN_UNDO_LEGACY",
+  /** 409 from POST /returns/:id/undo: the return closed at 0.00 (nothing was billed), so there is no credit to undo; fix the count in Inventory (owner 12-01). Nothing was written (B1660). */
+  RETURN_UNDO_NOTHING_BILLED: "RETURN_UNDO_NOTHING_BILLED",
+  /** 409 from POST /returns/:id/undo: the credit memo paid an invoice that was written off, so the credit cannot be pulled back. Nothing was written (B1660). */
+  RETURN_UNDO_WRITTEN_OFF: "RETURN_UNDO_WRITTEN_OFF",
+  /** 409 from POST /returns/:id/cancel: the return carries a live credit memo; undo it with POST /returns/:id/undo instead. Nothing was written (B1660). */
+  RETURN_HAS_CREDIT_USE_UNDO: "RETURN_HAS_CREDIT_USE_UNDO",
   /** SA-727: the return is not in a state a refund can resolve (not captured, on hold, rejected, cancelled, or worth $0). 409. */
   RETURN_NOT_REFUNDABLE: "RETURN_NOT_REFUNDABLE",
   /** SA-727: the service-level refund gate (office roles only); also guards the REFUND capture and the store-credit conversion. 403. */
@@ -997,6 +1021,8 @@ export const API_ERROR_CODES = {
   CUSTOMER_MERGE_TENANT_MISMATCH: "CUSTOMER_MERGE_TENANT_MISMATCH",
   /** 409 from an inline return cancel: the credit note gained a payment on another invoice while the cancel locked its rows (SA-920). Retryable: the retry locks the full set. */
   RETURN_CANCEL_RETRY: "RETURN_CANCEL_RETRY",
+  /** 400 from an inline return cancel (the web "Undo", B1660): part of the credit memo was used somewhere the cancel cannot find and restore. Nothing was written. */
+  RETURN_CREDIT_CONSUMED: "RETURN_CREDIT_CONSUMED",
   /** 422 from the products list / ids / CSV when the Low or In-stock filter would match more than LOW_STOCK_ID_CAP products: narrow the filter (SA-1002). */
   LOW_STOCK_TOO_MANY: "LOW_STOCK_TOO_MANY",
   /** 409 from DELETE /routes/:id and DELETE /route-runs/:id: the route or run holds delivery records (POD, signatures, payments); deactivate it instead (SA-842). Nothing was written. */
@@ -1035,6 +1061,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH: "LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH",
   /** 409 from POST /legacy-import/batches/:id/confirm: the batch staged no document, so there is nothing to confirm. Never shown as '0 imported' (W-1437 A3). */
   LEGACY_IMPORT_NOTHING_STAGED: "LEGACY_IMPORT_NOTHING_STAGED",
+  /** 409 from POST /legacy-import/batches/:id/confirm: the batch holds an opening-items file, and opening balances are posted from opening items, never confirmed as history. Nothing was changed (IF-3b PR6). */
+  LEGACY_IMPORT_OPENING_BATCH: "LEGACY_IMPORT_OPENING_BATCH",
   /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */
@@ -1045,6 +1073,8 @@ export const API_ERROR_CODES = {
   INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
   /** 410 from POST /invoices (IF-1a, R-635 M1): this Idempotency-Key created an invoice that has since been deleted, so there is nothing to replay. Nothing was written and no number was reserved; retry with a new key. */
   INVOICE_REPLAY_TARGET_REMOVED: "INVOICE_REPLAY_TARGET_REMOVED",
+  /** 403 from PATCH /invoices/:id/terms (W-1487 item 22): only an admin may change an issued invoice's payment terms or due date. Nothing was written. */
+  INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",
   /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
@@ -1055,3 +1085,20 @@ export const API_ERROR_CODES = {
 export const PLAN_GATE_FLAG_KEYS = {
   METER_CUSTOMERS: "meter.customers",
 } as const;
+
+/**
+ * The one definition of the Idempotency-Key 409 code. It lives here, in a module that imports nothing at runtime, so any
+ * writer can import it without pulling in a service graph. IF-2c0 / R-1307: credit-note-replay.ts imported it from
+ * orders/merge-idempotency, whose imports reach returns/inline-returns.service and back to credit-notes.service, a cycle
+ * that left Nest unable to resolve ReturnsService in the DB lane. orders/merge-idempotency re-exports it for its existing
+ * importers. Not in API_ERROR_CODES: the shared client list does not carry it (clients match the literal).
+ *
+ * B215: the machine-readable `code` on both Idempotency-Key 409 bodies from `findOrderIdByIdempotencyKey`. Clients
+ * branch on this (mobile NewOrderScreen offers "Open order" using the body's `orderId`) the same way they branch on
+ * the merge branch's `MERGE_CHOICE_REQUIRED` and the lock path's `LOCK_UNAVAILABLE`. Other writers (payments, PO
+ * create, stock adjustment, credit notes) send the same code with their own `reason`.
+ *
+ * Orders bodies: `{ code, reason: "CART_MISMATCH" | "HELD_BY_OTHER_ORDER", orderId, message }`; `orderId` is always
+ * the order that HOLDS the key.
+ */
+export const IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT";
