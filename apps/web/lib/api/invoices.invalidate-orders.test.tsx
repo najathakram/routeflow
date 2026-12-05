@@ -156,6 +156,7 @@ describe("invalidateInvoiceMoney", () => {
       { queryKey: ["invoices", "inv-9"] },
       { queryKey: ["audit-history", "invoice", "inv-9"] },
       { queryKey: ["orders"] },
+      { queryKey: ["collections"] },
     ]);
   });
 
@@ -168,6 +169,7 @@ describe("invalidateInvoiceMoney", () => {
     expect(spy.mock.calls.map((c) => c[0])).toEqual([
       { queryKey: ["invoices"] },
       { queryKey: ["orders"] },
+      { queryKey: ["collections"] },
     ]);
   });
 });

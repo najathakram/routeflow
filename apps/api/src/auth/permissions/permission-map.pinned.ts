@@ -366,6 +366,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "FeatureConfigController.clearState": "UNGUARDED",
   "FeatureConfigController.getState": "UNGUARDED",
   "FeatureConfigController.setState": "UNGUARDED",
+  "FollowUpController.list": "FINANCE",
   "ImportController.adoptOrphanedContacts": "ADMIN",
   "ImportController.diagnoseOrphanedContacts": "ADMIN",
   "ImportController.importContacts": "ADMIN",

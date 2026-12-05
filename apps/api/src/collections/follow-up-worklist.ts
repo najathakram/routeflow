@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
+import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
+import { pendingAmountOf } from "../invoices/invoice-pending-amount";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
 import {
   readReceivables,
@@ -41,26 +43,7 @@ export function followUpOrder(rows: readonly ReceivableRow[]): ReceivableRow[] {
 /** The longest page a caller may ask for (the largest daily batch). */
 export const MAX_FOLLOW_UP_PAGE = 50;
 
-export interface FollowUpRow {
-  invoiceId: string;
-  invoiceNumber: string | null;
-  customerId: string;
-  customerName: string;
-  /** The stored due day, YYYY-MM-DD. */
-  dueDate: string;
-  /** Total minus confirmed payments, rounded to cents (pending checks are not subtracted). */
-  balanceDue: number;
-  /** Whole tenant calendar days past the due day (always >= 1 here). */
-  daysOverdue: number;
-}
-
-export interface FollowUpPage {
-  rows: FollowUpRow[];
-  /** The tenant's daily batch (policy `invoicing.followUpDailyBatch`): the default page size. */
-  batch: number;
-  /** True when more rows follow this page (one extra row is read to know). */
-  hasMore: boolean;
-}
+export type { FollowUpRow, FollowUpPage };
 
 /** The tenant's daily batch: the policy value when it is one of the offered sizes, else today's 10. */
 async function dailyBatch(
@@ -106,6 +89,16 @@ export async function followUpWorklist(
     for (const c of found) names.set(c.id, c.businessName);
   }
 
+  // Display only: the page's PENDING payments by invoice id (as the list does; legacy rows may lack a tenantId), one read (never a balance, never subtracted).
+  const pending = new Map<string, Array<{ amount: unknown; status: string }>>();
+  if (page.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT "invoiceId", "amount", "status" FROM "InvoicePayment" WHERE "status" = 'PENDING' AND "invoiceId" IN (${Prisma.join(page.map((r) => r.invoiceId))})`,
+    )) as Array<{ invoiceId?: string; amount: unknown; status: string }>;
+    for (const p of found)
+      if (p.invoiceId) pending.set(p.invoiceId, [...(pending.get(p.invoiceId) ?? []), p]);
+  }
+
   return {
     rows: page.map((r) => ({
       invoiceId: r.invoiceId,
@@ -114,6 +107,7 @@ export async function followUpWorklist(
       customerName: names.get(r.customerId) ?? "",
       dueDate: (r.dueDate as Date).toISOString().slice(0, 10),
       balanceDue: roundMoney(r.balance),
+      pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),
       daysOverdue: r.daysPastDue,
     })),
     batch,

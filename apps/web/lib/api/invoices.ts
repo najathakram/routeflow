@@ -72,6 +72,7 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
     qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", invoiceId) }); // W-1504 R16: History shows the write
   }
   qc.invalidateQueries({ queryKey: ["orders"] });
+  qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
