@@ -22,12 +22,12 @@ const GATE_LANDS_LATER: Readonly<Record<string, string>> = {
     "W-1496 T3a: ships the group, on for everyone, with no reader; T3b moves USE_POS_MODE (and the till routes) onto it",
 };
 
-/** The groups a pinned map's values open ("A|B" = any-of); BASE, ADMIN and UNGUARDED open none. */
+/** The groups a pinned map's values open ("A|B" = any-of, "A&B" = all-of); BASE, ADMIN and UNGUARDED open none. */
 function usedGroups(map: Readonly<Record<string, string>>): Set<string> {
   return new Set(
     Object.values(map)
       .flatMap((v) =>
-        /^[A-Z_|]+$/.test(v) && !["BASE", "ADMIN", "UNGUARDED"].includes(v) ? v.split("|") : [],
+        /^[A-Z_|&]+$/.test(v) && !["BASE", "ADMIN", "UNGUARDED"].includes(v) ? v.split(/[|&]/) : [],
       )
       .sort(),
   );
@@ -111,6 +111,19 @@ describe("operator permission coverage (spec §4.4)", () => {
     }
   });
 
+  it("the memo routes are pinned ALL-of: a memo with products needs ORDERS and FINANCE (B1660, SA 06:41Z)", () => {
+    expect({
+      create: PERMISSION_MAP["CreditMemoController.create"],
+      quote: PERMISSION_MAP["CreditMemoController.quote"],
+    }).toEqual({ create: "ORDERS&FINANCE", quote: "ORDERS&FINANCE" });
+    expect(discovered["CreditMemoController.create"]).toBe("ORDERS&FINANCE");
+    expect(discovered["CreditMemoController.quote"]).toBe("ORDERS&FINANCE");
+  });
+
+  it("the group parser counts a group inside an all-of too", () => {
+    expect([...usedGroups({ "A.a": "BAD_DEBT&FINANCE" })]).toEqual(["BAD_DEBT", "FINANCE"]);
+  });
+
   it("the group parser counts an underscore group, alone and in an any-of", () => {
     expect([
       ...usedGroups({ "A.a": "BAD_DEBT", "B.b": "FINANCE|BAD_DEBT", "C.c": "BASE" }),
@@ -127,6 +140,7 @@ describe("operator permission coverage (spec §4.4)", () => {
         @Post("c") @Roles(UserRole.TENANT_ADMIN) c() {}
         @Get("d") d() {}
         @Get("e") @Roles(UserRole.OPERATOR) @RequirePermission("FINANCE", "ORDERS") e() {}
+        @Get("f") @Roles(UserRole.OPERATOR) @RequireAllPermissions("ORDERS", "FINANCE") f() {}
         notAHandler() {}
       }
       // @RequirePermission("CATALOG") class Fake {}
@@ -141,6 +155,7 @@ describe("operator permission coverage (spec §4.4)", () => {
         "XController.c": "ADMIN",
         "XController.d": "UNGUARDED",
         "XController.e": "FINANCE|ORDERS",
+        "XController.f": "ORDERS&FINANCE",
       });
     });
     it("flags an operator handler with no decoration", () => {

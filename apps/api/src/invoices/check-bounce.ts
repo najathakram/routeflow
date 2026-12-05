@@ -10,7 +10,11 @@ import { type AfterCommit, withAfterCommit } from "../common/after-commit";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
 import { retryOnTxConflict } from "../common/tx-retry";
-import { isReversedAdvance, reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import {
+  LIVE_ADVANCE_USE_WHERE,
+  isReversedAdvance,
+  reverseAdvanceBalanceInTx,
+} from "../customers/advance-balance-write";
 import type { PrismaService } from "../prisma/prisma.service";
 import { counterPay, type CounterPaymentScope, type TillUser } from "./counter-payment-guard";
 import * as payAudit from "./payment-audit";
@@ -34,8 +38,6 @@ import * as payAudit from "./payment-audit";
  */
 
 const log = new Logger("CheckBounce");
-
-const LIVE = { status: { not: "VOID" as const } };
 
 type Row = {
   id: string;
@@ -100,7 +102,7 @@ export async function readBounceSet(db: Db, paymentId: string): Promise<BounceSe
   });
   const uses: Row[] = advances.length
     ? await db.invoicePayment.findMany({
-        where: { advancePaymentId: { in: advances.map((a) => a.id) }, method: "ADVANCE", ...LIVE },
+        where: { advancePaymentId: { in: advances.map((a) => a.id) }, ...LIVE_ADVANCE_USE_WHERE },
         select: ROW_SELECT,
         orderBy: { id: "asc" },
       })
@@ -269,7 +271,7 @@ export async function bounceCheckInTx(
       continue;
     }
     const uses: Row[] = await tx.invoicePayment.findMany({
-      where: { advancePaymentId: advanceId, method: "ADVANCE", ...LIVE },
+      where: { advancePaymentId: advanceId, ...LIVE_ADVANCE_USE_WHERE },
       select: ROW_SELECT,
       orderBy: [{ paidAt: "desc" }, { id: "desc" }],
     });
@@ -294,11 +296,11 @@ export async function bounceCheckInTx(
       voidedUseIds.push(use.id);
     }
     const now = await tx.advancePayment.findUnique({ where: { id: advanceId } });
-    const count = await reverseAdvanceBalanceInTx(tx, {
-      id: now.id,
-      balance: now.balance,
-      reference: now.reference,
-    });
+    const count = await reverseAdvanceBalanceInTx(
+      tx,
+      { id: now.id, balance: now.balance, reference: now.reference },
+      { refs: [{ type: "InvoicePayment", id: plan.set.clickedId }] },
+    );
     if (count !== 1) throw setChanged();
     // W-1473 C3 trail: the freeze is noted on the advance itself, as the run reversal does. The note is appended to the
     // row as it is NOW (this tx holds the row lock since the write), never rebuilt from an earlier read. Who and when

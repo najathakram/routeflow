@@ -1603,6 +1603,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
         depositPercent: 30,
@@ -1622,6 +1623,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
       });
@@ -3080,6 +3082,8 @@ describe("InvoicesService", () => {
     it("REG-B314 a VOID-only payment history no longer blocks the manual revert-to-Draft action", async () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "inv-1",
+        tenantId: "t-1", // W-1504 PR-2: the invoice.reverted-to-draft row names its tenant
+        total: 30,
         status: InvoiceStatus.SENT,
         payments: [{ status: "VOID" }], // the locked re-read: the bounced row is not live
       });
@@ -3183,7 +3187,14 @@ describe("InvoicesService", () => {
         status: "VOID",
         orderId: "ord-1",
       });
-      prisma.invoice.update.mockResolvedValue({ id: "inv-1", status: "DRAFT" });
+      // W-1504 PR-2: the restored row feeds the invoice.unvoided row (tenant, order, total)
+      prisma.invoice.update.mockResolvedValue({
+        id: "inv-1",
+        tenantId: "t-1",
+        orderId: "ord-1",
+        total: 40,
+        status: "DRAFT",
+      });
       prisma.invoiceItem.findMany.mockResolvedValue([
         { productId: "p1", qty: 4, orderItemId: "oi-1" },
       ]);
@@ -3318,6 +3329,9 @@ describe("InvoicesService", () => {
     it("two concurrent voidInvoice calls on one SENT invoice: exactly one succeeds, invoicedQty releases exactly once", async () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "inv-race",
+        tenantId: "t-1", // W-1504 PR-2: the winning void writes its invoice.voided row
+        invoiceNumber: "INV-RACE",
+        total: 30,
         status: InvoiceStatus.SENT,
         orderId: "ord-race",
         payments: [],
@@ -3347,6 +3361,20 @@ describe("InvoicesService", () => {
         { productId: "p-race", qty: 3, orderItemId: "oi-race" },
       ]);
       prisma.orderItem.findMany.mockImplementation(async () => [{ ...orderItemRow }]);
+      // F2: the release re-derives from the invoices that are left: another live invoice still bills 7 of the 10 units
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          items: [
+            {
+              orderItemId: "oi-race",
+              qty: 7,
+              productId: "p-race",
+              description: "p",
+              systemKind: null,
+            },
+          ],
+        },
+      ]);
       prisma.orderItem.update.mockImplementation(async (args: any) => {
         if (args?.where?.id === "oi-race") orderItemRow.invoicedQty = args.data.invoicedQty;
         return { ...orderItemRow };
@@ -3363,8 +3391,9 @@ describe("InvoicesService", () => {
       // status filter at all, so BOTH calls succeed — red now (fulfilled has 2).
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      // Exactly one release of this invoice line's 3 units (10 -> 7). Today's
-      // unconditional double-void releases it twice (10 -> 4).
+      // Exactly one release of this invoice line's 3 units (10 -> 7: the other live invoice still bills 7).
+      // The re-derive is idempotent, so the claim-count asserts above carry "once"; the exact-counter oracle for
+      // concurrent voids is F2-T5 in invoice-void-delete-invoicedqty.db.spec.ts (real Postgres).
       expect(orderItemRow.invoicedQty).toBe(7);
     });
   });
@@ -4204,6 +4233,8 @@ describe("InvoicesService", () => {
       total: 100,
       status: InvoiceStatus.SENT,
       dueDate: null,
+      issueDate: new Date("2026-11-01T00:00:00Z"),
+      createdAt: new Date("2026-11-01T00:00:00Z"),
       invoiceNumber: "INV-1",
       customerId: "cust-1",
       payments: [],
@@ -4270,8 +4301,8 @@ describe("InvoicesService", () => {
       prisma.invoice.findFirst.mockResolvedValue({ id: "inv-1" });
       prisma.invoice.findMany.mockResolvedValue([inv({ total: 130 })]);
       stubPaymentReads([
-        { id: "pay-confirmed", amount: 80, status: "PAID" },
-        { id: "pay-draft", amount: 50, status: "DRAFT" },
+        { id: "pay-confirmed", amount: 80, status: "PAID", invoiceId: "inv-1" },
+        { id: "pay-draft", amount: 50, status: "DRAFT", invoiceId: "inv-1" },
       ]);
 
       const res = await payInTx(["ord-1"], 50, "CASH");
@@ -4342,7 +4373,7 @@ describe("InvoicesService", () => {
     it("caps at the invoice's remaining and books the residual as a single-customer advance (T-B83 / R4 / REG-B83)", async () => {
       prisma.invoice.findFirst.mockResolvedValue({ id: "inv-1" });
       prisma.invoice.findMany.mockResolvedValue([inv()]);
-      prisma.invoicePayment.findMany.mockResolvedValue([{ amount: 30 }]); // prior paid → remaining 70
+      prisma.invoicePayment.findMany.mockResolvedValue([{ invoiceId: "inv-1", amount: 30 }]); // prior paid → remaining 70
 
       const res = await payInTx(["ord-1"], 100, "CASH", {
         runId: "run-1",
@@ -6951,6 +6982,8 @@ describe("InvoicesService", () => {
     id: string;
     amount: number;
     status: string;
+    /** W-1503 A4: the stop writer reads every candidate's payments in one query and groups them by invoice. */
+    invoiceId?: string;
     // B421: optional so every pre-existing fixture (status-only) stays valid;
     // set on rows that need to exercise the method-aware split.
     method?: string;

@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
-import { useParams, useRouter } from "next/navigation";
 import { ShieldCheck, ShieldAlert, Clock, CheckCircle2, XCircle } from "lucide-react";
 import { Badge, Button, useToast } from "@routeflow/ui/web";
 import { useBuyerAuth } from "@/lib/buyer-auth-context";
@@ -224,22 +223,7 @@ function LicenseCard({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function BuyerLicensesPage() {
-  const params = useParams();
-  const router = useRouter();
   const { activeSeller, isLoading: authLoading } = useBuyerAuth();
-  const sellerSlug = params.seller as string;
-
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
-
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, router]);
 
   const { data: rows, isLoading, isError } = useBuyerAuthorizations();
   const [openId, setOpenId] = React.useState<string | null>(null);

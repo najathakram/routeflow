@@ -3,14 +3,15 @@
 import * as React from "react";
 import { Receipt, X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
+import { billAllocationTarget, planAllocation, sortForAllocation } from "@routeflow/pricing";
 import { useVendorBills } from "@/lib/api/vendor-bills";
 import {
   useRecordSupplierPayment,
-  waterfallAllocations,
   allocationTotals,
   type SupplierPaymentMethod,
   type RecordSupplierPaymentDto,
 } from "@/lib/api/supplier-payments";
+import { clampAllocationInput } from "@/lib/payment-allocation";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
@@ -68,17 +69,13 @@ export function RecordSupplierPaymentModal({
   // VendorBillStatus.PARTIAL is overloaded between a short-received bill and
   // a part-paid one (PR-E plan landmine 1), so a short-received bill with
   // $0 paid must still be fully payable here.
+  // W-1503 A5b: rows show in the ONE planner order (bill date, else createdAt; createdAt; number; id), so the
+  // pre-fill below visibly fills from the top. Display only: the server places the payment as sent.
   const eligibleBills = React.useMemo(() => {
-    const rows = (billsData?.data ?? []).filter((b) => {
-      if (b.status === "VOID") return false;
-      return roundOwed(b) > 0.001;
-    });
-    return [...rows].sort((a, b) => {
-      const ad = a.billDate ?? "";
-      const bd = b.billDate ?? "";
-      if (ad !== bd) return ad.localeCompare(bd);
-      return (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
-    });
+    const rows = (billsData?.data ?? [])
+      .filter((b) => b.status !== "VOID" && roundOwed(b) > 0.001)
+      .map((b) => ({ ...billTarget(b), bill: b }));
+    return sortForAllocation(rows).map((r) => r.bill);
   }, [billsData]);
 
   // Oldest-first is the DEFAULT pre-fill, not a cage — every row stays
@@ -89,9 +86,13 @@ export function RecordSupplierPaymentModal({
       setAllocations([]);
       return;
     }
-    const targets = eligibleBills.map((b) => ({ id: b.id, amountDue: roundOwed(b) }));
-    const { allocations: prefill } = waterfallAllocations(parseFloat(totalAmount) || 0, targets);
-    const byId = new Map(prefill.map((a) => [a.id, a.amount]));
+    // W-1503 A5b: the shared planner, never a local waterfall. A negative or half-typed total plans nothing.
+    const plan = planAllocation({
+      total: Math.max(0, parseFloat(totalAmount) || 0),
+      targets: eligibleBills.map(billTarget),
+      fillRest: true,
+    });
+    const byId = new Map(plan.ok ? plan.rows.map((r) => [r.id, r.amount]) : []);
     setAllocations(
       eligibleBills.map((b) => ({
         vendorBillId: b.id,
@@ -112,8 +113,13 @@ export function RecordSupplierPaymentModal({
     allocations.map((a) => ({ amount: a.amount ? parseFloat(a.amount) : null })),
   );
 
+  // B1024: cap each row at what its bill still owes, the same helper as the customer dialogs (B313, B1002).
   const updateAlloc = (idx: number, val: string) =>
-    setAllocations((prev) => prev.map((a, i) => (i === idx ? { ...a, amount: val } : a)));
+    setAllocations((prev) =>
+      prev.map((a, i) =>
+        i === idx ? { ...a, amount: clampAllocationInput(val, a.amountDue) } : a,
+      ),
+    );
 
   const handleSubmit = async () => {
     if (!total || total <= 0) {
@@ -338,4 +344,22 @@ export function RecordSupplierPaymentModal({
  *  round-trip (the API's Decimal columns don't always arrive as `number`). */
 function roundOwed(b: { totalOwed: number | string; totalPaid: number | string }): number {
   return Number(b.totalOwed) - Number(b.totalPaid);
+}
+
+/** A bill as the shared planner reads it (W-1503 A5b): the one bill adapter, with the stored owed figure. */
+function billTarget(b: {
+  id: string;
+  billNumber: string;
+  billDate?: string | null;
+  createdAt: string;
+  totalOwed: number | string;
+  totalPaid: number | string;
+}) {
+  return billAllocationTarget({
+    id: b.id,
+    billNumber: b.billNumber,
+    billDate: b.billDate,
+    createdAt: b.createdAt,
+    balance: roundOwed(b),
+  });
 }

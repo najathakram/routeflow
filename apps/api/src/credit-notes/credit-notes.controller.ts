@@ -46,8 +46,17 @@ export class CreditNotesController {
   @Post()
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
-  create(@Body() dto: CreateCreditNoteDto) {
-    return this.creditNotesService.create(dto);
+  async create(
+    @Body() dto: CreateCreditNoteDto,
+    // IF-2c0: optional; a replay returns the first note and writes nothing.
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+  ) {
+    // B1660 PR-3d (R-1616): the memo saved; with "Automatically apply credits" ON a second pass uses it oldest-first.
+    const cn = await this.creditNotesService.create(dto, {}, { idempotencyKey });
+    return {
+      ...cn,
+      autoApplyResult: await this.creditNotesService.autoApplyMemoAcrossInvoices(cn.id),
+    };
   }
 
   @Get()
@@ -87,8 +96,16 @@ export class CreditNotesController {
   @Post(":id/apply")
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
-  apply(@Param("id") id: string, @Body() body: ApplyCreditNoteDto) {
-    return this.creditNotesService.applyToInvoice(id, body.invoiceId, body.amount);
+  apply(
+    @Param("id") id: string,
+    @Body() body: ApplyCreditNoteDto,
+    // IF-2c0: optional, keyed per credit note; a replay returns the invoice and applies nothing.
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+  ) {
+    return this.creditNotesService.applyToInvoice(id, body.invoiceId, body.amount, {
+      idempotencyKey,
+      expectedInvoiceUpdatedAt: body.expectedInvoiceUpdatedAt,
+    });
   }
 
   @Post(":id/void")

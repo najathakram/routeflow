@@ -30,7 +30,11 @@ import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import type { OrdersService } from "./orders.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertQtyNotBelowDelivered } from "./delivered-line-lock";
-import { deliveredLineEditMode, NO_ORDER_FACTS } from "./delivered-line-edit-mode";
+import {
+  deliveredLineEditMode,
+  NO_ORDER_FACTS,
+  type LineEditDecision,
+} from "./delivered-line-edit-mode";
 import { linesPriceAtCustomerTier } from "./driver-line-price";
 
 /**
@@ -319,6 +323,11 @@ export interface UnitWriteContext {
   priceEditAllowed: boolean;
   /** H3: the order's lines as held under the edit's row lock, by id: the stored side of a re-sent price. */
   held?: ReadonlyMap<string, unknown>;
+  /**
+   * IF-1S PR 6: the edit's own per-line decisions (`dl.assertLocked`'s map, real facts), so an invoice-led unit line is
+   * judged CORRECT / BILL_ONLY like a plain one. Absent: the no-order facts, i.e. a delivered unit line is LOCKED UNIT.
+   */
+  lineModes?: ReadonlyMap<string, LineEditDecision>;
   /** SA-1149 F1: the delivered floor per line id, from the one `heldAtBookedFloor` read in updateOrderItems (required: no second read, no second rule). */
   flooredDelivered: ReadonlyMap<string, unknown>;
   /**
@@ -483,7 +492,10 @@ export async function updateUnitLine(
       ctx.flooredDelivered.get(lineId) ?? held?.deliveredQty,
       held?.qty,
       rest.qty,
-      held ? deliveredLineEditMode(held, NO_ORDER_FACTS) : undefined, // SA-1506 C2: always LOCKED UNIT
+      held
+        ? (ctx.lineModes?.get(lineId) ?? deliveredLineEditMode(held, NO_ORDER_FACTS))
+        : undefined,
+      item.billOnly === true, // IF-1S PR 6: only an honoured "kept" mark survives dl.reduce
     ); // SA-1149 D2 / F1
     // B1386 (SA-1285 section 1): a buyer's count diff on a unit-aware line (SA-407) skips the replace pairing, so it
     // is capped here on the built PIECE total, rise-only against the held line. Before the write.

@@ -101,4 +101,65 @@ describe("ListPager (K13)", () => {
     expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveValue("20");
     expect(screen.queryByText(/Per page:/)).toBeNull();
   });
+
+  // IF-9b PR 2 (lead ruling A): Products keeps its « and » buttons and its "Show all" choice.
+  it("first/last shown only when enabled", () => {
+    const setPage = jest.fn();
+    const { rerender } = render(
+      <ListPager page={2} setPage={setPage} limit={20} total={45} totalPages={3} noun="notes" />,
+    );
+    expect(screen.queryByRole("button", { name: "First page" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Last page" })).toBeNull();
+    rerender(
+      <ListPager
+        page={2}
+        setPage={setPage}
+        limit={20}
+        total={45}
+        totalPages={3}
+        noun="notes"
+        firstLast
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "First page" }));
+    expect(setPage).toHaveBeenLastCalledWith(1);
+    fireEvent.click(screen.getByRole("button", { name: "Last page" }));
+    expect(setPage).toHaveBeenLastCalledWith(3);
+  });
+
+  it("first is disabled on page 1 and last on the last page", () => {
+    render(
+      <ListPager
+        page={1}
+        setPage={jest.fn()}
+        limit={20}
+        total={45}
+        totalPages={3}
+        noun="notes"
+        firstLast
+      />,
+    );
+    expect(screen.getByRole("button", { name: "First page" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Last page" })).toBeEnabled();
+  });
+
+  it('"Show all" is offered only when asked for, sends 0, and the count line says all', () => {
+    const onLimitChange = jest.fn();
+    const props = {
+      page: 1,
+      setPage: jest.fn(),
+      total: 125,
+      noun: "products",
+      limits: [10, 20, 50, 100, 200],
+      onLimitChange,
+    };
+    const { rerender } = render(<ListPager {...props} limit={50} totalPages={3} />);
+    expect(screen.queryByRole("option", { name: "Show all" })).toBeNull();
+    rerender(<ListPager {...props} limit={50} totalPages={3} showAllOption />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "0" } });
+    expect(onLimitChange).toHaveBeenCalledWith(0);
+    rerender(<ListPager {...props} limit={0} totalPages={1} showAllOption />);
+    expect(screen.getByText("Showing all 125 products")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveValue("0");
+  });
 });

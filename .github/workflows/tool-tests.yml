@@ -61,6 +61,8 @@ on:
       - "scripts/lib/pr-size.mjs"
       - "scripts/lib/check-git-hooks.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
+      # scripts/fleet/session-tree.test.mjs -> session-tree.mjs -> the install floor it shares with tree-install.
+      - "scripts/lib/install-floor.mjs"
       - "scripts/lib/graph-core.cjs"
       - "scripts/lib/graph-python.mjs"
       - "scripts/lib/graph-limits.mjs"
@@ -78,9 +80,11 @@ on:
 permissions:
   contents: read
 
-# A PR run is keyed on its number; a master push on its commit, so one merge never cancels another's run.
+# A PR run is keyed on its number; a master push on the branch ref, so a burst of merges collapses to the
+# newest one (CI queue, 12-03). master-green reads a cancelled run as no verdict and lets the newest
+# finished master commit decide, so a superseded master run costs nothing.
 concurrency:
-  group: tool-tests-${{ github.event.pull_request.number || github.sha }}
+  group: tool-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:

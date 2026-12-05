@@ -29,10 +29,20 @@ function build(opts: {
   mode?: "on" | "off";
   recipeFamilyId?: string | null;
 }) {
+  // W-930 slice 6: the pack columns too, a stable pack-anchored ladder at 0% (re-materializing it writes nothing).
+  const PACK = {
+    pricePerUnit: "10",
+    priceTier2: "0",
+    priceTier3: "0",
+    priceTier4: "0",
+    priceTier5: "0",
+    packAuto: 30,
+    orderUnitRef: null,
+  };
   const product =
     opts.product === undefined
-      ? { unit: "Box", unitsPerBox: 24, trackedCategoryId: null }
-      : opts.product;
+      ? { unit: "Box", unitsPerBox: 24, trackedCategoryId: null, ...PACK }
+      : opts.product && { ...PACK, ...opts.product };
   // One object serves as both `forTenant()` and the transaction client.
   const db = {
     $executeRaw: jest.fn().mockResolvedValue(1),
@@ -44,7 +54,11 @@ function build(opts: {
       count: jest.fn().mockResolvedValue(3),
     },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
-    product: { findFirst: jest.fn().mockResolvedValue(product) },
+    product: {
+      findFirst: jest.fn().mockResolvedValue(product),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    productTierUnit: { findMany: jest.fn().mockResolvedValue([]) },
     recipe: {
       findFirst: jest
         .fn()
