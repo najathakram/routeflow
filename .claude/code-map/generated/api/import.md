@@ -22,6 +22,7 @@
 - `apps/api/src/import/import-gated-columns.ts`: `type ImportColumnGate`, `IMPORT_GATE_REQUIREMENT`, `SKIPPED_COLUMN_MAX`, `type GatedColumnSkip`, `type GateVerdicts`, `skipDeniedGatedColumns(headers, resolved, registry, asks, isDenial)`
 - `apps/api/src/import/import-pack-reading.ts`: `IMPORT_PACK_READING`, `PACK_COST_ABOVE_PIECE_WARNING`, `packCostAbovePieceCount(n)`, `withImportPackReading(changes)`
 - `apps/api/src/import/import-payment-status.ts`: `importPaymentStatus(inv, payments, now, timeZone)`, `ImportRowRefused`, `importPaymentRefusal(status)`
+- `apps/api/src/import/import-price-ladder.ts`: `tierAboveRateWarning(col, tier, rate)`, `tiersAboveRate(after, typed)`, `updatePriceLadder(db, input)`, `newVariantPriceLadder(db, input)`, `packCostAboveRateWarning(row)`, `packIntroWarnings(existing, changes)`, `updateRowNotes(db, input)`, `createRowNotes(db, input)`
 - `apps/api/src/import/import-product-match.ts`: `interface MatchCandidate`, `interface MatchKeys`, `type MatchKey`, `type MatchOutcome`, `interface MatchIndex`, `buildMatchIndex(candidates)`, `interface ResolveOptions`, `resolveProduct(index, keys, opts)`, `prefetchMatchCandidates(prisma, pageSize)`
 - `apps/api/src/import/import-requirement-labels.ts`: `IMPORT_REQUIREMENT_SKU`, `type ImportRequirementLabels`, `requirementLabels(addonSkus, published)`, `ImportRequirementLabelService{labels()}`
 - `apps/api/src/import/import-restriction-marker.ts`: `interface ImportedCandidate`, `interface ImportRestrictedLine`, `interface MarkerDeps`, `markImportedRestrictedLines(deps, p)`

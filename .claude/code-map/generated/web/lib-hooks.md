@@ -10,6 +10,6 @@
 - `apps/web/lib/hooks/usePortalPresence.ts`: `interface PortalPresence`, `usePortalPresence()`
 - `apps/web/lib/hooks/useRealtimeUpdates.ts`: `useRealtimeUpdates()`
 - `apps/web/lib/hooks/useUrlFilters.ts`: `type UrlParamsWriter`, `useUrlFilters(defaults)`
-- `apps/web/lib/hooks/useUrlPage.ts`: `useUrlPage(key)`, `useClampPage(setPage, page, totalPages)`, `useResetPageOnChange(setPage, values)`
+- `apps/web/lib/hooks/useUrlPage.ts`: `useUrlPage(key, scope?)`, `useClampPage(setPage, page, totalPages)`, `useResetPageOnChange(setPage, values)`
 - `apps/web/lib/hooks/useUrlSearch.ts`: `useUrlSearch(key, delay)`
 - `apps/web/lib/hooks/useUrlSort.ts`: `type SortDir`, `SORT_PARAM_KEYS`, `useUrlSort(allowed, defaultCol, defaultDir, write?)`
