@@ -75,12 +75,13 @@ const COLUMNS: ColumnDef<Customer, unknown>[] = [
     header: "Customer",
     cell: ({ row }) => {
       const c = row.original;
-      const name = c.contactName || c.businessName;
+      // The list is fetched and sorted by businessName, so that is the name on top (R-1764); the contact sits under it
+      const name = c.businessName || c.contactName;
       return (
         <span className="flex flex-col">
           <span className="font-medium text-navy">{name}</span>
-          {c.businessName && c.businessName !== name && (
-            <span className="text-xs text-navy/70">{c.businessName}</span>
+          {c.contactName && c.contactName !== name && (
+            <span className="text-xs text-navy/70">{c.contactName}</span>
           )}
         </span>
       );

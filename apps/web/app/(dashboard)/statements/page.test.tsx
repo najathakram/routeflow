@@ -103,6 +103,16 @@ describe("IF-5b Customer statements page", () => {
     expect(screen.getByTestId("statement-sheet")).toHaveTextContent("cB");
   });
 
+  it("T9 (R-1764): the bold name is the business name the list sorts by; the contact sits under it", () => {
+    renderWithProviders(<StatementsPage />);
+    const tr = screen.getByRole("row", { name: /acme market/i });
+    const [top, under] = Array.from(within(tr).getAllByText(/acme market|ada/i)).map(
+      (n) => n.textContent,
+    );
+    expect(top).toBe("Acme Market");
+    expect(under).toBe("Ada");
+  });
+
   it("T6: a viewer who may not open statements gets no View statement button", () => {
     mockMay = false;
     renderWithProviders(<StatementsPage />);
