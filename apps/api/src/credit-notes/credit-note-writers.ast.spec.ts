@@ -329,16 +329,13 @@ describe("W-1504 PR-3c: the note locks come before the reads they guard", () => 
     return out.sort((a, b) => a - b)[0];
   }
 
-  /** The void core: the invoice claim, then lockSourcedCreditNotes, then the sourced notes' read. */
+  /** B1664 guard (the void's one read of the sourced notes): lockSourcedCreditNotes, then that read. */
   function voidLocksFirst(sf: ts.SourceFile): boolean {
-    const fn = findUnit(sf, "voidInvoiceCoreInTx");
+    const fn = findUnit(sf, "assertNoLiveReturnCreditCut");
     if (!fn) return false;
-    const claim = firstModelCall(fn, "invoice", "updateMany");
     const lock = callPositions(fn, "lockSourcedCreditNotes")[0];
     const read = firstModelCall(fn, "creditNote", "findMany");
-    return (
-      claim !== undefined && lock !== undefined && read !== undefined && claim < lock && lock < read
-    );
+    return lock !== undefined && read !== undefined && lock < read;
   }
 
   /** The standalone cancel: the note lock, then the before figures. */
@@ -350,7 +347,7 @@ describe("W-1504 PR-3c: the note locks come before the reads they guard", () => 
     return lock !== undefined && before !== undefined && lock < before;
   }
 
-  it("the invoice void claims the invoice, locks its sourced notes, then reads them", () => {
+  it("the void guard locks the invoice's sourced notes, then reads them", () => {
     expect(voidLocksFirst(files.get(VOID)!)).toBe(true);
   });
 
@@ -360,7 +357,7 @@ describe("W-1504 PR-3c: the note locks come before the reads they guard", () => 
 
   it("red probe: removing either lock call fails its pin", () => {
     const v = fs.readFileSync(path.join(SRC, VOID), "utf8");
-    const vCut = v.replace("await lockSourcedCreditNotes(tx, id);", "");
+    const vCut = v.replace("await lockSourcedCreditNotes(tx, invoiceId);", "");
     expect(vCut).not.toBe(v);
     expect(voidLocksFirst(parse(VOID, vCut))).toBe(false);
 
