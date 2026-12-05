@@ -2012,6 +2012,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         [],
         null,
         { id: "c1" },
+        [],
       );
       expect(prisma.creditNote.create.mock.calls[0][0].data.amount).toBe(20);
     });

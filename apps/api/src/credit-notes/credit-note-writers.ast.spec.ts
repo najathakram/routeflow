@@ -190,3 +190,87 @@ describe("every CreditNote writer refuses the walk-in account first (W-913)", ()
     },
   );
 });
+
+/**
+ * W-1504 PR-3b (R6): every restore of an applied note names its audit row (`RestoreRow`, 4th argument). A caller
+ * that passes "enclosing" writes the one `credit-note.*` row for the whole event itself; any other caller gets an
+ * `unapplied` row with its cause. The table is exact, so a new restore caller, or a changed row, is a conscious edit.
+ */
+const RESTORE = "restoreCreditFromPaymentInTx";
+const CNS = "credit-notes/credit-notes.service.ts";
+const RESTORE_ROWS: Record<string, string> = {
+  [`${CNS}::CreditNotesService.cancelStandaloneInTx`]: `"enclosing"`,
+  [`${CNS}::CreditNotesService.voidWithReversalInTx`]: `"enclosing"`,
+  [`${CNS}::CreditNotesService.pullBackOrderCreditPair`]: `{cause:"order-pull-back"}`,
+  [`${CNS}::CreditNotesService.releaseCreditsInTx`]: `{cause}`,
+  [`${CNS}::CreditNotesService.settleOrderCreditsInTx`]: `{cause:"order-settle"}`,
+  [`${CNS}::CreditNotesService.unapplyFromInvoice`]: `{cause:"unapply"}`,
+};
+/** "enclosing" callers whose own row lands in PR-3c (void with reversal); each must NOT write one yet (no stale entry). */
+const ENCLOSING_ROW_IN_3C = new Set([`${CNS}::CreditNotesService.voidWithReversalInTx`]);
+
+/** `file::unit` -> the row argument's text (whitespace dropped) for each `x.restoreCreditFromPaymentInTx(...)` call. */
+function restoreRows(file: string, sf: ts.SourceFile): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const visit = (n: ts.Node) => {
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      n.expression.name.text === RESTORE
+    ) {
+      out.push([
+        `${file}::${unitName(n) ?? "<top level>"}`,
+        (n.arguments[3]?.getText() ?? "<none>").replace(/\s+/g, ""),
+      ]);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+function unitNode(key: string): ts.Node {
+  const [file, unit] = key.split("::");
+  let found: ts.Node | null = null;
+  const visit = (n: ts.Node) => {
+    if (!found && ts.isMethodDeclaration(n) && unitName(n) === unit) found = n;
+    ts.forEachChild(n, visit);
+  };
+  visit(files.get(file)!);
+  return found!;
+}
+
+describe("W-1504 PR-3b: every credit restore names its audit row", () => {
+  it("the scanner reads the 4th argument, and a changed row is seen (red probe)", () => {
+    const src = `class S {
+        a(tx) { return this.${RESTORE}(tx, null, p, { cause: "unapply" }); }
+        b(tx) { return this.${RESTORE}(tx, null, p, "enclosing", 5, {}); }
+        c(tx) { return this.${RESTORE}(tx, null, p); }
+      }`;
+    expect(restoreRows("x.ts", parse("x.ts", src))).toEqual([
+      ["x.ts::S.a", `{cause:"unapply"}`],
+      ["x.ts::S.b", `"enclosing"`],
+      ["x.ts::S.c", "<none>"],
+    ]);
+    // the probe: the real file with unapply's row swapped to "enclosing" no longer matches the table
+    const real = fs.readFileSync(path.join(SRC, CNS), "utf8");
+    const swapped = real.replace(`{ cause: "unapply" }`, `"enclosing"`);
+    expect(swapped).not.toBe(real);
+    expect(Object.fromEntries(restoreRows(CNS, parse(CNS, swapped)))).not.toEqual(RESTORE_ROWS);
+  });
+
+  it("the restore calls in apps/api/src equal the table, call for call", () => {
+    const all = [...files].flatMap(([file, sf]) => restoreRows(file, sf));
+    expect(all).toHaveLength(Object.keys(RESTORE_ROWS).length);
+    expect(Object.fromEntries(all)).toEqual(RESTORE_ROWS);
+  });
+
+  it.each(Object.entries(RESTORE_ROWS).filter(([, row]) => row === `"enclosing"`))(
+    '%s passes "enclosing", so it writes the event\'s one credit-note row itself (or is the PR-3c entry)',
+    (key) => {
+      const writes = callPositions(unitNode(key), "writeCreditNoteEventInTx").length;
+      if (ENCLOSING_ROW_IN_3C.has(key)) expect(writes).toBe(0);
+      else expect(writes).toBeGreaterThan(0);
+    },
+  );
+});

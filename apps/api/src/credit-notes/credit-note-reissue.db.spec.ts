@@ -278,8 +278,17 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
     prisma.invoicePayment.findMany({
       where: { creditNoteId, method: "CREDIT_NOTE", status: { not: "VOID" } },
     });
-  const audits = (tenantId: string, entityId: string) =>
-    prisma.auditLog.findMany({ where: { tenantId, entityType: "CreditNote", entityId } });
+  /** Every audit row on a note, oldest first. */
+  const allAudits = (tenantId: string, entityId: string) =>
+    prisma.auditLog.findMany({
+      where: { tenantId, entityType: "CreditNote", entityId },
+      orderBy: { createdAt: "asc" },
+    });
+  // W-1504 PR-3b: minting and applying a note write its own credit-note.created / .applied rows. On the OLD note those
+  // come from the seed, never from a reissue, so the reissue's trail (and its zero-write checks) leaves them out.
+  const SEED_ROWS = new Set(["credit-note.created", "credit-note.applied"]);
+  const audits = async (tenantId: string, entityId: string) =>
+    (await allAudits(tenantId, entityId)).filter((a) => !SEED_ROWS.has(a.action));
   const counter = (tenantId: string) =>
     prisma.numberingSequence.findFirst({ where: { tenantId, docType: "CREDIT_NOTE" } });
 
@@ -396,8 +405,18 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
       "SUPERSEDED",
       "VOIDED",
     ]);
-    const [reissued] = await audits(tenantId, fresh!.id);
-    expect(reissued.action).toBe("REISSUED");
+    const freshRows = await allAudits(tenantId, fresh!.id);
+    expect(freshRows.map((a) => a.action).sort()).toEqual(["REISSUED", "credit-note.created"]);
+    const reissued = freshRows.find((a) => a.action === "REISSUED")!;
+    // W-1504 PR-3b: the successor's own created row refs its source invoice and the note it replaces
+    expect(freshRows.find((a) => a.action === "credit-note.created")!.meta).toMatchObject({
+      before: null,
+      after: { status: "ISSUED", amount: 20, amountUsed: 0, remaining: 20 },
+      refs: [
+        { type: "Invoice", id: invSrc },
+        { type: "CreditNote", id: old.id },
+      ],
+    });
     expect(reissued.userId).toBe(actor);
     expect(reissued.meta).toMatchObject({ replaces: old.id, replacesNumber: old.creditNoteNumber });
 

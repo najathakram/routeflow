@@ -64,6 +64,8 @@ import {
   OPEN_INVOICE_STATUSES,
 } from "../invoices/invoice-status-sets";
 import { bumpInvoiceRowVersions, ledgerDocumentTargets } from "../regulated/ledger-locks";
+import type { AuditRef } from "@routeflow/types";
+import * as cnAudit from "./credit-audit"; // W-1504 PR-3b: the note's own audit rows
 import { IdempotencyService } from "../common/idempotency.service";
 import { assertInvoiceCurrent } from "../invoices/invoice-current";
 import {
@@ -480,6 +482,7 @@ export class CreditNotesService {
     dto: { customerId: string; amount: number; reason?: string; expiresAt?: Date | null },
     creditNoteNumber: string,
     tenantId: string | null,
+    refs: AuditRef[], // W-1504 PR-3b: the return it refunds
   ): Promise<any> {
     await assertCreditCustomerNotWalkIn(tx, dto.customerId); // W-913: never credit on the walk-in account
     // REG-B267 / cause-ruling.md §2 D2 parity: refused before any write, same as create().
@@ -503,6 +506,12 @@ export class CreditNotesService {
         status: "ISSUED",
         expiresAt: dto.expiresAt ?? null,
       },
+    });
+    await cnAudit.writeCreditNoteEventInTx(tx, {
+      action: "credit-note.created",
+      noteId: row.id,
+      before: null,
+      refs,
     });
     return { ...row, customer };
   }
@@ -546,6 +555,7 @@ export class CreditNotesService {
     cnItemsData: any[],
     tenantId: string | null,
     customer: unknown,
+    refs: AuditRef[], // W-1504 PR-3b: the invoice, return or replaced note it comes from
   ) {
     await assertCreditCustomerNotWalkIn(tx, data.customerId); // W-913: create() and the reissue both land here
     const row = await tx.creditNote.create({
@@ -576,6 +586,12 @@ export class CreditNotesService {
         await this.ledger.reverseCreditNoteEntries({ creditNoteId: created.id, db: tx });
       }
     }
+    await cnAudit.writeCreditNoteEventInTx(tx, {
+      action: "credit-note.created",
+      noteId: created.id,
+      before: null,
+      refs,
+    });
     return created;
   }
 
@@ -761,6 +777,7 @@ export class CreditNotesService {
               cnItemsData,
               tenantId,
               customer,
+              cnAudit.sourceRefs({ invoiceId: dto.invoiceId, returnId: internal.returnId }),
             );
             // B947: a lump-sum refund is attributed to its product only THROUGH its Return's link, so the link is written in
             // the SAME transaction as the note: a credit note item that reads the pool after the commit can never see the
@@ -1023,7 +1040,8 @@ export class CreditNotesService {
     // tenant-orphaned (tenantId=null) payment is excluded from every tenant-scoped
     // read. On a wrapped tx the proxy overrides this with the same value; harmless.
     const effectiveTenantId = opts?.tenantId ?? this.prisma.getTenantId();
-    await tx.invoicePayment.create({
+    const before = await cnAudit.snapshotCreditNoteInTx(tx, cn.id); // W-1504 PR-3b
+    const ip = await tx.invoicePayment.create({
       data: {
         invoiceId: inv.id,
         amount: applyAmount,
@@ -1067,6 +1085,15 @@ export class CreditNotesService {
         appliedAt: cn.appliedAt ?? new Date(),
         autoApplied: opts?.autoApplied ? true : (cn.autoApplied ?? false),
       },
+    });
+    await cnAudit.writeCreditNoteEventInTx(tx, {
+      action: "credit-note.applied",
+      noteId: cn.id,
+      before,
+      refs: [
+        { type: "Invoice", id: inv.id },
+        { type: "InvoicePayment", id: ip.id },
+      ],
     });
 
     // Sales agents & commissions: a credit application shrinks the base and
@@ -1403,6 +1430,7 @@ export class CreditNotesService {
     voided?: { creditNoteId: string; creditNoteNumber: string; customerId: string; amount: number };
   }> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: once per call, before any loop
+    const before = await cnAudit.snapshotCreditNoteInTx(tx, creditNoteId); // W-1504 PR-3b: the one row's before
     // scan-ok: draft-payment-not-void — a CREDIT_NOTE-method InvoicePayment is an
     // internal ledger write this service itself creates atomically as CONFIRMED;
     // it is never written as DRAFT/PENDING like an imported bank row or a
@@ -1415,7 +1443,7 @@ export class CreditNotesService {
     for (const p of payments) {
       restored = roundMoney(
         restored +
-          (await this.restoreCreditFromPaymentInTx(tx, tz, p, undefined, {
+          (await this.restoreCreditFromPaymentInTx(tx, tz, p, "enclosing", undefined, {
             voidingNoteId: creditNoteId,
           })),
       );
@@ -1446,6 +1474,13 @@ export class CreditNotesService {
       data: { status: "VOID" },
     });
     if (flipped.count > 0) {
+      // W-1504 PR-3b: ONE row for the cancel, its restores above included ("enclosing")
+      await cnAudit.writeCreditNoteEventInTx(tx, {
+        action: "credit-note.cancelled",
+        noteId: creditNoteId,
+        before,
+        refs: payments.map((p: any) => ({ type: "InvoicePayment", id: p.id })),
+      });
       // SA-839: counter-entries for this note's rows. The caller (InlineReturnsService.cancel) holds, in one sorted pass,
       // the Orders and Invoices of the note's ledger rows AND of its credit payments restored above (W-757);
       // §3: `amendedPeriod` when one of them corrected a filed month.
@@ -1661,7 +1696,7 @@ export class CreditNotesService {
 
     const reopened: Array<{ invoiceId: string; invoiceNumber: string; amount: number }> = [];
     for (const p of payments) {
-      const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p, undefined, {
+      const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p, "enclosing", undefined, {
         voidingNoteId: id, // the note's OWN void: it ends VOID, nothing becomes spendable
       });
       const row = reopened.find((r) => r.invoiceId === p.invoiceId);
@@ -1757,6 +1792,8 @@ export class CreditNotesService {
     tx: any,
     tz: string | null, // SA-495a: the caller's tenant zone, resolved once — never per row
     payment: { id: string; invoiceId: string; creditNoteId: string | null; amount: unknown },
+    // W-1504 PR-3b: the note's own `unapplied` row, or none when the enclosing cancel/void writes the one row
+    row: cnAudit.RestoreRow,
     reduceBy?: number,
     // B949: the note being VOIDED/CANCELLED right now: its OWN payments may be restored (it ends VOID, nothing becomes
     // spendable). No global flag: any other note's marker still refuses.
@@ -1788,6 +1825,7 @@ export class CreditNotesService {
     await lockCreditNotes(tx, this.prisma.getTenantId(), [payment.creditNoteId]);
     const cn = await tx.creditNote.findUnique({ where: { id: payment.creditNoteId } });
     if (cn) {
+      const before = row === "enclosing" ? null : await cnAudit.snapshotCreditNoteInTx(tx, cn.id);
       const newUsed = Math.max(0, roundMoney(Number(cn.amountUsed) - restore));
       const fullyApplied = newUsed >= Number(cn.amount) - 0.001;
       // REVIVE (owner decision 2026-08-13): dollars coming back must land somewhere
@@ -1808,6 +1846,17 @@ export class CreditNotesService {
           ...(newUsed <= 0.001 ? { appliedAt: null, autoApplied: false } : {}),
         },
       });
+      if (row !== "enclosing")
+        await cnAudit.writeCreditNoteEventInTx(tx, {
+          action: "credit-note.unapplied",
+          noteId: cn.id,
+          before,
+          refs: [
+            { type: "Invoice", id: payment.invoiceId },
+            { type: "InvoicePayment", id: payment.id },
+          ],
+          extra: { cause: row.cause },
+        });
     }
 
     const inv = await tx.invoice.findUnique({
@@ -2012,7 +2061,8 @@ export class CreditNotesService {
       orderBy: { createdAt: "desc" },
     });
     await assertNoSourceGoneRestore(tx, pays); // B949: before the first restore
-    for (const p of pays) await this.restoreCreditFromPaymentInTx(tx, tz, p);
+    for (const p of pays)
+      await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "order-pull-back" });
   }
 
   /**
@@ -2037,7 +2087,7 @@ export class CreditNotesService {
     tx: any,
     orderId: string,
   ): Promise<Array<{ creditNoteId: string; creditNoteNumber: string; amount: number }>> {
-    const released = await this.releaseCreditsInTx(tx, { orderId });
+    const released = await this.releaseCreditsInTx(tx, { orderId }, "order-release");
     // Forget the intents too — otherwise a later settle re-applies what we just
     // handed back. Order-scoped only: an invoice-scoped release (a single void)
     // leaves the order's intents alone on purpose, since the order lives on.
@@ -2053,12 +2103,13 @@ export class CreditNotesService {
     tx: any,
     invoiceId: string,
   ): Promise<Array<{ creditNoteId: string; creditNoteNumber: string; amount: number }>> {
-    return this.releaseCreditsInTx(tx, { id: invoiceId });
+    return this.releaseCreditsInTx(tx, { id: invoiceId }, "invoice-void");
   }
 
   private async releaseCreditsInTx(
     tx: any,
     invoiceWhere: Record<string, unknown>,
+    cause: "invoice-void" | "order-release", // W-1504 PR-3b: the unapplied rows' why
   ): Promise<Array<{ creditNoteId: string; creditNoteNumber: string; amount: number }>> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: once per call, before any loop
     const payments = await tx.invoicePayment.findMany({
@@ -2075,7 +2126,7 @@ export class CreditNotesService {
     await assertNoSourceGoneRestore(tx, payments); // B949: before the first restore
     const byNote = new Map<string, { creditNoteNumber: string; amount: number }>();
     for (const p of payments) {
-      const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p);
+      const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause });
       if (!(restored > 0.001) || !p.creditNoteId) continue;
       const prev = byNote.get(p.creditNoteId);
       const number =
@@ -2273,7 +2324,13 @@ export class CreditNotesService {
       await assertNoSourceGoneRestore(tx, creditPays); // B949: before the first restore
       for (const p of creditPays) {
         if (!(excess > 0.001)) break;
-        const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p, excess);
+        const restored = await this.restoreCreditFromPaymentInTx(
+          tx,
+          tz,
+          p,
+          { cause: "order-settle" },
+          excess,
+        );
         excess = roundMoney(excess - restored);
         result.unapplied = roundMoney(result.unapplied + restored);
         // Fold the restore back into the in-memory snapshot so the apply pass below
@@ -2389,7 +2446,9 @@ export class CreditNotesService {
           await assertNoSourceGoneRestore(tx, payments); // B949: before the first restore
           let restored = 0;
           for (const p of payments) {
-            restored = roundMoney(restored + (await this.restoreCreditFromPaymentInTx(tx, tz, p)));
+            restored = roundMoney(
+              restored + (await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "unapply" })),
+            );
           }
           // SA-436: remember the removal so neither the sweep nor a settle re-applies this pair.
           await writeApplyBlocks(tx, {

@@ -252,7 +252,7 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
       const exec = jest.fn().mockResolvedValue(0);
       await service.voidWithReversalInTx({ ...prisma, $executeRaw: exec }, "cn-a", "user-7", null);
       expect(restore).toHaveBeenCalledTimes(2);
-      for (const call of restore.mock.calls) expect(call[4]).toEqual({ voidingNoteId: "cn-a" });
+      for (const call of restore.mock.calls) expect(call[5]).toEqual({ voidingNoteId: "cn-a" });
       restore.mockRestore();
     });
 
