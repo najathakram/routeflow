@@ -49,6 +49,25 @@ describe("followUpWorklist", () => {
     });
   });
 
+  it("carries the page's PENDING payments beside the balance, never subtracted", async () => {
+    const h = harness([sqlRow()]);
+    h.$queryRaw.mockReset();
+    h.$queryRaw
+      .mockResolvedValueOnce([sqlRow()])
+      .mockResolvedValueOnce([{ id: "c1", businessName: "Acme Market" }])
+      .mockResolvedValueOnce([
+        { invoiceId: "i1", amount: "25.50", status: "PENDING" },
+        { invoiceId: "i1", amount: "10", status: "PENDING" },
+      ]);
+    const page = await followUpWorklist(h.deps, "t1", { now: NOW });
+    expect(page.rows[0]).toMatchObject({ balanceDue: 60, pendingAmount: 35.5 });
+  });
+
+  it("an invoice with no pending payment reads 0", async () => {
+    const page = await followUpWorklist(harness([sqlRow()]).deps, "t1", { now: NOW });
+    expect(page.rows[0].pendingAmount).toBe(0);
+  });
+
   it("keeps only overdue invoices that still owe", async () => {
     const h = harness([
       sqlRow({ id: "ok" }),

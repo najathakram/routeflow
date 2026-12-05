@@ -8,6 +8,8 @@ export interface FollowUpRow {
   dueDate: string;
   /** Total minus confirmed payments, rounded to cents (pending checks are not subtracted). */
   balanceDue: number;
+  /** PENDING (post-dated) payments on file, shown BESIDE the balance and never subtracted (display only). */
+  pendingAmount: number;
   /** Whole tenant calendar days past the due day (always >= 1 here), computed on the server. */
   daysOverdue: number;
 }

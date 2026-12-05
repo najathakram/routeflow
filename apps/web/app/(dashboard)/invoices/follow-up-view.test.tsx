@@ -2,7 +2,7 @@ import * as React from "react";
 import { renderWithProviders, screen, fireEvent, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
-import { FollowUpView } from "./follow-up-view";
+import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
 
 /**
  * P-30 / SA-1264 PR-1: the Follow up view on the Invoices list. Three lenses over the list API (Due soon, Overdue, To
@@ -98,6 +98,7 @@ const wl = (id: string, customerId: string, extra: Record<string, unknown> = {})
   customerName: `Customer ${customerId}`,
   dueDate: "2026-11-25",
   balanceDue: 60,
+  pendingAmount: 0,
   daysOverdue: 10,
   ...extra,
 });
@@ -130,18 +131,36 @@ describe("FollowUpView lenses", () => {
   });
 });
 
-describe("FollowUpView daily batch", () => {
-  it("the header reads the tenant's batch from the policy: Today's 20 (no per-device chooser)", () => {
-    mockWorklist = { rows: [wl("a", "c1")], batch: 20, hasMore: true };
+describe("FollowUpView daily batch (per-device, as on master)", () => {
+  it("defaults to 10 and sends it as the worklist limit: Today's 10 · Show all", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 99, hasMore: true };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    expect(screen.getByText("Today's 20")).toBeTruthy();
-    expect(screen.queryByRole("combobox", { name: "Daily batch" })).toBeNull();
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10 }, true);
+    expect(screen.getByText("Today's 10")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
   });
 
-  it("other lenses size their list from the same batch", () => {
+  it("the chooser offers 5, 10, 20 and 50 and keeps the pick per user on this device", () => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const chooser = screen.getByRole("combobox", { name: "Daily batch" }) as HTMLSelectElement;
+    expect(Array.from(chooser.options).map((o) => o.value)).toEqual(["5", "10", "20", "50"]);
+    fireEvent.change(chooser, { target: { value: "20" } });
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 20 }, true);
+    expect(localStorage.getItem(`${FOLLOW_UP_BATCH_KEY}.user-operator`)).toBe("20");
+  });
+
+  it("reads a kept pick back, and ignores a value outside 5/10/20/50", () => {
+    localStorage.setItem(`${FOLLOW_UP_BATCH_KEY}.user-operator`, "50");
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 50 }, true);
+    localStorage.setItem(`${FOLLOW_UP_BATCH_KEY}.user-operator`, "7");
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10 }, true);
+  });
+
+  it("other lenses size their list from the chosen batch", () => {
     mockQuery = "lens=due-soon";
-    mockWorklist = { rows: [], batch: 5, hasMore: false };
+    localStorage.setItem(`${FOLLOW_UP_BATCH_KEY}.user-operator`, "5");
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     expect(lastParams().limit).toBe(5);
   });
@@ -150,9 +169,19 @@ describe("FollowUpView daily batch", () => {
     mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: true };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 50, offset: 0 });
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 50, offset: 0 }, true);
     fireEvent.click(screen.getByRole("button", { name: "Next 50" }));
-    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 50, offset: 50 });
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 50, offset: 50 }, true);
+  });
+});
+
+describe("FollowUpView pending hint on the Overdue lens", () => {
+  it("shows $25.50 pending beside the balance, from the worklist row", () => {
+    mockWorklist = { rows: [wl("a", "c1", { pendingAmount: 25.5 })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText("$60.00")).toBeTruthy();
+    expect(within(r).getByText("$25.50 pending")).toBeTruthy();
   });
 });
 

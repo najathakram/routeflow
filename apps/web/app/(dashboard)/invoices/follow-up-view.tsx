@@ -7,6 +7,7 @@ import { useInvoices, useSendInvoiceReminder, type Invoice } from "@/lib/api/inv
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
+import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
 import { useTenantToday } from "@/lib/tenant-timezone";
@@ -20,6 +21,8 @@ import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
  * confirmed balance) with `pendingAmount` beside it, never subtracted and never re-derived here; Record payment takes
  * ONE customer's invoices only (the server checks the same).
  */
+export const FOLLOW_UP_BATCH_KEY = "rf.followUp.batch";
+export const FOLLOW_UP_BATCHES = [5, 10, 20, 50] as const;
 const DEFAULT_BATCH = 10;
 const SHOW_ALL_LIMIT = 1000; // the list API's MAX_LIST_LIMIT
 const WORKLIST_PAGE = 50; // the worklist's longest page (MAX_FOLLOW_UP_PAGE)
@@ -42,6 +45,12 @@ const LENSES = [
   { key: "to-collect", label: "To collect", params: { toCollect: true } },
 ] as const;
 type LensKey = (typeof LENSES)[number]["key"];
+
+/** The kept batch for this user on this device; anything outside 5/10/20/50 reads as the default. */
+function readBatch(userId: string): number {
+  const kept = Number(localStorage.getItem(`${FOLLOW_UP_BATCH_KEY}.${userId}`));
+  return (FOLLOW_UP_BATCHES as readonly number[]).includes(kept) ? kept : DEFAULT_BATCH;
+}
 
 function ReminderButton({ invoice }: { invoice: { id: string; invoiceNumber: string } }) {
   const { toast } = useToast();
@@ -69,15 +78,22 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   const [filters, setFilter] = useUrlFilters({ lens: "" });
   const lens = LENSES.find((l) => l.key === filters.lens) ?? LENSES[1];
   const isOverdueLens = lens.key === "overdue";
+  const { user } = useAuth();
+  const userId = user?.id ?? "anon";
   const tenantDay = useTenantToday();
+  const [batch, setBatch] = React.useState(DEFAULT_BATCH);
   const [showAll, setShowAll] = React.useState(false);
   const [offset, setOffset] = React.useState(0);
   const [selected, setSelected] = React.useState<string[]>([]);
   const [paying, setPaying] = React.useState(false);
 
-  // The worklist always answers the batch (a tenant policy); only the Overdue lens reads its rows.
-  const worklist = useFollowUpWorklist(showAll ? { limit: WORKLIST_PAGE, offset } : {});
-  const batch = worklist.data?.batch ?? DEFAULT_BATCH;
+  React.useEffect(() => setBatch(readBatch(userId)), [userId]);
+
+  // The batch is today's per-device chooser (the tenant setting waits on an owner decision).
+  const worklist = useFollowUpWorklist(
+    showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch },
+    isOverdueLens,
+  );
   const listed = useInvoices(
     {
       ...lens.params,
@@ -103,7 +119,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           customerName: r.customerName,
           dueDate: r.dueDate,
           balanceDue: r.balanceDue,
-          pendingAmount: 0,
+          pendingAmount: r.pendingAmount,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
         };
       })
@@ -132,6 +148,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
     : (listed.data?.meta?.total ?? rows.length) > rows.length;
   const picked = selected.filter((id) => rows.some((r) => r.id === id));
   const pickedCustomer = rows.find((r) => r.id === picked[0])?.customerId;
+
+  function chooseBatch(n: number) {
+    setBatch(n);
+    localStorage.setItem(`${FOLLOW_UP_BATCH_KEY}.${userId}`, String(n));
+  }
 
   function toggle(row: Row) {
     if (picked.includes(row.id)) return setSelected(picked.filter((id) => id !== row.id));
@@ -212,6 +233,18 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
               Back to today&apos;s batch
             </button>
           )}
+          <select
+            aria-label="Daily batch"
+            value={batch}
+            onChange={(e) => chooseBatch(Number(e.target.value))}
+            className="h-9 rounded border border-surface-border bg-white px-2 text-sm"
+          >
+            {FOLLOW_UP_BATCHES.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
         </div>
         <WriteButton size="sm" disabled={picked.length === 0} onClick={() => setPaying(true)}>
           Record payment
@@ -299,7 +332,12 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       {row.invoiceNumber}
                     </Link>
                   </div>
-                  <div className="text-right font-semibold">{fmt(row.balanceDue)}</div>
+                  <div className="text-right">
+                    <div className="font-semibold">{fmt(row.balanceDue)}</div>
+                    {row.pendingAmount > 0 && (
+                      <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
+                    )}
+                  </div>
                 </div>
                 <div className={cn("mt-1", row.overdue?.className)}>
                   {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}

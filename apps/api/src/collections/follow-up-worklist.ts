@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
 import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
+import { pendingAmountOf } from "../invoices/invoice-pending-amount";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
 import {
   readReceivables,
@@ -88,6 +89,16 @@ export async function followUpWorklist(
     for (const c of found) names.set(c.id, c.businessName);
   }
 
+  // Display only: the page's PENDING payments, one read (never a balance, never subtracted).
+  const pending = new Map<string, Array<{ amount: unknown; status: string }>>();
+  if (page.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT "invoiceId", "amount", "status" FROM "InvoicePayment" WHERE "tenantId" = ${tenantId} AND "status" = 'PENDING' AND "invoiceId" IN (${Prisma.join(page.map((r) => r.invoiceId))})`,
+    )) as Array<{ invoiceId?: string; amount: unknown; status: string }>;
+    for (const p of found)
+      if (p.invoiceId) pending.set(p.invoiceId, [...(pending.get(p.invoiceId) ?? []), p]);
+  }
+
   return {
     rows: page.map((r) => ({
       invoiceId: r.invoiceId,
@@ -96,6 +107,7 @@ export async function followUpWorklist(
       customerName: names.get(r.customerId) ?? "",
       dueDate: (r.dueDate as Date).toISOString().slice(0, 10),
       balanceDue: roundMoney(r.balance),
+      pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),
       daysOverdue: r.daysPastDue,
     })),
     batch,
