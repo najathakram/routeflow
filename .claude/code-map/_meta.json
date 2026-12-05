@@ -12,8 +12,8 @@
   "fileCount": 1166,
   "notes": "2026-12-04 (master 1eedb9e247): landing notes for B1659 PR-C1 (#5022), B1660 PR-1 (#5021), PR-2a (#5024) and PR-10 (#5035), session-tree --at (#5028) and orderLineTest (#5029); mappedSha unchanged (not a window). See CHANGELOG.md.",
   "generated": {
-    "sha": "d7ed9deb3e",
-    "generatedAt": "2026-12-04T23:11:47.439Z",
+    "sha": "fada7ae1b3",
+    "generatedAt": "2026-12-05T00:15:09.960Z",
     "files": 3949,
     "modules": 129,
     "parts": 129,
