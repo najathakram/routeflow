@@ -3,6 +3,8 @@
 Read this after `.claude/STANDING-RULES.md`. The standing rules are the owner's rulings (review tiers, FAST lane,
 targeted tests, betas on Haiku/Sonnet, PR age, DB slot, usage thresholds). This file is how the lead works
 inside them. Each method names the incident that earned it; the anchors are in `LEAD-LOG.md`.
+Paths under `local-assets/` and `~/.routeflow/` are machine-local (gitignored or outside the repo): each
+machine keeps its own copy, and a fresh clone has none of them.
 
 ## Landing
 

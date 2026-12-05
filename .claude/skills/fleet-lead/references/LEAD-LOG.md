@@ -4551,7 +4551,7 @@ Format: `## <date> <anchor>` then `- what:` `- cause:` `- guard:` `- rule:` (opt
 - guard: Before any builder assignment, the lead runs gh pr view N --json state,headRefOid and pastes state+head into the message; MERGED or CLOSED PRs are never assigned
 
 ## 2026-12-05 B1659
-- what: Lead told the owner INV-2026-0066 'got the same treatment when it was created' and the record said ORD-00002 'already had' it, when this lead session itself created it 12-04 22:19Z
+- what: Lead told the owner a client invoice 'got the same treatment when it was created' and the record said the client order 'already had' it, when this lead session itself created it 12-04 22:19Z
 - cause: Post-compaction summary recorded the invoice as pre-existing; the lead restated the summary instead of the transcript or the API
 - guard: Before telling the owner who created a client invoice, grep the lead transcripts for the from-order POST on that order id and read the invoice's createdAt; log every client-invoice creation in HANDOFF with 'created by lead' at the time
 
@@ -4561,12 +4561,12 @@ Format: `## <date> <anchor>` then `- what:` `- cause:` `- guard:` `- rule:` (opt
 - guard: Owner-facing 'landed' claims list only PRs whose gh pr view --json state printed MERGED in the same turn, with the merge time from mergedAt
 
 ## 2026-12-05 B1659
-- what: Owner had already ruled ORD-00021 'invoice is right, update the order'; the lead's summary carried it as 'waits on Azamour' and the reconciliation doc asked the question again
+- what: Owner had already ruled a client order 'invoice is right, update the order'; the lead's summary carried it as 'waits on the client' and the reconciliation doc asked the question again
 - cause: Owner rulings on client data lived only in chat; the post-compaction summary dropped one and the FIX-PLAN row was never marked decided
 - guard: Every owner ruling on a client order is written as a DECIDED line in that tenant's FIX-PLAN.md with the owner's words and time, and the reconciliation generator reads FIX-PLAN before asking a question
 
 ## 2026-12-05 B1659
-- what: Lead re-opened ORD-00021 for an order edit after it had already been fixed; owner had to correct it
+- what: Lead re-opened a client order for an order edit after it had already been fixed; owner had to correct it
 - cause: The lead acted on a 10:40Z read and its own record (FIX-PLAN never marked done) instead of the order's current state at the moment of acting
 - guard: Before proposing any write to a client order, GET the order now and compare it to the target; if it already matches, the item is closed in FIX-PLAN.md with the time and the read
 
