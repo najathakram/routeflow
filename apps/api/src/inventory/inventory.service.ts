@@ -1946,14 +1946,17 @@ export class InventoryService {
         // qtyReceived KEEPS meaning pieces (existing callers must be
         // untouched) — mirrors recordPurchase's contract above: everything
         // below this line is PIECES, and item.unitCost is per PIECE.
+        // ONE boxes+pieces -> pieces conversion for both the arriving and the damaged side (W-1482 B).
+        const piecesOf = (boxes?: number, pieces?: number) =>
+          normalizeBoxesPieces({
+            boxes,
+            pieces,
+            // #2734: the line's stored pack wins; the live product pack is only the fallback.
+            unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
+          }).qty;
         const explicitBoxed = recv.boxes != null || recv.pieces != null;
         const receivedQty = explicitBoxed
-          ? normalizeBoxesPieces({
-              boxes: recv.boxes,
-              pieces: recv.pieces,
-              // #2734: the line's stored pack wins; the live product pack is only the fallback.
-              unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
-            }).qty
+          ? piecesOf(recv.boxes, recv.pieces)
           : (recv.receivedQty ?? recv.qtyReceived ?? 0);
 
         // Never silently clamp an over-receipt down to what remains: a PO raised
@@ -1971,11 +1974,7 @@ export class InventoryService {
         // Damage on a line that brought nothing is a mistake, never silently dropped (R-2002).
         const damagedBoxed = recv.damagedBoxes != null || recv.damagedPieces != null;
         const damaged = damagedBoxed
-          ? normalizeBoxesPieces({
-              boxes: recv.damagedBoxes,
-              pieces: recv.damagedPieces,
-              unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
-            }).qty
+          ? piecesOf(recv.damagedBoxes, recv.damagedPieces)
           : (recv.damagedQty ?? 0);
         if (damaged > actualQty) {
           throw new BadRequestException(
