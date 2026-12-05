@@ -47,7 +47,8 @@ WORKDIR /app/apps/api
 # Optional heap for `nest build` (it runs out of memory in a small Docker VM). Empty by default, so the
 # Railway build is unchanged; local compose passes 4096. A build ARG, so it never reaches the runner image.
 ARG NODE_BUILD_HEAP_MB=
-RUN if [ -n "$NODE_BUILD_HEAP_MB" ]; then export NODE_OPTIONS="--max-old-space-size=$NODE_BUILD_HEAP_MB"; fi \n    && npx prisma generate && npm run build
+RUN if [ -n "$NODE_BUILD_HEAP_MB" ]; then export NODE_OPTIONS="--max-old-space-size=$NODE_BUILD_HEAP_MB"; fi \
+    && npx prisma generate && npm run build
 
 # ─── Stage 2: Runner ──────────────────────────────────────────────────────────
 FROM node:24-alpine AS runner

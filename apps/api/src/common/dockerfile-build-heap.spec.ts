@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -15,6 +16,14 @@ describe("api Dockerfile build heap", () => {
     const run = /^RUN if .*(?:\\\n.*)*npm run build.*$/m.exec(builder)?.[0] ?? "";
     expect(run).toMatch(/\[ -n "\$NODE_BUILD_HEAP_MB" \]/);
     expect(run).toContain('NODE_OPTIONS="--max-old-space-size=$NODE_BUILD_HEAP_MB"');
+  });
+  it("the RUN line has no literal \\n and its script is valid shell (sh -n)", () => {
+    const run = /^RUN if .*(?:\\\n.*)*npm run build.*$/m.exec(builder)?.[0] ?? "";
+    expect(run).not.toContain("\\n"); // a literal backslash-n broke the build (R: #5112)
+    const script = run.replace(/^RUN /, "").replace(/\\\n/g, " "); // Docker joins a continued RUN line
+    const r = spawnSync("sh", ["-n"], { input: script, encoding: "utf8" });
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
   });
   it("never bakes the heap into the runtime image", () => {
     const runner =
