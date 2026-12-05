@@ -189,6 +189,12 @@ export function createMockPrisma(): MockPrisma {
     invoiceItemComponent: modelProxy(),
     invoicePayment: modelProxy(),
     invoiceWriteOffEvent: modelProxy(), // SA-1050 (read by assertNoWriteOffHistory)
+    // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2 collections tables).
+    collectionEntry: modelProxy(),
+    invoiceFollowUpState: modelProxy(),
+    customerCollectionState: modelProxy(),
+    staffAlertDay: modelProxy(),
+    paymentReviewDismissal: modelProxy(),
     paymentCounter: modelProxy(),
     creditNote: modelProxy(),
     advancePayment: modelProxy(),
@@ -324,6 +330,12 @@ export function createMockPrisma(): MockPrisma {
     invoiceItemComponent: modelProxy(),
     invoicePayment: modelProxy(),
     invoiceWriteOffEvent: modelProxy(), // SA-1050 (read by assertNoWriteOffHistory)
+    // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2 collections tables).
+    collectionEntry: modelProxy(),
+    invoiceFollowUpState: modelProxy(),
+    customerCollectionState: modelProxy(),
+    staffAlertDay: modelProxy(),
+    paymentReviewDismissal: modelProxy(),
     paymentCounter: modelProxy(),
     creditNote: modelProxy(),
     vendorBill: modelProxy(),
