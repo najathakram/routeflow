@@ -152,6 +152,22 @@ export class OwnerAlertService {
     });
   }
 
+  /**
+   * #4963 M4: the daily (06 UTC) count of businesses the plan-notice walk could not check. Counts and stages only: no
+   * business name or id (those are in that run's log lines). Never throws.
+   */
+  async trialLockUnreadable(count: number, stages: Record<string, number>): Promise<void> {
+    await this.guarded("trial-lock-unreadable", "platform", async () => {
+      const by = Object.entries(stages)
+        .map(([stage, n]) => `${stage}: ${n}`)
+        .join(", ");
+      await this.deliver(`Plan notices: ${count} business(es) could not be checked`, [
+        `The hourly plan-notice check could not read ${count} business(es) today (${by}), so they got no notice.`,
+        "The businesses are named in the 06:10 UTC payment notice log lines.",
+      ]);
+    });
+  }
+
   /** Set once this process has sent (or tried) the boot alert: one per boot, never per request. */
   private planFlagBootAlerted = false;
 

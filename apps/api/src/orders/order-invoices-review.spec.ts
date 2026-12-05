@@ -157,6 +157,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
     expect(out.invoicesNeedReview).toEqual({
       flagged: true,
       reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+      kind: "REVIEW",
     });
     // The predicate gets the tenant client and THIS order — nothing else decides the flag.
     expect(predicate).toHaveBeenCalledTimes(1);
@@ -220,7 +221,11 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
 
     it("flags it, with the reason, while the line is on no invoice (and shows no stop line)", async () => {
       const h = harness({ audit: [leftOff()], lines: [{ id: "li-1", deliveredQty: 2 }] });
-      expect(await read(h)).toEqual({ flagged: true, reason: ORDER_LINE_LEFT_OFF_MESSAGE });
+      expect(await read(h)).toEqual({
+        flagged: true,
+        reason: ORDER_LINE_LEFT_OFF_MESSAGE,
+        kind: "LINE_SHORT",
+      });
       expect(h.auditFindFirst.mock.calls[0][0].where).toMatchObject({
         tenantId: "t-A",
         action: "ORDER_INVOICES_NEED_REVIEW",
@@ -245,7 +250,11 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
         lines: [{ id: "li-1", deliveredQty: 2 }],
         invoiceItems: [{ orderItemId: "li-1", invoiceStatus: "VOID" }],
       });
-      expect(await read(h)).toEqual({ flagged: true, reason: ORDER_LINE_LEFT_OFF_MESSAGE });
+      expect(await read(h)).toEqual({
+        flagged: true,
+        reason: ORDER_LINE_LEFT_OFF_MESSAGE,
+        kind: "LINE_SHORT",
+      });
     });
 
     it("needs a line with a delivered quantity: nothing delivered, nothing flagged", async () => {
@@ -277,7 +286,11 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
     it("the predicate's own flag wins and keeps its own reason", async () => {
       predicate.mockResolvedValue(true);
       const h = harness({ audit: [leftOff()], lines: [{ id: "li-1", deliveredQty: 2 }] });
-      expect(await read(h)).toEqual({ flagged: true, reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE });
+      expect(await read(h)).toEqual({
+        flagged: true,
+        reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+        kind: "REVIEW",
+      });
     });
 
     it("a buyer principal gets no field and no query", async () => {
@@ -296,8 +309,93 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
     expect(out.invoicesNeedReview).toEqual({
       flagged: true,
       reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+      kind: "REVIEW",
     });
     expect(out.invoicesNeedReview).not.toHaveProperty("flaggedAtStop");
+  });
+
+  describe("the shared out-of-step predicate (B1659 D-6: no stop audit row needed, class sweep S-29)", () => {
+    const stale = (
+      items: Array<Record<string, unknown>>,
+      invoicedQty: number,
+      status = "DELIVERED", // DELIVERED_UNBILLED counts only at the billing moment (chair ruling, D-41d)
+    ) => [
+      {
+        id: "o-1",
+        status,
+        lineItems: [
+          {
+            id: "li-1",
+            name: null,
+            productId: "p-1",
+            qty: 2,
+            deliveredQty: 2,
+            invoicedQty,
+            subtotal: 20,
+            invoiceItems: items.filter((i) => i.orderItemId),
+          },
+        ],
+        invoices: [{ id: "inv-1", status: "DRAFT", items }],
+      },
+    ];
+    const line = {
+      id: "ii-1",
+      productId: "p-1",
+      systemKind: null,
+      description: "Item",
+      qty: 2,
+      subtotal: 20,
+    };
+    const read = async (rows: unknown[]) => {
+      predicate.mockResolvedValue(false);
+      const h = harness({ audit: [] });
+      const orderFindMany = jest.fn().mockResolvedValue(rows);
+      Object.assign(h.client.order, { findMany: orderFindMany });
+      const out = (await h.service.findOne("o-1", user("OPERATOR"))) as unknown as Detail;
+      return { badge: out.invoicesNeedReview, orderFindMany };
+    };
+
+    it("the order badge flags an unlinked-line order with no stop audit row", async () => {
+      const { badge, orderFindMany } = await read(stale([{ ...line, orderItemId: null }], 2));
+      expect(badge).toEqual({
+        flagged: true,
+        reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+        kind: "REVIEW",
+      });
+      expect(orderFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: "t-A", id: "o-1" });
+    });
+
+    it("(i) only DELIVERED_UNBILLED is high: kind LINE_SHORT with the true sentence", async () => {
+      const { badge } = await read(stale([], 0));
+      expect(badge).toEqual({
+        flagged: true,
+        reason: ORDER_LINE_LEFT_OFF_MESSAGE,
+        kind: "LINE_SHORT",
+      });
+      // It names no control the page lacks, and it is true of a line billed 6 of 10 as well as one billed 0.
+      expect(ORDER_LINE_LEFT_OFF_MESSAGE).toBe(
+        "Part of what was delivered on this order isn't on an invoice yet.",
+      );
+    });
+
+    it("(ii) BROKEN_LINK beside DELIVERED_UNBILLED is REVIEW, not LINE_SHORT", async () => {
+      const { badge } = await read(stale([{ ...line, orderItemId: null }], 0));
+      expect(badge).toEqual({
+        flagged: true,
+        reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+        kind: "REVIEW",
+      });
+    });
+
+    it("D-41d twin: OUT_FOR_DELIVERY, a delivered line on no invoice, no audit row, no broken link: not flagged", async () => {
+      const { badge } = await read(stale([], 0, "OUT_FOR_DELIVERY"));
+      expect(badge).toEqual({ flagged: false });
+    });
+
+    it("an order in step stays unflagged", async () => {
+      const { badge } = await read(stale([{ ...line, orderItemId: "li-1" }], 2));
+      expect(badge).toEqual({ flagged: false });
+    });
   });
 
   describe("flaggedAtStop (detail only, from the latest audit row)", () => {
@@ -331,6 +429,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
       });
       const out = (await service.findOne("o-1", user("OPERATOR"))) as unknown as Detail;
       expect(out.invoicesNeedReview?.flagged).toBe(true);
+      expect(out.invoicesNeedReview?.kind).toBe("REVIEW"); // (iv) the flagged audit branch, flaggedAtStop unchanged
       expect(out.invoicesNeedReview?.flaggedAtStop).toEqual({
         by: "Dana Driver",
         at: "2026-10-05T10:00:00.000Z",
@@ -364,6 +463,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
       expect(out.invoicesNeedReview).toEqual({
         flagged: true,
         reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+        kind: "REVIEW",
       });
       expect(userFindFirst).not.toHaveBeenCalled(); // never even resolves a name for it
     });
@@ -394,6 +494,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
       expect(a.invoicesNeedReview).toEqual({
         flagged: true,
         reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+        kind: "REVIEW",
       });
       const gone = harness({ audit: [row({})], users: [] });
       const b = (await gone.service.findOne("o-1", user("OPERATOR"))) as unknown as Detail;
@@ -421,6 +522,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
       expect(out.invoicesNeedReview).toEqual({
         flagged: true,
         reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+        kind: "REVIEW",
       });
       // The tenant rides IN the query (from the order row), not only the ambient client.
       expect(auditFindFirst.mock.calls[0][0].where.tenantId).toBe("t-A");

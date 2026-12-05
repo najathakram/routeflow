@@ -684,8 +684,8 @@ export default function EditInvoicePage() {
       dueDate: dueDate || undefined,
       discount: invDiscount,
       shippingFee: shipping,
-      notes: notes.trim() || undefined,
-      terms: terms.trim() || undefined,
+      notes: notes.trim(), // B1579: "" clears (W-663), as mobile edit already does
+      terms: terms.trim(),
       // Sent even when empty: "" is how this form CLEARS a stale label /
       // reference / subject (the server maps it to null). Collapsing them to
       // undefined would leave the old "Net 30" on an invoice whose due date the

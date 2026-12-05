@@ -277,6 +277,12 @@ export interface InvoiceSettingsDto {
    *  placement so the deposit can be paid immediately; the order stays
    *  editable until delivery. */
   depositCollectAtOrder?: boolean;
+  /**
+   * "Automatically apply credits" (SA-436, B1660 R-1616): when true, a new credit memo is used right away on the
+   * customer's oldest unpaid invoices and a new invoice uses credit already on the account. A `TenantConfig` column,
+   * read and written through this DTO; a business that never wrote it reads false (new businesses start true, R-1617).
+   */
+  creditAutoApplyOnSend?: boolean;
 }
 
 /**

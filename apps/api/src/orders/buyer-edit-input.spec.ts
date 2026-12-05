@@ -63,6 +63,7 @@ const VALUE: Record<string, unknown> = {
   inlineReturn: {},
   restrictionOverrides: [],
   warningHash: "x",
+  invoiceUpdate: { invoiceId: "x", choices: {} }, // B1659 C1b: staff only; a buyer body carrying it is refused
 };
 
 describe("buyer edit allowlist (SA-1161)", () => {

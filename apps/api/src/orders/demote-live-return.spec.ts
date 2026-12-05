@@ -108,7 +108,9 @@ const demote = (
       deliveries: [{ orderItemId: "li-1", quantityDelivered: 6 }],
     },
     undefined,
-    buildStatusUpdateData(o as never, to, { isDeliveredDemotion: true, reason: "x" }),
+    // No reason here: these pins count the Order lock / count / write sequence. The reason's own notes write
+    // (B1624, after the status write) is pinned in status-reason-notes-b1624.spec.ts and its DB spec.
+    buildStatusUpdateData(o as never, to, { isDeliveredDemotion: true }),
   );
 
 const SHIP_CFG = { getEffectiveMode: async () => "ship" };

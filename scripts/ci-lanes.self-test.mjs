@@ -5,7 +5,7 @@
  * Pure: no jest, no network (the parity input is injected).
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -318,14 +318,16 @@ check(
   [true, true],
 );
 // PR-2 (2026-11-30): the final `Verify` job is the desk's gate. It needs the lanes, runs even when one
-// failed (always()), and is green only on a lanes result of exactly "success".
+// failed (!cancelled(): a run cancelled as superseded drops its Verify, 12-03), and is green only on
+// a lanes result of exactly "success".
 const verifyJob = job("verify");
 check(
-  "WI2 the final job is `verify:` named exactly Verify, needs lanes, always(), red unless success",
+  "WI2 the final job is `verify:` named exactly Verify, needs lanes, !cancelled(), red unless success",
   [
     /^\s{4}name: Verify\s*$/m.test(verifyJob),
     /^\s{4}needs: lanes\s*$/m.test(verifyJob),
-    /always\(\) && \(/.test(verifyJob),
+    /^\s{6}!cancelled\(\) && \(/m.test(verifyJob) &&
+      !/always\(\)/.test(verifyJob.replace(/^\s*#.*$/gm, "")),
     /LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/.test(verifyJob),
     /if \[ "\$LANES_RESULT" != "success" \]; then/.test(verifyJob) && /exit 1/.test(verifyJob),
     /npm (ci|run verify)/.test(verifyJob),
@@ -734,6 +736,29 @@ check(
   [/draft != true/.test(job("parity")), /dependabot\[bot\]/.test(job("parity"))],
   [true, true],
 );
+
+// REG-CISCOPE-7 (CI-SCOPE-1): the gates name jobs that exist. fleet requiredChecks are ci.yml jobs; master-green's
+// REQUIRED names are jobs in some workflow (light-check and tool-tests have their own). Red if Parity is ever folded.
+{
+  const jobNames = (text) => [...text.matchAll(/^ {4}name: (.+?)\s*$/gm)].map((m) => m[1]);
+  const wfDir = path.join(ROOT, ".github", "workflows");
+  const anyWorkflow = readdirSync(wfDir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .flatMap((f) => jobNames(readFileSync(path.join(wfDir, f), "utf8")));
+  const fleet = JSON.parse(
+    readFileSync(path.join(ROOT, "scripts", "fleet", "config.json"), "utf8"),
+  );
+  const { REQUIRED } = await import("./ci/master-green.mjs");
+  check(
+    "REG-CISCOPE-7 required check names exist as jobs (requiredChecks in ci.yml, master-green REQUIRED in a workflow)",
+    [
+      fleet.requiredChecks.filter((n) => !jobNames(ci).includes(n)),
+      REQUIRED.filter((n) => !anyWorkflow.includes(n)),
+      fleet.requiredChecks.length > 0 && REQUIRED.includes("Parity"),
+    ],
+    [[], [], true],
+  );
+}
 
 console.log(`ci-lanes self-test: ${total - failures} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

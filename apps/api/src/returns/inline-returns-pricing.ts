@@ -173,6 +173,12 @@ export interface PricedChunk {
    * us. Such a chunk carries no sales tax and is never restocked; the quote sets it, the capture reads it, the client never
    * sends it. False on every matched and every sold-before chunk. */
   neverSold: boolean;
+  /** B1660: set by `quote()` only (the Credit memo form), never by the pricer or read by the capture. The source invoice's
+   * number; the pieces the source line can still be credited, from the capture's own per-line counter (null: no source
+   * line); and the restock the capture would default to. */
+  sourceInvoiceNumber?: string | null;
+  leftToCredit?: number | null;
+  restockDefault?: boolean;
 }
 
 export interface QuoteBreakdown {

@@ -593,7 +593,7 @@ describeDb("category text -> label add-only sync (real Postgres)", () => {
 
   it("a subcategory rename whose label sync meets a busy lock rolls back WHOLE (409; name and products unchanged)", async () => {
     const cat = await prisma.trackedCategory.create({
-      data: { tenantId: A.id, name: `Section L ${randomUUID().slice(0, 4)}` },
+      data: { tenantId: A.id, name: `Section L ${randomUUID()}` },
     });
     const sub = await prisma.trackedSubcategory.create({
       data: { tenantId: A.id, trackedCategoryId: cat.id, name: "Pre Name" },
