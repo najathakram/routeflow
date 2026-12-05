@@ -2078,6 +2078,11 @@ export default function InvoiceDetailPage() {
             show={savedIssued && invoice.sendState?.state === "changedSinceSent"}
             sending={sendInvoiceEmail.isPending}
             onSend={handleSend}
+            ccRecipients={invoiceCc.data?.recipients} // IF-8b: this send carries the CC list too (R-2042)
+            to={invoice.customer?.email}
+            ccPending={invoiceCc.isLoading}
+            ccFailed={invoiceCc.isError}
+            onCcRetry={() => void invoiceCc.refetch()}
             onNotNow={() => router.replace(`/invoices/${id}`)}
           />
           {isStaff && issuedEditOn && revisionRowAllowed && (

@@ -23,7 +23,8 @@ export function readInvoiceCc(
 
 /**
  * IF-8b: the CC list, read from the shared `GET /settings` entry (key ["settings"], the one the start mode uses).
- * `retry: false`: a failed read leaves `data` undefined and the send runs as it did before the list existed.
+ * A failed read is tried twice more (a blip clears itself); if it still fails, `data` is undefined and `isError` is true,
+ * and a send waits (never goes with a list staff did not see) until Try again, or a retry, reads it (R-1766, R-2042).
  */
 export function useInvoiceCc(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -31,7 +32,8 @@ export function useInvoiceCc(opts?: { enabled?: boolean }) {
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
     staleTime: 60_000,
-    retry: false,
+    retry: 2,
+    retryDelay: (attempt) => 500 * (attempt + 1),
     select: readInvoiceCc,
   });
 }

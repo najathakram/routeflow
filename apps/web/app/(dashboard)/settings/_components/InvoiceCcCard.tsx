@@ -45,13 +45,18 @@ export function InvoiceCcCard() {
 
   function onSave() {
     if (errors.some((e) => e !== null)) return;
+    const repeated = new Set(typed.map((a) => a.trim().toLowerCase())).size < typed.length;
     save.mutate(
       { recipients: typed, automaticSends: auto },
       {
         onSuccess: () => {
           setDraftRows(null);
           setDraftAuto(null);
-          toast({ variant: "success", title: "Invoice copy list saved" });
+          toast({
+            variant: "success",
+            title: "Invoice copy list saved",
+            ...(repeated ? { description: "An address you entered twice is copied once." } : {}),
+          });
         },
         onError: (e: any) =>
           toast({

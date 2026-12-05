@@ -102,3 +102,16 @@ describe("InvoiceCcCard (IF-8b)", () => {
     );
   });
 });
+
+describe("InvoiceCcCard: a repeated address (IF-8b beta MINOR)", () => {
+  it("an address typed twice saves once and the toast says so", async () => {
+    renderWithProviders(<InvoiceCcCard />);
+    const add = await screen.findByRole("button", { name: "Add address" });
+    await userEvent.click(add);
+    await userEvent.type(screen.getByRole("textbox", { name: "Copy address 1" }), "a@shop.test");
+    await userEvent.click(screen.getByRole("button", { name: "Add address" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Copy address 2" }), "A@shop.test");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/entered twice is copied once/)).toBeInTheDocument();
+  });
+});
