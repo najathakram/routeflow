@@ -19,6 +19,12 @@ older line in this skill or in `pre-merge-review` that says "any new sha re-pins
 6. **Overlapping PRs serialize.** A PR that must land after others is read once, after it carries them.
 7. **Betas: one build per head.** A beta is deferred when a known merge will move the head.
 
+## Review tiers (owner, 2026-12-05)
+
+Two reviews only for money logic and screens, one review for everything else. Tier 1 (money logic or any screen):
+two independent Opus PASSes, real green CI, and a BETA for anything user-visible. Tier 2 (everything else): one PASS
+and real green CI. The full text is `fleet-lead/SKILL.md` section 3.
+
 ## Tools
 
 - `merge-delta-check.sh <PR> <old> <new> [--dry-run]`. Exit 0 CLEAN (posts the DELTA-CHECK comment), 1 NEEDS-READ

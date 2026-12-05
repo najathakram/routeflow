@@ -67,11 +67,14 @@ itself.** When you catch one, write the guard, not the apology.
 
 ## 3. Gates (the merge contract)
 
-| Tier | Applies to                                                 | Gate                                                                                                                                           |
-| ---- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | pricing, regulated ledger, invoice/order money, migrations | **two independent PASSes posted on the board (#3686; #2554 until 2026-10-23; #938 until 2026-09-27) at the exact merging sha** + real green CI |
-| 2    | UI, docs, tests, tooling                                   | real green CI + one posted PASS at the sha (+ Playwright 1440/768/390 for any UI, from one host, OS/Chromium recorded)                         |
-
+- **Tier 1 = money logic or any screen.** Money logic is code that computes, writes or moves money, billing
+  quantities, stock or ledgers, incl. migrations and scripts that write them. A screen is any web or mobile UI
+  change. Gate: **two independent Opus PASSes posted on the board (#3686) at the exact merging sha** + real green
+  CI + a BETA for anything user-visible (Playwright 1440/768/390 for UI, one host, OS/Chromium recorded).
+- **Tier 2 = everything else:** behaviour-neutral refactors and verbatim moves, read-only scripts, tests,
+  tooling, docs. Gate: real green CI + one posted PASS at the sha.
+- Owner decision 2026-12-05: "switch to two reviews only for money logic and screens, and one review for
+  everything else". It replaces the earlier tier table.
 - **DARK until the flip (R5):** also record `node scripts/review-tier.mjs` (computed tier) beside
   the hand tier on the board head: `tier (computed): N`. The hand tier still decides.
 - The coordinator resolves every sha against origin before merging (`merge-base --is-ancestor`);
