@@ -40,3 +40,7 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 19. **PC load.** At most 3 verifies plus one API type check at a time (4 at once starved the machine); use the laptop for more verify lanes. Never hang a machine.
 20. **Never junction or borrow another tree's `node_modules`**; each tree installs its own.
 21. **A pre-push that printed no hook output did not run.** Check the push log. Killing a queued verify can let a push through with a false marker.
+
+## Product
+
+22. **Mobile app paused, not deleted.** No `apps/mobile` work of any kind (plan, build, BETA, review gate, "mobile mirror" follow-up) until the owner asks for it. Phones load the web app; a phone check means the web app at 390 px. A future app will be rebuilt in the web app's style, not on the current Expo structure, so leftover `apps/mobile` code or pins are no reason to do mobile work. If a shared change turns an `apps/mobile` type check or test red in CI, the builder makes the smallest fix that keeps CI green, with no new mobile behaviour; that is not mobile work. (Owner 12-05, said several times.)

@@ -21,13 +21,14 @@ export const paymentPreviewKey = (req: PaymentPreviewRequest) =>
  * W-1503 A5 (= M1-11): the screen draws the server's plan and never orders or fills invoices itself. The last plan
  * stays on screen while the next one loads (`isPlaceholderData`), and a save waits for the plan of what is typed.
  */
-export function usePaymentPreview(req: PaymentPreviewRequest) {
+export function usePaymentPreview(req: PaymentPreviewRequest, opts: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: paymentPreviewKey(req),
     queryFn: () =>
       apiClient.post<PaymentPreview>("/invoices/payments/preview", req).then((r) => r.data),
     placeholderData: keepPreviousData,
     staleTime: 0,
+    enabled: opts.enabled ?? true,
   });
 }
 

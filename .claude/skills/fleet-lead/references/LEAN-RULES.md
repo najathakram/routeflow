@@ -25,6 +25,25 @@ older line in this skill or in `pre-merge-review` that says "any new sha re-pins
    one outcome that same day: it lands; or it has a named finisher and a same-day landing slot; or it is closed with
    the reason in a comment and its branch kept. Reviews are routed when a PR opens, never batched. Only schema PRs
    that need prod-migrate are parked, and each goes to the owner-questions queue.
+9. **Message the lead only on a step change.** A push (PR number plus full sha), a verdict or BETA posted, a block or
+   a decision needed, or the queue done. No progress, ack or status messages; the lead replies only when your step
+   changes. (Owner, 2026-12-05: "make your work more efficient and cheaper, without sacrificing quality".)
+10. **Tests run once locally and once in CI.** Builders run the touched specs, plus the module DB lane for tier-1
+    money. Readers read the diff and the CI result, and run a test only to prove a finding or where CI has no
+    coverage. Never re-run a suite the builder and CI already ran.
+11. **A delta re-pin reads only the changed hunks.** Run `merge-delta-check.sh` first; CLEAN means no read.
+12. **Reports and messages are 5 lines or fewer.** Details go in the PR or the verdict comment.
+13. **A clean master merge pushes without a second verify.** When the merge has no hand-resolved file, push with
+    `SKIP_VERIFY=1 SKIP_VERIFY_REASON="clean master merge, no hand-resolved files; verified at <old sha>; CI re-runs
+    full"`; CI re-runs the full suite. Any hand-resolved hunk takes the normal verify. The merge commit itself carries
+    the trailer or the gate refuses it: `git merge origin/master -m "Merge master into <branch>" -m
+    "Bookkeeping-Follow-Up: pending"`.
+14. **While the repo is public, local runs are targeted and CI runs the full suite** (owner, 2026-12-05 07:48Z; confirmed and extended 09:31Z to a 72 h window that ends 2026-12-08 09:31Z, when the repo goes private). Run
+    only the specs for the files you changed, plus `npm run check-types -w <touched workspace>` (and the spec tsc
+    ratchet when you touched specs); tier-1 money changes also run their module DB lane. Push with
+    `SKIP_VERIFY=1 SKIP_VERIFY_REASON="targeted: <specs> pass, check-types <ws> clean; full suite on CI (owner rule
+    12-05 07:48Z)"`. The HEAD trailer rule stands and CI must be green before the train merges. Exception: while the
+    repo is private and CI cannot run (from 2026-12-08 09:31Z), the full local verify applies. Owner words, 09:31Z: "Keep the repo public for the next 72 hrs, and run all the CI on GIT."
 
 ## Review tiers (owner, 2026-12-05)
 

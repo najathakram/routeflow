@@ -50,6 +50,7 @@ import { keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
+import { auditHistoryKey } from "./audit";
 
 /**
  * B76: THE refresh for a mutation that changes an invoice's status or balance (a payment recorded, edited, deleted
@@ -60,7 +61,10 @@ import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
  */
 export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   qc.invalidateQueries({ queryKey: ["invoices"] });
-  if (invoiceId) qc.invalidateQueries({ queryKey: ["invoices", invoiceId] });
+  if (invoiceId) {
+    qc.invalidateQueries({ queryKey: ["invoices", invoiceId] });
+    qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", invoiceId) }); // W-1504 R16: History shows the write
+  }
   qc.invalidateQueries({ queryKey: ["orders"] });
 }
 
@@ -451,8 +455,9 @@ export interface CreateInvoiceDto extends RestrictionAck {
    */
   paymentTermsLabel?: string;
   /** Deliberately minimal deposit schedule (Tier 1): percent of the total due
-   *  by `depositDueDate`. The dollar amount is always derived server-side. */
-  depositPercent?: number;
+   *  by `depositDueDate`. The dollar amount is always derived server-side.
+   *  C-3: absent = the server applies the default deposit; null = staff cleared it. */
+  depositPercent?: number | null;
   depositDueDate?: string;
 }
 

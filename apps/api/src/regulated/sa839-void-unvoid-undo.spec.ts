@@ -103,7 +103,13 @@ describe("SA-839: regulated ledger void / unvoid / undo (unit lane, real ledger)
           { provide: RouteFlowGateway, useValue: { emitCreditNoteCreated: jest.fn() } },
           { provide: CreditNotesService, useValue: { cancelStandaloneInTx } },
           { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(true) } },
-          { provide: InlineReturnsQuoteService, useValue: { priceInlineReturn: jest.fn() } },
+          {
+            provide: InlineReturnsQuoteService,
+            useValue: {
+              gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+              priceInlineReturn: jest.fn(),
+            },
+          },
           { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
         ],
       }).compile()

@@ -121,6 +121,7 @@ import {
   type InvoiceTotals,
   type InvoiceTotalsLine,
 } from "../../../../lib/invoice-totals";
+import { newDocumentDiscountBase } from "../../../../lib/discount-tax-base";
 import { invoiceLineCount, lineCountLabel } from "../../../../lib/invoice-line-count";
 import {
   heldNotesText,
@@ -1029,6 +1030,7 @@ function InvoiceComposer({
         discount: invDiscount ?? 0,
         shippingFee: shippingFee ?? 0,
         isTaxExempt,
+        discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped "now"
       }),
     [invoiceLines, invDiscount, shippingFee, isTaxExempt],
   );

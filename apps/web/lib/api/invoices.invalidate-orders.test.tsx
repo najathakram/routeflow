@@ -145,7 +145,7 @@ describe("B76: invoice money mutations refresh the orders that show the invoice"
 });
 
 describe("invalidateInvoiceMoney", () => {
-  it("invalidates the invoices list, the one invoice when given, and the orders", () => {
+  it("invalidates the invoices list, the one invoice and its History (W-1504 R16) when given, and the orders", () => {
     const client = createTestQueryClient();
     const spy = jest.spyOn(client, "invalidateQueries");
 
@@ -154,6 +154,7 @@ describe("invalidateInvoiceMoney", () => {
     expect(spy.mock.calls.map((c) => c[0])).toEqual([
       { queryKey: ["invoices"] },
       { queryKey: ["invoices", "inv-9"] },
+      { queryKey: ["audit-history", "invoice", "inv-9"] },
       { queryKey: ["orders"] },
     ]);
   });

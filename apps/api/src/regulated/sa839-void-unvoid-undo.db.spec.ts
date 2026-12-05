@@ -161,7 +161,13 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
         entitlementAuthorityFromEntitlements,
         { provide: CommissionEngineService, useValue: commission },
         { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(true) } },
-        { provide: InlineReturnsQuoteService, useValue: { priceInlineReturn: jest.fn() } },
+        {
+          provide: InlineReturnsQuoteService,
+          useValue: {
+            gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+            priceInlineReturn: jest.fn(),
+          },
+        },
         { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
       ],
     }).compile();

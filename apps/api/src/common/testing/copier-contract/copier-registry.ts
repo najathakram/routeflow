@@ -408,7 +408,7 @@ export const COPIERS: Copier[] = [
   // DELIVERED or CANCELLED line is untraced (status and invoicedQty sit under `reset` until it is).
   {
     id: "C17",
-    file: "invoices/invoices.service.ts",
+    file: "invoices/order-backsync.ts", // R-1711 PR-1: moved out of invoices.service.ts
     fn: "recomputeOrderFromInvoices",
     target: "OrderItem",
     anchor: { via: "delegate", model: "orderItem" },

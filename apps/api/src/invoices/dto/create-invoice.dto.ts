@@ -114,7 +114,8 @@ export class CreateInvoiceDto extends RestrictionAckDto {
    * due by depositDueDate. The dollar amount is always DERIVED at read time
    * (see InvoicesService), never stored.
    */
-  @IsOptional() @IsNumber() @Min(0.01) @Max(99.99) depositPercent?: number;
+  // C-3: absent = the default deposit applies (customer, else business); null = staff cleared it (no deposit).
+  @IsOptional() @IsNumber() @Min(0.01) @Max(99.99) depositPercent?: number | null;
   @IsOptional() @IsDateString() depositDueDate?: string;
 }
 
