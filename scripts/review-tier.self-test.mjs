@@ -46,7 +46,7 @@ const tierFor = async (rows, extra = []) => {
 
 check("dark mode", REVIEW_TIER_MODE, "dark");
 
-const t1 = await tierFor([src(120, "apps/web/components/x.tsx")]);
+const t1 = await tierFor([src(120, "apps/api/src/widgets/x.service.ts")]);
 check("T1 120 amber lines is tier 2", [t1.tier, t1.code], [2, 0]);
 
 const t2 = await run([], { git: fakeGit([src(30, "apps/api/src/invoices/a.ts")]) });
@@ -154,6 +154,19 @@ check(
   [/\bclassifyMax\b/.test(own), /\bcountLines\b/.test(own), /\bWARN_AT\b/.test(own), definers],
   [true, true, true, ["review-tier.mjs"]],
 );
+
+// R-2012: a screen or a money root is tier 1 at any size; a test or markdown file on those roots is not.
+for (const [n, p_] of [
+  ["screen", "apps/web/components/x.tsx"],
+  ["web lib", "apps/web/lib/x.ts"],
+  ["mobile", "apps/mobile/app/x.tsx"],
+  ["money root", "apps/api/src/receivables/receivables-reader.ts"],
+]) {
+  const r = await tierFor([src(30, p_)]);
+  check("R2012 30 lines on a " + n + " is tier 1, not FAST", [r.tier, r.fast], [1, false]);
+}
+const r2 = await tierFor([src(30, "apps/web/components/x.test.tsx")]);
+check("R2012 a test file on a screen root is not made tier 1 by the root", r2.tier, 2);
 
 // FAST lane (R-2011): an allow-list. Safe roots only, <= 40 lines, no money, screen or guard root.
 const fastOf = async (rows) => {

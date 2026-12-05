@@ -42,7 +42,12 @@ export const FAST_GUARD_PATHS = [
   /^\.claude\/hooks\//,
   /^scripts\/(?:review-tier|risk-|lib\/risk-|lib\/pr-size|pr-size|guard|gate|gated-|train|verify|pre-push|prod-|visibility-watchdog|fact-check)/,
   /^scripts\/fleet\//,
+  /(?:^|\/)CLAUDE\.md$/,
+  /^\.claude\/skills\//,
 ];
+// A test file or a markdown file is never what makes a PR money or screen work.
+const TEST_FILE =
+  /\.md$|\.(?:spec|test)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\/|\.self-test\.mjs$|(?:^|\/)e2e\//;
 // Safe roots: docs, tests-only, and named safe tooling.
 export const FAST_SAFE_PATHS = [
   /^docs\//,
@@ -122,7 +127,16 @@ function decide(rows, files, libs) {
   const leadRead = files.length > 0 && files.every((f) => !CODE_ROOT.test(f));
   const { counted } = countLines(rows);
   const fast = fastLane(rows);
-  const t = tierOf({ cls, counted, red, leadRead });
+  let t = tierOf({ cls, counted, red, leadRead });
+  // R-2012: a screen or a money root is tier 1 (two PASSes) at any size; only test files on those roots are exempt.
+  const sensitive = rows
+    .map((r) => r.path)
+    .filter((p) => !TEST_FILE.test(p) && (hits(FAST_SCREEN_PATHS, p) || hits(FAST_MONEY_PATHS, p)));
+  if (sensitive.length && t.tier !== 1)
+    t = {
+      tier: 1,
+      reason: `two independent PASSes (screen or money root: ${sensitive.slice(0, RED_SHOWN).join(", ")}; ${counted} counted lines)`,
+    };
   if (fast.fast && !red.length)
     return {
       tier: 2,
