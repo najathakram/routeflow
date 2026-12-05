@@ -60,6 +60,8 @@ import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
 import { resolveReceiveLines, type ReceiveResolveFault } from "./po-receive-resolve";
 import {
+  acceptedQty,
+  damagedByItem,
   mintServerKey,
   receiveRequestHash,
   resolveReceiptKey,
@@ -1775,11 +1777,17 @@ export class InventoryService {
     // posted quantity (own-supplier receipts + corrections) does not match what the line says was
     // received, widen to any supplier for that product rather than show "nothing received" while
     // stock was posted.
+    // W-1482 B: stock only ever held accepted (arriving minus damaged), so that is what the posted rows must match.
+    const damagedOf = await damagedByItem(
+      this.prisma.forTenant(),
+      po.items.map((i) => i.id),
+    );
     const qtyReceivedByProduct = new Map<string, number>();
     for (const i of po.items) {
       qtyReceivedByProduct.set(
         i.productId,
-        (qtyReceivedByProduct.get(i.productId) ?? 0) + Number(i.qtyReceived),
+        (qtyReceivedByProduct.get(i.productId) ?? 0) +
+          acceptedQty(i.qtyReceived, damagedOf.get(i.id)).toNumber(),
       );
     }
     // A reversing row is PURCHASE-typed too now (negative): it is never a receipt.
@@ -1930,7 +1938,7 @@ export class InventoryService {
 
       // W-1482: pass 1 checks every line and plans what arrives (no write); then the receipt is written; pass 2 books it,
       // so each movement can carry its receipt line.
-      const planned: Array<{ item: any; prod: any; actualQty: number }> = [];
+      const planned: Array<{ item: any; prod: any; actualQty: number; damaged: number }> = [];
       for (const { entry: recv, line: item } of resolution.resolved) {
         const prod = await tx.product.findUnique({ where: { id: item.productId } });
 
@@ -1938,14 +1946,17 @@ export class InventoryService {
         // qtyReceived KEEPS meaning pieces (existing callers must be
         // untouched) — mirrors recordPurchase's contract above: everything
         // below this line is PIECES, and item.unitCost is per PIECE.
+        // ONE boxes+pieces -> pieces conversion for both the arriving and the damaged side (W-1482 B).
+        const piecesOf = (boxes?: number, pieces?: number) =>
+          normalizeBoxesPieces({
+            boxes,
+            pieces,
+            // #2734: the line's stored pack wins; the live product pack is only the fallback.
+            unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
+          }).qty;
         const explicitBoxed = recv.boxes != null || recv.pieces != null;
         const receivedQty = explicitBoxed
-          ? normalizeBoxesPieces({
-              boxes: recv.boxes,
-              pieces: recv.pieces,
-              // #2734: the line's stored pack wins; the live product pack is only the fallback.
-              unitsPerBox: linePack(item, Number(prod?.unitsPerBox ?? 0)),
-            }).qty
+          ? piecesOf(recv.boxes, recv.pieces)
           : (recv.receivedQty ?? recv.qtyReceived ?? 0);
 
         // Never silently clamp an over-receipt down to what remains: a PO raised
@@ -1960,6 +1971,16 @@ export class InventoryService {
         // exact remaining quantity now that this guard throws instead of clamping.
         const outstanding = item.qtyOrdered.minus(item.qtyReceived);
         const actualQty = receivedQty;
+        // Damage on a line that brought nothing is a mistake, never silently dropped (R-2002).
+        const damagedBoxed = recv.damagedBoxes != null || recv.damagedPieces != null;
+        const damaged = damagedBoxed
+          ? piecesOf(recv.damagedBoxes, recv.damagedPieces)
+          : (recv.damagedQty ?? 0);
+        if (damaged > actualQty) {
+          throw new BadRequestException(
+            `Damaged ${damaged} is more than the ${actualQty} arriving of "${prod?.name ?? item.productId}".`,
+          );
+        }
         if (actualQty <= 0) continue;
         // W-1318: a legacy FAMILY line must not post stock; a qty-0 line (clients send every line) is skipped above.
         if (prod) assertSellableLines([prod]);
@@ -1980,7 +2001,7 @@ export class InventoryService {
               `receipt against a new one — quantities are stored in pieces.`,
           );
         }
-        planned.push({ item, prod, actualQty });
+        planned.push({ item, prod, actualQty, damaged });
       }
 
       const receipt =
@@ -1996,11 +2017,12 @@ export class InventoryService {
               lines: planned.map((l) => ({
                 purchaseOrderItemId: l.item.id,
                 qtyArriving: l.actualQty,
+                qtyDamaged: l.damaged,
               })),
             })
           : null;
 
-      for (const { item, prod, actualQty } of planned) {
+      for (const { item, prod, actualQty, damaged } of planned) {
         restockedProductIds.push(item.productId);
         // B1520: an increment, never a value derived from the read taken before the loop.
         await tx.purchaseOrderItem.update({
@@ -2009,12 +2031,15 @@ export class InventoryService {
         });
 
         const receiptLineId = receipt?.lineIdByItem.get(item.id);
+        // Stock and the lot take accepted only (arriving - damaged); an all-damaged line posts nothing.
+        const accepted = acceptedQty(actualQty, damaged).toNumber();
+        if (accepted <= 0) continue;
         await this.postPoReceipt(
           tx,
           po,
           item,
           prod,
-          actualQty,
+          accepted,
           userId,
           undefined,
           undefined,
@@ -2290,8 +2315,10 @@ export class InventoryService {
     tx: Prisma.TransactionClient,
     po: {
       poNumber: string;
-      items: { productId: string; qtyReceived: Prisma.Decimal }[];
+      items: { id: string; productId: string; qtyReceived: Prisma.Decimal }[];
     },
+    /** W-1482 B: damaged pieces per PO line; stock only ever held arriving minus damaged. */
+    damaged: Map<string, Prisma.Decimal>,
     userId: string,
     /** Strictly increasing timestamps for the compensating movements (see postPoReceipt). */
     nextAt: () => Date,
@@ -2377,7 +2404,9 @@ export class InventoryService {
     for (const i of po.items) {
       lineTotals.set(
         i.productId,
-        (lineTotals.get(i.productId) ?? new Prisma.Decimal(0)).add(i.qtyReceived),
+        (lineTotals.get(i.productId) ?? new Prisma.Decimal(0)).add(
+          acceptedQty(i.qtyReceived, damaged.get(i.id)),
+        ),
       );
     }
     for (const [productId, lineQty] of lineTotals) {
@@ -2700,12 +2729,16 @@ export class InventoryService {
       const clockBase = Date.now();
       let tick = 0;
       const nextAt = () => new Date(clockBase + tick++);
+      const damaged = await damagedByItem(
+        tx,
+        po.items.map((i) => i.id),
+      );
       if (reapply) {
         await this.lockProducts(tx, [
           ...po.items.map((i) => i.productId),
           ...items.map((l) => l.productId),
         ]);
-        const reversed = await this.reversePoReceipts(tx, po, userId, nextAt);
+        const reversed = await this.reversePoReceipts(tx, po, damaged, userId, nextAt);
         ({ lotDates, earliestAt } = reversed);
         reversedReceipts = reversed.receipts;
         ownRowIds.push(...reversed.ownRowIds);
@@ -2723,10 +2756,13 @@ export class InventoryService {
       };
 
       const lineData = items.map((line) => {
+        const qtyReceived = targetReceived(line);
         return {
           line,
           totalCost: line.totalCost,
-          qtyReceived: targetReceived(line),
+          qtyReceived,
+          // What stock re-posts: received minus the damaged pieces recorded on its receipts.
+          accepted: line.id ? acceptedQty(qtyReceived, damaged.get(line.id)) : qtyReceived,
         };
       });
       const totalAmount = roundMoney(lineData.reduce((s, l) => s + l.totalCost, 0));
@@ -2792,10 +2828,10 @@ export class InventoryService {
           ]),
         );
         for (const l of lineData) {
-          if (l.qtyReceived.lte(0)) continue;
+          if (l.accepted.lte(0)) continue;
           const productId = l.line.productId;
           const queue = queues.get(productId) ?? [];
-          let need = l.qtyReceived;
+          let need = l.accepted;
           let firstSlice = true;
           while (need.gt(0)) {
             const head = queue.find((r) => r.left.gt(0));
@@ -2818,7 +2854,7 @@ export class InventoryService {
               lotDates.get(productId),
               at,
               effectiveAt,
-              firstSlice ? l.qtyReceived : false,
+              firstSlice ? l.accepted : false,
             );
             if (rowId) ownRowIds.push(rowId);
             firstSlice = false;
