@@ -65,6 +65,7 @@ import {
 } from "../invoices/invoice-status-sets";
 import { bumpInvoiceRowVersions, ledgerDocumentTargets } from "../regulated/ledger-locks";
 import type { AuditRef } from "@routeflow/types";
+import { withAdvisoryLock, LockTimeoutError } from "../common/db-locks";
 import * as cnAudit from "./credit-audit"; // W-1504 PR-3b: the note's own audit rows
 import { IdempotencyService } from "../common/idempotency.service";
 import { assertInvoiceCurrent } from "../invoices/invoice-current";
@@ -716,122 +717,142 @@ export class CreditNotesService {
     // attempt (never re-reserve — that would burn a second number per retry).
     // Exhausting retries throws 409, never lets the raw P2034 escape as a 500.
     const MAX_CN_TX_ATTEMPTS = 3;
+    const CN_BUSY_MESSAGE = "Concurrent credit note for this invoice, please retry";
     const CN_TX_BACKOFF_MS = [25, 50, 100];
     let serializationErr: any;
-    for (let attempt = 0; attempt < MAX_CN_TX_ATTEMPTS; attempt++) {
-      try {
-        // Everything — the cumulative-credit cap, the per-line breakdown and the
-        // ledger reversal — runs inside ONE serializable transaction so concurrent
-        // credit notes against the same invoice can't both pass a stale cap and
-        // over-credit / over-reverse the regulated ledger. Re-validates on a fresh
-        // `tx` read (the pre-check above ran on a separate, non-tx snapshot).
-        cn = await this.prisma.tenantTransaction(
-          async (tx: any) => {
-            // SA-628 / SA-214 lock order: the INVOICE row first, tenant-scoped. The lock alone serialises the two
-            // writers' transactions; it is the Serializable retry that makes the second one SEE the first's credit
-            // (a stale snapshot aborts 40001 and re-reads the shared per-line headroom).
-            // B947: with 2+ creditable invoices on the order, the Order and ALL of them are locked FIRST (Order -> Invoice,
-            // id-sorted), so a refund on Y and a credit note on X serialise and no writer takes an Invoice then the Order.
-            // SA-893 (ROW_LOCK_ORDER): a note that links a Return (internal.returnId; processRefund calls this AFTER its
-            // claim committed, so no Return is held) locks that Return FIRST. Writing the link after the Order and
-            // Invoice locks was Order -> Invoice -> Return, the inverse of inline issueCredit (Return -> Order): 40P01.
-            if (internal.returnId) {
-              await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${internal.returnId} AND "tenantId" = ${tenantId} FOR UPDATE`;
-            }
-            if (dto.invoiceId) await lockOrderPoolRows(tx, dto.invoiceId, tenantId);
-            if (dto.invoiceId) {
-              await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${dto.invoiceId} AND "tenantId" = ${tenantId} FOR UPDATE`;
-            }
-            // IF-2c0: after this writer's own locks, the key (a twin that committed meanwhile is the answer), then the
-            // invoice token against the LOCKED row.
-            const twin = await replay.inTx(tx);
-            if (twin) return { twinId: twin.creditNoteId };
-            if (dto.invoiceId && dto.expectedInvoiceUpdatedAt != null) {
-              const locked = await tx.invoice.findUnique({
-                where: { id: dto.invoiceId },
-                select: { id: true, updatedAt: true },
-              });
-              assertInvoiceCurrent(locked ?? {}, dto.expectedInvoiceUpdatedAt);
-            }
-            const cnItemsData = await this.validateAndBuildCnItems(tx, dto, internal);
+    const attemptLoop = async (): Promise<void> => {
+      for (let attempt = 0; attempt < MAX_CN_TX_ATTEMPTS; attempt++) {
+        try {
+          // Everything — the cumulative-credit cap, the per-line breakdown and the
+          // ledger reversal — runs inside ONE serializable transaction so concurrent
+          // credit notes against the same invoice can't both pass a stale cap and
+          // over-credit / over-reverse the regulated ledger. Re-validates on a fresh
+          // `tx` read (the pre-check above ran on a separate, non-tx snapshot).
+          cn = await this.prisma.tenantTransaction(
+            async (tx: any) => {
+              // SA-628 / SA-214 lock order: the INVOICE row first, tenant-scoped. The lock alone serialises the two
+              // writers' transactions; it is the Serializable retry that makes the second one SEE the first's credit
+              // (a stale snapshot aborts 40001 and re-reads the shared per-line headroom).
+              // B947: with 2+ creditable invoices on the order, the Order and ALL of them are locked FIRST (Order -> Invoice,
+              // id-sorted), so a refund on Y and a credit note on X serialise and no writer takes an Invoice then the Order.
+              // SA-893 (ROW_LOCK_ORDER): a note that links a Return (internal.returnId; processRefund calls this AFTER its
+              // claim committed, so no Return is held) locks that Return FIRST. Writing the link after the Order and
+              // Invoice locks was Order -> Invoice -> Return, the inverse of inline issueCredit (Return -> Order): 40P01.
+              if (internal.returnId) {
+                await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${internal.returnId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+              }
+              if (dto.invoiceId) await lockOrderPoolRows(tx, dto.invoiceId, tenantId);
+              if (dto.invoiceId) {
+                await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${dto.invoiceId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+              }
+              // IF-2c0: after this writer's own locks, the key (a twin that committed meanwhile is the answer), then the
+              // invoice token against the LOCKED row.
+              const twin = await replay.inTx(tx);
+              if (twin) return { twinId: twin.creditNoteId };
+              if (dto.invoiceId && dto.expectedInvoiceUpdatedAt != null) {
+                const locked = await tx.invoice.findUnique({
+                  where: { id: dto.invoiceId },
+                  select: { id: true, updatedAt: true },
+                });
+                assertInvoiceCurrent(locked ?? {}, dto.expectedInvoiceUpdatedAt);
+              }
+              const cnItemsData = await this.validateAndBuildCnItems(tx, dto, internal);
 
-            // REG-B267-E: the customer summary the response carries comes from the
-            // tenant-scoped pre-read above rather than from `create({ include })`.
-            // Prisma's include makes the create RE-READ the CreditNote row it just
-            // wrote, and under SERIALIZABLE that read is an rw-dependency against
-            // every concurrent create's insert into the same table — PostgreSQL then
-            // cancels racers as SSI pivots ("could not serialize access ... during
-            // read"), so five parallel creates lost two even with the number already
-            // reserved outside this tx. Customer is never written on this path, so
-            // the value read before the tx is still the right one. Same shape out.
-            const created = await this.insertCreditNoteInTx(
-              tx,
-              {
-                creditNoteNumber,
-                customerId: dto.customerId,
-                invoiceId: dto.invoiceId,
-                amount: dto.amount,
-                reason: dto.reason,
-                expiresAt,
-              },
-              cnItemsData,
-              tenantId,
-              customer,
-              cnAudit.sourceRefs({ invoiceId: dto.invoiceId, returnId: internal.returnId }),
-            );
-            // B947: a lump-sum refund is attributed to its product only THROUGH its Return's link, so the link is written in
-            // the SAME transaction as the note: a credit note item that reads the pool after the commit can never see the
-            // lump with no return (and a crash between the mint and a later link cannot leave it uncounted).
-            // B1660 (PR-2a test 19): never onto a CANCELLED or REJECTED return (the Return is locked above), so a
-            // cancelled return can never carry a live memo; refusing rolls the note back with this transaction.
-            if (internal.returnId) {
-              const linked = await tx.return.updateMany({
-                where: {
-                  id: internal.returnId,
-                  creditNoteId: null,
-                  status: { notIn: ["CANCELLED", "REJECTED"] },
+              // REG-B267-E: the customer summary the response carries comes from the
+              // tenant-scoped pre-read above rather than from `create({ include })`.
+              // Prisma's include makes the create RE-READ the CreditNote row it just
+              // wrote, and under SERIALIZABLE that read is an rw-dependency against
+              // every concurrent create's insert into the same table — PostgreSQL then
+              // cancels racers as SSI pivots ("could not serialize access ... during
+              // read"), so five parallel creates lost two even with the number already
+              // reserved outside this tx. Customer is never written on this path, so
+              // the value read before the tx is still the right one. Same shape out.
+              const created = await this.insertCreditNoteInTx(
+                tx,
+                {
+                  creditNoteNumber,
+                  customerId: dto.customerId,
+                  invoiceId: dto.invoiceId,
+                  amount: dto.amount,
+                  reason: dto.reason,
+                  expiresAt,
                 },
-                data: { creditNoteId: created.id },
-              });
-              if (
-                linked.count === 0 &&
-                (await tx.return.count({
-                  where: { id: internal.returnId, status: { in: ["CANCELLED", "REJECTED"] } },
-                })) > 0
-              )
-                throw new ConflictException(
-                  "This return was cancelled, so no credit memo can be made for it.",
-                );
-            }
-            await replay.save(tx, { creditNoteId: created.id });
-            return created;
-          },
-          { isolationLevel: "Serializable" },
-        );
-        serializationErr = undefined;
-        break;
-      } catch (err: any) {
-        if (err?.code === "P2002") {
-          // The try above spans five statements, so a P2002 here is only a NUMBER
-          // conflict when the violated constraint actually names creditNoteNumber.
-          // Anything else (a future unique on CreditNoteItem or the ledger) must
-          // propagate untouched rather than reach the operator as a retry advice
-          // that cannot help — and either way the real constraint gets logged.
-          this.logger.warn(
-            `Credit note create failed [${creditNoteNumber}] customer=${dto.customerId} invoice=${dto.invoiceId ?? "-"} code=P2002 target=${describeUniqueViolation(err)}`,
+                cnItemsData,
+                tenantId,
+                customer,
+                cnAudit.sourceRefs({ invoiceId: dto.invoiceId, returnId: internal.returnId }),
+              );
+              // B947: a lump-sum refund is attributed to its product only THROUGH its Return's link, so the link is written in
+              // the SAME transaction as the note: a credit note item that reads the pool after the commit can never see the
+              // lump with no return (and a crash between the mint and a later link cannot leave it uncounted).
+              // B1660 (PR-2a test 19): never onto a CANCELLED or REJECTED return (the Return is locked above), so a
+              // cancelled return can never carry a live memo; refusing rolls the note back with this transaction.
+              if (internal.returnId) {
+                const linked = await tx.return.updateMany({
+                  where: {
+                    id: internal.returnId,
+                    creditNoteId: null,
+                    status: { notIn: ["CANCELLED", "REJECTED"] },
+                  },
+                  data: { creditNoteId: created.id },
+                });
+                if (
+                  linked.count === 0 &&
+                  (await tx.return.count({
+                    where: { id: internal.returnId, status: { in: ["CANCELLED", "REJECTED"] } },
+                  })) > 0
+                )
+                  throw new ConflictException(
+                    "This return was cancelled, so no credit memo can be made for it.",
+                  );
+              }
+              await replay.save(tx, { creditNoteId: created.id });
+              return created;
+            },
+            { isolationLevel: "Serializable" },
           );
-          if (uniqueViolationOn(err, "CreditNote_tenantId_creditNoteNumber_key", { exact: true }))
-            throw new ConflictException("Credit note number conflict — please retry.");
+          serializationErr = undefined;
+          break;
+        } catch (err: any) {
+          if (err?.code === "P2002") {
+            // The try above spans five statements, so a P2002 here is only a NUMBER
+            // conflict when the violated constraint actually names creditNoteNumber.
+            // Anything else (a future unique on CreditNoteItem or the ledger) must
+            // propagate untouched rather than reach the operator as a retry advice
+            // that cannot help — and either way the real constraint gets logged.
+            this.logger.warn(
+              `Credit note create failed [${creditNoteNumber}] customer=${dto.customerId} invoice=${dto.invoiceId ?? "-"} code=P2002 target=${describeUniqueViolation(err)}`,
+            );
+            if (uniqueViolationOn(err, "CreditNote_tenantId_creditNoteNumber_key", { exact: true }))
+              throw new ConflictException("Credit note number conflict — please retry.");
+            throw err;
+          }
+          if (this.isSerializationFailure(err)) {
+            serializationErr = err;
+            if (attempt < MAX_CN_TX_ATTEMPTS - 1) {
+              await new Promise((resolve) => setTimeout(resolve, CN_TX_BACKOFF_MS[attempt]));
+              continue;
+            }
+            break;
+          }
           throw err;
         }
-        if (this.isSerializationFailure(err)) {
-          serializationErr = err;
-          if (attempt < MAX_CN_TX_ATTEMPTS - 1) {
-            await new Promise((resolve) => setTimeout(resolve, CN_TX_BACKOFF_MS[attempt]));
-            continue;
-          }
-          break;
-        }
+      }
+    };
+    // T1e: a create with no invoice has no row lock, so N racers of one business all ran their Serializable body at once
+    // and SSI aborted all but one per round. A SESSION lock taken BEFORE the first tenantTransaction (a lock inside it would
+    // take the snapshot first and still abort) queues them. Invoice-linked creates keep their Invoice row lock. No caller
+    // holds a transaction around create; never call it inside one (the lock is taken before any row lock).
+    if (dto.invoiceId || !tenantId) {
+      await attemptLoop();
+    } else {
+      try {
+        await withAdvisoryLock(
+          { family: "credit-note-create", key: tenantId, mode: "wait", waitMs: 10_000 },
+          attemptLoop,
+        );
+      } catch (err) {
+        if (err instanceof LockTimeoutError) throw new ConflictException(CN_BUSY_MESSAGE);
         throw err;
       }
     }
@@ -840,7 +861,7 @@ export class CreditNotesService {
         `Credit note create exhausted ${MAX_CN_TX_ATTEMPTS} attempts on serialization conflict ` +
           `[${creditNoteNumber}] customer=${dto.customerId} invoice=${dto.invoiceId ?? "-"}: ${serializationErr?.message ?? serializationErr}`,
       );
-      throw new ConflictException("Concurrent credit note for this invoice, please retry");
+      throw new ConflictException(CN_BUSY_MESSAGE);
     }
     // IF-2c0: a twin under the same key committed first. Its note is the answer; this request's reserved number is
     // the gap the B100 trade already accepts, and the twin's own request emits its event.
@@ -1430,6 +1451,9 @@ export class CreditNotesService {
     voided?: { creditNoteId: string; creditNoteNumber: string; customerId: string; amount: number };
   }> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: once per call, before any loop
+    // W-1504 PR-3c (R-1436 LOW): the note is locked (after the caller's Orders and Invoices, W-757) before its before
+    // figures are read (B1052); each restore below re-locks it, a no-op.
+    await lockCreditNotes(tx, this.prisma.getTenantId(), [creditNoteId]);
     const before = await cnAudit.snapshotCreditNoteInTx(tx, creditNoteId); // W-1504 PR-3b: the one row's before
     // scan-ok: draft-payment-not-void — a CREDIT_NOTE-method InvoicePayment is an
     // internal ledger write this service itself creates atomically as CONFIRMED;
@@ -1683,6 +1707,7 @@ export class CreditNotesService {
     // SA-839: a concurrent Serializable void of those invoices must re-read after this undo (ledger-locks.ts).
     await bumpInvoiceRowVersions(tx, lockTenantId, ledgerRows.invoiceIds);
     await tx.$executeRaw`SELECT id FROM "CreditNote" WHERE id = ${id} AND (${lockTenantId}::text IS NULL OR "tenantId" = ${lockTenantId}) FOR NO KEY UPDATE`;
+    const before = await cnAudit.snapshotCreditNoteInTx(tx, id); // W-1504 PR-3c: under the note's lock
 
     const cn = await tx.creditNote.findFirst({
       where: { id },
@@ -1733,15 +1758,22 @@ export class CreditNotesService {
       kind: "ADJUSTMENT_UNDONE",
       creditNoteId: id,
     });
-    await tx.auditLog.create({
-      data: {
-        tenantId: this.prisma.getTenantId(),
-        userId: actorId,
-        action: "VOIDED", // SA-442 vocabulary
-        entityType: "CreditNote",
-        entityId: id,
-        meta: { reversed: reopened, ...(reason?.trim() ? { reason: reason.trim() } : {}) },
-      },
+    // W-1504 PR-3c: the void's ONE row on the note (its restores pass "enclosing"); stored action VOIDED (SA-442),
+    // the old `reversed` key kept in extra.
+    await cnAudit.writeCreditNoteEventInTx(tx, {
+      action: "credit-note.voided",
+      noteId: id,
+      before,
+      refs: [
+        ...[...new Set(payments.map((p) => p.invoiceId as string))].map((i) => ({
+          type: "Invoice",
+          id: i,
+        })),
+        ...payments.map((p) => ({ type: "InvoicePayment", id: p.id as string })),
+      ],
+      reason: reason?.trim() || null,
+      extra: { reversed: reopened },
+      actor: cnAudit.noteActor(actorId),
     });
     const voided = await tx.creditNote.findUnique({ where: { id } });
     // SA-839 §3: the void corrected a row of a FILED month (the correction books now).
@@ -2582,15 +2614,12 @@ export class CreditNotesService {
         before[k] = (cn as any)[k] ?? null;
         after[k] = data[k];
       }
-      await tx.auditLog.create({
-        data: {
-          tenantId: this.prisma.getTenantId(),
-          userId: actorId,
-          action: "EDITED", // SA-442 vocabulary (SA-535a)
-          entityType: "CreditNote",
-          entityId: id,
-          meta: { before, after } as any,
-        },
+      // W-1504 PR-3c: stored EDITED (SA-442 / SA-535a), before and after the changed fields only
+      await cnAudit.writeCreditNoteEditInTx(tx, {
+        noteId: id,
+        before,
+        after,
+        actor: cnAudit.noteActor(actorId),
       });
       return updated;
     });

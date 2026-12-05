@@ -4,6 +4,7 @@ import { roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
+import { lockSourcedCreditNotes } from "../credit-notes/credit-note-locks";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
@@ -167,6 +168,9 @@ export async function assertNoLiveReturnCreditCut(
   tx: any,
   invoiceId: string,
 ): Promise<SourcedNote[]> {
+  // W-1504 PR-3c (R-1475 LOW-1): the sourced notes are locked after the invoice (Invoice -> CreditNote, B1052) and read
+  // under that lock, so a concurrent apply can't leave the guard or the core's flip deciding from a stale amountUsed.
+  await lockSourcedCreditNotes(tx, invoiceId);
   const notes: SourcedNote[] = await tx.creditNote.findMany({
     where: sourcedLiveNotesWhere(invoiceId),
     select: { id: true, amount: true, amountUsed: true, invoiceId: true },

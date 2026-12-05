@@ -106,6 +106,7 @@ import {
   type SendEmailArgs,
 } from "./invoice-send-state";
 import { sendInvoiceStaffCopy } from "./invoice-staff-copy";
+import { resolveInvoiceCc } from "./invoice-cc-send";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { fingerprintOfSnapshot, readSendSnapshot, runSendCredits } from "./invoice-send-snapshot";
 import { orderShipmentFields, writeInvoiceTracking } from "./order-shipment-fields";
@@ -3279,6 +3280,14 @@ export class InvoicesService {
     const ids = [id, ...(opts?.withInvoiceIds ?? [])]; // B1372 K2/N1: changed since sent, content only
     const changedSinceSent = await changedSinceSentNumbers(this.prisma, ids);
     Object.assign(emailPayload, { changedSinceSent });
+    // IF-8b (PR 27): the business CC list on the INVOICE email only (never the reminder, the statement or the private copy).
+    const cc = await resolveInvoiceCc(this.systemConfig, {
+      staffSend: opts?.staffCc !== undefined,
+      remove: opts?.staffCc?.remove,
+      to: recipientEmail,
+      also: inv.customer?.email,
+    });
+    if (cc.length > 0) Object.assign(emailPayload, { cc });
     const sendResult = await this.emailService.sendInvoice(emailPayload);
 
     // R5: the email server was configured but the actual send did NOT succeed
@@ -3347,6 +3356,8 @@ export class InvoicesService {
       success: true,
       sentTo: recipientEmail,
       ...(copy.copiedTo ? { copiedTo: copy.copiedTo } : {}),
+      // R-1766 MF1: only the CC addresses a server took, never the list the send asked for
+      ...(sendResult.ccDelivered?.length ? { ccTo: sendResult.ccDelivered } : {}),
       ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
       ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
     };

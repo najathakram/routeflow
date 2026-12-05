@@ -57,7 +57,7 @@ export function useListKit({ columns, store, defaultSort, searchKey, write }: Us
   const router = useRouter();
   const pathname = usePathname();
   const [search, setSearch, debouncedSearch] = useUrlSearch(searchKey);
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
 
   const allowed = React.useMemo(() => {
     const keys = columns.map((c) => c.sortKey).filter((k): k is string => !!k);

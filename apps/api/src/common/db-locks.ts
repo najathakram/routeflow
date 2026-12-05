@@ -127,6 +127,9 @@ export const LOCK_FAMILIES = [
   // W-1437 A3 (SA-1338 guard 3): `<tenantId>:<fileSha256>` serialises the live-duplicate-file check with the batch insert
   // (xact lock, legacy-import upload). It opens no lock pool.
   "legacy-import-file",
+  // T1e: `<tenantId>` serialises the no-invoice credit-note creates of one business BEFORE their Serializable tx opens
+  // (session lock around the attempt loop; an invoice-linked create is serialised by its Invoice row lock instead).
+  "credit-note-create",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
@@ -196,6 +199,8 @@ const POOL_MAX: Record<string, number | undefined> = {
   "order-merge": 8,
   cron: 12,
   billing: 4,
+  // `credit-note-create`: request-path, one short Serializable tx per no-invoice credit note, per business; same size as `billing`.
+  "credit-note-create": 4,
   "tenant-mirror": 4,
   // Public, anonymous, request-path and short (check-slot-then-create), same
   // shape as `billing`'s reasoning — but reachable by anyone on the internet
