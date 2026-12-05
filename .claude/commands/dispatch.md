@@ -11,7 +11,9 @@ checkout, never touch another session's worktree.
    fetches master, makes the tree under the `wt` folder beside this checkout (`C:/ClaudeCode/wt/<slug>` on the PC),
    installs from the shared hardlink store (never a hand `git worktree add` plus `npm ci`, never a junction), and
    ensures the git hooks. Then, in the new tree, run `node scripts/check-git-hooks.mjs`; it must print `ok`. STOP
-   if it does not (B642). `--no-install` is for a tree that only reads or edits text.
+   if it does not (B642). `--no-install` is for a tree that only reads or edits text. Fallback only when
+   `session-tree.mjs` is unavailable: in the tree, run `npm ci --ignore-scripts`, then
+   `node scripts/ensure-git-hooks.mjs`, then `node scripts/check-git-hooks.mjs` (it must print `ok`).
 
 2. **Handoff card** at `.claude/handoffs/<YYYY-MM-DD>-<slug>.md`, the format from `~/.claude/commands/
 handoff.md` (Task/State/Branch/Run/Decided/Next/Open for owner/Do not/Areas touched), but State is

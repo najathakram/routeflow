@@ -8,6 +8,9 @@ older line in this skill or in `pre-merge-review` that says "any new sha re-pins
 2. **A merge-only delta is cleared by DELTA-CHECK.** Merge-only means a master merge, an empty remerge-diff, and
    the PR's own patch byte-identical. `merge-delta-check.sh` posts `DELTA-CHECK <PR> <old> -> <new> CLEAN`: no Opus
    re-read and no beta re-walk for it. Any hand resolution is NEEDS-READ: one delta read of the resolved hunks only.
+   A hand-resolved merge on a tier-1 PR counts as a code delta, so NEEDS-READ means reading the resolved hunks (and
+   rule 3's lane exception applies). On a first read there is no earlier verdict: "the delta" is the whole PR diff
+   against its merge-base. (R-1712 NITs.)
 3. **Readers run only the specs the delta touches**, plus the PR's own named specs, never the whole suite. CI is
    the full run. **Exception:** on a tier-1 money PR with a real code delta, the reader still runs the touched
    module's FULL DB lane at the gated sha (`fleet-lead/SKILL.md`, the "Tier-1 money reviews run the module's FULL DB
@@ -18,6 +21,10 @@ older line in this skill or in `pre-merge-review` that says "any new sha re-pins
    the batch.
 6. **Overlapping PRs serialize.** A PR that must land after others is read once, after it carries them.
 7. **Betas: one build per head.** A beta is deferred when a known merge will move the head.
+8. **No PR sits.** Owner, 2026-12-05: "Stop PRs sitting for too long! We gotta move on fast". A PR open 24 h gets
+   one outcome that same day: it lands; or it has a named finisher and a same-day landing slot; or it is closed with
+   the reason in a comment and its branch kept. Reviews are routed when a PR opens, never batched. Only schema PRs
+   that need prod-migrate are parked, and each goes to the owner-questions queue.
 
 ## Review tiers (owner, 2026-12-05)
 
