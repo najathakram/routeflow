@@ -43,8 +43,9 @@ import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService } from "./inline-returns.service";
-import { readNeverBilledGap } from "./never-billed-gap";
+import { freezeFromGap, readNeverBilledGap } from "./never-billed-gap";
 import { freezeNeverBilled } from "./never-billed-split";
+import { orderStockReference } from "../orders/order-stock";
 import { priorBilledOnOrder } from "./prior-billed";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -143,11 +144,17 @@ describeDb(
      * A named customer with one DELIVERED sale of P: delivered 10, billed 8 at 10.00 on a SENT invoice (80.00). The order rides
      * an IN_PROGRESS run of a driver whose stop is this customer's, so the same seed serves an office and a driver captor.
      */
-    async function seed(label: string, o: { pack?: number } = {}) {
+    async function seed(
+      label: string,
+      o: { pack?: number; dropped?: { billed: number; left: number } } = {},
+    ) {
       // pack 12: the line is 1 box billed of 2 delivered at 120.00 a box; else 8 pieces billed of 10 at 10.00
       const pack = o.pack ?? null;
-      const billedQty = pack ? 1 : 8;
-      const deliveredQty = pack ? 2 : 10;
+      // B1531b: a product dropped from the draft: its line is CANCELLED (qty 0), an invoice item still names it for `billed`
+      // pieces, and `left` pieces went out of stock on the order's SALE rows
+      const dropped = o.dropped;
+      const billedQty = dropped ? dropped.billed : pack ? 1 : 8;
+      const deliveredQty = dropped ? 0 : pack ? 2 : 10;
       const unitPrice = pack ? 120 : 10;
       const total = billedQty * unitPrice;
       seq += 1;
@@ -242,9 +249,9 @@ describeDb(
           orderId: order.id,
           productId: product.id,
           name: product.name,
-          qty: billedQty,
+          qty: dropped ? 0 : billedQty,
           deliveredQty,
-          status: "DELIVERED",
+          status: dropped ? "CANCELLED" : "DELIVERED",
           unitPrice,
           subtotal: total,
           unitsPerBox: pack,
@@ -278,6 +285,17 @@ describeDb(
           subtotal: total,
         } as any,
       });
+      if (dropped)
+        await prisma.stockMovement.create({
+          data: {
+            tenantId,
+            productId: product.id,
+            type: "SALE",
+            quantity: -dropped.left,
+            reference: orderStockReference(order.id),
+            notes: "CREATE",
+          } as any,
+        });
       return {
         tenantId,
         operatorId: operator.id,
@@ -458,6 +476,29 @@ describeDb(
       expect(creditOf(second)).toBe(120);
       expect(await frozenOf(retOf(second).id)).toBe(0);
       expect(await stockOf(s)).toBe(13);
+    }, 60_000);
+
+    // #4943 (SA ruling 2026-12-05): the INLINE door reads master's B1531b rule through the one reader.
+    it("NB-9 inline T8b: a product dropped from the draft, 4 billed on a cancelled line and 10 left the shelf: a driver's 10 are 4 at the invoice price and 6 at 0.00", async () => {
+      const s = await seed("t8b", { dropped: { billed: 4, left: 10 } });
+      const q = await quote(s, 10, "DRIVER");
+      expect(q.total).toBe(40); // red on a pool that ignores what the invoice charged: all 10 never billed, total 0
+      const r = await capture(s, 10, "DRIVER");
+      expect(creditOf(r)).toBe(40);
+      expect(await frozenOf(retOf(r).id)).toBe(6); // red: 10
+      expect(await stockOf(s)).toBe(10);
+    }, 60_000);
+
+    it("NB-10 an INLINE split on a dropped product comes off the pool an office STANDARD freeze reads: nothing is left to freeze", async () => {
+      const s = await seed("t8b-std", { dropped: { billed: 4, left: 10 } });
+      const r = await capture(s, 6, "DRIVER");
+      expect(await frozenOf(retOf(r).id)).toBe(6);
+      const frozen = await inTenant(s, async () => {
+        const gap = await readNeverBilledGap(prisma, s.orderId, { excludeReturnId: "none" });
+        // the receive's office freeze (droppedOnly keeps only the product's own shelf gap): INLINE rows are in `others`
+        return freezeFromGap(gap, [{ id: "std", productId: s.productId, qty: 6 }]).get("std");
+      });
+      expect(frozen ?? 0).toBe(0); // red: 6 (the INLINE split was not read, so the same 6 pieces froze twice)
     }, 60_000);
 
     // #4943 R-1357 (SA conformance note): on packs 48 and 60 a whole-piece request froze a fraction of a piece (4 -> 3.984,
