@@ -1,0 +1,105 @@
+// Playwright runner: signs in as the seeded local test admin and walks each row at every width.
+// Run as a child process: node runner.mjs <spec.json>. Playwright comes from apps/web's install; no new dependency.
+import { createRequire } from "node:module";
+import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { BETA_WIDTHS } from "./config.mjs";
+import { assertLocalBase } from "./capture.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+async function run({ rows, outDir, baseUrl, slug, user, pass }) {
+  assertLocalBase(baseUrl);
+  const { chromium } = createRequire(path.join(HERE, "..", "..", "apps", "web", "package.json"))(
+    "@playwright/test",
+  );
+  mkdirSync(outDir, { recursive: true });
+  const log = path.join(outDir, "flow.log");
+  writeFileSync(log, "");
+  const browser = await chromium.launch();
+  let failed = 0;
+  for (const row of rows) {
+    for (const width of BETA_WIDTHS) {
+      const ctx = await browser.newContext({
+        baseURL: baseUrl,
+        viewport: { width, height: 900 },
+        extraHTTPHeaders: { "x-tenant-slug": slug },
+      });
+      const page = await ctx.newPage();
+      const consoleErrors = [];
+      const failedRequests = [];
+      page.on("console", (m) => {
+        if (m.type() === "error") consoleErrors.push(m.text().slice(0, 200));
+      });
+      page.on("response", (r) => {
+        if (r.status() >= 400)
+          failedRequests.push({ status: r.status(), url: new URL(r.url()).pathname });
+      });
+      const note = (step, ok, t0) =>
+        appendFileSync(
+          log,
+          JSON.stringify({
+            row: row.name,
+            width,
+            step,
+            ok,
+            ms: Date.now() - t0,
+            consoleErrors: [...consoleErrors],
+            failedRequests: [...failedRequests],
+          }) + "\n",
+        );
+      let rowOk = true;
+      try {
+        let t = Date.now();
+        await page.goto("/login");
+        await page.getByLabel("Username or email").fill(user);
+        await page.getByPlaceholder("Enter your password").fill(pass);
+        await page.getByRole("button", { name: "Sign in", exact: true }).click();
+        await page.waitForURL("**/dashboard", { timeout: 30_000 });
+        note("login", true, t);
+        t = Date.now();
+        await page.goto(row.path);
+        note(`goto ${row.path}`, true, t);
+        for (const step of row.steps) {
+          t = Date.now();
+          const [verb, arg] = Object.entries(step)[0];
+          try {
+            if (verb === "goto") await page.goto(arg);
+            else if (verb === "click")
+              await page.getByRole(arg.role, { name: arg.name }).click({ timeout: 15_000 });
+            else if (verb === "fill") await page.getByLabel(arg.label).fill(arg.value);
+            else if (verb === "waitFor")
+              await page.getByText(arg.text).first().waitFor({ timeout: 15_000 });
+            else if (verb === "press") await page.keyboard.press(arg);
+            note(verb, true, t);
+          } catch {
+            note(verb, false, t);
+            rowOk = false;
+            break;
+          }
+        }
+      } catch {
+        note("setup", false, Date.now());
+        rowOk = false;
+      }
+      await page
+        .screenshot({ path: path.join(outDir, `${row.name}@${width}.png`), fullPage: true })
+        .catch(() => {});
+      if (!rowOk) failed++;
+      await ctx.close();
+    }
+  }
+  await browser.close();
+  return { failed };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  const { failed } = await run({
+    ...spec,
+    user: process.env.BETA_LOGIN_USER,
+    pass: process.env.BETA_LOGIN_PASS,
+  });
+  process.exit(failed > 0 ? 4 : 0);
+}
