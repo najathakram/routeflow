@@ -517,3 +517,5 @@ Catch-up (2026-12-02, W-1503 A3 #4770): [api/landing-2026-12-02-w1503-a3.md](api
 Catch-up (2026-12-02, window 57): [packages/landing-2026-12-02-w57.md](packages/landing-2026-12-02-w57.md) — two-fact invoice status helper, plan checkout and dunning types, payment allocation row, audit event rows, new error codes.
 Catch-up (2026-12-03, window 58): [packages/landing-2026-12-03-w58.md](packages/landing-2026-12-03-w58.md) — list page sizes, import column aliases, stock reset types.
 Catch-up (2026-12-03, window 59): [packages/landing-2026-12-03-w59.md](packages/landing-2026-12-03-w59.md) — clearable invoice text field helper.
+Catch-up (2026-12-04, W-1474 R2 #4878): [api/landing-2026-12-04-w1474-r2.md](api/landing-2026-12-04-w1474-r2.md) — error code `CHECK_REFERENCE_MISMATCH`.
+Catch-up (2026-12-04, B1659 and B1660): [packages/landing-2026-12-04-b1659-b1660.md](packages/landing-2026-12-04-b1659-b1660.md) — `orderLineTest`, the update-from-order types, error codes `UPDATE_FROM_ORDER_*` and `RETURN_CREDIT_CONSUMED`, `backingReturn`.

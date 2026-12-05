@@ -65,6 +65,7 @@ import {
   stampHandedOverBy,
 } from "../orders/handover-stamp";
 import { aggregateInvoiceLines } from "./order-backsync-aggregate";
+import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
 import {
@@ -215,16 +216,18 @@ import { MessagingService } from "../messaging/messaging.service";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
-import { preservedNsfLines } from "./nsf-preserve";
+import { keptLines } from "./nsf-preserve";
+import { rederiveInvoicedQty } from "./invoiced-qty-derive";
+import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
   RECONCILE_PARTIALS,
-  assertOrderInvoicesInStep,
   draftBillsLessThanOrder,
   isCleanDraftPartition,
   isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
-import { loadResyncInputs } from "./resync-plan";
+import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
+import { handFeeIds, loadResyncInputs } from "./resync-plan";
 import { writtenOffInvoiceOf } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
@@ -233,7 +236,7 @@ import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on pla
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
+import { CLAIM_ITEMS, CLAIM_LINE_QUERY, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
 import { UNVOID_REFUSAL_COPY, assertUnvoidOrderNotCancelled } from "./unvoid-billing-refusal";
 import { NumberingService } from "../import/numbering.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -621,7 +624,7 @@ export class InvoicesService {
       });
       return existing;
     }
-    await assertOrderInvoicesInStep(db, orderId, { onlyWhenRemainder: true }); // SA-687b: no re-bill
+    await assertInvoicesInStep(db, orderId, { rule: "billing", onlyWhenRemainder: true }); // SA-687b: no re-bill
 
     // RF-079: check customer tax-exempt status
     const customer = await db.customer.findFirst({
@@ -1305,6 +1308,19 @@ export class InvoicesService {
     return advances.length;
   }
 
+  /** B1659 PR-C1: the one copier, MSRP stamp, ledger funnel, back-sync and credit settle Update from order reuses. */
+  fromOrderDeps(): UpdateFromOrderDeps {
+    const t = this.prisma.getTenantId();
+    return {
+      assertRewriteAllowed: (db, invoice) => unitAware.assertInvoiceRewriteAllowed(db, invoice),
+      build: (li, qty, o) => this.buildInvoiceItemData(li, qty, t, o),
+      msrp: (db, customerId, items) => this.applyMsrpSnapshots(db, customerId, items),
+      ledger: (id, orderId, items, db) => this.resyncInvoiceLedger(id, orderId, items, db),
+      backSync: (orderId, tx, actor) => this.recomputeOrderFromInvoices(orderId, tx, actor),
+      settleCredits: (tx, orderId) => this.creditNotes.settleOrderCreditsInTx(tx, orderId, t),
+    };
+  }
+
   /** The order's single open "pending mirror" draft, or null. */
   async findOpenOrderDraft(orderId: string, tx?: any) {
     const db = tx ?? this.prisma.forTenant();
@@ -1527,10 +1543,11 @@ export class InvoicesService {
     const regularTax = regularTaxShare(order, subtotal, isTaxExempt);
     // B294: stamp the order's effective regular-tax rate onto every line so a
     // later applyPriceAdjustment recompute reproduces `regularTax` instead of 0.
-    applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountModeOf(order)); // SA-1141 R4: the ORDER's mode
+    const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
+    applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
     // RF-4: fold the per-line category tax into the draft's tax (exempt → 0 for both).
     const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
-    const taxAmount = roundMoney(regularTax + categoryTax);
+    const baseTax = roundMoney(regularTax + categoryTax);
     // Order-driven reconcile: the ORDER owns the fee. Subtract fee dollars already
     // carried by OTHER non-void invoices of this order (split/partial siblings) so
     // Σ(invoice fees) == order.shippingFee stays exact.
@@ -1544,8 +1561,10 @@ export class InvoicesService {
         Number((order as any).shippingFee ?? 0) - Number(otherFeeAgg._sum.shippingFee ?? 0),
       ),
     );
-    const nsf = await preservedNsfLines(db, draft.id); // #2242: NSF fee lines survive, untaxed
-    const invSubtotal = roundMoney(subtotal + nsf.feeTotal);
+    const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
+    const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
+    const taxAmount = roundMoney(baseTax + nsf.keptTax);
+    const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
 
     // WP-D1: a plain pending-mirror DRAFT keeps forcing DRAFT (byte-identical to
@@ -1870,7 +1889,7 @@ export class InvoicesService {
    */
   private async rebuildSiblingDrafts(
     order: any,
-    pairs: Array<{ draft: any; lines: any[] }>,
+    pairs: Array<{ draft: any; lines: any[]; feeIds?: string[] }>,
     basis: "order" | "delivered",
     db: any,
     opts?: {
@@ -1893,7 +1912,8 @@ export class InvoicesService {
     const billQtyOf = (li: any) =>
       evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty);
 
-    const perDraft = pairs.map(({ draft, lines }) => {
+    const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
+    const perDraft = pairs.map(({ draft, lines, feeIds }) => {
       const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
       const billable = lines
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
@@ -1904,7 +1924,7 @@ export class InvoicesService {
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a
       // later applyPriceAdjustment recompute reproduces this draft's regular tax.
-      applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountModeOf(order)); // SA-1141 R4: the ORDER's mode
+      applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
       const subtotal = roundMoney(itemsData.reduce((s: number, it: any) => s + it.subtotal, 0));
       // RF-4: per-draft category tax (0 + zeroed snapshots when the customer is exempt).
       const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
@@ -1919,7 +1939,8 @@ export class InvoicesService {
         taxAmount: 0,
         shippingFee: 0,
         total: 0,
-        nsf: { keepIds: [] as string[], feeTotal: 0 }, // #2242: set per draft below
+        feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
+        nsf: { keepIds: [] as string[], keptSubtotal: 0, keptTax: 0 }, // #2242: set per draft below
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
@@ -1959,9 +1980,9 @@ export class InvoicesService {
     }
     for (const pd of perDraft) {
       // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
-      pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax);
-      pd.nsf = await preservedNsfLines(db, pd.draft.id); // #2242: kept, added after tax proration
-      pd.subtotal = roundMoney(pd.subtotal + pd.nsf.feeTotal);
+      pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
+      pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax
+      pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(
         pd.subtotal - Number(pd.draft.discount ?? 0) + pd.shippingFee + pd.taxAmount,
       );
@@ -2086,6 +2107,7 @@ export class InvoicesService {
       // refuses first under its Order lock; this is the writer's own guard, for a write-off that committed between that
       // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
       if (await writtenOffInvoiceOf(db, orderId)) return null;
+      await relinkExactPairs(db, orderId); // B1659 R4: under the R-1 locks (inOrderBillingTx below); never in loadResyncInputs
       const loaded = await loadResyncInputs(db, orderId);
       if (!loaded) return null;
       const { order, pairs } = loaded;
@@ -2191,6 +2213,7 @@ export class InvoicesService {
     const touched = { lines: false }; // row 372 MF2: any order line sale field written below
     const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
     if (!coverage.fullyCovered) {
+      await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
       await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
       return coverage.totals;
     }
@@ -2230,10 +2253,11 @@ export class InvoicesService {
             },
           });
         }
+        await stampBacksyncLink(db, agg, existing.id); // B1659 B-3
         existingById.delete(existing.id);
       } else {
         touched.lines = true;
-        await db.orderItem.create({
+        const made = await db.orderItem.create({
           data: {
             orderId,
             productId: agg.productId,
@@ -2265,6 +2289,7 @@ export class InvoicesService {
             ...(tenantId ? { tenantId } : {}),
           },
         });
+        await stampBacksyncLink(db, agg, made.id); // B1659 B-2
       }
     }
 
@@ -2486,7 +2511,8 @@ export class InvoicesService {
       if (
         collectRaw?.value === "true" &&
         !isPostDeliveryOrderStatus((order as any).status) &&
-        !(await hasOpenReviewBlock(this.prisma, order.id, tenantId)) // SA-1124 PR-1b: a flagged order stays DRAFT
+        !(await hasOpenReviewBlock(this.prisma, order.id, tenantId)) && // SA-1124 PR-1b: a flagged order stays DRAFT
+        (await isOrderInStep(this.prisma.forTenant(), tenantId, order.id)) // B1659: so does one out of step with its order
       ) {
         // Update by primary key of the row this method just created for this tenant —
         // safe without a tenant filter (the id came from our own create), and the
@@ -2535,7 +2561,7 @@ export class InvoicesService {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
-    await assertOrderInvoicesInStep(this.prisma.forTenant(), orderId); // SA-687: no 3rd bill
+    await assertInvoicesInStep(this.prisma.forTenant(), orderId, { rule: "billing" }); // SA-687: no 3rd bill
 
     const itemById = new Map(order.lineItems.map((li: any) => [li.id, li]));
 
@@ -3287,6 +3313,7 @@ export class InvoicesService {
           if (!locked) throw new NotFoundException("Invoice not found");
           const refusal = sendRefusal(locked.status, emailSent);
           if (refusal) throw new BadRequestException(refusal);
+          await assertSendInStep(tx, locked, emailSent); // B1659: the one gate on the locked row, every caller
           const nextStatus = nextSentStatus(locked.status);
           // SA-857: the ONE gate for money on a send. Only the DRAFT -> SENT issue settles order credits and runs the
           // oldest-first sweep; a re-send (Email again) of an issued invoice is a copy and moves no money.
@@ -3522,8 +3549,7 @@ export class InvoicesService {
       creditNotes: this.creditNotes,
       commissionEngine: this.commissionEngine,
       ledger: this.ledger,
-      adjustInvoicedQty: (tx, invoiceId, orderId, dir) =>
-        this.adjustInvoicedQtyForInvoice(tx, invoiceId, orderId, dir),
+      rederiveInvoicedQty, // F2: after the VOID claim, the invoice itself left out
     };
   }
 
@@ -3592,13 +3618,13 @@ export class InvoicesService {
     if (!orderId) return; // standalone invoice — nothing to adjust
     const items = await tx.invoiceItem.findMany({
       where: { invoiceId },
-      select: { productId: true, qty: true, orderItemId: true },
+      select: CLAIM_ITEMS,
     });
     if (items.length === 0) return;
 
     const orderItems = await tx.orderItem.findMany({
       where: { orderId },
-      select: { id: true, productId: true, status: true, qty: true, invoicedQty: true },
+      ...CLAIM_LINE_QUERY,
     });
     // Pure plan (unvoid-billing-claim.ts): a refusal happens before any write.
     const plan = planInvoicedQtyAdjustment(items, orderItems, direction);
@@ -4091,7 +4117,7 @@ export class InvoicesService {
   async deleteInvoice(id: string, user?: JwtPayload) {
     return withAfterCommit(this.prisma, async (tx, after) => {
       // SA-608g (SA-214: Order -> Invoice -> CreditNote): read the invoice UNLOCKED only for its order,
-      // lock the order, then the invoice (never the invoice first: adjustInvoicedQtyForInvoice writes the
+      // lock the order, then the invoice (never the invoice first: rederiveInvoicedQty writes the
       // order's items below, so Invoice -> Order would invert SA-214 against an order-edit sync), and
       // RE-READ under the lock. Once the invoice is locked, a reissue's mint (KEY SHARE on it) waits, so
       // the sourced-note reads below cannot miss a note that commits in between and be SET NULL orphaned.
@@ -4106,7 +4132,7 @@ export class InvoicesService {
       });
       if (!inv) throw new NotFoundException("Invoice not found");
       // The order was locked from the PEEK. If the link moved since (no writer re-points it today:
-      // only A -> null), adjustInvoicedQtyForInvoice below would write an order we never locked.
+      // only A -> null), rederiveInvoicedQty below would write an order we never locked.
       if (inv.orderId !== peek.orderId)
         throw new ConflictException({
           code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
@@ -4127,12 +4153,8 @@ export class InvoicesService {
       await assertNoWriteOffHistory(tx, [id]);
       await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
 
-      // Free up invoicedQty on the source order BEFORE deleting the invoice
-      // items (we read them inside the helper). Otherwise a delete leaves the
-      // source order's lines flagged as fully invoiced with no surviving
-      // record of why — operator can never split again.
-      await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, -1);
-
+      // F2 (F-4): re-derive from the invoices left, BEFORE its lines go; a VOID one was released by its void (R-1572 m1)
+      if (inv.status !== InvoiceStatus.VOID) await rederiveInvoicedQty(tx, inv.orderId, id);
       // W5: reverse this invoice's regulated ledger rows before the invoice + its
       // items are deleted (the ledger keeps its own snapshot; append-only, no FK).
       await this.ledger.settleRegulatedLedger(tx, { kind: "INVOICE_ZEROED", invoiceId: id });

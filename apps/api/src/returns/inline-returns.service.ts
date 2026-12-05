@@ -117,6 +117,18 @@ import { uniqueViolationOn } from "../common/prisma-unique";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
+import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
+import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
+import type { InlineReturnHeadroomRefusal } from "@routeflow/types";
+
+/** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
+type HeadroomChunk = {
+  sourceInvoiceItemId: string | null;
+  pieces: number;
+  subtotal: number;
+  taxAmount?: number;
+  categoryTax?: number;
+};
 
 /** SA-1090 A-1: the standalone capture transaction's budget; the same 15 s the order paths give the same work (orders.service.ts). */
 export const INLINE_CAPTURE_TX_TIMEOUT_MS = 15_000;
@@ -181,9 +193,13 @@ export class InlineReturnsService {
   ) {}
 
   /** design.md §8: fail-closed regardless of the registry's dark/enforced state. A
-   * SUPER_ADMIN context (`tenantId === null`) is never addon-gated — mirrors `AddonGuard`. */
-  private async assertGranted(tenantId: string | null): Promise<void> {
-    if (!tenantId) return;
+   * SUPER_ADMIN context (`tenantId === null`) is never addon-gated — mirrors `AddonGuard`. B1660: a door in the closed
+   * un-gated union (`UNGATED_INLINE_RETURN_DOORS`) skips only this check; the default door "inline" is gated. */
+  private async assertGranted(
+    tenantId: string | null,
+    door: InlineReturnDoor = "inline",
+  ): Promise<void> {
+    if (!tenantId || doorSkipsAddon(door)) return;
     if (!(await this.addonService.hasAddon(tenantId, INLINE_RETURNS_ADDON_KEY))) {
       throw new ForbiddenException(denialText({ keys: [INLINE_RETURNS_ADDON_KEY] }));
     }
@@ -259,11 +275,29 @@ export class InlineReturnsService {
    * captures a return at order entry, and the add-on is re-checked by the service regardless of
    * the registry's rollout state.
    */
-  async assertInlineReturnAllowed(user: JwtPayload): Promise<void> {
+  async assertInlineReturnAllowed(
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<void> {
     if (user.role === UserRole.CUSTOMER) {
       throw new ForbiddenException("Buyers cannot capture returns at order entry");
     }
-    await this.assertGranted(this.prisma.getTenantId());
+    await this.assertGranted(this.prisma.getTenantId(), door);
+  }
+
+  /** B1660: the quote through a door; the quote engine itself carries no add-on check (the gated route's AddonGuard did). */
+  async quote(dto: QuoteInlineReturnDto, user: JwtPayload, door: InlineReturnDoor = "inline") {
+    await this.assertInlineReturnAllowed(user, door); // the order paths' own check, with the door
+    const quoted = await this.quoteService.quote(dto, user, { memoFields: door === "credit-memo" });
+    if (door !== "credit-memo") return quoted;
+    // B1660 PR-3c (plan-w1504 lens ruling): the Credit memo form shows the capture's OWN line-headroom refusal as the clerk types,
+    // read-only and never thrown, from the quote's own priced chunks. The gated order-entry and driver quote pays for no extra read.
+    return {
+      ...quoted,
+      headroomRefusal: await this.lineHeadroomRefusal(this.prisma.forTenant(), quoted.chunks, {
+        readOnly: true,
+      }),
+    };
   }
 
   /**
@@ -848,15 +882,23 @@ export class InlineReturnsService {
    */
   private async assertWithinLineHeadroom(
     tx: any,
-    chunks: Array<{
-      sourceInvoiceItemId: string | null;
-      pieces: number;
-      subtotal: number;
-      taxAmount?: number;
-      categoryTax?: number;
-    }>,
+    chunks: HeadroomChunk[],
     opts: { readOnly?: boolean } = {},
   ): Promise<void> {
+    const refusal = await this.lineHeadroomRefusal(tx, chunks, opts);
+    if (refusal) throw new ConflictException(refusal);
+  }
+
+  /**
+   * B1660 PR-3c: the check above WITHOUT the throw: the 409's own body, or null when the takes fit. The capture throws it
+   * (`assertWithinLineHeadroom`); the Credit memo quote returns it as `headroomRefusal`, read-only, so the form can stop the
+   * clerk before Save. One helper, one counter, no second money sum (L-425).
+   */
+  private async lineHeadroomRefusal(
+    tx: any,
+    chunks: HeadroomChunk[],
+    opts: { readOnly?: boolean } = {},
+  ): Promise<InlineReturnHeadroomRefusal | null> {
     const takes = new Map<string, { qty: number; amount: number }>();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;
@@ -865,13 +907,13 @@ export class InlineReturnsService {
       t.amount += Number(c.subtotal);
       takes.set(c.sourceInvoiceItemId, t);
     }
-    if (takes.size === 0) return;
+    if (takes.size === 0) return null;
     const srcRows: Array<{ id: string; invoiceId: string }> = await tx.invoiceItem.findMany({
       where: { id: { in: [...takes.keys()] } },
       select: { id: true, invoiceId: true },
     });
     const invoiceIds = [...new Set(srcRows.map((l) => l.invoiceId))].sort();
-    if (invoiceIds.length === 0) return; // the source line was deleted: provenance only, nothing to cap
+    if (invoiceIds.length === 0) return null; // the source line was deleted: provenance only, nothing to cap
     const tenantId = this.prisma.getTenantId();
     for (const invoiceId of opts.readOnly ? [] : invoiceIds) {
       // A WRITE, not just a lock: a concurrent credit note's Serializable tx took its snapshot before it waited on this row, so
@@ -923,7 +965,7 @@ export class InlineReturnsService {
           amount: take.amount,
         });
         if (refusal) {
-          throw new ConflictException({
+          return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This return would credit more than the invoice line is worth: part of it was already credited " +
@@ -934,7 +976,7 @@ export class InlineReturnsService {
             requestedQty: refusal.requestedQty,
             remainingQty: refusal.remainingQty,
             qtyUnit: refusal.qtyUnit,
-          });
+          };
         }
       }
     }
@@ -968,7 +1010,7 @@ export class InlineReturnsService {
       for (const [productId, take] of perProduct) {
         const refusal = pooledTakeRefusal(pool, productId, { amount: take.amount, qty: take.qty });
         if (refusal)
-          throw new ConflictException({
+          return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This return would credit more than the order's invoice lines are worth: part of it was already credited " +
@@ -979,7 +1021,7 @@ export class InlineReturnsService {
             requestedQty: refusal.requestedQty,
             remainingQty: refusal.remainingQty,
             qtyUnit: refusal.qtyUnit,
-          });
+          };
       }
     }
     // SA-1091 (row 631): the order-wide bound, per SOURCE order. The line and pool reads above are net and per line; a lump credit
@@ -1006,14 +1048,15 @@ export class InlineReturnsService {
         roundMoney(src.gross),
       );
       if (roomRefusal)
-        throw new ConflictException({
+        return {
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
           message: roomRefusal.message,
           orderBound: true,
           requested: roundMoney(src.gross),
           remaining: roomRefusal.left,
-        });
+        };
     }
+    return null;
   }
 
   /**
@@ -1060,13 +1103,36 @@ export class InlineReturnsService {
   }
 
   /**
+   * B1660 PR-3d (R-1616 / R-1652): the Credit memo door only. After the capture has committed (its own settle ran inside
+   * it, unchanged), the tenant's "Automatically apply credits" pass takes what is left of the note, oldest invoice
+   * first, in its own transaction. The same pass runs for every new memo through the one predicate, so there is no
+   * mode branch; a held note (its carrying order not met) is not taken. The memo already saved: the pass never throws.
+   */
+  async capture(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
+    const out = await this.captureCore(dto, user, door);
+    if (door !== "credit-memo" || !out?.creditNoteId) return out;
+    return {
+      ...out,
+      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
+    };
+  }
+
+  /**
    * Captures an inline return against an existing carrying order: prices it (the same
    * engine the quote endpoint uses), and either restocks + reverses the regulated ledger +
    * issues a standalone credit note immediately, or (above the driver cap) holds the whole
    * credit for approval — HIGH-4: a held return's restock/ledger reversal is DEFERRED to
    * `approve()`, never applied at capture.
    */
-  async capture(dto: CaptureInlineReturnDto, user: JwtPayload): Promise<any> {
+  private async captureCore(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
     // CUSTOMER refused before any DB read (Q5 — buyers keep the post-delivery request flow).
     if (user.role === UserRole.CUSTOMER) {
       throw new ForbiddenException("Buyers cannot capture returns at order entry");
@@ -1080,7 +1146,7 @@ export class InlineReturnsService {
     }
 
     const tenantId = this.prisma.getTenantId();
-    await this.assertGranted(tenantId);
+    await this.assertGranted(tenantId, door);
     // B1106: same staff-path proof (the standalone entry); captureInTx stores the stop inside its transaction.
     if (user.role !== UserRole.DRIVER) {
       await assertRefsInTenant(this.prisma, { routeRunStopIds: [dto.routeRunStopId] });

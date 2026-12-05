@@ -332,6 +332,14 @@ describe("SettingsController — GET/PATCH /settings/invoice deposit policy", ()
     expect(result.creditAutoApplyOnSend).toBe(true);
   });
 
+  // B1660 PR-3d T9 (R-1617): "existing businesses stay OFF". A tenant with no config row yet gets one through an
+  // upsert's create branch; that branch never names the setting, so it keeps the column default (false).
+  it("T9: a first save for a tenant with no TenantConfig row never turns Automatically apply credits on", async () => {
+    await controller.updateSettings({ invoiceNotes: "n" });
+    const call = prisma.tenantConfig.upsert.mock.calls[0][0];
+    expect(call.create).not.toHaveProperty("creditAutoApplyOnSend");
+  });
+
   it("PATCH without creditAutoApplyOnSend never writes TenantConfig", async () => {
     await controller.updateInvoiceSettings({ defaultTerms: "Net 15" });
     expect(prisma.tenantConfig.upsert).not.toHaveBeenCalled();

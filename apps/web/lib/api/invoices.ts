@@ -21,6 +21,7 @@ import {
   type DiscountTaxBaseValue,
 } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { FulfillPath } from "@routeflow/types";
 import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -261,7 +262,7 @@ export interface Invoice {
   order?: {
     status: string;
     orderNumber?: string | null;
-    fulfillPath?: "ROUTE" | "SHIP" | "PICKUP" | null;
+    fulfillPath?: FulfillPath | null;
     /** Row 342, STAFF reads only: where and by whom the order was handed over (absent for a buyer / older API). */
     registerKey?: string | null;
     handedOverBy?: string | null;
@@ -618,9 +619,11 @@ export function useSendInvoiceReminder() {
   });
 }
 
-export function useVoidInvoice() {
+/** `localErrorToast`: the invoice page words every void failure itself (one toast, B1664), so the app-wide one stays off. */
+export function useVoidInvoice(options?: { localErrorToast?: boolean }) {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, string>({
+    meta: options?.localErrorToast ? { localErrorToast: true } : undefined,
     mutationFn: (id) => apiClient.post(`/invoices/${id}/void`).then((r) => r.data),
     onSuccess: (_, id) => {
       // Voiding releases OrderItem.invoicedQty, so the source order's

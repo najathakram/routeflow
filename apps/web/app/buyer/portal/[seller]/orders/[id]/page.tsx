@@ -49,6 +49,7 @@ import {
   type EditRowUnit,
 } from "@routeflow/pricing";
 import { buyerEditPayloadItems } from "@/lib/buyer-edit-payload";
+import { BUYER_EDIT_INVOICES_NEED_REVIEW_COPY } from "@/lib/buyer-edit-refusal-copy";
 import {
   API_ERROR_CODES,
   BUYER_EDIT_DELIVERED_LINES_COPY,
@@ -640,7 +641,7 @@ function lineLabel(li: BuyerOrder["lineItems"][number]): string {
 export default function BuyerOrderDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { buyer, activeSeller, isLoading: authLoading } = useBuyerAuth();
+  const { buyer, isLoading: authLoading } = useBuyerAuth();
   const sellerSlug = params.seller as string;
   const cart = useBuyerCart(buyer?.id, sellerSlug);
   const orderId = params.id as string;
@@ -685,17 +686,6 @@ export default function BuyerOrderDetailPage() {
   const { data: searchResults } = useBuyerProducts(
     showProductSearch ? { search: addSearchDebounced, limit: 6 } : { limit: 0 },
   );
-
-  // Redirect checks
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
 
   // Buyer direct edit: DRAFT/PENDING only, AND the P5-08 server edit window
   // must still be open (it closes when the run dispatches). Older API without
@@ -825,6 +815,14 @@ export default function BuyerOrderDetailPage() {
       ) {
         // SA-1149: part of the order was delivered; the buyer gets the one stored sentence, never the staff wording.
         setActionError(BUYER_EDIT_DELIVERED_LINES_COPY);
+        return;
+      }
+      if (
+        err?.response?.status === 409 &&
+        data?.code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW
+      ) {
+        // B1659 N4: the office's next step is not the buyer's; one fixed sentence, never the server's text.
+        setActionError(BUYER_EDIT_INVOICES_NEED_REVIEW_COPY);
         return;
       }
       setActionError(data?.message ?? "Failed to update order items.");

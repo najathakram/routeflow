@@ -26,6 +26,8 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { refDedupeFromRequest } from "./payment-ref-dedupe";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
+import { UpdateFromOrderService } from "./update-from-order";
+import { UpdateFromOrderApplyDto, UpdateFromOrderPreviewDto } from "./dto/update-from-order.dto";
 import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import {
@@ -57,6 +59,7 @@ export class InvoicesController {
   constructor(
     private readonly invoicesService: InvoicesService,
     private readonly invoicePdfService: InvoicePdfService,
+    private readonly fromOrder: UpdateFromOrderService,
   ) {}
 
   @Post()
@@ -254,6 +257,22 @@ export class InvoicesController {
   @Patch(":id/terms")
   updateTerms(@Param("id") id: string, @Body() dto: UpdateInvoiceTermsDto) {
     return this.invoicesService.updateTerms(id, dto);
+  }
+
+  /** B1659 PR-C1: the review sheet's rows and server totals for the choices passed; writes nothing. */
+  @Post(":id/update-from-order/preview")
+  updateFromOrderPreview(@Param("id") id: string, @Body() dto: UpdateFromOrderPreviewDto) {
+    return this.fromOrder.preview(id, dto.choices);
+  }
+
+  /** B1659 PR-C1: apply every row's choice to a DRAFT under the order lock; never sends. */
+  @Post(":id/update-from-order")
+  updateFromOrder(
+    @Param("id") id: string,
+    @Body() dto: UpdateFromOrderApplyDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.fromOrder.apply(id, dto, user?.sub ?? null);
   }
 
   @Post(":id/send") send(@Param("id") id: string, @CurrentUser() user: JwtPayload) {

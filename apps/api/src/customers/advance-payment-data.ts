@@ -2,6 +2,7 @@ import type { PaymentMethod } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { paidInstantOf } from "../common/paid-instant";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { resolveCheckFields } from "../invoices/payment-check-fields";
 
 /** The advance-payment row a receipt creates. SA-943: a date-only receivedAt is the tenant-local day (today = now). */
 export async function advancePaymentData(
@@ -11,6 +12,7 @@ export async function advancePaymentData(
     amount: number;
     method: PaymentMethod;
     reference?: string;
+    checkNumber?: string;
     notes?: string;
     receivedAt?: string;
   },
@@ -21,7 +23,7 @@ export async function advancePaymentData(
     amount: roundMoney(dto.amount),
     balance: roundMoney(dto.amount), // initial balance equals amount
     method: dto.method,
-    reference: dto.reference,
+    reference: resolveCheckFields(dto).reference, // W-1474 R2: a check number is the reference
     notes: dto.notes,
     receivedAt: paidInstantOf(dto.receivedAt, tz, new Date(), "receivedAt"),
   };

@@ -16,6 +16,7 @@ import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import { paidInAdvance } from "@/lib/invoice-pending-mirror";
+import { InvoiceStatusBadge } from "@/lib/invoice-status-display";
 import {
   receiptStatusText,
   type PaymentStatus,
@@ -431,7 +432,7 @@ export default function PaymentDetailPage() {
                     <div className="flex items-center justify-between">
                       <dt className="text-navy/70">Invoice status</dt>
                       <dd>
-                        <Badge status={invoice.status} />
+                        <InvoiceStatusBadge status={invoice.status} staff />
                         {paidInAdvance(invoice) !== "none" && (
                           <span className="ml-2 inline-flex items-center rounded-full bg-surface-raised px-2 text-[11px] font-medium text-navy/70">
                             {paidInAdvance(invoice) === "full"

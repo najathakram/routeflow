@@ -27,6 +27,7 @@ import {
   planScopeOf,
   withFreshPlan,
 } from "./payment-allocation.service";
+import { resolveCheckFields } from "./payment-check-fields";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
 
@@ -187,7 +188,7 @@ export class StandalonePaymentWriter {
               paidAt,
               settledAt,
               bankCharges: roundMoneyOrNull(dto.bankCharges),
-              reference: dto.reference,
+              ...resolveCheckFields(dto), // W-1474 R2: reference + check columns
               notes: dto.notes,
               status: status as any,
               paymentNumber,
@@ -252,7 +253,7 @@ export class StandalonePaymentWriter {
               amount: excess,
               balance: excess,
               method: dto.method as any,
-              reference: dto.reference,
+              reference: resolveCheckFields(dto).reference, // W-1474 R2: an advance has no check columns
               notes: dto.notes,
               receivedAt: paidAt,
               sourcePaymentId: payments[0]?.id ?? null, // SA-879: the group's own excess, linked to its first row

@@ -4,7 +4,7 @@ import { CustomersService } from "../customers/customers.service";
 import { InvoicesService } from "../invoices/invoices.service";
 
 /**
- * P-64 query-count ratchet. Four list reads must run a FIXED number of database calls whatever the row
+ * P-64 query-count ratchet. Four list reads (the customers list twice: balance shown and hidden, IF-5a) must run a FIXED number of database calls whatever the row
  * count (no N+1): the number of calls with 1 row equals the number with 200 rows, and is pinned below.
  * A per-row read inside any of them (a `findUnique` per product, per customer, per invoice) turns the
  * 200-row figure into n + 200 and fails here. Prisma is mocked at the module boundary and counts EVERY
@@ -157,7 +157,36 @@ const READS = [
     build: (prisma: unknown) => {
       const svc = Object.create(CustomersService.prototype) as CustomersService;
       Object.assign(svc, { prisma });
-      return () => svc.findAll({ page: 1, limit: 200 } as never);
+      // IF-5a: a tenant admin sees the balance (its 2 reads); the permission read makes no query for this role.
+      return () =>
+        svc.findAll(
+          { page: 1, limit: 200 } as never,
+          {
+            sub: "u-admin",
+            tenantId: "t-1",
+            role: "TENANT_ADMIN",
+          } as never,
+        );
+    },
+  },
+  {
+    name: "CustomersService.findAll (balance hidden)",
+    primary: "customer",
+    row: customerRow,
+    pinned: 4,
+    build: (prisma: unknown) => {
+      const svc = Object.create(CustomersService.prototype) as CustomersService;
+      Object.assign(svc, { prisma });
+      // IF-5a: a caller who may not open the statement (a driver: no read decides it) skips the 2 balance reads.
+      return () =>
+        svc.findAll(
+          { page: 1, limit: 200 } as never,
+          {
+            sub: "u-driver",
+            tenantId: "t-1",
+            role: "DRIVER",
+          } as never,
+        );
     },
   },
   {

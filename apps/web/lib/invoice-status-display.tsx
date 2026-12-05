@@ -7,7 +7,7 @@ import {
   type InvoiceStatus,
   type InvoiceStatusTone,
 } from "@routeflow/types";
-import { cn, type BadgeVariant } from "@routeflow/ui/web";
+import { Badge, cn, type BadgeStatus, type BadgeVariant } from "@routeflow/ui/web";
 import { calendarDateFromIso } from "@/lib/calendar-date";
 import { daysPastDue } from "@/lib/days-past-due";
 import { calendarDaysUntil } from "@/lib/formatting";
@@ -15,11 +15,16 @@ import { calendarDaysUntil } from "@/lib/formatting";
 /**
  * W-1470: the ONE web reading of an invoice status. `@routeflow/types` owns the table (tone and words per status); this
  * file turns a tone into a class or a Badge variant and reads the due date. No other web file keys an invoice status to a
- * colour (pinned by `invoice-status-one-rule.static.test.ts`).
+ * colour (pinned by `invoice-status-one-rule.static.test.ts`, whose exception list is empty).
  *
- * The rule (row 325, BT-5, moved here from the customer badge): "overdue" is the SERVER's one rule (`isOverdue`, the due
- * day ended in the tenant's zone) or a stored OVERDUE. Day counts are whole calendar days against the TENANT's day
+ * The staff rule (row 325, BT-5, moved here from the customer badge): "overdue" is the SERVER's one rule (`isOverdue`,
+ * the due day ended in the tenant's zone) or a stored OVERDUE. Day counts are whole calendar days against the TENANT's day
  * (`useTenantToday`), never the browser's clock; while the tenant's day is unknown no day count is claimed.
+ *
+ * Two CUSTOMER views are frozen exceptions (lead ruling 7210882888: a customer sees exactly what master showed them):
+ * `customerListStatusView` (the dashboard invoices list) and `customerDetailRibbon` (the invoice detail ribbon). Their
+ * words and colours are hard-coded on purpose, not read from the shared table, and the customer list reads the BROWSER's
+ * day, as master did (a customer cannot read the tenant zone). Each is pinned to master's own code by an oracle test.
  */
 
 /** Tone to a text colour class (list rows, customer page). */
@@ -54,6 +59,76 @@ export const INVOICE_STATUS_BADGE_VARIANT: Record<InvoiceStatusTone, BadgeVarian
   muted: "neutral",
   stone: "neutral",
 };
+
+/** Tone to a solid ribbon (the invoice detail's corner ribbon, staff). */
+export const INVOICE_STATUS_RIBBON_CLASS: Record<InvoiceStatusTone, string> = {
+  neutral: "bg-gray-600 text-white",
+  info: "bg-blue-600 text-white",
+  warning: "bg-amber-600 text-white",
+  danger: "bg-red-600 text-white",
+  success: "bg-green-600 text-white",
+  muted: "bg-gray-500 text-white",
+  stone: "bg-stone-500 text-white",
+};
+
+/**
+ * The invoice status Badge (detail header, payment detail, the order's invoice card). Staff read the shared tone and the
+ * shared staff word; a customer keeps master's `<Badge status>` (STATUS_MAP), per ruling 7210882888.
+ */
+export function InvoiceStatusBadge({ status, staff }: { status: string; staff: boolean }) {
+  if (!staff) {
+    return (
+      <Badge
+        data-testid="invoice-status-badge"
+        data-invoice-status={status}
+        status={status as BadgeStatus}
+      />
+    );
+  }
+  const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
+  const tone = invoiceStatusTone(status);
+  return (
+    <Badge
+      data-testid="invoice-status-badge"
+      data-invoice-status={status}
+      data-tone={tone}
+      variant={INVOICE_STATUS_BADGE_VARIANT[tone]}
+      label={known ?? status}
+    />
+  );
+}
+
+/**
+ * The CUSTOMER's invoice detail ribbon: master's map from `invoices/[id]/page.tsx`, moved here verbatim and frozen
+ * (ruling 7210882888). No ribbon for a draft or a status master did not know.
+ */
+export function customerDetailRibbon(status: string): { className: string; label: string } | null {
+  // Record<InvoiceStatus, …> so a new status fails type-check here (no-hand-typed-enum-mirrors); null = no ribbon.
+  const masterRibbon: Record<InvoiceStatus, { bg: string; text: string; label: string } | null> = {
+    DRAFT: null,
+    SENT: { bg: "bg-teal-500", text: "text-white", label: "Sent" },
+    VIEWED: { bg: "bg-purple-500", text: "text-white", label: "Viewed" },
+    PARTIAL: { bg: "bg-yellow-500", text: "text-white", label: "Partial" },
+    PAID: { bg: "bg-green-500", text: "text-white", label: "Paid" },
+    VOID: { bg: "bg-red-500", text: "text-white", label: "Void" },
+    OVERDUE: { bg: "bg-red-500", text: "text-white", label: "Overdue" },
+    WRITTEN_OFF: { bg: "bg-stone-500", text: "text-white", label: "Written off" },
+  };
+  const r = (
+    masterRibbon as Record<string, { bg: string; text: string; label: string } | null | undefined>
+  )[status];
+  return r ? { className: `${r.bg} ${r.text}`, label: r.label } : null;
+}
+
+/** The staff ribbon: the shared tone and staff word. No ribbon for a draft. */
+export function staffDetailRibbon(
+  status: string,
+): { className: string; label: string; tone: InvoiceStatusTone } | null {
+  if (status === "DRAFT") return null;
+  const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
+  const tone = invoiceStatusTone(status);
+  return { className: INVOICE_STATUS_RIBBON_CLASS[tone], label: known ?? status, tone };
+}
 
 /** The buyer portal's Badge variant per status, from the shared buyer tone table (B1122, unchanged by W-1470). */
 export function invoiceStatusBuyerVariant(status: InvoiceStatus): BadgeVariant {

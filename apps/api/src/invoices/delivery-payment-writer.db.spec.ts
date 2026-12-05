@@ -135,7 +135,7 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
    * (11-20); `backDated` is created second and dated EARLIER (11-10): the case where created order and invoice-date
    * order disagree. `onStop`: both orders sit on one run stop and the payment carries that stop (B306 reference).
    */
-  async function seed(opts: { status?: "SENT" | "PAID"; onStop?: boolean } = {}) {
+  async function seed(opts: { status?: "DRAFT" | "SENT" | "PAID"; onStop?: boolean } = {}) {
     seq += 1;
     const slug = assertTestTenant(`qa-a4stop-${RUN}-${seq}`, "delivery-payment-writer.db.spec.ts");
     const tenant = await prisma.tenant.create({ data: { slug, name: `A4 ${slug}` } });
@@ -332,5 +332,63 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
     expect(locks[0].sql).toMatch(/ORDER BY id/i);
     const ids = [s.first.id, s.backDated.id].sort();
     expect(locks[0].ids).toEqual(ids);
+  });
+
+  // ---- B1659 PR-F (lens-0710 F-5, F-T4): path 4 is the one issue that never refuses (money in hand), so it RECORDS ------
+  const AUDIT_ACTION = "invoice.issued-out-of-step";
+  const issuedRows = (tenantId: string) =>
+    prisma.auditLog.findMany({ where: { tenantId, action: AUDIT_ACTION } });
+
+  it("F-T4 driver cash on an out-of-step DRAFT is recorded and the issue is logged: same payment, same status, one audit row", async () => {
+    const s = await seed({ status: "DRAFT" });
+    // The earlier-dated invoice (it takes the cash first) bills a line that lost its order link: BROKEN_LINK (high).
+    const product = await prisma.product.create({
+      data: { tenantId: s.tenantId, name: "F-T4 p", unit: "each", pricePerUnit: 10 },
+    });
+    await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.backDated.orderId!,
+        productId: product.id,
+        qty: 10,
+        deliveredQty: 10,
+        invoicedQty: 10,
+        unitPrice: 10,
+        subtotal: 100,
+      },
+    });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.backDated.id,
+        orderItemId: null,
+        productId: product.id,
+        description: "F-T4 p",
+        qty: 10,
+        unitPrice: 10,
+        subtotal: 100,
+      },
+    });
+    const r = await s.pay(100);
+    // The money is exactly what it was before F: the payment, the amount, the status.
+    expect(r).toMatchObject({ applied: 100, excess: 0 });
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.backDated.id } });
+    expect(inv.status).toBe("PAID");
+    expect(await s.paidOn(s.backDated.id)).toBe(100);
+    // Wrong value at A: no row at all. Now exactly one, on the invoice that was issued out of step, codes and ids only.
+    const rows = await issuedRows(s.tenantId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ entityType: "invoice", entityId: s.backDated.id });
+    const meta = JSON.stringify(rows[0].meta);
+    expect(meta).toContain("BROKEN_LINK");
+    expect(meta).toContain(s.backDated.orderId!);
+    expect(meta).not.toMatch(/F-T4 p/); // no names
+  });
+
+  it("F-T4 guard: an in-step DRAFT finalized at the door writes no row", async () => {
+    const s = await seed({ status: "DRAFT" });
+    const r = await s.pay(200);
+    expect(r).toMatchObject({ applied: 200 });
+    expect(await issuedRows(s.tenantId)).toHaveLength(0);
   });
 });
