@@ -70,11 +70,32 @@ export async function superviseOnce({ writerMachine, maxAgeMs, retryMs = 15_000 
   const ours = Boolean(cmd && /ops-monitor[\\/]server\.mjs/.test(cmd) && /--views/.test(cmd));
   const changed = ours && record.sha ? deps.codeChanged(record.sha, deps.head) : null;
   const lockLine = deps.clearStoreLock ? deps.clearStoreLock() : null;
-  const tell = (r) => (lockLine ? { ...r, line: `${r.line}; ${lockLine}` } : r);
+  const tell = (r) => {
+    const line = [r.line, replaced && `replaced hung writer pid ${replaced}`, lockLine].filter(
+      Boolean,
+    );
+    return { ...r, line: line.join("; ") };
+  };
+  // A --views writer we did not start whose /api/snapshot fails twice is hung (one sat 10 min on 12-05): kill it and replace it.
+  let replaced = null;
+  if (!ours && deps.findWriters && deps.snapshot) {
+    const strays = deps.findWriters();
+    if (
+      strays.length &&
+      !(await deps.snapshot()) &&
+      (await deps.sleep(retryMs), !(await deps.snapshot()))
+    ) {
+      for (const s of strays) {
+        deps.kill(s.pid);
+        await deps.waitDown(s.pid);
+      }
+      replaced = strays.map((s) => s.pid).join(",");
+    }
+  }
   // one 5 s miss is not "down": a busy writer (a long sync) can miss one; act on two in a row
-  let health = await deps.health();
+  let health = replaced ? null : await deps.health();
   let missedOnce = false;
-  if (!health) {
+  if (!health && !replaced) {
     await deps.sleep(retryMs);
     health = await deps.health();
     missedOnce = Boolean(health);
@@ -154,6 +175,39 @@ function commandLine(pid) {
 const gitOut = (args) =>
   execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", timeout: 30_000 }).trim();
 
+async function fetchOk(url, ms) {
+  try {
+    return (await fetch(url, { signal: AbortSignal.timeout(ms) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Every running `ops-monitor/server.mjs --views` (ours or not), other than this process: [{ pid, cmd }]. */
+function listWriters() {
+  const opts = { encoding: "utf8", timeout: 20_000, windowsHide: true };
+  const r =
+    process.platform === "win32"
+      ? spawnSync(
+          "powershell",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }',
+          ],
+          opts,
+        )
+      : spawnSync("ps", ["-eo", "pid=,args="], opts);
+  if (r.status !== 0) return [];
+  return (r.stdout || "")
+    .split("\n")
+    .map((l) => /^\s*(\d+)[|\s]\s*(.*)$/.exec(l))
+    .filter((m) => m && /ops-monitor[\\/]server\.mjs/.test(m[2]) && /--views/.test(m[2]))
+    .map((m) => ({ pid: Number(m[1]), cmd: m[2].trim() }))
+    .filter((w) => w.pid !== process.pid);
+}
+
 async function fetchHealth(url) {
   try {
     const r = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5000) });
@@ -180,6 +234,8 @@ export async function main(argv = process.argv.slice(2)) {
     machine: machineId(loadConfig()),
     head: gitOut(["rev-parse", "HEAD"]),
     health: () => fetchHealth(url),
+    snapshot: () => fetchOk(`${url}/api/snapshot`, 8000),
+    findWriters: listWriters,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     clearStoreLock: () =>
       clearStaleStoreLock({ dir: specsDir(), note: join(home, "store-lock.txt") }),

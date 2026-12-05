@@ -21,12 +21,49 @@ const gitRun = (args) =>
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
 
+const LOCK_MAX_MIN = 30;
+/** The index.lock a dead git leaves behind (it froze the scheduler checkout for 37 h). Every effect is injectable. */
+const defaultLock = {
+  info(cwd) {
+    try {
+      const rel = gitRun(["-C", cwd, "rev-parse", "--git-path", "index.lock"]).trim();
+      const p = path.resolve(cwd, rel);
+      return { path: p, ageMin: (Date.now() - fs.statSync(p).mtimeMs) / 60_000 };
+    } catch {
+      return null;
+    }
+  },
+  // A git process whose command line names this tree. Unknown (the query failed) counts as running: never guess a lock free.
+  gitRunning(cwd) {
+    const win = process.platform === "win32";
+    const r = win
+      ? spawnSync(
+          "powershell",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_Process -Filter \"Name='git.exe'\").CommandLine",
+          ],
+          { encoding: "utf8", timeout: 20_000, windowsHide: true },
+        )
+      : spawnSync("ps", ["-eo", "args"], { encoding: "utf8", timeout: 20_000 });
+    if (r.status !== 0) return true;
+    const norm = (x) => x.split(String.fromCharCode(92)).join("/").toLowerCase();
+    const tree = norm(path.resolve(cwd));
+    return norm(r.stdout || "")
+      .split(String.fromCharCode(10))
+      .some((l) => (win || /git/.test(l)) && l.includes(tree));
+  },
+  remove: (p) => fs.rmSync(p, { force: true }),
+};
+
 /**
  * runner-refresh: in the scheduler checkout (cwd), `git fetch origin`, then `git merge --ff-only origin/master`
  * when on branch fleet/runner. Never checkout, reset or switch. RED when the fetch or the fast-forward fails,
  * when the checkout is on any other branch, or when it is more than maxBehind commits behind origin/master.
  */
-export function refreshProbe({ cwd = ".", maxBehind = 20, git = gitRun }) {
+export function refreshProbe({ cwd = ".", maxBehind = 20, git = gitRun, lock = defaultLock }) {
   const g = (...a) => git(["-C", cwd, ...a]).trim();
   const why = (e) =>
     String(e.stderr || e.message)
@@ -48,7 +85,16 @@ export function refreshProbe({ cwd = ".", maxBehind = 20, git = gitRun }) {
     try {
       g("merge", "--ff-only", "origin/master");
     } catch (e) {
-      return res(false, `fast-forward to origin/master failed: ${why(e)}`);
+      // A lock older than 30 min with no git in this tree is a dead git's: remove it and retry once.
+      const l = /index\.lock/.test(String(e.stderr || e.message)) ? lock.info(cwd) : null;
+      if (!l || l.ageMin <= LOCK_MAX_MIN || lock.gitRunning(cwd))
+        return res(false, `fast-forward to origin/master failed: ${why(e)}`);
+      lock.remove(l.path);
+      try {
+        g("merge", "--ff-only", "origin/master");
+      } catch (e2) {
+        return res(false, `fast-forward failed after clearing a stale index.lock: ${why(e2)}`);
+      }
     }
   } else if (branch !== "HEAD") {
     return res(false, `checkout is on ${branch}, not ${RUNNER_BRANCH}; not refreshed`);

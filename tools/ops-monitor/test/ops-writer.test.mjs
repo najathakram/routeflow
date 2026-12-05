@@ -239,3 +239,31 @@ test("superviseOnce: a restart waits for the old pid to exit, and a pid that wil
     "no second writer is started",
   );
 });
+
+const STRAY = [{ pid: 91, cmd: "node C:/x/tools/ops-monitor/server.mjs --views" }];
+const sup = (over) => superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, over.deps);
+
+test("superviseOnce: a writer we did not start whose /api/snapshot fails twice is killed and replaced", async () => {
+  const f = fakes({ findWriters: () => STRAY, snapshot: async () => false });
+  const r = await sup(f);
+  assert.deepEqual(
+    f.calls.map((c) => c[0]),
+    ["kill", "start", "record"],
+  );
+  assert.equal(f.calls[0][1], 91);
+  assert.match(r.line, /replaced hung writer pid 91/);
+});
+test("superviseOnce: one failed snapshot that answers the retry, or a healthy one, is left alone", async () => {
+  let n = 0;
+  const once = fakes({ findWriters: () => STRAY, snapshot: async () => ++n > 1 });
+  await sup(once);
+  assert.deepEqual(once.calls, []);
+  const ok = fakes({ findWriters: () => STRAY, snapshot: async () => true });
+  await sup(ok);
+  assert.deepEqual(ok.calls, []);
+});
+test("superviseOnce: with no stranger writer, nothing is killed on a snapshot failure", async () => {
+  const f = fakes({ findWriters: () => [], snapshot: async () => false });
+  await sup(f);
+  assert.deepEqual(f.calls, []);
+});

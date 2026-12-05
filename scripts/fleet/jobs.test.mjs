@@ -398,6 +398,50 @@ test("runner-refresh: RED when the fast-forward fails or the fetch fails", () =>
   assert.equal(nf.ok, false);
   assert.match(nf.line, /fetch origin failed/);
 });
+/** A git whose merge fails on index.lock until `unlocked`; `lock` is the injected lock state. */
+function lockedGit() {
+  const g = fakeGit();
+  let blocked = true;
+  const fn = (args) => {
+    if (args.slice(2).join(" ").startsWith("merge") && blocked) {
+      g.calls.push("merge-blocked");
+      throw Object.assign(new Error("x"), {
+        stderr: "fatal: Unable to create '/co/.git/index.lock': File exists.",
+      });
+    }
+    return g(args);
+  };
+  fn.calls = g.calls;
+  fn.unlock = () => (blocked = false);
+  return fn;
+}
+test("runner-refresh: an index.lock older than 30 min with no git running is removed and the merge retried once", () => {
+  const git = lockedGit();
+  const removed = [];
+  const r = refreshProbe({
+    cwd: "C:/co",
+    git,
+    lock: {
+      info: () => ({ path: "C:/co/.git/index.lock", ageMin: 37 * 60 }),
+      gitRunning: () => false,
+      remove: (p) => (removed.push(p), git.unlock()),
+    },
+  });
+  assert.equal(r.ok, true, r.line);
+  assert.deepEqual(removed, ["C:/co/.git/index.lock"]);
+});
+test("runner-refresh: a young lock, or a running git, keeps the lock and the probe RED", () => {
+  for (const lock of [
+    { info: () => ({ path: "p", ageMin: 5 }), gitRunning: () => false },
+    { info: () => ({ path: "p", ageMin: 90 }), gitRunning: () => true },
+  ]) {
+    const removed = [];
+    const r = refreshProbe({ git: lockedGit(), lock: { ...lock, remove: (p) => removed.push(p) } });
+    assert.equal(r.ok, false);
+    assert.match(r.line, /index\.lock/);
+    assert.deepEqual(removed, []);
+  }
+});
 test("runner-refresh: detached is never merged; RED only when more than 20 behind", () => {
   const near = fakeGit({ branch: "HEAD", behind: 20 });
   assert.equal(refreshProbe({ git: near }).ok, true);
