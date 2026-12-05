@@ -155,21 +155,32 @@ check(
   [true, true, true, ["review-tier.mjs"]],
 );
 
-// FAST lane: <= 40 lines, no risky path, no screen file.
+// FAST lane (R-2011): an allow-list. Safe roots only, <= 40 lines, no money, screen or guard root.
 const fastOf = async (rows) => {
   const r = await run(["--json"], { git: fakeGit(rows) });
   return JSON.parse(r.out || "{}");
 };
-const f1 = await fastOf([src(30, "scripts/lib/helper.mjs")]);
-check("F1 30 lines in scripts is FAST (tier 2)", [f1.fast, f1.tier], [true, 2]);
-const f2 = await fastOf([src(41, "scripts/lib/helper.mjs")]);
+const f1 = await fastOf([src(30, "docs/runbooks/x.md")]);
+check("F1 30 lines of docs is FAST (tier 2)", [f1.fast, f1.tier], [true, 2]);
+const f1b = await fastOf([src(20, "apps/api/src/x/x.service.spec.ts")]);
+check("F1b a tests-only change is FAST", f1b.fast, true);
+const f2 = await fastOf([src(41, "docs/runbooks/x.md")]);
 check("F2 41 lines is not FAST", f2.fast, false);
 check(
   "F3 lockfile lines are not counted",
-  fastLane([src(40, "scripts/lib/helper.mjs"), src(900, "package-lock.json")]).counted,
+  fastLane([src(40, "docs/x.md"), src(900, "package-lock.json")]).counted,
   40,
 );
-for (const [n, path_] of [
+const notFast = [
+  // R-2011 probes: 5-line edits that the first version called FAST.
+  ["probe receivables-reader", "apps/api/src/receivables/receivables-reader.ts"],
+  ["probe account-statement", "apps/api/src/customers/account-statement.service.ts"],
+  ["probe open-balances", "apps/api/src/receivables/open-balances.ts"],
+  ["probe counter.service", "apps/api/src/counter/counter.service.ts"],
+  ["probe follow-up worklist", "apps/api/src/follow-up/worklist.service.ts"],
+  ["probe demo-seed", "apps/api/scripts/demo-seed.js"],
+  ["probe review-tier.mjs itself", "scripts/review-tier.mjs"],
+  // money roots
   ["packages", "packages/pricing/src/a.ts"],
   ["invoices", "apps/api/src/invoices/a.ts"],
   ["credit-notes", "apps/api/src/credit-notes/a.ts"],
@@ -178,28 +189,37 @@ for (const [n, path_] of [
   ["billing", "apps/api/src/billing/a.ts"],
   ["payments", "apps/api/src/payments/a.ts"],
   ["ledger", "apps/api/src/ledger/a.ts"],
-  ["orders money", "apps/api/src/orders/order-totals.ts"],
+  ["orders", "apps/api/src/orders/order-totals.ts"],
+  ["a test inside a money root", "apps/api/src/invoices/a.spec.ts"],
   ["auth", "apps/api/src/auth/a.ts"],
   ["permissions", "apps/api/src/permissions/a.ts"],
   ["tenancy", "apps/api/src/tenancy/a.ts"],
   ["prisma schema", "apps/api/prisma/schema/finance.prisma"],
   ["migration", "apps/api/prisma/migrations/2026_x/migration.sql"],
-  ["workflow", ".github/workflows/ci.yml"],
-  ["prod guard hook", ".claude/hooks/stop.mjs"],
-]) {
-  const r = await fastOf([src(5, path_)]);
-  check("F4 risky path is not FAST: " + n, r.fast, false);
-}
-for (const [n, path_] of [
+  // screen roots
   ["web app", "apps/web/app/(x)/page.tsx"],
   ["web components", "apps/web/components/x.tsx"],
+  ["web lib", "apps/web/lib/x.ts"],
+  ["packages/ui", "packages/ui/src/x.tsx"],
   ["mobile", "apps/mobile/app/x.tsx"],
-]) {
+  // guard and gate scripts, CI
+  ["workflow", ".github/workflows/ci.yml"],
+  ["prod guard hook", ".claude/hooks/stop.mjs"],
+  ["risk-class", "scripts/risk-class.mjs"],
+  ["gated-merge", "scripts/gated-merge.sh"],
+  ["fact-check", "scripts/fact-check.mjs"],
+  // a root nobody named is never FAST
+  ["unnamed api root", "apps/api/src/widgets/widget.service.ts"],
+  ["unnamed scripts root", "scripts/lib/helper.mjs"],
+];
+for (const [n, path_] of notFast) {
   const r = await fastOf([src(5, path_)]);
-  check("F5 screen file is not FAST: " + n, r.fast, false);
+  check("F4 not FAST: " + n, [r.fast, r.tier >= 1], [false, true]);
 }
+const f5 = await fastOf([src(5, "docs/x.md"), src(5, "apps/web/components/x.tsx")]);
+check("F5 one deny file spoils a docs PR", f5.fast, false);
 const f6 = await run(["12"], {
-  gh: () => JSON.stringify({ files: [{ path: "scripts/a.mjs", additions: 3, deletions: 1 }] }),
+  gh: () => JSON.stringify({ files: [{ path: "docs/a.md", additions: 3, deletions: 1 }] }),
 });
 check(
   "F6 positional PR number reads gh and prints FAST",

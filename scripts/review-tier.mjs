@@ -13,40 +13,68 @@ import { classifyMax, diffSince, loadBaseLib } from "./risk-class.mjs";
 export const REVIEW_TIER_MODE = "dark";
 const RED_SHOWN = 5;
 const CODE_ROOT = /^(?:apps|packages|scripts|\.github)\//;
-// FAST lane (owner, 2026-12-05): a small change off every risky path and off every screen takes one Sonnet review.
+// FAST lane (owner, 2026-12-05; R-2011): an ALLOW-LIST. A PR is FAST only when every file is on a safe root (docs,
+// tests-only, named safe tooling) and none is on a deny root. The deny roots fail closed to the normal tier rule:
+// money roots, screen roots, and the guard/gate scripts (review-tier.mjs itself included). A file on neither list is
+// not FAST, so a new root is never FAST until someone names it here.
 export const FAST_MAX_LINES = 40;
-export const FAST_RISKY_PATHS = [
+// Money and data-integrity roots (amber money files count: one read is not enough for them).
+export const FAST_MONEY_PATHS = [
   /^packages\/pricing\//,
   /(?:^|\/)(?:invoices?|credit-?notes?|vendor-?bills?|estimates?|billing|payments?)(?:\/|[.-])/i,
   /(?:^|\/)(?:ledger|regulated)(?:\/|[.-])/i,
-  /^apps\/api\/src\/orders\/.*(?:pric|money|total|tax|invoic|amount|subtotal)/i,
-  /(?:^|\/)(?:auth|permissions?|tenancy|tenant)(?:\/|[.-])/i,
+  /(?:receivables?|account-?statements?|open-?balances?|counter|follow-?ups?|worklist|demo-?seed|statements?|balances?)/i,
+  /^apps\/api\/src\/orders\//,
+  /(?:^|\/)(?:auth|permissions?|tenancy|tenants?)(?:\/|[.-])/i,
   /^apps\/api\/prisma\//,
   /(?:^|\/)schema\.prisma$/,
   /\.sql$/,
-  /^\.github\/workflows\//,
-  /^\.husky\//,
-  /^\.claude\/hooks\/(?:guard|stop|start-gate|assign-guard)/,
-  /^scripts\/(?:guard|prod-|visibility-watchdog)/,
 ];
-export const FAST_SCREEN_PATHS = [/^apps\/web\/(?:app|components)\//, /^apps\/mobile\//];
+export const FAST_SCREEN_PATHS = [
+  /^apps\/web\/(?:app|components|lib)\//,
+  /^packages\/ui\//,
+  /^apps\/mobile\//,
+];
+// Guard and gate scripts, hooks that guard prod, CI: never FAST.
+export const FAST_GUARD_PATHS = [
+  /^\.github\//,
+  /^\.husky\//,
+  /^\.claude\/hooks\//,
+  /^scripts\/(?:review-tier|risk-|lib\/risk-|lib\/pr-size|pr-size|guard|gate|gated-|train|verify|pre-push|prod-|visibility-watchdog|fact-check)/,
+  /^scripts\/fleet\//,
+];
+// Safe roots: docs, tests-only, and named safe tooling.
+export const FAST_SAFE_PATHS = [
+  /^docs\//,
+  /\.md$/,
+  /\.(?:spec|test)\.[cm]?[jt]sx?$/,
+  /(?:^|\/)__tests__\//,
+  /\.self-test\.mjs$/,
+  /^\.claude\/(?:code-map|lessons|commands|campaign)\//,
+  /^tools\/ops-monitor\//,
+];
 const LOCKFILE = /(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
+const hits = (list, p) => list.some((re) => re.test(p));
 
-/** Pure: FAST when <= FAST_MAX_LINES adds+dels (lockfiles out), no risky path, no screen file. */
+/** Pure: FAST when <= FAST_MAX_LINES adds+dels (lockfiles out), every file on a safe root, none on a deny root. */
 export function fastLane(rows) {
   const counted = rows
     .filter((r) => !LOCKFILE.test(r.path))
     .reduce((n, r) => n + r.added + r.deleted, 0);
-  const risky = rows
-    .filter((r) => FAST_RISKY_PATHS.some((re) => re.test(r.path)))
-    .map((r) => r.path);
-  const screens = rows
-    .filter((r) => FAST_SCREEN_PATHS.some((re) => re.test(r.path)))
+  const named = (list) => rows.filter((r) => hits(list, r.path)).map((r) => r.path);
+  const money = named(FAST_MONEY_PATHS);
+  const screens = named(FAST_SCREEN_PATHS);
+  const guards = named(FAST_GUARD_PATHS);
+  const unsafe = rows
+    .filter((r) => !hits(FAST_SAFE_PATHS, r.path) && !LOCKFILE.test(r.path))
     .map((r) => r.path);
   const why = [];
+  const list = (xs) => xs.slice(0, RED_SHOWN).join(", ");
   if (counted > FAST_MAX_LINES) why.push(`${counted} changed lines > ${FAST_MAX_LINES}`);
-  if (risky.length) why.push(`risky path: ${risky.slice(0, RED_SHOWN).join(", ")}`);
-  if (screens.length) why.push(`screen: ${screens.slice(0, RED_SHOWN).join(", ")}`);
+  if (money.length) why.push(`money path: ${list(money)}`);
+  if (screens.length) why.push(`screen: ${list(screens)}`);
+  if (guards.length) why.push(`guard or gate: ${list(guards)}`);
+  if (unsafe.length) why.push(`not on a safe root: ${list(unsafe)}`);
   return { fast: why.length === 0 && rows.length > 0, counted, why };
 }
 
@@ -99,7 +127,7 @@ function decide(rows, files, libs) {
     return {
       tier: 2,
       fast: true,
-      reason: `FAST: one PASS, a Sonnet review (${fast.counted} changed lines, no risky path, no screen)`,
+      reason: `FAST: one PASS, a Sonnet review (${fast.counted} changed lines, safe roots only)`,
       cls,
       counted,
     };
