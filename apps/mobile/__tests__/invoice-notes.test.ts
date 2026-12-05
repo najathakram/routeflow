@@ -1,6 +1,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import {
+  heldNotesText,
   invoiceNotesField,
   invoiceNotesSeedStep,
   runInvoiceNotesSeed,
@@ -30,12 +31,46 @@ describe("C-5: customer notes on a new mobile invoice", () => {
     expect(seededInvoiceNotes("", "")).toBeNull();
   });
 
-  it("PIN-C5-wire: typed notes go out trimmed; blank notes send no key (the server keeps its default)", () => {
-    expect(invoiceNotesField("  Leave at the back door \n")).toEqual({
+  it("PIN-C5-wire: typed notes go out trimmed; a field nobody touched sends no key (the server keeps its default)", () => {
+    expect(invoiceNotesField("  Leave at the back door \n", true)).toEqual({
       notes: "Leave at the back door",
     });
-    expect(invoiceNotesField("   ")).toEqual({});
-    expect(invoiceNotesField("")).toEqual({});
+    // never held text: no key, so a sale still gets its "Order #N" and an invoice its business default
+    expect(invoiceNotesField("   ", false)).toEqual({});
+    expect(invoiceNotesField("", false)).toEqual({});
+  });
+
+  // B1579 on mobile (R-1691): a seeded or typed field that is then cleared sends "" so the deleted default stays deleted.
+  describe("PIN-C5-clear: a cleared field sends an explicit empty value, as web does (clearableTextField)", () => {
+    it("seeded from the business default, then cleared: notes is the empty string", () => {
+      const held = heldNotesText(false, "Thank you for your business."); // the seed
+      expect(held).toBe(true);
+      expect(invoiceNotesField("", held)).toEqual({ notes: "" });
+      expect(invoiceNotesField("   ", held)).toEqual({ notes: "" });
+    });
+
+    it("typed, then cleared: notes is the empty string", () => {
+      const held = heldNotesText(heldNotesText(false, ""), "Leave at the back door");
+      expect(invoiceNotesField("", held)).toEqual({ notes: "" });
+    });
+
+    it("blank input alone never marks the field as held", () => {
+      expect(heldNotesText(false, "")).toBe(false);
+      expect(heldNotesText(false, "  \n")).toBe(false);
+      expect(invoiceNotesField("", heldNotesText(false, ""))).toEqual({});
+    });
+
+    it("once held, always held: clearing does not forget that the field had text", () => {
+      expect(heldNotesText(true, "")).toBe(true);
+    });
+
+    it("the wire value is the shared helper's (@routeflow/types), not a local copy", () => {
+      const src = readFileSync(join(__dirname, "..", "lib", "invoice-notes.ts"), "utf8");
+      expect(src).toMatch(
+        /import \{ clearableTextField \} from "@routeflow\/types\/api\/invoice-text-field"/,
+      );
+      expect(src).toContain("clearableTextField(notes, heldText)");
+    });
   });
 
   it("PIN-C5-latch: only a real settings response uses up the one seed, never a failed fetch", () => {
@@ -119,9 +154,13 @@ describe("C-5: customer notes on a new mobile invoice", () => {
       join(__dirname, "..", "app", "(operator)", "(tabs)", "invoices", "new.tsx"),
       "utf8",
     );
-    expect(src.match(/\.\.\.invoiceNotesField\(notes\)/g) ?? []).toHaveLength(2);
-    // The seed effect runs the tested helper with the screen's own ref and setter.
-    expect(src).toMatch(/runInvoiceNotesSeed\(didSeedNotesRef, notes, settings, setNotes\)/);
+    expect(
+      src.match(/\.\.\.invoiceNotesField\(notes, heldNotesRef\.current\)/g) ?? [],
+    ).toHaveLength(2);
+    // The seed effect and the typed field both go through the setter that records "held text" (B1579).
+    expect(src).toMatch(/runInvoiceNotesSeed\(didSeedNotesRef, notes, settings, setNotesText\)/);
+    expect(src).toMatch(/heldNotesRef\.current = heldNotesText\(heldNotesRef\.current, v\)/);
+    expect(src).toContain("onChangeNotes: setNotesText");
     // PIN-C5-no-cap: no maxLength on the notes field, as on web (the invoice notes have no cap).
     const field = src.slice(
       src.indexOf('testID="invoice-notes"') - 400,
