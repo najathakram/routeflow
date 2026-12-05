@@ -175,7 +175,7 @@ describeDb(
           dueDate: new Date(Date.UTC(2026, 10, 1)),
         })),
       });
-      await prisma.$executeRaw`ANALYZE "Invoice"`;
+      await prisma.$executeRaw`ANALYZE "Invoice", "Customer", "InvoicePayment"`;
       // Capture the reader's own SQL, then EXPLAIN it (the reader maps rows, so the spy returns none)
       let captured: Prisma.Sql | undefined;
       const spy = {
