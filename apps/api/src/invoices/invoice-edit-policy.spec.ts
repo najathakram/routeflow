@@ -3,6 +3,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import {
   EDITABLE_ISSUED_STATUSES,
   INVOICE_EDIT_REFUSAL_MESSAGES,
+  creditRefusalOf,
   cutsOf,
   invoiceEditDecision,
   invoiceStaffDetailFields,
@@ -420,5 +421,22 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
           lineChanges: cutsOf(stored, change),
         }),
       ).toEqual({ action: "EDIT", blocked: null });
+  });
+
+  // B1595 M2 (R-1781, T-policy): a unit change on a cited line is a cut whatever the qty, refused as by "unit"
+  it("a unit change on a credited line is a cut even when the qty and money rise, refused by unit", () => {
+    const next = { l1: { qty: 20, subtotal: 200, unitChanged: true } };
+    expect(cutsOf(stored, next)).toEqual(next);
+    expect(creditRefusalOf(credited, { money: true, lineChanges: next })).toEqual({
+      lineId: "l1",
+      by: "unit",
+    });
+    // no credit on the line: nothing cites it, so the same change is not refused
+    expect(
+      creditRefusalOf(
+        { creditByLine: {}, uncitedCredit: false },
+        { money: true, lineChanges: { l2: { qty: 20, subtotal: 200, unitChanged: true } } },
+      ),
+    ).toBeNull();
   });
 });

@@ -1,4 +1,7 @@
 import { randomUUID } from "crypto";
+import { ConflictException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { carryProductCategoryLabels } from "./invoice-line-grouping";
 import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
 
@@ -129,6 +132,15 @@ function sameLine(row: Record<string, any>, data: Record<string, any>): boolean 
   return Object.entries(data).every(([k, v]) => k in row && same(row[k], v));
 }
 
+/**
+ * B1595 M2: the qty axis of a line (boxes on a boxed selling-unit line, pieces otherwise: `piecesPerQtyOf`, SA-401a), read
+ * from the line's OWN snapshot on both sides (the product's current pack is no part of it), so a label-only change with
+ * an equal factor is the same axis.
+ */
+export const sameAxis = (a: Record<string, any>, b: Record<string, any>): boolean =>
+  (a.boxes == null && a.unitsPerBox == null) || // a stored line with no own snapshot cannot say its axis: not judged
+  piecesPerQtyOf({ ...a, product: null }) === piecesPerQtyOf({ ...b, product: null });
+
 /** The slice of the Prisma client `rebuildKeptItems` writes through (the caller's transaction). */
 interface KeptItemsDb {
   invoiceItem: {
@@ -140,12 +152,14 @@ interface KeptItemsDb {
     update: (args: { where: { id: string }; data: Record<string, any> }) => Promise<unknown>;
   };
   creditNoteItem: {
+    count: (args: { where: { invoiceItemId: string } }) => Promise<number>;
     updateMany: (args: {
       where: { invoiceItemId: string };
       data: { invoiceItemId: string };
     }) => Promise<unknown>;
   };
   returnItem: {
+    count: (args: { where: { sourceInvoiceItemId: string } }) => Promise<number>;
     updateMany: (args: {
       where: { sourceInvoiceItemId: string };
       data: { sourceInvoiceItemId: string };
@@ -175,9 +189,31 @@ export async function rebuildKeptItems(
   // W-1485: a rebuilt line keeps the heading it was created under (the carry mutates and returns the same array)
   const kept = splitKeptItems(existing, carryProductCategoryLabels(itemsData, existing));
   const gone = existing.filter((e) => !nsfKeepIds.includes(e.id) && !kept.keepIds.includes(e.id));
+  const heirOf = (g: Record<string, any>) =>
+    g.orderItemId ? kept.create.filter((c) => c.orderItemId === g.orderItemId) : [];
+  // B1595 M2 (R-1781): refuse BEFORE any hand-over or delete. The throw is not reachable from the order door today (its judge
+  // refuses first and `priorPack` keeps the pack); it covers the callers that skip that door (merge winner, delivered basis).
+  for (const g of gone) {
+    const heirs = heirOf(g);
+    if (heirs.length !== 1 || sameAxis(g, heirs[0])) continue;
+    const cited =
+      (await db.creditNoteItem.count({ where: { invoiceItemId: g.id } })) +
+      (await db.returnItem.count({ where: { sourceInvoiceItemId: g.id } }));
+    if (cited === 0) continue; // nothing reads its qty: free to change unit
+    throw new ConflictException({
+      code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+      message: "This change cuts an invoice line below what a credit note or return already took.",
+      invoiceId,
+      uncited: false,
+      invoiceItemId: g.id,
+      orderItemId: g.orderItemId ?? null,
+      productName: g.product?.name ?? g.description,
+      by: "unit",
+    });
+  }
   for (const g of gone) {
     if (!g.orderItemId) continue;
-    const heirs = kept.create.filter((c) => c.orderItemId === g.orderItemId);
+    const heirs = heirOf(g);
     if (heirs.length !== 1) continue; // 0 or 2+: leave it; IF-2a's uncited rule fails closed
     heirs[0].id ??= randomUUID();
     const to = heirs[0].id as string;

@@ -9,6 +9,7 @@ import {
 } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { roundQty } from "../common/invoiced-sales";
+import { sameAxis } from "../invoices/kept-invoice-lines";
 import { creditByLineOf, creditRefusalOf, cutsOf } from "../invoices/invoice-edit-policy";
 import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
@@ -367,6 +368,10 @@ type OrderLine = {
   qty?: unknown;
   subtotal?: unknown;
   status?: unknown;
+  // B1595 M2: the unit snapshot, so the qty axis can be read (`piecesPerQtyOf`)
+  boxes?: number | null;
+  pieces?: number | null;
+  unitsPerBox?: number | null;
 };
 type Stored = OrderLine & { id: string; description: string };
 const figure = (lines: ReadonlyArray<OrderLine>) => ({
@@ -415,17 +420,25 @@ export async function assertNoCutBelowCredit(
           ? (plan ? l.orderItemId : l.id) === s.orderItemId
           : l.productId === s.productId);
       if (plan) {
-        const heirs = figure(plan.filter(mine));
-        changes[s.id] = { ...heirs, productChanged: heirs.productId !== (s.productId ?? null) };
+        const planned = plan.filter(mine);
+        const heirs = figure(planned);
+        changes[s.id] = {
+          ...heirs,
+          productChanged: heirs.productId !== (s.productId ?? null),
+          // B1595 M2 (R-1781): another axis under a cited line is refused, never converted (`by: "unit"`)
+          unitChanged: !!planned[0] && !sameAxis(s, planned[0]),
+        };
         continue;
       }
       const rows: ReadonlyArray<OrderLine> = (after ??=
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
-      const [was, now] = [figure(at.held.filter(mine)), figure(rows.filter(mine))];
+      const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
+      const [was, now] = [figure(wasRows), figure(nowRows)];
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
         productChanged: !!s.orderItemId && now.productId !== was.productId,
+        unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
       };
     }
     const cuts = cutsOf(items, changes);

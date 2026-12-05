@@ -77,7 +77,10 @@ export interface InvoiceEditChange {
    * IF-2a: per STORED line id, what the save would write (a removed line is `{ qty: 0, subtotal: 0 }`). The subtotal
    * is the planner's `computeLineSubtotal` figure, rounded; `productChanged` is the matcher's flag.
    */
-  lineChanges?: Record<string, { qty: number; subtotal: number; productChanged?: boolean }>;
+  lineChanges?: Record<
+    string,
+    { qty: number; subtotal: number; productChanged?: boolean; unitChanged?: boolean }
+  >;
 }
 
 export interface InvoiceEditInputs {
@@ -208,13 +211,15 @@ const QTY_EPS = 0.001;
 export function creditRefusalOf(
   i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
   change?: InvoiceEditChange,
-): { lineId: string; by: "product" | "qty" | "money" } | { uncited: true } | null {
+): { lineId: string; by: "product" | "unit" | "qty" | "money" } | { uncited: true } | null {
   if (i.uncitedCredit) return { uncited: true };
   const changes = change?.lineChanges ?? {};
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
     if (next.productChanged) return { lineId, by: "product" };
+    // B1595 M2 (R-1781): a credit item's qty sits on its line's own axis, so a unit or pack change on a cited line is refused, never converted
+    if (next.unitChanged) return { lineId, by: "unit" };
     if (next.qty < credited.qty - QTY_EPS) return { lineId, by: "qty" };
     // The credit-note headroom lets a line's credits exceed its subtotal by its drift allowance (SA-1054 A-3): same here.
     if (
@@ -238,7 +243,7 @@ export function cutsOf(
     const lower =
       n.qty < Number(s.qty ?? 0) - QTY_EPS ||
       roundMoney(n.subtotal) < roundMoney(Number(s.subtotal ?? 0));
-    if (lower || n.productChanged) out[s.id] = n;
+    if (lower || n.productChanged || n.unitChanged) out[s.id] = n;
   }
   return out;
 }
