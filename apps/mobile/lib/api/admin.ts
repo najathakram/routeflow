@@ -515,6 +515,9 @@ export function useAdminInvoices(params?: {
    *  issue date instead of relying on default-sort + a bare limit). */
   dateFrom?: string;
   dateTo?: string;
+  /** Row 02 follow-up (LT-4): server sort, from the list API's allow-list. */
+  sortBy?: "issueDate" | "dueDate" | "total";
+  sortOrder?: "asc" | "desc";
 }) {
   return useQuery<{ data: AdminInvoice[]; meta: PaginationMeta }>({
     queryKey: ["admin", "invoices", params],
