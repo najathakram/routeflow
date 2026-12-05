@@ -11,6 +11,7 @@ import {
   DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
 } from "@/lib/day-closed-copy";
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
 
 /**
@@ -31,11 +32,18 @@ jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 const mockPost = jest.fn();
+// W-1503 A5c: the dialog draws the server's plan over the customer's one open invoice ($100).
+const mockPreview = jest.fn(
+  previewRoute(() => [
+    { id: "inv-1", invoiceNumber: "INV-1", issueDate: "2026-09-01T00:00:00.000Z", balanceDue: 100 },
+  ]),
+);
 const mockPatch = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn().mockResolvedValue({ data: {} }),
-    post: (...a: unknown[]) => mockPost(...a),
+    post: (url: string, ...a: unknown[]) =>
+      url === "/invoices/payments/preview" ? mockPreview(url, ...a) : mockPost(url, ...a),
     patch: (...a: unknown[]) => mockPatch(...a),
     delete: jest.fn(),
   },
@@ -65,20 +73,6 @@ jest.mock("@/lib/api/invoices", () => ({
     },
     isLoading: false,
   }),
-  useInvoices: () => ({
-    data: {
-      data: [
-        {
-          id: "inv-1",
-          invoiceNumber: "INV-1",
-          status: "SENT",
-          balanceDue: 100,
-          issueDate: "2026-09-01",
-          createdAt: "2026-09-01T00:00:00.000Z",
-        },
-      ],
-    },
-  }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -107,10 +101,11 @@ const CLOSED_DAY = [
   ],
 ] as const;
 
-const openRecordModal = () => {
+const openRecordModal = async () => {
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
   fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: "cust-1" } });
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+  await planReady();
   fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
 };
 const openVoidConfirm = async () => {
@@ -129,7 +124,7 @@ describe("finance/payments: a closed-day refusal raises exactly one toast (row 3
     async (_n, code, copy) => {
       mockPost.mockRejectedValue(refusal(409, { code, message: "RAW server sentence" }));
       render();
-      openRecordModal();
+      await openRecordModal();
 
       await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
         title: "Failed to record payment",

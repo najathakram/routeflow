@@ -33,6 +33,10 @@ export const TEST_SETS = {
       evidence: "'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs'",
       tests: ["scripts/fleet/*.test.mjs", "scripts/ci/*.test.mjs"],
     },
+    {
+      evidence: "'.claude/hooks/*.test.mjs')",
+      tests: [".claude/hooks/*.test.mjs"],
+    },
   ],
   "light-check.yml": [
     {

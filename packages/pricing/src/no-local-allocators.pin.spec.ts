@@ -46,7 +46,6 @@ export const ALLOWLIST: Record<string, { count: number; removedBy: string }> = {
   "apps/mobile/lib/payments-logic.ts": { count: 3, removedBy: "mobile twin of A5" },
   "apps/mobile/lib/supplier-payment-logic.ts": { count: 2, removedBy: "A5b mobile" },
   "apps/api/src/orders/counter-sale/counter-sale-payment.ts": { count: 1, removedBy: "A3c" },
-  "apps/web/app/(dashboard)/finance/payments/page.tsx": { count: 1, removedBy: "P0b" },
   // Display orders, not allocators: they match the rule's shape and stay until a display slice touches them.
   "apps/api/src/regulated/tx-report.ts": {
     count: 1,
