@@ -663,6 +663,37 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     expect(await issuedShape(o.invoiceId)).toEqual(issuedBefore);
   });
 
+  it("RU-6: after the repair the printout lists the line still to bill, and a replayed apply never overwrites the first result file", async () => {
+    const s = await seedTenant();
+    const o = await seedGapOrder(s);
+    const plan = dryRun(s, "ru6", ["--orders", o.orderId, "--accept-unbilled", o.orderId]);
+
+    const first = run(applyArgs(s, plan));
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain(`order ${o.orderId} repaired; 1 unbilled line still to bill`);
+    expect(first.stdout).toContain(`still to bill: order line ${o.lineIds[1]} qty 4`);
+    const resultFile = `${plan.path}.result.json`;
+    const firstBody = fs.readFileSync(resultFile, "utf8");
+    expect(outcomes(plan)).toEqual({ [o.orderId]: "REPAIRED" });
+
+    // a fresh dry run: the order is NONE, not written, and still says what is left to bill (never "0 lines left")
+    const again = dryRun(s, "ru6-after");
+    expect(again.stdout).toContain(
+      `order ${o.orderId} NONE: not written, 1 unbilled line still to bill`,
+    );
+    expect(again.stdout).toContain(`unbilled: order line ${o.lineIds[1]} qty 4`);
+    expect(again.stdout).not.toMatch(/\b0 lines left/);
+
+    // replaying the same plan: the first record is byte-for-byte what it was; the replay has its own file
+    const replay = run(applyArgs(s, plan));
+    expect(replay.status).toBe(0);
+    expect(fs.readFileSync(resultFile, "utf8")).toBe(firstBody);
+    const stamped = fs
+      .readdirSync(WORK)
+      .filter((f) => f.startsWith("ru6.json.result-") && f.endsWith(".json"));
+    expect(stamped).toHaveLength(1);
+  });
+
   it("RU-3: listed, but an invoice line is QTY_DIFF: the order stays PARTIAL and is not written", async () => {
     const s = await seedTenant();
     const o = await seedOrder(s, "DELIVERED", [

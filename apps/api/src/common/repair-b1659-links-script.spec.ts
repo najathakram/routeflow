@@ -472,6 +472,20 @@ describe("repair-b1659-links.mjs", () => {
       expect(r.after).toEqual(["DELIVERED_UNBILLED"]);
     });
 
+    it("RU-6 (pure): after the repair the order is NONE and still lists the line to bill; a PARTIAL order lists none", () => {
+      const repaired = { ...exact, orderItemId: "L1" };
+      // `billed` is every live invoice line that points at an order line: the repaired link is now one
+      const r = runModule(`
+        console.log(JSON.stringify(m.classifyOrder({ order: ${JSON.stringify(gapOrder)},
+          invoices: ${JSON.stringify([invoice([repaired])])},
+          billed: [{ orderItemId: "L1", qty: 10, subtotal: 100 }], accepted: false })));
+      `);
+      expect(r.class).toBe("NONE");
+      expect(r.review).toEqual([]);
+      expect(r.unbilled).toEqual([{ orderItemId: "L2", qty: 4 }]);
+      expect(run(gapOrder, [invoice([exact])], false).unbilled).toEqual([]);
+    });
+
     it("an order that would be REPAIR stays REPAIR when listed, with no unbilled qty", () => {
       const clean = {
         id: "o1",
@@ -731,6 +745,75 @@ describe("repair-b1659-links.mjs", () => {
         "order o-4 PARTIAL: held, PAYMENT_MISMATCH, 1 line left for staff",
         "totals unchanged: 2 links and 1 counter on 1 order; no invoice amount, tax, total or status and no order total is written",
       ]);
+    });
+
+    it("a held order says it was held, never '0 lines left'; a repaired one still lists the lines to bill", () => {
+      const lines: string[] = runModule(`
+        console.log(JSON.stringify(m.describePlan({ orders: [
+          { orderId: "o-5", class: "NONE", links: [], counters: [], review: [], reasons: ["PAYMENT_MISMATCH"] },
+          { orderId: "o-6", class: "NONE", links: [], counters: [], review: [], reasons: ["DELIVERED_UNBILLED"],
+            unbilled: [{ orderItemId: "oi-9", qty: 4 }] },
+          { orderId: "o-7", class: "NONE", links: [], counters: [], review: [], reasons: [] },
+        ] })));
+      `);
+      expect(lines.join("\n")).not.toMatch(/\b0 lines left/);
+      expect(lines.slice(0, 4)).toEqual([
+        "order o-5 NONE: held, PAYMENT_MISMATCH, nothing written until the payments are checked",
+        "order o-6 NONE: not written, 1 unbilled line still to bill",
+        "  unbilled: order line oi-9 qty 4 (still to bill; the script bills nothing)",
+        "order o-7 NONE: not written, nothing to match",
+      ]);
+    });
+
+    it("describeResults lists the lines still to bill for each repaired REPAIR_UNBILLED order only", () => {
+      const lines: string[] = runModule(`
+        const plan = { orders: [
+          { orderId: "o-1", class: "REPAIR_UNBILLED", unbilled: [{ orderItemId: "oi-2", qty: 4 }] },
+          { orderId: "o-2", class: "REPAIR_UNBILLED", unbilled: [{ orderItemId: "oi-3", qty: 1 }] },
+          { orderId: "o-3", class: "REPAIR", unbilled: [] },
+        ] };
+        const results = [
+          { orderId: "o-1", outcome: "REPAIRED" }, { orderId: "o-2", outcome: "SKIPPED_CHANGED" },
+          { orderId: "o-3", outcome: "REPAIRED" },
+        ];
+        console.log(JSON.stringify(m.describeResults(plan, results)));
+      `);
+      expect(lines).toEqual([
+        "order o-1 repaired; 1 unbilled line still to bill",
+        "  still to bill: order line oi-2 qty 4",
+      ]);
+    });
+
+    it("resultPathFor never returns a taken path: the first apply keeps its file, a replay gets a stamped one", () => {
+      const out = runModule(`
+        const at = new Date("2026-12-05T03:04:05.678Z");
+        const none = () => false;
+        const first = m.resultPathFor("plan.json", none, at);
+        const taken = new Set([first]);
+        const second = m.resultPathFor("plan.json", (f) => taken.has(f), at);
+        taken.add(second);
+        const third = m.resultPathFor("plan.json", (f) => taken.has(f), at);
+        console.log(JSON.stringify({ first, second, third }));
+      `);
+      expect(out).toEqual({
+        first: "plan.json.result.json",
+        second: "plan.json.result-20261205T030405Z.json",
+        third: "plan.json.result-20261205T030405Z-2.json",
+      });
+    });
+
+    it("a tenant with no subscription row reads as sub null, and the protected-tenant arms take it", () => {
+      expect(code).toContain("sub: sub ?? null");
+      // the one-writer coupon-state pin (L-223): no subscription-shaped literal in this script
+      expect(code).not.toMatch(/planKey:\s*null/);
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { protectedArm } = require("../../scripts/lib/paying-tenant.cjs");
+      const row = { id: TENANT, slug: "acme-test", deletedAt: null };
+      expect(protectedArm(row, null, new Set())).toBeNull();
+      expect(protectedArm(row, null, new Set(["acme-test"]))).toBe("env-listed");
+      expect(
+        protectedArm(row, { planKey: null, stripeSubId: "sub_x", couponFull: false }, new Set()),
+      ).toBe("stripe-linked");
     });
 
     it("a plan with nothing to write says so and still says the totals are unchanged", () => {

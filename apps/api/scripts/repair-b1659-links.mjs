@@ -48,7 +48,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaClient } from "@prisma/client";
@@ -305,7 +305,13 @@ export function classifyOrder({ order, invoices, billed, accepted = false }) {
       ? pairs.map((p) => ({ invoiceItemId: p.invoiceItemId, orderItemId: p.orderItemId }))
       : [],
     counters: writesPlanned ? counters : [],
-    unbilled: unbilledOnly ? gap : [],
+    // a not-written order with nothing unmatched (a repaired one, or one held for its payments) still shows the lines
+    // staff must bill; an order with unmatched lines shows none, its gap would be a guess before the links exist
+    unbilled: unbilledOnly
+      ? gap
+      : pairs.length === 0 && rest.length === 0
+        ? unbilledGap(beforeReport, live, billed)
+        : [],
     review,
     pairable: pairs.length,
     reasons: writesPlanned
@@ -515,7 +521,7 @@ async function readTenant(db, tenantId) {
     ...t,
     // the slug decides in memory only and is never printed
     live: !isTestTenant(t.slug),
-    sub: sub ?? { planKey: null, stripeSubId: null, couponFull: false },
+    sub: sub ?? null, // no subscription row: protectedArm takes a null sub (never paying, never stripe-linked)
   };
 }
 
@@ -613,12 +619,20 @@ export function describePlan(plan) {
           `  unbilled: order line ${g.orderItemId} qty ${g.qty} (nothing is billed by the repair)`,
         );
     } else {
-      const why = (o.reasons ?? []).includes(PAYMENT_MISMATCH)
-        ? `held, ${PAYMENT_MISMATCH}`
-        : "not written";
+      const held = (o.reasons ?? []).includes(PAYMENT_MISMATCH);
+      const gap = o.unbilled ?? [];
+      const parts = [];
+      if (o.review.length > 0) parts.push(`${n(o.review.length, "line")} left for staff`);
+      if (gap.length > 0) parts.push(`${n(gap.length, "unbilled line")} still to bill`);
+      if (parts.length === 0)
+        parts.push(held ? "nothing written until the payments are checked" : "nothing to match");
       lines.push(
-        `order ${o.orderId} ${o.class}: ${why}, ${n(o.review.length, "line")} left for staff`,
+        `order ${o.orderId} ${o.class}: ${held ? `held, ${PAYMENT_MISMATCH}` : "not written"}, ${parts.join(", ")}`,
       );
+      for (const g of gap)
+        lines.push(
+          `  unbilled: order line ${g.orderItemId} qty ${g.qty} (still to bill; the script bills nothing)`,
+        );
     }
   }
   lines.push(
@@ -626,6 +640,40 @@ export function describePlan(plan) {
       "no invoice amount, tax, total or status and no order total is written",
   );
   return lines;
+}
+
+/**
+ * After an apply: for each REPAIR_UNBILLED order that was repaired, the lines staff still have to bill (ids and
+ * quantities; the repair bills nothing). Empty when no such order was repaired.
+ */
+export function describeResults(plan, results) {
+  const repaired = new Set(results.filter((r) => r.outcome === "REPAIRED").map((r) => r.orderId));
+  const lines = [];
+  for (const o of plan.orders) {
+    if (o.class !== "REPAIR_UNBILLED" || !repaired.has(o.orderId)) continue;
+    const gap = o.unbilled ?? [];
+    lines.push(
+      `order ${o.orderId} repaired; ${gap.length} unbilled ${gap.length === 1 ? "line" : "lines"} still to bill`,
+    );
+    for (const g of gap) lines.push(`  still to bill: order line ${g.orderItemId} qty ${g.qty}`);
+  }
+  return lines;
+}
+
+/**
+ * Where an apply writes its result: `<plan>.result.json` the first time, then `<plan>.result-<UTC stamp>.json`
+ * (with -2, -3 on a clash) once one exists, so a replayed plan never overwrites the first apply's record.
+ */
+export function resultPathFor(planPath, taken, at = new Date()) {
+  const first = `${planPath}.result.json`;
+  if (!taken(first)) return first;
+  const stamp = at
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d+Z$/, "Z");
+  let path = `${planPath}.result-${stamp}.json`;
+  for (let k = 2; taken(path); k += 1) path = `${planPath}.result-${stamp}-${k}.json`;
+  return path;
 }
 
 // ---- applying -------------------------------------------------------------------------------------------------
@@ -741,9 +789,9 @@ const isAncestor = (sha) => {
   }
 };
 
-const writeJson = (file, body) => {
+const writeJson = (file, body, flag = "w") => {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`, { flag });
 };
 
 async function main() {
@@ -905,23 +953,31 @@ async function apply({ args, argv, prisma, dbFingerprint }) {
     });
   const count = (pick) => results.filter((r) => pick(r.outcome)).length;
   const left = plan.orders.filter((o) => !WRITES.includes(o.class));
-  writeJson(resolve(REPO_ROOT, `${args.plan}.result.json`), {
-    tenantId: tenant.id,
-    planSha: sha256Of(plan),
-    orders: results,
-    review: left.map((o) => ({
-      orderId: o.orderId,
-      class: o.class,
-      reasons: o.reasons,
-      review: o.review,
-    })),
-  });
+  // never overwrites: a replayed plan (a lock-timeout re-run, or a mistaken second apply) gets its own file
+  const resultFile = resultPathFor(resolve(REPO_ROOT, args.plan), existsSync);
+  writeJson(
+    resultFile,
+    {
+      tenantId: tenant.id,
+      planSha: sha256Of(plan),
+      orders: results,
+      review: left.map((o) => ({
+        orderId: o.orderId,
+        class: o.class,
+        reasons: o.reasons,
+        review: o.review,
+      })),
+    },
+    "wx",
+  );
   console.log(
     `repaired ${count((o) => o === "REPAIRED")} · skipped, changed since the plan ${count((o) => o === "SKIPPED_CHANGED")}` +
       ` · skipped, lock timeout ${count((o) => o === "SKIPPED_LOCK_TIMEOUT")}` +
       ` · rolled back ${count((o) => o.startsWith("ROLLED_BACK"))}` +
       ` · left for review (PARTIAL or NONE) ${left.length}`,
   );
+  for (const line of describeResults(plan, results)) console.log(line);
+  console.log(`result file: ${relative(REPO_ROOT, resultFile)}`);
 }
 
 const isMain = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
