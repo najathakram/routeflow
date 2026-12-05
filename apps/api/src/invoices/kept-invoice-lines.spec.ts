@@ -1,4 +1,4 @@
-import { rebuildKeptItems, splitKeptItems } from "./kept-invoice-lines";
+import { rebuildKeptItems, sameAxis, splitKeptItems } from "./kept-invoice-lines";
 
 /** B297 PR4 (R6): a rebuild keeps a line as the SAME InvoiceItem row when its ledger-relevant shape is unchanged. */
 const row = (over: Record<string, unknown> = {}) => ({
@@ -253,5 +253,35 @@ describe("rebuildKeptItems: B1594, credits and returns follow a re-created line"
       where: { invoiceItemId: "L1" },
       data: { invoiceItemId: create[0].id },
     });
+  });
+
+  // B1595 MF1 (R-1760 / R-1781): a plain "each" line (no own snapshot) read as cases is another axis, never converted
+  it("REG-B1595 MF1: a cited plain each line (no snapshot) edited to a Case x12 unit is refused by unit, nothing written", async () => {
+    const d = fakeDb([L1, M1], { cn: 1, ret: 0 });
+    const run = rebuildKeptItems(
+      d,
+      "inv-1",
+      [],
+      [
+        data({ orderItemId: "O1", qty: 3, subtotal: 360, unitsPerBox: 12, unitLabel: "Case" }),
+        data({ orderItemId: "O2", qty: 10, subtotal: 100 }),
+      ],
+    );
+    await expect(run).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "ORDER_EDIT_BELOW_CREDIT", by: "unit" }),
+    });
+    expect(d.creditNoteItem.updateMany).not.toHaveBeenCalled();
+    expect(d.invoiceItem.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("REG-B1595 MF1: the stored line's axis falls back to its product's pack, as the credit headroom reads it", () => {
+    const eachOfPackProduct = row({ product: { unitsPerBox: 12 } }); // no own snapshot: headroom reads 12
+    expect(sameAxis(eachOfPackProduct, data({ unitsPerBox: 12 }))).toBe(true);
+    expect(sameAxis(eachOfPackProduct, data({ unitsPerBox: 6 }))).toBe(false);
+    expect(sameAxis(row(), data({ unitsPerBox: 12 }))).toBe(false); // each to Case x12
+    expect(sameAxis(row(), data())).toBe(true); // each to each
+    expect(sameAxis(row({ unitsPerBox: 12 }), data({ unitsPerBox: 12, unitLabel: "Case" }))).toBe(
+      true,
+    ); // a label-only change
   });
 });

@@ -134,20 +134,20 @@ function sameLine(row: Record<string, any>, data: Record<string, any>): boolean 
 }
 
 /**
- * B1595 M2: the qty axis of a line (boxes on a boxed selling-unit line, pieces otherwise: `piecesPerQtyOf`, SA-401a), read
- * from the line's OWN snapshot on both sides (the product's current pack is no part of it), so a label-only change with
- * an equal factor is the same axis.
+ * B1595 M2 (R-1781, MF1): the qty axis of a line (boxes on a boxed selling-unit line, pieces otherwise: `piecesPerQtyOf`,
+ * SA-401a), read the way the credit headroom reads it: the line's own snapshot first, then its product's pack. The product
+ * rides on the stored side (`a.product`), and `b` is the SAME line after the edit, so it is read under that product too.
+ * A plain "each" line (no snapshot) is axis 1, so "each to Case x12" is another axis and is refused, never converted.
  */
 export const sameAxis = (a: Record<string, any>, b: Record<string, any>): boolean =>
-  (a.boxes == null && a.unitsPerBox == null) || // a stored line with no own snapshot cannot say its axis: not judged
-  piecesPerQtyOf({ ...a, product: null }) === piecesPerQtyOf({ ...b, product: null });
+  piecesPerQtyOf(a) === piecesPerQtyOf({ ...b, product: b.product ?? a.product });
 
 /** The slice of the Prisma client `rebuildKeptItems` writes through (the caller's transaction). */
 interface KeptItemsDb {
   invoiceItem: {
     findMany: (args: {
       where: { invoiceId: string };
-      include: { product: { select: typeof LINE_NAME_PRODUCT_SELECT } };
+      include: { product: { select: typeof LINE_NAME_PRODUCT_SELECT & { unitsPerBox: true } } };
     }) => Promise<Array<Record<string, any>>>;
     deleteMany: (args: { where: Record<string, any> }) => Promise<unknown>;
     update: (args: { where: { id: string }; data: Record<string, any> }) => Promise<unknown>;
@@ -185,7 +185,7 @@ export async function rebuildKeptItems(
 ): Promise<Array<Record<string, any>>> {
   const existing = await db.invoiceItem.findMany({
     where: { invoiceId },
-    include: { product: { select: LINE_NAME_PRODUCT_SELECT } },
+    include: { product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } } }, // unitsPerBox: the axis fallback (sameAxis)
   });
   // W-1485: a rebuilt line keeps the heading it was created under (the carry mutates and returns the same array)
   const kept = splitKeptItems(existing, carryProductCategoryLabels(itemsData, existing));
