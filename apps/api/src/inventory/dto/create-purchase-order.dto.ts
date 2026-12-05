@@ -1,11 +1,8 @@
-import {
-  PURCHASE_ORDER_CHARGE_BASIS_VALUES,
-  type PurchaseOrderChargeBasisValue,
-} from "@routeflow/types";
+import { PurchaseOrderChargeBasis } from "@prisma/client";
 import {
   IsArray,
   IsDateString,
-  IsIn,
+  IsEnum,
   IsInt,
   IsNumber,
   IsOptional,
@@ -134,9 +131,7 @@ export class ReceivePurchaseOrderDto {
 /** W-1482 PR C: an expected extra cost on a PO (freight, duty). ESTIMATE only; the writer rounds once. */
 export class CreatePoChargeDto {
   @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) amount: number;
-  @IsOptional() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) taxAmount?: number;
-  @IsOptional()
-  @IsIn([...PURCHASE_ORDER_CHARGE_BASIS_VALUES])
-  basis?: PurchaseOrderChargeBasisValue;
+  @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) taxAmount?: number;
+  @IsOptional() @IsEnum(PurchaseOrderChargeBasis) basis?: PurchaseOrderChargeBasis;
   @IsOptional() @IsString() @MaxLength(120) label?: string;
 }

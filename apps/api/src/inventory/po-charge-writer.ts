@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { roundMoney } from "@routeflow/pricing";
-import type { PurchaseOrderChargeBasisValue } from "@routeflow/types";
+import type { PurchaseOrderChargeBasis } from "@prisma/client";
 import { chargeReplayOf, poChargeBodyHash, type StoredCharge } from "./po-charge-replay";
 
 /**
@@ -27,7 +27,7 @@ export interface ChargeRow {
 export interface CreateChargeInput {
   amount: number;
   taxAmount?: number;
-  basis?: PurchaseOrderChargeBasisValue;
+  basis?: PurchaseOrderChargeBasis;
   label?: string | null;
 }
 
