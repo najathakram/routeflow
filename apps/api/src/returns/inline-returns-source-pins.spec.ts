@@ -28,6 +28,31 @@ describe.each(["returns/inline-returns.service.ts", "returns/inline-returns-quot
 // credit-notes.service.ts: the helpers an inline return runs inside its caller's tx (insertCreditNoteInTx and the rest)
 // take no lock. The ONE session lock lives in create(), whose only callers (the controller and returns.service after its
 // claim committed) hold no transaction: it is taken before the Serializable tx and before any row lock (T1e).
+// The create() lock is only safe while no caller holds a transaction: a new caller of the credit-note service's create(
+// fails this pin until its author checks that (and adds the file here).
+describe("the callers of the credit-note service's create() hold no transaction (T1e)", () => {
+  const walk = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) return e.name === "node_modules" ? [] : walk(full);
+      return /\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name) ? [full] : [];
+    });
+  it("are exactly the controller and returns.service (after its claim committed)", () => {
+    const callers = walk(SRC)
+      .filter((f) =>
+        /\b(creditNotes|creditNotesService)\.create\(/.test(
+          stripComments(fs.readFileSync(f, "utf8")),
+        ),
+      )
+      .map((f) => path.relative(SRC, f).split(path.sep).join("/"))
+      .sort();
+    expect(callers).toEqual([
+      "credit-notes/credit-notes.controller.ts",
+      "returns/returns.service.ts",
+    ]);
+  });
+});
+
 describe("credit-notes/credit-notes.service.ts: the one session lock is in create() only (#2094, T1e)", () => {
   const code = read("credit-notes/credit-notes.service.ts");
   const start = code.indexOf("async create(");
