@@ -1,5 +1,10 @@
 import type { PaymentStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import {
+  LIVE_ADVANCE_USE_WHERE,
+  REVERSED_SUFFIX,
+  isFrozenByBouncedCheck,
+} from "./advance-balance-write";
 
 /**
  * SA-1208 D7 (M1-05): the ONE answer to "how much credit does this customer have available".
@@ -71,6 +76,21 @@ export interface AvailableCredit {
   notes: number;
   /** Advance payment balances. */
   advances: number;
+  /**
+   * W-1473 C5 (R-948): `advances` split by origin, for the staff tile only (the buyer wire strips both).
+   * Kept from overpayments: spendable advances WITH a `sourcePaymentId` (a payment's excess). Paid in advance: spendable
+   * advances with none. They always sum to `advances`, so notes + both === `total`.
+   */
+  advancesFromOverpayment: number;
+  advancesPrepaid: number;
+  /**
+   * W-1473 C5 (ruling B, panel veto + R-1314 amendment): "Frozen: check returned". NOT spendable: never in `total` or a
+   * bucket. Staff only. Nothing stores it (the reversal sets balance to 0), so it is DERIVED per reversed advance that
+   * `isFrozenByBouncedCheck` accepts (data only, never the note): amount minus the sum of its LIVE uses (ADVANCE rows
+   * not VOID). A use the bounce skipped on a WRITTEN_OFF invoice (C3 A6) stays live and stays subtracted. Never the raw
+   * amount, which over-states the freeze whenever a use was skipped. Each advance is floored at 0; the sum is rounded.
+   */
+  frozenByBouncedCheck: number;
   /** notes + advances, the figure every surface shows as "available credit". */
   total: number;
   /** The rows behind the sums (remaining > 0), newest first: the buyer's credit list reads these, never a re-read. */
@@ -83,6 +103,11 @@ export function sumAvailableCredit(input: {
   advances: ReadonlyArray<AdvanceLike & { id?: string; receivedAt?: Date }>;
   /** Linked source-payment statuses by id (B839); an advance with no source never needs one. */
   sourceStatuses?: ReadonlyMap<string, string>;
+  /**
+   * Reversed advances already accepted by `isFrozenByBouncedCheck`, each with `liveUsed`, the sum of its live uses.
+   * Summed apart as amount - liveUsed, never into `total`.
+   */
+  frozen?: ReadonlyArray<{ amount: unknown; liveUsed: unknown }>;
   now: Date;
 }): AvailableCredit {
   const spendable = input.advances.filter((a) =>
@@ -95,6 +120,18 @@ export function sumAvailableCredit(input: {
     input.notes.reduce((sum, n) => sum + creditNoteRemaining(n, input.now), 0),
   );
   const advances = roundMoney(spendable.reduce((sum, a) => sum + advanceRemaining(a), 0));
+  const advancesFromOverpayment = roundMoney(
+    spendable.reduce((sum, a) => sum + (a.sourcePaymentId ? advanceRemaining(a) : 0), 0),
+  );
+  const advancesPrepaid = roundMoney(
+    spendable.reduce((sum, a) => sum + (a.sourcePaymentId ? 0 : advanceRemaining(a)), 0),
+  );
+  const frozenByBouncedCheck = roundMoney(
+    (input.frozen ?? []).reduce(
+      (sum, a) => sum + Math.max(0, roundMoney(Number(a.amount) - Number(a.liveUsed))),
+      0,
+    ),
+  );
   const items: CreditItem[] = [
     ...input.notes.map((n: any) => ({
       kind: "NOTE" as const,
@@ -112,14 +149,25 @@ export function sumAvailableCredit(input: {
   ]
     .filter((i) => i.remaining > 0)
     .sort((x, y) => y.date.getTime() - x.date.getTime());
-  return { notes, advances, total: roundMoney(notes + advances), items };
+  return {
+    notes,
+    advances,
+    advancesFromOverpayment,
+    advancesPrepaid,
+    frozenByBouncedCheck,
+    total: roundMoney(notes + advances),
+    items,
+  };
 }
 
 /** The tenant-scoped client the loader needs: pass `prisma.forTenant()`, never a bare client. */
 export interface AvailableCreditDb {
   creditNote: { findMany: (args: any) => Promise<any[]> };
   advancePayment: { findMany: (args: any) => Promise<any[]> };
-  invoicePayment: { findMany: (args: any) => Promise<any[]> };
+  invoicePayment: {
+    findMany: (args: any) => Promise<any[]>;
+    findFirst: (args: any) => Promise<any>;
+  };
 }
 
 /**
@@ -197,7 +245,7 @@ export async function loadAvailableCredit(
   customerId: string,
   now: Date = new Date(),
 ): Promise<AvailableCredit> {
-  const [notes, advances] = await Promise.all([
+  const [notes, advances, reversed] = await Promise.all([
     db.creditNote.findMany({
       where: { customerId, status: { not: "VOID" } },
       select: {
@@ -214,9 +262,45 @@ export async function loadAvailableCredit(
       where: { customerId, balance: { gt: 0 } },
       select: { id: true, balance: true, receivedAt: true, sourcePaymentId: true },
     }),
+    // W-1473 C5 (ruling B): the candidates for "Frozen: check returned" (reversed, with a source); the rule itself is
+    // isFrozenByBouncedCheck below, which reads the source group's data and never the note.
+    db.advancePayment.findMany({
+      where: {
+        customerId,
+        reference: { endsWith: REVERSED_SUFFIX },
+        sourcePaymentId: { not: null },
+      },
+      select: { id: true, amount: true, reference: true, sourcePaymentId: true },
+    }),
   ]);
-  const sourceStatuses = await loadAdvanceSourceStatuses(db, advances);
-  return sumAvailableCredit({ notes, advances, sourceStatuses, now });
+  const candidates = reversed as Array<{
+    id: string;
+    amount: unknown;
+    reference: string | null;
+    sourcePaymentId: string | null;
+  }>;
+  const [sourceStatuses, frozenFlags] = await Promise.all([
+    loadAdvanceSourceStatuses(db, advances),
+    Promise.all(candidates.map((a) => isFrozenByBouncedCheck(db, a))),
+  ]);
+  const frozenRows = candidates.filter((_, i) => frozenFlags[i]);
+  // R-1314: the frozen figure subtracts each advance's LIVE uses (the same predicate C3's bounce reconciles with).
+  type LiveUse = { advancePaymentId: string; amount: unknown };
+  const liveUses =
+    frozenRows.length === 0
+      ? []
+      : ((await db.invoicePayment.findMany({
+          where: {
+            advancePaymentId: { in: frozenRows.map((a) => a.id) },
+            ...LIVE_ADVANCE_USE_WHERE,
+          },
+          select: { advancePaymentId: true, amount: true },
+        })) as LiveUse[]);
+  const usedBy = new Map<string, number>();
+  for (const u of liveUses)
+    usedBy.set(u.advancePaymentId, (usedBy.get(u.advancePaymentId) ?? 0) + Number(u.amount));
+  const frozen = frozenRows.map((a) => ({ amount: a.amount, liveUsed: usedBy.get(a.id) ?? 0 }));
+  return sumAvailableCredit({ notes, advances, sourceStatuses, frozen, now });
 }
 
 function groupByCustomer<T extends { customerId: string }>(

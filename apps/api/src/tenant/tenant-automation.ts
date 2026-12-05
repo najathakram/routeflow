@@ -137,6 +137,11 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
     reason:
       "a notification over existing stock; already not SUSPENDED / CANCELLED, now via the shared constant",
   },
+  "invoices.reportOutOfStep": {
+    class: "RECORD_KEEPING",
+    filter: "RECORD_KEEPING",
+    reason: "B1659 PR-D: a read-only report over existing orders and invoices; writes nothing",
+  },
   "mailbox-alert.sweepPending": {
     class: "RECORD_KEEPING",
     filter: "NONE",

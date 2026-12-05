@@ -162,6 +162,9 @@ describe("H-3 review fixes (R1, R2, M2)", () => {
         "The at-door over-collection advance adv-1 has already been applied. Release its applications first, then try again.",
       );
       expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
+      // R-1311 ruling (b): the refusal is typed, so the screen can say it in plain words. Status unchanged (400).
+      expect(err.getStatus()).toBe(400);
+      expect(err.getResponse()).toMatchObject({ code: "RUN_ADVANCE_ALREADY_APPLIED" });
     });
   });
 

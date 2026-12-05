@@ -308,6 +308,7 @@ describe("PickupCompleteService.complete", () => {
         expect(changeStatus).toHaveBeenCalledWith("ord-1", { status: "DELIVERED" }, staff, {
           silent: true, // I-120 rule 5
           creditPaidNow: expect.any(Function), // I-120 rule 6: the till tender nets the delivery gate
+          requireInvoiceInStep: true, // B1659 (F3): judged in the status transaction, before the write
         });
         expect(decrementStockForSale).not.toHaveBeenCalled();
         expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true }); // I-120: quiet for everyone

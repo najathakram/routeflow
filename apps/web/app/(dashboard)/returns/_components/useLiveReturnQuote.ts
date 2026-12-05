@@ -55,6 +55,8 @@ export function useLiveReturnQuote({
   sourceOrderId,
   editingOrderId,
   enabled = true,
+  quoteMutation,
+  quoteWhenEmpty = false,
 }: {
   lines: InlineReturnLineDraft[];
   customerId: string;
@@ -63,15 +65,20 @@ export function useLiveReturnQuote({
   editingOrderId?: string;
   /** False = the host is not ready (no carrying order yet) or the draft is locked: nothing is asked. */
   enabled?: boolean;
+  /** B1660 PR-3b: another quote route (the credit memo's). Omitted = the gated inline quote, as always. */
+  quoteMutation?: ReturnType<typeof useInlineReturnQuote>;
+  /** B1660 PR-3b: ask with no lines too (the memo route allows `items: []` and answers what can be credited). */
+  quoteWhenEmpty?: boolean;
 }): LiveReturnQuote {
-  const mutation = useInlineReturnQuote();
+  const own = useInlineReturnQuote();
+  const mutation = quoteMutation ?? own;
   const request = React.useMemo(
     () => buildQuoteRequest(customerId, lines, undefined, sourceOrderId, editingOrderId),
     [customerId, lines, sourceOrderId, editingOrderId],
   );
   const key = React.useMemo(() => JSON.stringify(request), [request]);
   const invalid = React.useMemo(() => creditOverrideProblem(lines), [lines]);
-  const sendable = request.items.length > 0 && invalid === null;
+  const sendable = (request.items.length > 0 || quoteWhenEmpty) && invalid === null;
 
   const [settled, setSettledState] = React.useState<Settled | null>(null);
   const settledKey = React.useRef<string | null>(null);

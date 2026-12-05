@@ -1,7 +1,7 @@
 import { InvoiceStatus } from "@prisma/client";
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { isNsfLine } from "./nsf-line";
+import { orderLineTest } from "@routeflow/pricing"; // B1659: the one order-line test, with its B1090 known gaps
 
 /**
  * The ONE place that decides whether an order's invoices are a clean per-line partition, shared by
@@ -56,7 +56,7 @@ export function isCleanDraftPartition(invoices: PartitionInvoice[]): boolean {
 /**
  * The legacy rebuild's fence: `draftId` is the order's SOLE non-void invoice — the lone-draft case
  * of the clean partition above. The draft's own untracked NSF fee lines do not disqualify it,
- * because that rebuild keeps exactly those (preservedNsfLines); any other untracked line on it is
+ * because that rebuild keeps exactly those (keptLines); any other untracked line on it is
  * replaced by the rebuild, as it always was for a sole draft. `invoices` are
  * the order's non-void invoices; an empty list means nothing else bills the order.
  */
@@ -152,19 +152,8 @@ export async function invoicesNeedReview(
   if (opts.onlyWhenRemainder && !hasRemainder) return false;
 
   const items = invoices.flatMap((i) => i.items ?? []);
-  // KNOWN GAPS (B1090 follow-up): an unlisted (productId null) invoice line is recognised only by its
-  // description matching a live custom line's name, so the orphan test is bypassed when (1) the
-  // custom line is RENAMED in the same replace-all edit, or (2) staff edited that draft line's
-  // description before the replace-all. Both leave the remainder to bill unguarded; pinned as-is in
-  // invoice-partition-known-gaps.spec.ts so a later fix flips them deliberately.
-  const customNames = new Set(lines.filter((li) => li.name).map((li) => li.name));
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- an invoice item row as selected above
-  const looksLikeOrderLine = (it: Record<string, any>) =>
-    !!it.productId || customNames.has(it.description);
-  if (
-    hasRemainder &&
-    items.some((it) => !it.orderItemId && !isNsfLine(it) && looksLikeOrderLine(it))
-  ) {
+  const isOrderLine = orderLineTest(lines); // the B1090 known gaps are documented on orderLineTest
+  if (hasRemainder && items.some((it) => !it.orderItemId && isOrderLine(it))) {
     return true;
   }
   const billed = new Map<string, number>();
@@ -179,16 +168,6 @@ export async function invoicesNeedReview(
       Math.abs((billed.get(li.id) ?? 0) - invoiced) > 0.001
     );
   });
-}
-
-/** The billing writers' guard: refuse (409 ORDER_INVOICES_NEED_REVIEW, nothing written) when the invoices need review. */
-export async function assertOrderInvoicesInStep(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
-  db: any,
-  orderId: string,
-  opts: { onlyWhenRemainder?: boolean } = {},
-): Promise<void> {
-  if (await invoicesNeedReview(db, orderId, opts)) throw orderInvoicesNeedReviewError();
 }
 
 /**

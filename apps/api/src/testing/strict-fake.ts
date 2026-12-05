@@ -47,3 +47,17 @@ export function strictFake<T extends object>(target: T, name: string, misses: st
   };
   return wrap(target, name);
 }
+
+/**
+ * W-1417: the one place a DB rig registers the "no missing fake member" rule (SA-1302 item 1). Call it once in the
+ * `describe` body, hand the returned array to every `strictFake(fake, "stripe", misses)`, and the `afterEach` here
+ * fails the test with the member names the fake lacked. Named for what it returns (never `use*`, L-387).
+ */
+export function strictMisses(): string[] {
+  const misses: string[] = [];
+  afterEach(() => {
+    // A missing fake member is named here, not read as a 503 from fail-closed code three frames later.
+    expect(misses.splice(0)).toEqual([]);
+  });
+  return misses;
+}

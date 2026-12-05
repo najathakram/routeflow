@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { auditActorOf } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
@@ -17,6 +18,7 @@ import {
   throwDeliveryQuantitiesMissing,
 } from "./order-pd-quantities";
 import { CANCELLABLE_FROM } from "./order-status-transitions";
+import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 import { throwIfInTransitUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
 import { STOCK_SETTLE_SELECT, type StockArgs, type settleStockForEdit } from "./order-stock";
 
@@ -25,14 +27,14 @@ export interface CancelOrderTxDeps {
   /** OrdersService.settleStockForEdit (bound: the service's stock deps are not this module's). */
   settleStockForEdit: (...args: StockArgs<typeof settleStockForEdit>) => Promise<void>;
   creditNotes: Pick<CreditNotesService, "releaseOrderCreditsInTx">;
-  invoices: Pick<InvoicesService, "releaseWalletPaymentsInTx" | "voidInvoiceInTx">;
+  invoices: Pick<InvoicesService, "voidInvoiceInTx">;
 }
 
 export interface CancelOrderTxOptions {
   /** The statuses the order may be cancelled FROM (the compare-and-set set). */
   fromStatuses: readonly OrderStatus[];
   /** The order update the claim writes (status CANCELLED + note/stamp fields). */
-  statusUpdateData: Record<string, unknown>;
+  statusUpdateData: Record<string, unknown> & { statusNote?: string };
   /** The carrier guard decided before the tx (null: no carrier check, e.g. a counter sale void). */
   carrier: CarrierEditGuard | null;
   user: JwtPayload;
@@ -125,13 +127,15 @@ export async function cancelOrderInTx(
   // a 40001 caused by a concurrent DELIVERED must never cancel a delivered order.
   const claimed = await tx.order.updateMany({
     where: { id, status: { in: fromStatuses } },
-    data: statusUpdateData,
+    data: claimData(statusUpdateData),
   });
   if (claimed.count === 0)
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
       message: "The order changed while it was being cancelled — review it and try again.",
     });
+  // B1624: the reason line joins the notes read under the Order lock, never the unlocked pre-read's.
+  await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote);
   const row = (await tx.order.findUnique({ where: { id } }))!; // the locked row, never gone
   // SA-1136 W-1: the status this cancel left, under the lock, in the same tx (a rollback or a 40001 re-run leaves exactly
   // one row per committed cancel). `reopenTarget` reads it: a cancelled DRAFT reopens as a DRAFT.
@@ -169,10 +173,13 @@ export async function cancelOrderInTx(
     select: { id: true },
   });
   await deps.creditNotes.releaseOrderCreditsInTx(tx, id);
-  for (const inv of invoices) {
-    await deps.invoices.releaseWalletPaymentsInTx(tx, inv.id);
-    await deps.invoices.voidInvoiceInTx(tx, inv.id, id);
-  }
+  // W-1504 PR-2: each void releases its own wallet money (after its before snapshot) and writes its invoice.voided
+  // row as the cancelling user, no reason. The snapshot follows releaseOrderCreditsInTx above (ruling point 5).
+  for (const inv of invoices)
+    await deps.invoices.voidInvoiceInTx(tx, inv.id, id, {
+      actor: auditActorOf(user),
+      reason: null,
+    });
   if (cancelReturnsStock) {
     // Mark what this cancel released. Pre-F07 cancels left items untouched
     // and got no stock credit — reopenOrder re-decrements ONLY item-CANCELLED

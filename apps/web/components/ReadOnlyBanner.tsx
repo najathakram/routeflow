@@ -2,9 +2,12 @@
 
 import * as React from "react";
 import { AlertTriangle } from "lucide-react";
+import type { SelfPayView } from "@routeflow/types";
 import { cn } from "@routeflow/ui/web";
+import { PayNowConfirm } from "@/components/billing/PayNowConfirm";
 import { guardCounterLeave } from "@/lib/counter-cart-signal";
 import { readOnlyCopy } from "@/lib/read-only-copy";
+import { ASK_ADMIN_TO_PAY, payNowOffer } from "@/lib/subscription-banner-state";
 
 // ─── ReadOnlyBanner (RO-1) ───────────────────────────────────────────────────
 // Shared read-only-workspace notice — the billing page's full-width card version and the
@@ -26,6 +29,8 @@ export interface ReadOnlyBannerProps {
   hideAction?: boolean;
   /** A TENANT_ADMIN sees the action (Choose a plan for an expired trial, else Billing); anyone else the contact line. Defaults to admin (old shape). */
   isAdmin?: boolean;
+  /** AUTOPAY-1 W1: the server's Pay now verdict. Eligible: an admin's action is Pay now, staff are told to ask. */
+  selfPay?: SelfPayView | null;
 }
 
 /**
@@ -41,7 +46,9 @@ export function ReadOnlyBanner({
   isAdmin = true,
   hideAction = false,
   contactFallback = false,
+  selfPay,
 }: ReadOnlyBannerProps) {
+  const [payOpen, setPayOpen] = React.useState(false);
   if (status !== "READ_ONLY") return null;
   const copy = readOnlyCopy({
     reason: readOnlyReason,
@@ -51,6 +58,8 @@ export function ReadOnlyBanner({
     contactFallback,
   });
 
+  // AUTOPAY-1 W1 (item 3): the server's verdict decides Pay now (any reason it allows); otherwise today's action.
+  const offer = payNowOffer({ selfPay: selfPay ?? undefined }, isAdmin);
   // billing-ux §4: an expired trial is the one reason where choosing a plan is the way out; every other reason
   // (cancelled, an unpaid invoice, set by an administrator) gets the Billing page, never a plan purchase.
   const action =
@@ -78,7 +87,27 @@ export function ReadOnlyBanner({
             {i < all.length - 1 || isAdmin ? " " : ""}
           </p>
         ))}
-        {isAdmin && !hideAction ? (
+        {offer === "ask-admin" && <p data-testid="read-only-ask-admin">{ASK_ADMIN_TO_PAY}</p>}
+        {offer === "pay-now" && selfPay ? (
+          // fix 1 S8: the page that IS the destination has its own Pay now (one per page), and no Choose a plan either
+          !hideAction && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPayOpen(true)}
+                className="mt-1 inline-flex min-h-[44px] w-full items-center justify-center rounded-ctl border border-amber-300 bg-paper px-3 font-medium text-amber-900 sm:w-auto"
+              >
+                Pay now
+              </button>
+              <PayNowConfirm
+                open={payOpen}
+                onClose={() => setPayOpen(false)}
+                selfPay={selfPay}
+                isAdmin
+              />
+            </>
+          )
+        ) : isAdmin && !hideAction ? (
           <a
             href={action.href}
             onClick={(e) => {

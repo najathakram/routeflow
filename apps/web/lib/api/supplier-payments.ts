@@ -92,55 +92,11 @@ export function useSupplierStatement(supplierId: string) {
   });
 }
 
-// ─── Shared allocation-waterfall logic ─────────────────────────────────────────
-// Mirrors apps/mobile/lib/payments-logic.ts's oldestInvoicesFirst /
-// waterfallAllocations / allocationTotals, generalized over a bare {id,
-// amountDue} shape so both RecordSupplierPaymentModal (bills) and
-// CustomerRecordPaymentModal (invoices) share ONE implementation of the
-// waterfall/clamp/remainder arithmetic instead of each re-deriving it —
-// the actual "existing allocation logic" reuse the plan's WP4 calls for.
-// Money discipline: every intermediate amount is roundMoney'd; the house
-// epsilon is 0.001.
-
-export interface AllocationTarget {
-  id: string;
-  amountDue: number;
-}
-
-export interface WaterfallAllocation {
-  id: string;
-  amount: number;
-}
-
-/**
- * Greedy waterfall pre-fill: fills `targets` in the order given (the caller
- * owns "oldest first" — sort before calling) up to `totalAmount`. Every
- * amount is cents-rounded and capped at each target's own amountDue, and the
- * running total never exceeds totalAmount. `excess` (paid − allocated)
- * becomes on-account credit server-side when > 0.001.
- */
-export function waterfallAllocations(
-  totalAmount: number,
-  targets: AllocationTarget[],
-): { allocations: WaterfallAllocation[]; allocated: number; excess: number } {
-  let remaining = roundMoney(Math.max(0, totalAmount));
-  const allocations: WaterfallAllocation[] = [];
-  for (const t of targets) {
-    if (remaining <= 0) break;
-    const due = roundMoney(Math.max(0, t.amountDue));
-    if (due <= 0) continue;
-    const apply = roundMoney(Math.min(remaining, due));
-    if (apply <= 0) continue;
-    allocations.push({ id: t.id, amount: apply });
-    remaining = roundMoney(remaining - apply);
-  }
-  const allocated = roundMoney(allocations.reduce((s, a) => s + a.amount, 0));
-  return {
-    allocations,
-    allocated,
-    excess: roundMoney(Math.max(0, roundMoney(totalAmount) - allocated)),
-  };
-}
+// ─── Shared allocation sum block ───────────────────────────────────────────────
+// W-1503 A5b: the pre-fill waterfall that lived here (a mirror of mobile's) is gone; every web dialog plans
+// through `@routeflow/pricing` planAllocation. What stays is the sum of HAND-EDITED rows, shared by
+// RecordSupplierPaymentModal and the finance payments page. Money discipline: every amount is roundMoney'd;
+// the house epsilon is 0.001.
 
 /**
  * Totals for HAND-EDITED allocation rows (null = blank input). `overAllocated`
