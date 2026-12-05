@@ -460,7 +460,10 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     // the same builder (no second call site); the edit-tx caller is pinned by name in the next test.
     expect(inTx).toHaveLength(1);
     const calls = callPrefixes("recomputeOrderFromInvoices").filter(
-      (c) => c.site !== `${IS}#recomputeOrderFromInvoices` && c.site !== `${IS}#fromOrderDeps`,
+      (c) =>
+        c.site !== `${IS}#recomputeOrderFromInvoices` && // the delegate
+        c.site !== "invoices/order-backsync.ts#recomputeOrderFromInvoices" && // R-1711 PR-1: its own advisory re-entry
+        c.site !== `${IS}#fromOrderDeps`,
     );
     expect(calls.length).toBeGreaterThan(0);
     // B1530 R-612: an explicit `undefined` tx with the acting user's id third still passes no tx
@@ -621,6 +624,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoice-send-guard.ts#lockInvoiceRow": "Order > Invoice",
     "invoices/invoice-send-guard.ts#lockInvoicesForPayment": "Order > Invoice",
     "invoices/invoice-send-snapshot.ts#readSendSnapshot": "Order > Invoice > CreditNote",
+    "invoices/invoice-terms-edit.ts#updateInvoiceTerms": "Order > Invoice", // W-1487: lockInvoiceRow first
     "invoices/invoice-write-off.ts#ensureWriteOffEvent": "Order > Invoice",
     "invoices/invoice-write-off.ts#writeOffInTx": "Order > Invoice",
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
@@ -751,12 +755,12 @@ describe("B1659 B-15 (R4): provenance is written only under the order's locks, n
     expect(callSites("relinkExactPairs")).toEqual([
       "invoices/invoice-line-relink.ts#relinkExactPairs",
       "invoices/invoice-order-match.ts#assertEditReachesInvoices",
-      "invoices/invoices.service.ts#recomputeOrderFromInvoices",
       "invoices/invoices.service.ts#resyncOrderInvoicesForEdit",
+      "invoices/order-backsync.ts#recomputeOrderFromInvoices", // R-1711 PR-1: moved out of invoices.service.ts
     ]);
     expect(callSites("stampBacksyncLink")).toEqual([
       "invoices/invoice-line-relink.ts#stampBacksyncLink",
-      "invoices/invoices.service.ts#recomputeOrderFromInvoices",
+      "invoices/order-backsync.ts#recomputeOrderFromInvoices",
     ]);
     const resync = strip(fs.readFileSync(path.join(SRC, "invoices/resync-plan.ts"), "utf8"));
     expect(resync).not.toMatch(/relinkExactPairs|stampBacksyncLink|stampOrderItemLinks/);

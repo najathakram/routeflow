@@ -230,7 +230,8 @@ const INVENTORY: Record<string, Row> = {
     why: "copies via the shared builder",
     trioVia: ["buildInvoiceItemData"],
   },
-  "invoices/invoices.service.ts::InvoicesService.recomputeOrderFromInvoices": {
+  // R-1711 PR-1: moved to order-backsync.ts (an exported module function; the service keeps a delegate)
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": {
     kind: "SYNC_BACK",
     why: "reachable for a unit-aware line only through invoices.update (guarded) or a single-invoice re-price (multiplier from the line itself)",
     // Row 373 (closes B767 / B835): its CREATE carries the category, subcategory and rate trio from the invoice
@@ -439,6 +440,7 @@ const FREE_WRITER_FILES = [
   "orders/settle-split-free-units.ts",
   "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved verbatim out of orders.service.ts
   "invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies (setCheckStatus's NSF line), moved verbatim out of invoices.service.ts
+  "invoices/order-backsync.ts", // R-1711 PR-1: recomputeOrderFromInvoices, moved verbatim out of invoices.service.ts
 ];
 /** Pre-existing free-function line writers under orders/ that predate this scan (shrink-only; classify one to remove it). */
 const KNOWN_UNSCANNED_FREE_WRITERS = [
@@ -493,6 +495,30 @@ function lineWriteDataKeys(node: ts.Node): string[] {
  * A GUARDED row of a listed file declares its full measured set (SA-1162), so a new column it writes fails the build.
  */
 const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
+  // R-1711 PR-1: moved to order-backsync.ts: the invoice -> order back-sync's update + create literals (measured set; a spread ("...") is the category-tax trio)
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": [
+    "...",
+    "authorChannel",
+    "boxes",
+    "categoryTaxAmount",
+    "invoicedQty",
+    "orderId",
+    "pieces",
+    "position",
+    "productId",
+    "promoFreeUnits",
+    "qty",
+    "restrictionOverrideAt",
+    "restrictionOverrideBy",
+    "restrictionOverrideReason",
+    "restrictionOverrideRuleIds",
+    "status",
+    "subtotal",
+    "trackedCategoryId",
+    "trackedSubcategoryId",
+    "unitPrice",
+    "unitsPerBox",
+  ],
   // hygiene C1b: moved to invoice-payments.ts: the product-less NSF fee line (measured set; a new column fails the build)
   "invoices/invoice-payments.ts::setCheckStatus": [
     "description",
@@ -984,7 +1010,12 @@ describe("every order/invoice line writer is classified (units_v1)", () => {
     for (const [file, sf] of sourceFiles) {
       for (const [name, node] of writerUnits(sf, file)) {
         const calls = referencePositions(node, "recomputeOrderFromInvoices", { callOnly: true });
-        if (calls.length === 0 || name === "InvoicesService.recomputeOrderFromInvoices") continue;
+        if (
+          calls.length === 0 ||
+          name === "InvoicesService.recomputeOrderFromInvoices" || // the delegate
+          (file === "invoices/order-backsync.ts" && name === "recomputeOrderFromInvoices") // its advisory re-entry
+        )
+          continue;
         callers++;
         const bound = BACKSYNC_BINDERS[`${file}::${name}`];
         if (bound) {
@@ -1103,7 +1134,7 @@ const UPDATE_ITEMS = `${U}.updateOrderItems`;
 const CHANGE_REQUEST = `${U}.approveChangeRequestAtStop`;
 const MERGE_ALL = "orders/order-merge-fold.ts::mergeAllPendingForCustomerImpl"; // SA-1162: moved out of the class
 const FORCE = "orders/order-merge-fold.ts::forceConsolidateCustomerImpl";
-const RECOMPUTE = "invoices/invoices.service.ts::InvoicesService.recomputeOrderFromInvoices";
+const RECOMPUTE = "invoices/order-backsync.ts::recomputeOrderFromInvoices"; // R-1711 PR-1: moved out of the class
 const covered = (via: string, why: string): RevisionRow => ({ kind: "COVERED", via, why });
 const statusOnly = (why: string, lineStatus?: string): RevisionRow => ({
   kind: "STATUS_ONLY",
@@ -1484,7 +1515,7 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": inv1("W11 update from order"),
   "invoices/invoiced-qty-derive.ts::setInvoicedQty": inv1("W11 update from order"),
   // W13: the back-sync of a hand edit onto the order
-  [`${S}.recomputeOrderFromInvoices`]: inv1("W13 hand-added product line"),
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": inv1("W13 hand-added product line"),
   "invoices/finalize-order-recompute.ts::checkOrderCoverage": inv1("W13 hand-added product line"),
   "invoices/finalize-order-recompute.ts::finalizeOrderRecompute": inv1(
     "W13 hand-added product line",

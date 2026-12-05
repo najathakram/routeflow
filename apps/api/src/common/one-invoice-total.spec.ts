@@ -35,10 +35,6 @@ const ALLOWLIST: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "estimate create total from the dto taxAmount (B395 -> SA-761a T-3)",
   },
-  "apps/mobile/lib/invoice-totals.ts": {
-    count: 1,
-    why: "mobile own computeInvoiceTotals (B1028): a thin adapter over @routeflow/pricing in INV-B",
-  },
   "apps/mobile/lib/run-money.ts": {
     count: 4,
     why: "run settlement money (B810 -> SA-761a T-4b); the 4th is the multi-line delivered-basis form",

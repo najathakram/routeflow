@@ -27,6 +27,7 @@ import {
   TREE_MARKER,
   buildStore,
   checkStore,
+  gcPlan,
   classify,
   linkTargets,
   lockSha,
@@ -1422,6 +1423,117 @@ if (IS_WIN) {
       liveLog.some((l) => l.includes(`pid ${process.pid} is building store`)),
     ],
     ["refused", 0, true, true],
+  );
+}
+
+// Part B GC (lead ruling 2026-12-02, owner's 12-01 bar "GC removes only unreferenced entries"): report-only unless
+// --apply; an entry goes only if it is not the current lockfile's store, no tree marker names it, every file has one
+// link, and a .building leftover's pid is dead. Removal = take that sha's build lock, rename to <name>.gc-<pid>-<ts>,
+// re-check the links on the renamed folder (rename back if one appeared), then delete through the store-root guard.
+{
+  const gcStore = path.join(tmp, "gc-store");
+  const gcRoot = path.join(gcStore, `v${FORMAT}`);
+  const hex = (c) => c.repeat(64);
+  const mkStore = (name) => (write(path.join(gcRoot, name, "node_modules", "a", "i.js"), "x"), path.join(gcRoot, name)); // prettier-ignore
+  const cur = mkStore(hex("a"));
+  const marked = mkStore(hex("b"));
+  const linked = mkStore(hex("c"));
+  const orphan = mkStore(hex("d"));
+  mkStore(`${hex("e")}.building-999999999-1`);
+  mkStore(`${hex("e")}.building-${process.pid}-2`);
+  mkStore(`${hex("f")}.quarantine-3`);
+  fs.mkdirSync(path.join(gcRoot, `${hex("a")}.build-lock`));
+  write(path.join(gcRoot, "notes.txt"), "?");
+  for (const d of [cur, marked, linked, orphan]) testAcl.seal(d);
+  const treeM = path.join(tmp, "gc-treeM");
+  write(path.join(treeM, "node_modules", TREE_MARKER), JSON.stringify({ store: marked }));
+  const treeL = path.join(tmp, "gc-treeL");
+  fs.mkdirSync(path.join(treeL, "node_modules", "a"), { recursive: true });
+  fs.linkSync(
+    path.join(linked, "node_modules", "a", "i.js"),
+    path.join(treeL, "node_modules", "a", "i.js"),
+  );
+  const gcOpts = { trees: [treeM, treeL, path.join(tmp, "gc-no-such-tree")], keepShas: [hex("a")] };
+  const label = (n) => n.replace(/^([0-9a-f])\1{63}/, "$1");
+  const view = (plan) =>
+    sortKeys(
+      Object.fromEntries(plan.map((e) => [label(e.name), e.remove ? "remove" : `keep: ${e.why}`])),
+    );
+  const sortKeys = (o) =>
+    Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
+  check("GC plan: only unreferenced entries are marked for removal; each kept one says why", view(gcPlan(gcRoot, gcOpts)), sortKeys({
+    a: "keep: the current lockfile's store",
+    "a.build-lock": "keep: a build lock",
+    b: "keep: a tree marker names it",
+    c: "keep: a file in it has more than one link",
+    d: "remove",
+    "e.building-999999999-1": "remove",
+    [`e.building-${process.pid}-2`]: "keep: its build is still running",
+    "f.quarantine-3": "remove",
+    "notes.txt": "keep: not a store entry",
+  })); // prettier-ignore
+  const gcLog = [];
+  const gcDeps = (extra = {}) => ({
+    env: { RF_INSTALL_STORE: gcStore },
+    log: (l) => gcLog.push(l),
+    gcTrees: gcOpts.trees,
+    keepShas: gcOpts.keepShas,
+    ...extra,
+  });
+  const names = () => fs.readdirSync(gcRoot).map(label).sort();
+  const before = names();
+  check(
+    "GC without --apply is a report: exit 0, nothing removed, the would-remove list printed",
+    [await main(["--gc"], gcDeps()), names(), gcLog.filter((l) => /would remove/.test(l)).length],
+    [0, before, 3],
+  );
+  check(
+    "GC --apply --only <entry> removes that entry and nothing else; no .gc- folder is left",
+    [await main(["--gc", "--apply", "--only", hex("d")], gcDeps()), names()],
+    [0, before.filter((n) => n !== "d")],
+  );
+  check(
+    "GC --apply --only names a kept entry: refused, nothing removed",
+    [
+      await outcome(() => main(["--gc", "--apply", "--only", hex("b")], gcDeps())),
+      fs.existsSync(marked),
+    ],
+    ["refused", true],
+  );
+  // A link that appears between the scan and the rename (a tree linking right then): rename back, keep it.
+  const late = mkStore(hex("9"));
+  testAcl.seal(late);
+  const lateOut = path.join(tmp, "gc-late-link.js");
+  const raced = await main(
+    ["--gc", "--apply", "--only", hex("9")],
+    gcDeps({
+      gcAfterRename: (dir) => fs.linkSync(path.join(dir, "node_modules", "a", "i.js"), lateOut),
+    }),
+  );
+  check(
+    "GC: a link that appears after the rename puts the store back under its name, kept",
+    [raced, fs.existsSync(path.join(late, "node_modules", "a", "i.js")), fs.existsSync(lateOut), names().some((n) => n.includes(".gc-"))],
+    [0, true, true, false],
+  ); // prettier-ignore
+  mkStore(`${hex("7")}.gc-999999999-4`); // a killed GC run's renamed folder
+  check(
+    "GC --apply: the dead build, the quarantine and a killed GC's folder go; the kept ones stay",
+    [await main(["--gc", "--apply"], gcDeps()), names()],
+    [0, ["9", "a", "a.build-lock", "b", "c", `e.building-${process.pid}-2`, "notes.txt"]],
+  );
+  write(path.join(gcRoot, `x.gc-999999999-1`, "f"), "f");
+  write(path.join(gcRoot, `x.gc-${process.pid}-1`, "node_modules", "f"), "f");
+  check(
+    "the store-root guard deletes only this run's own .gc- entry: another pid's, or a path inside one, is refused",
+    [
+      await refusedDel(() => storeRemove(path.join(gcRoot, `x.gc-999999999-1`))),
+      await refusedDel(() =>
+        storeRemove(path.join(gcRoot, `x.gc-${process.pid}-1`, "node_modules")),
+      ),
+      await refusedDel(() => storeRemove(cur)),
+      fs.existsSync(cur),
+    ],
+    [true, true, true, true],
   );
 }
 
