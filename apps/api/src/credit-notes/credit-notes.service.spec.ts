@@ -1,3 +1,10 @@
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: jest.fn(async (_opts: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  })),
+}));
 import { Test } from "@nestjs/testing";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { CreditNotesService } from "./credit-notes.service";
@@ -9,6 +16,7 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { NumberingService } from "../import/numbering.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { LockTimeoutError, withAdvisoryLock } from "../common/db-locks";
 
 describe("CreditNotesService — W5c regulated reversal", () => {
   let service: CreditNotesService;
@@ -2261,6 +2269,56 @@ describe("CreditNotesService — REG-B267 pin: numbering reservation", () => {
     // second reserveNext call burning a second number for the same request.
     expect(mockNumbering.reserveNext).toHaveBeenCalledTimes(1);
     expect(prisma.tenantTransaction).toHaveBeenCalledTimes(3);
+  });
+
+  // T1e: a no-invoice create queues per business BEFORE its Serializable tx opens; an invoice-linked one has its
+  // Invoice row lock and never takes the session lock.
+  describe("T1e the no-invoice create lock", () => {
+    beforeEach(() => (withAdvisoryLock as jest.Mock).mockClear());
+
+    it("T3: a create with no invoice takes the credit-note-create lock once, before tenantTransaction", async () => {
+      const order: string[] = [];
+      (withAdvisoryLock as jest.Mock).mockImplementationOnce(
+        async (_o: unknown, fn: () => Promise<unknown>) => {
+          order.push("lock");
+          return { acquired: true, value: await fn() };
+        },
+      );
+      prisma.tenantTransaction.mockImplementationOnce(async (fn: any) => {
+        order.push("tx");
+        return fn(prisma);
+      });
+      await service.create({ customerId: "c1", amount: 25 });
+      expect(withAdvisoryLock).toHaveBeenCalledTimes(1);
+      expect((withAdvisoryLock as jest.Mock).mock.calls[0][0]).toMatchObject({
+        family: "credit-note-create",
+        mode: "wait",
+      });
+      expect(order).toEqual(["lock", "tx"]);
+    });
+
+    it("T3: a create with an invoice never takes it", async () => {
+      prisma.invoice.findFirst.mockResolvedValue({
+        id: "inv-1",
+        customerId: "c1",
+        total: 1000,
+        status: "SENT",
+      });
+      await service
+        .create({ customerId: "c1", invoiceId: "inv-1", amount: 25 })
+        .catch(() => undefined);
+      expect(withAdvisoryLock).not.toHaveBeenCalled();
+    });
+
+    it("T4: a lock wait timeout is the same 409 as an exhausted retry, after one reservation", async () => {
+      (withAdvisoryLock as jest.Mock).mockImplementationOnce(async () => {
+        throw new LockTimeoutError("credit-note-create", "t", 10_000);
+      });
+      await expect(service.create({ customerId: "c1", amount: 25 })).rejects.toEqual(
+        new ConflictException("Concurrent credit note for this invoice, please retry"),
+      );
+      expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+    });
   });
 
   // Found live by REG-B267-H (DB lane, credit-note-numbering.db.spec.ts) under

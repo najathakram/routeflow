@@ -16,13 +16,31 @@ const read = (rel: string) => stripComments(fs.readFileSync(path.join(SRC, rel),
 
 const FORBIDDEN = ["withAdvisoryLock", "withOrderRecomputeLock", "recomputeOrderFromInvoices"];
 
-describe.each([
-  "returns/inline-returns.service.ts",
-  "returns/inline-returns-quote.service.ts",
-  "credit-notes/credit-notes.service.ts",
-])("%s never takes a lock or recompute that could invert the lock order (#2094)", (file) => {
-  it.each(FORBIDDEN)("does not call %s", (name) => {
-    expect(read(file)).not.toContain(name);
+describe.each(["returns/inline-returns.service.ts", "returns/inline-returns-quote.service.ts"])(
+  "%s never takes a lock or recompute that could invert the lock order (#2094)",
+  (file) => {
+    it.each(FORBIDDEN)("does not call %s", (name) => {
+      expect(read(file)).not.toContain(name);
+    });
+  },
+);
+
+// credit-notes.service.ts: the helpers an inline return runs inside its caller's tx (insertCreditNoteInTx and the rest)
+// take no lock. The ONE session lock lives in create(), whose only callers (the controller and returns.service after its
+// claim committed) hold no transaction: it is taken before the Serializable tx and before any row lock (T1e).
+describe("credit-notes/credit-notes.service.ts: the one session lock is in create() only (#2094, T1e)", () => {
+  const code = read("credit-notes/credit-notes.service.ts");
+  const start = code.indexOf("async create(");
+  const end = code.indexOf("\n  async ", start + 10);
+  it.each(["withOrderRecomputeLock", "recomputeOrderFromInvoices"])("does not call %s", (name) => {
+    expect(code).not.toContain(name);
+  });
+  it("calls withAdvisoryLock exactly once, inside create()", () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(code.split("withAdvisoryLock(").length - 1).toBe(1);
+    const at = code.indexOf("withAdvisoryLock(");
+    expect(at).toBeGreaterThan(start);
+    expect(at).toBeLessThan(end > 0 ? end : code.length);
   });
 });
 
