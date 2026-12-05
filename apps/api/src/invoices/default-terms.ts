@@ -1,5 +1,6 @@
 import type { PrismaService } from "../prisma/prisma.service";
 import type { SystemConfigService } from "../system-config/system-config.service";
+import { effectiveDepositPercent } from "@routeflow/pricing";
 import { termDays } from "./payment-terms";
 
 /** What `resolveDefaultTermsFor` returns (InvoicesService.resolveDefaultTerms's shape, unchanged). */
@@ -60,19 +61,35 @@ export async function resolveDefaultTermsFor(
     terms = stored || "Net 30";
     dueDays = termDays(terms) ?? 30;
   }
-  // Customer wins when SET: >0 = their percent, 0 = explicit opt-out.
-  // null/undefined = inherit the tenant default (if any).
-  const tenantDepositRaw = await systemConfig.get("invoice.depositDefaultPercent");
-  const tenantDepositPercent = tenantDepositRaw ? Number(tenantDepositRaw) : null;
-  const effectiveDepositPercent =
-    customerDepositPercent != null
-      ? customerDepositPercent > 0
-        ? customerDepositPercent
-        : null
-      : tenantDepositPercent && tenantDepositPercent > 0
-        ? tenantDepositPercent
-        : null;
-  return { terms, dueDays, customerDepositPercent, effectiveDepositPercent };
+  // C-3: the one fold (@routeflow/pricing) — customer wins when SET (>0 theirs, 0 opt-out), else the tenant default.
+  const tenantDeposit = await systemConfig.get("invoice.depositDefaultPercent");
+  const effective = effectiveDepositPercent(customerDepositPercent, tenantDeposit);
+  return { terms, dueDays, customerDepositPercent, effectiveDepositPercent: effective };
+}
+
+/**
+ * C-3 (owner box 2 = A): the deposit a plain invoice create stores. Left EMPTY (absent) it takes the customer's, else the
+ * business default, due on the issue date as an order-built invoice's is (unless a due date is sent); null = staff
+ * cleared it; a number is that percent. A template run (recurring) keeps what it sends.
+ */
+export async function plainCreateDeposit(
+  systemConfig: Pick<SystemConfigService, "get">,
+  dto: { depositPercent?: number | null },
+  due: { depositDueDate: Date | null },
+  customer: { defaultDepositPercent?: { toString(): string } | null },
+  issueDate: Date,
+  source?: string,
+): Promise<{ depositPercent: number | null; depositDueDate: Date | null }> {
+  const pct =
+    dto.depositPercent === undefined && source !== "template-run"
+      ? effectiveDepositPercent(
+          customer.defaultDepositPercent?.toString() ?? null,
+          await systemConfig.get("invoice.depositDefaultPercent"),
+        )
+      : null;
+  return pct != null
+    ? { depositPercent: pct, depositDueDate: due.depositDueDate ?? issueDate }
+    : { depositPercent: dto.depositPercent ?? null, depositDueDate: due.depositDueDate };
 }
 
 /**

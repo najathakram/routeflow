@@ -56,8 +56,8 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "invoices/default-terms.ts": R(
-    3,
-    "free function; InvoicesService.resolveDefaultTerms (moved out, C-2), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
+    4,
+    "free functions; InvoicesService.resolveDefaultTerms (moved out, C-2) and create's plainCreateDeposit (C-3), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
     "REQUEST",
     "CTX",
   ),
