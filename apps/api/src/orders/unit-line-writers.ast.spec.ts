@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as ts from "typescript";
+import { PATHS as INV1_ROWS } from "../invoices/testing/inv1-paths";
 
 /**
  * units_v1 — structural proof about every code path that WRITES order or invoice lines. It replaces
@@ -1438,5 +1439,283 @@ describe("every order-lines writer moves the order revision or is classified (ro
       "class A { w = async (tx: any) => { await tx.orderItem.update({ data: { qty: 1 } }); }; }",
     );
     expect([...namedUnits("inline.ts", sf).keys()]).toContain("inline.ts::A.w");
+  });
+});
+
+/**
+ * R-1649 P3 (G-a, panel decision 2026-12-04): every writer of the order<->invoice LINK or COUNTER names the INV-1 row
+ * that proves it (`invoices/testing/inv1-paths.ts`, driven by `invoices/order-invoice-invariant.db.spec.ts`), or
+ * carries a reasoned `inv1Exempt`. AST only (L-205), the same scan home as the units_v1 inventory above.
+ *
+ * A writer is any named unit under apps/api/src (class method, function, arrow const, class-property arrow; `testing/`
+ * excluded) that contains:
+ *   - a write on an `orderItem`/`invoiceItem` delegate whose `data` (or an upsert's `create`/`update`) literally holds
+ *     `invoicedQty` or `orderItemId`, which also covers an `orderItem.create` that carries `invoicedQty`;
+ *   - a `delete`/`deleteMany` on either delegate;
+ *   - a nested `items`/`lineItems` `create|update|...` carrying either key;
+ *   - a call to a helper that writes or re-derives them (INV1_HELPERS), so a void, unvoid or delete caller cannot hide
+ *     behind the helper.
+ * LIMITS (same class as this file's others): a write whose `data` is a variable, a spread or a call result is invisible
+ * (the copier's callers are caught by the `buildInvoiceItemData` helper entry instead); a nested delete is not tracked
+ * (it cannot name a model); raw SQL is pinned by the revision block below. The scan reads every non-`testing/` file, so
+ * the invoices/ writer files named by the decision are inside it; INV1_WRITER_FILES pins that they exist.
+ */
+const INV1_KEYS = new Set(["invoicedQty", "orderItemId"]);
+const INV1_DATA_PROPS = new Set(["data", "create", "update"]);
+const INV1_NESTED_OPS = new Set(["create", "createMany", "update", "updateMany", "upsert", "set"]);
+const INV1_HELPERS = new Set([
+  "buildInvoiceItemData", // the copier: the one place a link is born
+  "rederiveInvoicedQty",
+  "setInvoicedQty",
+  "adjustInvoicedQtyForInvoice",
+  "planInvoicedQtyAdjustment",
+  "bumpInvoicedQtyCas",
+  "relinkExactPairs",
+  "relinkFromNonLiveLines",
+  "stampBacksyncLink",
+  "stampOrderItemLinks",
+  "rebuildKeptItems",
+]);
+/** The invoices/ files the decision names: each must still exist (a rename fails here, not silently). */
+const INV1_WRITER_FILES = [
+  "invoices/invoice-line-relink.ts",
+  "invoices/kept-invoice-lines.ts",
+  "invoices/finalize-order-recompute.ts",
+  "invoices/partial-invoice-cas.ts",
+  "invoices/invoice-void-tx.ts",
+  "invoices/unvoid-billing-claim.ts",
+  "invoices/invoiced-qty-derive.ts",
+];
+
+type Inv1Entry =
+  { inv1Row: (typeof INV1_ROWS)[number] } | { inv1Exempt: string; provedBy?: string[] };
+const inv1 = (inv1Row: (typeof INV1_ROWS)[number]): Inv1Entry => ({ inv1Row });
+const S = "invoices/invoices.service.ts::InvoicesService";
+const BOTH_WIPED = {
+  inv1Exempt:
+    "both sides (order lines and invoice lines) are removed together: nothing is left out of step",
+};
+const CAS_SAFE = (provedBy: string) => ({
+  inv1Exempt:
+    "decision 'already safe at master': the counter is bumped by the CAS in the SAME transaction as the invoice is written",
+  provedBy: [provedBy],
+});
+const INV1_WRITERS: Record<string, Inv1Entry> = {
+  // W8 / W9 / W10 / W11: rebuild, sibling, resync and Update-from-order
+  [`${S}.reconcileOrderDraftInvoiceLocked`]: inv1("W8 sole draft replace-all"),
+  [`${S}.rebuildSiblingDrafts`]: inv1("W9 regulated sibling drafts"),
+  "invoices/kept-invoice-lines.ts::rebuildKeptItems": inv1("W9 regulated sibling drafts"),
+  [`${S}.resyncOrderInvoicesForEdit`]: inv1("W10 resync after edit"),
+  [`${S}.followDeps`]: inv1("W10 resync after edit"),
+  "invoices/invoice-line-relink.ts::relinkExactPairs": inv1("W10 resync after edit"),
+  "invoices/invoice-line-relink.ts::stampOrderItemLinks": inv1("W10 resync after edit"),
+  "invoices/invoice-order-match.ts::assertEditReachesInvoices": inv1("staff edit"),
+  "invoices/update-from-order.ts::UpdateFromOrderService.write": inv1("W11 update from order"),
+  [`${S}.fromOrderDeps`]: inv1("W11 update from order"),
+  "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": inv1("W11 update from order"),
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": inv1("W11 update from order"),
+  // W13: the back-sync of a hand edit onto the order
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": inv1("W13 hand-added product line"),
+  "invoices/finalize-order-recompute.ts::checkOrderCoverage": inv1("W13 hand-added product line"),
+  "invoices/finalize-order-recompute.ts::finalizeOrderRecompute": inv1(
+    "W13 hand-added product line",
+  ),
+  "invoices/invoice-line-relink.ts::stampBacksyncLink": inv1("W13 hand-added product line"),
+  // W14-W17: void, delete, unvoid
+  "invoices/invoice-void-tx.ts::voidInvoiceCoreInTx": inv1("W14 void"),
+  "invoices/invoiced-qty-derive.ts::rederiveInvoicedQty": inv1("W14 void"),
+  [`${S}.deleteInvoice`]: inv1("W15 delete"),
+  [`${S}.adjustInvoicedQtyForInvoice`]: inv1("W17 unvoid"),
+  [`${S}.unvoidInvoice`]: inv1("W17 unvoid"),
+  // W22 / W25 and the replace-all edit
+  "orders/order-line-removal.ts::writeLineRemoval": inv1("W22 strike-off"),
+  "orders/orders.service.ts::OrdersService.updateOrderItems": inv1("staff edit"),
+  "orders/merge-lock-recheck.ts::deleteLoserGuarded": inv1("W25 merge leaves a draft partial"),
+  "orders/order-merge-fold.ts::forceConsolidateCustomerImpl": inv1(
+    "W25 merge leaves a draft partial",
+  ),
+  // W1 / W2: CAS in the same transaction (decision: already safe)
+  [`${S}.createSplitInvoices`]: CAS_SAFE("invoices/split-invoice-cas-2612.db.spec.ts"),
+  [`${S}.createPartialFromOrder`]: CAS_SAFE("invoices/partial-invoice-cas-2070.db.spec.ts"),
+  "invoices/partial-invoice-cas.ts::bumpInvoicedQtyCas": CAS_SAFE(
+    "invoices/partial-invoice-cas-2070.db.spec.ts",
+  ),
+  // W12: the hand edit that drops lines. OPEN-2: its row lands with the P5 fix, not before.
+  [`${S}.update`]: {
+    inv1Exempt:
+      "W12 OPEN-2: counter synced after commit by recomputeOrderFromInvoices; R-1649 P5 owns this writer's INV-1 row with its fix",
+    provedBy: ["invoices/invoices.update-in-place.db.spec.ts"],
+  },
+  // W26 / W29: both sides wiped
+  "orders/orders.service.ts::OrdersService.deleteOrder": BOTH_WIPED,
+  "customers/customers.service.ts::CustomersService.deleteCustomer": BOTH_WIPED,
+  "customers/customers.service.ts::CustomersService.deleteAllCustomers": BOTH_WIPED,
+  "customers/customers.service.ts::CustomersService.runImportedCustomersCleanup": BOTH_WIPED,
+  "system-config/settings.controller.ts::SettingsController.clearFinancialData": BOTH_WIPED,
+};
+
+/** Hits (as labels) of one unit: empty = not an INV-1 writer. */
+function inv1Writes(node: ts.Node, sf: ts.SourceFile): string[] {
+  const hits = new Set<string>();
+  const hasKey = (n: ts.Node): boolean => {
+    let found = false;
+    const v = (c: ts.Node) => {
+      if (
+        (ts.isPropertyAssignment(c) || ts.isShorthandPropertyAssignment(c)) &&
+        INV1_KEYS.has(c.name.getText(sf))
+      )
+        found = true;
+      ts.forEachChild(c, v);
+    };
+    v(n);
+    return found;
+  };
+  const visit = (n: ts.Node) => {
+    if (ts.isCallExpression(n)) {
+      const c = n.expression;
+      const name = ts.isIdentifier(c)
+        ? c.text
+        : ts.isPropertyAccessExpression(c)
+          ? c.name.text
+          : "";
+      if (INV1_HELPERS.has(name)) hits.add(`calls ${name}`);
+      if (
+        ts.isPropertyAccessExpression(c) &&
+        WRITE_OPS.has(c.name.text) &&
+        ts.isPropertyAccessExpression(c.expression) &&
+        LINE_TABLES.has(c.expression.name.text)
+      ) {
+        const table = c.expression.name.text;
+        if (c.name.text.startsWith("delete")) hits.add(`${table}.${c.name.text}`);
+        const arg = n.arguments[0];
+        if (arg && ts.isObjectLiteralExpression(arg)) {
+          const carries = arg.properties.some(
+            (p) =>
+              ts.isPropertyAssignment(p) && INV1_DATA_PROPS.has(p.name.getText(sf)) && hasKey(p),
+          );
+          if (carries) hits.add(`${table}.${c.name.text} sets a link or counter`);
+        }
+      }
+    }
+    if (ts.isPropertyAssignment(n) && NESTED_RELATIONS.has(n.name.getText(sf))) {
+      for (const lit of objectLiterals(n.initializer))
+        for (const p of lit.properties)
+          if (p.name && INV1_NESTED_OPS.has(p.name.getText(sf)) && hasKey(p))
+            hits.add(`nested ${n.name.getText(sf)}.${p.name.getText(sf)} sets a link or counter`);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return [...hits];
+}
+
+/** The INV-1 writer set of one parsed file, keyed like the inventory (`file::unit`). */
+function inv1Scan(file: string, sf: ts.SourceFile): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [key, node] of namedUnits(file, sf)) {
+    const hits = inv1Writes(node, sf);
+    if (hits.length) out.set(key, hits);
+  }
+  return out;
+}
+
+/** The G-a verdict, shared by the real tree and the meta test: every failure as a readable line. */
+function inv1Failures(
+  found: string[],
+  table: Record<string, Inv1Entry>,
+  rows: readonly string[],
+): string[] {
+  const bad: string[] = [];
+  for (const key of found) {
+    const e = table[key];
+    if (!e) bad.push(`${key} writes a link or counter and names no INV-1 row`);
+    else if ("inv1Row" in e && !rows.includes(e.inv1Row))
+      bad.push(`${key} names INV-1 row "${e.inv1Row}", which does not exist`);
+    else if ("inv1Exempt" in e && !e.inv1Exempt.trim()) bad.push(`${key} is exempt with no reason`);
+  }
+  for (const key of Object.keys(table))
+    if (!found.includes(key)) bad.push(`${key} is classified but writes no link or counter`);
+  return bad;
+}
+
+describe("R-1649 P3 G-a: every link or counter writer names an INV-1 row", () => {
+  const src = `
+    class W {
+      bad(tx) { return tx.orderItem.update({ where: { id: "a" }, data: { invoicedQty: 3 } }); }
+      createsWithCounter(tx) { return tx.orderItem.create({ data: { qty: 1, invoicedQty: 1 } }); }
+      linkOnly(tx) { return tx.invoiceItem.updateMany({ where: {}, data: { orderItemId: "x" } }); }
+      deletes(tx) { return tx.invoiceItem.deleteMany({ where: { invoiceId: "i" } }); }
+      nested(tx) { return tx.invoice.update({ where: {}, data: { items: { create: [{ orderItemId: "x" }] } } }); }
+      viaHelper(tx) { return rederiveInvoicedQty(tx, "o", "i"); }
+      readsOnly(tx) { return tx.orderItem.findMany({ where: { orderItemId: "x" }, select: { invoicedQty: true } }); }
+      priceOnly(tx) { return tx.orderItem.update({ where: {}, data: { unitPrice: 1 } }); }
+      onlyInWhere(tx) { return tx.invoiceItem.updateMany({ where: { orderItemId: "x" }, data: { qty: 1 } }); }
+    }`;
+  const sf = parse("inline.ts", src);
+  const scanned = inv1Scan("inline.ts", sf);
+
+  it("G-2 (meta): a synthetic writer that sets invoicedQty with no inv1Row fails the pin", () => {
+    expect([...scanned.keys()].sort()).toEqual([
+      "inline.ts::W.bad",
+      "inline.ts::W.createsWithCounter",
+      "inline.ts::W.deletes",
+      "inline.ts::W.linkOnly",
+      "inline.ts::W.nested",
+      "inline.ts::W.viaHelper",
+    ]);
+    const found = [...scanned.keys()];
+    // nothing named: every one of them fails
+    expect(inv1Failures(found, {}, INV1_ROWS)).toHaveLength(found.length);
+    // `bad` named with a real row passes for that writer; the rest still fail
+    const withBad: Record<string, Inv1Entry> = {
+      "inline.ts::W.bad": inv1("W8 sole draft replace-all"),
+    };
+    const failed = inv1Failures(found, withBad, INV1_ROWS);
+    expect(failed).toHaveLength(found.length - 1);
+    expect(failed.some((m) => m.startsWith("inline.ts::W.bad "))).toBe(false);
+  });
+
+  it("G-2 (meta): a row that does not exist, a blank exemption and a stale row each fail", () => {
+    const found = ["inline.ts::W.bad"];
+    const ghost = { "inline.ts::W.bad": { inv1Row: "W99 nothing" } } as unknown as Record<
+      string,
+      Inv1Entry
+    >;
+    expect(inv1Failures(found, ghost, INV1_ROWS)).toEqual([
+      'inline.ts::W.bad names INV-1 row "W99 nothing", which does not exist',
+    ]);
+    expect(inv1Failures(found, { "inline.ts::W.bad": { inv1Exempt: "  " } }, INV1_ROWS)).toEqual([
+      "inline.ts::W.bad is exempt with no reason",
+    ]);
+    expect(
+      inv1Failures(
+        found,
+        { "inline.ts::W.bad": inv1("W14 void"), "inline.ts::W.gone": inv1("W14 void") },
+        INV1_ROWS,
+      ),
+    ).toEqual(["inline.ts::W.gone is classified but writes no link or counter"]);
+  });
+
+  it("the invoices/ writer files the decision names still exist and are scanned", () => {
+    for (const f of INV1_WRITER_FILES) expect([f, sourceFiles.has(f)]).toEqual([f, true]);
+  });
+
+  it("the real tree: the writer set equals the INV-1 table, every row exists, every exemption is reasoned", () => {
+    const found: string[] = [];
+    for (const [file, sf2] of sourceFiles) {
+      if (/(^|\/)testing\//.test(file)) continue;
+      for (const key of inv1Scan(file, sf2).keys()) found.push(key);
+    }
+    expect(found.length).toBeGreaterThan(25); // the scan really saw the writers
+    expect(inv1Failures(found.sort(), INV1_WRITERS, INV1_ROWS)).toEqual([]);
+  });
+
+  it("an exemption that cites a spec cites one that exists", () => {
+    const missing: string[] = [];
+    for (const [key, e] of Object.entries(INV1_WRITERS))
+      if ("provedBy" in e)
+        for (const spec of e.provedBy ?? [])
+          if (!fs.existsSync(path.join(SRC, spec))) missing.push(`${key} -> ${spec}`);
+    expect(missing).toEqual([]);
   });
 });

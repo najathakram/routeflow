@@ -40,3 +40,24 @@ describe("B294 — mobile invoice edit hydration", () => {
     ]);
   });
 });
+
+/** C-10: the inference divides by the base the document was taxed on (SA-1141 R5), read from the wire field. */
+describe("C-10: hydratedLineTax reads the invoice's discount tax base", () => {
+  it("PIN-C10-hydrate-pre-tax: $100, $20 off, $6.40 tax on a PRE_TAX invoice loads at 8%, not 6.4%", () => {
+    expect(
+      hydratedLineTax({
+        subtotal: 100,
+        discount: 20,
+        taxAmount: 6.4,
+        discountTaxBase: "PRE_TAX",
+        items: [{ taxRate: 0 }],
+      }),
+    ).toEqual([{ taxRate: 0.08, taxable: true }]);
+  });
+
+  it("PIN-C10-hydrate-legacy: no wire field (an older server) reads as LEGACY, as before", () => {
+    expect(
+      hydratedLineTax({ subtotal: 100, discount: 20, taxAmount: 6.4, items: [{ taxRate: 0 }] }),
+    ).toEqual([{ taxRate: 0.064, taxable: true }]);
+  });
+});

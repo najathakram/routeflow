@@ -1,4 +1,4 @@
-import type { RevenuePeriod } from "@routeflow/types";
+import type { DiscountTaxBaseValue, RevenuePeriod } from "@routeflow/types";
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -376,6 +376,8 @@ export function useAdminCustomer(id: string) {
 // ─── Invoices (Admin) ─────────────────────────────────────────────────────────
 
 export interface AdminInvoice {
+  /** C-10 (SA-1141 R7): the server-stamped discount tax base; absent on an older server = LEGACY. */
+  discountTaxBase?: DiscountTaxBaseValue;
   /** H4: sent back as `expectedUpdatedAt` on PATCH /invoices/:id (409 INVOICE_STALE when behind). */
   updatedAt?: string;
   id: string;
@@ -515,6 +517,9 @@ export function useAdminInvoices(params?: {
    *  issue date instead of relying on default-sort + a bare limit). */
   dateFrom?: string;
   dateTo?: string;
+  /** Row 02 follow-up (LT-4): server sort, from the list API's allow-list. */
+  sortBy?: "issueDate" | "dueDate" | "total";
+  sortOrder?: "asc" | "desc";
 }) {
   return useQuery<{ data: AdminInvoice[]; meta: PaginationMeta }>({
     queryKey: ["admin", "invoices", params],
@@ -1193,6 +1198,8 @@ export interface BusinessSettings {
   taxRate?: number;
   /** IANA zone of the business (GET /settings). */
   timezone?: string | null;
+  /** The business's default customer notes for new invoices (GET /settings; "" when unset). */
+  invoiceNotes?: string;
 }
 
 export interface AppUser {
