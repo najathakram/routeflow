@@ -1,5 +1,5 @@
 // One tick: next PR -> (carry | capture -> judge) -> post -> tear down. Scheduling a tick is host setup, not in this PR.
-// Env on the host: BETA_LOGIN_USER / BETA_LOGIN_PASS (the local seed's test admin), BETA_SEED_MAP (default local-assets/beta/seed-map.json).
+// Env on the host: BETA_LOGIN_USER / BETA_LOGIN_PASS (the local seed's test admin), BETA_SEED_MAP (default scripts/beta/seed-map.json).
 import { spawnSync } from "node:child_process";
 import { readFileSync, existsSync, mkdirSync, appendFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -11,6 +11,7 @@ import { capture, assertLogin } from "./capture.mjs";
 import { judge } from "./judge.mjs";
 import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
+import { runRecord, allowCarry } from "./record.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -102,7 +103,7 @@ ${t}`)
   const deps = { leak, headNow, comment, unclaim, requeue };
 
   const old = lastBetaPass(info.comments, n);
-  if (old) {
+  if (old && allowCarry({ dryRun: dry, noCarry: opts.noCarry })) {
     // MF2: the host checkout has neither commit yet; carryOrRerun fetches first and re-runs on any failure.
     const how = carryOrRerun(
       { n, old, head },
@@ -127,7 +128,7 @@ ${t}`)
     unclaim();
     return { ran: true, posted: false, reason: "no beta-captures block" };
   }
-  const seedFile = process.env.BETA_SEED_MAP ?? path.join(ROOT, "local-assets/beta/seed-map.json");
+  const seedFile = process.env.BETA_SEED_MAP ?? path.join(ROOT, "scripts/beta/seed-map.json");
   let rows;
   try {
     rows = validateRows(
@@ -165,14 +166,35 @@ ${t}`)
             cwd: tree,
             env: { ...process.env, PROOF_STACK_REQUIRE: head },
           }),
-        seed: () => must(sh("npm", ["run", "local:seed"], { cwd: tree }), "local:seed"),
-        runner: () => {
+        seed: () => {
+          must(sh("npm", ["run", "local:seed"], { cwd: tree }), "local:seed");
+          // local:seed makes only the "test" tenant; e2e-routeflow and the fixture keys come from e2e-seed.js (compose DB via --db).
+          must(
+            sh(
+              "node",
+              ["scripts/local-env.mjs", "--db", "--", "node apps/api/scripts/e2e-seed.js"],
+              { cwd: tree },
+            ),
+            "e2e-seed",
+          );
+        },
+        resolveRows: (rs) => {
+          // Ids are DB-generated: after local:seed, look each stable key up through the local API (fails loud, naming the key).
+          const f = path.join(outDir, "rows.json");
+          writeFileSync(f, JSON.stringify(rs));
+          const r = sh("node", [path.join(ROOT, "scripts/beta/seed-resolve.mjs"), f], {
+            cwd: tree,
+          });
+          if (r.status !== 0) throw new Error(`seed resolve: ${String(r.stderr).trim()}`);
+          return JSON.parse(r.stdout);
+        },
+        runner: ({ rows: rs }) => {
           const spec = path.join(outDir, "spec.json");
           sh("node", [
             "-e",
             `require("fs").writeFileSync(process.argv[1], process.argv[2])`,
             spec,
-            JSON.stringify({ rows, outDir, baseUrl, slug }),
+            JSON.stringify({ rows: rs, outDir, baseUrl, slug }),
           ]);
           return {
             failed:
@@ -228,14 +250,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let out;
   try {
     if (dryRun && !arg("--pr")) throw new Error("--dry-run needs --pr <N>");
-    out = tick(host, { dryRun, pr: arg("--pr") });
+    out = tick(host, {
+      dryRun,
+      pr: arg("--pr"),
+      noCarry: process.argv.includes("--no-carry"),
+    });
   } catch (e) {
     out = { ran: true, error: String(e.message ?? e).slice(0, 300) };
   }
   mkdirSync(path.join(ROOT, "local-assets/beta"), { recursive: true });
   appendFileSync(
     path.join(ROOT, "local-assets/beta/runs.jsonl"),
-    JSON.stringify({ at: new Date().toISOString(), host, ...out }) + "\n",
+    JSON.stringify(runRecord(out, { host, dryRun, at: new Date().toISOString() })) + "\n",
   );
   process.exit(out.error ? 1 : 0);
 }
