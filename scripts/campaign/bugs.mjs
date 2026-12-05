@@ -59,12 +59,14 @@
 //   node scripts/campaign/bugs.mjs sync [--quiet] [--rescan] [--check]    # derive History from the ledger + an ANCHORED git scan (idempotent; Gate 4 runs this every turn)
 //     --check: read-only; exits 1 naming records whose front matter lags the ledger (front matter only; the commit scan is out of scope) (the pre-push self-test runs it on the real tree)
 //   node scripts/campaign/bugs.mjs show <B###>
-//   node scripts/campaign/bugs.mjs note <B###> "<text>" [--section "Root cause"]
+//   node scripts/campaign/bugs.mjs note <B###> "<text>" [--section "Root cause" [--replace]]   # --section APPENDS under the existing body (a placeholder section is replaced); --replace overwrites on purpose
 //   node scripts/campaign/bugs.mjs index                        # rebuild bugs.jsonl from the records (regenerate, never hand-edit)
 //   node scripts/campaign/bugs.mjs brief <F##|B###>             # everything an agent needs to start a batch, in one output
 //   node scripts/campaign/bugs.mjs prove <B###> --pr <n> --proof "REG-B### ..." [--pending-deploy] [--build-plan <path>]  (--build-plan is REQUIRED for a T3 row)
 //   node scripts/campaign/bugs.mjs close <B###> --sha <commit sha> --why "<how verified fixed>" [--batch F## --tier T1|T2|T3]   # registry state already-fixed; a bug with no ledger row needs --batch + --tier
 //   node scripts/campaign/bugs.mjs correct-close --id <B###> --sha <commit sha> --reason "<why the old sha was wrong>"   # an already-fixed row's sha only; audited in closeCorrections + History
+//   node scripts/campaign/bugs.mjs already-fixed <B###> --pr <n> --why "<where verified fixed>" [--was-proven "<why the proof was wrong>"]   # --was-proven is the only way a proven row can reach already-fixed
+//   node scripts/campaign/bugs.mjs invalid <B###> --why "<why this row should never have been filed>"   # withdraws a queued/in-flight row (e.g. a fixture error) as state refuted
 //   node scripts/campaign/bugs.mjs discharge <F##> --evidence "<post-deploy proof>" [--evidence-B### "<per-row proof>"]   # per-row evidence is REQUIRED for every T2 row
 //   node scripts/campaign/bugs.mjs reopen <B###> --why "<failing REG-B### token or the run that showed the regression>"
 //   node scripts/campaign/bugs.mjs claim <F##>                  # flip that batch's workable rows to in-flight (next/waves skip it)
@@ -539,21 +541,20 @@ cmds.file = (args) => {
       shardMaxId,
       rows.reduce((m, r) => Math.max(m, Number(r.id.slice(1))), 0),
     );
-    // B453: an explicit --id must be strictly ahead of every id this tree
-    // already knows about (catalogue ∪ every ledger shard — the same union
-    // maxId is derived from) — a reservation behind or equal to that union
-    // is either already filed here or about to collide with the very next
-    // auto-mint, so refuse rather than silently accept a stale reservation.
-    // A record file can exist with no catalogue/ledger row behind it (an
-    // orphan from a prior partial `file` or a hand-created fixture) even
-    // above maxId, so that is checked too.
+    // B453/B455: an explicit --id is refused only when it is actually IN USE — a row in the
+    // catalogue or in any ledger shard (the same union maxId is derived from). A free id below
+    // max (a gap another lane reserved but never filed here) is a legitimate reservation; the
+    // auto-mint is unaffected because it still takes max+1 over the union. A record file can
+    // exist with no catalogue/ledger row behind it (an orphan from a prior partial `file` or a
+    // hand-created fixture), so that is checked too.
     if (explicitId) {
-      const explicitNum = Number(explicitId.slice(1));
-      if (explicitNum <= maxId)
+      const inUse =
+        rows.some((r) => String(r.id).toUpperCase() === explicitId) ||
+        [...readState().keys()].some((id) => String(id).toUpperCase() === explicitId);
+      if (inUse)
         fail(
-          `--id ${explicitId} is not ahead of this tree's current max id (B${maxId}) — ` +
-            `a lead-reserved id must be strictly greater than every id already filed or ` +
-            `ledgered here (mint the next id with no --id, or reserve a higher one)`,
+          `--id ${explicitId} is already in use in this tree (catalogue or ledger; current max ` +
+            `id is B${maxId}) — pick a free id, or mint the next id with no --id`,
         );
       if (existsSync(recordPath(explicitId)))
         fail(`--id ${explicitId} already has a record at ${recordPath(explicitId)}`);
@@ -1696,6 +1697,19 @@ function replaceSection(body, sectionName, text) {
   return body.replace(rx, (_m, heading) => `${heading}${text}\n`);
 }
 
+// B840: the default way `note --section` writes — APPEND under what is already there (blank line
+// between), so a second analyst never destroys the first one's text. A section that is still the
+// placeholder (or empty) has nothing to keep, so it is replaced. Built on replaceSection so the
+// heading-bounded regex and the $-safe replacement live in exactly one place.
+function appendToSection(body, sectionName, text) {
+  const rx = new RegExp(`## ${sectionName}\\n\\n([\\s\\S]*?)(?=\\n## |$)`);
+  const m = rx.exec(body);
+  if (!m) return null;
+  const existing = m[1].replace(/\s+$/, "");
+  if (existing === "" || existing === UNANALYSED) return replaceSection(body, sectionName, text);
+  return replaceSection(body, sectionName, `${existing}\n\n${text}`);
+}
+
 const frontFor = (bug, st) => ({
   id: bug.id,
   title: bug.title,
@@ -2123,25 +2137,31 @@ cmds.show = (args) => {
   process.stdout.write(readFileSync(recordPath(id), "utf8"));
 };
 
-// How an analysis agent writes its findings back. `--section` replaces one
-// narrative section; without it the text lands as a history note.
+// How an analysis agent writes its findings back. `--section` APPENDS to one narrative section
+// (a placeholder section is replaced; `--replace` overwrites on purpose); without `--section` the
+// text lands as a history note.
 cmds.note = (args) => {
   const typed = (args[0] ?? "").toUpperCase();
   const text = args[1];
   if (!BUG_ID_RE.test(typed) || !text || text.startsWith("--"))
-    fail('usage: note <B###> "<text>" [--section "Root cause"]');
+    fail('usage: note <B###> "<text>" [--section "Root cause" [--replace]]');
   const id = resolveId(typed);
   const rec = readRecord(id);
   if (!rec) fail(`no record for ${id} — run \`expand\``);
   const section = flag(args, "section");
+  const replace = args.includes("--replace");
+  if (replace && !section)
+    fail("--replace only applies together with --section (there is no section to replace)");
 
   if (section) {
     const match = SECTIONS.find((s) => s.toLowerCase() === section.toLowerCase());
     if (!match) fail(`--section must be one of: ${SECTIONS.join(" | ")}`);
-    const body = replaceSection(rec.body, match, text);
+    const body = replace
+      ? replaceSection(rec.body, match, text)
+      : appendToSection(rec.body, match, text);
     if (body === null) fail(`section "${match}" not found in ${id}`);
     writeRecord(id, rec.front, body);
-    console.log(`${id}: wrote "${match}".`);
+    console.log(`${id}: ${replace ? "replaced" : "appended to"} "${match}".`);
   } else {
     const key = `note-${Date.now()}`;
     writeRecord(id, rec.front, appendHistory(rec.body, key, "note", text));
@@ -2709,7 +2729,10 @@ cmds["already-fixed"] = (args) => {
   const prRaw = flag(args, "pr");
   const why = flag(args, "why");
   if (!BUG_ID_RE.test(typed) || !prRaw || !why)
-    fail('usage: already-fixed <B###> --pr <number> --why "<how/where this was verified fixed>"');
+    fail(
+      'usage: already-fixed <B###> --pr <number> --why "<how/where this was verified fixed>" ' +
+        '[--was-proven "<why the proof was wrong>"]   # the flag lets a mis-proven row through',
+    );
   const id = resolveId(typed);
   const pr = Number(prRaw);
   if (!Number.isInteger(pr) || pr <= 0) fail(`--pr must be a positive integer (got "${prRaw}")`);
@@ -2719,6 +2742,13 @@ cmds["already-fixed"] = (args) => {
   if (why.length < 20)
     fail(
       `--why must be at least 20 characters citing where/how this was verified fixed (got ${why.length})`,
+    );
+  // A row `prove`n by mistake (mis-tiered, wrong proof) has no other lawful way here: `reopen`
+  // forces `regressed`. The flag is the one explicit opt-in, and it costs a real reason.
+  const wasProven = flag(args, "was-proven");
+  if (wasProven !== null && wasProven.length < 20)
+    fail(
+      `--was-proven must be at least 20 characters saying why the proof was wrong (got ${wasProven.length})`,
     );
 
   const batch = findShardOf(id);
@@ -2730,18 +2760,29 @@ cmds["already-fixed"] = (args) => {
       fail(`${id} vanished from ${batch}.jsonl while this already-fixed waited for the lock`);
     // Only from queued/in-flight — a row already proven, discharged, done, or
     // itself already-fixed does not get silently re-stamped by a second call.
-    if (!["queued", "in-flight"].includes(row.state))
+    const misProven = wasProven !== null && row.state === "proven";
+    if (wasProven !== null && !misProven)
+      fail(`--was-proven only applies to a proven row (${id} is "${row.state}")`);
+    if (!misProven && !["queued", "in-flight"].includes(row.state))
       fail(
         `${id} is "${row.state}" — already-fixed only applies to a queued or in-flight row (it is not a replacement for reopen)`,
       );
 
+    // The mistaken proof is erased with the transition (the same way `reopen` clears it); the
+    // History line below is the only place it is kept.
     const { what, row: after } = upsertLedgerRow(batch, {
       ...row,
       state: "already-fixed",
       pr,
       evidence: why,
+      ...(misProven ? { proof: null } : {}),
     });
-    if (after?.state !== "already-fixed" || after?.pr !== pr || after?.evidence !== why)
+    if (
+      after?.state !== "already-fixed" ||
+      after?.pr !== pr ||
+      after?.evidence !== why ||
+      (misProven && (after?.proof ?? null) !== null)
+    )
       fail(
         `ledger write for ${id} did not land as intended — re-read row is ${JSON.stringify(after)}`,
       );
@@ -2750,11 +2791,73 @@ cmds["already-fixed"] = (args) => {
     if (rec) {
       writeRecord(
         id,
-        { ...rec.front, state: "already-fixed" },
-        appendEvent(rec.body, `state-already-fixed-${pr}`, "already-fixed", `PR #${pr}`),
+        // `closed` is derived (frontFor) for an already-fixed row; leaving it off made the record
+        // lag the ledger until the next `sync`, which `sync --check` reports as out of date.
+        {
+          ...rec.front,
+          state: "already-fixed",
+          closed: "yes",
+          ...(misProven ? { proof: null } : {}),
+        },
+        appendEvent(
+          rec.body,
+          `state-already-fixed-${pr}`,
+          "already-fixed",
+          misProven
+            ? `PR #${pr} (was proven in PR #${row.pr ?? "—"}; proof withdrawn: ${wasProven})`
+            : `PR #${pr}`,
+        ),
       );
     }
     console.log(`${id}: ${batch} row ${what} → already-fixed (PR #${pr})`);
+  });
+};
+
+// B1193: withdraw a row that should never have been minted (a fixture error, a repro that never
+// existed). Before this it could only be noted, so it sat in `next`/`waves` forever. The terminal
+// state is the EXISTING evidence-only `refuted` (campaign-check holds it to a non-empty evidence
+// field, plane-sync maps it to Cancelled) — no new state value. Same lock/read-back shape as
+// `already-fixed`, and queued/in-flight only: a row that is already closed is not re-stamped.
+// `closed` is left to `sync`'s derivation (frontFor), exactly as for the existing refuted rows.
+cmds.invalid = (args) => {
+  const typed = (args[0] ?? "").toUpperCase();
+  const why = flag(args, "why");
+  if (!BUG_ID_RE.test(typed) || !why)
+    fail('usage: invalid <B###> --why "<why this row should never have been filed>"');
+  const id = resolveId(typed);
+  if (why.length < 20)
+    fail(`--why must be at least 20 characters saying why ${id} is invalid (got ${why.length})`);
+
+  const batch = findShardOf(id);
+  if (!batch) fail(`${id} is in no ledger shard — there is no row to withdraw`);
+
+  withShardLock(batch, () => {
+    const row = readShard(batch).rows.find((r) => r.id === id);
+    if (!row) fail(`${id} vanished from ${batch}.jsonl while this invalid waited for the lock`);
+    if (!["queued", "in-flight"].includes(row.state))
+      fail(
+        `${id} is "${row.state}" — invalid only applies to a queued or in-flight row (it is already closed or claimed as proven)`,
+      );
+
+    const { what, row: after } = upsertLedgerRow(batch, {
+      ...row,
+      state: "refuted",
+      evidence: why,
+    });
+    if (after?.state !== "refuted" || after?.evidence !== why)
+      fail(
+        `ledger write for ${id} did not land as intended — re-read row is ${JSON.stringify(after)}`,
+      );
+
+    const rec = readRecord(id);
+    if (rec) {
+      writeRecord(
+        id,
+        { ...rec.front, state: "refuted" },
+        appendEvent(rec.body, "state-refuted-invalid", "refuted", `withdrawn as invalid: ${why}`),
+      );
+    }
+    console.log(`${id}: ${batch} row ${what} → refuted (withdrawn as invalid)`);
   });
 };
 
@@ -3355,7 +3458,7 @@ cmds.status = (args) => {
       const rec = readRecord(r.id);
       return rec && !rec.body.includes(UNANALYSED);
     }).length;
-    const done = (by.done || 0) + (by["already-fixed"] || 0);
+    const done = (by.done || 0) + (by["already-fixed"] || 0) + (by.refuted || 0);
     const statusIssue = boardIssue(board.batches?.[b]);
     console.log(
       `${b.padEnd(4)} ${String(done + "/" + rows.length).padStart(6)} done · ${String(analysed).padStart(2)} analysed · ` +
@@ -8462,8 +8565,8 @@ cmds["self-test"] = () => {
   // shared across several lanes/trees) instead of taking this tree's own
   // max+1 — the exact collision the bug report names: three lanes each
   // minting max+1 independently landed on the same id. Covers: a reservation
-  // ahead of this tree's max is honoured; one at or below max is refused
-  // (would either collide with an id already here, or silently reuse one);
+  // ahead of this tree's max is honoured; one already in use is refused
+  // (B455: in use, not merely at-or-below max — a free id below max is honoured);
   // an id with an orphan record but no catalogue/ledger row is still refused
   // (a stale fixture from a prior partial `file` must not be silently
   // overwritten); the reservation being far ahead of max+1 does not disturb
@@ -8518,20 +8621,22 @@ cmds["self-test"] = () => {
         { code: 1, namesMax: true },
       );
 
+      // B455: refusal is about an id being IN USE, not about being at-or-below max. B1 is below
+      // max AND in use, so it is still refused; a FREE id below max is accepted at the end.
       const belowMax = runCli(
         [
           "file",
-          "id-flag fixture: reservation below max",
+          "id-flag fixture: reservation below max but in use",
           "--location",
           "apps/api/src/self-test.ts",
           "--severity",
           "low",
           "--id",
-          "B3",
+          "B1",
         ],
         tmp,
       );
-      check("B453/R-id: --id below this tree's current max is refused too", belowMax.code, 1);
+      check("B453/R-id: --id below max that is already in use is refused", belowMax.code, 1);
 
       // an id ahead of max but with an orphan record (no catalogue/ledger row
       // behind it — e.g. a prior `file` that wrote the record then crashed
@@ -8598,6 +8703,90 @@ cmds["self-test"] = () => {
           .map((r) => r.id)
           .sort(),
         ["B1", "B5", "B6"],
+      );
+
+      // B455: B3 sits in the B2-B4 gap, below max (B6) and free — a lead filing a reserved id
+      // that a peer lane never used must not be refused for being "behind" the tree.
+      const free = runCli(
+        [
+          "file",
+          "id-flag fixture: free id below max",
+          "--location",
+          "apps/api/src/self-test.ts",
+          "--severity",
+          "low",
+          "--id",
+          "B3",
+        ],
+        tmp,
+      );
+      check(
+        "B455: --id that is free but below this tree's max is accepted",
+        {
+          code: free.code,
+          ids: readCatalogue()
+            .map((r) => r.id)
+            .sort(),
+          record: existsSync(recordPath("B3")),
+        },
+        { code: 0, ids: ["B1", "B3", "B5", "B6"], record: true },
+      );
+      const again = runCli(
+        [
+          "file",
+          "id-flag fixture: the same free id twice",
+          "--location",
+          "apps/api/src/self-test.ts",
+          "--severity",
+          "low",
+          "--id",
+          "B3",
+        ],
+        tmp,
+      );
+      check(
+        "B455: the id just filed is now in use and is refused",
+        { code: again.code, namesId: again.out.includes("B3") },
+        { code: 1, namesId: true },
+      );
+      // An id held only by a ledger row (no catalogue row, no record) is in use too.
+      mkdirSync(join(tmp, "status"), { recursive: true });
+      writeFileSync(
+        join(tmp, "status", "F09.jsonl"),
+        JSON.stringify({ id: "B4", batch: "F09", tier: "T1", state: "queued" }) + "\n",
+      );
+      const shardOnly = runCli(
+        [
+          "file",
+          "id-flag fixture: id held only by a ledger shard",
+          "--location",
+          "apps/api/src/self-test.ts",
+          "--severity",
+          "low",
+          "--id",
+          "B4",
+        ],
+        tmp,
+      );
+      check(
+        "B455: an id held only by a ledger shard row is refused",
+        { code: shardOnly.code, namesId: shardOnly.out.includes("B4") },
+        { code: 1, namesId: true },
+      );
+      // The auto-mint is untouched: max+1 over the union, never the free gap id.
+      cmds.file([
+        "id-flag fixture: auto-mint after a below-max reservation",
+        "--location",
+        "apps/api/src/self-test.ts",
+        "--severity",
+        "low",
+      ]);
+      check(
+        "B455: auto-mint still takes max+1 over the union (B7), not a gap",
+        readCatalogue()
+          .map((r) => r.id)
+          .sort(),
+        ["B1", "B3", "B5", "B6", "B7"],
       );
     } finally {
       if (prevRoot === undefined) delete process.env.BUGS_ROOT;
@@ -9549,6 +9738,288 @@ cmds["self-test"] = () => {
     }
   }
 
+  // B426: a row `prove`n by mistake (mis-tiered, wrong proof) had no lawful way to reach
+  // `already-fixed` — the verb refuses anything but queued/in-flight and `reopen` forces
+  // `regressed`. `--was-proven "<why the proof was wrong>"` is the one explicit opt-in; without
+  // it the old refusal stays word for word, and no new state exists.
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "bugs-self-test-"));
+    try {
+      const fileRow = (title) =>
+        runCli(
+          [
+            "file",
+            title,
+            "--location",
+            "apps/api/src/self-test.ts",
+            "--severity",
+            "low",
+            "--batch",
+            "F01",
+            "--tier",
+            "T1",
+          ],
+          tmp,
+        );
+      fileRow("B426 mis-proven fixture");
+      fileRow("B426 queued fixture");
+      runCli(["sync", "--quiet"], tmp); // baseline: the records mirror the ledger before we move one
+      const rowOf = (id) =>
+        readFileSync(join(tmp, "status", "F01.jsonl"), "utf8")
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .find((r) => r.id === id);
+      const why = "the proof asserted the wrong behaviour; fixed earlier in PR #91";
+      const proved = runCli(
+        ["prove", "B1", "--pr", "90", "--proof", "REG-B1 asserts the wrong thing"],
+        tmp,
+      );
+      const plain = runCli(["already-fixed", "B1", "--pr", "91", "--why", why], tmp);
+      check(
+        "B426: already-fixed on a proven row without --was-proven keeps the old refusal verbatim",
+        { proved: proved.code, code: plain.code, state: rowOf("B1")?.state },
+        { proved: 0, code: 1, state: "proven" },
+      );
+      check(
+        "B426: the refusal text is unchanged",
+        plain.out.includes(
+          'B1 is "proven" — already-fixed only applies to a queued or in-flight row (it is not a replacement for reopen)',
+        ),
+        true,
+      );
+      const shortWas = runCli(
+        ["already-fixed", "B1", "--pr", "91", "--why", why, "--was-proven", "wrong"],
+        tmp,
+      );
+      check(
+        "B426: --was-proven needs a real reason (>=20 chars) and writes nothing when short",
+        {
+          code: shortWas.code,
+          state: rowOf("B1")?.state,
+          namesFlag: /--was-proven/.test(shortWas.out),
+        },
+        { code: 1, state: "proven", namesFlag: true },
+      );
+      const queuedWas = runCli(
+        [
+          "already-fixed",
+          "B2",
+          "--pr",
+          "91",
+          "--why",
+          why,
+          "--was-proven",
+          "the proof was recorded against the wrong tier",
+        ],
+        tmp,
+      );
+      check(
+        "B426: --was-proven on a row that was never proven is refused",
+        { code: queuedWas.code, state: rowOf("B2")?.state },
+        { code: 1, state: "queued" },
+      );
+      const lawful = runCli(
+        [
+          "already-fixed",
+          "B1",
+          "--pr",
+          "91",
+          "--why",
+          why,
+          "--was-proven",
+          "the proof was recorded against the wrong tier",
+        ],
+        tmp,
+      );
+      const after = rowOf("B1");
+      check(
+        "B426: --was-proven moves a proven row to already-fixed, erasing the wrong proof",
+        {
+          code: lawful.code,
+          state: after?.state,
+          pr: after?.pr,
+          proof: after?.proof ?? null,
+          evidence: after?.evidence,
+        },
+        { code: 0, state: "already-fixed", pr: 91, proof: null, evidence: why },
+      );
+      const rec = readFileSync(join(tmp, "bugs", "B1.md"), "utf8");
+      check(
+        "B426: the history line records that the row was proven and why that was wrong",
+        {
+          event: rec.includes("**already-fixed**"),
+          reason: rec.includes("the proof was recorded against the wrong tier"),
+          front: rec.includes("state: already-fixed"),
+        },
+        { event: true, reason: true, front: true },
+      );
+      const mirror = runCli(["sync", "--check"], tmp);
+      check(
+        "B426: after the transition the record still mirrors the ledger",
+        { code: mirror.code, mirrors: /\d+ record\(s\) mirror the ledger/.test(mirror.out) },
+        { code: 0, mirrors: true },
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // B840: `note --section` used to REPLACE the section body, destroying an earlier analyst's text
+  // (it caused a real loss). It now APPENDS under the existing body; a section still holding the
+  // placeholder is replaced by the text; `--replace` is the explicit opt-in for the old behaviour.
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "bugs-self-test-"));
+    const prevRoot = process.env.BUGS_ROOT;
+    process.env.BUGS_ROOT = tmp;
+    try {
+      cmds.file([
+        "note append fixture",
+        "--location",
+        "apps/api/src/self-test.ts",
+        "--severity",
+        "low",
+      ]);
+      const section = (name) =>
+        readRecord("B1").body.match(new RegExp(`## ${name}\\n\\n([\\s\\S]*?)(?=\\n## |$)`))?.[1] ??
+        null;
+      // A fresh record carries the placeholder in every section; seed Summary with one analysis.
+      cmds.note(["B1", "OLD TEXT", "--section", "Summary"]);
+      cmds.note(["B1", "SECOND TEXT", "--section", "Summary"]);
+      check(
+        "B840: note --section appends under the existing body (blank line between)",
+        section("Summary"),
+        "OLD TEXT\n\nSECOND TEXT\n",
+      );
+      cmds.note(["B1", "THIRD $& TEXT", "--section", "Summary"]);
+      check(
+        "B840: a second append keeps every earlier paragraph and $-patterns verbatim",
+        section("Summary"),
+        "OLD TEXT\n\nSECOND TEXT\n\nTHIRD $& TEXT\n",
+      );
+      cmds.note(["B1", "FIRST ANALYSIS", "--section", "Root cause"]);
+      check(
+        "B840: a section still holding the placeholder is replaced, not appended to",
+        section("Root cause"),
+        "FIRST ANALYSIS\n",
+      );
+      cmds.note(["B1", "ONLY THIS", "--section", "Summary", "--replace"]);
+      check(
+        "B840: --replace is the explicit opt-in for the old replace behaviour",
+        section("Summary"),
+        "ONLY THIS\n",
+      );
+      check(
+        "B840: an unrelated section is left alone by every note",
+        section("Root cause"),
+        "FIRST ANALYSIS\n",
+      );
+      const strayReplace = runCli(["note", "B1", "x", "--replace"], tmp);
+      check(
+        "B840: --replace without --section is refused (nothing to replace)",
+        {
+          code: strayReplace.code,
+          namesFlag: /--replace/.test(strayReplace.out),
+          summary: section("Summary"),
+        },
+        { code: 1, namesFlag: true, summary: "ONLY THIS\n" },
+      );
+    } finally {
+      if (prevRoot === undefined) delete process.env.BUGS_ROOT;
+      else process.env.BUGS_ROOT = prevRoot;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // B1193: a row minted from a fixture error could only be noted, never withdrawn. `invalid <id>
+  // --why` closes it in the existing evidence-only terminal state `refuted` (campaign-check and
+  // plane-sync already understand it; no new state value), from queued/in-flight only.
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "bugs-self-test-"));
+    try {
+      const fileRow = (title) =>
+        runCli(
+          [
+            "file",
+            title,
+            "--location",
+            "apps/api/src/self-test.ts",
+            "--severity",
+            "low",
+            "--batch",
+            "F01",
+            "--tier",
+            "T1",
+          ],
+          tmp,
+        );
+      fileRow("B1193 fixture error row");
+      fileRow("B1193 second row");
+      runCli(["sync", "--quiet"], tmp); // baseline: records mirror the ledger before we move one
+      const rowOf = (id) =>
+        readFileSync(join(tmp, "status", "F01.jsonl"), "utf8")
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .find((r) => r.id === id);
+      const why = "minted from a fixture error: the repro row never existed in the tenant";
+
+      const shortWhy = runCli(["invalid", "B1", "--why", "typo"], tmp);
+      check(
+        "B1193: invalid needs a real --why (>=20 chars) and writes nothing when short",
+        {
+          code: shortWhy.code,
+          state: rowOf("B1")?.state,
+          namesWhy: /--why/.test(shortWhy.out),
+          notUnknownCommand: !/unknown command/i.test(shortWhy.out),
+        },
+        { code: 1, state: "queued", namesWhy: true, notUnknownCommand: true },
+      );
+
+      const first = runCli(["invalid", "B1", "--why", why], tmp);
+      const row = rowOf("B1");
+      check(
+        "B1193: invalid closes a queued row in the existing terminal state, keeping the reason",
+        { code: first.code, state: row?.state, evidence: row?.evidence },
+        { code: 0, state: "refuted", evidence: why },
+      );
+      const rec = readFileSync(join(tmp, "bugs", "B1.md"), "utf8");
+      check(
+        "B1193: the record front matter and History carry the withdrawal",
+        {
+          front: rec.includes("state: refuted"),
+          history: rec.includes("**refuted**") && rec.includes(why),
+        },
+        { front: true, history: true },
+      );
+      const mirror = runCli(["sync", "--check"], tmp);
+      check(
+        "B1193: after invalid the records still mirror the ledger (sync --check)",
+        { code: mirror.code, mirrors: /\d+ record\(s\) mirror the ledger/.test(mirror.out) },
+        { code: 0, mirrors: true },
+      );
+
+      const replay = runCli(["invalid", "B1", "--why", why], tmp);
+      check(
+        "B1193: invalid on an already closed row is refused and changes nothing",
+        { code: replay.code, state: rowOf("B1")?.state, namesState: /refuted/.test(replay.out) },
+        { code: 1, state: "refuted", namesState: true },
+      );
+      runCli(
+        ["already-fixed", "B2", "--pr", "92", "--why", "verified fixed upstream in PR #92 already"],
+        tmp,
+      );
+      const afterFixed = runCli(["invalid", "B2", "--why", why], tmp);
+      check(
+        "B1193: invalid on an already-fixed row is refused too",
+        { code: afterFixed.code, state: rowOf("B2")?.state },
+        { code: 1, state: "already-fixed" },
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
   console.log(failures ? `\nself-test: ${failures} FAILURE(S)` : "\nself-test: all checks passed");
   if (failures) process.exit(1);
 };
@@ -10092,7 +10563,7 @@ cmds.render = (args) => {
   );
 
   const stateOf = (r) => r.st?.state ?? "unbatched";
-  const isDone = (r) => ["done", "already-fixed"].includes(stateOf(r));
+  const isDone = (r) => ["done", "already-fixed", "refuted"].includes(stateOf(r));
   const counts = rows.reduce((a, r) => ((a[sev(r)] = (a[sev(r)] || 0) + 1), a), {});
   const open = rows.filter((r) => !isDone(r)).length;
   const analysed = rows.filter((r) => !r.rec.body.includes(UNANALYSED)).length;
