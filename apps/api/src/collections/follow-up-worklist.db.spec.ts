@@ -140,6 +140,15 @@ describeDb(
       expect(page.rows.map((r) => r.invoiceId)).toEqual([old, mid, bigB, bigA, small]);
     });
 
+    it("the 90-day edge: 91 days is the top bucket, 90 and 89 are in 61-90 and order by balance", async () => {
+      const s = await seedTenant("edge90");
+      const d89 = await seedInvoice(s, { key: "d89", total: 300, due: "2026-09-07" });
+      const d90 = await seedInvoice(s, { key: "d90", total: 500, due: "2026-09-06" });
+      const d91 = await seedInvoice(s, { key: "d91", total: 100, due: "2026-09-05" });
+      const page = await followUpWorklist({ db: prisma, policies }, s.tenantId, { now: NOW });
+      expect(page.rows.map((r) => r.invoiceId)).toEqual([d91, d90, d89]);
+    });
+
     it("Due soon excludes paid invoices (B1513): a covered invoice with a stale status is not in the window", async () => {
       const s = await seedTenant("duesoon");
       const owes = await seedInvoice(s, {

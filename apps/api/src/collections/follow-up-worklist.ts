@@ -9,7 +9,7 @@ import { FOLLOW_UP_DAILY_BATCH_VALUES } from "../policy/policy-registry";
 /**
  * W-1490 PR-A1: the Follow up worklist reader. One paged SQL read of the tenant's OVERDUE invoices that still owe, in the
  * order staff chase them:
- *   1. how late: 90+ days, then 61-90, then 31-60, then 1-30;
+ *   1. how late: over 90 days, then 61-90, then 31-60, then 1-30;
  *   2. the higher open balance first;
  *   3. the older due date first;
  *   4. the id (a stable page order).
@@ -77,7 +77,7 @@ export async function followUpWorklist(
            AND "i"."dueDate" < ${today}::date
            AND ${balanceDueSql("i")}
       ) "w"
-      ORDER BY CASE WHEN "w"."days" >= 90 THEN 4 WHEN "w"."days" >= 61 THEN 3 WHEN "w"."days" >= 31 THEN 2 ELSE 1 END DESC,
+      ORDER BY CASE WHEN "w"."days" > 90 THEN 4 WHEN "w"."days" >= 61 THEN 3 WHEN "w"."days" >= 31 THEN 2 ELSE 1 END DESC,
                "w"."balance" DESC, "w"."dueDate" ASC, "w"."id" ASC
       LIMIT ${limit + 1} OFFSET ${offset}`,
   )) as Array<{
