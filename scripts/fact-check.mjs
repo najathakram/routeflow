@@ -50,6 +50,12 @@ const BRANCH_SHAPE_RE = /^[^/]+\/.*[\d-]/;
 const HEADER_LEAD_RE = /^\s*(?:[-*•]\s+)?(?:(?:Lead|Coordinator|SA|Lane)\b:?\s+|[\w-]+:\s+)?$/;
 const DATED_RE = /(?:\d{2}-\d{2}\s*|T)$/;
 const RANGE_END_RE = /\d{2}:\d{2}Z?\s*[-–]\s*$/;
+// A time cued as a schedule is a plan, not a claim about now: "the 13:00Z slot", "at 13:00Z daily", "13:00Z sitting".
+// The cue can sit after the time (slot, sitting, daily, nightly, cron, every day) or right before it (slot at, daily at).
+const SCHEDULE_AFTER_RE =
+  /^\s*(?:slot|sitting|daily|nightly|cron|every\s+day|each\s+day|window|batch)\b/i;
+const SCHEDULE_BEFORE_RE =
+  /\b(?:slot|sitting|daily|nightly|cron|scheduled|schedule)\b[^.\n]{0,20}$/i;
 const LANDED_RE = /\b(?:merged|landed|deleted|squashed)\b/i;
 
 const isSha = (t) => /\d/.test(t) && /[a-f]/.test(t) && !/^\d+e\d+$/.test(t);
@@ -109,6 +115,9 @@ export function extractTokens(text) {
       const before = c.line.slice(0, c.lineOffset + m.index);
       // Dates and range ends are never "now" claims; a line's own header stamp always is; elsewhere deadlines skip.
       if (DATED_RE.test(before) || RANGE_END_RE.test(before)) continue;
+      // A schedule cue exempts the time even on a header line; "it is 13:00Z" and "now 13:00Z" keep their check.
+      const after = c.line.slice(c.lineOffset + m.index + m[0].length);
+      if (SCHEDULE_AFTER_RE.test(after) || SCHEDULE_BEFORE_RE.test(before)) continue;
       const header = HEADER_LEAD_RE.test(before);
       const lastWords = before.trim().split(/\s+/).slice(-3).join(" ");
       if (!header && DEADLINE_RE.test(lastWords)) continue;
