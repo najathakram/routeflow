@@ -34,7 +34,8 @@ export function validateRows(rows, seedMap) {
       throw new Error(`row ${name}: surface ${row.surface} is not supported yet`);
     const path = row.path.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
       if (!(key in seedMap)) throw new Error(`row ${name}: unknown seed token {seed.${key}}`);
-      return seedMap[key];
+      // A string value is a literal; an object entry (scripts/beta/seed-map.json) is looked up after the seed, so the token stays.
+      return typeof seedMap[key] === "string" ? seedMap[key] : `{seed.${key}}`;
     });
     if (!path.startsWith("/")) throw new Error(`row ${name}: path must start with /`);
     for (const step of row.steps ?? []) {
@@ -45,5 +46,13 @@ export function validateRows(rows, seedMap) {
         );
     }
     return { ...row, path, surface: "web", steps: row.steps ?? [] };
+  });
+}
+
+/** Fills `{seed.key}` from resolved ids; a key with no id throws naming it. */
+export function substitutePath(p, ids) {
+  return p.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
+    if (!ids[key]) throw new Error(`seed key ${key} did not resolve`);
+    return ids[key];
   });
 }
