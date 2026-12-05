@@ -208,10 +208,11 @@ describeDb(
     }, 120_000);
 
     afterAll(async () => {
-      for (const tenantId of createdTenantIds) {
-        // eslint-disable-next-line no-await-in-loop
-        await cleanupTenant(tenantId).catch(() => undefined); // never masks a test's own result
-      }
+      // one after another, never masking a test's own result
+      await [...createdTenantIds].reduce(
+        (prev, tenantId) => prev.then(() => cleanupTenant(tenantId).catch(() => undefined)),
+        Promise.resolve<unknown>(undefined),
+      );
       await prisma?.$disconnect();
     }, 120_000);
 
