@@ -1,4 +1,4 @@
-import { escapeRegExp, nextSplitIndex, pickRootNumber } from "./split-number";
+import { escapeRegExp, nextSplitIndex, nextSplitNumber, pickRootNumber } from "./split-number";
 
 const row = (id: string, invoiceNumber: string, status = "SENT", t = 0) => ({
   id,
@@ -24,6 +24,24 @@ describe("nextSplitIndex (T12)", () => {
 });
 
 describe("pickRootNumber", () => {
+  it("a mixed regulated order's base and -R1 share a createdAt: the root is the base whatever the ids say (R-2017)", () => {
+    const t = 7;
+    expect(
+      pickRootNumber([
+        row("a", "INV-2026-0042-R1", "SENT", t),
+        row("z", "INV-2026-0042", "SENT", t),
+      ]),
+    ).toBe("INV-2026-0042");
+    expect(
+      pickRootNumber([
+        row("z", "INV-2026-0042-R1", "SENT", t),
+        row("a", "INV-2026-0042", "SENT", t),
+      ]),
+    ).toBe("INV-2026-0042");
+  });
+  it("a root that is only a -R sibling is stripped to its base", () => {
+    expect(pickRootNumber([row("a", "INV-2026-0042-R1", "SENT", 1)])).toBe("INV-2026-0042");
+  });
   it("is the first invoice by createdAt then id, whatever its status", () => {
     expect(
       pickRootNumber([row("b", "INV-2026-0002", "SENT", 5), row("a", "INV-2026-0001", "SENT", 1)]),
@@ -37,5 +55,14 @@ describe("pickRootNumber", () => {
     expect(
       pickRootNumber([row("a", "INV-2026-0001", "VOID", 1), row("b", "INV-2026-0007", "SENT", 2)]),
     ).toBe("INV-2026-0007");
+  });
+});
+
+describe("nextSplitNumber without a tenant (N1)", () => {
+  it("returns null and reads nothing, rather than reading unscoped", async () => {
+    const db = { invoice: { findMany: jest.fn() } };
+    expect(await nextSplitNumber(db, null, "o1")).toBeNull();
+    expect(await nextSplitNumber(db, undefined, "o1")).toBeNull();
+    expect(db.invoice.findMany).not.toHaveBeenCalled();
   });
 });

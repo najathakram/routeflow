@@ -29,7 +29,10 @@ const isBaseNumber = (n: string): boolean => !SUB_NUMBER.test(n) && !R_SIBLING.t
  */
 export function pickRootNumber(rows: readonly SplitProbeRow[]): string | null {
   const sorted = [...rows].sort(
-    (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1),
+    (a, b) =>
+      a.createdAt.getTime() - b.createdAt.getTime() ||
+      Number(R_SIBLING.test(a.invoiceNumber)) - Number(R_SIBLING.test(b.invoiceNumber)) || // a tie: base before its -R sibling
+      (a.id < b.id ? -1 : 1),
   );
   if (!sorted.length || sorted.every((r) => r.status === InvoiceStatus.VOID)) return null;
   let root = 0;
@@ -37,7 +40,7 @@ export function pickRootNumber(rows: readonly SplitProbeRow[]): string | null {
     const earlierAllVoid = sorted.slice(0, i).every((r) => r.status === InvoiceStatus.VOID);
     if (earlierAllVoid && isBaseNumber(sorted[i].invoiceNumber)) root = i;
   }
-  return sorted[root].invoiceNumber;
+  return sorted[root].invoiceNumber.replace(R_SIBLING, ""); // never a -R sibling as the root
 }
 
 /** 1 + the highest n among `<root>-<n>` and `<root>-<n>-R<i>`; the root is matched literally. */
@@ -60,7 +63,8 @@ export async function nextSplitNumber(
   tenantId: string | null | undefined,
   orderId: string,
 ): Promise<string | null> {
-  const scope = tenantId ? { tenantId } : {};
+  if (!tenantId) return null; // never read unscoped: no tenant means no split, the caller reserves a base as before
+  const scope = { tenantId };
   const rows: SplitProbeRow[] = await db.invoice.findMany({
     where: { orderId, ...scope },
     select: { id: true, invoiceNumber: true, status: true, createdAt: true },
