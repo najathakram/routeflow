@@ -5,7 +5,6 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { isDayClosedRefusal } from "@/lib/day-closed-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 import {
-  useDeleteInvoicePayment,
   useRecordInvoicePayment,
   useRecordPaymentStandalone,
   useSetCheckStatus,
@@ -64,7 +63,8 @@ const HOOKS: Array<[string, () => { mutate: (v: any, o?: any) => void }]> = [
   // already carried the meta before this row; pinned with the rest so the set stays whole
   ["useRecordInvoicePayment", () => useRecordInvoicePayment()],
   ["useUpdateInvoicePayment", () => useUpdateInvoicePayment()],
-  ["useDeleteInvoicePayment", () => useDeleteInvoicePayment()],
+  // useDeleteInvoicePayment owns EVERY refusal (R-1311 ruling (a): localErrorToast is `true`, not this
+  // predicate); its closed-day case is pinned in delete-invoice-payment.one-toast.test.ts.
   ["useSetCheckStatus", () => useSetCheckStatus()],
 ];
 

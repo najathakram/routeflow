@@ -22,6 +22,7 @@ function harness(ret: any) {
       findMany: jest.fn().mockResolvedValue([]),
     },
     orderItem: { findMany: jest.fn().mockResolvedValue([LINE]) },
+    stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
     // SA-1420: the receive reads the refund's own order view; no invoice = the evidence gap alone
     order: { findUnique: jest.fn().mockResolvedValue({ id: ORDER, invoices: [], lineItems: [] }) },
     deliveryMutation: {
@@ -74,7 +75,9 @@ describe("B1458 receive freezes the split and reverses the billed part only", ()
       const h = harness(truck(2, role));
       await h.svc.receive("r1", "operator-user", { restock: false });
       expect(h.updates).toEqual([]);
-      expect(h.tx.orderItem.findMany).not.toHaveBeenCalled();
+      // B1531b ruling 3: the office receive reads the lines (a product with NO live line is frozen for every role); P has a
+      // live line, so nothing else is read and nothing is frozen
+      expect(h.tx.returnItem.findMany).not.toHaveBeenCalled();
       expect([...h.ledger.reverseReturnEntries.mock.calls[0][0].returnedByProduct]).toEqual([
         ["P", 2],
       ]);

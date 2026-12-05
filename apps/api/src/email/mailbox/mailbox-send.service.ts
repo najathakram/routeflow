@@ -54,6 +54,8 @@ export interface MailboxSendParams {
   attachments?: { filename: string; content: Buffer; contentType?: string }[];
   /** W-1286 (SA-1202 C4'): extra MIME headers: the per-send `X-Delivery-Ref` of a recorded send. Absent = none. */
   headers?: Record<string, string>;
+  /** IF-8a: visible CC addresses, already checked by EmailService.send. Absent = none. */
+  cc?: string[];
 }
 
 export interface MailboxSendResult {
@@ -427,12 +429,14 @@ export class MailboxSendService {
     replyTo?: string;
     attachments?: { filename: string; content: Buffer; contentType?: string }[];
     headers?: Record<string, string>;
+    cc?: string[];
   }): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const composer = new MailComposer({
         ...(opts.headers ? { headers: opts.headers } : {}),
         from: opts.from,
         to: opts.to,
+        ...(opts.cc?.length ? { cc: opts.cc } : {}),
         subject: opts.subject,
         html: opts.html,
         text: opts.text,
@@ -498,6 +502,7 @@ export class MailboxSendService {
           replyTo: params.replyTo,
           attachments: params.attachments,
           headers: params.headers,
+          ...(params.cc?.length ? { cc: params.cc } : {}),
         });
       } catch (err: any) {
         this.logger.error(

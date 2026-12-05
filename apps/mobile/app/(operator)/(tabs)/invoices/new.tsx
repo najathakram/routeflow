@@ -26,6 +26,7 @@ import {
   useAdminCustomer,
   useAdminCustomers,
   useBusinessSettings,
+  useInvoiceSettings,
 } from "../../../../lib/api/admin";
 import { useProductCategories } from "../../../../lib/api/products";
 import { useProductSearch } from "../../../../lib/use-product-search";
@@ -125,13 +126,21 @@ import {
   DEFAULT_TERMS,
   ISO_DATE,
   TERM_CHIPS,
+  afterDueDateTyped,
+  defaultTermsFor,
+  dueDateAfterIssueChange,
   dueDateFor,
+  plainInvoiceTermsFields,
   todayPlusDays,
 } from "../../../../lib/invoice-terms";
 import { MoneyTextInput } from "../../../../components/MoneyTextInput";
 import { alertInfo, chooseAction, confirm } from "../../../../lib/confirm";
 import { createSaleAttemptKey } from "../../../../lib/sale-attempt-key";
 import {
+  INVOICE_CREATE_KEY_REUSED_COPY,
+  INVOICE_REPLAY_TARGET_REMOVED_COPY,
+  isInvoiceCreateKeyReused,
+  isInvoiceReplayTargetRemoved,
   SALE_RECOVERY_COPY,
   saleRecovery,
   type SaleRecovery,
@@ -513,6 +522,19 @@ function InvoiceComposer({
   const customerQuery = useAdminCustomer(customerId);
   const { data: pickedCustomer } = customerQuery;
   const isTaxExempt = !!pickedCustomer?.isTaxExempt;
+  // C-9: open on the term the server itself would pick (the customer's default, else the business default), as web
+  // does, so a Net 15 customer is not billed Net 30. Never over a term the operator picked or a due date they typed.
+  const { data: invoiceSettings } = useInvoiceSettings();
+  const seededTerms = defaultTermsFor(
+    pickedCustomer?.defaultPaymentTerms,
+    invoiceSettings?.defaultTerms,
+  );
+  useEffect(() => {
+    if (touchedTerms || touchedDueDate) return;
+    setTerms(seededTerms);
+    setDueDate(dueDateFor(issueDate, seededTerms));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-seed only when the defaults resolve
+  }, [seededTerms]);
   // Customer pricing (parity with NewOrderScreen/web): per-product tier
   // overrides first, then the customer's own tier ladder. Without this the
   // invoice builder billed LIST to everyone.
@@ -1309,11 +1331,13 @@ function InvoiceComposer({
 
   const onIssueDateChange = (v: string) => {
     setIssueDate(v);
-    if (ISO_DATE.test(v)) setDueDate(dueDateFor(v, terms));
+    setDueDate(dueDateAfterIssueChange(v, terms, dueDate));
   };
 
   const onDueDateChange = (v: string) => {
-    setDueDate(v);
+    const next = afterDueDateTyped(v);
+    setTerms(next.terms);
+    setDueDate(next.dueDate);
     setTouchedDueDate(true);
   };
 
@@ -1526,10 +1550,11 @@ function InvoiceComposer({
         ...(issueTrim && issueTrim !== todayPlusDays(0) ? { orderDate: issueTrim } : {}),
         // No dueDate: gate rule 4 (lib/sale-mode.ts) makes sale mode
         // ineligible the moment the operator touches Due date or Terms, so an
-        // eligible sale's `dueDate` is always this screen's hardcoded Net-30
-        // default. Sending it would override the tenant's configured
-        // `invoice.defaultTerms` with a date nobody chose (and put a free-text
-        // field on the wire ahead of this path's ISO_DATE check).
+        // eligible sale's term is the seeded default (C-9), which the server's
+        // own resolveDefaultTerms (customer term, else `invoice.defaultTerms`)
+        // applies to the sale's invoice anyway. Sending
+        // a date would put a free-text field on the wire ahead of this path's
+        // ISO_DATE check.
       };
       lastSaleRef.current = saleDto;
       postSale(saleDto);
@@ -1590,8 +1615,7 @@ function InvoiceComposer({
       rw.attach({
         customerId,
         items: payload,
-        dueDate,
-        terms,
+        ...plainInvoiceTermsFields(terms, dueDate),
         send,
         ...(issueTrim ? { issueDate: issueTrim } : {}),
         ...(invDiscount && invDiscount > 0 ? { discount: invDiscount } : {}),
@@ -1609,6 +1633,10 @@ function InvoiceComposer({
           const keptId = keptDraftInvoiceId(err);
           if (keptId) return void onKeptDraft(keptId, err);
           if (unitNotOfferedCode(err)) return void onUnitNotOffered("Couldn't create invoice");
+          if (isInvoiceCreateKeyReused(err))
+            return alertInfo("Invoice already saved", INVOICE_CREATE_KEY_REUSED_COPY); // IF-1a
+          if (isInvoiceReplayTargetRemoved(err))
+            return alertInfo("Couldn't create invoice", INVOICE_REPLAY_TARGET_REMOVED_COPY); // R-633d
           alertInfo(
             "Couldn't create invoice",
             safeTextErrorCopy(err) ?? err?.response?.data?.message ?? err?.message ?? "Try again.",

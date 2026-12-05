@@ -140,6 +140,7 @@ import {
   withImportPackReading,
 } from "./import-pack-reading";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { skipDeniedGatedColumns } from "./import-gated-columns";
@@ -1614,6 +1615,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: existing.id },
                 data: { status, dueDate, paidAt },
@@ -1706,6 +1710,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: prior.id },
                 data: { status, dueDate, paidAt },
@@ -3025,7 +3032,10 @@ export class ImportService {
           if (
             priceAnchored &&
             "pricePerUnit" in changes &&
-            packChangedSinceExport(parsed.values.unitsPerBox, existing.unitsPerBox)
+            packChangedSinceExport(
+              parsed.values.unitsPerBox,
+              changes.unitsPerBox ?? existing.unitsPerBox,
+            ) // R-1128: pack after this row
           ) {
             delete changes.pricePerUnit; // the price only; the row's other cells still apply
             rowWarnings.push(PRICE_PACK_CHANGED_WARNING);

@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useBarHeight } from "./use-bar-height";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -14,9 +13,6 @@ import {
   Eye,
   ChevronRight,
   Download,
-  FileText,
-  ShoppingCart,
-  Receipt,
   Check,
 } from "lucide-react";
 import { Button, Card, Input, useToast, cn, badgeStatusLabel } from "@routeflow/ui/web";
@@ -62,7 +58,11 @@ import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
-import type { UnknownSale } from "@routeflow/types/sale-attempt";
+import {
+  invoiceCreateKeyCopy,
+  isInvoiceCreateKeyReused,
+  type UnknownSale,
+} from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
@@ -80,6 +80,7 @@ import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-l
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
+import { InvoiceBasisChooser, useInvoiceStartBasis } from "./_components/InvoiceBasisChooser";
 import { dateIfNotToday } from "@/lib/counter-order-date";
 import { CounterDateChip } from "../../orders/_components/CounterDateChip";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
@@ -145,6 +146,7 @@ import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { checkDraftReferences } from "./invoice-draft-restore";
+import { useClearableText } from "@/lib/use-clearable-text";
 import {
   DRAFT_CANCELLED_COPY,
   InvoiceDraftBanner,
@@ -529,75 +531,6 @@ function lineTotal(item: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(item));
 }
 
-// ─── Basis chooser ────────────────────────────────────────────────────────────
-// Every invoice should sit on top of an order. The chooser makes the operator
-// pick the basis up front so an order always exists (except the explicit "other
-// charge" exception).
-
-function InvoiceBasisChooser({
-  onPick,
-}: {
-  onPick: (basis: "existing" | "newSale" | "standalone") => void;
-}) {
-  const options = [
-    {
-      key: "existing" as const,
-      icon: FileText,
-      title: "Bill an existing order",
-      desc: "Pick an order you already took for this customer.",
-    },
-    {
-      key: "newSale" as const,
-      icon: ShoppingCart,
-      title: "New sale",
-      desc: "Add products now — delivered today, or billed before delivery.",
-    },
-  ];
-  return (
-    <div className="pb-24">
-      <div className="mx-auto max-w-2xl space-y-5 p-6">
-        <Link
-          href="/invoices"
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" /> Invoices
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold text-navy">Create an invoice</h1>
-          <p className="mt-1 text-sm text-navy/70">What is this invoice for?</p>
-        </div>
-        <div className="space-y-3">
-          {options.map((o) => (
-            <button
-              key={o.key}
-              type="button"
-              onClick={() => onPick(o.key)}
-              className="flex w-full items-center gap-4 rounded-xl border border-surface-border bg-white p-4 text-left transition-colors hover:border-brand-400 hover:bg-brand-50/40"
-            >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
-                <o.icon className="h-5 w-5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-navy">{o.title}</span>
-                <span className="block text-sm text-navy/70">{o.desc}</span>
-              </span>
-              <ChevronRight className="h-5 w-5 shrink-0 text-navy/40" />
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => onPick("standalone")}
-          className="flex items-center gap-2 pt-1 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <Receipt className="h-4 w-4" />
-          Other charge (a fee or correction with no order)
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // ─── Bill an existing order ─────────────────────────────────────────────────────
 
 function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
@@ -825,6 +758,7 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<"existing" | "newSale" | "standalone" | null>(null);
+  const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
   const [deliveredNow, setDeliveredNow] = React.useState(true);
@@ -912,8 +846,8 @@ export default function NewInvoicePage() {
     rowRefs.current.get(scrollToKey)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     setScrollToKey(null);
   }, [scrollToKey, items]);
-  const [notes, setNotes] = React.useState("");
-  const [termsText, setTermsText] = React.useState("");
+  const [notes, setNotes, notesWire] = useClearableText(); // B1579
+  const [termsText, setTermsText, termsWire] = useClearableText();
   // Deposit schedule — deliberately minimal (Tier 1), standalone invoices only:
   // CreateSaleDto has no deposit fields, so this never applies to a "new sale".
   const [depositOpen, setDepositOpen] = React.useState(false);
@@ -1765,7 +1699,7 @@ export default function NewInvoicePage() {
       // dropdown value here was overwriting tenant defaults with "Net 30",
       // making the configured Terms & Conditions invisible on every new
       // invoice. The dropdown's effect is preserved via dueDate above.
-      terms: termsText.trim() || undefined,
+      terms: termsWire(),
       // The structured "Net 30"-style label — distinct from `terms` above.
       // Always agrees with the dueDate above: picking a term derives the date,
       // and hand-typing a date clears the term, so the two can never disagree.
@@ -1788,7 +1722,7 @@ export default function NewInvoicePage() {
           ? { overrideReason: it.overrideReason.trim() }
           : {}),
       })),
-      notes: notes.trim() || undefined,
+      notes: notesWire(),
       referenceNumber: reference.trim() || undefined,
       subject: subject.trim() || undefined,
       // Map adjustment to discount (negative = reduce price) or shippingFee (positive = surcharge)
@@ -1858,7 +1792,10 @@ export default function NewInvoicePage() {
       toast({
         title: "Couldn't build preview",
         description:
-          staleCopy(err) ?? unitRefusal(err, lines) ?? "Check your inputs and try again.",
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          "Check your inputs and try again.",
         variant: "error",
       });
     } finally {
@@ -1901,7 +1838,11 @@ export default function NewInvoicePage() {
       if (rw.handle(err, () => handleDownload(lines))) return; // row 510
       toast({
         title: "Couldn't generate PDF",
-        description: staleCopy(err) ?? unitRefusal(err, lines) ?? "Please try again.",
+        description:
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          "Please try again.",
         variant: "error",
       });
     } finally {
@@ -1982,7 +1923,7 @@ export default function NewInvoicePage() {
       // The delivery-date picker: replaces deliveredNow's binary on the server
       // (deliveredNow above is still sent for backward compat with older callers).
       ...(deliveredOn ? { deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
-      notes: notes.trim() || undefined,
+      notes: notesWire(),
       ...(adjustment < 0 ? { discountAmount: Math.abs(adjustment) } : {}),
       ...(backdatedTo ? { orderDate: backdatedTo } : {}),
       // Only post a due date some term actually produced: the operator's
@@ -1990,7 +1931,7 @@ export default function NewInvoicePage() {
       // Otherwise this page's provisional +30 would override the server's
       // resolveDefaultTerms() with a date nobody chose.
       ...((terms || dueDateEditedRef.current) && dueDate ? { dueDate } : {}),
-      ...(termsText.trim() ? { terms: termsText.trim() } : {}),
+      terms: termsWire(),
       // Structured "Net 30"-style label — orders.ts's CreateSaleDto isn't
       // part of this package's file set, so the API-supported field is sent
       // via a local cast rather than widening that shared type here.
@@ -2126,6 +2067,18 @@ export default function NewInvoicePage() {
           router.push(`/invoices/${keptId}`);
           return;
         }
+        // IF-1a R-633d2: the create key's outcome is fixed copy. The 409 means the key's first invoice WAS saved, so
+        // never "try again" (that creates a second one); the 410 means that invoice was voided or deleted.
+        const keyCopy = invoiceCreateKeyCopy(err);
+        if (keyCopy) {
+          const saved = isInvoiceCreateKeyReused(err);
+          toast({
+            title: saved ? "Invoice already saved" : "Failed to create invoice",
+            description: keyCopy,
+            variant: saved ? "warning" : "error",
+          });
+          return;
+        }
         toast({
           title: "Failed to create invoice",
           description:
@@ -2184,13 +2137,13 @@ export default function NewInvoicePage() {
         )}
       >
         {draftBanner}
-        {/* Back to the basis chooser */}
+        {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         <button
           onClick={() => setBasis(null)}
           className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
-          Change
+          {saleStart && isSale ? "Bill an existing order / Other charge" : "Change"}
         </button>
 
         <h1 className="text-2xl font-bold text-navy">{isSale ? "New sale" : "Other charge"}</h1>
@@ -3194,7 +3147,7 @@ export default function NewInvoicePage() {
                   loading={createSale.isPending}
                   disabled={createSale.isPending || saleLocked || priceBlocked}
                 >
-                  Create sale &amp; invoice
+                  {saleStart ? "Create invoice" : "Create sale & invoice"}
                 </WriteButton>
               ) : (
                 // Deliver later → only create the draft. It mirrors the order and

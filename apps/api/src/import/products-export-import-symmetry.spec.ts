@@ -240,6 +240,21 @@ describe("products export <-> products import symmetry (B1567 PR-3, Q5-O2)", () 
       expect(out.rows[0].changes).not.toHaveProperty("pricePerUnit");
     });
 
+    it("R-1128 F1: a row that ADDS a pack keeps its Price per unit; the pack is never written alone", async () => {
+      catalog([{ ...stored, unitsPerBox: null, unit: "each", pricePerUnit: 1.5, priceTier2: 1.5 }]);
+
+      const out = await service.importProducts(
+        exportRow(colaCells({ "Units per case": "24", "Price per unit": "36.00", Unit: "each" })),
+        "user-1",
+      );
+
+      expect(productsService.update).toHaveBeenCalledTimes(1);
+      const data = productsService.update.mock.calls[0][1];
+      // r2-b's run before the fix: { unitsPerBox: 24, packReading: "piece" }, the price dropped.
+      expect(data).toEqual({ unitsPerBox: 24, packReading: "piece", pricePerUnit: 36 });
+      expect(out.warnings.join("\n")).not.toContain("pack changed since this export");
+    });
+
     it("a plain Rate column is not pack-anchored (only the export's Price per unit is)", async () => {
       catalog([{ ...stored, unitsPerBox: 24 }]);
 

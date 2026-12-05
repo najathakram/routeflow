@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsNumber, IsString, Min } from "class-validator";
+import { IsISO8601, IsNotEmpty, IsNumber, IsString, Min } from "class-validator";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
 /**
@@ -8,6 +8,8 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 export class ApplyCreditNoteDto {
   @IsString() @IsNotEmpty() invoiceId!: string;
   @IsOptionalNotNull() @IsNumber() @Min(0.01) amount?: number;
+  /** IF-2c0: the invoice's updatedAt as the caller saw it; a mismatch under the lock is 409 INVOICE_STALE. */
+  @IsOptionalNotNull() @IsISO8601() expectedInvoiceUpdatedAt?: string;
 }
 
 /** #2416: POST /credit-notes/:id/unapply, the same invoiceId guard. */

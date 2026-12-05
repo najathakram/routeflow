@@ -110,7 +110,8 @@ const TABLE: Record<string, Row> = {
   [f("customers/customers.service.ts", "CustomersService.mergeCustomers")]: X(
     "re-points existing estimate / recurring / advance rows from a loaded source customer to a loaded target customer; both come from tenant-scoped reads",
   ),
-  [f("invoices/invoices.service.ts", "InvoicesService.recordDeliveryPaymentInTx")]: X(
+  // W-1503 A4: moved from InvoicesService.recordDeliveryPaymentInTx.
+  [f("invoices/delivery-payment-writer.ts", "recordDeliveryPayment")]: X(
     "the customer is read off the delivered order the route already loaded, never from a request body",
   ),
   [f("inventory/inventory.service.ts", "InventoryService.createVariantRowInTx")]: X(
@@ -147,7 +148,7 @@ const TABLE: Record<string, Row> = {
     ["routeRunStopIds"],
     {
       via: [
-        f("returns/inline-returns.service.ts", "InlineReturnsService.capture"),
+        f("returns/inline-returns.service.ts", "InlineReturnsService.captureCore"),
         f("returns/inline-returns.service.ts", "InlineReturnsService.preflightCapture"),
         f("returns/inline-returns.service.ts", "InlineReturnsService.preflightNewOrderReturn"),
       ],
@@ -242,6 +243,20 @@ function functionsOf(sf: ts.SourceFile, rel: string): Fn[] {
 /** Guarded fields written by Prisma writes inside `fn` (model.field). */
 export function guardedWrites(fn: ts.Node): string[] {
   const hits = new Set<string>();
+  const scanArg = (model: string, arg: ts.Node | undefined) => {
+    const fields = FIELDS[model];
+    if (!fields || !arg) return;
+    const inArg = (m: ts.Node) => {
+      if (
+        (ts.isPropertyAssignment(m) || ts.isShorthandPropertyAssignment(m)) &&
+        fields.includes(m.name.getText())
+      ) {
+        hits.add(`${model}.${m.name.getText()}`);
+      }
+      ts.forEachChild(m, inArg);
+    };
+    inArg(arg);
+  };
   const walkNode = (n: ts.Node) => {
     if (
       ts.isCallExpression(n) &&
@@ -249,21 +264,11 @@ export function guardedWrites(fn: ts.Node): string[] {
       WRITE_OPS.has(n.expression.name.text) &&
       ts.isPropertyAccessExpression(n.expression.expression)
     ) {
-      const model = n.expression.expression.name.text;
-      const fields = FIELDS[model];
-      if (fields && n.arguments[0]) {
-        const inArg = (m: ts.Node) => {
-          if (
-            (ts.isPropertyAssignment(m) || ts.isShorthandPropertyAssignment(m)) &&
-            fields.includes(m.name.getText())
-          ) {
-            hits.add(`${model}.${m.name.getText()}`);
-          }
-          ts.forEachChild(m, inArg);
-        };
-        inArg(n.arguments[0]);
-      }
+      scanArg(n.expression.expression.name.text, n.arguments[0]);
     }
+    // W-1504 PR-3a: the one advance create door, createAdvanceInTx(tx, data, audit), writes `data` to advancePayment
+    if (ts.isCallExpression(n) && /\bcreateAdvanceInTx$/.test(n.expression.getText()))
+      scanArg("advancePayment", n.arguments[1]);
     ts.forEachChild(n, walkNode);
   };
   walkNode(fn);
@@ -417,12 +422,12 @@ describe("tenant-ref writers inventory (681, SA-936 MUST 6)", () => {
     };
 
     it("captureInTx / captureAndIssueInTx are called only by the three listed paths", () => {
-      // capture: the standalone entry (proves the stop itself); captureAndIssueInTx: reaches captureInTx for the order
+      // captureCore: the standalone entry (proves the stop itself; capture() is its thin wrapper that adds the PR-3d save-time pass); captureAndIssueInTx: reaches captureInTx for the order
       // glue; applyInlineReturnInTx: the order create / edit glue, reached only behind the entries pinned next.
       expect(callersOf(["captureInTx", "captureAndIssueInTx"])).toEqual(
         [
           f("orders/order-inline-return.ts", "applyInlineReturnInTx"),
-          f("returns/inline-returns.service.ts", "InlineReturnsService.capture"),
+          f("returns/inline-returns.service.ts", "InlineReturnsService.captureCore"),
           f("returns/inline-returns.service.ts", "InlineReturnsService.captureAndIssueInTx"),
         ].sort(),
       );
@@ -472,6 +477,12 @@ describe("tenant-ref writers inventory (681, SA-936 MUST 6)", () => {
         "class A { m() { return this.prisma.estimate.create({ data: { items: { create: [{ productId }] } } }); } }",
       );
       expect(guardedWrites(fn)).toEqual(["estimate.productId"]);
+    });
+    it("reads the one advance create door's data argument (W-1504 PR-3a)", () => {
+      const fn = fnOf(
+        "class A { m(tx) { return createAdvanceInTx(tx, { customerId }, { refs: [] }); } }",
+      );
+      expect(guardedWrites(fn)).toEqual(["advancePayment.customerId"]);
     });
     it("ignores a field of an unlisted model and a bare mention in a comment or string", () => {
       const fn = fnOf(

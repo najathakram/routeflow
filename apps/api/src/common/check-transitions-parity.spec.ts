@@ -63,19 +63,22 @@ describe("regression: CHECK_TRANSITIONS is no longer hand-mirrored at web/mobile
 });
 
 describe("regression: the API never hand-mirrors CHECK_TRANSITIONS as a local object literal either", () => {
-  it("invoices.service.ts declares no local CHECK_TRANSITIONS object literal", () => {
-    const text = fs.readFileSync(
-      path.join(REPO_ROOT, "apps/api/src/invoices/invoices.service.ts"),
-      "utf8",
-    );
+  // hygiene C1b: setCheckStatus (the table's one API reader) moved to invoice-payments.ts, so the
+  // regression reads both the service and the new home.
+  it.each([
+    "apps/api/src/invoices/invoices.service.ts",
+    "apps/api/src/invoices/invoice-payments.ts",
+  ])("%s declares no local CHECK_TRANSITIONS object literal", (relPath) => {
+    const text = fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
     expect(LOCAL_DECLARATION_RE.test(text)).toBe(false);
   });
 });
 
 describe("API mirror: apps/api/src/common/check-transitions.ts stays value-equal to the canonical export", () => {
-  it("invoices.service.ts imports CHECK_TRANSITIONS from the API-local mirror, not @routeflow/types", () => {
+  // hygiene C1b: moved to invoice-payments.ts (setCheckStatus, the import's one user, moved there).
+  it("invoice-payments.ts imports CHECK_TRANSITIONS from the API-local mirror, not @routeflow/types", () => {
     const text = fs.readFileSync(
-      path.join(REPO_ROOT, "apps/api/src/invoices/invoices.service.ts"),
+      path.join(REPO_ROOT, "apps/api/src/invoices/invoice-payments.ts"),
       "utf8",
     );
     expect(importsSharedTable(text)).toBe(false);

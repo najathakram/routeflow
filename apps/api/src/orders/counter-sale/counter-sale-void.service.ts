@@ -31,6 +31,7 @@ import { tenantDayWindow } from "./counter-sale-void-window";
 import { registerKeyOfOrder } from "../../returns/counter-close-lock";
 import { counterCloseShared } from "./counter-tender-window";
 import { isCounterTenderRow, isForeignPaymentRow } from "./counter-tender-row";
+import { paymentAuditActor } from "../../invoices/payment-audit";
 
 /** The void only ever sees a counter-sale order (step 1 refuses any other): the kind the tender predicate must be told. */
 const COUNTER_ORDER = { counterSale: true } as const;
@@ -267,7 +268,10 @@ export class CounterSaleVoidService {
     // `after` below, is what the dashboards refresh on; the office invoice void emits no invoice event either.)
     const discardedInvoiceEvents = new AfterCommit();
     for (const p of tender)
-      await this.invoices.voidPaymentInTx(tx, discardedInvoiceEvents, p.invoiceId, p.id, tz);
+      await this.invoices.voidPaymentInTx(tx, discardedInvoiceEvents, p.invoiceId, p.id, tz, {
+        reason: "SALE_VOIDED",
+        actor: paymentAuditActor(user, "COUNTER"),
+      });
     const handBack = handBackOf(tender);
 
     // 9. The void undoes the hand-over: a line that reads delivered with no DeliveryMutation row behind it goes back to

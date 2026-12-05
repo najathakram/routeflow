@@ -25,6 +25,13 @@
       "machine": "win32"
     },
     {
+      "id": "tree-prune",
+      "command": ["node", "scripts/fleet/prune-queue.mjs", "run"],
+      "everyMinutes": 15,
+      "timeoutSec": 600,
+      "machine": "win32"
+    },
+    {
       "id": "watchdog-alive",
       "command": [
         "node",
@@ -76,7 +83,7 @@
         "--url",
         "http://127.0.0.1:4317/api/health",
         "--alerts",
-        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt,C:/Users/admin/.routeflow/fleet/hooks-stale-alert.txt",
+        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt,C:/Users/admin/.routeflow/fleet/ops-run-alert.txt,C:/Users/admin/.routeflow/fleet/hooks-stale-alert.txt",
         "--notes",
         "C:/Users/admin/.routeflow/ops/store-lock.txt"
       ],
@@ -122,7 +129,8 @@
       "everyMinutes": 5,
       "timeoutSec": 60,
       "machine": "win32",
-      "redOnFail": true
+      "redOnFail": true,
+      "amberExitCodes": [3]
     },
     {
       "id": "master-advisories",

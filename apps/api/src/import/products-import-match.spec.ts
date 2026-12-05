@@ -95,4 +95,44 @@ describe("products import matching (C10)", () => {
       id: "old",
     });
   });
+  it("R-914 (4): a SKU cell that hits a product barcode never rewrites that barcode: the row is skipped", () => {
+    expect(matchByKeys(index, { sku: "0001", barcode: "0002" })).toEqual({
+      kind: "skip",
+      reason:
+        "SKU 0001 is the barcode of a product with SKU QA-COLA24; a SKU match never changes a barcode. Change barcodes in the product editor",
+    });
+  });
+
+  it("R-914 (4): a SKU cell that hits a product barcode still matches when the row keeps that barcode (guard)", () => {
+    expect(matchByKeys(index, { sku: "0001" })).toEqual({
+      kind: "match",
+      id: "cola",
+      keepName: false,
+      keepSku: true,
+    });
+    expect(matchByKeys(index, { sku: "0001", barcode: "0001" })).toEqual({
+      kind: "match",
+      id: "cola",
+      keepName: false,
+      keepSku: true,
+    });
+  });
+
+  it("R-1331: a Barcode cell that hits a product SKU never rewrites that product's barcode: the row is skipped", () => {
+    // Today: matched by barcode with keepSku:false, so the row's "barcode" QA-COLA24 overwrites cola's barcode 0001.
+    expect(matchByKeys(index, { barcode: "QA-COLA24" })).toEqual({
+      kind: "skip",
+      reason:
+        "Barcode QA-COLA24 is the SKU of a product with barcode 0001; a barcode match never changes a barcode it did not match. Change barcodes in the product editor",
+    });
+  });
+
+  it("R-1331: a Barcode cell that hits the product's own barcode still matches (guard)", () => {
+    expect(matchByKeys(index, { barcode: "0001" })).toEqual({
+      kind: "match",
+      id: "cola",
+      keepName: false,
+      keepSku: false,
+    });
+  });
 });

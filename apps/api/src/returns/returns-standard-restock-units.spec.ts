@@ -356,7 +356,12 @@ describe("ReturnsService receive() and cancel() (B665)", () => {
       items: [{ id: "ri-1", productId: "p1", qty: 3, restock: true }],
     });
     prisma.orderItem.findMany.mockReset();
-    prisma.orderItem.findMany.mockResolvedValueOnce([boxLine()]).mockResolvedValueOnce([]);
+    // B1531b ruling 3: every receive first reads the order's lines (a product with no live line is frozen never billed);
+    // p1 has a live line, so nothing is frozen and the restock resolver reads the lines next
+    prisma.orderItem.findMany
+      .mockResolvedValueOnce([boxLine()])
+      .mockResolvedValueOnce([boxLine()])
+      .mockResolvedValueOnce([]);
     prisma.invoiceItem.findMany.mockResolvedValue([invoiceWithSplit()]);
     prisma.product.findFirst.mockResolvedValue({
       currentStock: new Prisma.Decimal(0),

@@ -47,7 +47,8 @@ function fixture(opts: { withChecker?: boolean } = {}) {
   git(dir, "push", "-q", "origin", "master", "feat/x", "feat/y"); // before the hook exists
   fs.mkdirSync(path.join(dir, "scripts", "lib"), { recursive: true });
   // push-guard imports its docs-only rule from scripts/lib/docs-only.mjs (one definition, #4766).
-  for (const f of ["push-guard.mjs", path.join("lib", "docs-only.mjs")]) {
+  // The hook runs the fix-revert probe marker guard right after push-guard.
+  for (const f of ["push-guard.mjs", path.join("lib", "docs-only.mjs"), "red-probe-guard.mjs"]) {
     fs.copyFileSync(path.join(REPO_ROOT, "scripts", f), path.join(dir, "scripts", f));
   }
   if (withChecker) {

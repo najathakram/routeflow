@@ -18,7 +18,17 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
-import { isDocsOnly, isUiPath, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
+import { gitSources, staleVerdict } from "./overlap.mjs";
+import { appendPruneEntry, machineName } from "./prune-queue.mjs";
+import {
+  isDocsOnly,
+  isUiPath,
+  listFiles,
+  marksNeeded,
+  matchesAny,
+  prPaths,
+  trailerExempt,
+} from "./read-rule.mjs";
 import {
   capturesOk,
   independentPasses,
@@ -27,6 +37,12 @@ import {
   readsAt,
   testedBase,
 } from "./verdicts.mjs";
+
+/** Desk merges remembered: the overlap rule needs every one since a tested base up to maxBehindNoOverlap (60) behind. */
+const RECENT_MERGES_KEPT = 120;
+
+/** The checkout this script runs from: its git objects answer the overlap scan (no REST budget). */
+const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Time a merge needs once started: gh pr merge + gh pr view (each up to GH_TIMEOUT_MS) plus 10 s margin. */
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
@@ -39,6 +55,7 @@ export {
   listFiles,
   marksNeeded,
   matchesAny,
+  trailerExempt,
 } from "./read-rule.mjs";
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
@@ -134,7 +151,7 @@ export function checkGates({ runs, statuses, required, config, workflows = new M
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
 export async function evaluate(
   n,
-  { gh, config, tierOf, now = () => Date.now(), recentMerges = [] },
+  { gh, config, tierOf, now = () => Date.now(), recentMerges = [], overlapSources = null },
 ) {
   const gates = [];
   const add = (name, ok, detail = "") => gates.push({ name, ok, detail });
@@ -152,6 +169,7 @@ export async function evaluate(
   const paths = prPaths(files);
   const renamed = files.filter((f) => f.previous).length;
   const docsOnly = isDocsOnly(paths, config);
+  const noTrailer = trailerExempt(paths, config);
   const uiPaths = paths.filter((f) => isUiPath(f, config));
   let behind = null;
   try {
@@ -207,7 +225,7 @@ export async function evaluate(
     "marks-on-this-sha",
   ];
   if (uiPaths.length) later.splice(later.indexOf("marks-on-this-sha"), 0, "ui-captures");
-  if (!docsOnly) later.push("bookkeeping-trailer");
+  if (!noTrailer) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
   if (gates.some((g) => g.ok !== true)) {
     for (const name of later) add(name, false, "skipped: an earlier gate refused");
@@ -340,7 +358,7 @@ export async function evaluate(
       (excluded.length ? `; not counted: ${excluded.join(", ")}` : ""),
   );
 
-  if (!docsOnly) {
+  if (!noTrailer) {
     add(
       "bookkeeping-trailer",
       (commit.message ?? "").split("\n").some((l) => l.trim() === config.trailer),
@@ -360,10 +378,40 @@ export async function evaluate(
         const cmp = ghJson(gh, ["api", `repos/${config.repo}/compare/${tb.base}...master`]);
         testedLag =
           cmp.status === "identical" ? 0 : cmp.status === "ahead" ? (cmp.ahead_by ?? null) : null;
+        // Overlap-aware (overlap.mjs): up to config.maxBehindNoOverlap behind is fresh when nothing that landed since
+        // the tested base touches this PR's files or their imports; migrations, schema and pricing stay at maxBehind.
+        const wide = config.overlapRuleOn === true && testedLag !== null && testedLag > maxBehind;
+        const src = wide
+          ? (overlapSources ??
+            gitSources({
+              repoDir: REPO_DIR,
+              pr: n,
+              sha,
+              // the master tip the lag above was measured against: a failed fetch may use local origin/master only
+              // if it already contains this commit
+              masterTip: () =>
+                ghJson(gh, ["api", `repos/${config.repo}/commits/master`])?.sha ?? null,
+            }))
+          : { readPr: () => "", readMaster: () => "" };
+        // delta: local git first (no file cap); the compare API's list (cut at 300) is the fallback
+        const gitDelta = wide ? (src.delta?.(tb.base) ?? null) : null;
+        // F3 (b): every commit since the tested base that the desk did not merge itself (desk-state recentMerges)
+        const deskShas = new Set(recentMerges.map((m) => m.mergeCommit));
+        const since = wide ? (src.commits?.(tb.base) ?? null) : [];
+        const v = staleVerdict({
+          lag: testedLag,
+          nonDeskCommits: since === null ? null : since.filter((c) => !deskShas.has(c.sha)),
+          paths,
+          delta: wide ? (gitDelta ?? cmp.files ?? null) : [],
+          capped: gitDelta === null,
+          config,
+          readPr: src.readPr,
+          readMaster: src.readMaster,
+        });
         add(
           "tested-base-fresh",
-          testedLag !== null && testedLag <= maxBehind,
-          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master (max ${maxBehind}); needs a fresh Verify (close+reopen)`,
+          v.ok,
+          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master: ${v.detail}`,
         );
         // Train rule: a desk merge that landed AFTER this PR's tested base and touches one of its files makes
         // that test stale, however few commits behind it is.
@@ -401,6 +449,27 @@ export function trimLog(file, keep = LOG_KEEP) {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+export const OPS_NOTE_TIMEOUT_MS = 30_000;
+
+/**
+ * Why an Ops note failed, in one line: "timeout 30s" when rf was killed for running long (the writer is busy), else
+ * "exit <code>: <first stderr line>". stderr is a Buffer from execFileSync, and an EMPTY Buffer is truthy, so the old
+ * `e.stderr || e.message` printed nothing at all; read the text first and fall back to the message.
+ */
+export function opsNoteReason(e, timeoutMs = OPS_NOTE_TIMEOUT_MS) {
+  if (e?.code === "ETIMEDOUT" || (e?.killed && e?.status == null)) {
+    return `timeout ${Math.round(timeoutMs / 1000)}s`;
+  }
+  const firstLine = (v) =>
+    String(v ?? "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) ?? "";
+  const detail = firstLine(e?.stderr) || firstLine(e?.message) || "no output";
+  const code = e?.status ?? e?.code ?? e?.signal ?? "?";
+  return `exit ${code}: ${detail}`.slice(0, 200);
+}
+
 /** Ops board note (`rf event note --text`), run from this checkout (the scheduler's master tree). */
 export function defaultOpsNote(text) {
   execFileSync(
@@ -412,7 +481,12 @@ export function defaultOpsNote(text) {
       "--text",
       text,
     ],
-    { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, windowsHide: true },
+    {
+      cwd: REPO_ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: OPS_NOTE_TIMEOUT_MS,
+      windowsHide: true,
+    },
   );
 }
 
@@ -545,6 +619,7 @@ export async function run(argv, deps = {}) {
     log = console,
     now = () => new Date(),
     opsNote = defaultOpsNote,
+    machine = machineName(),
   } = deps;
   const apply = argv.includes("--apply");
   // Kill switch and single desk: --apply runs only on the machine that holds the opt-in file. Deleting it stops
@@ -584,11 +659,7 @@ export async function run(argv, deps = {}) {
     try {
       opsNote(text.slice(0, 900));
     } catch (e) {
-      log.log(
-        `desk: ops note failed: ${String(e.stderr || e.message)
-          .trim()
-          .slice(0, 200)}`,
-      );
+      log.log(`desk: ops note failed: ${opsNoteReason(e)}`);
     }
   };
   const alert = (n, sha, text) => {
@@ -630,7 +701,7 @@ export async function run(argv, deps = {}) {
       "--limit",
       "200",
       "--json",
-      "number,headRefOid,isDraft",
+      "number,headRefOid,headRefName,isDraft",
     ]).filter((p) => only === null || p.number === only);
     const rowOf = new Map(rows.map((p) => [p.number, p]));
     for (const k of Object.keys(state.sticky)) if (!rowOf.has(Number(k))) delete state.sticky[k];
@@ -685,6 +756,7 @@ export async function run(argv, deps = {}) {
             tierOf,
             now: () => now().getTime(),
             recentMerges: state.recentMerges,
+            overlapSources: deps.overlapSources ?? null,
           }));
         if (!cheap) {
           const fixed = ev.gates.filter((g) => !gatesPass([g]) && STATIC_AT_SHA.includes(g.name));
@@ -890,9 +962,23 @@ export async function run(argv, deps = {}) {
           },
         ]
           .filter((m) => m.mergeCommit)
-          .slice(-30);
+          .slice(-RECENT_MERGES_KEPT);
         save(); // before anything else: a kill from here on must not lose the merge (overlap rule)
         const mc = after.mergeCommit?.oid ?? "?";
+        // Folder prune (hygiene program B2): queue the branch so the 15-minute tree-prune job can remove its
+        // finished work folder. Never blocks or undoes the merge; a failure is said in the log.
+        const headRef = rowOf.get(n)?.headRefName;
+        if (typeof headRef === "string" && headRef) {
+          try {
+            appendPruneEntry({
+              dir,
+              entry: { machine, pr: n, headRef, headSha: ev.sha, mergeCommit: mc },
+              now,
+            });
+          } catch (e) {
+            log.log(`#${n} prune queue not written: ${String(e.message).slice(0, 200)}`);
+          }
+        }
         log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);
         record({
           pr: n,

@@ -1,28 +1,33 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 // W-1609 (lead ruling 2026-12-01, K=8 accepted): apps/api check-types compiles src + specs as K programs, each
 // holding every non-spec root plus one slice of the specs, run P at a time, and merges their diagnostics
-// deduplicated. The probe (12-01) measured K=8 at <= 5,359 MB per chunk against 12,536 MB for one program, with
-// the same 550 diagnostics. These cases drive the real ESM module (and a real, tiny TypeScript program) through a
+// deduplicated. The probe (12-01, final build) measured K=8 at 4,655-5,196 MB per chunk against 12,728 MB for one
+// program, with the same 565 diagnostics (an earlier build state of the same day gave 550 and 12,536 MB; the
+// runner's header carries the final numbers). These cases drive the real ESM module (and a real, tiny TypeScript program) through a
 // `node --input-type=module` child, as check-types-ratchet-script.spec.ts does.
 
 const API_DIR = path.resolve(__dirname, "../..");
 const CHUNKS = pathToFileURL(path.join(API_DIR, "scripts/lib/check-types-chunks.mjs")).href;
 const WORKER = path.join(API_DIR, "scripts/lib/check-types-worker.mjs");
 
-function chunks(body: string): unknown {
+function chunks(body: string, timeoutMs = 90_000): unknown {
   const res = spawnSync(
     process.execPath,
     ["--input-type=module", "-e", `import * as m from "${CHUNKS}";\n${body}`],
     {
       encoding: "utf8",
       env: (({ CHECK_TYPES_CHUNKS: _c, CHECK_TYPES_PARALLEL: _p, ...rest }) => rest)(process.env),
+      // A runner that never returns (a hung chunk, B) must fail this test, not hang jest: spawnSync blocks the
+      // event loop, so jest's own timeout cannot fire.
+      timeout: timeoutMs,
     },
   );
+  if (res.error) throw new Error(`chunks shim did not finish: ${res.error.message}`);
   if (res.status !== 0 || !res.stdout.trim()) {
     throw new Error(`chunks shim failed (${res.status}):\n${res.stdout}\n${res.stderr}`);
   }
@@ -179,5 +184,175 @@ describe("check-types chunks (W-1609)", () => {
     `) as { threw: boolean; message?: string };
     expect(r.threw).toBe(true);
     expect(r.message).toMatch(/chunk 1 of 2|chunk 2 of 2/);
+  });
+
+  // W-1609 B (R-732, pc-7): runner hardening. Stub workers stand in for the real one: argv is
+  // [heap flag, worker, config, k, K], and a worker prints one JSON line and exits 0.
+  const stubDir = mkdtempSync(path.join(tmpdir(), "rf-chunk-stub-"));
+  const stub = (name: string, body: string) => {
+    const f = path.join(stubDir, name);
+    writeFileSync(f, "const k = Number(process.argv[3]);\n" + body + "\n");
+    return f;
+  };
+  const okLine = (wallMs: number) =>
+    "console.log(JSON.stringify({ files: 3, diagnostics: [], nocheck: [], wallMs: " +
+    wallMs +
+    ", peakRssMb: 10 }));";
+  const runStub = (worker: string, opts: string) =>
+    chunks(
+      `
+      const t0 = Date.now();
+      try {
+        const r = await m.runChunks({ worker: ${JSON.stringify(worker)},
+          config: ${JSON.stringify(path.join(stubDir, "tsconfig.json"))}, heapMb: 256, ${opts} });
+        console.log(JSON.stringify({ threw: false, wallMs: r.wallMs, ms: Date.now() - t0 }));
+      } catch (e) { console.log(JSON.stringify({ threw: true, message: e.message, ms: Date.now() - t0 })); }
+    `,
+      25_000,
+    ) as { threw: boolean; message?: string; wallMs?: number; ms: number };
+
+  it("RED: a chunk that never exits is killed at the per-chunk timeout and fails loud, naming it", () => {
+    const hang = stub("hang.js", "setInterval(() => {}, 1000);");
+    const r = runStub(hang, "chunks: 1, parallel: 1, timeoutMs: 1500");
+    expect(r.threw).toBe(true);
+    expect(r.message).toMatch(/chunk 1 of 1 timed out after 1\.5 s/);
+    expect(r.ms).toBeLessThan(15_000);
+  });
+
+  it("the per-chunk timeout is 900 s by default; CHECK_TYPES_CHUNK_TIMEOUT_SEC (1-7200 s) wins", () => {
+    const r = chunks(`console.log(JSON.stringify([0, "1200", "0", "9999", "x"].map((v) =>
+      m.chunkTimeoutMs(v === 0 ? {} : { CHECK_TYPES_CHUNK_TIMEOUT_SEC: v }))));`);
+    expect(r).toEqual([900_000, 1_200_000, 900_000, 900_000, 900_000]);
+  });
+
+  it("a worker's real non-zero exit fails the run with its status", () => {
+    const r = runStub(
+      stub("exit3.js", "process.exit(3);"),
+      "chunks: 2, parallel: 1, timeoutMs: 60000",
+    );
+    expect(r.threw).toBe(true);
+    expect(r.message).toMatch(/chunk 1 of 2 failed \(status 3/);
+  });
+
+  it("RED: a truncated JSON line names its chunk instead of a bare SyntaxError", () => {
+    const trunc = stub("trunc.js", 'console.log(\'{"files": 3, "diagno\');');
+    const r = runStub(trunc, "chunks: 1, parallel: 1, timeoutMs: 60000");
+    expect(r.threw).toBe(true);
+    expect(r.message).toMatch(/chunk 1 of 1 printed a line that is not JSON/);
+  });
+
+  it("RED: the first failure kills the sibling workers (no waiting out a hung chunk)", () => {
+    const w = stub("one-fails.js", "if (k === 1) process.exit(3);\nsetInterval(() => {}, 1000);");
+    const r = runStub(w, "chunks: 2, parallel: 2, timeoutMs: 120000");
+    expect(r.threw).toBe(true);
+    expect(r.message).toMatch(/chunk 1 of 2 failed/);
+    expect(r.ms).toBeLessThan(20_000);
+  });
+
+  it("RED: wallMs is the run's elapsed time, not the sum of the chunks'", () => {
+    const r = runStub(stub("ok.js", okLine(5000)), "chunks: 4, parallel: 4, timeoutMs: 60000");
+    expect(r.threw).toBe(false);
+    expect(r.wallMs).toBeLessThanOrEqual(r.ms);
+    expect(r.wallMs).toBeLessThan(20_000);
+  });
+
+  it("no spec augments globals and no new spec is a script (chunks would type-check it unlike one program)", () => {
+    // A spec with no top-level import/export is a TypeScript script: its top-level names are global, so two of
+    // them colliding is an error in one program but not when they land in different chunks. These 12 predate the
+    // chunks (12-02); a new spec must be a module (add an import, or an empty export statement).
+    const SCRIPT_SPECS = [
+      "src/auth/auth-isolation.spec.ts",
+      "src/billing/billing-catchup-dryrun.spec.ts",
+      "src/common/campaign-check-force-timeout.spec.ts",
+      "src/common/driver-fixture.spec.ts",
+      "src/common/live-target-guard.spec.ts",
+      "src/common/protected-slugs.spec.ts",
+      "src/common/recover-calendar-day.spec.ts",
+      "src/common/tenant-units-apply.spec.ts",
+      "src/common/tenant-units-plan.spec.ts",
+      "src/common/test-tenants.guard.spec.ts",
+      "src/instrument.spec.ts",
+      "src/returns/refund-module-cycle.spec.ts",
+    ];
+    const ls = spawnSync("git", ["ls-files", "-z", "--", "*.spec.ts"], {
+      cwd: API_DIR,
+      encoding: "utf8",
+    });
+    const specs = ls.stdout.split("\0").filter(Boolean);
+    expect(specs.length).toBeGreaterThan(100);
+    const augment: string[] = [];
+    const scripts: string[] = [];
+    for (const f of specs) {
+      const text = readFileSync(path.join(API_DIR, f), "utf8");
+      if (/^\s*declare\s+(global|module|namespace)\b/m.test(text)) augment.push(f);
+      if (!/^\s*(import|export)\b/m.test(text)) scripts.push(f);
+    }
+    expect(augment).toEqual([]);
+    expect(scripts.filter((f) => !SCRIPT_SPECS.includes(f))).toEqual([]);
+  });
+
+  // ─── W-1609 B2: the pin (check-types-pin.mjs, run by hand) ─────────────────────────────────────────
+  type Pin = { ok: boolean; lines: string[] };
+  const pin = (one: unknown, chunked: unknown): Pin =>
+    chunks(
+      `console.log(JSON.stringify(m.pinDiff(${JSON.stringify(one)}, ${JSON.stringify(chunked)})));`,
+    ) as Pin;
+  const d = (file: string, line: number, code: number, message = "m"): Diag => ({
+    file,
+    line,
+    column: 1,
+    code,
+    message,
+  });
+  const ONE = {
+    files: 3,
+    nocheck: ["src/x.ts"],
+    diagnostics: [
+      d("src/a.spec.ts", 1, 2339),
+      d("src/a.spec.ts", 1, 2339),
+      d("src/b.ts", 2, 2322, "A | B"),
+    ],
+  };
+
+  it("pin: equal by position and code passes, even when a union prints in another order", () => {
+    const chunked = {
+      ...ONE,
+      diagnostics: [...ONE.diagnostics.slice(0, 2), d("src/b.ts", 2, 2322, "B | A")],
+    };
+    expect(pin(ONE, chunked)).toEqual({ ok: true, lines: [] });
+  });
+
+  it("RED pin: a count that differs at one position (2 vs 1) is a difference, not a dedup", () => {
+    expect(pin(ONE, { ...ONE, diagnostics: ONE.diagnostics.slice(1) })).toEqual({
+      ok: false,
+      lines: [`${JSON.stringify(["src/a.spec.ts", 1, 1, 2339])}: one program 2, chunks 1`],
+    });
+  });
+
+  it("RED pin: a diagnostic only the chunks report, a file count and a @ts-nocheck list each differ", () => {
+    const r = pin(ONE, {
+      files: 4,
+      nocheck: [],
+      diagnostics: [...ONE.diagnostics, d("src/c.spec.ts", 9, 2345)],
+    });
+    expect(r.ok).toBe(false);
+    expect(r.lines).toEqual([
+      "files: one program 3, chunks 4",
+      "@ts-nocheck: one program [src/x.ts], chunks []",
+      `${JSON.stringify(["src/c.spec.ts", 9, 1, 2345])}: one program 0, chunks 1`,
+    ]);
+  });
+
+  it("the pin runs only deliberately (CI or --by-hand), and no hosted ci.yml job runs it (12.7 GB)", () => {
+    const pinScript = readFileSync(path.join(API_DIR, "scripts/check-types-pin.mjs"), "utf8");
+    expect(pinScript).toMatch(
+      /process\.env\.CI !== "true" && !process\.argv\.includes\("--by-hand"\)/,
+    );
+    expect(pinScript).toMatch(/::error title=\$\{TITLE\}::\$\{sha\}/);
+    // Lead ruling 12-03: the one-program run peaks near 12.7 GB, above a hosted runner's memory.
+    const ci = readFileSync(path.join(API_DIR, "../../.github/workflows/ci.yml"), "utf8");
+    expect(ci).not.toMatch(/check-types-pin\.mjs/);
+    const green = readFileSync(path.join(API_DIR, "../../scripts/ci/master-green.mjs"), "utf8");
+    expect(green).not.toMatch(/type-check-chunk-pin/);
   });
 });

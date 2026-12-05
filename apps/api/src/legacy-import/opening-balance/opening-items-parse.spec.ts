@@ -32,7 +32,7 @@ describe("IF-3a open items: read", () => {
     expect(rows.map((x) => [x.kind, x.sourceKey, x.sourceBalance, x.total, x.linesTotal])).toEqual([
       ["INVOICE", "untyped+:1001", 75, 100, 0],
       ["INVOICE", "untyped+:1002", 50, null, 0],
-      ["CREDIT_MEMO", "untyped-:CM-7", 40, 40, 0],
+      ["CREDIT_MEMO", "untyped-:cm-7", 40, 40, 0],
     ]);
     expect(rows[0]!.docDate.toISOString()).toBe("2026-09-15T00:00:00.000Z");
     expect(rows[2]!.dueDate).toBeNull();
@@ -58,6 +58,25 @@ describe("IF-3a open items: read", () => {
     expect(r.issues.filter((i) => i.code === "OPEN_ITEM_DUPLICATE").map((i) => i.severity)).toEqual(
       ["ERROR", "ERROR"],
     );
+  });
+
+  it("REG-IF3B PR2 duplicate pass and key agree: case and spacing copies are one document", async () => {
+    for (const [a, b] of [
+      ["INV-7", "inv-7 "],
+      ["INV  7", "INV 7"],
+    ]) {
+      const r = await read([
+        ["Acme Foods", a, "9/15/2026", "", "5.00", ""],
+        ["Acme Foods", b, "9/16/2026", "", "6.00", ""],
+      ]);
+      expect(r.items).toEqual([]);
+      expect(r.issues.filter((i) => i.code === "OPEN_ITEM_DUPLICATE")).toHaveLength(2);
+      const one = async (n: string) =>
+        toOpenItemRow((await read([["Acme Foods", n, "9/15/2026", "", "5.00", ""]])).items[0]!, at);
+      const [ra, rb] = [await one(a), await one(b)];
+      expect(ra.sourceKey).toBe(rb.sourceKey);
+      expect(ra.sourceNumber).toBe(a.trim());
+    }
   });
 
   it("a document dated after the cutover day is an ERROR and is not read", async () => {

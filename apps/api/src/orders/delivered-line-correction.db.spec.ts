@@ -27,6 +27,7 @@ import { Logger } from "@nestjs/common";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { CORRECT_IDENTITY_MESSAGE } from "./delivered-line-copy";
 import { DELIVERED_LINE_REMOVED_MESSAGE } from "./delivered-line-lock";
+import { orderStockReference } from "./order-stock";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { EncryptionService } from "../common/encryption.service";
@@ -647,6 +648,39 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
     await edit(o.id, { replaceAll: false, items: [{ id, qty: 14, correctDelivered: true }] });
     const a = await line(o.id);
     expect([Number(a.deliveredQty), Number(a.qty), (await stock(p)) - 90]).toEqual([14, 14, -2]);
+  });
+
+  // B1590 (decision 2026-12-02, O1): a legacy line delivered ABOVE its quantity, no evidence rows, switch off. A cut keeps
+  // the 2 pieces above the quantity delivered; a raise inside them moves nothing. Asserts the SALE row and the audit delta.
+  const saleRows = async (orderId: string, productId: string) =>
+    (
+      await raw.stockMovement.findMany({
+        where: { productId, reference: orderStockReference(orderId), type: "SALE" },
+      })
+    ).map((m) => Number(m.quantity));
+  it("REG-B1590 order-led, switch off: a reopened order's legacy line {qty 10, delivered 12, no rows} cut to 8 by an admin correction: one SALE row of +2, delivered 10, stockDeltaPieces 2", async () => {
+    const p = await product("b1590-cut");
+    const o = await reopened([plain(p, 10, 12)]);
+    const id = o.lineItems[0].id;
+    await edit(o.id, { replaceAll: false, items: [{ id, qty: 8, correctDelivered: true }] });
+    const a = await line(o.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 10 }); // wrong value: d 8
+    expect(await saleRows(o.id, p)).toEqual([2]); // wrong value: [4]
+    expect(await stock(p)).toBe(92); // wrong value: 94
+    const rows = await audits(o.id);
+    expect(rows.map((r) => (r.meta as any).stockDeltaPieces)).toEqual([2]); // wrong value: [4]
+  });
+
+  it("REG-B1590 order-led, switch off: the same line raised to 11: no stock row, delivered 12", async () => {
+    const p = await product("b1590-raise");
+    const o = await reopened([plain(p, 10, 12)]);
+    const id = o.lineItems[0].id;
+    await edit(o.id, { replaceAll: false, items: [{ id, qty: 11, correctDelivered: true }] });
+    const a = await line(o.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 11, d: 12 }); // wrong value: d 11
+    expect(await saleRows(o.id, p)).toEqual([]); // wrong value: [1]
+    expect(await stock(p)).toBe(90);
+    expect((await audits(o.id)).map((r) => (r.meta as any).stockDeltaPieces)).toEqual([0]);
   });
 
   // SA-1536 (z): the route lock reads the ORDER's rows. A pickup-switched order (no run, no stop) with a driver row on a

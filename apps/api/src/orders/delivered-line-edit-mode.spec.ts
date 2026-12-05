@@ -252,7 +252,7 @@ describe("deliveredLineEditMode", () => {
         });
     });
 
-    it("invoice-led: route-run line stays LOCKED ROUTE; unit line stays LOCKED UNIT; live return, written-off, shipment-billed and on-run stay locked", () => {
+    it("invoice-led: route-run line stays LOCKED ROUTE; live return, written-off, shipment-billed and on-run stay locked", () => {
       const cases: Array<[Partial<DeliveredLineFacts>, string]> = [
         [{ routeLineIds: new Set(["L1"]) }, "ROUTE"],
         [{ routeRunLinked: true }, "ROUTE"],
@@ -274,11 +274,37 @@ describe("deliveredLineEditMode", () => {
             mode: "LOCKED",
           });
       }
-      for (const f of [led(), corrector(), corrector({ restockAdminOnly: true })])
-        expect(deliveredLineEditMode({ ...line, unitLabel: "case" }, f)).toMatchObject({
+    });
+
+    // IF-1S PR 6: rule 2 (UNIT) holds only order-led; on an invoice-led sale a unit line answers exactly what the same
+    // plain line answers, for every caller and every lock (the correction converts in pieces through its own pack).
+    it("invoice-led: a unit line gets the plain line's answer (PR 6); order-led it stays LOCKED UNIT", () => {
+      const unit = { ...line, unitLabel: "Case" };
+      const variants: Partial<DeliveredLineFacts>[] = [
+        {},
+        { officeLineIds: new Set() },
+        { role: "OPERATOR" },
+        { role: "OPERATOR", restockAdminOnly: true },
+        { role: "OPERATOR", mayCorrectIssued: false },
+        { routeRunLinked: true },
+        { liveReturn: true },
+        { writtenOffInvoiceNumber: "INV-7" },
+        { shipmentBilled: true },
+        { onRun: true },
+        { partlyInvoiced: true },
+        { orderStatus: "CONFIRMED" },
+        { orderStatus: "PENDING" },
+      ];
+      for (const over of variants) {
+        expect(deliveredLineEditMode(unit, led(over))).toEqual(
+          deliveredLineEditMode(line, led(over)),
+        );
+        expect(deliveredLineEditMode(unit, led({ ...over, invoiceLed: false }))).toMatchObject({
           mode: "LOCKED",
           reason: "UNIT",
         });
+      }
+      expect(deliveredLineEditMode(unit, led())).toEqual({ mode: "CORRECT", basis: "OFFICE" });
     });
 
     it("invoice-led: the statuses outside CONFIRMED / PARTIALLY_DELIVERED / DELIVERED stay LOCKED STATUS", () => {
