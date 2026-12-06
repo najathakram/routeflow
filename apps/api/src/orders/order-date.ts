@@ -165,7 +165,11 @@ export async function recordOrderDated(
   tx: { auditLog: { create(args: any): Promise<unknown> } },
   user: DatedUser,
   created: { id: string; createdAt: Date; orderNumber: unknown; registerKey?: string | null },
-  dated: { orderDate: Date | undefined; zone: string | null; options?: { counterSale?: boolean } },
+  dated: {
+    orderDate: Date | undefined;
+    zone: string | null;
+    options?: { counterSale?: boolean; invoiceFirstDraft?: boolean };
+  },
 ): Promise<void> {
   const drift = orderDateDrift(dated.orderDate, created.createdAt, dated.zone);
   if (!drift) return;

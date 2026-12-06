@@ -45,7 +45,7 @@ function fake(
         invoice: { findMany: jest.fn(async () => opts.own ?? []) },
       }),
     },
-    createSale: jest.fn(async (dto: unknown) => {
+    createSale: jest.fn(async (dto: unknown, _user?: unknown, _sale?: unknown) => {
       calls.push("createSale");
       return { id: "inv-1", dto };
     }),
@@ -94,6 +94,8 @@ describe("draftInvoiceFirstSale", () => {
       deliveredOn: "2026-01-01",
       send: false,
     });
+    // 7b fix 1: the draft asks create() for its origin marker
+    expect(o.createSale.mock.calls[0][2]).toEqual({ invoiceFirstDraft: true });
     expect(withAdvisoryLock).toHaveBeenCalledWith(
       expect.objectContaining({ family: "invoice-first-sale", key: "t1:k1", mode: "wait" }),
       expect.any(Function),

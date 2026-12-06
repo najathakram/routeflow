@@ -25,6 +25,8 @@ import { calendarDateFromIso, startOfCalendarDay, tenantTodayDay } from "../comm
 export interface SaleOptions {
   fulfillPath?: FulfillPath;
   counterSale?: boolean;
+  /** IF-1S.7 7b: create()'s `invoiceFirstDraft` (the draft wrapper only). */
+  invoiceFirstDraft?: boolean;
   suppressInvoiceNotify?: boolean;
   priceEditAllowed?: boolean;
   onReplay?: (order: ReplayedOrder, cart?: ReplayedCart) => void;

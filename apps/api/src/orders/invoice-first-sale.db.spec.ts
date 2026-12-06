@@ -375,6 +375,32 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect((await t.orders(key))[0].status).toBe("CANCELLED");
   }, 120_000);
 
+  it("(10) 7b fix 1: a draft writes ONE order.invoice-first-draft audit row for its order (a replay no second); an ordinary sale none", async () => {
+    const t = await seed();
+    const marker = () =>
+      h.prisma.auditLog.findMany({
+        where: { tenantId: t.tenantId, action: "order.invoice-first-draft" },
+      });
+    const key = `if1s7b-${randomUUID()}`;
+    await t.draft(key);
+    await t.draft(key); // a replay of the same key
+    const [order] = await t.orders(key);
+    expect((await marker()).map((r) => [r.entityType, r.entityId])).toEqual([["Order", order.id]]);
+    const plain = `if1s7b-${randomUUID()}`;
+    await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: plain,
+        } as never,
+        t.user,
+      ),
+    );
+    expect(await marker()).toHaveLength(1); // the ordinary sale left no marker
+  }, 120_000);
+
   it("(7) finalize refuses an unknown key (404) and a business that is not invoice-led (nothing delivered)", async () => {
     const t = await seed();
     await expect(t.finalize(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({ status: 404 });
