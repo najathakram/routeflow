@@ -18,7 +18,7 @@ import { customerPricing } from "../orders/units-prices-v2";
 import { resolveFulfilPath } from "../orders/fulfil-path-resolver";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import { orderTotalsOf } from "../orders/order-totals";
-import { newDocumentDiscountMode } from "../common/discount-tax-mode";
+import { stampDiscountMode } from "../common/discount-tax-mode";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { isMergeContention } from "../orders/merge-contention";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
@@ -1221,6 +1221,7 @@ export class OrderTemplatesService {
     // B658: fold Σ per-line categoryTaxAmount into the total, same as orders.service.ts's
     // create() — the `tax` column stays REGULAR tax only, category tax is reconstructable
     // from the line snapshots.
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       regularTax: tax,
       categoryTax,
@@ -1229,7 +1230,7 @@ export class OrderTemplatesService {
       taxRate,
       isTaxExempt,
       discount: 0, // W-762: a standing order carries no order-level discount
-      discountBase: newDocumentDiscountMode(), // SA-1141 R4: a standing-order run is a NEW document
+      discountBase: discountStamp.discountMode, // SA-1141 R4: a standing-order run is a NEW document
     });
 
     // #1208 review LOW: guard the generated total the same way create() does
@@ -1290,6 +1291,7 @@ export class OrderTemplatesService {
         const authorChannel = authorMarkerOf(channel); // SA ruling (#3418): the run's judged channel
         const order = await tx.order.create({
           data: {
+            createdAt: discountStamp.createdAt, // W-989
             customerId: template.customerId,
             templateId: template.id,
             fulfillPath,

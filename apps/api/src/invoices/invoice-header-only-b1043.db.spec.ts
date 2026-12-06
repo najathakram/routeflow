@@ -12,6 +12,14 @@
  * the tenants THIS run created, in FK order.
  */
 
+// W-989: this spec pins the LEGACY after-discount figures (it creates documents "now", so it would move to PRE_TAX on the
+// cutover date). The PRE_TAX behaviour is pinned in the pricing spec and the mode specs; the cutover is held dark here.
+jest.mock("@routeflow/pricing", () => ({
+  ...jest.requireActual("@routeflow/pricing"),
+  get DISCOUNT_PRE_TAX_FROM() {
+    return null;
+  },
+}));
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
     getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),

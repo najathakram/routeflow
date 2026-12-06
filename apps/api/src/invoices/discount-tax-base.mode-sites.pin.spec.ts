@@ -196,13 +196,13 @@ const MODE_SITES: Record<string, string[]> = {
     "discountTaxBaseOf({ createdAt: new Date(at) }, from)",
     "newDocumentDiscountMode(now: Date = new Date())",
     "discountModeOf({ createdAt: now })",
+    "newDocumentDiscountMode(now)", // W-989 stampDiscountMode: the one instant
   ],
   "apps/api/src/common/testing/discount-cutover.ts": [
     "DISCOUNT_PRE_TAX_FROM",
     "discountModeOf({ createdAt: probe })",
   ],
   "apps/api/src/estimates/estimates.service.ts": [
-    "newDocumentDiscountMode()",
     // #4386: a draft edit re-prices on the quote's OWN mode, never the new-document one (red:
     // estimates.discount-mode-sites.spec.ts, "update(): a draft edit keeps the quote's OWN mode").
     "discountModeOf(held)",
@@ -214,14 +214,12 @@ const MODE_SITES: Record<string, string[]> = {
   // out of invoices.service.ts (was its `discountModeOf(locked.invoice)`).
   "apps/api/src/invoices/invoice-edit-figures.ts": ["discountModeOf(invoice)"],
   "apps/api/src/invoices/invoices.service.ts": [
-    "newDocumentDiscountMode()",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(inv)",
     "discountModeOf(inv)",
-    "newDocumentDiscountMode()",
   ],
   "apps/api/src/invoices/locked-invoice-edit.ts": ["discountModeOf(invoice)"],
   "apps/api/src/invoices/partial-price-follow.ts": ["discountModeOf(order)"],
@@ -234,11 +232,9 @@ const MODE_SITES: Record<string, string[]> = {
   "apps/api/src/invoices/stored-tax-state.ts": ["discountModeOf(invoice)"],
   // B1659 C1: Update from order prices a new line on the ORDER's own mode (the same call as the draft-from-order build).
   "apps/api/src/invoices/update-from-order.ts": ["discountModeOf(order)"],
-  "apps/api/src/order-templates/order-templates.service.ts": ["newDocumentDiscountMode()"],
   "apps/api/src/orders/order-find-one.ts": ["discountModeOf(order)"], // SA-1160: findOne moved here verbatim
   "apps/api/src/orders/order-merge-fold.ts": ["discountModeOf(winner)", "discountModeOf(winner)"], // SA-1162: the merge pair moved here verbatim
   "apps/api/src/orders/order-totals.ts": ["discountModeOf(order)"],
-  "apps/api/src/orders/orders.service.ts": ["newDocumentDiscountMode()"],
   // C-10: the mobile twin of web's seam below
   "apps/mobile/lib/discount-tax-base.ts": [
     "DISCOUNT_PRE_TAX_FROM",

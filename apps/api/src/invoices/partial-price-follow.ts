@@ -9,6 +9,7 @@ import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
 import type { InvoicesService } from "./invoices.service";
+// discount-source: exempt (discountModeOf(order) reads the ORDER's own createdAt; the order loader uses include, which returns every scalar)
 
 const logger = new Logger("PartialPriceFollow");
 

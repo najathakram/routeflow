@@ -18,7 +18,7 @@ import { LeaderCron } from "../common/cron-lock";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import * as inlineReturn from "./order-inline-return";
 import { customerIsTaxExempt, editedOrderTotals, orderTotalsOf } from "./order-totals";
-import { newDocumentDiscountMode } from "../common/discount-tax-mode";
+import { stampDiscountMode } from "../common/discount-tax-mode";
 import { prepareInlineReturn, replayAfterCheck } from "./order-inline-return";
 import { reserveInlineReturnNumber as reserveReturnNo } from "./order-inline-return";
 import { applyInlineReturnInTx as applyReturn } from "./order-inline-return";
@@ -193,6 +193,7 @@ import { dueStamp } from "../invoices/invoice-due-dates";
 import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
+  // discount-source: exempt (editedOrderTotals reads the ORDER's own createdAt; its loaders use include (every scalar))
   decrementStockForSale,
   restoreStockForReopen,
   settleStockForEdit,
@@ -1133,6 +1134,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // RF-4: fold the regulated category tax (Σ per-line) into the order total. The
     // `tax` column stays REGULAR tax only; category tax is reconstructable from the
     // line snapshots (Σ categoryTaxAmount), so no dedicated Order column is needed.
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       regularTax: tax,
       categoryTax,
@@ -1142,7 +1144,7 @@ export class OrdersService implements OnApplicationBootstrap {
       isTaxExempt,
       discount: orderDiscount,
       shipping: orderShippingFee,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R3: a new order is stamped 'now'
+      discountBase: discountStamp.discountMode, // SA-1141 R3: a new order is stamped 'now'
     });
 
     // B451 gap 4: reject an oversized discountAmount (negative total) before any stock lock or tx.
@@ -1259,6 +1261,7 @@ export class OrdersService implements OnApplicationBootstrap {
             const created = await tx.order.create({
               data: {
                 id: orderId,
+                createdAt: discountStamp.createdAt, // W-989: the instant the mode was read at
                 customerId,
                 orderNumber,
                 // F30/R8: persist the replay key (null for every caller that

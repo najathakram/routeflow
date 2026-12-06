@@ -52,7 +52,7 @@ import {
 import {
   DISCOUNT_SOURCE_SELECT,
   discountModeOf,
-  newDocumentDiscountMode,
+  stampDiscountMode,
 } from "../common/discount-tax-mode";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { readInvoiceRevisions, revisionFieldsOf, revisionSides } from "./invoice-revisions";
@@ -496,6 +496,7 @@ export class InvoicesService {
     // RF-4: exempt → $0 of BOTH taxes (the per-line category snapshots are zeroed so the ledger records 0).
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     // One source: the stored subtotal and the total come from the SAME builder result (N2).
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -504,7 +505,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R3: a new invoice is stamped 'now'
+      discountBase: discountStamp.discountMode, // SA-1141 R3: a new invoice is stamped 'now'
     });
 
     // Validate invoice-level discount doesn't exceed subtotal and total is non-negative — B1030:
@@ -538,6 +539,7 @@ export class InvoicesService {
         const created = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: dto.customerId,
             status: InvoiceStatus.DRAFT,
             subtotal,
@@ -3669,6 +3671,7 @@ export class InvoicesService {
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     const invDiscount = Number(inv.discount ?? 0);
     const shipping = Number(inv.shippingFee ?? 0);
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -3677,7 +3680,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
+      discountBase: discountStamp.discountMode, // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
     });
     // B89/L-047: stamp issueDate explicitly as UTC-midnight of today (tenant
     // calendar day) — every other issueDate write in this file holds this
@@ -3705,6 +3708,7 @@ export class InvoicesService {
         const copy = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: inv.customerId,
             status: InvoiceStatus.DRAFT,
             issueDate,

@@ -11,8 +11,18 @@ import * as path from "path";
  *      `discount-source: exempt (<reason>)` on its line.
  */
 const SRC = path.resolve(__dirname, "..");
-const ENTRY = /\b(discountModeOf|editedItemsTotals|taxStateOf|totalsFromLines|isPreTaxDoc)\(/;
 const SELECT = "DISCOUNT_SOURCE_SELECT";
+/** The helpers that reach discountModeOf. Wrappers are also DERIVED below: every export of a file that calls discountModeOf. */
+const KNOWN = [
+  "discountModeOf",
+  "editedItemsTotals",
+  "taxStateOf",
+  "totalsFromLines",
+  "isPreTaxDoc",
+  "issuedRecomputeOf",
+  "guardItemsEditTaxState",
+  "editedOrderTotals",
+];
 
 /** A file that calls the helpers but is handed an already-loaded document (its callers are covered by rule 1 and 2). */
 const PURE_CALLERS: Record<string, string> = {
@@ -21,12 +31,9 @@ const PURE_CALLERS: Record<string, string> = {
   "invoices/invoice-edit-figures.ts":
     "defines editedItemsTotals; takes the loaded invoice from its caller",
   "invoices/stored-tax-state.ts": "defines taxStateOf; takes the loaded invoice from its caller",
-  "invoices/resync-plan.ts": "defines isPreTaxDoc; pure over the document it is given",
-  "invoices/partial-price-follow.ts": "pure over the order and invoice its caller loaded",
   "invoices/finalize-order-recompute.ts":
     "its loader lives in invoices.service.ts (rule 1 covers it)",
   "invoices/manual-invoice-context.ts": "builds a NEW document (own createdAt, no source)",
-  "invoices/invoice-order-match.ts": "pure over rows its caller loaded",
   "orders/order-find-one.ts": "reads the ORDER's own createdAt",
   "orders/order-merge-fold.ts": "reads the winning ORDER's own createdAt",
   "orders/order-totals.ts": "reads the ORDER's own createdAt",
@@ -42,7 +49,18 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 const rel = (f: string) => path.relative(SRC, f).split(path.sep).join("/");
-const callers = walk(SRC).filter((f) => ENTRY.test(fs.readFileSync(f, "utf8")));
+const ALL = walk(SRC);
+const derived = new Set(KNOWN);
+for (const f of ALL) {
+  const src = fs.readFileSync(f, "utf8");
+  if (!/discountModeOf\(/.test(src)) continue;
+  for (const m of src.matchAll(/export (?:async )?function (\w+)|export const (\w+) = /g)) {
+    derived.add(m[1] ?? m[2]);
+  }
+}
+derived.delete("DISCOUNT_SOURCE_SELECT");
+const ENTRY = new RegExp(String.raw`(?<![\w.])(?:${[...derived].join("|")})\(`);
+const callers = ALL.filter((f) => ENTRY.test(fs.readFileSync(f, "utf8")));
 
 describe("W-989 census: every invoice loader feeding the discount mode selects its source", () => {
   it("finds the known callers (guards a vacuous scan)", () => {
@@ -54,7 +72,8 @@ describe("W-989 census: every invoice loader feeding the discount mode selects i
     (file) => {
       const src = fs.readFileSync(path.join(SRC, file), "utf8");
       if (PURE_CALLERS[file]) return;
-      expect({ file, selects: src.includes(SELECT) }).toEqual({ file, selects: true });
+      const ok = src.includes(SELECT) || /discount-source: exempt \(/.test(src);
+      expect({ file, selectsOrExempt: ok }).toEqual({ file, selectsOrExempt: true });
     },
   );
 
@@ -62,21 +81,68 @@ describe("W-989 census: every invoice loader feeding the discount mode selects i
     expect(Object.keys(PURE_CALLERS).filter((f) => !callers.map(rel).includes(f))).toEqual([]);
   });
 
-  it("every invoice loader with items in a non-exempt caller carries the select", () => {
+  it("every invoice loader (include or select) with items in a non-exempt caller carries the select", () => {
     const bad: string[] = [];
     for (const f of callers.map(rel).filter((x) => !PURE_CALLERS[x])) {
       const src = fs.readFileSync(path.join(SRC, f), "utf8");
       const re = /\.invoice\.find(?:Unique|First|Many)\(/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(src))) {
-        const call = src.slice(m.index, m.index + 600);
-        const end = call.search(/\n\s*\}\)/);
-        const body = end > 0 ? call.slice(0, end) : call;
-        if (!/include:/.test(body) || !/items\b/.test(body)) continue;
-        if (body.includes(SELECT) || /discount-source: exempt/.test(body)) continue;
-        bad.push(`${f}:${src.slice(0, m.index).split("\n").length}`);
+        const body = callBody(src, m.index);
+        if (!/(include|select):/.test(body) || !/items/.test(body)) continue;
+        const sourced =
+          body.includes(SELECT) || /order:\s*\{\s*select:\s*\{\s*createdAt/.test(body);
+        if (sourced || /discount-source: exempt/.test(body)) continue;
+        bad.push(`${f}:${src.slice(0, m.index).split(String.fromCharCode(10)).length}`);
       }
     }
     expect(bad).toEqual([]);
+  });
+
+  it("every order loader written with `select:` in a non-exempt caller reads createdAt", () => {
+    const bad: string[] = [];
+    for (const f of callers.map(rel).filter((x) => !PURE_CALLERS[x])) {
+      const src = fs.readFileSync(path.join(SRC, f), "utf8");
+      const re = /\.order\.find(?:Unique|First|Many)\(/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(src))) {
+        const body = callBody(src, m.index);
+        if (!/select:/.test(body) || /include:/.test(body)) continue; // include returns every scalar
+        if (/createdAt/.test(body) || /discount-source: exempt/.test(body)) continue;
+        bad.push(`${f}:${src.slice(0, m.index).split(String.fromCharCode(10)).length}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
+/** The text of one call: from its opening paren to the matching close (string-naive, enough for loader shapes). */
+function callBody(src: string, at: number): string {
+  const open = src.indexOf("(", at);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "(") depth++;
+    else if (src[i] === ")" && --depth === 0) return src.slice(open, i + 1);
+  }
+  return src.slice(open);
+}
+
+describe("W-989 census: every new-document create stores the instant its mode was read at", () => {
+  // file -> how many documents it creates (each takes `stampDiscountMode()` and writes `createdAt: discountStamp.createdAt`)
+  const CREATE_SITES: Record<string, number> = {
+    "orders/orders.service.ts": 1,
+    "invoices/invoices.service.ts": 2,
+    "estimates/estimates.service.ts": 1,
+    "order-templates/order-templates.service.ts": 1,
+  };
+  it.each(Object.entries(CREATE_SITES))("%s: %i stamp(s), each written as createdAt", (file, n) => {
+    const src = fs.readFileSync(path.join(SRC, file), "utf8");
+    const count = (needle: string) => src.split(needle).length - 1;
+    expect({
+      stamps: count("stampDiscountMode()"),
+      createdAt: count("createdAt: discountStamp.createdAt"),
+      modes: count("discountBase: discountStamp.discountMode"),
+      bareNow: count("newDocumentDiscountMode("),
+    }).toEqual({ stamps: n, createdAt: n, modes: n, bareNow: 0 });
   });
 });
