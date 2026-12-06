@@ -1,0 +1,483 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+import { Button, EmptyState, Skeleton, useToast } from "@routeflow/ui/web";
+import { linePack, normalizeBoxesPieces, type SellLevel } from "@routeflow/pricing";
+import { usePurchaseOrder, useReceivePurchaseOrder } from "@/lib/api/inventory";
+import { useProductsByIds } from "@/lib/api/products";
+import { usePageTitle } from "@/lib/page-title-context";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { formatMoney } from "@/lib/format";
+import { unitsLabel } from "@/lib/stock-label";
+import { PurchaseOrderScanBar } from "../../../inventory/_components/PurchaseOrderScanBar";
+import type { PurchaseOrder } from "../../../inventory/_components/purchase-orders-shared";
+import { poActions } from "../po-detail-logic";
+import {
+  buildReceiveBody,
+  confirmBlock,
+  lineStatus,
+  outstandingOf,
+  type ReceiveEntry,
+  type ReceiveLine,
+} from "./receive-logic";
+
+const INPUT =
+  "min-h-[44px] w-full rounded border border-surface-border px-2 py-1.5 text-center text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
+
+/** A fresh key for one open of this page; a retry of the same receipt reuses it so the server applies it once. */
+const newKey = () =>
+  globalThis.crypto?.randomUUID?.() ??
+  `rcv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+/**
+ * The receive page of one purchase order (W-1482 D, B1476). Per line: arriving (defaults to what is still to
+ * come), damaged, and the accepted figure that goes to stock. Scan bumps arriving on a line already on the
+ * order; a code not on the order says so and adds nothing. Confirm posts once per page open (Idempotency-Key).
+ */
+export function ReceivePurchaseOrder({ id }: { id: string }) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const { setTitle } = usePageTitle();
+  const { data, isLoading, isError, refetch } = usePurchaseOrder(id);
+  const po = data as PurchaseOrder | undefined;
+  const receive = useReceivePurchaseOrder();
+  const { data: lineRows } = useProductsByIds((po?.items ?? []).map((i) => i.productId));
+  // One key per page open. It rotates only after a definitive refusal (a 400/409 that saved nothing). After a lost
+  // response or a 5xx the receipt is frozen and locked: Retry sends the identical body under the same key, so the
+  // server applies it once (a different body under the key is a 409, po-receipt-writer.ts:112-125; the same body
+  // replays, inventory.service.ts:1931).
+  const submittingRef = React.useRef(false); // set synchronously: a double-click never posts twice
+  const keyRef = React.useRef({ key: newKey() });
+  // The receipt as sent, kept after a lost response so Retry sends exactly this body under exactly this key.
+  const frozenRef = React.useRef<{
+    body: ReturnType<typeof buildReceiveBody>;
+    key: string;
+    before: Map<string, number>;
+  } | null>(null);
+  const [unsure, setUnsure] = React.useState(false); // lost response / 5xx: locked until a definitive answer
+  const [entries, setEntries] = React.useState<Record<string, ReceiveEntry>>({});
+  const [notes, setNotes] = React.useState("");
+  const [vendorReference, setVendorReference] = React.useState("");
+  const [checking, setChecking] = React.useState(false); // lost response: is the receipt saved?
+  const [saved, setSaved] = React.useState(false); // IDEMPOTENCY_KEY_CONFLICT: it was saved already
+  const [scanMiss, setScanMiss] = React.useState<string | undefined>();
+
+  React.useEffect(() => {
+    setTitle(po ? `Receive ${po.poNumber}` : "Receive purchase order");
+  }, [setTitle, po]);
+
+  const back = `/purchase-orders/${id}`;
+  const catalog = React.useMemo(
+    () => new Map(((lineRows ?? []) as any[]).map((p) => [p.id as string, p])),
+    [lineRows],
+  );
+  const lines: (ReceiveLine & { productId: string; name: string })[] = (po?.items ?? []).map(
+    (i) => ({
+      id: i.id,
+      productId: i.productId,
+      name: i.product?.name ?? catalog.get(i.productId)?.name ?? "—",
+      qtyOrdered: i.qtyOrdered,
+      qtyReceived: i.qtyReceived,
+      unitCost: i.unitCost,
+      totalCost: i.totalCost,
+      packSize: i.packSize ?? null,
+      unitsPerBox: linePack(
+        i,
+        Number(catalog.get(i.productId)?.unitsPerBox ?? i.product?.unitsPerBox ?? 0),
+      ),
+    }),
+  );
+  // Entries mirror in a ref that is written the moment an entry changes: a scan answers from a closure that has
+  // not re-rendered since the last scan, so reading state would lose a quick repeat scan. Copy of the linesRef
+  // pattern in inventory/_components/use-po-scan.ts:65 (`linesRef.current = lines`, then written on every add).
+  const entriesRef = React.useRef(entries);
+  entriesRef.current = entries;
+  // Lines whose arriving the clerk typed or scanned (a line with only damaged entered still counts as untouched).
+  const arrivingSet = React.useRef(new Set<string>());
+  const scanModeRef = React.useRef(false);
+  const entryOf = (l: ReceiveLine): ReceiveEntry =>
+    entriesRef.current[l.id] ?? {
+      arriving: scanModeRef.current ? 0 : outstandingOf(l),
+      damaged: 0,
+    };
+  const [scanMode, setScanMode] = React.useState(false);
+  const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
+    if (patch.arriving !== undefined) arrivingSet.current.add(l.id);
+    const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch } };
+    entriesRef.current = next;
+    setEntries(next);
+  };
+  const receivable = !!po && poActions(po.status).receive;
+  // Typed or scanned entries are never lost to Cancel, Back, a sidebar link or a tab close without a question.
+  const leave = useRecordLeaveGuard({
+    what: "receipt",
+    ready: receivable,
+    value: { entries, notes, vendorReference },
+  });
+  const scanRef =
+    React.useRef<(product: any, level?: SellLevel) => { created: boolean; refused?: boolean }>(
+      undefined,
+    );
+
+  if (isLoading) {
+    return (
+      <div className="space-y-3 p-4 sm:p-6" aria-busy="true">
+        <Skeleton shape="block" height={48} />
+        <Skeleton shape="block" height={160} />
+      </div>
+    );
+  }
+  if (isError || !po || !receivable) {
+    return (
+      <div className="p-4 sm:p-6">
+        <EmptyState
+          title={
+            po && !isError
+              ? lines.length > 0 && lines.every((l) => outstandingOf(l) === 0)
+                ? "This order is already fully received."
+                : "This order can't be received"
+              : "Couldn't load this purchase order."
+          }
+          description={
+            po && !isError
+              ? `${po.poNumber} is ${po.status.toLowerCase()}; only a sent or partly received order takes goods in.`
+              : "Check your connection and try again."
+          }
+          action={
+            po && !isError ? (
+              <Link href={back} className="text-sm text-brand-500 hover:underline">
+                Back to the order
+              </Link>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={() => refetch()}>
+                Try again
+              </Button>
+            )
+          }
+        />
+      </div>
+    );
+  }
+
+  const list = lines.map(entryOf);
+  const blocked = confirmBlock(lines, list);
+  const statuses = lines.map((l, i) => lineStatus(l, list[i]));
+  const onLine = new Set(lines.map((l) => l.productId));
+
+  /**
+   * Scan or pick: a line already on the order counts what actually arrived. The first scan of a line the clerk has
+   * not touched (still prefilled with what is outstanding) starts from 0 and sets 1, later scans add 1 (a box code
+   * adds a box); a line the clerk typed into keeps adding to what was typed. A product off the order is refused:
+   * receiving never adds unordered goods, and the bar plays its miss cue for a refusal.
+   */
+  scanRef.current = (product, level) => {
+    const l = lines.find((x) => x.productId === product.id);
+    if (!l) {
+      setScanMiss(`Not on this order: ${product.name}`);
+      return { created: false, missed: true };
+    }
+    setScanMiss(undefined);
+    const step = level === "BOX" && l.unitsPerBox > 1 ? l.unitsPerBox : 1;
+    const touched = arrivingSet.current.has(l.id);
+    // Scan mode: the clerk is counting what arrived, so a line not scanned or typed into receives 0, never its
+    // prefill (which would put goods that were never counted into stock).
+    const next = { ...entriesRef.current };
+    for (const o of lines)
+      if (!arrivingSet.current.has(o.id))
+        next[o.id] = { arriving: 0, damaged: next[o.id]?.damaged ?? 0 };
+    entriesRef.current = next;
+    scanModeRef.current = true;
+    setScanMode(true);
+    set(l, { arriving: touched ? entryOf(l).arriving + step : step });
+    return { created: false };
+  };
+
+  const send = (sent: NonNullable<typeof frozenRef.current>) => {
+    const done = () => {
+      toast({ title: "Purchase order received.", variant: "success" });
+      leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
+    };
+    receive.mutate(
+      { id, idempotencyKey: sent.key, ...sent.body },
+      {
+        onSuccess: done, // any 200 for this key (there is no replayed flag); the page then leaves
+        onError: async (err) => {
+          submittingRef.current = false;
+          const res = (err as { response?: { status?: number; data?: { code?: string } } })
+            ?.response;
+          const status = res?.status;
+          if (status === 409 && res?.data?.code === "IDEMPOTENCY_KEY_CONFLICT") {
+            // The key was used by a receipt that DID save: never re-post.
+            frozenRef.current = null;
+            setUnsure(false);
+            setSaved(true);
+            void refetch();
+            return;
+          }
+          if (status && status < 500) {
+            // Definitive refusal, nothing committed: a new key, unlock, show the order as it is now.
+            keyRef.current = { key: newKey() };
+            frozenRef.current = null;
+            setUnsure(false);
+            toast({
+              title: genericToastCopy(
+                err,
+                "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
+              ),
+              variant: "error",
+            });
+            void refetch();
+            return;
+          }
+          // No response (timeout, dropped connection) or a 5xx: the receipt may have saved. Freeze the receipt
+          // and lock; the only action left is Retry (same body, same key). The refetch can only prove it saved.
+          frozenRef.current = sent;
+          setUnsure(true);
+          setChecking(true);
+          try {
+            const r = (await refetch()) as
+              { isError?: boolean; status?: string; data?: unknown } | undefined;
+            // A failed refetch hands back the cached order: that says nothing, so it never counts.
+            const ok = !!r && r.isError !== true && r.status !== "error";
+            const fresh = r?.data as PurchaseOrder | undefined;
+            const landed =
+              ok &&
+              (fresh?.items ?? []).some(
+                (i) => Number(i.qtyReceived ?? 0) > (sent.before.get(i.id) ?? 0),
+              );
+            if (landed) done();
+          } finally {
+            setChecking(false);
+          }
+        },
+      },
+    );
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingRef.current || checking || saved) return;
+    if (frozenRef.current) {
+      // Retry: the identical frozen receipt, never what is on screen now.
+      submittingRef.current = true;
+      send(frozenRef.current);
+      return;
+    }
+    if (blocked) return;
+    submittingRef.current = true;
+    send({
+      body: buildReceiveBody(lines, list, { notes, vendorReference }),
+      key: keyRef.current.key,
+      before: new Map(po.items.map((i) => [i.id, Number(i.qtyReceived ?? 0)])),
+    });
+  };
+  const locked = unsure || saved;
+
+  return (
+    <form
+      onSubmit={submit}
+      // Enter in a quantity or text field is never a submit: a scanner sends Enter after every code.
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") e.preventDefault();
+      }}
+      className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6"
+    >
+      {leave.dialog}
+      <Link
+        href={back}
+        className="inline-flex items-center gap-1 text-sm text-navy/70 hover:text-navy"
+      >
+        <ArrowLeft className="h-4 w-4" /> Back to {po.poNumber}
+      </Link>
+      <div>
+        <h2 className="text-lg font-semibold text-navy">Receive {po.poNumber}</h2>
+        <p className="text-sm text-navy/70">
+          <span className="break-words [overflow-wrap:anywhere]">
+            {po.supplier?.name ? `${po.supplier.name}. ` : ""}
+          </span>
+          Enter what arrived and what was damaged on each line. Only the accepted figure goes into
+          stock.
+        </p>
+      </div>
+
+      <fieldset disabled={locked} className="m-0 min-w-0 space-y-4 border-0 p-0">
+        {scanMode && (
+          <p data-testid="scan-mode" role="status" className="text-xs font-medium text-navy/70">
+            Scan mode: unscanned lines receive 0
+          </p>
+        )}
+        <PurchaseOrderScanBar
+          onAdd={(p, lv) => scanRef.current!(p, lv)}
+          hasLine={(pid) => onLine.has(pid)}
+          addedIds={onLine}
+          hint={scanMiss}
+        />
+
+        <ul className="space-y-3">
+          {lines.map((l, i) => {
+            const st = statuses[i];
+            const en = list[i];
+            const boxed = l.unitsPerBox > 1;
+            const split = normalizeBoxesPieces({ qty: en.arriving, unitsPerBox: l.unitsPerBox });
+            const setSplit = (boxes: number, pieces: number) =>
+              set(l, {
+                arriving: normalizeBoxesPieces({ boxes, pieces, unitsPerBox: l.unitsPerBox }).qty,
+              });
+            const num = (v: string) => Math.max(0, Number(v) || 0);
+            return (
+              <li key={l.id} className="rounded-lg border border-surface-border p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span className="min-w-0 break-words font-medium text-navy [overflow-wrap:anywhere]">
+                    {l.name}
+                  </span>
+                  <span className="text-xs text-navy/70">
+                    Ordered{" "}
+                    {boxed ? unitsLabel(Number(l.qtyOrdered), l.unitsPerBox) : Number(l.qtyOrdered)}
+                    {st.outstanding !== Number(l.qtyOrdered)
+                      ? `, ${boxed ? unitsLabel(st.outstanding, l.unitsPerBox) : st.outstanding} left`
+                      : ""}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-xs text-navy/70">Arriving</span>
+                    {boxed ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          aria-label={`Arriving boxes ${l.name}`}
+                          className={INPUT}
+                          value={split.boxes ?? 0}
+                          onChange={(e) =>
+                            setSplit(Math.trunc(num(e.target.value)), split.pieces ?? 0)
+                          }
+                        />
+                        <span className="text-navy/30">+</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          aria-label={`Arriving pieces ${l.name}`}
+                          className={INPUT}
+                          value={split.pieces ?? 0}
+                          onChange={(e) =>
+                            setSplit(split.boxes ?? 0, Math.trunc(num(e.target.value)))
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.001}
+                        aria-label={`Arriving ${l.name}`}
+                        className={INPUT}
+                        value={en.arriving}
+                        onChange={(e) => set(l, { arriving: num(e.target.value) })}
+                      />
+                    )}
+                    {boxed && (
+                      <p data-testid="receive-line-total" className="mt-1 text-[11px] text-navy/70">
+                        = {en.arriving.toLocaleString("en-US")} pcs
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-xs text-navy/70">Damaged (pieces)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={boxed ? 1 : 0.001}
+                      aria-label={`Damaged ${l.name}`}
+                      className={INPUT}
+                      value={en.damaged}
+                      onChange={(e) =>
+                        set(l, {
+                          damaged: boxed ? Math.trunc(num(e.target.value)) : num(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                <p className="mt-2 text-xs text-navy/70">
+                  Accepted into stock:{" "}
+                  <span data-testid={`accepted-${l.id}`} className="font-medium text-navy">
+                    {st.accepted}
+                  </span>{" "}
+                  pcs
+                  {en.damaged > 0 && !st.hold
+                    ? `. Damaged value ${formatMoney(st.damagedValue)}`
+                    : ""}
+                </p>
+                {st.hold && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-danger">
+                    {st.hold}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm text-navy">
+            Supplier reference
+            <input
+              className={`${INPUT} mt-1 text-left`}
+              maxLength={120}
+              placeholder="Delivery note or invoice no."
+              value={vendorReference}
+              onChange={(e) => setVendorReference(e.target.value)}
+            />
+          </label>
+          <label className="block text-sm text-navy">
+            Notes
+            <input
+              className={`${INPUT} mt-1 text-left`}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </label>
+        </div>
+      </fieldset>
+
+      {unsure && (
+        <p role="status" className="text-right text-xs text-navy/70">
+          We couldn&apos;t confirm this receipt. Retry sends the same receipt and never posts it
+          twice.
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="text-right text-xs font-medium text-navy">
+          This receipt was already saved.{" "}
+          <Link href={back} className="text-brand-500 underline">
+            Back to the order
+          </Link>
+        </p>
+      )}
+      {blocked && !unsure && (
+        <p data-testid="confirm-reason" className="text-right text-xs text-navy/70">
+          {blocked}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="secondary" onClick={() => router.push(back)}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          loading={receive.isPending}
+          disabled={unsure ? checking : blocked !== null || saved}
+        >
+          {unsure ? "Retry" : "Confirm receipt"}
+        </Button>
+      </div>
+    </form>
+  );
+}

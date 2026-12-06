@@ -192,6 +192,50 @@ export interface InvoiceEditPreview {
     change: number;
     applied: false;
   }>;
+  /**
+   * IF-1S.4 PR 4a: set only for an invoice-led sale edit (the order-linked route). The dry run of the order edit is rolled
+   * back, once per answer to a shipped cut. The figures and `route` above are the KEPT answer's (the preselected one);
+   * `saleEdit.byAnswer` holds each answer's own result, and `route` is `in_place` for an answer only when it passes.
+   */
+  saleEdit?: InvoiceSaleEditPreview;
+}
+
+/** What happened to a shipped line the edit cuts or removes (the DTO's `shippedLines[].answer`). */
+export const SHIPPED_LINE_ANSWER_VALUES = ["KEPT", "CAME_BACK"] as const;
+export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number];
+
+/** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
+export interface ShippedCut {
+  orderItemId: string;
+  description: string;
+  /** Pieces already out on the truck (the order line's delivered figure). */
+  delivered: number;
+  qtyBefore: number;
+  qtyAfter: number;
+}
+
+/**
+ * One answer's own result. `in_place` only when this answer passes; a refusal the save would give (for example
+ * `ORDER_EDIT_WOULD_OVERPAY`) is `wouldRefuse` with `through_order` and null figures. A transient answer (a lock or busy
+ * error, a save that landed in between) is `retryable` with no refusal: ask again, never show it as a refusal.
+ */
+export interface SaleEditAnswerPreview {
+  route: InvoiceEditRoute;
+  wouldRefuse: string | null;
+  retryable: boolean;
+  statusAfter: string | null;
+  totalAfter: number | null;
+  subtotalAfter: number | null;
+  taxAfter: number | null;
+  balanceAfter: number | null;
+  /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
+  stock: Array<{ productId: string; pieces: number }>;
+}
+
+export interface InvoiceSaleEditPreview {
+  shippedCuts: ShippedCut[];
+  /** Both answers always present; identical when no shipped line is cut. */
+  byAnswer: Record<ShippedLineAnswerValue, SaleEditAnswerPreview>;
 }
 
 // ─── Invoice revisions (IF-2b) ─────────────────────────────────────────────
