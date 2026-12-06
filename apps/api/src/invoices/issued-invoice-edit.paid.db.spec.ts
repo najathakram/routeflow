@@ -85,7 +85,9 @@ describeDb(
       if (status === "PAID")
         await prisma.invoice.update({ where: { id: s.inv.id }, data: { paidAt: PAID_AT } });
       await pay(s, o.paid ?? Number(s.inv.total));
-      if (!o.off) await switchOn(s);
+      await prisma.systemConfig.create({
+        data: { tenantId: s.tenantId, key: SWITCH, value: o.off ? "false" : "true" },
+      });
       return s;
     };
     const read = (s: S) =>
