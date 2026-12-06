@@ -19,9 +19,9 @@ const MARKER = "CSV:acme-open-1";
 
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([key, cond]) => {
-    if (key === "NOT") return !matches(row, cond);
-    if (key === "invoice") return row.invoice ? matches(row.invoice, cond.is) : false;
-    const v = row[key];
+    if (key === "OR") return cond.some((c: Row) => matches(row, c));
+    if (key === "invoice") return row.invoice ? matches(row.invoice, cond) : false;
+    const v = row[key] === undefined && cond === null ? null : row[key];
     if (cond === null || typeof cond !== "object" || cond instanceof Date) return v === cond;
     return Object.entries(cond).every(([op, arg]: [string, any]) => {
       if (op === "notIn") return !arg.includes(v);
@@ -71,6 +71,7 @@ const db: any = {
         customerId: "c1",
         status: "ISSUED",
         amount: 10,
+        invoiceId: "i-real",
         invoice: realInv,
         createdAt: window.gte,
       },
@@ -79,6 +80,7 @@ const db: any = {
         customerId: "c1",
         status: "ISSUED",
         amount: 500,
+        invoiceId: "i-open",
         invoice: openInv,
         createdAt: window.gte,
       },
@@ -87,6 +89,7 @@ const db: any = {
         customerId: "c1",
         status: "ISSUED",
         amount: 5,
+        invoiceId: null,
         invoice: null,
         createdAt: window.gte,
       },

@@ -17,7 +17,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "paid count and open balance of the buyer's own account; spend goes through buyer-spend (X)",
   },
   "buyer/statement.service.ts": { v: "I", why: "buyer statement lists what is owed" },
-  "common/invoiced-sales.ts": { v: "X", why: "the sales fetchers and the predicate itself" },
+  "common/invoiced-sales.ts": {
+    v: "per-site",
+    why: "sales fetchers (X) and the bad-debt read (I); each site is marked",
+  },
   "credit-notes/auto-apply-candidates.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
@@ -191,8 +194,14 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
   },
   "routes/routes.service.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "routes/run-invoice-balance.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
-  "sales-agents/commission-engine.service.ts": { v: "X", why: "commission is sales (23a)" },
-  "sales-facts/sales-facts.service.ts": { v: "X", why: "sales facts (23a)" },
+  "sales-agents/commission-engine.service.ts": {
+    v: "per-site",
+    why: "commission sweep (X) and the per-order sync (N/A); each site is marked",
+  },
+  "sales-facts/sales-facts.service.ts": {
+    v: "per-site",
+    why: "sales facts (X) and one id lookup (N/A); each site is marked",
+  },
   "units/units.service.ts": {
     v: "N/A",
     why: "reads InvoiceItem unit labels; a marked invoice has no lines",

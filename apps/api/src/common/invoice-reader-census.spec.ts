@@ -42,8 +42,27 @@ describe("IF-3c invoice reader census", () => {
       const scan = scanReaders(dir);
       expect(censusProblems(scan, { "x/fake-reader.ts": { v: "I", why: "test" } })).toEqual([]);
       expect(censusProblems(scan, { "x/fake-reader.ts": { v: "X", why: "test" } })).toEqual([
-        expect.stringContaining("declared X but never uses the predicate"),
+        expect.stringContaining(
+          "declared X but this read does not spread EXCLUDE_OPENING_INVOICES inside its own call",
+        ),
       ]);
+    });
+
+    it("fails a new unguarded read in an X file that already imports the predicate", () => {
+      writeFileSync(
+        join(dir, "x", "fake-reader.ts"),
+        `import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
+` +
+          `export const ok = (db) => db.invoice.aggregate({ where: { ...EXCLUDE_OPENING_INVOICES }, _sum: { total: true } });
+` +
+          `export const bad = (db) => db.invoice.findMany({ where: { status: "SENT" }, select: { total: true } });
+`,
+      );
+      const problems = censusProblems(scanReaders(dir), {
+        "x/fake-reader.ts": { v: "X", why: "test" },
+      });
+      expect(problems).toEqual([expect.stringContaining("x/fake-reader.ts:3: declared X")]);
+      expect(problems[0]).toContain("invoice-reader-census.declarations.ts");
     });
 
     it("fails a per-site file whose call site has no marker", () => {

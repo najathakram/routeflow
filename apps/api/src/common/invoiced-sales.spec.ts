@@ -315,7 +315,7 @@ describe("accrual net sales (B440/B455/B456)", () => {
       tenantId: "tenant-1",
       createdAt: window,
       status: { not: CreditNoteStatus.VOID },
-      NOT: { invoice: { is: { legacyDocumentId: { not: null } } } },
+      OR: [{ invoiceId: null }, { invoice: { legacyDocumentId: null } }],
     });
 
     const returnArgs = db.return.groupBy.mock.calls[0][0];

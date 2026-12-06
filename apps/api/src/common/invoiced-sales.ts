@@ -81,11 +81,12 @@ export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
 
 /**
  * IF-3c: credit notes against an opening-balance invoice come off neither net sales nor buyer spend (the invoice was never
- * counted as a sale); they still reduce the receivable. A freeform credit with no invoice stays in. Spread into the
+ * counted as a sale); they still reduce the receivable. A freeform credit (invoiceId NULL) stays in: the NULL case is
+ * spelled out, never left to a NOT over a nullable relation. Spread into the
  * `where` of the net-sales and buyer-spend credit-note reads.
  */
 export const EXCLUDE_OPENING_CREDIT_NOTES = {
-  NOT: { invoice: { is: { legacyDocumentId: { not: null } } } },
+  OR: [{ invoiceId: null }, { invoice: { legacyDocumentId: null } }],
 } as const;
 
 /** The same predicate for a raw `FROM "Invoice"` query (unaliased table). */
@@ -169,6 +170,7 @@ export async function fetchInvoicedSaleLines(
     status?: InvoiceStatus | typeof REAL_INVOICE_STATUSES | typeof ACCRUAL_REVENUE_STATUSES;
   },
 ): Promise<InvoicedSaleLine[]> {
+  // census: X sold lines
   const invoices = await db.invoice.findMany({
     where: {
       status: opts.status ?? REAL_INVOICE_STATUSES,
@@ -309,6 +311,7 @@ export async function fetchAccrualNetSales(
   const eventWindow = eventWindowOf(window, opts?.timeZone); // credits and refunds are instants (SA-906)
 
   const [invoiceAgg, creditNoteAgg, returnAgg, externalTax, noteReturnTax] = await Promise.all([
+    // census: X net sales
     db.invoice.aggregate({
       where: {
         tenantId,
@@ -374,6 +377,7 @@ export async function fetchAccrualNetSalesByCustomer(
 ): Promise<Map<string, AccrualNetSales>> {
   const eventWindow = eventWindowOf(window, opts?.timeZone); // credits and refunds are instants (SA-906)
   const [invoiceRows, creditNoteRows, returnRows, externalTax, noteReturnTax] = await Promise.all([
+    // census: X net sales by customer
     db.invoice.groupBy({
       by: ["customerId"],
       where: {
@@ -486,6 +490,7 @@ async function fetchAccrualNetRows(
   // no day arithmetic: its instant end is now.
   const eventWindow = eventWindowOf(window, opts.timeZone);
   const [invoices, creditNotes, returns, noteReturns] = await Promise.all([
+    // census: X net sales rows
     db.invoice.findMany({
       where: {
         tenantId,
@@ -705,6 +710,7 @@ export async function fetchBadDebtExpense(
       where: { tenantId, at: eventWindow },
       _sum: { preTax: true },
     }),
+    // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
     db.invoice.findMany({
       where: {
         tenantId,

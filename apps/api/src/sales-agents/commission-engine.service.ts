@@ -144,6 +144,7 @@ export class CommissionEngineService {
     if (!(await this.entitlements.hasFlag(tenantId, "flag.sales_agents"))) return;
 
     const client = db ?? this.prisma.forTenant();
+    // census: N/A order-bound: syncs the invoices of one order, a marked invoice has none
     const invoices = await client.invoice.findMany({
       where: { orderId, status: { not: "DRAFT" } },
       select: { id: true },
@@ -207,6 +208,7 @@ export class CommissionEngineService {
       customerFilter.agentAssignments = { some: { agentId: scope.agentId } };
     }
 
+    // census: X commission sweep
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where: {
         status: { not: "DRAFT" },

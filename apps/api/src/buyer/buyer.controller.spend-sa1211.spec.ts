@@ -19,9 +19,9 @@ const OCT_31_2330_CHICAGO = new Date("2026-11-01T04:30:00.000Z");
 
 const matches = (row: Row, where: Row): boolean =>
   Object.entries(where).every(([key, cond]) => {
-    if (key === "NOT") return !matches(row, cond);
-    if (key === "invoice") return row.invoice ? matches(row.invoice, cond.is) : false;
-    const v = row[key];
+    if (key === "OR") return cond.some((c: Row) => matches(row, c));
+    if (key === "invoice") return row.invoice ? matches(row.invoice, cond) : false;
+    const v = row[key] === undefined && cond === null ? null : row[key];
     if (cond === null || typeof cond !== "object" || cond instanceof Date) return v === cond;
     return Object.entries(cond as Row).every(([op, arg]) => {
       if (op === "in") return (arg as any[]).includes(v);

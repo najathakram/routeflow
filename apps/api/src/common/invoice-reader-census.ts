@@ -3,10 +3,12 @@
  * groupBy / count, or raw SQL FROM/JOIN "Invoice", in a file that names a money field). Each reader declares what an
  * opening-balance invoice (marker `legacyDocumentId`) means to it:
  *   I    include: the customer owes it (receivables, statements, aging, the account block, lists, open balances).
- *   X    exclude: it is not a sale (sales, tax, commission, analytics): the file spreads EXCLUDE_OPENING_INVOICES(_SQL).
+ *   X    exclude: it is not a sale (sales, tax, commission, analytics): EVERY read in the file spreads
+ *        EXCLUDE_OPENING_INVOICES(_SQL) inside its own call expression (an import alone does not pass).
  *   N/A  order-bound or by-id: a marked invoice has no order and no lines, and these reads act on one known invoice or
  *        on an order's invoices, so it can never be reached. A reason is required.
- *   per-site  a file that mixes: every call site carries `// census: I|X|N/A <why>` within 6 lines above it.
+ *   per-site  a file that mixes: every call site carries `// census: I|X|N/A <why>` within 6 lines above it, and an X
+ *        site must spread the predicate inside its own call.
  * The predicate lives in common/invoiced-sales.ts; this file only scans.
  */
 import { readdirSync, readFileSync } from "fs";
@@ -40,12 +42,31 @@ export function listSourceFiles(root: string): string[] {
   return out;
 }
 
+export interface Site {
+  /** 0-based line index of the call. */
+  line: number;
+  /** The call expression, from the call start to its matching close paren; for raw SQL, the 15 lines from the match. */
+  text: string;
+  /** The 12 lines above the call (a bare `where` argument is resolved there). */
+  above: string;
+}
+
 export interface Reader {
   /** Path relative to the scanned root, forward slashes. */
   file: string;
   source: string;
-  /** 0-based line index of every call site. */
-  sites: number[];
+  sites: Site[];
+}
+
+/** Text of the balanced (...) opening at `open` (the index of the "("), or to the end of the source if unbalanced. */
+function balanced(source: string, open: number): string {
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    const c = source[i];
+    if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return source.slice(open, i + 1);
+  }
+  return source.slice(open);
 }
 
 export function scanReaders(root: string): { scanned: number; readers: Reader[] } {
@@ -54,17 +75,36 @@ export function scanReaders(root: string): { scanned: number; readers: Reader[] 
   for (const f of files) {
     const source = readFileSync(f, "utf8");
     if (!MONEY.test(source)) continue;
-    const sites: number[] = [];
+    const lines = source.split("\n");
+    const sites: Site[] = [];
     for (const m of source.matchAll(CALL_SITE)) {
-      sites.push(source.slice(0, m.index).split("\n").length - 1);
+      const line = source.slice(0, m.index).split("\n").length - 1;
+      if (/^\s*(\*|\/\/|\/\*)/.test(lines[line])) continue; // a comment that names a query is not a read
+      const text = m[0].endsWith("(")
+        ? balanced(source, m.index! + m[0].length - 1)
+        : lines.slice(line, line + 16).join("\n");
+      sites.push({ line, text, above: lines.slice(Math.max(0, line - 12), line).join("\n") });
     }
     if (sites.length) readers.push({ file: relative(root, f).split(sep).join("/"), source, sites });
   }
   return { scanned: files.length, readers };
 }
 
-/** The predicate text a reader of verdict X must carry (the spread, or the raw-SQL fragment). */
+/** The predicate text a read of verdict X must carry (the spread, or the raw-SQL fragment). */
 export const PREDICATE_TEXT = "EXCLUDE_OPENING_INVOICES";
+
+/**
+ * A call site is guarded when the predicate sits INSIDE its own call expression, not merely somewhere in the file (an
+ * import alone must not pass). A bare `where` argument (`findFirst({ where })`) is resolved to the `where` built in the
+ * 12 lines above.
+ */
+export function siteGuarded(site: Site): boolean {
+  if (site.text.includes(PREDICATE_TEXT)) return true;
+  const bare = /[{,]\s*where\s*[,}]/.test(site.text);
+  return bare && site.above.includes(PREDICATE_TEXT);
+}
+
+const DECL = "apps/api/src/common/invoice-reader-census.declarations.ts";
 
 /** Problems in `readers` against `declared`; empty = the census holds. */
 export function censusProblems(
@@ -82,37 +122,47 @@ export function censusProblems(
     seen.add(r.file);
     const d = declared[r.file];
     if (!d) {
-      problems.push(`${r.file}: reads Invoice money and declares neither include nor exclude`);
+      problems.push(
+        `${r.file}: reads Invoice money and declares neither include nor exclude. Fix: add a row for it to ${DECL} ` +
+          `(I = the customer owes it; X = not a sale, so spread EXCLUDE_OPENING_INVOICES into the read; N/A = order-bound or by id, with a reason).`,
+      );
       continue;
     }
-    if (!d.why.trim()) problems.push(`${r.file}: a declaration needs a reason`);
+    if (!d.why.trim()) problems.push(`${r.file}: a declaration needs a reason (${DECL})`);
     const lines = r.source.split("\n");
-    if (d.v === "per-site") {
-      for (const s of r.sites) {
-        const above = lines.slice(Math.max(0, s - 6), s + 1).join("\n");
+    for (const site of r.sites) {
+      const at = `${r.file}:${site.line + 1}`;
+      const guarded = siteGuarded(site);
+      let verdict: Verdict;
+      if (d.v === "per-site") {
+        const above = lines.slice(Math.max(0, site.line - 6), site.line + 1).join("\n");
         const m = above.match(/\/\/ census: (I|X|N\/A) \S/g);
         if (!m) {
-          problems.push(`${r.file}:${s + 1}: call site has no "// census: I|X|N/A <why>" marker`);
+          problems.push(
+            `${at}: call site has no "// census: I|X|N/A <why>" marker. Fix: add one on the line above the call, or declare the whole file in ${DECL}`,
+          );
           continue;
         }
-        const verdict = m[m.length - 1].split(" ")[2];
-        const below = lines.slice(s, s + 16).join("\n");
-        if (verdict === "X" && !below.includes(PREDICATE_TEXT)) {
-          problems.push(`${r.file}:${s + 1}: declared X but the predicate is not within 15 lines`);
-        }
-        if (verdict !== "X" && below.includes(PREDICATE_TEXT)) {
-          problems.push(`${r.file}:${s + 1}: declared ${verdict} but the predicate is applied`);
-        }
+        verdict = m[m.length - 1].split(" ")[2] as Verdict;
+      } else {
+        verdict = d.v;
       }
-    } else if (d.v === "X") {
-      if (!r.source.includes(PREDICATE_TEXT))
-        problems.push(`${r.file}: declared X but never uses the predicate`);
-    } else if (r.source.includes(PREDICATE_TEXT)) {
-      problems.push(`${r.file}: declared ${d.v} but uses the exclusion predicate`);
+      if (verdict === "X" && !guarded) {
+        problems.push(
+          `${at}: declared X but this read does not spread EXCLUDE_OPENING_INVOICES inside its own call. Fix: add it to this read's where, ` +
+            `or mark this site "// census: I|N/A <why>" and make ${r.file} per-site in ${DECL}`,
+        );
+      }
+      if (verdict !== "X" && guarded) {
+        problems.push(
+          `${at}: declared ${verdict} but this read applies the exclusion predicate (${DECL})`,
+        );
+      }
     }
   }
   for (const f of Object.keys(declared)) {
-    if (!seen.has(f)) problems.push(`${f}: declared but no longer a reader (remove the row)`);
+    if (!seen.has(f))
+      problems.push(`${f}: declared but no longer a reader (remove its row from ${DECL})`);
   }
   return problems;
 }
