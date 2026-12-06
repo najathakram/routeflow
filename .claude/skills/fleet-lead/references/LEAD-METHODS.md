@@ -78,3 +78,16 @@ machine keeps its own copy, and a fresh clone has none of them.
       an existing one doing the same job. A duplicate of an existing engine is a FAIL that names the engine.
     - **Guards to build** (ops items; the next lead files them): `check-gate.mjs` refuses a spec with no
       `What we already have` block or a block without path:line; a duplicate-block check on new code in CI.
+
+- **Never brief from an issue title or a PR title; read the body, the last comments and the code at a pinned sha first** (#2474, #2647, #2075, #2665, #2693).
+
+## Cost rules (owner 2026-12-06 cost)
+
+Owner 12-06: "I don't want to see this kind of token wastage anymore, ever again." Measured over 11 h: lead 1,264 Opus turns (254M tokens), 28 Opus reads (132M), 5 Sonnet planners (~70M), 6 reviewed PRs blocked on the Mac BETA login. One place each; briefs and templates point here.
+
+15. **Lead batching.** The lead takes no turn per CI result, hand-back or Mac ping. A Haiku dispatcher runs `scripts/fleet/lead-digest.mjs` every 30-60 min (lands in the sibling PR `feat/lead-digest-carry`) and posts eligible carries with `scripts/fleet/carry.mjs --post`. The lead wakes only for the ESCALATE block, owner questions and verdicts. At about 100k tokens of context the lead starts a fresh session from its handoff card.
+16. **Reader packs.** Before an Opus read, a Haiku step builds the pack: the diff, the relevant ranges of touched files, the governing rules. The reader starts from the pack. After a master merge a re-read covers only `git diff <last passed head> <head> -- <PR files>`; an empty delta is a carry, never a read. Tier gates unchanged: money and screens 2 Opus reads, others 1, FAST lane 1 Sonnet.
+17. **Gate-runnable first.** A lane does not start an item unless its landing gate (beta, DB sitting, CI) can run now. Otherwise the item waits on the board with the blocker named.
+18. **Builder briefs carry pointers and a cap.** path:line pointers gathered once by a cheap agent, and a turn cap (default 60; at the cap the builder hands back with what is committed).
+19. **Plans are read by section.** A lane reads its own section and its plan-N file, never the whole plan set.
+20. **Spend check.** At each batch the lead reads get_usage. If weekly usage rises more than 5 points in a UTC day while fewer than 3 items landed that day, the lead stops starting new work and reports to the owner in the question box.
