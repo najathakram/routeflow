@@ -259,10 +259,12 @@ function DraftPaymentBadge() {
 function WhatsNextBanner({
   state,
   lateBy,
+  partial,
   onRecordPayment,
 }: {
   state: string;
   lateBy: string;
+  partial: boolean;
   onRecordPayment: () => void;
 }) {
   if (state === "DRAFT") {
@@ -322,7 +324,16 @@ function WhatsNextBanner({
         <div className="flex items-start gap-3">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
           <p className="text-sm text-orange-700">
-            <strong>This invoice is overdue{lateBy}.</strong> Contact your customer for payment.
+            {partial ? (
+              <>
+                <strong>Partial payment received; overdue{lateBy}.</strong> Follow up for the
+                remaining balance.
+              </>
+            ) : (
+              <>
+                <strong>This invoice is overdue{lateBy}.</strong> Contact your customer for payment.
+              </>
+            )}
           </p>
         </div>
         <WriteButton
@@ -1541,7 +1552,7 @@ export default function InvoiceDetailPage() {
           tenantDay,
         }
       : undefined;
-  const facts = invoiceDetailFacts(status, twoFact); // W-1470 PR2: banner state + red due date
+  const facts = invoiceDetailFacts(status, isStaff ? twoFact : undefined); // W-1470 PR2: banner state + red due date
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
   // ...and the "Terms & Conditions" row that falls back to the same payment terms text ("Net 30")
@@ -2407,6 +2418,7 @@ export default function InvoiceDetailPage() {
           <WhatsNextBanner
             state={facts.state}
             lateBy={facts.lateBy}
+            partial={facts.partial}
             onRecordPayment={() => setIsPaymentOpen(true)}
           />
         </div>

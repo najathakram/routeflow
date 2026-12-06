@@ -168,7 +168,7 @@ export function staffDetailRibbon(
 export function invoiceDetailFacts(
   status: string,
   twoFact?: Omit<InvoiceTwoFactInput, "status">,
-): { state: string; late: boolean; lateBy: string } {
+): { state: string; late: boolean; lateBy: string; partial: boolean } {
   const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
   const late = view ? view.time?.kind === "overdue" : status === "OVERDUE";
   const n = view?.time?.kind === "overdue" ? view.time.days : null;
@@ -176,6 +176,7 @@ export function invoiceDetailFacts(
     state: late ? "OVERDUE" : (view?.state ?? status),
     late,
     lateBy: n ? ` by ${days(n)}` : "",
+    partial: (view?.state ?? status) === "PARTIAL", // a late Partial keeps its part-payment words
   };
 }
 

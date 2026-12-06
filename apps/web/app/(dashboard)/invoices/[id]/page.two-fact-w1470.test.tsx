@@ -7,7 +7,7 @@ import InvoiceDetailPage from "./page";
  * W-1470 PR2 (two-fact detail). Original header of the harness this was copied from:
  * W-1470 PR-2, S-9 / AC10: staff read the invoice detail's ribbon and header badge from the ONE shared tone table, so the
  * detail says what the list says (Sent is blue, Partial amber, Void grey). The word is the stored status: the detail page
- * has no tenant day, so a past-due Sent invoice still reads "Sent" here (Q2, a follow-up row). Harness as
+ * read the stored word before W-1470 PR2; this file pins the two-fact reading. Harness as
  * page.customer-role.test.tsx; a CUSTOMER keeps master's look (pinned there).
  */
 let mockInvoice: Record<string, unknown>;
@@ -144,5 +144,58 @@ describe("W-1470 PR2: no view from the server falls back to the stored status wo
     expect(screen.getByTestId("whats-next-banner")).toHaveAttribute("data-state", "sent");
     expect(screen.getByTestId("invoice-due-date").className).not.toMatch(/text-danger/);
     expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Sent$/);
+  });
+});
+
+describe("W-1470 PR2: the banner's rendered words follow the facts", () => {
+  const banner = () => screen.getByTestId("whats-next-banner");
+
+  it("c1: a stored PARTIAL that owes the whole total reads the Sent banner, not Partial", () => {
+    seedSession("OPERATOR");
+    mockInvoice = invoice({ status: "PARTIAL", isOverdue: false, dueDate: "2026-10-09" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(banner()).toHaveTextContent("Invoice has been sent.");
+    expect(banner()).not.toHaveTextContent("Partial payment received");
+  });
+
+  it("a stored SENT with part paid reads the Partial banner", () => {
+    seedSession("OPERATOR");
+    mockInvoice = invoice({ status: "SENT", isOverdue: false, balanceDue: "10.00" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(banner()).toHaveTextContent("Partial payment received.");
+  });
+
+  it("a late Partial keeps the words Partial payment received and says overdue by 3 days", () => {
+    seedSession("OPERATOR");
+    mockInvoice = invoice({ status: "PARTIAL", balanceDue: "10.00" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(banner()).toHaveTextContent("Partial payment received");
+    expect(banner()).toHaveTextContent("overdue by 3 days");
+  });
+
+  it("a late Sent invoice reads the overdue words", () => {
+    seedSession("OPERATOR");
+    mockInvoice = invoice();
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(banner()).toHaveTextContent("This invoice is overdue by 3 days.");
+  });
+});
+
+describe("W-1470 PR2: a CUSTOMER keeps master's look (ruling 7210882888)", () => {
+  it("stored SENT past due, server says overdue: due line and date are not red, no staff banner", () => {
+    seedSession("CUSTOMER");
+    mockInvoice = invoice({ status: "SENT", isOverdue: true });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByTestId("invoice-due-date").className).not.toMatch(/text-danger/);
+    expect(screen.queryByTestId("whats-next-banner")).toBeNull();
+    expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/^Due /);
+  });
+
+  it("stored OVERDUE the server no longer calls overdue: date and line still follow the stored word", () => {
+    seedSession("CUSTOMER");
+    mockInvoice = invoice({ status: "OVERDUE", isOverdue: false, dueDate: "2026-10-09" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByTestId("invoice-due-date").className).toMatch(/text-danger/);
+    expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/^Overdue/);
   });
 });

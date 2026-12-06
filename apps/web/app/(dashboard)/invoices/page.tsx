@@ -45,7 +45,7 @@ import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { INVOICE_STATUS_LABEL } from "@routeflow/types";
+import { INVOICE_STATUS_LABEL, INVOICE_STATUS_VALUES } from "@routeflow/types";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   CustomerInvoiceStatusText,
@@ -346,9 +346,10 @@ function PaymentSummaryBar({
 // W-1470 PR2: the words come from the shared status table (the rows and the status key read the same one).
 const STATUS_TABS = [
   { value: "", label: "All" },
-  ...(
-    ["DRAFT", "SENT", "VIEWED", "PARTIAL", "OVERDUE", "PAID", "VOID", "WRITTEN_OFF"] as const
-  ).map((value) => ({ value: value as string, label: INVOICE_STATUS_LABEL[value] })),
+  ...INVOICE_STATUS_VALUES.map((value) => ({
+    value: value as string,
+    label: INVOICE_STATUS_LABEL[value],
+  })),
 ];
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
