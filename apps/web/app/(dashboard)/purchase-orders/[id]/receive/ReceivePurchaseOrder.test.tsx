@@ -42,8 +42,19 @@ jest.mock("@/lib/api/products", () => ({
   useProductsByIds: () => ({ data: [{ id: "p1", name: "Widget", sku: "W-1" }] }),
   useProducts: () => ({ data: { data: [] }, isFetching: false }),
 }));
+// The bar is mocked only at its prop boundary: a "scan" calls onAdd as the real bar does, and the hint shows.
 jest.mock("../../../inventory/_components/PurchaseOrderScanBar", () => ({
-  PurchaseOrderScanBar: () => <div data-testid="scan-bar" />,
+  PurchaseOrderScanBar: ({ onAdd, hint }: any) => (
+    <div>
+      <button type="button" onClick={() => onAdd({ id: "p1", name: "Widget" }, "UNIT")}>
+        scan on order
+      </button>
+      <button type="button" onClick={() => onAdd({ id: "p9", name: "Gizmo" }, "UNIT")}>
+        scan off order
+      </button>
+      {hint && <p role="status">{hint}</p>}
+    </div>
+  ),
 }));
 
 const show = () =>
@@ -107,5 +118,19 @@ describe("ReceivePurchaseOrder", () => {
     );
     expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("scan: a code on the order bumps that line's arriving; one off the order adds nothing", () => {
+    show();
+    const arriving = () => screen.getByLabelText("Arriving Widget") as HTMLInputElement;
+    expect(arriving().value).toBe("10");
+    fireEvent.click(screen.getByText("scan on order"));
+    expect(arriving().value).toBe("11"); // 10 outstanding + 1 scanned
+    expect(screen.getByRole("alert")).toHaveTextContent("11 is more than the 10");
+
+    fireEvent.click(screen.getByText("scan off order"));
+    expect(screen.getByRole("status")).toHaveTextContent("Not on this order: Gizmo");
+    expect(screen.queryByLabelText("Arriving Gizmo")).toBeNull();
+    expect(arriving().value).toBe("11"); // untouched by the off-order scan
   });
 });
