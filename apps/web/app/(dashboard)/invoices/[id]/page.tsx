@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { InvoiceStatusBadge } from "@/lib/invoice-status-display";
+import { InvoiceStatusBadge, invoiceDetailFacts } from "@/lib/invoice-status-display";
 import {
   useInvoice,
   useSendInvoice,
@@ -134,6 +134,7 @@ import {
   tenantTodayIso,
   useResyncOnZone,
   useTenantTimeZone,
+  useTenantToday,
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
@@ -256,13 +257,17 @@ function DraftPaymentBadge() {
 // ─── "What's Next" guidance banner ────────────────────────────────────────────
 
 function WhatsNextBanner({
-  status,
+  state,
+  lateBy,
+  partial,
   onRecordPayment,
 }: {
-  status: InvoiceStatus;
+  state: string;
+  lateBy: string;
+  partial: boolean;
   onRecordPayment: () => void;
 }) {
-  if (status === "DRAFT") {
+  if (state === "DRAFT") {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
@@ -273,7 +278,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "SENT" || status === "VIEWED") {
+  if (state === "SENT" || state === "VIEWED") {
     return (
       <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
         <div className="flex items-start gap-3">
@@ -293,7 +298,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "PARTIAL") {
+  if (state === "PARTIAL") {
     return (
       <div className="flex items-center justify-between gap-3 rounded-lg border border-yellow-200 bg-yellow-50 px-4 py-3">
         <div className="flex items-start gap-3">
@@ -313,13 +318,22 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "OVERDUE") {
+  if (state === "OVERDUE") {
     return (
       <div className="flex items-center justify-between gap-3 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3">
         <div className="flex items-start gap-3">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
           <p className="text-sm text-orange-700">
-            <strong>This invoice is overdue.</strong> Contact your customer for payment.
+            {partial ? (
+              <>
+                <strong>Partial payment received; overdue{lateBy}.</strong> Follow up for the
+                remaining balance.
+              </>
+            ) : (
+              <>
+                <strong>This invoice is overdue{lateBy}.</strong> Contact your customer for payment.
+              </>
+            )}
           </p>
         </div>
         <WriteButton
@@ -335,7 +349,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "PAID") {
+  if (state === "PAID") {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3">
         <CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
@@ -346,7 +360,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "WRITTEN_OFF") {
+  if (state === "WRITTEN_OFF") {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3">
         <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-stone-500" />
@@ -1359,6 +1373,7 @@ export default function InvoiceDetailPage() {
   // REG-B1: the API refuses every invoice write for a non-staff role; the web renders none of the controls.
   // SUPER_ADMIN satisfies OPERATOR in RolesGuard, so a raw platform session keeps the staff controls.
   const isStaff = seesStaffControls(user?.role);
+  const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
   const stampZone = useTenantTimeZone(seesHandOverStamp(user?.role)); // row 342: the hand-over time
   // The draft's wording follows the ORDER first (a PICKUP order is handed over at a mixed business too), then a
@@ -1527,6 +1542,17 @@ export default function InvoiceDetailPage() {
     payments,
   );
   const status = invoice.status;
+  const twoFact = // W-1470 PR-3: badge + ribbon; a read without the server's two figures keeps the stored word
+    invoice.balanceDue != null && invoice.isOverdue != null
+      ? {
+          ...invoice,
+          balanceDue: invoice.balanceDue,
+          isOverdue: invoice.isOverdue,
+          dueDate: invoice.dueDate,
+          tenantDay,
+        }
+      : undefined;
+  const facts = invoiceDetailFacts(status, isStaff ? twoFact : undefined); // W-1470 PR2: banner state + red due date
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
   // ...and the "Terms & Conditions" row that falls back to the same payment terms text ("Net 30")
@@ -2062,11 +2088,11 @@ export default function InvoiceDetailPage() {
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
             </h1>
-            <InvoiceStatusBadge status={status} staff={isStaff} />
+            <InvoiceStatusBadge status={status} staff={isStaff} twoFact={twoFact} />
             {user?.role !== "CUSTOMER" && <ToCollectChip state={invoice.toCollect} />}
             <TenantInvoiceRevisionMarks
               revisedAt={invoice.revisedAt}
@@ -2388,7 +2414,14 @@ export default function InvoiceDetailPage() {
 
       {/* What's Next guidance banner */}
       {isStaff ? (
-        <WhatsNextBanner status={status} onRecordPayment={() => setIsPaymentOpen(true)} />
+        <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
+          <WhatsNextBanner
+            state={facts.state}
+            lateBy={facts.lateBy}
+            partial={facts.partial}
+            onRecordPayment={() => setIsPaymentOpen(true)}
+          />
+        </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
           {customerDueLine}
@@ -2415,9 +2448,9 @@ export default function InvoiceDetailPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
         <div className="lg:col-span-2">
-          <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-8 shadow-card">
+          <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-4 shadow-card sm:p-8">
             {/* Status ribbon */}
-            <StatusRibbon status={status} staff={isStaff} />
+            <StatusRibbon status={status} staff={isStaff} twoFact={twoFact} />
 
             {/* Invoice letterhead */}
             <div className="mb-6 flex items-start justify-between gap-4">
@@ -2478,7 +2511,10 @@ export default function InvoiceDetailPage() {
                 {invoice.dueDate && showTerms && (
                   <p className="text-sm text-navy/70">
                     <span className="font-medium text-navy">Due Date:</span>{" "}
-                    <span className={cn(status === "OVERDUE" && "font-medium text-danger")}>
+                    <span
+                      data-testid="invoice-due-date"
+                      className={cn(facts.late && "font-medium text-danger")}
+                    >
                       {fmtCalendarDate(invoice.dueDate)}
                     </span>
                   </p>
@@ -2514,17 +2550,17 @@ export default function InvoiceDetailPage() {
             </div>
 
             {/* Line items table — Ledger surface header */}
-            <div className="-mx-8 overflow-x-auto">
+            <div className="-mx-4 overflow-x-auto sm:-mx-8">
               <table className="w-full text-sm">
                 <thead className="border-y border-surface-border bg-surface-raised">
                   <tr>
-                    <th className="eyebrow-label px-8 py-2.5 text-left">Item</th>
-                    <th className="eyebrow-label px-4 py-2.5 text-right">Qty</th>
-                    <th className="eyebrow-label px-4 py-2.5 text-right">Unit Price</th>
+                    <th className="eyebrow-label px-4 py-2.5 text-left sm:px-8">Item</th>
+                    <th className="eyebrow-label px-2 py-2.5 text-right sm:px-4">Qty</th>
+                    <th className="eyebrow-label px-2 py-2.5 text-right sm:px-4">Unit Price</th>
                     {showPerPiece && (
-                      <th className="eyebrow-label px-4 py-2.5 text-right">Per piece</th>
+                      <th className="eyebrow-label px-2 py-2.5 text-right sm:px-4">Per piece</th>
                     )}
-                    <th className="eyebrow-label px-8 py-2.5 text-right">Amount</th>
+                    <th className="eyebrow-label px-4 py-2.5 text-right sm:px-8">Amount</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-border">
@@ -2534,7 +2570,7 @@ export default function InvoiceDetailPage() {
                         <tr key={`section-${rowIndex}-${row.label}`} className="bg-amber-50/40">
                           <td
                             colSpan={showPerPiece ? 5 : 4}
-                            className="px-8 py-2 text-[11px] font-semibold uppercase tracking-wider text-amber-700"
+                            className="px-4 py-2 text-[11px] font-semibold sm:px-8 uppercase tracking-wider text-amber-700"
                           >
                             {row.label}
                             {sectionedRows.grouped ? "" : " · regulated"}
@@ -2557,7 +2593,7 @@ export default function InvoiceDetailPage() {
                               : undefined
                         }
                       >
-                        <td className="px-8 py-3 font-medium text-navy">
+                        <td className="px-4 py-3 font-medium text-navy sm:px-8">
                           {item.description}
                           {item.notes && (
                             <LineNote note={item.notes} className="text-xs text-navy/60" />
@@ -2568,7 +2604,7 @@ export default function InvoiceDetailPage() {
                           )}
                           <RestrictionOverrideNote line={item} />
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-2 py-3 text-right sm:px-4">
                           <span
                             className="mono text-navy/70"
                             title={
@@ -2589,7 +2625,7 @@ export default function InvoiceDetailPage() {
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-2 py-3 text-right sm:px-4">
                           {/* Row 322c: the struck original follows pricing's showOriginalPrice (the PDF's rule). */}
                           {display.layout === "pieces" ? (
                             <InvoiceLinePrice
@@ -2612,7 +2648,7 @@ export default function InvoiceDetailPage() {
                           )}
                         </td>
                         {showPerPiece && (
-                          <td className="mono px-4 py-3 text-right text-navy/70">
+                          <td className="mono px-2 py-3 text-right text-navy/70 sm:px-4">
                             {item.perBaseUnit && display.layout === "today"
                               ? formatPerBaseUnitPrice(item.perBaseUnit)
                               : null}
