@@ -81,6 +81,9 @@ your area's paths and words.
 | ACTION-ITEMS | <exact query> | <rows> | <rows> | <rows and reasons> |
 | Review nits | <exact query> | <items> | <items> | <items, rows and reasons> |
 - Chunk: <one area; how many issues; about how many changed lines; split by sub-area or not>
+- Exists: <path:line of each existing engine or helper this extends, one row each>
+- Industry: <named source: how others solve it, e.g. a design-doc "alternatives considered" or an RFC "prior art" section>
+- none: grep <words> -> 0 hits   (use this line INSTEAD of Exists and Industry only when nothing exists; delete it otherwise)
 
 ### G2 Variation map
 | Axis | How it differs there (one line) | Mark | Seam in this change (SEAM NOW only) |
@@ -156,7 +159,7 @@ Every heading stays, with one line each.
 ```markdown
 ## Design Gate (Lite) — <spec or bug id> · <YYYY-MM-DD> · base <sha>
 - G1 Fit: <program; what this extends, as path:line; facts read at the base sha>
-- Area sweep: <the queries run; the ids fixed here; the ids deferred, with rows>
+- Area sweep: <the queries run; the ids fixed here; the ids deferred, with rows>; Exists: <path:line of each existing engine or helper>; Industry: <named source: how others solve it> (or, if nothing exists: none: grep <words> -> 0 hits)
 - G2 Variation: <the types and tiers it differs for; SEAM NOW seams or none; LATER notes>
 - G3 Replace-later: <each planned program touching it, and its answer: no conflict, a seam, or the final shape now>
 - G4 Class: <one helper and its pin, or why it is a single site>; red: <master's value today, and the value after>

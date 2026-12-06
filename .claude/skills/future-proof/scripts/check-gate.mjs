@@ -32,6 +32,11 @@ const SIZE_AFTER_ARROW = /→.*\b(XS|S|M|L)\b/;
 const BASE_SHA = /\bbase\s+[0-9a-f]{7,40}\b/i;
 const DATE = /\b\d{4}-\d{2}-\d{2}\b/;
 const DASH_ONLY = /^[-–—]*$/;
+// Guard 1 (reuse first): the Area sweep must carry a "what we already have" inventory.
+const PATH_LINE = /\S+\.\w+:\d+/;
+const INDUSTRY = /(?:^|[\s;(*-])Industry:\*{0,2}\s*[A-Za-z0-9"'`].{3,}/i;
+const NONE_FOUND =
+  /\bnone:\s*(?:grep|rg|git\s+grep|node\s+scripts\/graph\.mjs|graph\.mjs|mcp__graphify__\w+)\b.*(?:->|→|=>)\s*(?:0|no|zero)\s+(?:hits?|results?|matches)/i;
 
 const AXES = [
   ["wholesaler / distributor", /^wholesal/i],
@@ -225,6 +230,23 @@ function checkBaseSha(gate, problems) {
   }
 }
 
+// Area sweep reuse rule: (a path:line row AND an "Industry:" source) OR a "none: grep ... -> 0 hits" line.
+function checkReuse(where, lines, problems) {
+  const text = lines.filter((l) => !/^\s*\|/.test(l)).join("\n");
+  if (hasPlaceholder(text)) return; // an unfilled stub already fails on placeholders
+  if (NONE_FOUND.test(text)) return;
+  if (!PATH_LINE.test(text))
+    problems.push(
+      missing(
+        `${where}: list the existing engine or helper as path:line, or write "none: grep <words> -> 0 hits"`,
+      ),
+    );
+  if (!INDUSTRY.test(text))
+    problems.push(
+      missing(`${where}: add an "Industry: <named source>" line (how others solve it)`),
+    );
+}
+
 function checkFull(gate, problems) {
   checkBaseSha(gate, problems);
   const secs = sectionsOf(gate.body);
@@ -246,6 +268,7 @@ function checkFull(gate, problems) {
       if (!row) problems.push(missing(`${s.title}: no "${label}" row`));
       else if (!row[1]) problems.push(missing(`${s.title}: the "${label}" row has no query`));
     }
+    if (s.id === "Area sweep") checkReuse(s.title, lines, problems);
     if (s.axes) checkAxes(data, problems);
     if (s.diffSizes) checkDiffSizes(lines, problems);
   }
@@ -273,6 +296,12 @@ function check(text) {
   } else if (form === "lite") {
     checkBaseSha(gate, problems);
     checkLines(gate, LITE, problems, (label, line) => {
+      if (label === "Area sweep") {
+        const at = gate.body.indexOf(line);
+        let end = gate.body.findIndex((l, i) => i > at && /^\s*[-*]\s+G\d+\b/.test(l));
+        if (end < 0) end = gate.body.length;
+        checkReuse("Area sweep", gate.body.slice(at, end), problems);
+      }
       if (label === "G8" && !SIZE_AFTER_ARROW.test(stripCode(line))) {
         problems.push(invalid('G8: add "future: the requirement → XS, S, M or L"'));
       }
@@ -305,6 +334,8 @@ const fill = (block) =>
     .replace(/<sha>/g, "1bf58be42")
     .replace(/<mark>/g, "LATER")
     .replace(/<size>/g, "S")
+    .replace(/<path:line[^<>]*>/g, "apps/api/src/x.ts:1")
+    .replace(/<named source[^<>]*>/g, "Google design-doc alternatives considered")
     .replace(PLACEHOLDERS, "x");
 
 function selfTest() {
