@@ -930,6 +930,47 @@ describe("BookkeepingService", () => {
       expect(arAging.current).toBe(0); // float dust did not land in "current"
     });
 
+    it("W-1492: getFinanceDashboard ranks the top 5 owers by owed (not openBalance) and names them", async () => {
+      const inv = (n: number, total: number, extra: Record<string, unknown> = {}) => ({
+        ...row(`i${n}`, total, [], PAST, "OVERDUE"),
+        customerId: `c${n}`,
+        customer: { id: `c${n}`, businessName: `Acme ${n}`, contactName: null, phone: null },
+        ...extra,
+      });
+      prisma.invoice.findMany.mockResolvedValue([
+        inv(1, 10),
+        inv(2, 20),
+        inv(3, 30),
+        inv(4, 40),
+        inv(5, 50),
+        inv(6, 60, { customer: null }), // a customer the name lookup cannot find
+        // delivered, unsent: its own line, owes nothing yet, so never a top ower (openBalance would rank it first)
+        inv(7, 500, { status: "DRAFT", order: { status: "DELIVERED" } }),
+      ]);
+      const { arAging } = await service.getFinanceDashboard();
+      expect(arAging.topOwers.map((o: { customerId: string }) => o.customerId)).toEqual([
+        "c6",
+        "c5",
+        "c4",
+        "c3",
+        "c2",
+      ]);
+      expect(arAging.topOwers[1]).toMatchObject({ owed: 50, customerName: "Acme 5" });
+      expect(arAging.topOwers[0].customerName).toBe(""); // the sibling lookups' fallback; the web card labels it
+      expect(arAging.deliveredNotInvoiced).toBe(500);
+      expect(arAging.oldestOverdue).toHaveLength(5);
+      expect(arAging.oldestOverdue[0]).toMatchObject({ customerId: "c6", balance: 60 });
+    });
+
+    it("W-1492: with 5 or fewer owers the top owers sum to the aging total", async () => {
+      prisma.invoice.findMany.mockResolvedValue([overpaid(), owing(), dusty()]);
+      const { arAging } = await service.getFinanceDashboard();
+      expect(arAging.topOwers.reduce((n: number, o: { owed: number }) => n + o.owed, 0)).toBe(
+        arAging.total,
+      );
+      expect(arAging.oldestOverdue.map((o: { balance: number }) => o.balance)).toEqual([50]);
+    });
+
     it("guard: getFinanceDashboard's summary-table 'due' is the clamped balance", async () => {
       // "due" is what is still owed on the invoices issued in the period (SA-1551 R2 reads it from the aging rows)
       const today = new Date();
@@ -2010,6 +2051,37 @@ describe("BookkeepingService", () => {
       const byId = Object.fromEntries(result.data.map((r: any) => [r.customerId, r.salesAmount]));
       expect(byId["c1"]).toBe(250);
       expect(byId["c2"]).toBe(-200);
+    });
+  });
+
+  // ─── IF-3c PR 23b: opening-balance invoices are receivables, not sales ──────
+
+  describe("IF-3c opening-balance invoices", () => {
+    const lastWhere = () => prisma.invoice.findMany.mock.calls.at(-1)![0].where;
+
+    it("sales by customer, sales by item, sales by driver and time to get paid ask for unmarked invoices only", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.invoice.groupBy.mockResolvedValue([]);
+      prisma.creditNote.groupBy.mockResolvedValue([]);
+      prisma.return.groupBy.mockResolvedValue([]);
+      prisma.customer.findMany.mockResolvedValue([]);
+      await service.getSalesByCustomer("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+      await service.getSalesByItem("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+      await service.getSalesByDriver("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+      await service.getTimeToGetPaid("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+    });
+
+    it("the receivable summary and the customer balances keep marked invoices (no predicate)", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.customer.findMany.mockResolvedValue([]);
+      await service.getReceivableSummary("2026-06-01", "2026-06-30");
+      expect(JSON.stringify(lastWhere())).not.toContain("legacyDocumentId");
+      await service.getCustomerBalanceSummary();
+      expect(JSON.stringify(lastWhere())).not.toContain("legacyDocumentId");
     });
   });
 

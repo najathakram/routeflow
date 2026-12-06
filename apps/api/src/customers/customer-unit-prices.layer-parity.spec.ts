@@ -69,6 +69,8 @@ function service(opts: {
     },
     productUnit: { findMany: jest.fn().mockResolvedValue([CASE_UNIT]) },
     productTierUnit: { findMany: jest.fn().mockResolvedValue(opts.tierUnits ?? []) },
+    // n3: the remembered price also reads plain-invoice lines; none here
+    invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
     orderItem: {
       findMany: jest.fn().mockResolvedValue(
         opts.remembered

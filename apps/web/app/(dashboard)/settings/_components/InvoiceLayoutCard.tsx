@@ -1,6 +1,10 @@
 import * as React from "react";
 import Link from "next/link";
-import { INVOICE_TEMPLATE_SECTIONS, templateLabel } from "@routeflow/types";
+import {
+  INVOICE_TEMPLATE_GROUPS,
+  INVOICE_TEMPLATE_SECTIONS,
+  templateLabel,
+} from "@routeflow/types";
 import { BRAND } from "@routeflow/types/brand";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import type { InvoiceSettings } from "@/lib/api/invoices";
@@ -39,8 +43,12 @@ interface Props {
 }
 
 /** W-1486 PR-1: every locked, switch and link section, in the template list's order (pending and text rows wait). */
+// W-1485 PR2c: the section subtotal switch is hidden until grouping PR-4 ships; PR-4 un-hides it in the same diff
+// that turns grouping on.
 const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
-  (s) => s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link",
+  (s) =>
+    (s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link") &&
+    s.id !== "hideSectionSubtotals",
 );
 
 const ROW_CLASS =
@@ -59,7 +67,10 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
   const shown = { ...settings, ...pending, ...draft, accountBalanceMode: mode };
   const body = {
     ...toPatchBodies(SECTIONS, saved, draft).invoice,
-    ...(mode !== savedMode ? { accountBalanceMode: mode } : {}),
+    // The credit mode only matters while open balance is on; with it off the mode is not sent (R-2206 BETA MINOR).
+    ...(mode !== savedMode && draft.showAccountBalance === true
+      ? { accountBalanceMode: mode }
+      : {}),
   };
   const dirty = Object.keys(body).length > 0;
   const [saving, setSaving] = React.useState(false);
@@ -96,8 +107,11 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
     });
   };
 
-  const creditRow = shown.showAccountBalance ? (
-    <div className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
+  // Nested under its parent. The saved mode is kept while the parent is off: the box still shows it, and the PATCH
+  // leaves accountBalanceMode out, so the stored value is never rewritten.
+  const parentOn = draft.showAccountBalance === true;
+  const creditRow = (
+    <div className="ml-6 flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
       <div className="flex-1 space-y-1">
         <p className="text-sm font-semibold text-navy">
           Show credit available and balance after credit
@@ -113,12 +127,12 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
           aria-label="Show credit available and balance after credit"
           checked={mode === "account"}
           onChange={(e) => setModeEdit(e.target.checked ? "account" : "owed")}
-          disabled={disabled}
+          disabled={disabled || !parentOn}
           className="h-4 w-4 rounded border-surface-border"
         />
       </label>
     </div>
-  ) : null;
+  );
 
   return (
     <Card title="Invoice layout">
@@ -128,18 +142,31 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
         </p>
         <div className="grid gap-5 md:grid-cols-2">
           <div className="space-y-4">
-            {SECTIONS.map((sec) => {
+            {SECTIONS.map((sec, i) => {
               const c = sec.control;
               const label = templateLabel(sec.label, BRAND.name);
+              const groupLabel =
+                i === 0 || SECTIONS[i - 1].group !== sec.group
+                  ? INVOICE_TEMPLATE_GROUPS.find((g) => g.id === sec.group)?.label
+                  : undefined;
               return (
                 <React.Fragment key={sec.id}>
+                  {groupLabel ? (
+                    <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-navy/60">
+                      {groupLabel}
+                    </h3>
+                  ) : null}
                   <div data-testid="template-row" data-section={sec.id} className={ROW_CLASS}>
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="text-sm font-semibold text-navy">{label}</p>
-                      {sec.help ? <p className="text-xs text-navy/70">{sec.help}</p> : null}
+                      {sec.help ? (
+                        <p id={`${sec.id}-help`} className="text-xs text-navy/70">
+                          {sec.help}
+                        </p>
+                      ) : null}
                       {c.kind === "locked" ? (
                         <p id={`${sec.id}-note`} className="text-xs font-medium text-navy/60">
-                          Always printed
+                          Can&apos;t be turned off
                         </p>
                       ) : null}
                       {c.kind === "link" ? (
@@ -152,7 +179,9 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                       <input
                         type="checkbox"
                         aria-label={label}
-                        aria-describedby={`${sec.id}-note`}
+                        aria-describedby={
+                          sec.help ? `${sec.id}-help ${sec.id}-note` : `${sec.id}-note`
+                        }
                         checked
                         disabled
                         readOnly
@@ -177,17 +206,22 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                 </React.Fragment>
               );
             })}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" onClick={save} disabled={!dirty || disabled || saving}>
+                {saving ? "Saving…" : "Save layout"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={discard}
+                disabled={!dirty || disabled}
+              >
+                Discard
+              </Button>
+              {dirty ? <p className="text-xs font-medium text-navy/60">Unsaved changes</p> : null}
+            </div>
           </div>
           <InvoiceLayoutPreview layout={shown} />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" onClick={save} disabled={!dirty || disabled || saving}>
-            {saving ? "Saving…" : "Save layout"}
-          </Button>
-          <Button type="button" variant="secondary" onClick={discard} disabled={!dirty || disabled}>
-            Discard
-          </Button>
-          {dirty ? <p className="text-xs font-medium text-navy/60">Unsaved changes</p> : null}
         </div>
       </div>
       {leave.dialog}

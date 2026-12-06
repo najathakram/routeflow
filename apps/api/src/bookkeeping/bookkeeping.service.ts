@@ -41,9 +41,11 @@ import {
   type ReceivableRow,
   type ReceivablesScope,
 } from "../receivables/receivables-reader";
+import { oldestOverdue, topOwers } from "../receivables/receivables-rank";
 import { isOpenCreditNote } from "../credit-notes/sourced-credit-guard";
 import {
   ACCRUAL_REVENUE_STATUSES,
+  EXCLUDE_OPENING_INVOICES,
   estimateCogs,
   fetchAccrualNetSales,
   fetchAccrualNetSalesByCustomer,
@@ -171,6 +173,7 @@ export class BookkeepingService implements OnModuleInit {
     if (dateFrom || dateTo) where.issueDate = calendarDayRange(dateFrom, dateTo);
 
     const [invoices, total] = await Promise.all([
+      // census: I invoice list: every issued invoice is a row
       this.prisma.forTenant().invoice.findMany({
         where,
         include: {
@@ -182,6 +185,7 @@ export class BookkeepingService implements OnModuleInit {
         take: limit,
         orderBy: { issueDate: "desc" },
       }),
+      // census: I invoice list count
       this.prisma.forTenant().invoice.count({ where }),
     ]);
 
@@ -1359,8 +1363,10 @@ export class BookkeepingService implements OnModuleInit {
     const [invoiceAgg, paymentAgg, expenseAgg, receivables, netSales, badDebtExpense] =
       await Promise.all([
         // Total invoiced (YTD, non-draft/void)
+        // census: X YTD total invoiced is sales
         this.prisma.forTenant().invoice.aggregate({
           where: {
+            ...EXCLUDE_OPENING_INVOICES,
             issueDate: { gte: startOfYear },
             status: {
               notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
@@ -1463,6 +1469,14 @@ export class BookkeepingService implements OnModuleInit {
     // a delivered, unsent DRAFT is its own line (deliveredNotInvoiced), never aged. Buckets are on the tenant's day (B331).
     const receivables = await readReceivables(this.prisma, this.receivablesScope(tz, now));
     const aging = receivables.summary;
+    // W-1492: the two ranking cards, from the same rows (the top owers tie to the total only when there are 5 or fewer); names are one read.
+    const topOwersRaw = topOwers(aging.byCustomer);
+    const oldestRaw = oldestOverdue(receivables.rows);
+    const rankNames = await this.customerNames([
+      ...topOwersRaw.map((o) => o.customerId),
+      ...oldestRaw.map((o) => o.customerId),
+    ]);
+    const nameOf = (id: string) => rankNames.get(id) ?? "";
     // The 15-day ladder the dashboard cards read today, from the SAME rows (only the edges move, never the total).
     // Row 26 swaps the cards to the 30-day keys; then these four keys go.
     const legacy = summarizeReceivables(
@@ -1593,6 +1607,8 @@ export class BookkeepingService implements OnModuleInit {
         days61_90: aging.byBucket.b3,
         days90plus: aging.byBucket.b4,
         deliveredNotInvoiced: aging.deliveredNotInvoiced,
+        topOwers: topOwersRaw.map((o) => ({ ...o, customerName: nameOf(o.customerId) })),
+        oldestOverdue: oldestRaw.map((o) => ({ ...o, customerName: nameOf(o.customerId) })),
       },
       monthlySales: { data: monthlyData, totalSales, totalReceipts, totalExpenses },
       topExpenses,
@@ -1710,8 +1726,10 @@ export class BookkeepingService implements OnModuleInit {
       // DRAFT/VOID excluded), not the narrower REAL_INVOICE_STATUSES-style
       // filter — otherwise a customer's row could show sales from an invoice
       // its own invoiceCount didn't count.
+      // census: X sales by customer
       this.prisma.forTenant().invoice.findMany({
         where: {
+          ...EXCLUDE_OPENING_INVOICES,
           status: { notIn: [...ACCRUAL_REVENUE_STATUSES.notIn] },
           issueDate: { gte: fromDate, lte: toDate },
         },
@@ -1742,8 +1760,10 @@ export class BookkeepingService implements OnModuleInit {
     // Direct invoiceItem.findMany with forTenant() would inject tenantId on InvoiceItem,
     // but older nested-created items (written before nested creates were stamped) may have
     // tenantId=null, so we go through Invoice.
+    // census: X sales by item
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where: {
+        ...EXCLUDE_OPENING_INVOICES,
         status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF] },
         issueDate: { gte: fromDate, lte: toDate },
       },
@@ -1778,6 +1798,7 @@ export class BookkeepingService implements OnModuleInit {
     // Get all non-void invoices (a DRAFT only when delivered, RECEIVABLE_DRAFT_WHERE) for full invoiced + received calculation
     const [receivables, allInvoices] = await Promise.all([
       readReceivables(this.prisma, this.receivablesScope(tz, now)),
+      // census: I customer balances: the customer owes it
       this.prisma.forTenant().invoice.findMany({
         where: {
           // SA-1164 22:05Z: plus a delivered, unsent DRAFT (RECEIVABLE_DRAFT_WHERE)
@@ -1866,6 +1887,7 @@ export class BookkeepingService implements OnModuleInit {
     const where: any = { issueDate: { gte: fromDate, lte: toDate } };
     if (status) where.status = status as (typeof InvoiceStatus)[keyof typeof InvoiceStatus];
     if (customerId) where.customerId = customerId;
+    // census: I invoice details report lists every invoice
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where,
       include: {
@@ -1914,6 +1936,7 @@ export class BookkeepingService implements OnModuleInit {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 
     const [invoices, expense] = await Promise.all([
+      // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
       this.prisma.forTenant().invoice.findMany({
         where: { status: InvoiceStatus.WRITTEN_OFF },
         include: {
@@ -2010,8 +2033,13 @@ export class BookkeepingService implements OnModuleInit {
       new Date(),
       !!to,
     ); // paidAt is a receipts column: master's bounds (SA-1057 F-4)
+    // census: X time to get paid is sales activity (same as DSO)
     const invoices = await this.prisma.forTenant().invoice.findMany({
-      where: { status: InvoiceStatus.PAID, paidAt: { gte: fromDate, lte: toDate } },
+      where: {
+        ...EXCLUDE_OPENING_INVOICES,
+        status: InvoiceStatus.PAID,
+        paidAt: { gte: fromDate, lte: toDate },
+      },
       select: {
         id: true,
         invoiceNumber: true,
@@ -2151,8 +2179,10 @@ export class BookkeepingService implements OnModuleInit {
   async getSalesByDriver(from?: string, to?: string) {
     const { fromDate, toDate } = await this.reportPeriod(from, to);
 
+    // census: X sales by driver
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where: {
+        ...EXCLUDE_OPENING_INVOICES,
         status: { notIn: [InvoiceStatus.VOID, InvoiceStatus.DRAFT] },
         issueDate: { gte: fromDate, lte: toDate },
       },
@@ -2312,6 +2342,7 @@ export class BookkeepingService implements OnModuleInit {
     const { period, fromDate, toDate } = await this.reportPeriod(from, to);
 
     const [invoices, creditNotes, payments] = await Promise.all([
+      // census: I receivable summary and aging
       this.prisma.forTenant().invoice.findMany({
         where: {
           status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] },

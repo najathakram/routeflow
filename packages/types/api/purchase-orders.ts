@@ -77,3 +77,20 @@ export interface PurchaseOrderReconciliation {
     roundingCents: number;
   };
 }
+
+/**
+ * One expected (ESTIMATE) charge on a purchase order, e.g. freight or duty (W-1482). Money is in dollars, rounded once
+ * by the API. `getPurchaseOrder` returns only the live ones (not voided, not reversed) as `charges`.
+ */
+export interface ChargeRow {
+  id: string;
+  poId: string;
+  kind: "ESTIMATE";
+  basis: string;
+  label: string | null;
+  amount: number;
+  taxAmount: number;
+  effectiveAt: string;
+  createdAt: string;
+  voidedAt: string | null;
+}

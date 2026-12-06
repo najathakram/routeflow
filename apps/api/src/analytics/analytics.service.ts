@@ -15,6 +15,7 @@ import {
   fetchProductCostFacts,
   roundQty,
   soldProductIds,
+  EXCLUDE_OPENING_INVOICES,
 } from "../common/invoiced-sales";
 import { AddonService } from "../billing/addon.service";
 import { SystemConfigService } from "../system-config/system-config.service";
@@ -497,7 +498,7 @@ export class AnalyticsService {
     // Last-sale dates in one pass over invoice history (through Invoice —
     // never invoiceItem.findMany; see common/invoiced-sales.ts).
     const invoices = await this.prisma.forTenant().invoice.findMany({
-      where: { status: REAL_INVOICE_STATUSES },
+      where: { status: REAL_INVOICE_STATUSES, ...EXCLUDE_OPENING_INVOICES },
       select: { issueDate: true, items: { select: { productId: true } } },
     });
     const lastSaleAt = new Map<string, Date>();
@@ -594,7 +595,12 @@ export class AnalyticsService {
    */
   async getDso(from?: string, to?: string) {
     const paidInvoices = await this.prisma.forTenant().invoice.findMany({
-      where: { status: "PAID", paidAt: { not: null }, ...this.issueDateFilter(from, to) },
+      where: {
+        status: "PAID",
+        paidAt: { not: null },
+        ...EXCLUDE_OPENING_INVOICES,
+        ...this.issueDateFilter(from, to),
+      },
       select: { issueDate: true, paidAt: true },
     });
     if (paidInvoices.length === 0) return { dso: 0, count: 0 };
@@ -715,6 +721,7 @@ export class AnalyticsService {
       where: {
         issueDate: { gte: fromDate, lte: toDate },
         status: { notIn: [...ACCRUAL_REVENUE_STATUSES.notIn] },
+        ...EXCLUDE_OPENING_INVOICES,
       },
       select: {
         total: true,
@@ -773,6 +780,7 @@ export class AnalyticsService {
       where: {
         issueDate: { gte: fromDate, lte: toDate },
         status: { notIn: ["DRAFT", "VOID", "WRITTEN_OFF"] },
+        ...EXCLUDE_OPENING_INVOICES,
       },
       select: { total: true, ...(excludeTobacco ? TOBACCO_LINE_SELECT : {}) },
     });
