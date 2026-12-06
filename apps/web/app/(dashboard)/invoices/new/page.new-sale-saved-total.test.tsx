@@ -1,14 +1,14 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { roundMoney, sumInvoiceTotals } from "@routeflow/pricing";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { computeInvoiceTotals, saleTotals } from "@routeflow/pricing";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { fmt } from "@/lib/formatting";
 import { newDocumentDiscountBase } from "@/lib/discount-tax-base";
 import type { CreateSaleDto } from "@/lib/api/orders";
 import NewInvoicePage from "./page";
 
 /**
- * C-7: on the "New sale" path the composer showed a line Discount, a line Tax checkbox and a footer
+ * C-7 / W-1755: on the "New sale" path the composer showed a line Discount, a line Tax checkbox and a footer
  * Adjustment, but the sale request carried only a negative Adjustment (as `discountAmount`). The total
  * on screen could then differ from the total the server saves. A sale is an order: its line has no
  * discount or per-line tax slot, and the server taxes every line at the tenant rate unless the
@@ -25,7 +25,7 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [mockCustomer] } }),
   useCustomerPrices: () => ({ data: [] }),
 }));
-const TAX_PERCENT = 10;
+const TAX_PERCENT = 8;
 const UNIT_PRICE = 10;
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -34,7 +34,7 @@ jest.mock("@/lib/api-client", () => ({
         data: url.startsWith("/products/barcode/")
           ? { id: "prod-1", name: "Widget", pricePerUnit: "10.00" }
           : url === "/settings"
-            ? { taxRate: 10 }
+            ? { taxRate: 8 }
             : {},
       }),
     ),
@@ -48,9 +48,10 @@ jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [] } }),
   useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
+const invoiceMutate = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
-  useCreateInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+  useCreateInvoice: () => ({ mutate: invoiceMutate, mutateAsync: jest.fn(), isPending: false }),
   useUpdateInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
   useCreateInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useInvoiceSettings: () => ({ data: undefined }),
@@ -78,28 +79,35 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 }));
 
 /**
- * The total the server saves for this request: `orderTotalsOf` in apps/api/src/orders/order-totals.ts
- * stamps the tenant rate on every line and calls this same pricing function with the request's
- * `discountAmount` and `shippingFee`. Every line here is the $10.00 Widget.
+ * The total the server saves for this request: `orderTotalsOf` (apps/api/src/orders/order-totals.ts) stamps the tenant
+ * rate on every line and runs the `sumInvoiceTotals` formula `saleTotals` shares, with the request's `discountAmount`
+ * and `shippingFee`. Every line here is the $10.00 Widget (a plain, non-regulated product).
  */
-function savedTotal(body: CreateSaleDto, isTaxExempt: boolean): number {
-  return sumInvoiceTotals(
-    body.items.map((i) => ({
-      subtotal: roundMoney(UNIT_PRICE * i.qty),
-      taxRate: TAX_PERCENT / 100,
-    })),
+function saved(body: CreateSaleDto, isTaxExempt: boolean) {
+  return saleTotals(
+    body.items.map((i) => ({ unitPrice: UNIT_PRICE, qty: i.qty })),
     {
+      taxRate: TAX_PERCENT / 100,
+      isTaxExempt,
       discount: body.discountAmount ?? 0,
       shipping: body.shippingFee ?? 0,
-      isTaxExempt,
       discountBase: newDocumentDiscountBase(),
     },
-  ).total;
+  );
 }
 
 /** Every "Total" figure the composer shows (the line-items footer and the summary card). */
 function totalsOnScreen(): string[] {
   return screen.getAllByText(/^Total$/).map((el) => el.nextElementSibling?.textContent ?? "");
+}
+
+/** The summary card's tax figure; a zero-tax footer shows no tax row at all. */
+function taxOnScreen(): string {
+  const dl = screen.getByText("Subtotal", { selector: "dt" }).closest("dl")!;
+  const label = Array.from(dl.querySelectorAll("dt")).find((dt) =>
+    /^Tax/.test(dt.textContent ?? ""),
+  );
+  return label?.nextElementSibling?.textContent ?? fmt(0);
 }
 
 async function openForm(basis: RegExp) {
@@ -126,54 +134,117 @@ async function submitSale(user: ReturnType<typeof userEvent.setup>): Promise<Cre
   return saleMutate.mock.calls[0][0] as CreateSaleDto;
 }
 
+/** The footer figures must be the ones the server saves for the body the screen posts. */
+function expectFooterIsSaved(body: CreateSaleDto, isTaxExempt: boolean) {
+  const s = saved(body, isTaxExempt);
+  expect(new Set(totalsOnScreen())).toEqual(new Set([fmt(s.total)]));
+  expect(taxOnScreen()).toBe(fmt(s.tax));
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   capturedOnScan = undefined;
   mockCustomer = { id: "cust-1", businessName: "Acme Co" };
 });
 
-describe("C-7: New sale, the total on screen is the total the server saves", () => {
-  it("a surcharge Adjustment is sent as shippingFee, and every line is taxed on screen", async () => {
+describe("W-1755: New sale, the total on screen is the total the server saves", () => {
+  it("REG-W-1755-SURCHARGE: a +5.00 Adjustment is posted as shippingFee, footer 15.80 = saved 15.80", async () => {
     const user = await openForm(/new sale/i);
     await typeAdjustment(user, "5");
-    // $10.00 + 10% tax $1.00 + $5.00 surcharge (never taxed).
-    expect(new Set(totalsOnScreen())).toEqual(new Set([fmt(16)]));
     const body = await submitSale(user);
+    expectFooterIsSaved(body, false);
     expect(body.shippingFee).toBe(5);
-    expect(body.discountAmount).toBeUndefined();
-    expect(savedTotal(body, false)).toBe(16);
+    expect(saved(body, false).total).toBe(15.8);
   });
 
-  it("a discount Adjustment is still sent as discountAmount, and the screen matches the save", async () => {
+  it("REG-W-1755-TAX-UNTICK: a sale line has no Tax checkbox, so tax can not be unticked off the footer", async () => {
     const user = await openForm(/new sale/i);
-    await typeAdjustment(user, "-2");
+    const box = screen.queryByRole("checkbox");
+    if (box) await user.click(box);
     const body = await submitSale(user);
-    expect(body.discountAmount).toBe(2);
-    expect(body.shippingFee).toBeUndefined();
-    const saved = savedTotal(body, false);
-    expect(saved).toBeGreaterThan(8); // the server taxes the line; $8.00 would be the untaxed preview
-    expect(new Set(totalsOnScreen())).toEqual(new Set([fmt(saved)]));
+    expectFooterIsSaved(body, false); // tax 0.80, total 10.80
+    expect(saved(body, false).total).toBe(10.8);
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
-  it("a tax-exempt customer's sale shows no tax, like the server", async () => {
+  it("REG-W-1755-LINE-DISCOUNT: a $2.00 line discount typed on Other charge never reaches the sale footer", async () => {
+    const user = await openForm(/other charge/i);
+    await user.type(screen.getByLabelText("Line discount"), "2");
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    const body = await submitSale(user);
+    expectFooterIsSaved(body, false); // 10.80, not the discounted 8.64
+    // and the hidden value is gone, so Save draft / Create invoice can never post it
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    await user.click(
+      screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    );
+    expect((screen.getByLabelText("Line discount") as HTMLInputElement).value).toBe("");
+  });
+
+  it("REG-W-1755-EXEMPT: a tax-exempt customer's footer shows no tax, like the server", async () => {
     mockCustomer = { id: "cust-1", businessName: "Acme Co", isTaxExempt: true };
     const user = await openForm(/new sale/i);
-    await typeAdjustment(user, "5");
-    expect(new Set(totalsOnScreen())).toEqual(new Set([fmt(15)]));
     const body = await submitSale(user);
-    expect(savedTotal(body, true)).toBe(15);
+    expectFooterIsSaved(body, true); // tax 0.00, total 10.00
+    expect(saved(body, true).total).toBe(10);
   });
 
-  it("offers no line Discount and no line Tax checkbox, which a sale cannot carry", async () => {
+  it("a discount Adjustment (-3.00) is posted as discountAmount only, and the footer matches the save", async () => {
+    const user = await openForm(/new sale/i);
+    await typeAdjustment(user, "-3");
+    const body = await submitSale(user);
+    expect(body.discountAmount).toBe(3);
+    expect(body).not.toHaveProperty("shippingFee");
+    expectFooterIsSaved(body, false);
+  });
+
+  it("no Adjustment posts neither discountAmount nor shippingFee", async () => {
+    const user = await openForm(/new sale/i);
+    const body = await submitSale(user);
+    expect(body).not.toHaveProperty("shippingFee");
+    expect(body).not.toHaveProperty("discountAmount");
+    expectFooterIsSaved(body, false);
+  });
+
+  it("offers no line Discount cell and no Tax checkbox, which a sale cannot carry", async () => {
     await openForm(/new sale/i);
     expect(screen.queryByLabelText("Line discount")).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByText("Discount", { selector: "span.text-right" })).not.toBeInTheDocument();
   });
 
-  it("Other charge keeps its line Discount and Tax checkbox (an invoice line carries both)", async () => {
-    await openForm(/other charge/i);
-    expect(screen.getByLabelText("Line discount")).toBeInTheDocument();
+  it("Other charge keeps its Discount and Tax cells, which count in its footer, and posts a surcharge", async () => {
+    const user = await openForm(/other charge/i);
     expect(screen.getByRole("checkbox")).toBeInTheDocument();
+    const taxable = (screen.getByRole("checkbox") as HTMLInputElement).checked;
+    await user.type(screen.getByLabelText("Line discount"), "2");
+    await typeAdjustment(user, "5");
+    const want = computeInvoiceTotals([{ unitPrice: UNIT_PRICE, qty: 1, discount: 2, taxable }], {
+      discount: 0,
+      shipping: 5,
+      taxRate: TAX_PERCENT / 100,
+      discountBase: newDocumentDiscountBase(),
+    });
+    expect(new Set(totalsOnScreen())).toEqual(new Set([fmt(want.total)]));
+    await user.click(screen.getByRole("button", { name: /save as draft/i }));
+    await waitFor(() => expect(invoiceMutate).toHaveBeenCalled());
+    expect(invoiceMutate.mock.calls[0][0]).toMatchObject({ shippingFee: 5 });
+  });
+
+  it("Try again after an unknown outcome resends a body identical to the first, shippingFee included", async () => {
+    const user = await openForm(/new sale/i);
+    await typeAdjustment(user, "5");
+    const first = await submitSale(user);
+    act(() =>
+      (saleMutate.mock.calls[0][1] as { onError: (e: unknown) => void }).onError({
+        response: { status: 500, data: { statusCode: 500 } },
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(saleMutate).toHaveBeenCalledTimes(2));
+    expect(saleMutate.mock.calls[1][0]).toEqual(saleMutate.mock.calls[0][0]);
+    expect(saleMutate.mock.calls[1][0]).toMatchObject({ shippingFee: 5 });
+    expect(first.shippingFee).toBe(5);
   });
 });
