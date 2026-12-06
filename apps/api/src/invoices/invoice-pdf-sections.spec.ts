@@ -1,5 +1,5 @@
 /** W-1485: section headings and totals on the invoice PDF (real template, walked as a tree). */
-import { pdfTexts, renderInvoicePdfTree } from "./testing/invoice-pdf-template-tree";
+import { pdfTexts, renderInvoicePdfTree, type PdfEl } from "./testing/invoice-pdf-template-tree";
 import { planPdfSections } from "./invoice-pdf-sections";
 
 const line = (id: string, label: string | null, subtotal: number) => ({
@@ -38,7 +38,7 @@ const invoice = (over: Record<string, unknown> = {}) => ({
 const texts = (over: Record<string, unknown> = {}) => pdfTexts(renderInvoicePdfTree(invoice(over)));
 
 describe("invoice PDF section headings and totals (W-1485)", () => {
-  it("a grouped invoice prints each heading and its section total; the totals sum to the subtotal", () => {
+  it("a grouped invoice prints each heading and its section subtotal; the totals sum to the subtotal", () => {
     const t = texts();
     expect(t.filter((x) => x === "Snacks" || x === "Drinks" || x === "Other items")).toEqual([
       "Snacks",
@@ -46,24 +46,24 @@ describe("invoice PDF section headings and totals (W-1485)", () => {
       "Other items",
     ]);
     expect(t).toEqual(
-      expect.arrayContaining(["Snacks total", "Drinks total", "Other items total"]),
+      expect.arrayContaining(["Snacks subtotal", "Drinks subtotal", "Other items subtotal"]),
     );
     const at = (label: string) => t[t.indexOf(label) + 1];
-    expect([at("Snacks total"), at("Drinks total"), at("Other items total")]).toEqual([
+    expect([at("Snacks subtotal"), at("Drinks subtotal"), at("Other items subtotal")]).toEqual([
       "$15.00",
       "$4.00",
       "$2.50",
     ]);
     // 15.00 + 4.00 + 2.50 === the stored 21.50; lines print in grouped order
     expect(t.indexOf("Item a")).toBeLessThan(t.indexOf("Item c"));
-    expect(t.indexOf("Item c")).toBeLessThan(t.indexOf("Snacks total"));
-    expect(t.indexOf("Item e")).toBeLessThan(t.indexOf("Drinks total"));
+    expect(t.indexOf("Item c")).toBeLessThan(t.indexOf("Snacks subtotal"));
+    expect(t.indexOf("Item e")).toBeLessThan(t.indexOf("Drinks subtotal"));
   });
 
   it("GUARD: a stored subtotal that differs from the sum prints headings and no section totals", () => {
     const t = texts({ subtotal: 21.51 });
     expect(t).toEqual(expect.arrayContaining(["Snacks", "Drinks", "Other items"]));
-    expect(t.some((x) => x.endsWith(" total"))).toBe(false);
+    expect(t.some((x) => x.endsWith(" subtotal"))).toBe(false);
   });
 
   it("an ungrouped invoice prints no headings and no section totals", () => {
@@ -71,7 +71,7 @@ describe("invoice PDF section headings and totals (W-1485)", () => {
       const t = texts({ lineGrouping });
       expect(t).not.toContain("Snacks");
       expect(t).not.toContain("Other items");
-      expect(t.some((x) => x.endsWith(" total"))).toBe(false);
+      expect(t.some((x) => x.endsWith(" subtotal"))).toBe(false);
       expect(t).toEqual(expect.arrayContaining(["Item a", "Item b", "Item c", "Item d", "Item e"]));
     }
   });
@@ -88,4 +88,100 @@ it("planPdfSections: null when not grouped; compares in cents, so float noise do
   expect(planPdfSections(ITEMS, null, 21.5)).toBeNull();
   const noisy = [line("a", "X", 0.1), line("b", "X", 0.2)];
   expect(planPdfSections(noisy, "category", 0.3)?.totalsPrinted).toBe(true);
+});
+
+const MASTER_UNGROUPED = [
+  "RF",
+  "RouteFlow",
+  "INVOICE",
+  "INV-1",
+  "SENT",
+  "Bill To",
+  "Acme Foods",
+  "Invoice Details",
+  "Invoice Date: Oct 30, 2026",
+  "Description",
+  "Qty",
+  "Unit Price",
+  "Subtotal",
+  "Item a",
+  "1",
+  "$10.10",
+  "$10.10",
+  "Item b",
+  "1",
+  "$5.00",
+  "$5.00",
+  "Item c",
+  "1",
+  "$4.90",
+  "$4.90",
+  "Item d",
+  "1",
+  "$2.50",
+  "$2.50",
+  "Item e",
+  "1",
+  "-$1.00",
+  "-$1.00",
+  "Items",
+  "5 lines · 5 pcs",
+  "Subtotal",
+  "$21.50",
+  "Total",
+  "$21.50",
+  "Balance Due",
+  "$21.50",
+  "RouteFlow",
+  "Powered by RouteFlow",
+  "Generated Nov 30, 2026, 3:00 PM UTC",
+];
+
+it("an ungrouped invoice's pdfTexts equal the template as master printed it (captured from 4a77586b31)", () => {
+  const generatedAt = new Date("2026-11-30T15:00:00Z");
+  expect(
+    pdfTexts(renderInvoicePdfTree(invoice({ lineGrouping: null, generatedAt, tenantZone: "UTC" }))),
+  ).toEqual(MASTER_UNGROUPED);
+});
+
+describe("section row layout", () => {
+  const deep = (n: unknown): string =>
+    Array.isArray(n)
+      ? n.map(deep).join("")
+      : typeof n === "string" || typeof n === "number"
+        ? String(n)
+        : n && typeof n === "object" && "props" in n
+          ? deep((n as PdfEl).props?.children)
+          : "";
+  const flat = (style: unknown) => Object.assign({}, ...[style].flat().filter(Boolean));
+  const rowOf = (text: string, over = {}) =>
+    renderInvoicePdfTree(invoice(over)).find(
+      (el) =>
+        Array.isArray(el.props?.children) &&
+        el.props.children.length > 1 &&
+        deep(el.props.children).startsWith(text) &&
+        deep(el.props.children).length < text.length + 10,
+    ) as PdfEl;
+
+  it("the subtotal row has a top border and spacer columns, so the amount sits in the Amount column", () => {
+    const row = rowOf("Snacks subtotal");
+    expect(flat(row.props?.style).borderTopWidth).toBe(1);
+    expect((row.props?.children as unknown[]).filter(Boolean)).toHaveLength(4); // description, qty, unit, amount
+    expect(
+      (
+        rowOf("Snacks subtotal", {
+          items: ITEMS.map((i) => ({ ...i, perBaseUnit: { price: 1, unit: "pc" } })),
+        }).props?.children as unknown[]
+      ).filter(Boolean).length,
+    ).toBeGreaterThanOrEqual(4);
+  });
+
+  it("a heading row asks for room ahead (never alone at a page bottom) and its text fills the row", () => {
+    const row = renderInvoicePdfTree(invoice()).find(
+      (el) => el.props?.minPresenceAhead !== undefined && deep(el.props.children) === "Snacks",
+    ) as PdfEl;
+    expect(row.props?.minPresenceAhead).toBeGreaterThan(0);
+    const text = row.props?.children as PdfEl;
+    expect(flat(text.props?.style).flex).toBe(1);
+  });
 });

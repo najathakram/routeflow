@@ -486,15 +486,25 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
     const bold = { fontFamily: "Helvetica-Bold" };
     return sectionPlan.sections.map((section) => (
       <View key={`section-${section.key}`}>
-        <View wrap={false} style={[styles.tableRow, { backgroundColor: LIGHT_GRAY }]}>
-          <Text style={[styles.cellText, bold]}>{section.title}</Text>
+        <View
+          wrap={false}
+          minPresenceAhead={40}
+          style={[styles.tableRow, { backgroundColor: LIGHT_GRAY }]}
+        >
+          <Text style={[styles.cellText, bold, { flex: 1 }]}>{section.title}</Text>
         </View>
         {section.lines.map((item) => render(item, idx++))}
         {section.total != null ? (
-          <View wrap={false} style={styles.tableRow}>
+          <View
+            wrap={false}
+            style={[styles.tableRow, { borderTopWidth: 1, borderTopColor: BORDER }]}
+          >
             <View style={styles.colDescription}>
-              <Text style={[styles.cellText, bold]}>{section.title} total</Text>
+              <Text style={[styles.cellText, bold]}>{section.title} subtotal</Text>
             </View>
+            <View style={styles.colQty} />
+            <View style={styles.colUnit} />
+            {showPerPiece ? <View style={styles.colPerUnit} /> : null}
             <Text style={[styles.cellTextRight, styles.colSubtotal, bold]}>
               {fmt(section.total)}
             </Text>
