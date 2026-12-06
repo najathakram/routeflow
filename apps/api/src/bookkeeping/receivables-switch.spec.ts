@@ -280,6 +280,8 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
           "days61_90",
           "days90plus",
           "deliveredNotInvoiced",
+          "topOwers",
+          "oldestOverdue",
         ].sort(),
       );
     });

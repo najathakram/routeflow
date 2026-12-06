@@ -45,6 +45,7 @@ import { roundMoney, remainingCapacity } from "@routeflow/pricing";
 import { createAdvanceInTx, debitAdvanceBalanceInTx } from "./advance-balance-write";
 import { filterAvailableAdvances, loadAvailableCreditByCustomer } from "./available-credit";
 import { loadAdvanceHistory } from "./advance-history";
+import { loadPaymentHistory } from "../invoices/payment-history-query";
 import {
   advancePaymentKey,
   keyedPayment,
@@ -1005,6 +1006,12 @@ export class CustomersService {
   async getAdvancePaymentHistory(customerId: string) {
     await this.findCustomerOrThrow(customerId);
     return loadAdvanceHistory(this.prisma.forTenant(), customerId);
+  }
+
+  /** W-1469 H-6a: the profile History tab's payments, advances and who voided or edited (invoices/payment-history-query.ts). */
+  async getPaymentHistory(customerId: string) {
+    await this.findCustomerOrThrow(customerId);
+    return loadPaymentHistory(this.prisma.forTenant(), customerId);
   }
 
   // ─── Customer Prices ───────────────────────────────────────────────────────
