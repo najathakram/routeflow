@@ -108,6 +108,7 @@ export function saleCreateOptions(
     skipAutoMerge: true,
     ...(sale.fulfillPath ? { fulfillPath: sale.fulfillPath } : {}),
     ...(sale.counterSale ? { counterSale: true } : {}),
+    ...(sale.invoiceFirstDraft ? { invoiceFirstDraft: true as const } : {}),
     ...(sale.priceEditAllowed !== undefined ? { priceEditAllowed: sale.priceEditAllowed } : {}),
     ...(sale.beforeWrite ? { beforeWrite: sale.beforeWrite } : {}),
     ...(sale.creditPaidNow ? { creditPaidNow: sale.creditPaidNow } : {}),

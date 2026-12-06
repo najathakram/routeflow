@@ -85,7 +85,9 @@ export async function draftInvoiceFirstSale(
   const tenantId = tenantOf(orders, user);
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
   const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
-  return underKey(tenantId, dto.idempotencyKey, () => orders.createSale(draft, user));
+  return underKey(tenantId, dto.idempotencyKey, () =>
+    orders.createSale(draft, user, { invoiceFirstDraft: true }),
+  );
 }
 
 /** Finalize the draft sale stored under `key`: promote (stock), deliver now, send. Returns the primary invoice. */
