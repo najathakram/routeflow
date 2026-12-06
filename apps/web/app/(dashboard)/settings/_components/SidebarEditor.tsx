@@ -205,7 +205,7 @@ const PRESET_OPTIONS: { id: NavPreset; label: string; desc: string }[] = [
   {
     id: "invoice-led",
     label: "Invoices first",
-    desc: "Like Sales first, with Finance at the top and Invoices pinned.",
+    desc: "Like Sales first, with Finance at the top, Invoices pinned and Statements under Sales.",
   },
 ];
 
