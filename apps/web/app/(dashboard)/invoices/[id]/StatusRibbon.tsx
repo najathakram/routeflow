@@ -17,12 +17,19 @@ export function StatusRibbon({
   twoFact?: Omit<InvoiceTwoFactInput, "status">;
 }) {
   if (status === "DRAFT") return null;
-  const r = staff ? staffDetailRibbon(status, twoFact) : customerDetailRibbon(status);
+  const r: {
+    className: string;
+    label: string;
+    timeLabel?: string | null;
+    ariaLabel?: string;
+  } | null = staff ? staffDetailRibbon(status, twoFact) : customerDetailRibbon(status);
   if (!r) return null;
 
   return (
     <div className="pointer-events-none absolute right-0 top-0 h-24 w-24 overflow-hidden">
       <div
+        role="img"
+        aria-label={r.ariaLabel ?? r.label}
         data-testid="invoice-status-ribbon"
         data-invoice-status={status}
         className={cn(
@@ -31,6 +38,7 @@ export function StatusRibbon({
         )}
       >
         {r.label}
+        {r.timeLabel && <span className="block text-[10px] leading-tight">{r.timeLabel}</span>}
       </div>
     </div>
   );

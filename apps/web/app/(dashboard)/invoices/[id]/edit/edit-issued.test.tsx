@@ -107,6 +107,19 @@ describe("IF-2.13 editing an issued invoice", () => {
     });
   });
 
+  it("a typed reason rides in the save body; no reason leaves the key out (W-1721)", async () => {
+    await review();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0]).not.toHaveProperty("revisionReason");
+    await user.click(screen.getByRole("button", { name: /back to editing/i }));
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.type(screen.getByLabelText(/why are you changing this/i), " price was wrong ");
+    expect(screen.getByText("17/500")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[1][0]).toMatchObject({ revisionReason: "price was wrong" });
+  });
+
   it("the toast reads the save's status, not the preview's", async () => {
     updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "PAID" }));
     await review();
