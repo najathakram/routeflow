@@ -21,7 +21,7 @@ const CALLERS = [
   "orders/orders.service.ts",
 ];
 
-type Call = { file: string; skip: boolean; fromStatuses: string[] | null };
+type Call = { file: string; skip: boolean; keep: boolean; fromStatuses: string[] | null };
 
 function callsIn(file: string, source: string): Call[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -42,10 +42,12 @@ function callsIn(file: string, source: string): Call[] {
               ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === key,
           )?.initializer;
         const skip = prop("skipDeliveryStateCheck");
+        const keep = prop("keepDeliveredUnits");
         const from = prop("fromStatuses");
         out.push({
           file,
           skip: skip?.kind === ts.SyntaxKind.TrueKeyword,
+          keep: keep !== undefined && keep.kind !== ts.SyntaxKind.FalseKeyword,
           fromStatuses:
             from && ts.isArrayLiteralExpression(from)
               ? from.elements.map((e) => e.getText(sf))
@@ -85,6 +87,17 @@ describe("cancelOrderInTx callers (row 653)", () => {
     expect([...new Set(calls.filter((c) => c.skip).map((c) => c.file))]).toEqual([
       "orders/counter-sale/counter-sale-void.service.ts",
     ]);
+  });
+
+  it("only the void sale may pass keepDeliveredUnits (it turns the B56 delivered-units refusal off)", () => {
+    expect([...new Set(calls.filter((c) => c.keep).map((c) => c.file))]).toEqual([
+      "invoices/correction/void-sale.ts",
+    ]);
+  });
+
+  it("controls: the scan sees keepDeliveredUnits when a new caller passes it", () => {
+    const src = "x.cancelOrderInTx(tx, o, { fromStatuses: [], keepDeliveredUnits: true });";
+    expect(callsIn("new/caller.ts", src).map((c) => c.keep)).toEqual([true]);
   });
 
   it("the skipping caller cancels from [OrderStatus.DELIVERED] alone", () => {

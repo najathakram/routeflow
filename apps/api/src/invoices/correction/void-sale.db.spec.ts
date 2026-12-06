@@ -323,6 +323,35 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(await onHand(s.pA.id)).toBe(90);
   }, 90_000);
 
+  it("FIX7 a paid sale with a CAME_BACK answer is refused by the payment guard BEFORE any write (400, no return written)", async () => {
+    const s = await seed({ paid: 20 });
+    const writes: string[] = [];
+    const orig = (h.prisma as any).tenantTransaction.bind(h.prisma);
+    jest.spyOn(h.prisma as any, "tenantTransaction").mockImplementation((fn: any, o: any) =>
+      orig((tx: any) => {
+        const p = new Proxy(tx, {
+          get: (t: any, k: string) =>
+            k === "orderItem"
+              ? new Proxy(t.orderItem, {
+                  get: (m: any, a: string) =>
+                    /^(update|updateMany)$/.test(a)
+                      ? (...x: any[]) => (writes.push("orderItem." + a), m[a](...x))
+                      : m[a].bind(m),
+                })
+              : t[k],
+        });
+        return fn(p);
+      }, o),
+    );
+    const out: any = await refusal(
+      run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }] }),
+    );
+    jest.restoreAllMocks();
+    expect(out.status).toBe(400);
+    expect(writes).toEqual([]); // red before the fix: the return was written first
+    expect(await stateOf(s)).toEqual({ invoice: "PARTIAL", order: "DELIVERED" });
+  }, 90_000);
+
   it("multi-invoice sale: refused with INVOICE_SALE_HAS_SIBLINGS, nothing written (plain Void invoice stays money-only)", async () => {
     const s = await seed({ siblings: true });
     expect(

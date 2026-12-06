@@ -15,7 +15,8 @@ import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import { restateOfficeRows } from "../../orders/delivered-line-correction";
 import * as carrierGuard from "../../orders/order-carrier-guard";
-import { lockOrderAndInvoicesInTx } from "../../orders/order-cancel-impact";
+import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
+import { lockOrderForCancel } from "../../orders/order-cancel-impact";
 import {
   cancelBlockedByMissingQuantities,
   throwDeliveryQuantitiesMissing,
@@ -162,7 +163,10 @@ export async function voidSale(
     deps.prisma.tenantTransaction(
       async (tx) => {
         after.reset();
-        await lockOrderAndInvoicesInTx(tx, orderId);
+        // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
+        // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
+        await lockOrderForCancel(tx, orderId);
+        await assertNoCashRefundOnOrder(tx, orderId);
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
           const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);
@@ -206,20 +210,17 @@ export async function voidSale(
               message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
             });
         }
-        await deps.orders.cancelOrderInTx(
-          tx,
-          { id: orderId },
-          {
-            statusUpdateData: { status: OrderStatus.CANCELLED },
-            carrier,
-            user,
-            notes: "CANCEL",
-            voidReason: dto.reason ?? null,
-            bookedFloor,
-            fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
-            keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
-          },
-        );
+        const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
+        await deps.orders.cancelOrderInTx(tx, target, {
+          statusUpdateData: { status: OrderStatus.CANCELLED },
+          carrier,
+          user,
+          notes: "CANCEL",
+          voidReason: dto.reason ?? null,
+          bookedFloor,
+          fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
+          keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
+        });
         if (key && deps.idempotency)
           await deps.idempotency.saveOrThrow(key, tenantId, `${SCOPE}:${id}`, { voided: true }, tx);
         // The event the counter-sale void emits, queued for after the commit (a failing emit never fails the void).
