@@ -83,7 +83,7 @@ test("a clone with a valid Reuse-Waiver trailer passes and the waiver is logged"
     const log = fs.readFileSync(r.logPath, "utf8");
     assert.match(
       log,
-      /REUSE-WAIVER head=[0-9a-f]+ clones=1 reason="the module shell is a template by design"/,
+      /^\S+ \| \S+ \| [0-9a-f]+ \| docs-only=no \| reuse-waiver \(1 new clone\): the module shell is a template by design$/m,
     );
   });
 });
@@ -140,4 +140,30 @@ test("no clone passes", () => {
     assert.equal(r.code, 0);
     assert.match(r.markdown, /No new clones/);
   });
+});
+
+test("when the git waiver lookup throws, a valid PR-body waiver is still honoured; without one it blocks", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "new-clones-block-"));
+  try {
+    const logPath = path.join(dir, "audit.log");
+    const go = (prBody) => {
+      const lines = [];
+      const r = decide({
+        warnings: CLONE,
+        note: "",
+        cwd: dir,
+        base: "no-such-ref",
+        prBody,
+        logPath,
+        log: (l) => lines.push(l),
+      });
+      return { ...r, lines };
+    };
+    const blocked = go("");
+    assert.equal(blocked.code, 1);
+    assert.match(blocked.lines.join("\n"), /waiver lookup failed::git could not be read.*PR body/);
+    assert.equal(go("Reuse-Waiver: the body waiver is enough here").code, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

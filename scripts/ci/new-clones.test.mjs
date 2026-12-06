@@ -103,8 +103,19 @@ test("test dirs, *.fixtures.ts, *-spec.ts and *-mock.ts are ignored, so clones t
     "apps/web/lib/order.fixture.ts",
     "apps/web/lib/orders-spec.ts",
     "apps/web/lib/api-mock.ts",
+    "apps/api/src/orders/orders-fixtures.ts",
+    "apps/web/test-utils/render.tsx",
+    "apps/web/lib/test-support/server.ts",
   ])
     assert.equal(isScannable(p), false, p);
+  // anchored: near-miss production names stay scanned
+  for (const p of [
+    "apps/web/lib/test-utils-real.ts",
+    "apps/web/lib/test-supporter.ts",
+    "apps/api/src/fixtures-service.ts",
+    "apps/mobile/test-utils/a.ts",
+  ])
+    assert.equal(isScannable(p), true, p);
   const side = (name) => ({ name, start: 1, end: 20 });
   const added = (f) => new Map([[f, new Set(Array.from({ length: 20 }, (_, i) => i + 1))]]);
   for (const f of ["apps/api/test/helpers.ts", "apps/api/src/orders.fixtures.ts"])

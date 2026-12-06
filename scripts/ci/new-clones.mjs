@@ -13,12 +13,14 @@
 // trailer (reason of at least 15 characters) on any commit in the PR range, or a `Reuse-Waiver:` line in the PR body.
 // Every honoured waiver is appended to the audit log (<git dir>/skip-verify.log, or RF_AUDIT_LOG), but on a CI runner that file is thrown away: the lasting record is the `Reuse-Waiver:` line in the PR body. When jscpd or git
 // itself fails the check fails OPEN (exit 0, a `::warning title=new-clones did not run::`): a broken tool is not a clone.
+// If only the git waiver lookup fails, a valid PR-body waiver is still honoured; with none it stays BLOCKED (fails closed).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
+import { auditLogFor } from "../lib/verify-seats.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // JSCPD_JS points the job at a jscpd installed outside the workspace (new-clones job: --prefix $RUNNER_TEMP/jscpd).
@@ -44,6 +46,9 @@ const IGNORE_RES = [
   /-spec\.(ts|tsx)$/,
   /\.fixtures?\.(ts|tsx)$/,
   /-mock\.(ts|tsx)$/,
+  /-fixtures\.(ts|tsx)$/,
+  /^apps\/web\/test-utils\//,
+  /^apps\/web\/lib\/test-support\//,
 ];
 
 // Globs handed to jscpd (-i) so ignored files never enter the scan; isIgnored() re-checks the report.
@@ -74,6 +79,10 @@ export const JSCPD_IGNORE = [
   "**/*.fixtures.tsx",
   "**/*-mock.ts",
   "**/*-mock.tsx",
+  "**/*-fixtures.ts",
+  "**/*-fixtures.tsx",
+  "apps/web/test-utils/**",
+  "apps/web/lib/test-support/**",
   "local-assets/**",
   "docs/**",
   "mockups/**",
@@ -155,17 +164,27 @@ export function collectWaivers({ cwd, base, prBody = "" }) {
   return { valid: [...a.valid, ...b.valid], rejected: [...a.rejected, ...b.rejected] };
 }
 
-/** Append one audit line per honoured waiver. Returns the log path, or "" when it could not be written. */
+/**
+ * Append one audit line per honoured waiver, in the skip-verify.log shape
+ * (`<iso> | <branch> | <head> | docs-only=no | <reason>`, see scripts/skip-verify-audit.mjs).
+ * The path comes from auditLogFor (scripts/lib/verify-seats.mjs); RF_AUDIT_LOG or `logPath` override it.
+ * Returns the log path, or "" when it could not be written.
+ */
 export function logWaiver({ cwd, reasons, clones, logPath }) {
   try {
-    const file =
-      logPath ||
-      process.env.RF_AUDIT_LOG ||
-      path.resolve(cwd, git(cwd, ["rev-parse", "--git-dir"]), "skip-verify.log");
+    const file = logPath || process.env.RF_AUDIT_LOG || auditLogFor(cwd);
+    if (!file) return "";
     const head = git(cwd, ["rev-parse", "--short", "HEAD"]);
+    let branch = "?";
+    try {
+      branch = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]) || "?";
+    } catch {
+      /* keep ? */
+    }
+    const stamp = new Date().toISOString();
     const lines = reasons.map(
       (r) =>
-        `${new Date().toISOString()} REUSE-WAIVER head=${head} clones=${clones} reason=${JSON.stringify(r)}`,
+        `${stamp} | ${branch} | ${head} | docs-only=no | reuse-waiver (${clones} new clone${clones === 1 ? "" : "s"}): ${r.replace(/\s+/g, " ")}`,
     );
     fs.appendFileSync(file, lines.join("\n") + "\n");
     return file;
@@ -332,8 +351,11 @@ export function decide({ warnings, note, cwd, base, prBody, logPath, log = conso
   try {
     waivers = collectWaivers({ cwd, base, prBody });
   } catch (e) {
+    // The git lookup failed: the commit trailers cannot be read. A valid PR-body waiver is still honoured; with none
+    // the check stays BLOCKED (fails closed), because a clone was found and no waiver could be proven.
+    waivers = parseWaivers(prBody);
     log(
-      `::warning title=new-clones waiver lookup failed::${esc(String(e?.message ?? e).slice(0, 300))}`,
+      `::warning title=new-clones waiver lookup failed::git could not be read, so only the PR body is searched for a Reuse-Waiver (no valid one blocks): ${esc(String(e?.message ?? e).slice(0, 300))}`,
     );
   }
   if (waivers.valid.length > 0) {

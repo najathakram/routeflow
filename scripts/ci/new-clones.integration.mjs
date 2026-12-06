@@ -151,7 +151,7 @@ test("the CLI blocks (exit 1) a new clone, passes it with a valid Reuse-Waiver t
     assert.equal(waived.status, 0, waived.stdout + waived.stderr);
     assert.match(
       fs.readFileSync(path.join(dir, "audit.log"), "utf8"),
-      /REUSE-WAIVER .*second copy is deliberate/,
+      / | docs-only=no | reuse-waiver (1 new clone): second copy is deliberate/,
     );
     assert.equal(go("no-such-ref").status, 0);
     assert.match(go("no-such-ref").stdout, /skipped/);
