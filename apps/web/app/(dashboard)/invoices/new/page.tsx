@@ -1347,6 +1347,8 @@ export default function NewInvoicePage() {
   const shownLineTotal = (it: LineItemState) =>
     computeInvoiceLineTotal(toTotalsLine(saleBasis ? { ...it, discount: 0 } : it));
   const saleBody = saleBasis ? saleBodyOf(items, false) : null;
+  // The invoice basis previews the rounded values its POST sends; `adjustmentWire` owns the sign rule.
+  const footerWire = adjustmentWire(adjustment);
   const { subtotal, tax, total } = saleBody
     ? saleTotals(
         soldLinesOf(items).map((it) => ({
@@ -1365,8 +1367,8 @@ export default function NewInvoicePage() {
         },
       )
     : invoiceFooterTotals(items.map(toTotalsLine), {
-        discount: adjustment < 0 ? Math.abs(adjustment) : 0,
-        shipping: adjustment > 0 ? adjustment : 0,
+        discount: footerWire.discountAmount ?? 0,
+        shipping: footerWire.shippingFee ?? 0,
         taxRate,
         discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
       });
