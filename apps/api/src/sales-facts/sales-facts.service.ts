@@ -303,6 +303,7 @@ export class SalesFactsService {
       customerName?: boolean;
     } = {},
   ): Promise<ProductSaleFact[]> {
+    // census: X sales facts window
     const invoices = await this.db().invoice.findMany({
       where: {
         tenantId,
@@ -360,6 +361,7 @@ export class SalesFactsService {
     for (let i = 0; i < ids.length; i += LINE_ID_CHUNK) {
       const chunk = ids.slice(i, i + LINE_ID_CHUNK);
       // eslint-disable-next-line no-await-in-loop
+      // census: N/A looks up the invoices of known line ids, no money read
       const invoices = await this.db().invoice.findMany({
         where: { tenantId, items: { some: { id: { in: chunk } } } },
         select: { items: { where: { id: { in: chunk } }, select: { id: true, productId: true } } },
@@ -427,6 +429,7 @@ export class SalesFactsService {
     };
     const db = this.db();
     const [first, last] = await Promise.all([
+      // census: X lifetime first and last sale
       db.invoice.findFirst({ where, orderBy: { issueDate: "asc" }, select: { issueDate: true } }),
       db.invoice.findFirst({ where, orderBy: { issueDate: "desc" }, select: { issueDate: true } }),
     ]);
@@ -755,6 +758,7 @@ export class SalesFactsService {
     shipping: number;
     headerDiscount: number;
   }> {
+    // census: X sales facts window
     const invoices = await this.db().invoice.findMany({
       where: {
         tenantId,
