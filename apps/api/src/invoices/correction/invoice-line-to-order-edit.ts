@@ -26,7 +26,12 @@ import {
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
-import { SaleEditDryRun, type SaleEditDryRunFigures, type SaleEditPort } from "./sale-revision";
+import {
+  SaleEditDryRun,
+  type SaleEditDryRunFigures,
+  type SaleEditPort,
+  type SaleRevisionInput,
+} from "./sale-revision";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 
 /**
@@ -287,6 +292,26 @@ async function readSaleEdit(
   return { orderId, live, lines, stored };
 }
 
+/**
+ * The ONE call into the order engine for a sale edit, the save's and the preview's (the "1 translator" site pinned by
+ * buyer-edit-input.structure.spec.ts). Staff only: `readSaleEdit` has already required an admin (`mayEditIssuedInvoice`),
+ * and the entries are built from the invoice's own rows, never from a buyer body.
+ */
+function editOrderOfSale(
+  deps: SaleEditDeps,
+  orderId: string,
+  items: Entry[],
+  actor: JwtPayload | undefined,
+  sale: SaleRevisionInput,
+) {
+  return deps.orders.updateOrderItems(
+    orderId,
+    { replaceAll: false, items } as unknown as UpdateOrderItemsDto,
+    actor,
+    { sale },
+  );
+}
+
 /** `null`: not a sale correction (no order, no lines, switch off, or nothing on the lines changed): today's answer. */
 export async function translateInvoiceEdit(
   deps: SaleEditDeps,
@@ -300,19 +325,12 @@ export async function translateInvoiceEdit(
   const answers = new Map((dto.shippedLines ?? []).map((a) => [a.orderItemId, a.answer]));
   const items = toOrderEdit(stored, lines, dto.items!, answers);
   if (items.length === 0) return null; // nothing on the lines changed: today's answer
-  await deps.orders.updateOrderItems(
-    orderId,
-    { replaceAll: false, items } as unknown as UpdateOrderItemsDto,
-    actor,
-    {
-      sale: {
-        invoiceId: inv.id,
-        expectedUpdatedAt: dto.expectedUpdatedAt!,
-        reason: dto.revisionReason?.trim() || null,
-        siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
-      },
-    },
-  );
+  await editOrderOfSale(deps, orderId, items, actor, {
+    invoiceId: inv.id,
+    expectedUpdatedAt: dto.expectedUpdatedAt!,
+    reason: dto.revisionReason?.trim() || null,
+    siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
+  });
   return deps.invoices.findOne(inv.id, actor);
 }
 
@@ -388,20 +406,13 @@ export async function previewSaleEdit(
     const items = toOrderEdit(stored, lines, dto.items!, answers);
     if (items.length === 0) return null;
     try {
-      await deps.orders.updateOrderItems(
-        orderId,
-        { replaceAll: false, items } as unknown as UpdateOrderItemsDto,
-        actor,
-        {
-          sale: {
-            invoiceId: inv.id,
-            expectedUpdatedAt: new Date(inv.updatedAt).toISOString(),
-            reason: null,
-            siblings: siblingTokens(live, inv.id),
-            dryRun: true,
-          },
-        },
-      );
+      await editOrderOfSale(deps, orderId, items, actor, {
+        invoiceId: inv.id,
+        expectedUpdatedAt: new Date(inv.updatedAt).toISOString(),
+        reason: null,
+        siblings: siblingTokens(live, inv.id),
+        dryRun: true,
+      });
     } catch (e) {
       if (e instanceof SaleEditDryRun)
         return { figures: e.figures, wouldRefuse: null, retryable: false };
