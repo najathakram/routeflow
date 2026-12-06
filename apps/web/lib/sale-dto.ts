@@ -1,10 +1,4 @@
-import {
-  roundMoney,
-  saleTotals,
-  type DiscountTaxBase,
-  type SaleTotals,
-  type SaleTotalsLine,
-} from "@routeflow/pricing";
+import { roundMoney } from "@routeflow/pricing";
 import type { CreateSaleDto } from "@/lib/api/orders";
 
 /** What the New sale screen holds when it builds the POST /orders/sell body. */
@@ -26,8 +20,23 @@ export interface SaleDtoInput {
 export type SaleBody = CreateSaleDto & { paymentTermsLabel?: string };
 
 /**
+ * The ONE mapping of the builder's signed "Adjustment" onto the wire: negative = an order or invoice discount,
+ * positive = a surcharge (an untaxed shipping fee, orders.service.ts create() :1130 and :1132). Rounded to cents,
+ * never negative. New sale and the standalone invoice both post it; the sale footer reads the posted body.
+ */
+export function adjustmentWire(adjustment: number): {
+  discountAmount?: number;
+  shippingFee?: number;
+} {
+  return {
+    ...(adjustment < 0 ? { discountAmount: roundMoney(Math.abs(adjustment)) } : {}),
+    ...(adjustment > 0 ? { shippingFee: roundMoney(adjustment) } : {}),
+  };
+}
+
+/**
  * W-1755: the ONE place the New sale request body is made. The submit posts it and the footer prices it
- * (`saleBodyTotals`), so no field can be previewed without being sent. Both Adjustment signs are carried:
+ * (`saleTotals` over the posted `discountAmount` and `shippingFee`), so no field can be previewed without being sent. Both Adjustment signs are carried:
  * a discount as `discountAmount`, a surcharge as `shippingFee` (orders.service.ts create() reads both).
  * A sale line has no discount or per-line tax slot (OrderItemDto), so none is ever sent.
  */
@@ -40,8 +49,7 @@ export function buildSaleDto(i: SaleDtoInput): SaleBody {
     // (deliveredNow above is still sent for backward compat with older callers).
     ...(i.deliveredOn ? { deliveredOn: i.deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
     notes: i.notes,
-    ...(i.adjustment < 0 ? { discountAmount: roundMoney(Math.abs(i.adjustment)) } : {}),
-    ...(i.adjustment > 0 ? { shippingFee: roundMoney(i.adjustment) } : {}),
+    ...adjustmentWire(i.adjustment),
     ...(i.orderDate ? { orderDate: i.orderDate } : {}),
     // Only a due date some term actually produced: the operator's pick, their hand-typed date, or the tenant
     // default once it seeded. Otherwise the page's provisional +30 would override the server's default terms.
@@ -51,23 +59,4 @@ export function buildSaleDto(i: SaleDtoInput): SaleBody {
     ...(i.paymentTermsLabel ? { paymentTermsLabel: i.paymentTermsLabel } : {}),
     send: i.send,
   };
-}
-
-/**
- * What the server saves for `body`, from the same fields it reads: the order's tax is the tenant rate on EVERY line
- * (orders.service.ts create(), zero for an exempt customer, :849); `discountAmount` (:1130) and the untaxed
- * `shippingFee` (:1132) go through `orderTotalsOf` (:1140), the `sumInvoiceTotals` formula `saleTotals` shares.
- */
-export function saleBodyTotals(
-  body: Pick<SaleBody, "discountAmount" | "shippingFee">,
-  lines: readonly SaleTotalsLine[],
-  o: { taxRate: number; isTaxExempt: boolean; discountBase: DiscountTaxBase },
-): SaleTotals {
-  return saleTotals(lines, {
-    taxRate: o.taxRate,
-    isTaxExempt: o.isTaxExempt,
-    discount: roundMoney(body.discountAmount ?? 0),
-    shipping: roundMoney(Math.max(0, Number(body.shippingFee ?? 0))),
-    discountBase: o.discountBase,
-  });
 }

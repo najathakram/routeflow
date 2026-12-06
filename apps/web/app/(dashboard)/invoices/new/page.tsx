@@ -81,7 +81,11 @@ import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-l
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
-import { InvoiceBasisChooser, useInvoiceStartBasis } from "./_components/InvoiceBasisChooser";
+import {
+  InvoiceBasisChooser,
+  useInvoiceStartBasis,
+  type InvoiceBasis,
+} from "./_components/InvoiceBasisChooser";
 import { dateIfNotToday } from "@/lib/counter-order-date";
 import { CounterDateChip } from "../../orders/_components/CounterDateChip";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
@@ -98,13 +102,14 @@ import {
   pendingScanDecision,
   pillLabel,
   plural,
+  saleTotals,
   taxRowLabel,
   unitWords,
   type CustomerLayerUnit,
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
-import { buildSaleDto, saleBodyTotals } from "@/lib/sale-dto";
+import { adjustmentWire, buildSaleDto } from "@/lib/sale-dto";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
@@ -750,7 +755,7 @@ export default function NewInvoicePage() {
   } | null>(null);
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
-  const [basis, setBasis] = React.useState<"existing" | "newSale" | "standalone" | null>(null);
+  const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
   const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
@@ -1337,13 +1342,13 @@ export default function NewInvoicePage() {
   // The builder's "Adjustment" is signed: negative is an invoice discount, positive a surcharge
   // (the same mapping the submit handlers send). All footer money is rounded once, in pricing.
   // W-1755: a New sale is an order, so its footer prices the body it will POST (`buildSaleDto`), by the server's own
-  // formula (`saleBodyTotals`): no line discount or per-line tax, every line taxed unless the customer is exempt.
+  // formula (`saleTotals`): no line discount or per-line tax, every line taxed unless the customer is exempt.
   const saleBasis = basis === "newSale";
   const shownLineTotal = (it: LineItemState) =>
     computeInvoiceLineTotal(toTotalsLine(saleBasis ? { ...it, discount: 0 } : it));
-  const { subtotal, tax, total } = saleBasis
-    ? saleBodyTotals(
-        saleBodyOf(items, false),
+  const saleBody = saleBasis ? saleBodyOf(items, false) : null;
+  const { subtotal, tax, total } = saleBody
+    ? saleTotals(
         soldLinesOf(items).map((it) => ({
           unitPrice: Number(it.unitPrice),
           qty: Number(it.qty),
@@ -1354,6 +1359,8 @@ export default function NewInvoicePage() {
         {
           taxRate,
           isTaxExempt: customer?.isTaxExempt === true,
+          discount: saleBody.discountAmount,
+          shipping: saleBody.shippingFee,
           discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new order is stamped 'now'
         },
       )
@@ -1707,6 +1714,7 @@ export default function NewInvoicePage() {
   // ── Submit ──────────────────────────────────────────────────────────────────
 
   function buildInvoiceDto(sendNow: boolean, lines: LineItemState[] = items) {
+    const wire = adjustmentWire(adjustment);
     return {
       customerId: customer!.id,
       dueDate: dueDate || undefined,
@@ -1750,8 +1758,8 @@ export default function NewInvoicePage() {
       referenceNumber: reference.trim() || undefined,
       subject: subject.trim() || undefined,
       // Map adjustment to discount (negative = reduce price) or shippingFee (positive = surcharge)
-      ...(adjustment < 0 ? { discount: Math.abs(adjustment) } : {}),
-      ...(adjustment > 0 ? { shippingFee: adjustment } : {}),
+      ...(wire.discountAmount !== undefined ? { discount: wire.discountAmount } : {}),
+      ...(wire.shippingFee !== undefined ? { shippingFee: wire.shippingFee } : {}),
       // Deposit is deliberately all-or-nothing here: a percent with no due date
       // (or vice versa) isn't a usable schedule, so validate() already blocks
       // submit on that combination — this mirrors the same completeness check
@@ -2117,7 +2125,7 @@ export default function NewInvoicePage() {
 
   // W-1755: a sale line has no discount or per-line tax, so choosing New sale clears whatever an earlier
   // "Other charge" pass left on the lines; hidden state can never reach a sale request.
-  function pickBasis(next: "existing" | "newSale" | "standalone") {
+  function pickBasis(next: InvoiceBasis) {
     if (next === "newSale")
       setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
     setBasis(next);

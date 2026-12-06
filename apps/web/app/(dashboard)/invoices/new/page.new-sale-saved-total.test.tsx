@@ -32,7 +32,9 @@ jest.mock("@/lib/api-client", () => ({
     get: jest.fn((url: string) =>
       Promise.resolve({
         data: url.startsWith("/products/barcode/")
-          ? { id: "prod-1", name: "Widget", pricePerUnit: "10.00" }
+          ? url.endsWith("036000291452")
+            ? { id: "prod-2", name: "Gadget", pricePerUnit: "10.00" }
+            : { id: "prod-1", name: "Widget", pricePerUnit: "10.00" }
           : url === "/settings"
             ? { taxRate: 8 }
             : {},
@@ -199,6 +201,18 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
     expect(saved(body, true).total).toBe(10);
   });
 
+  it("a line added AFTER choosing New sale is taxed on screen like the server, with no Tax box to untick", async () => {
+    const user = await openForm(/new sale/i);
+    await user.click(screen.getAllByRole("button", { name: /add line item/i })[0]);
+    capturedOnScan!("036000291452");
+    await screen.findByDisplayValue("Gadget");
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    const body = await submitSale(user);
+    expect(body.items).toHaveLength(2);
+    expectFooterIsSaved(body, false); // 2 x $10.00 + 8% = $21.60
+    expect(saved(body, false).total).toBe(21.6);
+  });
+
   it("a discount Adjustment (-3.00) is posted as discountAmount only, and the footer matches the save", async () => {
     const user = await openForm(/new sale/i);
     await tickLineTax(user);
@@ -241,6 +255,17 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
     await user.click(screen.getByRole("button", { name: /save as draft/i }));
     await waitFor(() => expect(invoiceMutate).toHaveBeenCalled());
     expect(invoiceMutate.mock.calls[0][0]).toMatchObject({ shippingFee: 5 });
+  });
+
+  it("Other charge posts a discount Adjustment as `discount` and a surcharge as `shippingFee`, same values as before", async () => {
+    const user = await openForm(/other charge/i);
+    await typeAdjustment(user, "-3");
+    await user.click(screen.getByRole("button", { name: /save as draft/i }));
+    await waitFor(() => expect(invoiceMutate).toHaveBeenCalledTimes(1));
+    const body = invoiceMutate.mock.calls[0][0] as Record<string, unknown>;
+    expect(body.discount).toBe(3);
+    expect(body).not.toHaveProperty("shippingFee");
+    expect(body).not.toHaveProperty("discountAmount");
   });
 
   it("Try again after an unknown outcome resends a body identical to the first, shippingFee included", async () => {

@@ -1,6 +1,4 @@
-import { saleTotals } from "@routeflow/pricing";
-import { newDocumentDiscountBase } from "@/lib/discount-tax-base";
-import { buildSaleDto, saleBodyTotals, type SaleDtoInput } from "./sale-dto";
+import { adjustmentWire, buildSaleDto, type SaleDtoInput } from "./sale-dto";
 
 const base: SaleDtoInput = {
   customerId: "cust-1",
@@ -9,8 +7,6 @@ const base: SaleDtoInput = {
   deliveredNow: true,
   send: true,
 };
-const line = { unitPrice: 10, qty: 1 };
-const o = { taxRate: 0.08, isTaxExempt: false, discountBase: newDocumentDiscountBase() };
 
 describe("buildSaleDto (W-1755)", () => {
   it("carries a surcharge as shippingFee and a discount as discountAmount, never both", () => {
@@ -35,17 +31,16 @@ describe("buildSaleDto (W-1755)", () => {
   });
 });
 
-describe("saleBodyTotals (W-1755)", () => {
-  it("prices the body the way the server's saleTotals does: untaxed shipping, every line taxed", () => {
-    const body = buildSaleDto({ ...base, adjustment: 5 });
-    const t = saleBodyTotals(body, [line], o);
-    expect(t.total).toBe(15.8);
-    expect(t).toEqual(saleTotals([line], { ...o, discount: 0, shipping: 5 }));
+describe("adjustmentWire (W-1755)", () => {
+  it("maps the signed Adjustment: negative = discountAmount, positive = shippingFee, zero = neither", () => {
+    expect(adjustmentWire(5)).toEqual({ shippingFee: 5 });
+    expect(adjustmentWire(-3)).toEqual({ discountAmount: 3 });
+    expect(adjustmentWire(0)).toEqual({});
   });
 
-  it("an exempt customer owes no tax and a discount comes off before tax", () => {
-    expect(saleBodyTotals(buildSaleDto(base), [line], { ...o, isTaxExempt: true }).total).toBe(10);
-    const t = saleBodyTotals(buildSaleDto({ ...base, adjustment: -3 }), [line], o);
-    expect(t.total).toBe(saleTotals([line], { ...o, discount: 3 }).total);
+  it("rounds to cents and is never negative", () => {
+    expect(adjustmentWire(5.005)).toEqual({ shippingFee: 5.01 });
+    expect(adjustmentWire(-2.004).discountAmount).toBe(2);
+    expect(Object.values(adjustmentWire(-7)).every((v) => (v ?? 0) >= 0)).toBe(true);
   });
 });
