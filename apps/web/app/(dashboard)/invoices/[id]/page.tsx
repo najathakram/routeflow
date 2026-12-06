@@ -1529,6 +1529,16 @@ export default function InvoiceDetailPage() {
     payments,
   );
   const status = invoice.status;
+  const twoFact = // W-1470 PR-3: badge + ribbon; a read without the server's two figures keeps the stored word
+    invoice.balanceDue != null && invoice.isOverdue != null
+      ? {
+          ...invoice,
+          balanceDue: invoice.balanceDue,
+          isOverdue: invoice.isOverdue,
+          dueDate: invoice.dueDate,
+          tenantDay,
+        }
+      : undefined;
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
   // ...and the "Terms & Conditions" row that falls back to the same payment terms text ("Net 30")
@@ -2068,21 +2078,7 @@ export default function InvoiceDetailPage() {
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
             </h1>
-            <InvoiceStatusBadge
-              status={status}
-              staff={isStaff}
-              twoFact={
-                invoice.balanceDue != null && invoice.isOverdue != null
-                  ? {
-                      total: invoice.total,
-                      balanceDue: invoice.balanceDue,
-                      isOverdue: invoice.isOverdue,
-                      dueDate: invoice.dueDate,
-                      tenantDay,
-                    }
-                  : undefined
-              }
-            />
+            <InvoiceStatusBadge status={status} staff={isStaff} twoFact={twoFact} />
             {user?.role !== "CUSTOMER" && <ToCollectChip state={invoice.toCollect} />}
             <TenantInvoiceRevisionMarks
               revisedAt={invoice.revisedAt}
@@ -2433,7 +2429,7 @@ export default function InvoiceDetailPage() {
         <div className="lg:col-span-2">
           <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-8 shadow-card">
             {/* Status ribbon */}
-            <StatusRibbon status={status} staff={isStaff} />
+            <StatusRibbon status={status} staff={isStaff} twoFact={twoFact} />
 
             {/* Invoice letterhead */}
             <div className="mb-6 flex items-start justify-between gap-4">

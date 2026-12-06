@@ -133,14 +133,17 @@ export function customerDetailRibbon(status: string): { className: string; label
   return r ? { className: `${r.bg} ${r.text}`, label: r.label } : null;
 }
 
-/** The staff ribbon: the shared tone and staff word. No ribbon for a draft. */
+/** The staff ribbon: the shared (or W-1470 PR-3 two-fact) state word and tone. No ribbon for a draft. */
 export function staffDetailRibbon(
   status: string,
+  twoFact?: Omit<InvoiceTwoFactInput, "status">,
 ): { className: string; label: string; tone: InvoiceStatusTone } | null {
   if (status === "DRAFT") return null;
+  const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
   const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
-  const tone = invoiceStatusTone(status);
-  return { className: INVOICE_STATUS_RIBBON_CLASS[tone], label: known ?? status, tone };
+  const tone = view?.tone ?? invoiceStatusTone(status);
+  const label = view?.stateLabel ?? known ?? status;
+  return { className: INVOICE_STATUS_RIBBON_CLASS[tone], label, tone };
 }
 
 /** The buyer portal's Badge variant per status, from the shared buyer tone table (B1122, unchanged by W-1470). */
