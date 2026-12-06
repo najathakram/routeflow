@@ -2103,8 +2103,6 @@ export default function OrderDetailPage() {
         onClose={() => setSplitInvoiceOpen(false)}
         orderId={order.id}
         orderNumber={order.orderNumber ?? null}
-        customerId={order.customerId}
-        orderDate={order.orderDate ?? null}
         // One mapper for every caller (stored subtotal + box split + free units): the preview
         // prorates the stored money exactly as the server bills the split, never qty x unitPrice.
         items={(order.lineItems ?? []).map((li: any) =>

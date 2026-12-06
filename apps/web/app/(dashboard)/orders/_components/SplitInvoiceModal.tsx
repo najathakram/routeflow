@@ -6,6 +6,7 @@ import { Modal, Button, useToast } from "@routeflow/ui/web";
 import { previewSplitLineTotal, type SplitInvoiceLine } from "@/lib/split-invoice-line";
 import { useCreatePartialInvoiceFromOrder, useInvoiceSettings } from "@/lib/api/invoices";
 import { useCustomer } from "@/lib/api/customers";
+import { useOrder } from "@/lib/api/orders";
 import { calendarDateFromIso } from "@/lib/calendar-date";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
@@ -21,10 +22,6 @@ interface SplitInvoiceModalProps {
   orderId: string;
   orderNumber: string | null;
   items: SplitInvoiceLine[];
-  /** The order's customer: its default terms are the ones the server applies when none is posted. */
-  customerId?: string | null;
-  /** The order's business date; the server counts the terms from it (else from the business's today). */
-  orderDate?: string | null;
   onCreated?: (invoiceId: string) => void;
 }
 
@@ -36,8 +33,6 @@ export function SplitInvoiceModal({
   orderId,
   orderNumber,
   items,
-  customerId,
-  orderDate,
   onCreated,
 }: SplitInvoiceModalProps) {
   const { toast } = useToast();
@@ -52,8 +47,11 @@ export function SplitInvoiceModal({
   // W-1790: the server (createPartialFromOrder) applies the customer's default terms, else the business default
   // (resolveDefaultTermsFor), counted from the order's business date, else the business's today. The modal only DISPLAYS
   // that default and posts neither field unless the operator picks terms or types a date. Display only: no second rule.
+  // The order is read here (cached on the order page) so the callers pass nothing new (size ratchet).
   const zone = useTenantTimeZone(isOpen);
-  const { data: customer } = useCustomer(isOpen && customerId ? customerId : "");
+  const { data: order } = useOrder(isOpen ? orderId : "");
+  const orderDate = order?.orderDate ?? null;
+  const { data: customer } = useCustomer(isOpen && order?.customerId ? order.customerId : "");
   const { data: invoiceSettings } = useInvoiceSettings();
   const serverTerms: string =
     customer?.defaultPaymentTerms || invoiceSettings?.defaultTerms || "Net 30";

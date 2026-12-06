@@ -13,6 +13,7 @@ const mockCreate = jest.fn();
 let mockZone: string | undefined = "America/New_York";
 let mockCustomer: { defaultPaymentTerms?: string } | undefined;
 let mockSettings: { defaultTerms?: string } | undefined;
+let mockOrder: { customerId: string; orderDate: string | null } | undefined;
 
 jest.mock("@/lib/tenant-timezone", () => ({
   ...jest.requireActual("@/lib/tenant-timezone"),
@@ -20,7 +21,11 @@ jest.mock("@/lib/tenant-timezone", () => ({
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
-  useCustomer: () => ({ data: mockCustomer }),
+  useCustomer: (id: string) => ({ data: id === "cust-1" ? mockCustomer : undefined }), // the order's customer only
+}));
+jest.mock("@/lib/api/orders", () => ({
+  ...jest.requireActual("@/lib/api/orders"),
+  useOrder: () => ({ data: mockOrder }), // the modal reads the order's customer and business date itself
 }));
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
@@ -31,15 +36,14 @@ jest.mock("@/lib/api/invoices", () => ({
 const EVENING_NY = new Date("2026-12-04T01:00:00Z");
 const BACKDATED = "2026-11-20T00:00:00.000Z"; // the order's business date, stored as UTC midnight
 
-function renderModal(orderDate?: string | null) {
+function renderModal(orderDate: string | null = null) {
+  mockOrder = { customerId: "cust-1", orderDate };
   return renderWithProviders(
     <SplitInvoiceModal
       isOpen
       onClose={jest.fn()}
       orderId="ord-1"
       orderNumber="ORD-1"
-      customerId="cust-1"
-      orderDate={orderDate}
       items={[
         toSplitInvoiceLine(
           { id: "li-1", invoicedQty: 0, qty: 2, unitPrice: 5, name: "Widget" } as any,
