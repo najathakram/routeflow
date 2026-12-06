@@ -143,6 +143,7 @@ export function IssuedEditReview({
             onChange={(e) => setReason(e.target.value)}
             className="rounded-md border border-navy/20 px-2 py-1"
           />
+          <span className="text-xs text-navy/70">{reason.length}/500</span>
         </label>
       )}
       <div className="flex gap-2">
