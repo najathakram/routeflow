@@ -2776,7 +2776,8 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
     utimesSync(join(gd, "logs", "HEAD"), old, old);
     return gd;
   };
-  const plan = (paths, prs = []) => buildPlan(main, main, wtRoot, { paths, prs });
+  const plan = (paths, prs = [], openHeads = new Set()) =>
+    buildPlan(main, main, wtRoot, { paths, prs, openHeads });
   const removalFor = (r, wt) =>
     r.actions.find((a) => a.kind === "worktree" && samePath(a.worktreePath, wt, true));
   try {
@@ -2819,6 +2820,47 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
       assert.ok(a, "expected a worktree action for the listed detached merged tree");
       assert.match(a.detachedProof, /origin\/master/);
       assert.equal(a.strictIgnored, true);
+    });
+    // W-1398: HEAD reachable from an origin branch (a closed PR, a pushed WIP) loses nothing.
+    git(main, "checkout", "-q", "-b", "feat/kept");
+    writeFileSync(join(main, "k.txt"), "k");
+    git(main, "add", "k.txt");
+    git(main, ...id, "commit", "-q", "-m", "kept work");
+    const keptSha = git(main, "rev-parse", "HEAD");
+    git(main, "push", "-q", "origin", "feat/kept");
+    git(main, "checkout", "-q", "master");
+    const kept = join(wtRoot, "kept");
+    git(main, "worktree", "add", "-q", "--detach", kept, keptSha);
+    idle(kept);
+    t(
+      "W-1398 detached: HEAD on an origin branch (not merged) is proven kept; removal planned",
+      () => {
+        const a = removalFor(plan([kept]), kept);
+        assert.ok(a, "expected a removal for the listed tree whose HEAD is on origin");
+        assert.match(a.detachedProof, /origin branch/);
+      },
+    );
+    t("W-1398 detached: an OPEN PR at the HEAD vetoes it", () => {
+      assert.equal(removalFor(plan([kept], [], new Set([keptSha])), kept), undefined);
+    });
+    t("W-1398 detached: no answer from gh about open PRs fails closed", () => {
+      assert.equal(removalFor(plan([kept], [], null), kept), undefined);
+    });
+    t("W-1398 detached: recent activity and an ignored file still refuse it", () => {
+      const gd = git(kept, "rev-parse", "--absolute-git-dir");
+      const now = new Date();
+      utimesSync(join(gd, "logs", "HEAD"), now, now);
+      try {
+        assert.equal(removalFor(plan([kept]), kept), undefined);
+      } finally {
+        utimesSync(join(gd, "logs", "HEAD"), old, old);
+      }
+      writeFileSync(join(kept, "notes.local"), "mine");
+      try {
+        assert.equal(removalFor(plan([kept]), kept), undefined);
+      } finally {
+        rmSync(join(kept, "notes.local"));
+      }
     });
     t("detached: a listed tree whose HEAD is not merged anywhere is refused", () => {
       const r = plan([unmerged]);
@@ -4842,13 +4884,19 @@ t("W-1398: isMergedEvidence takes keptOnOrigin, and classifyWorktree still refus
     g("branch", "--set-upstream-to=origin/master", "lane");
     commit("b");
     g("push", "-q", "origin", "lane");
-    t("W-1398: upstream origin/master but the same-named origin branch holds the tip: pushed", () => {
-      assert.equal(hasUnpushedCommits(dir, "lane"), false);
-    });
+    t(
+      "W-1398: upstream origin/master but the same-named origin branch holds the tip: pushed",
+      () => {
+        assert.equal(hasUnpushedCommits(dir, "lane"), false);
+      },
+    );
     commit("c");
-    t("W-1398: a commit past BOTH the upstream and the same-named origin branch is unpushed", () => {
-      assert.equal(hasUnpushedCommits(dir, "lane"), true);
-    });
+    t(
+      "W-1398: a commit past BOTH the upstream and the same-named origin branch is unpushed",
+      () => {
+        assert.equal(hasUnpushedCommits(dir, "lane"), true);
+      },
+    );
     // keptOnOrigin through mergeEvidence: injected gh lookups, a real repo for the tips.
     g("push", "-q", "origin", "lane");
     const tip = g("rev-parse", "HEAD");
@@ -4864,7 +4912,15 @@ t("W-1398: isMergedEvidence takes keptOnOrigin, and classifyWorktree still refus
       });
     t("W-1398: kept-on-origin is off unless the caller (a --paths tree) asks for it", () => {
       assert.equal(ev({}).keptOnOrigin, false);
-      assert.equal(isMergedIntoMaster(dir, "lane", { masterRef: "master", ghLookup: noGh, ghOpenLookup: noGh, ghClosedLookup: closed }), false);
+      assert.equal(
+        isMergedIntoMaster(dir, "lane", {
+          masterRef: "master",
+          ghLookup: noGh,
+          ghOpenLookup: noGh,
+          ghClosedLookup: closed,
+        }),
+        false,
+      );
     });
     t("W-1398: kept-on-origin: closed PR head == local tip == origin tip", () => {
       assert.equal(ev({ allowKeptOnOrigin: true }).keptOnOrigin, true);
@@ -4873,11 +4929,18 @@ t("W-1398: isMergedEvidence takes keptOnOrigin, and classifyWorktree still refus
       assert.equal(ev({ allowKeptOnOrigin: true, ghOpenLookup: () => true }).keptOnOrigin, false);
     });
     t("W-1398: a closed PR whose head is not the tip does not count", () => {
-      assert.equal(ev({ allowKeptOnOrigin: true, ghClosedLookup: () => ["f".repeat(40)] }).keptOnOrigin, false);
+      assert.equal(
+        ev({ allowKeptOnOrigin: true, ghClosedLookup: () => ["f".repeat(40)] }).keptOnOrigin,
+        false,
+      );
     });
     commit("d"); // local tip now ahead of origin: the work exists only here
     t("W-1398: a local tip ahead of the origin branch is never kept-on-origin", () => {
-      assert.equal(ev({ allowKeptOnOrigin: true, ghClosedLookup: () => [g("rev-parse", "HEAD")] }).keptOnOrigin, false);
+      assert.equal(
+        ev({ allowKeptOnOrigin: true, ghClosedLookup: () => [g("rev-parse", "HEAD")] })
+          .keptOnOrigin,
+        false,
+      );
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
