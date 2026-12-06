@@ -26,11 +26,11 @@ const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "new-clon
 
 // A 10-line function body; `n` renames every identifier so the copy is a type-2 clone.
 const body = (n) => `
-export function summarize${n}(rows${n}: Array<{ qty: number; price: number; tag: string }>) {
+export function summarize${n}(rows${n}: Array<{ qty: number; offset: number; tag: string }>) {
   const totals${n}: Record<string, number> = {};
   let grand${n} = 0;
   for (const row${n} of rows${n}) {
-    const line${n} = Math.round(row${n}.qty * row${n}.price * 100) / 100;
+    const line${n} = row${n}.qty + row${n}.offset;
     totals${n}[row${n}.tag] = (totals${n}[row${n}.tag] ?? 0) + line${n};
     grand${n} += line${n};
   }
