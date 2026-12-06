@@ -139,7 +139,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       </div>
     );
   }
-  if (isError || !po || !receivable) {
+  // A failed re-read while the receipt is unconfirmed keeps the locked form (the receipt may already be saved).
+  if ((isError && !unsure && !saved) || !po || !receivable) {
     return (
       <div className="p-4 sm:p-6">
         <EmptyState
@@ -224,6 +225,19 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             setUnsure(false);
             setSaved(true);
             void refetch();
+            return;
+          }
+          if (status === 403 || status === 404) {
+            // Definitive refusal (no permission, or the order is gone): nothing committed, fixed copy only
+            // (never the server's string, B980), no lock and no frozen key.
+            keyRef.current = { key: newKey() };
+            frozenRef.current = null;
+            setUnsure(false);
+            toast({
+              title:
+                "This receipt can't be received here. You may not have access, or the order is no longer available.",
+              variant: "error",
+            });
             return;
           }
           if (status === 400 || status === 409) {
@@ -475,9 +489,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="secondary" onClick={() => router.push(back)}>
-          Cancel
-        </Button>
+        {!unsure && (
+          <Button type="button" variant="secondary" onClick={() => router.push(back)}>
+            Cancel
+          </Button>
+        )}
         <Button
           type="submit"
           loading={receive.isPending}

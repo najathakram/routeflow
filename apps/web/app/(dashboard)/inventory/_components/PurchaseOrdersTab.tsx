@@ -3,7 +3,15 @@
 import * as React from "react";
 import Link from "next/link";
 import { Plus, Eye, Pencil, Send, PackageCheck, ChevronDown, ChevronUp } from "lucide-react";
-import { Badge, Button, EmptyState, Skeleton, useToast } from "@routeflow/ui/web";
+import {
+  Badge,
+  Button,
+  buttonVariants,
+  cn,
+  EmptyState,
+  Skeleton,
+  useToast,
+} from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
 import {
   PO_SEND_WORDS,
@@ -90,9 +98,12 @@ function PODetailRow({
           <div className="flex gap-2">
             {po.status === "DRAFT" && <SendPOButton po={po as PurchaseOrder} labelled />}
             {(po.status === "SENT" || po.status === "PARTIAL") && (
-              <Button size="sm" variant="secondary" href={`/purchase-orders/${po.id}/receive`}>
+              <Link
+                href={`/purchase-orders/${po.id}/receive`}
+                className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "min-h-[44px]")}
+              >
                 <PackageCheck className="h-3 w-3 mr-1" /> Receive
-              </Button>
+              </Link>
             )}
             {(po.status === "SENT" || po.status === "PARTIAL" || po.status === "RECEIVED") && (
               <Button
@@ -383,7 +394,8 @@ export function PurchaseOrdersTab({
                           <Link
                             href={`/purchase-orders/${po.id}/receive`}
                             title="Receive"
-                            className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy"
+                            aria-label="Receive"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy"
                           >
                             <PackageCheck className="h-4 w-4" />
                           </Link>

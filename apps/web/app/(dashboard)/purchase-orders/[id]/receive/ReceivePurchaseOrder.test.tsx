@@ -22,6 +22,7 @@ jest.mock("@/components/record-kit/record-leave-guard", () => ({
   },
 }));
 
+let getFailed = false;
 const refetch = jest.fn();
 const post = jest.fn();
 jest.mock("@/lib/api-client", () => ({
@@ -47,7 +48,7 @@ let po: any = {
 };
 jest.mock("@/lib/api/inventory", () => ({
   ...jest.requireActual("@/lib/api/inventory"),
-  usePurchaseOrder: () => ({ data: po, isLoading: false, isError: false, refetch }),
+  usePurchaseOrder: () => ({ data: po, isLoading: false, isError: getFailed, refetch }),
 }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: () => ({ data: [{ id: "p1", name: "Widget", sku: "W-1" }] }),
@@ -98,6 +99,7 @@ beforeEach(() => {
   post.mockReset(); // clearAllMocks keeps queued once-values from an earlier test
   refetch.mockReset();
   po = plainPo;
+  getFailed = false;
   refetch.mockImplementation(async () => ({ data: po }));
 });
 
@@ -228,6 +230,65 @@ describe("ReceivePurchaseOrder", () => {
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ title: expect.stringMatching(/refreshed/i), variant: "error" }),
     );
+  });
+
+  it("D3: after a lost response a failing order GET keeps the locked form and Retry, never the load error", async () => {
+    post.mockRejectedValueOnce(new Error("timeout"));
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await screen.findByRole("button", { name: "Retry" });
+    getFailed = true;
+    refetch.mockResolvedValue({ isError: true, status: "error", data: po });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Couldn't load this purchase order/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("D3: while the receipt is unconfirmed there is no Cancel (leaving is the guarded Back link)", async () => {
+    post.mockRejectedValueOnce(new Error("timeout"));
+    show();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  describe("D3: 403/404 are definitive refusals (fixed copy, no lock)", () => {
+    for (const status of [403, 404]) {
+      it(`a ${status} shows fixed copy, never the server string, and does not lock`, async () => {
+        post.mockRejectedValueOnce({
+          response: { status, data: { message: "SECRET server text" } },
+        });
+        show();
+        fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+        await waitFor(() =>
+          expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" })),
+        );
+        const title = toast.mock.calls.find((c) => c[0].variant === "error")![0].title;
+        expect(title).not.toMatch(/SECRET/);
+        expect(title).toMatch(/can't be received|not allowed|no longer/i);
+        expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled();
+        expect(screen.getByLabelText("Arriving Widget")).toBeEnabled();
+        // Confirm again: nothing was frozen, so a NEW key goes out
+        fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+        expect(post.mock.calls[1][2].headers["Idempotency-Key"]).not.toBe(
+          post.mock.calls[0][2].headers["Idempotency-Key"],
+        );
+      });
+    }
+
+    for (const status of [401, 429, 500]) {
+      it(`a ${status} keeps the lock (Retry, same key)`, async () => {
+        post.mockRejectedValueOnce({ response: { status } });
+        show();
+        fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+        expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+        expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
+      });
+    }
   });
 
   it("Enter in a quantity field does not submit the receipt", async () => {
