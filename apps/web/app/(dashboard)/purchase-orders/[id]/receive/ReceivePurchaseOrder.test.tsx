@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReceivePurchaseOrder } from "./ReceivePurchaseOrder";
@@ -177,14 +177,14 @@ describe("ReceivePurchaseOrder", () => {
     expect((screen.getByLabelText("Arriving Widget") as HTMLInputElement).value).toBe("3");
   });
 
-  it("scan: a code off the order adds nothing and answers refused (the miss cue, not success)", () => {
+  it("scan: a code off the order adds nothing and answers missed (the bar's miss cue, not success)", () => {
     scanResults.length = 0;
     show();
     fireEvent.click(screen.getByText("scan off order"));
     expect(screen.getByRole("status")).toHaveTextContent("Not on this order: Gizmo");
     expect(screen.queryByLabelText("Arriving Gizmo")).toBeNull();
     expect((screen.getByLabelText("Arriving Widget") as HTMLInputElement).value).toBe("10");
-    expect(scanResults[0]).toMatchObject({ created: false, refused: true });
+    expect(scanResults[0]).toMatchObject({ created: false, missed: true });
   });
 
   it("damaged follows the line's unit: a part piece on a non-boxed line is kept", () => {
@@ -415,5 +415,43 @@ describe("ReceivePurchaseOrder", () => {
       await confirm(2);
       expect(keyOf(1)).not.toBe(keyOf(0));
     });
+  });
+
+  it("a double-click on Confirm posts once", async () => {
+    let finish: (v: unknown) => void = () => {};
+    post.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    show();
+    const form = screen.getByRole("button", { name: "Confirm receipt" }).closest("form")!;
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(post).toHaveBeenCalledTimes(1);
+    finish({ data: {} });
+    await waitFor(() => expect(push).toHaveBeenCalled());
+  });
+
+  it("the page heading is the only h1-level title (the top bar owns h1) and inputs are 44px tall", () => {
+    const { container } = show();
+    expect(container.querySelector("h1")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Receive PO-0007" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Arriving Widget").className).toContain("min-h-[44px]");
+  });
+
+  it("after a refusal, a refetch showing nothing left says the order is already fully received", async () => {
+    post.mockRejectedValueOnce({ response: { status: 409, data: { message: "x" } } });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    po = {
+      ...plainPo,
+      status: "RECEIVED",
+      items: [{ ...plainPo.items[0], qtyReceived: "10" }],
+    };
+    refetch.mockClear();
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "n" } }); // re-render with the new order
+    expect(await screen.findByText("This order is already fully received.")).toBeInTheDocument();
   });
 });

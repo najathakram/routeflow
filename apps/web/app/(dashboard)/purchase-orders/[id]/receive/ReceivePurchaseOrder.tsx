@@ -26,7 +26,7 @@ import {
 } from "./receive-logic";
 
 const INPUT =
-  "w-full rounded border border-surface-border px-2 py-1.5 text-center text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
+  "min-h-[44px] w-full rounded border border-surface-border px-2 py-1.5 text-center text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
 
 /** A fresh key for one open of this page; a retry of the same receipt reuses it so the server applies it once. */
 const newKey = () =>
@@ -50,6 +50,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   // lost response whose refetch shows nothing landed AND the clerk then changed an entry: a new body under the old
   // key is refused by the server, po-receipt-writer.ts:112-125). A lost response keeps key and body so an
   // unchanged Confirm replays safely (inventory.service.ts:1931 returns the saved PO).
+  const submittingRef = React.useRef(false); // set synchronously: a double-click never posts twice
   const keyRef = React.useRef<{ key: string; body: string | null }>({ key: newKey(), body: null });
   const [entries, setEntries] = React.useState<Record<string, ReceiveEntry>>({});
   const [notes, setNotes] = React.useState("");
@@ -128,7 +129,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       <div className="p-4 sm:p-6">
         <EmptyState
           title={
-            po && !isError ? "This order can't be received" : "Couldn't load this purchase order."
+            po && !isError
+              ? lines.length > 0 && lines.every((l) => outstandingOf(l) === 0)
+                ? "This order is already fully received."
+                : "This order can't be received"
+              : "Couldn't load this purchase order."
           }
           description={
             po && !isError
@@ -166,7 +171,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     const l = lines.find((x) => x.productId === product.id);
     if (!l) {
       setScanMiss(`Not on this order: ${product.name}`);
-      return { created: false, refused: true };
+      return { created: false, missed: true };
     }
     setScanMiss(undefined);
     const step = level === "BOX" && l.unitsPerBox > 1 ? l.unitsPerBox : 1;
@@ -186,7 +191,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (blocked || receive.isPending || checking || saved) return;
+    if (blocked || submittingRef.current || checking || saved) return;
+    submittingRef.current = true;
     const body = buildReceiveBody(lines, list, { notes, vendorReference });
     const sent = JSON.stringify(body);
     // Not-committed case (the lost response did not save): a changed body needs a new key.
@@ -200,8 +206,9 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     receive.mutate(
       { id, idempotencyKey: keyRef.current.key, ...body },
       {
-        onSuccess: done, // any 200 for this key (there is no replayed flag)
+        onSuccess: done, // any 200 for this key (there is no replayed flag); the page then leaves
         onError: async (err) => {
+          submittingRef.current = false; // a failed post may be retried (key rules below)
           const res = (err as { response?: { status?: number; data?: { code?: string } } })
             ?.response;
           const status = res?.status;
@@ -258,7 +265,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         <ArrowLeft className="h-4 w-4" /> Back to {po.poNumber}
       </Link>
       <div>
-        <h1 className="text-lg font-semibold text-navy">Receive {po.poNumber}</h1>
+        <h2 className="text-lg font-semibold text-navy">Receive {po.poNumber}</h2>
         <p className="text-sm text-navy/70">
           <span className="break-words [overflow-wrap:anywhere]">
             {po.supplier?.name ? `${po.supplier.name}. ` : ""}
