@@ -91,6 +91,7 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
         tax: "taxAfter",
         linesChanged: "linesChanged",
       }),
+      reason: reason(m),
       refs: ref("Order", m.orderId),
     }),
   },
