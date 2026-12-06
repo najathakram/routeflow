@@ -804,6 +804,7 @@ export class SettingsController {
       hideBarcodes: layout.hideBarcodes,
       // Owner ruling 2026-11-04: only the string "true" hides the Per piece column; a business that never wrote the key keeps it.
       hidePerPiece: layout.hidePerPiece,
+      hideSectionSubtotals: layout.hideSectionSubtotals, // W-1485 PR2c: only "true" hides
       // R6a: only the string "true" hides the Amount Paid / Balance Due lines of the invoice PDF and email.
       hideAmountPaid: layout.hideAmountPaid,
       hideBalanceDue: layout.hideBalanceDue,
@@ -836,6 +837,12 @@ export class SettingsController {
     }
     if (dto.hidePerPiece !== undefined) {
       await this.svc.set(INVOICE_LAYOUT_KEYS.hidePerPiece, String(dto.hidePerPiece));
+    }
+    if (dto.hideSectionSubtotals !== undefined) {
+      await this.svc.set(
+        INVOICE_LAYOUT_KEYS.hideSectionSubtotals,
+        String(dto.hideSectionSubtotals),
+      );
     }
     if (dto.hideAmountPaid !== undefined) {
       await this.svc.set(INVOICE_LAYOUT_KEYS.hideAmountPaid, String(dto.hideAmountPaid));

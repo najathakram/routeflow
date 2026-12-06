@@ -43,8 +43,12 @@ interface Props {
 }
 
 /** W-1486 PR-1: every locked, switch and link section, in the template list's order (pending and text rows wait). */
+// W-1485 PR2c: the section subtotal switch is hidden until grouping PR-4 ships; PR-4 un-hides it in the same diff
+// that turns grouping on.
 const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
-  (s) => s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link",
+  (s) =>
+    (s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link") &&
+    s.id !== "hideSectionSubtotals",
 );
 
 const ROW_CLASS =
