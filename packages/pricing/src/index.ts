@@ -79,6 +79,7 @@ export * from "./line-order";
 export * from "./order-line-test";
 export * from "./exact-link-pairs";
 export * from "./po-bill-lines";
+export * from "./po-reconciliation";
 export * from "./plan-display-name";
 export * from "./priced-per-label";
 export * from "./quantity-expression";
