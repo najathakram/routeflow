@@ -277,8 +277,6 @@ export interface Invoice {
   /** Linked order summary (present on the detail endpoint) — used to gate the pending-mirror draft. */
   order?: {
     status: string;
-    /** W-1761: the order's total, so the page says "covers only part of its order" only when the totals differ. */
-    total?: string | number | null;
     orderNumber?: string | null;
     fulfillPath?: FulfillPath | null;
     /** Row 342, STAFF reads only: where and by whom the order was handed over (absent for a buyer / older API). */

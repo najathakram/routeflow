@@ -101,10 +101,10 @@ const paid = {
   items: [],
   payments: [],
   orderId: "o9",
-  order: { status: "DELIVERED", orderNumber: "1001", total: "22.50" },
+  order: { status: "PENDING", orderNumber: "1001" },
   issuedEditOn: true,
   editAction: null,
-  editBlocked: { reason: "PART_OF_ORDER", orderId: "o9", orderNumber: "1001" },
+  editBlocked: { reason: "ORDER_REOPENED_AFTER_PAYMENT", orderId: "o9", orderNumber: "1001" },
 };
 
 const openMore = async () => userEvent.setup().click(screen.getByTitle("More actions"));
@@ -118,23 +118,23 @@ describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
     mockDenied = [];
   });
 
-  it("a paid invoice that covers its whole order never says it covers only part", async () => {
+  it("a reopened-after-payment order never says the invoice covers only part", async () => {
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
     expect(screen.queryByText(/covers only part of its order/i)).toBeNull();
     expect(screen.getByRole("button", { name: /edit invoice/i })).toBeDisabled();
-    expect(screen.getByText(/already has a payment/i)).toBeInTheDocument();
+    expect(screen.getByText(/reopened after it was paid/i)).toBeInTheDocument();
   });
 
   it("the disabled Void shows its reason and the working path", async () => {
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
     expect(screen.getByRole("button", { name: /void invoice/i })).toBeDisabled();
-    expect(screen.getByText(/A paid invoice can't be voided\. Give credit/)).toBeInTheDocument();
+    expect(screen.getByText(/A paid invoice can't be voided. Give credit/)).toBeInTheDocument();
   });
 
-  it("a paid invoice that covers only part still says so, and names a path that works", async () => {
-    mockInvoice = { ...paid, order: { status: "DELIVERED", orderNumber: "1001", total: "40.00" } };
+  it("a paid invoice the server says covers only part still says so, and never advises Void", async () => {
+    mockInvoice = { ...paid, editBlocked: { reason: "PART_OF_ORDER", orderId: "o9" } };
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
     const hint = screen.getByText(/covers only part of its order/i);
@@ -148,7 +148,7 @@ describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
       status: "SENT",
       paidAmount: "0.00",
       balanceDue: "22.50",
-      order: { status: "DELIVERED", orderNumber: "1001", total: "40.00" },
+      editBlocked: { reason: "PART_OF_ORDER", orderId: "o9" },
     };
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();

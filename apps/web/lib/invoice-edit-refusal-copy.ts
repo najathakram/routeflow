@@ -1,5 +1,4 @@
 import type { InvoiceEditBlockReason } from "@routeflow/types";
-import { roundMoney } from "@routeflow/pricing";
 
 /**
  * IF-2.13: the words for every reason an issued invoice can't be edited. The server sends a `reason`, never the words
@@ -9,6 +8,8 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
     "This invoice covers only part of its order. Void it and make a new one, or add a credit note.",
+  ORDER_REOPENED_AFTER_PAYMENT:
+    "This order was reopened after it was paid. Deliver it again, or give credit.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
   PAYING_CASH: "A cash payment is waiting for approval. Approve or reject it, then you can edit.",
   PAYING_ONLINE:
@@ -35,32 +36,6 @@ export function invoiceEditRefusalCopy(reason: string | null | undefined): strin
   );
 }
 
-/** W-1761: a paid or part-paid invoice can't be voided, so advice to "void it" is a dead end there. */
-const HAS_PAYMENT = ["PAID", "PARTIAL"];
-
-/**
- * W-1761: the sentence under the disabled Edit item. PART_OF_ORDER says "covers only part of its order" only when the
- * order's total is known and differs from this invoice's; a paid invoice never hears "void it" (Void is off for it).
- */
-export function invoiceEditHint(
-  reason: string | null | undefined,
-  ctx: { status: string; invoiceTotal: unknown; orderTotal?: unknown },
-): string {
-  if (reason !== "PART_OF_ORDER") return invoiceEditRefusalCopy(reason);
-  const hasPayment = HAS_PAYMENT.includes(ctx.status);
-  const known = ctx.orderTotal != null && ctx.orderTotal !== "";
-  const whole =
-    known && roundMoney(Number(ctx.orderTotal)) === roundMoney(Number(ctx.invoiceTotal));
-  if (whole) {
-    return hasPayment
-      ? "This invoice already has a payment, so it can't be changed here. Use Give credit instead."
-      : "Changing the order won't update this invoice yet. Add a credit note instead.";
-  }
-  return hasPayment
-    ? "This invoice covers only part of its order and has a payment. Use Give credit instead."
-    : invoiceEditRefusalCopy(reason);
-}
-
 /** W-1761: why Void is off (null while it is on), with the path that works. */
 export function voidDisabledReason(status: string): string | null {
   if (status === "PAID" || status === "PARTIAL")
@@ -68,4 +43,14 @@ export function voidDisabledReason(status: string): string | null {
   if (status === "VOID") return "This invoice is already void.";
   if (status === "WRITTEN_OFF") return "This invoice was written off, so it can't be voided.";
   return null;
+}
+
+/**
+ * W-1761: the sentence under the disabled Edit item, from the server's reason alone plus the invoice status. A paid or
+ * part-paid invoice can't be voided, so the part-of-order advice drops "void it" and names Give credit.
+ */
+export function invoiceEditHint(reason: string | null | undefined, status: string): string {
+  if (reason === "PART_OF_ORDER" && (status === "PAID" || status === "PARTIAL"))
+    return "This invoice covers only part of its order. Give credit instead.";
+  return invoiceEditRefusalCopy(reason);
 }

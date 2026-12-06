@@ -82,6 +82,7 @@ export type InvoiceEditAction = (typeof INVOICE_EDIT_ACTION_VALUES)[number];
 export const INVOICE_EDIT_BLOCK_REASONS = [
   "ORDER_LINKED",
   "PART_OF_ORDER",
+  "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
   "PAYING_CASH",
   "PAYING_ONLINE",

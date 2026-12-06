@@ -2351,11 +2351,7 @@ export default function InvoiceDetailPage() {
                         label: "Edit invoice",
                         onClick: () => undefined,
                         disabled: true,
-                        hint: invoiceEditHint(invoice.editBlocked.reason, {
-                          status,
-                          invoiceTotal: invoice.total,
-                          orderTotal: invoice.order?.total,
-                        }),
+                        hint: invoiceEditHint(invoice.editBlocked.reason, status),
                       },
                     ]
                   : []),

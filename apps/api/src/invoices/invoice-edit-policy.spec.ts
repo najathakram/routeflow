@@ -220,6 +220,7 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     creditNote: { count: jest.fn().mockResolvedValue(0) },
     returnItem: { count: jest.fn().mockResolvedValue(0) },
     order: { findUnique: jest.fn() },
+    orderItem: { count: jest.fn().mockResolvedValue(0) },
     customer: { findFirst: jest.fn().mockResolvedValue({ isTaxExempt: false }) },
     systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
     ...over,
@@ -310,6 +311,23 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
       inv({ orderId: "o1" }),
     );
     expect(paid.orderReach).toBe("PART");
+    // W-1761: paid, and a line was already delivered, on an order that is no longer delivered: reopened after payment
+    const reopened = await loadInvoiceEditInputs(
+      dbOf({
+        order,
+        orderItem: { count: jest.fn().mockResolvedValue(1) },
+        invoicePayment: { findMany: jest.fn().mockResolvedValue([{ status: "DRAFT" }]) },
+      }),
+      inv({ orderId: "o1" }),
+    );
+    expect(reopened.orderReach).toBe("REOPENED");
+    expect(
+      invoiceEditDecision({
+        ...(inv({ orderId: "o1" }) as any),
+        admin: true,
+        orderReach: "REOPENED",
+      }).blocked?.reason,
+    ).toBe("ORDER_REOPENED_AFTER_PAYMENT");
   });
 
   const fieldsFor = (

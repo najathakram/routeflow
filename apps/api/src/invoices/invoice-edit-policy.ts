@@ -116,8 +116,9 @@ export interface InvoiceEditInputs {
   saleEdit?: boolean;
   /** DRAFT only: the order's pending mirror (an order-linked DRAFT that edits on the order). */
   pendingMirror?: boolean;
-  /** Order-linked issued invoice: does an order edit provably reach it? Set by `loadInvoiceEditInputs`. */
-  orderReach?: "REACHES" | "PART";
+  /** Order-linked issued invoice: does an order edit provably reach it? REOPENED (W-1761): paid, then the order was reopened.
+   *   Set by `loadInvoiceEditInputs`. */
+  orderReach?: "REACHES" | "PART" | "REOPENED";
   /** Live (non-VOID) payment rows on the invoice, and how many of them are confirmed. */
   payments?: { live: number; confirmed: number };
   /** An open buyer payment request for the invoice's customer, by kind (they are per customer). */
@@ -183,6 +184,7 @@ export function invoiceEditDecision(
   const sale = i.saleEdit === true;
   if (i.orderId && !sale) {
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
+    if (i.orderReach === "REOPENED") return refuse("ORDER_REOPENED_AFTER_PAYMENT", i, true);
     return {
       action: "EDIT_ORDER",
       blocked: { reason: "ORDER_LINKED", orderId: i.orderId, orderNumber: i.orderNumber ?? null },
@@ -278,6 +280,8 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
     "This invoice covers only part of its order, so changing the order won't update it. Void it and make a new one, or add a credit note.",
+  ORDER_REOPENED_AFTER_PAYMENT:
+    "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit note.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
   PAYING_CASH:
     "This customer has a cash payment waiting for your approval. Approve or reject it, then you can edit.",
@@ -376,7 +380,7 @@ export async function loadInvoiceEditInputs(
       })
     : 0;
 
-  let orderReach: "REACHES" | "PART" | undefined;
+  let orderReach: "REACHES" | "PART" | "REOPENED" | undefined;
   let orderNumber: string | null | undefined;
   if (inv.orderId) {
     const order = await db.order.findUnique({
@@ -479,8 +483,13 @@ async function orderReachOf(
   orderId: string,
   delivered: boolean,
   livePayments: number,
-): Promise<"REACHES" | "PART"> {
-  if (!delivered) return livePayments === 0 ? "REACHES" : "PART";
+): Promise<"REACHES" | "PART" | "REOPENED"> {
+  if (!delivered) {
+    if (livePayments === 0) return "REACHES";
+    // W-1761: a line already delivered on an order that is no longer delivered means it was reopened after it was paid
+    const wasDelivered = await db.orderItem.count({ where: { orderId, deliveredQty: { gt: 0 } } });
+    return wasDelivered > 0 ? "REOPENED" : "PART";
+  }
   const plan = await loadResyncInputs(db, orderId);
   return plan && !shouldSkipInPlaceResync(plan.order.lineItems) ? "REACHES" : "PART";
 }

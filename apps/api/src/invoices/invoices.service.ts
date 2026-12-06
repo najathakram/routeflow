@@ -2703,7 +2703,6 @@ export class InvoicesService {
         order: {
           select: {
             status: true,
-            total: true, // W-1761: lets the invoice page tell a full cover from a part cover
             orderNumber: true,
             fulfillPath: true,
             shippedAt: true,
