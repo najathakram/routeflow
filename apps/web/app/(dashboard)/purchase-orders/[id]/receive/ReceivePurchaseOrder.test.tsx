@@ -376,11 +376,15 @@ describe("ReceivePurchaseOrder", () => {
       onlineManager.setOnline(false);
       try {
         post.mockRejectedValueOnce(new Error("Network Error"));
-        refetch.mockImplementationOnce(() => new Promise(() => {}));
+        refetch.mockImplementationOnce(async () => ({
+          isError: true,
+          status: "error",
+          data: landed(),
+        }));
         show();
         await confirm(1);
         expect(await screen.findByText(LOCKED)).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+        await retryReady();
         expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
       } finally {
         onlineManager.setOnline(true);
