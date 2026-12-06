@@ -9,7 +9,6 @@ import * as React from "react";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { PurchaseOrdersTab } from "./PurchaseOrdersTab";
 import { CreatePOModal } from "./PurchaseOrdersCreateModal";
-import { ReceivePOModal } from "./PurchaseOrdersReceiveModal";
 import { formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { unitsLabel } from "@/lib/stock-label";
@@ -31,7 +30,6 @@ jest.mock("@routeflow/ui/web", () => {
 const sendMutate = jest.fn();
 const closeMutate = jest.fn();
 const createMutate = jest.fn();
-const receiveMutate = jest.fn();
 const detailById: Record<string, unknown> = {};
 let listData: unknown = { data: [] };
 jest.mock("@/lib/api/inventory", () => ({
@@ -40,7 +38,6 @@ jest.mock("@/lib/api/inventory", () => ({
   useSendPurchaseOrder: () => ({ mutate: sendMutate, isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: closeMutate, isPending: false }),
   useCreatePurchaseOrder: () => ({ mutate: createMutate, isPending: false }),
-  useReceivePurchaseOrder: () => ({ mutate: receiveMutate, isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useStockPositions: () => ({
     data: new Map(),
@@ -246,6 +243,11 @@ describe("PurchaseOrdersTab", () => {
     expect(within(row("PO-D")).queryByTitle("Send to supplier")).toBeNull();
     expect(within(row("PO-D")).queryByTitle("Receive")).toBeNull();
     expect(within(row("PO-D")).getByText("Closed")).toBeInTheDocument();
+    // W-1482 D: Receive opens the receive page, not a modal.
+    expect(within(row("PO-B")).getByTitle("Receive")).toHaveAttribute(
+      "href",
+      "/purchase-orders/b/receive",
+    );
   });
 
   it("offers Edit on every status except CLOSED, and it opens the edit modal", () => {
@@ -445,64 +447,5 @@ describe("CreatePOModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
     expect(createMutate).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Validation" }));
-  });
-});
-
-describe("ReceivePOModal", () => {
-  it("pre-fills outstanding and submits a piece-total receivedQty", () => {
-    const order = po({
-      id: "b",
-      status: "PARTIAL",
-      items: [
-        {
-          id: "i1",
-          productId: "p2",
-          qtyOrdered: "27",
-          qtyReceived: "3",
-          unitCost: "2",
-        },
-        { id: "i2", productId: "p1", qtyOrdered: "10", qtyReceived: "0", unitCost: "1" },
-      ],
-    });
-    render(<ReceivePOModal po={order} products={products} onClose={jest.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
-    // outstanding 24 pcs = 2 boxes of 12; unboxed line outstanding 10
-    expect(receiveMutate).toHaveBeenCalledWith(
-      {
-        id: "b",
-        items: [
-          { id: "i1", receivedQty: 24 },
-          { id: "i2", receivedQty: 10 },
-        ],
-      },
-      expect.any(Object),
-    );
-  });
-
-  it("#2734: a line stored at pack 12 on a product repacked to 6 seeds and sends at 12", () => {
-    receiveMutate.mockClear();
-    const order = po({
-      id: "c",
-      status: "SENT",
-      items: [
-        {
-          id: "i1",
-          productId: "p3",
-          qtyOrdered: "24",
-          qtyReceived: "0",
-          unitCost: "2",
-          packSize: 12,
-        },
-      ],
-    });
-    const repacked = [{ id: "p3", name: "Repacked", unitsPerBox: 6 }];
-    render(<ReceivePOModal po={order} products={repacked} onClose={jest.fn()} />);
-    // 24 pcs at the stored pack 12 = 2 boxes + 0 (at the live pack 6 it would seed 4 boxes)
-    expect((screen.getByTitle("Boxes") as HTMLInputElement).value).toBe("2");
-    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
-    expect(receiveMutate).toHaveBeenCalledWith(
-      { id: "c", items: [{ id: "i1", receivedQty: 24 }] },
-      expect.any(Object),
-    );
   });
 });
