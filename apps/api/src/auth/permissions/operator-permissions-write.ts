@@ -1,11 +1,12 @@
 import {
   BadRequestException,
+  ForbiddenException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
 import { OperatorPermissionGroup, UserRole } from "@prisma/client";
-import { GROUP_INTRODUCED, type OperatorPermissionsView } from "@routeflow/types";
+import type { OperatorPermissionsView } from "@routeflow/types";
 import { requestAuditActor } from "../../audit/request-actor";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -23,6 +24,14 @@ import {
 } from "./operator-permissions.service";
 
 /** The group that stays locked ON until the Counter switch exists (SA-1548 A1; T3b deletes this). */
+/**
+ * The groups no switch list draws: a write keeps their stored state whatever `granted` says. An API literal (the shared
+ * package ships raw TypeScript, so a runtime import would crash `node dist/main.js`), pinned equal to the `editable: false`
+ * entries of `GROUP_INTRODUCED` by `users.controller.permissions-write.spec.ts`. Master enforces COUNTER as an ordinary
+ * stored group (nothing derives it from ORDERS), and ORDERS is locked on here, so keeping its stored state is exact.
+ */
+export const NON_EDITABLE_PERMISSION_GROUPS: readonly OperatorPermissionGroup[] = ["COUNTER"];
+
 const LOCKED_ON: OperatorPermissionGroup = "ORDERS";
 
 /**
@@ -37,6 +46,7 @@ export class OperatorPermissionsWriter {
 
   /** The operator's held groups and compare-and-set version. 404: not in this tenant. 400: not an operator. */
   async read(userId: string): Promise<OperatorPermissionsView> {
+    this.requireTenant();
     const row = await this.prisma.forTenant().user.findFirst({
       where: { id: userId, deletedAt: null },
       select: { role: true, deniedPermissionGroups: true, permissionsVersion: true },
@@ -57,7 +67,7 @@ export class OperatorPermissionsWriter {
         message: "Selling & orders can be turned off once the Counter switch arrives.",
       });
     }
-    const tenantId = this.prisma.getTenantId();
+    const tenantId = this.requireTenant();
     return this.prisma.tenantTransaction(async (tx) => {
       const target = await tx.user.findFirst({
         where: { id: userId, deletedAt: null },
@@ -65,15 +75,15 @@ export class OperatorPermissionsWriter {
       });
       if (!target) throw new NotFoundException("User not found");
       this.assertOperator(target.role);
-      const before = await lockUserForAudit(tx, tenantId as string, userId);
+      const before = await lockUserForAudit(tx, tenantId, userId);
       if (before.permissionsVersion !== body.expectedVersion) {
         throw permissionsVersionConflictException(before.permissionsVersion);
       }
-      // A group a switch list does not draw (`editable: false`) keeps its stored state: `granted` cannot move it.
+      // A group a switch list does not draw (non-editable) keeps its stored state: `granted` cannot move it.
       const denied = ALL_PERMISSION_GROUPS.filter((g) =>
-        GROUP_INTRODUCED[g].editable
-          ? !body.granted.includes(g)
-          : before.deniedPermissionGroups.includes(g),
+        NON_EDITABLE_PERMISSION_GROUPS.includes(g)
+          ? before.deniedPermissionGroups.includes(g)
+          : !body.granted.includes(g),
       );
       const same =
         denied.length === before.deniedPermissionGroups.length &&
@@ -90,7 +100,7 @@ export class OperatorPermissionsWriter {
       if (count !== 1) throw permissionsVersionConflictException(before.permissionsVersion);
       const after = await readUserForAudit(tx, userId);
       await auditUserChanges(tx, {
-        tenantId: tenantId as string,
+        tenantId: tenantId,
         userId,
         actor: requestAuditActor(),
         before,
@@ -99,6 +109,13 @@ export class OperatorPermissionsWriter {
       });
       return this.view(after);
     });
+  }
+
+  /** A platform admin with no business selected has no tenant to scope to: refuse cleanly, never a 500 mid-transaction. */
+  private requireTenant(): string {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) throw new ForbiddenException("Choose a business first.");
+    return tenantId;
   }
 
   private assertOperator(role: string): void {

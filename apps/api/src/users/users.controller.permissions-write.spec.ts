@@ -5,7 +5,11 @@ import request from "supertest";
 import { AuditService } from "../audit/audit.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
-import { OperatorPermissionsWriter } from "../auth/permissions/operator-permissions-write";
+import {
+  NON_EDITABLE_PERMISSION_GROUPS,
+  OperatorPermissionsWriter,
+} from "../auth/permissions/operator-permissions-write";
+import { GROUP_INTRODUCED } from "@routeflow/types";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
@@ -175,5 +179,28 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
     });
     const res = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
     expect(res.body).toEqual({ groups: without("REPORTS"), version: 4, mode: "shadow" });
+  });
+  it("a stale expectedVersion with a body that changes nothing is still a 409, not a silent 200", async () => {
+    stored(row(["REPORTS"], 5));
+    const res = await put({ granted: without("REPORTS"), expectedVersion: 4 }).expect(409);
+    expect(res.body).toMatchObject({ code: "PERMISSIONS_VERSION_CONFLICT", version: 5 });
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("no tenant context (a platform super admin) is a clean 403 on both verbs; nothing read or written", async () => {
+    prisma.getTenantId.mockReturnValue(null);
+    caller = { sub: "sa1", username: "root", role: "SUPER_ADMIN", tenantId: null };
+    await put({ granted: ALL, expectedVersion: 0 }).expect(403);
+    await request(app.getHttpServer()).get("/users/op1/permissions").expect(403);
+    expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+    expect(prisma.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("the API's non-editable set equals the groups the shared registry marks editable: false", () => {
+    const shared = Object.entries(GROUP_INTRODUCED)
+      .filter(([, v]) => !v.editable)
+      .map(([k]) => k)
+      .sort();
+    expect([...NON_EDITABLE_PERMISSION_GROUPS].sort()).toEqual(shared);
   });
 });
