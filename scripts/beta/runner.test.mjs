@@ -35,7 +35,8 @@ const fakeChromium = () => ({
     }),
   }),
 });
-const go = async (env, tenant) => {
+const spy = (c, f) => ({ launch: async () => (f(), c.launch()) });
+const go = async (env, tenant, onLaunch = () => {}) => {
   const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
   if (tenant) process.env.BETA_LOGIN_TENANT = tenant;
   else delete process.env.BETA_LOGIN_TENANT;
@@ -47,7 +48,7 @@ const go = async (env, tenant) => {
     user: USER,
     pass: PASS,
   };
-  const r = await run(spec, { chromium: fakeChromium() });
+  const r = await run(spec, { chromium: spy(fakeChromium(), onLaunch) });
   const lines = readFileSync(path.join(outDir, "flow.log"), "utf8")
     .trim()
     .split("\n")
@@ -61,7 +62,12 @@ test("the runner fills Workspace ID (default e2e-routeflow) and gets past login"
   assert.equal(lines[0].step, "login");
 });
 test("a non-test BETA_LOGIN_TENANT is refused before any login", async () => {
-  await assert.rejects(go({}, "acme-live"), /not an approved test tenant/);
+  let launched = 0;
+  await assert.rejects(
+    go({}, "acme-live", () => launched++),
+    /not an approved test tenant/,
+  );
+  assert.equal(launched, 0);
 });
 test("a setup failure names the cause and never carries the user or pass", async () => {
   const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
@@ -99,4 +105,73 @@ test("a setup failure names the cause and never carries the user or pass", async
   assert.doesNotMatch(raw, new RegExp(USER));
   assert.doesNotMatch(raw, new RegExp(PASS));
   assert.doesNotMatch(raw, /Call log/);
+});
+
+test("secrets are masked longest-first (overlapping prefix) and URL-encoded", async () => {
+  const run1 = async (user, pass, msg) => {
+    const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+    delete process.env.BETA_LOGIN_TENANT;
+    const page = {
+      on: () => {},
+      goto: async () => {
+        throw new Error(msg);
+      },
+      screenshot: async () => {},
+    };
+    const ch = {
+      launch: async () => ({
+        close: async () => {},
+        newContext: async () => ({ close: async () => {}, newPage: async () => page }),
+      }),
+    };
+    await run(
+      {
+        rows: [{ name: "r", path: "/x", steps: [] }],
+        outDir,
+        baseUrl: "http://localhost:3001",
+        slug: "e2e-routeflow",
+        user,
+        pass,
+      },
+      { chromium: ch },
+    );
+    return readFileSync(path.join(outDir, "flow.log"), "utf8");
+  };
+  const a = await run1("ab", "ab99", "bad ab / ab99");
+  assert.match(a, /bad \*\*\* \/ \*\*\*"/);
+  assert.doesNotMatch(a, /99/);
+});
+test("an encoded password is masked in the setup note", async () => {
+  const run1 = async (user, pass, msg) => {
+    const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+    delete process.env.BETA_LOGIN_TENANT;
+    const page = {
+      on: () => {},
+      goto: async () => {
+        throw new Error(msg);
+      },
+      screenshot: async () => {},
+    };
+    const ch = {
+      launch: async () => ({
+        close: async () => {},
+        newContext: async () => ({ close: async () => {}, newPage: async () => page }),
+      }),
+    };
+    await run(
+      {
+        rows: [{ name: "r", path: "/x", steps: [] }],
+        outDir,
+        baseUrl: "http://localhost:3001",
+        slug: "e2e-routeflow",
+        user,
+        pass,
+      },
+      { chromium: ch },
+    );
+    return readFileSync(path.join(outDir, "flow.log"), "utf8");
+  };
+  const b = await run1("u1", "p@ss word", "GET /x?pw=p%40ss%20word failed");
+  assert.doesNotMatch(b, /p%40ss/);
+  assert.match(b, /pw=\*\*\* failed/);
 });

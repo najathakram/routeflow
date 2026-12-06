@@ -14,7 +14,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}) {
   assertLocalBase(baseUrl);
   assertLogin({ BETA_LOGIN_USER: user, BETA_LOGIN_PASS: pass });
-  const workspace = loginTenant(process.env);
+  // one value for the login field and the x-tenant-slug header, approved once before the browser starts
+  const workspace = loginTenant({ BETA_LOGIN_TENANT: process.env.BETA_LOGIN_TENANT || slug });
   const chromium =
     deps.chromium ??
     createRequire(path.join(HERE, "..", "..", "apps", "web", "package.json"))("@playwright/test")
@@ -29,7 +30,7 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
       const ctx = await browser.newContext({
         baseURL: baseUrl,
         viewport: { width, height: 900 },
-        extraHTTPHeaders: { "x-tenant-slug": slug },
+        extraHTTPHeaders: { "x-tenant-slug": workspace },
       });
       const page = await ctx.newPage();
       const col = createCollector();

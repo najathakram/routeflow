@@ -17,7 +17,7 @@ Put one fenced block in the PR body. Rows run at 1440, 768 and 390 px on the `e2
 - A console error, a 4xx/5xx or a step timeout is a FAIL before any model call.
 
 Run: `node scripts/beta/queue.mjs ensure-labels` once; then a host runs `node scripts/beta/run-next.mjs --host <mac-mini|r2-a>`.
-Host env: `BETA_LOGIN_USER`, `BETA_LOGIN_PASS` (`e2e_admin`, made by `apps/api/scripts/e2e-seed.js`, which the tick runs after `local:seed`: `local:seed` alone seeds only the `test` tenant). The MacBook is refused in code.
+Host env: `BETA_LOGIN_USER`, `BETA_LOGIN_PASS` (`e2e_admin`, made by `apps/api/scripts/e2e-seed.js`, which the tick runs after `local:seed`: `local:seed` alone seeds only the `test` tenant). `BETA_LOGIN_TENANT` is the Workspace ID the runner types on the login page (default `e2e-routeflow`, the tenant `e2e-seed.js` makes); it must be an approved test tenant (`assertTestTenant`) or the run is refused before the browser starts, and it is also sent as `x-tenant-slug`. A setup failure writes its first error line (credentials masked) to `flow.log`. The MacBook is refused in code.
 Dry run: `run-next.mjs --host <h> --dry-run --pr <N>` prints the would-be comment and posts nothing. A PR that already has a BETA PASS is carried; add `--no-carry` (dry runs only) to seed, resolve and capture for real.
 
 Build source: a tick builds `refs/pull/N/merge` (the merge result CI tests), not the bare head, so a head older than a fix on master still builds. The BETA line keeps `#N at <head>` (the gate matches on it) and adds `· merge <sha10>` after the viewports (`merge none` when the PR has no merge ref and the head was built). A merge ref whose second parent is not the head is stale and the tick re-queues. `runs.jsonl` records `built` and `builtSha`.
