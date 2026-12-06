@@ -3,7 +3,13 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { OnChangeFn, SortingState, VisibilityState } from "@tanstack/react-table";
-import { readListPrefHidden, type ListColumnRule } from "@routeflow/types";
+import {
+  listPrefKey,
+  readListPrefHidden,
+  type ListColumnRule,
+  type ListScreenId,
+} from "@routeflow/types";
+import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useResetPageOnChange, useUrlPage } from "@/lib/hooks/useUrlPage";
 import { SORT_PARAM_KEYS, useUrlSort, type SortDir } from "@/lib/hooks/useUrlSort";
@@ -35,6 +41,49 @@ export interface ColumnStore {
 export function useMemoryColumnStore(initialHidden: string[] = []): ColumnStore {
   const [hidden, setHidden] = React.useState<string[]>(initialHidden);
   return React.useMemo(() => ({ value: { v: 1, hidden, views: [] }, save: setHidden }), [hidden]);
+}
+
+/**
+ * P-61c: the person's hidden columns for one screen, kept on the server under `list.<screenId>`
+ * (PATCH /users/me/preferences). Reads the shared preferences query; a save shows at once and is
+ * written as the v1 JSON. Nothing stored reads as nothing hidden (the kit's tolerant reader).
+ */
+export function useServerColumnStore(screenId: ListScreenId): ColumnStore {
+  const prefs = usePreferences();
+  const { mutate } = useSavePreferences();
+  const key = listPrefKey(screenId);
+  const [picked, setPicked] = React.useState<string[] | null>(null);
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = React.useRef<string[] | null>(null);
+  const write = React.useCallback(
+    (hidden: string[]) => {
+      mutate({ [key]: JSON.stringify({ v: 1, hidden, views: [] }) }, { onError: () => {} });
+    },
+    [key, mutate],
+  );
+  // Leaving the page sends the last choice at once instead of dropping it.
+  const flush = React.useRef<() => void>(() => {});
+  flush.current = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const hidden = pending.current;
+    pending.current = null;
+    if (hidden) write(hidden);
+  };
+  React.useEffect(() => () => flush.current(), []);
+  // Shows at once; the write waits 400 ms so a run of toggles is one PATCH. A failed write keeps the
+  // local choice for this visit (the next read of the preferences shows what the server holds).
+  const save = React.useCallback((hidden: string[]) => {
+    setPicked(hidden);
+    pending.current = hidden;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => flush.current(), 400);
+  }, []);
+  const stored = prefs.data?.[key];
+  return React.useMemo(
+    () => ({ value: picked ? { v: 1, hidden: picked, views: [] } : stored, save }),
+    [picked, stored, save],
+  );
 }
 
 export interface UseListKitOptions {
