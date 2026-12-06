@@ -9,7 +9,8 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
 import { KEPT_DRAFT_TOAST, keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { WriteButton } from "@/lib/read-only-gate";
-import { getDaysForTerms } from "@/lib/invoice-terms";
+import { dueDateFromToday, getDaysForTerms } from "@/lib/invoice-terms";
+import { useTenantTimeZone } from "@/lib/tenant-timezone";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 
 interface SplitInvoiceModalProps {
@@ -24,12 +25,6 @@ interface SplitInvoiceModalProps {
 }
 
 const daysForTerms = (terms: string): number => getDaysForTerms(terms) ?? 30; // W-1487: one shared table
-
-function todayPlusDays(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 export function SplitInvoiceModal({
   isOpen,
@@ -50,7 +45,11 @@ export function SplitInvoiceModal({
   const [terms, setTerms] = React.useState(defaultTerms);
   // R-345 F6: the custom days box shows an error, so create waits (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-  const [dueDate, setDueDate] = React.useState(() => todayPlusDays(daysForTerms(defaultTerms)));
+  // B1668: the due date is today plus the terms in the BUSINESS's day. It is derived at render (so it follows the zone when
+  // /settings answers and the day when it rolls over); only a hand-typed date is state, and it wins until the terms change.
+  const zone = useTenantTimeZone(isOpen);
+  const [typedDueDate, setTypedDueDate] = React.useState<string | null>(null);
+  const dueDate = typedDueDate ?? dueDateFromToday(daysForTerms(terms), zone);
   const [send, setSend] = React.useState(false);
 
   // When items change (e.g. modal reopens after a previous split), reset defaults to remaining.
@@ -64,7 +63,7 @@ export function SplitInvoiceModal({
     setQtyById(next);
     setOverById({});
     setTerms(defaultTerms);
-    setDueDate(todayPlusDays(daysForTerms(defaultTerms)));
+    setTypedDueDate(null);
     setSend(false);
   }, [isOpen, items, defaultTerms]);
 
@@ -75,7 +74,7 @@ export function SplitInvoiceModal({
 
   const onTermsChange = (newTerms: string) => {
     setTerms(newTerms);
-    setDueDate(todayPlusDays(daysForTerms(newTerms)));
+    setTypedDueDate(null);
   };
 
   const submit = () => {
@@ -241,7 +240,7 @@ export function SplitInvoiceModal({
                 // posting "Net 30" beside a date that is not issue+30 is the
                 // exact label/due-date disagreement this model eliminates.
                 setTerms("");
-                setDueDate(e.target.value);
+                setTypedDueDate(e.target.value);
               }}
               className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
