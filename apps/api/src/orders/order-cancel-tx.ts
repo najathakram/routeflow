@@ -6,6 +6,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
+import { restateOfficeRows } from "./delivered-line-correction";
 import { assertNoCashRefundOnOrder } from "../invoices/invoice-cash-refund-guard";
 import type { InvoicesService } from "../invoices/invoices.service";
 import {
@@ -59,6 +60,15 @@ export interface CancelOrderTxOptions {
    * (B56) is off for it; the legacy / missing-quantities refusal (B692) stays ON. Absent: unchanged.
    */
   keepDeliveredUnits?: boolean;
+  /**
+   * IF-1S.5: lines the customer sent BACK, id -> the delivered figure the records show. The cancel WRITES the return in
+   * its own transaction (`restateOfficeRows` to 0, the delivered column to 0), so the row, the evidence and the stock
+   * agree, then credits that figure like a `bookedFloor`. 409 LINE_ALREADY_DELIVERED when a driver row survives the restate.
+   * Only the void sale passes it (pinned in order-cancel-tx.caller.pin.spec.ts). Absent: unchanged.
+   */
+  cameBackLines?: ReadonlyMap<string, number>;
+  /** IF-1S.5: lines the customer KEPT whose delivery rows say more than the column, id -> the records' figure; the column is raised to it. */
+  keptLines?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -120,6 +130,8 @@ export async function cancelOrderInTx(
     skipDeliveryStateCheck,
     voidReason,
     keepDeliveredUnits,
+    cameBackLines,
+    keptLines,
   } = opts;
   const id = order.id;
   await lockOrderForCancel(tx, id);
@@ -134,6 +146,21 @@ export async function cancelOrderInTx(
       { id, status: lockedStatus },
       keepDeliveredUnits ? { refuseDeliveredUnits: false } : {},
     );
+  // IF-1S.5 (void sale only, pinned): the returns and the kept-column raise, written in this tx under this lock.
+  for (const lineId of cameBackLines?.keys() ?? []) {
+    await restateOfficeRows(tx, id, lineId, 0);
+    await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: 0 } });
+  }
+  for (const [lineId, delivered] of keptLines ?? [])
+    await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: delivered } });
+  if (cameBackLines && cameBackLines.size > 0) {
+    const left = await deliveredBasisByLine(tx, id);
+    if ([...cameBackLines.keys()].some((lineId) => (left.byLineId.get(lineId) ?? 0) > 0.001))
+      throw new ConflictException({
+        code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
+        message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
+      });
+  }
   const cancelReturnsStock = lockedStatus !== OrderStatus.DRAFT;
   const lockedOrder = { ...order, status: lockedStatus };
   // SA-404f F2: compare-and-set on the cancellable set the pre-check used (`fromStatuses`) — a retry after
@@ -170,11 +197,10 @@ export async function cancelOrderInTx(
     });
     // Return the creation-time decrement, clamped to the undelivered remainder (empty final
     // set), AS the status read under the lock (#2472: a stale DRAFT pre-read would no-op).
-    if (bookedFloor)
+    const floor = new Map([...(bookedFloor ?? []), ...(cameBackLines ?? [])]);
+    if (floor.size > 0)
       activeItems = activeItems.map((li: any) =>
-        bookedFloor.has(li.id)
-          ? { ...li, qty: Math.max(Number(li.qty), bookedFloor.get(li.id)!) }
-          : li,
+        floor.has(li.id) ? { ...li, qty: Math.max(Number(li.qty), floor.get(li.id)!) } : li,
       );
     await deps.settleStockForEdit(tx, lockedOrder, activeItems, [], user, {
       notes,

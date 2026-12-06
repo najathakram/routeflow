@@ -21,7 +21,13 @@ const CALLERS = [
   "orders/orders.service.ts",
 ];
 
-type Call = { file: string; skip: boolean; keep: boolean; fromStatuses: string[] | null };
+type Call = {
+  file: string;
+  skip: boolean;
+  keep: boolean;
+  came: boolean;
+  fromStatuses: string[] | null;
+};
 
 function callsIn(file: string, source: string): Call[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -36,17 +42,23 @@ function callsIn(file: string, source: string): Call[] {
           : "";
       const opts = n.arguments.find(ts.isObjectLiteralExpression);
       if (name === "cancelOrderInTx" && opts) {
-        const prop = (key: string) =>
-          opts.properties.find(
-            (p): p is ts.PropertyAssignment =>
-              ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === key,
-          )?.initializer;
+        const prop = (key: string): ts.Expression | undefined => {
+          const p = opts.properties.find(
+            (q): q is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
+              (ts.isPropertyAssignment(q) || ts.isShorthandPropertyAssignment(q)) &&
+              ts.isIdentifier(q.name) &&
+              q.name.text === key,
+          );
+          return p && ts.isShorthandPropertyAssignment(p) ? p.name : p?.initializer;
+        };
         const skip = prop("skipDeliveryStateCheck");
         const keep = prop("keepDeliveredUnits");
+        const came = prop("cameBackLines") ?? prop("keptLines");
         const from = prop("fromStatuses");
         out.push({
           file,
           skip: skip?.kind === ts.SyntaxKind.TrueKeyword,
+          came: came !== undefined,
           keep: keep !== undefined && keep.kind !== ts.SyntaxKind.FalseKeyword,
           fromStatuses:
             from && ts.isArrayLiteralExpression(from)
@@ -93,6 +105,17 @@ describe("cancelOrderInTx callers (row 653)", () => {
     expect([...new Set(calls.filter((c) => c.keep).map((c) => c.file))]).toEqual([
       "invoices/correction/void-sale.ts",
     ]);
+  });
+
+  it("only the void sale may pass cameBackLines or keptLines (they write the delivered column inside the cancel)", () => {
+    expect([...new Set(calls.filter((c) => c.came).map((c) => c.file))]).toEqual([
+      "invoices/correction/void-sale.ts",
+    ]);
+  });
+
+  it("controls: the scan sees cameBackLines when a new caller passes it", () => {
+    const src = "x.cancelOrderInTx(tx, o, { fromStatuses: [], cameBackLines: new Map() });";
+    expect(callsIn("new/caller.ts", src).map((c) => c.came)).toEqual([true]);
   });
 
   it("controls: the scan sees keepDeliveredUnits when a new caller passes it", () => {

@@ -13,14 +13,9 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
-import { restateOfficeRows } from "../../orders/delivered-line-correction";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
 import { lockOrderForCancel } from "../../orders/order-cancel-impact";
-import {
-  cancelBlockedByMissingQuantities,
-  throwDeliveryQuantitiesMissing,
-} from "../../orders/order-pd-quantities";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -183,32 +178,14 @@ export async function voidSale(
           answers,
           now.basis.byLineId,
         );
-        if (judged.delivered && (await cancelBlockedByMissingQuantities(tx, now.order)))
-          throwDeliveryQuantitiesMissing("cancel"); // B692: judged before the came-back lines are written
-        // A line that came back is WRITTEN: evidence restated to 0, the column set to 0. The cancel's floor credits it.
-        const bookedFloor = new Map<string, number>();
-        for (const lineId of judged.cameBack) {
-          const line = now.lines.find((l) => l.id === lineId)!;
-          bookedFloor.set(lineId, deliveredOf(line, now.basis.byLineId));
-          await restateOfficeRows(tx, orderId, lineId, 0);
-          await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: 0 } });
-        }
-        // A KEPT line whose delivery rows say more than its column: the column is brought up to the records, so the
-        // cancel's own settle (credit = booked - delivered) leaves those units booked.
+        // The returns and the kept-column raise are written INSIDE the cancel (its own writer), after its B692 check.
+        const cameBackLines = new Map<string, number>();
+        const keptLines = new Map<string, number>();
         for (const lineId of judged.shipped) {
-          if (judged.cameBack.includes(lineId)) continue;
           const line = now.lines.find((l) => l.id === lineId)!;
           const d = deliveredOf(line, now.basis.byLineId);
-          if (d > Number(line.deliveredQty ?? 0))
-            await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: d } });
-        }
-        if (judged.cameBack.length > 0) {
-          const left = await deliveredBasisByLine(tx, orderId);
-          if (judged.cameBack.some((lineId) => (left.byLineId.get(lineId) ?? 0) > 0.001))
-            throw new ConflictException({
-              code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
-              message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
-            });
+          if (judged.cameBack.includes(lineId)) cameBackLines.set(lineId, d);
+          else if (d > Number(line.deliveredQty ?? 0)) keptLines.set(lineId, d);
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {
@@ -217,7 +194,8 @@ export async function voidSale(
           user,
           notes: "CANCEL",
           voidReason: dto.reason ?? null,
-          bookedFloor,
+          cameBackLines,
+          keptLines,
           fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });
