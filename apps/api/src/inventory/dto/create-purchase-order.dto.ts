@@ -1,6 +1,8 @@
+import { PurchaseOrderChargeBasis } from "@prisma/client";
 import {
   IsArray,
   IsDateString,
+  IsEnum,
   IsInt,
   IsNumber,
   IsOptional,
@@ -126,4 +128,12 @@ export class ReceivePurchaseOrderDto {
   @IsOptional() @IsString() notes?: string;
   /** W-1482: the supplier's own reference for this delivery (stored on the receipt). */
   @IsOptional() @IsString() @MaxLength(120) vendorReference?: string;
+}
+
+/** W-1482 PR C: an expected extra cost on a PO (freight, duty). ESTIMATE only; the writer rounds once. */
+export class CreatePoChargeDto {
+  @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) amount: number;
+  @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) taxAmount?: number;
+  @IsOptional() @IsEnum(PurchaseOrderChargeBasis) basis?: PurchaseOrderChargeBasis;
+  @IsOptional() @IsString() @MaxLength(120) label?: string;
 }

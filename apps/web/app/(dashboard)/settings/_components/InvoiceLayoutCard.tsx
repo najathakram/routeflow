@@ -11,7 +11,7 @@ type LayoutKey =
   | "hideAmountPaid"
   | "hideBalanceDue"
   | "showAccountBalance";
-type LayoutSettings = Pick<InvoiceSettings, LayoutKey>;
+type LayoutSettings = Pick<InvoiceSettings, LayoutKey | "accountBalanceMode">;
 
 interface MutateOptions {
   onSuccess: () => void;
@@ -100,6 +100,28 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
 
   const shown = { ...settings, ...pending };
 
+  // IF-4b: the block's second form. Absent = owed; only an exact "account" reads checked.
+  const handleModeChange = (checked: boolean) => {
+    onToggle(
+      { accountBalanceMode: checked ? "account" : "owed" },
+      {
+        onSuccess: () =>
+          toast({
+            title: "Invoice settings saved",
+            description: "Open balance display updated.",
+            variant: "success",
+          }),
+        onError: (err) =>
+          isReadOnlyRefusal(err) ||
+          toast({
+            title: "Failed to save",
+            description: "Could not update invoice settings.",
+            variant: "error",
+          }),
+      },
+    );
+  };
+
   return (
     <Card title="Invoice layout">
       <div className="space-y-4">
@@ -129,6 +151,29 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                 </label>
               </div>
             ))}
+            {shown.showAccountBalance ? (
+              <div className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
+                <div className="flex-1 space-y-1">
+                  <p className="text-sm font-semibold text-navy">
+                    Show credit available and balance after credit
+                  </p>
+                  <p className="text-xs text-navy/70">
+                    Adds the customer&apos;s credit and the balance after it, the same figures as
+                    the account statement. The block then prints even when nothing else is owed.
+                  </p>
+                </div>
+                <label className="inline-flex shrink-0 cursor-pointer items-center">
+                  <input
+                    type="checkbox"
+                    aria-label="Show credit available and balance after credit"
+                    checked={shown.accountBalanceMode === "account"}
+                    onChange={(e) => handleModeChange(e.target.checked)}
+                    disabled={disabled}
+                    className="h-4 w-4 rounded border-surface-border"
+                  />
+                </label>
+              </div>
+            ) : null}
           </div>
           <InvoiceLayoutPreview layout={shown} />
         </div>

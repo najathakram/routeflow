@@ -29,7 +29,12 @@ import { InventoryMovementsExportService } from "./inventory-movements-export.se
 import { streamCsv } from "../products/products-export.stream";
 import { ExportMovementsDto } from "./dto/export-movements.dto";
 import { RecordPurchaseDto } from "./dto/record-purchase.dto";
-import { CreatePurchaseOrderDto, ReceivePurchaseOrderDto } from "./dto/create-purchase-order.dto";
+import {
+  CreatePoChargeDto,
+  CreatePurchaseOrderDto,
+  ReceivePurchaseOrderDto,
+} from "./dto/create-purchase-order.dto";
+import { normalizeChargeKey } from "./po-charge-replay";
 import { RecordAdjustmentDto } from "./dto/record-adjustment.dto";
 import { ProductCountDto } from "./dto/product-count.dto";
 import { CommitStockCountDto } from "./dto/commit-stock-count.dto";
@@ -316,6 +321,28 @@ export class InventoryController {
       user.id,
       normalizeReceiptKey(rawIdempotencyKey),
     );
+  }
+
+  /** W-1482 PR C (C2): operators add an expected charge; the Idempotency-Key header makes a retry safe. */
+  @Post("purchase-orders/:id/charges")
+  createPoCharge(
+    @Param("id") id: string,
+    @Body() dto: CreatePoChargeDto,
+    @Headers("Idempotency-Key") rawKey: string | undefined,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.inventoryService.createPoCharge(id, dto, user.id, normalizeChargeKey(rawKey));
+  }
+
+  /** W-1482 PR C (C2): voiding a charge needs an admin. */
+  @Post("purchase-orders/:id/charges/:chargeId/void")
+  @Roles(UserRole.TENANT_ADMIN)
+  voidPoCharge(
+    @Param("id") id: string,
+    @Param("chargeId") chargeId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.inventoryService.voidPoCharge(id, chargeId, user.id);
   }
 
   @Post("purchase-orders/:id/close")

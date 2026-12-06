@@ -75,6 +75,7 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-ops", {
       copyActorId: "u-ops",
       principal: user, // C-2: the credit gate's denial shows staff the figures
+      staffCc: { remove: undefined }, // IF-8b: a staff send carries the dialog's CC choices
     });
   });
 
@@ -84,6 +85,7 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-admin", {
       copyActorId: null,
       principal: user,
+      staffCc: { remove: undefined },
     });
   });
 });

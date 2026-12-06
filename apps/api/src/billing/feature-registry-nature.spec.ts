@@ -19,8 +19,8 @@ const rows = FEATURE_REGISTRY;
 const nature = (f: FeatureDef) => f.nature;
 
 describe("FEATURE_REGISTRY nature (SA-950 A1)", () => {
-  it("covers all 43 rows (a new row must be classified, not skipped)", () => {
-    expect(rows).toHaveLength(43);
+  it("covers all 44 rows (a new row must be classified, not skipped)", () => {
+    expect(rows).toHaveLength(44);
   });
 
   it("every row has a purpose from the shared list", () => {
@@ -199,9 +199,14 @@ describe("FEATURE_REGISTRY plain words (SA-950 A4, A6, A7)", () => {
 });
 
 describe("FEATURE_REGISTRY readiness (SA-950 A5)", () => {
-  it("incomplete is set on exactly the three rows with no working feature (settlement shipped, SA-1106 M-3)", () => {
+  it("incomplete is set on exactly the four rows with no working feature (settlement shipped, SA-1106 M-3)", () => {
     const incomplete = rows.filter((f) => f.incomplete !== undefined).map((f) => f.key);
-    expect(incomplete.sort()).toEqual(["flag.api_sso", "flag.dispatch_live", "mixed_packs"]);
+    expect(incomplete.sort()).toEqual([
+      "flag.api_sso",
+      "flag.dispatch_live",
+      "invoice_edit_moves_stock",
+      "mixed_packs",
+    ]);
   });
 
   it("every incomplete.missing is one non-empty line", () => {

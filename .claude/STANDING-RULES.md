@@ -16,16 +16,16 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 
 ## Usage and models
 
-7. **One handoff threshold: 95% weekly usage.** At 95% write the handoff, the next-lead prompt and a lane card per lane (tree, branch, local and remote sha, next commands). There is no reset: when usage runs out the owner switches account. Below 95% never throttle, idle or shed work for usage; PC, Mac and laptop all run full.
-8. **Tokens.** Cost is calls times context. Fresh session per task, subagents for wide reads, Sonnet for waiting and mechanical work, unused connectors off.
+7. **Usage thresholds.** Write the handoff, the next-lead prompts and a lane card per lane (tree, branch, local and remote sha, next commands) by 97% or 99% weekly usage (owner 12-05). Below that never throttle, idle or shed work for usage. When usage runs out the owner switches account.
+8. **Cheaper by efficiency, never by cuts** (owner 12-05): keep the fleet and the quality. Cost is calls times context: fresh session per task, subagents for wide reads, Sonnet for waiting and mechanical work, builders at medium effort, unused connectors off.
 9. **Models.** Opus, or Sonnet under Opus review, implements. Fable only plans and chairs the panel. Every builder brief names its model.
 
 ## Shipping
 
-10. **Tests.** Run locally only the tests that prove or disprove the change; full suites run on GitHub CI.
+10. **Tests.** Locally run only the tests that prove or disprove the change, plus check-types (and DB specs for money); full suites run on GitHub CI. A reader trusts the builder's logged run and CI and never repeats them.
 11. **Merge trains.** The lead forms a train whenever that is faster. Three cleared PRs make a train. Open no new PR above 10 open.
 12. **No lost work.** Land unmerged trees and unpushed branches as PRs unless superseded or off-plan; cleanup removes only what is on master.
-13. **Every fix is beta-tested** by persona agents before release; the daily update gets its own beta pass (owner 12-04).
+13. **Every fix is beta-tested** by persona agents before release; the daily update gets its own beta pass (owner 12-04). Betas run on Haiku or Sonnet, never Opus (owner 12-05).
 14. **A guard-hook block, a classifier refusal or a permission refusal is a stop.** Never reach the same change by another command. Commit trailers sit in one final paragraph with no blank line between them.
 15. **GitHub spend.** Never suggest or ask about paying for GitHub. If private CI is blocked, open a public window with the watchdog, then flip private. Do this only within an owner window; the machine that owns the window flips.
 
@@ -44,3 +44,10 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 ## Product
 
 22. **Mobile app paused, not deleted.** No `apps/mobile` work of any kind (plan, build, BETA, review gate, "mobile mirror" follow-up) until the owner asks for it. Phones load the web app; a phone check means the web app at 390 px. A future app will be rebuilt in the web app's style, not on the current Expo structure, so leftover `apps/mobile` code or pins are no reason to do mobile work. If a shared change turns an `apps/mobile` type check or test red in CI, the builder makes the smallest fix that keeps CI green, with no new mobile behaviour; that is not mobile work. (Owner 12-05, said several times.)
+
+## Review and landing (owner 12-05)
+
+23. **Review tiers.** Money or screen changes get two Opus reads; everything else one. FAST lane (40 changed lines or fewer, no risky path, no screen) gets one Sonnet read. A new head re-pins only verdicts whose files it touches; the reader checks the delta first.
+24. **PR age.** No PR stays open past 24 h: land it, name a finisher who lands it that day, or close it (branch kept).
+25. **DB slot.** Daily at 13:00Z, 15 to 30 minutes with the owner: one ready schema PR per sitting, merged within the hour, an owner yes for every `railway` call.
+26. **Reuse first.** Before any spec, ruling, brief or estimate, list what already exists (path:line) and how the industry solves it, then extend it; new code says why nothing fits (owner 12-05).

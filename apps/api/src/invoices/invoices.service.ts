@@ -73,6 +73,7 @@ import {
   assertEditAuthoredPrices,
   invoiceHeaderData,
 } from "./invoice-edit-plan";
+import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
 import { redactUpsellForCustomer } from "../common/upsell-redaction";
 import { invoiceDetailFor } from "../common/staff-only-fields";
@@ -106,6 +107,7 @@ import {
   type SendEmailArgs,
 } from "./invoice-send-state";
 import { sendInvoiceStaffCopy } from "./invoice-staff-copy";
+import { resolveInvoiceCc } from "./invoice-cc-send";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { fingerprintOfSnapshot, readSendSnapshot, runSendCredits } from "./invoice-send-snapshot";
 import { orderShipmentFields, writeInvoiceTracking } from "./order-shipment-fields";
@@ -178,6 +180,7 @@ import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { lockCreditsForSend, lockOrderRow } from "../credit-notes/credit-note-locks";
+import { nextSplitNumber } from "./split-number";
 import { judgeDraftOrderSale, rejudgeDraftOrderInTx } from "./draft-order-restrictions";
 import {
   inOrderBillingTx,
@@ -1168,16 +1171,20 @@ export class InvoicesService {
       grouping.configReaderOf(this.prisma, tenantId),
     );
     const callerTx = db === this.prisma ? null : db;
-    const hoistedBaseNumber = callerTx
-      ? null
-      : await this.generateInvoiceNumber(tenantId ?? undefined);
+    // A later invoice of an order takes `<root>-<n>` and reserves nothing (split-number.ts): read first so a split never burns a base.
+    const hoistedBaseNumber =
+      callerTx || (await nextSplitNumber(this.prisma, tenantId, order.id))
+        ? null
+        : await this.generateInvoiceNumber(tenantId ?? undefined);
     const runCreation = async (tx: any): Promise<any[]> => {
       if (!callerTx) await lockOrderRow(tx, tenantId, order.id); // SA-706: before the first insert
       const ids = remainingItems.map(({ li }: any) => li.id); // F2b: re-judge before the first insert
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
       // Right before the first insert — never above the caller's transaction.
       const baseNumber =
-        hoistedBaseNumber ?? (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
+        (await nextSplitNumber(tx, tenantId, order.id)) ??
+        hoistedBaseNumber ??
+        (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const out: any[] = [];
       for (let i = 0; i < groupData.length; i++) {
         const gd = groupData[i];
@@ -2523,10 +2530,17 @@ export class InvoicesService {
     // a caller tx; if it ever does, it must reserve INSIDE it with `generateInvoiceNumber(tenantId,
     // tx)`, the createSplitInvoices rule (fix-round-2b.md D7) — a hoisted reservation under a
     // caller's tx is the pool-starving nested open.
-    const invoiceNumber = await this.generateInvoiceNumber(tenantId ?? undefined);
+    const hoistedNumber = (await nextSplitNumber(this.prisma, tenantId, order.id))
+      ? null
+      : await this.generateInvoiceNumber(tenantId ?? undefined);
     const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create
     const runCreation = async (tx: any) => {
       await lockOrderRow(tx, tenantId, order.id); // SA-706: before the insert's FK takes KEY SHARE
+      // Split numbering: under the order lock, a later invoice of this order is `<root>-<n>` (split-number.ts).
+      const invoiceNumber =
+        (await nextSplitNumber(tx, tenantId, order.id)) ??
+        hoistedNumber ??
+        (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
       let created: any;
@@ -2879,6 +2893,8 @@ export class InvoicesService {
             ); // #2656: 400
           },
         });
+        if (mode === "DRAFT" && inv.orderId)
+          await assertWholeSaleDraftNotBelowDelivered(tx, inv.orderId, editLines); // B1659 R2: 409 before any write
         const free = await writeIfFigureFree(tx, locked, editLines, edit); // SA-1508 A2-N1: a save that moves no money
         if (free) return { updated: free };
         await guardEditTax(tx, locked, edit, { items, matches, editLines }); // SA-814 R5-2; ISSUED: A3-H1 stamp
@@ -3279,6 +3295,14 @@ export class InvoicesService {
     const ids = [id, ...(opts?.withInvoiceIds ?? [])]; // B1372 K2/N1: changed since sent, content only
     const changedSinceSent = await changedSinceSentNumbers(this.prisma, ids);
     Object.assign(emailPayload, { changedSinceSent });
+    // IF-8b (PR 27): the business CC list on the INVOICE email only (never the reminder, the statement or the private copy).
+    const cc = await resolveInvoiceCc(this.systemConfig, {
+      staffSend: opts?.staffCc !== undefined,
+      remove: opts?.staffCc?.remove,
+      to: recipientEmail,
+      also: inv.customer?.email,
+    });
+    if (cc.length > 0) Object.assign(emailPayload, { cc });
     const sendResult = await this.emailService.sendInvoice(emailPayload);
 
     // R5: the email server was configured but the actual send did NOT succeed
@@ -3347,6 +3371,8 @@ export class InvoicesService {
       success: true,
       sentTo: recipientEmail,
       ...(copy.copiedTo ? { copiedTo: copy.copiedTo } : {}),
+      // R-1766 MF1: only the CC addresses a server took, never the list the send asked for
+      ...(sendResult.ccDelivered?.length ? { ccTo: sendResult.ccDelivered } : {}),
       ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
       ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
     };

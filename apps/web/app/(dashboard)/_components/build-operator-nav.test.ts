@@ -20,6 +20,7 @@ import {
   Receipt,
   RotateCcw,
   ScanSearch,
+  ScrollText,
   Settings,
   ShieldCheck,
   ShoppingCart,
@@ -129,12 +130,13 @@ describe("buildOperatorNav", () => {
     expect(labels.indexOf("~dispatch-skeleton")).toBe(labels.indexOf("Customers") - 1);
   });
 
-  it("Estimates is in Orders and Finance has five children", () => {
+  it("Estimates is in Orders and Finance has six children", () => {
     const nav = buildOperatorNav(ctx());
     expect(group(nav, "Orders")?.children.map((c) => c.label)).toContain("Estimates");
     expect(group(nav, "Finance")?.children.map((c) => c.label)).toEqual([
       "Finance overview",
       "Invoices",
+      "Customer statements",
       "Payments",
       "Payment requests",
       "Credit notes",
@@ -188,7 +190,7 @@ const SHAPE_FULL = [
   "Dispatch > Dispatch, Routes, Order delivery, Shipments, Drivers",
   "Customers",
   "Warehouse > Inventory, Purchase orders, Products, Promotions, Suppliers, Supplier bills, Supplier statements",
-  "Finance > Finance overview, Invoices, Payments, Payment requests, Credit notes",
+  "Finance > Finance overview, Invoices, Customer statements, Payments, Payment requests, Credit notes",
   "Reports & analytics > Reports, Analytics",
   "Settings",
 ];
@@ -199,7 +201,7 @@ const SHAPE_LITE = [
   "Dispatch > Dispatch, Routes, Order delivery, Shipments, Drivers",
   "Customers",
   "Warehouse > Inventory, Purchase orders, Products, Promotions, Supplier statements",
-  "Finance > Finance overview, Invoices, Payments, Payment requests",
+  "Finance > Finance overview, Invoices, Customer statements, Payments, Payment requests",
   "Settings",
 ];
 
@@ -222,6 +224,7 @@ const ALL_HREFS = [
   "/vendor-bills",
   "/finance/dashboard",
   "/invoices",
+  "/statements",
   "/shipments",
   "/estimates",
   "/credit-notes",
@@ -341,6 +344,7 @@ describe("buildOperatorNav: every entry keeps its icon (master's nav-config and 
     ["Supplier statements", FileSpreadsheet],
     ["Finance", Wallet],
     ["Invoices", FileText],
+    ["Customer statements", ScrollText],
     ["Payments", CreditCard],
     ["Payment requests", DollarSign],
     ["Credit notes", Receipt],

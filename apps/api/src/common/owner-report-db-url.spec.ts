@@ -51,6 +51,9 @@ const B768_REPORTS = [
  * reads the prod DB through it by default.
  */
 const ALLOWED: Record<string, string> = {
+  // B1659: a WRITER (resolveDatabaseUrl, requireProxy unless --local); it sets the resolved target for the compiled
+  // module's PrismaService, which reads nothing else.
+  "apply-order-corrections.mjs": "a writer: hands the resolved target to the compiled runner",
   // Row 635: a WRITER (resolveDatabaseUrl, requireProxy unless --local); it sets DATABASE_URL to the resolved target for
   // the compiled runner's PrismaService, which reads nothing else.
   "b562-d2-average-repair.mjs": "a writer: hands the resolved target to the compiled runner",
