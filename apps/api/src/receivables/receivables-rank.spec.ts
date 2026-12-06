@@ -24,8 +24,8 @@ describe("topOwers", () => {
     const out = topOwers(
       {
         c: totals(10),
-        a: totals(50, 20),
         b: totals(50, 5),
+        a: totals(50, 20),
         z: totals(0, 0, 99),
       },
       2,
@@ -40,7 +40,7 @@ describe("topOwers", () => {
 });
 
 describe("oldestOverdue", () => {
-  it("keeps only owed, overdue, positive rows; oldest first, then bigger balance, then id", () => {
+  it("keeps only owed, overdue, positive rows; oldest first, then bigger balance", () => {
     const out = oldestOverdue(
       [
         row("1", "a", 10, 5),
@@ -50,9 +50,20 @@ describe("oldestOverdue", () => {
         row("5", "b", 5, 30, "DELIVERED_NOT_INVOICED"),
         row("6", "b", 0, 60),
       ],
-      3,
+      10,
     );
+    // the not-yet-due row 4, the delivered row 5 and the zero-balance row 6 are all inside the cap, so the filter shows
     expect(out.map((r) => r.invoiceId)).toEqual(["3", "2", "1"]);
     expect(out[0]).toMatchObject({ customerId: "b", balance: 40, daysPastDue: 90 });
+  });
+
+  it("caps the list", () => {
+    const rows = [row("1", "a", 10, 5), row("2", "a", 10, 90), row("3", "b", 40, 30)];
+    expect(oldestOverdue(rows, 2).map((r) => r.invoiceId)).toEqual(["2", "3"]);
+  });
+
+  it("breaks a full tie (days and balance) by invoice id", () => {
+    const out = oldestOverdue([row("b", "x", 10, 30), row("a", "x", 10, 30)]);
+    expect(out.map((r) => r.invoiceId)).toEqual(["a", "b"]);
   });
 });

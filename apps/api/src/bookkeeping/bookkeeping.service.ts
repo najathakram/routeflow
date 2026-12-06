@@ -1464,14 +1464,14 @@ export class BookkeepingService implements OnModuleInit {
     // a delivered, unsent DRAFT is its own line (deliveredNotInvoiced), never aged. Buckets are on the tenant's day (B331).
     const receivables = await readReceivables(this.prisma, this.receivablesScope(tz, now));
     const aging = receivables.summary;
-    // W-1492: the two ranking cards, from the same rows (they tie to the total by construction); names are one read.
+    // W-1492: the two ranking cards, from the same rows (the top owers tie to the total only when there are 5 or fewer); names are one read.
     const topOwersRaw = topOwers(aging.byCustomer);
     const oldestRaw = oldestOverdue(receivables.rows);
     const rankNames = await this.customerNames([
       ...topOwersRaw.map((o) => o.customerId),
       ...oldestRaw.map((o) => o.customerId),
     ]);
-    const nameOf = (id: string) => rankNames.get(id) ?? "Unknown customer";
+    const nameOf = (id: string) => rankNames.get(id) ?? "";
     // The 15-day ladder the dashboard cards read today, from the SAME rows (only the edges move, never the total).
     // Row 26 swaps the cards to the 30-day keys; then these four keys go.
     const legacy = summarizeReceivables(
