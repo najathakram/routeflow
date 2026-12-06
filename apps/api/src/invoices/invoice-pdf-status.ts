@@ -1,10 +1,10 @@
 import type { InvoiceStatusTone } from "@routeflow/types";
 import {
   INVOICE_STATUS_LABEL,
-  OPEN_INVOICE_STATUS_VALUES,
   invoiceStatusTone,
   invoiceTwoFactView,
 } from "./invoice-two-fact-status";
+import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
 
 /**
  * W-1470 PR-B: the invoice PDF's status badge. The WORDS and the TONE are the staff screens' own
@@ -59,7 +59,7 @@ export function pdfPaymentState(input: PdfStatusInput): string {
   if (input.status === "PAID") return "PAID";
   if (!hasFigures(input)) return input.status;
   const state = view(input, input.balanceDue as number | string).state;
-  const open = (OPEN_INVOICE_STATUS_VALUES as readonly string[]).includes(state);
+  const open = (OPEN_INVOICE_STATUSES as readonly string[]).includes(state);
   return open && Number(input.balanceDue) <= 0 ? "PAID" : state;
 }
 

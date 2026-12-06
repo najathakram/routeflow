@@ -299,6 +299,8 @@ describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a
     return {
       stamp: tree.filter(isBadge).map((el) => el.props?.status),
       paidDate: textsOf(tree).some((x) => x.startsWith("Paid:")),
+      // the printed word: the badge's own label (this walker does not expand template components)
+      words: tree.filter(isBadge).map((el) => (el.props?.badge as { label: string }).label),
     };
   };
 
@@ -312,12 +314,19 @@ describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a
     expect(view("PAID", true).paidDate).toBe(false);
   });
 
-  it.each(["SENT", "OVERDUE", "VOID", "PARTIAL"])(
+  it.each(["SENT", "OVERDUE", "VOID"])(
     "%s: the stamp stays with Paid off (it says nothing about payment)",
     (status) => {
       expect(view(status, true).stamp).toEqual([status]);
     },
   );
+
+  // Lead ruling (R-2355): a stored PARTIAL with Paid off prints the two-fact "Sent", never the paid amount's word.
+  it("PARTIAL: with Paid off the stamp prints Sent, with Paid on it prints Partial", () => {
+    expect(view("PARTIAL", true).stamp).toEqual(["PARTIAL"]);
+    expect(view("PARTIAL", true).words).toEqual(["Sent"]);
+    expect(view("PARTIAL", false).words).toEqual(["Partial"]);
+  });
 });
 
 // SA-1209 D3: the "Generated" stamp prints in the tenant's zone through asOfText, with the zone named; no server zone.

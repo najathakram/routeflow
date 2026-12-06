@@ -1,9 +1,12 @@
 import * as api from "./invoice-two-fact-status";
+import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
 
 /**
  * L-261: the API never value-imports @routeflow/types, so the two-fact invoice status the PDF badge reads is an API
- * literal. A spec may import the shared copy; this pins the two to identical output over every status x payment x time
- * case, and the words, tones and open set by value.
+ * literal. A spec may import the shared copy; this pins the two to identical output over every status (and one unknown)
+ * x paid / part / unpaid x ten time cases: not due, due today, overdue, no due date, zone unknown with overdue, one day
+ * to go (singular), one day late (singular), past due while the server says not overdue, overdue before the due day
+ * ends, and not overdue with the zone unknown; and the words and tones by value, the open set by set-equality.
  */
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const shared: typeof api & { INVOICE_STATUS_BUYER_LABEL?: unknown } = require("@routeflow/types");
@@ -17,12 +20,18 @@ const TIMES = {
   overdue: { dueDate: "2026-12-01", isOverdue: true },
   "no due date": { dueDate: null, isOverdue: false },
   "zone unknown": { dueDate: "2026-12-01T00:00:00.000Z", isOverdue: true, tenantDay: null },
+  "1 day to go": { dueDate: "2026-12-07", isOverdue: false },
+  "1 day late": { dueDate: "2026-12-05", isOverdue: true },
+  "past due, server says not overdue": { dueDate: "2026-12-01", isOverdue: false },
+  "overdue before the due day ends": { dueDate: "2026-12-06", isOverdue: true },
+  "not overdue, zone unknown": { dueDate: "2026-12-20", isOverdue: false, tenantDay: null },
 };
 
 describe("invoice-two-fact-status: the API literal is pinned to packages/types", () => {
-  it("the status list, open set, words and tones are equal", () => {
-    expect([...api.INVOICE_STATUS_VALUES]).toEqual([...shared.INVOICE_STATUS_VALUES]);
-    expect([...api.OPEN_INVOICE_STATUS_VALUES]).toEqual([...shared.OPEN_INVOICE_STATUS_VALUES]);
+  it("the open set, words and tones are equal", () => {
+    expect([...OPEN_INVOICE_STATUSES].sort()).toEqual(
+      [...shared.OPEN_INVOICE_STATUS_VALUES].sort(),
+    );
     expect(api.INVOICE_STATUS_LABEL).toEqual(shared.INVOICE_STATUS_LABEL);
     expect(api.INVOICE_STATUS_TONE).toEqual(shared.INVOICE_STATUS_TONE);
   });
@@ -45,7 +54,7 @@ describe("invoice-two-fact-status: the API literal is pinned to packages/types",
           cases++;
         }
       }
-      expect(cases).toBe(15);
+      expect(cases).toBe(30);
     },
   );
 

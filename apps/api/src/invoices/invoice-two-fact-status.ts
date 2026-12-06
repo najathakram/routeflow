@@ -4,23 +4,9 @@
 // the API never value-imports @routeflow/types (the compiled dist would require raw TypeScript), so
 // invoice-two-fact-status.parity.spec.ts runs this copy and the original over every status x payment x time case and
 // asserts identical output. Edit BOTH or the spec goes red. The invoice PDF badge (invoice-pdf-status.ts) reads it.
+import { InvoiceStatus } from "@prisma/client";
 import type { InvoiceStatusTone } from "@routeflow/types";
-
-type InvoiceStatus = (typeof INVOICE_STATUS_VALUES)[number];
-
-export const INVOICE_STATUS_VALUES = [
-  "DRAFT",
-  "SENT",
-  "VIEWED",
-  "PARTIAL",
-  "PAID",
-  "OVERDUE",
-  "VOID",
-  "WRITTEN_OFF",
-] as const;
-
-/** Issued and owed (a stored OVERDUE reads as Sent). */
-export const OPEN_INVOICE_STATUS_VALUES = ["SENT", "VIEWED", "PARTIAL", "OVERDUE"] as const;
+import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
 
 /**
  * The tone of an invoice by its stored status. A sent invoice that is not due is blue (info): amber means partly paid or
@@ -84,11 +70,11 @@ export interface InvoiceTwoFactView {
 }
 
 /** A status this build knows, and the open ones (issued and owed; a stored OVERDUE reads as Sent): both read from
- * the shared enums, never re-typed here (L-072, R-854). */
+ * the Prisma enum and invoice-status-sets.ts, never re-typed here (L-072, R-854). */
 const isKnownStatus = (s: string): s is InvoiceStatus =>
-  (INVOICE_STATUS_VALUES as readonly string[]).includes(s);
+  (Object.values(InvoiceStatus) as readonly string[]).includes(s);
 const isOpenStatus = (s: string): boolean =>
-  (OPEN_INVOICE_STATUS_VALUES as readonly string[]).includes(s);
+  (OPEN_INVOICE_STATUSES as readonly string[]).includes(s);
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
