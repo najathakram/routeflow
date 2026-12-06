@@ -1,43 +1,31 @@
 import * as React from "react";
 import { fireEvent } from "@testing-library/react";
+import { PAYMENT_TERM_PRESETS, termDays } from "@routeflow/types/payment-terms";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { toSplitInvoiceLine } from "@/lib/split-invoice-line";
 import { SplitInvoiceModal } from "./SplitInvoiceModal";
 
-// W-1790: the split invoice's terms and due date are the SERVER's (createPartialFromOrder): the customer's default terms,
-// else the business default, counted from the order's business date, else the business's today (tenantTodayIso, UTC
-// fallback). The modal posts neither unless the operator changes them; it only DISPLAYS the server's default. The clock
-// is Thursday 2026-12-03 20:00 in New York (2026-12-04T01:00Z): the business is on Dec 3 while UTC is on Dec 4.
+// W-1790 (lead ruling): the web computes NO default terms and NO due date. "Customer's default terms" is preselected and
+// posts nothing (the server's createPartialFromOrder applies its own rule from the order's date); picked terms post the
+// label only (the server counts the date from them); a typed date posts the date only. The modal reads nothing to do it.
 
 const mockCreate = jest.fn();
-let mockZone: string | undefined = "America/New_York";
-let mockCustomer: { defaultPaymentTerms?: string } | undefined;
-let mockSettings: { defaultTerms?: string } | undefined;
-let mockOrder: { customerId: string; orderDate: string | null } | undefined;
+const mockGet = jest.fn((_url: string) => Promise.resolve({ data: {} }));
 
-jest.mock("@/lib/tenant-timezone", () => ({
-  ...jest.requireActual("@/lib/tenant-timezone"),
-  useTenantTimeZone: () => mockZone,
-}));
-jest.mock("@/lib/api/customers", () => ({
-  ...jest.requireActual("@/lib/api/customers"),
-  useCustomer: (id: string) => ({ data: id === "cust-1" ? mockCustomer : undefined }), // the order's customer only
-}));
-jest.mock("@/lib/api/orders", () => ({
-  ...jest.requireActual("@/lib/api/orders"),
-  useOrder: () => ({ data: mockOrder }), // the modal reads the order's customer and business date itself
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (url: string) => mockGet(url),
+    post: jest.fn().mockResolvedValue({ data: {} }),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
 }));
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreatePartialInvoiceFromOrder: () => ({ mutate: mockCreate, isPending: false }),
-  useInvoiceSettings: () => ({ data: mockSettings }),
 }));
 
-const EVENING_NY = new Date("2026-12-04T01:00:00Z");
-const BACKDATED = "2026-11-20T00:00:00.000Z"; // the order's business date, stored as UTC midnight
-
-function renderModal(orderDate: string | null = null) {
-  mockOrder = { customerId: "cust-1", orderDate };
+function renderModal() {
   return renderWithProviders(
     <SplitInvoiceModal
       isOpen
@@ -56,71 +44,66 @@ function renderModal(orderDate: string | null = null) {
 
 const dueInput = () => screen.getByLabelText("Due date") as HTMLInputElement;
 const termsSelect = () => screen.getByLabelText("Terms") as HTMLSelectElement;
+const pick = (v: string) => fireEvent.change(termsSelect(), { target: { value: v } });
 const create = () => fireEvent.click(screen.getByRole("button", { name: /create/i }));
 const posted = () => mockCreate.mock.calls[0]![0] as Record<string, unknown>;
 
-describe("SplitInvoiceModal - the terms and due date are the server's unless the operator changes them", () => {
+describe("SplitInvoiceModal - the server owns the default terms and due date (W-1790)", () => {
   beforeEach(() => {
-    mockZone = "America/New_York";
-    mockCustomer = undefined;
-    mockSettings = undefined;
     mockCreate.mockClear();
-    jest.useFakeTimers({ now: EVENING_NY });
+    mockGet.mockClear();
   });
-  afterEach(() => jest.useRealTimers());
 
-  it("untouched: shows Net 30 from the business's day (2027-01-02) and posts neither, so the server decides", () => {
+  it("untouched: Customer's default terms, no computed date, and Create posts neither field", () => {
     renderModal();
-    expect(termsSelect().value).toBe("Net 30");
-    expect(dueInput().value).toBe("2027-01-02");
+    expect(termsSelect().value).toBe("");
+    expect(termsSelect().selectedOptions[0]!.textContent).toBe("Customer's default terms");
+    expect(dueInput().value).toBe("");
     create();
-    expect(posted()).not.toHaveProperty("dueDate");
     expect(posted()).not.toHaveProperty("paymentTermsLabel");
-  });
-
-  it("a Net 15 customer on a backdated order shows Net 15 from the order's date (2026-12-05) and posts neither", () => {
-    mockCustomer = { defaultPaymentTerms: "Net 15" };
-    renderModal(BACKDATED);
-    expect(termsSelect().value).toBe("Net 15");
-    expect(dueInput().value).toBe("2026-12-05");
-    create();
     expect(posted()).not.toHaveProperty("dueDate");
-    expect(posted()).not.toHaveProperty("paymentTermsLabel");
   });
 
-  it("with no customer terms the business default shows (Due on Receipt is the business's own day)", () => {
-    mockSettings = { defaultTerms: "Due on Receipt" };
+  it("changing the terms and back to the customer's default posts neither field", () => {
     renderModal();
-    expect(termsSelect().value).toBe("Due on Receipt");
-    expect(dueInput().value).toBe("2026-12-03");
-  });
-
-  it("terms the operator picks count from the order's date and post both the label and that date", () => {
-    renderModal(BACKDATED);
-    fireEvent.change(termsSelect(), { target: { value: "Net 7" } });
-    expect(dueInput().value).toBe("2026-11-27");
+    pick("Net 15");
+    pick("");
     create();
-    expect(posted()).toMatchObject({ paymentTermsLabel: "Net 7", dueDate: "2026-11-27" });
+    expect(posted()).not.toHaveProperty("paymentTermsLabel");
+    expect(posted()).not.toHaveProperty("dueDate");
   });
 
-  it("a typed due date drops the terms label and is what Create sends", () => {
+  it("picking Net 15 posts the terms only (the server counts the date) and shows no date", () => {
     renderModal();
+    pick("Net 15");
+    expect(dueInput().value).toBe("");
+    create();
+    expect(posted().paymentTermsLabel).toBe("Net 15");
+    expect(posted()).not.toHaveProperty("dueDate");
+  });
+
+  it("a typed due date posts the date only and returns the terms to the customer's default", () => {
+    renderModal();
+    pick("Net 15");
     fireEvent.change(dueInput(), { target: { value: "2027-02-01" } });
-    expect(dueInput().value).toBe("2027-02-01");
+    expect(termsSelect().value).toBe("");
     create();
-    expect(posted()).toMatchObject({ dueDate: "2027-02-01" });
-    expect(posted().paymentTermsLabel).toBeUndefined();
+    expect(posted().dueDate).toBe("2027-02-01");
+    expect(posted()).not.toHaveProperty("paymentTermsLabel");
   });
 
-  it("while the business zone is unknown the day is the UTC day, as on the server (SA-943), never the device's", () => {
-    mockZone = undefined;
+  it("opening it reads nothing: no /customers and no /settings/invoice request", () => {
     renderModal();
-    expect(dueInput().value).toBe("2027-01-03"); // UTC Dec 4 + 30
+    const urls = mockGet.mock.calls.map(([u]) => u);
+    expect(urls.filter((u) => /\/customers|\/settings\/invoice/.test(u))).toEqual([]);
   });
 
-  it("a business on the other side of the date line gets its own day (Auckland is already Dec 4)", () => {
-    mockZone = "Pacific/Auckland";
+  it("every term the select offers is one the server's termDays reads (no label the API would refuse)", () => {
     renderModal();
-    expect(dueInput().value).toBe("2027-01-03");
+    const offered = Array.from(termsSelect().options)
+      .map((o) => o.value)
+      .filter((v) => v !== "" && !v.startsWith("__"));
+    expect(offered).toEqual([...PAYMENT_TERM_PRESETS]);
+    for (const v of offered) expect(termDays(v)).not.toBeNull();
   });
 });

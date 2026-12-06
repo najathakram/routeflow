@@ -2486,10 +2486,20 @@ export class InvoicesService {
     // that date — not from when the invoice happened to be generated.
     const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
     let dueDate: Date;
+    // W-1790: terms posted with no due date set the due date from THOSE terms (the one termDays rule), from the same
+    // issue date; a label no rule reads is refused, so the stored label never names arithmetic that never ran.
+    const postedLabel = dto.paymentTermsLabel?.trim() || overrides?.paymentTermsLabel?.trim();
     if (dto.dueDate) {
       dueDate = calendarFieldStamp(dto.dueDate, "dueDate"); // #2256
     } else if (overrides?.dueDate) {
       dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
+    } else if (postedLabel) {
+      const postedDays = termDays(postedLabel);
+      if (postedDays == null)
+        throw new BadRequestException(
+          `Payment terms "${postedLabel}" are not a term a due date can be counted from`,
+        );
+      dueDate = addCalendarDays(issueDate, postedDays);
     } else {
       dueDate = addCalendarDays(issueDate, dueDays);
     }

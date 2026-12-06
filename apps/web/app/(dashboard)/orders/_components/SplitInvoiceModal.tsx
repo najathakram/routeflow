@@ -4,16 +4,11 @@ import * as React from "react";
 import { plural, roundMoney, unitWords } from "@routeflow/pricing";
 import { Modal, Button, useToast } from "@routeflow/ui/web";
 import { previewSplitLineTotal, type SplitInvoiceLine } from "@/lib/split-invoice-line";
-import { useCreatePartialInvoiceFromOrder, useInvoiceSettings } from "@/lib/api/invoices";
-import { useCustomer } from "@/lib/api/customers";
-import { useOrder } from "@/lib/api/orders";
-import { calendarDateFromIso } from "@/lib/calendar-date";
+import { useCreatePartialInvoiceFromOrder } from "@/lib/api/invoices";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
 import { KEPT_DRAFT_TOAST, keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { WriteButton } from "@/lib/read-only-gate";
-import { addDaysIso, getDaysForTerms } from "@/lib/invoice-terms";
-import { tenantTodayIso, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 
 interface SplitInvoiceModalProps {
@@ -24,8 +19,6 @@ interface SplitInvoiceModalProps {
   items: SplitInvoiceLine[];
   onCreated?: (invoiceId: string) => void;
 }
-
-const daysForTerms = (terms: string): number => getDaysForTerms(terms) ?? 30; // W-1487: one shared table
 
 export function SplitInvoiceModal({
   isOpen,
@@ -44,22 +37,11 @@ export function SplitInvoiceModal({
   const [overById, setOverById] = React.useState<Record<string, boolean>>({});
   // R-345 F6: the custom days box shows an error, so create waits (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-  // W-1790: the server (createPartialFromOrder) applies the customer's default terms, else the business default
-  // (resolveDefaultTermsFor), counted from the order's business date, else the business's today. The modal only DISPLAYS
-  // that default and posts neither field unless the operator picks terms or types a date. Display only: no second rule.
-  // The order is read here (cached on the order page) so the callers pass nothing new (size ratchet).
-  const zone = useTenantTimeZone(isOpen);
-  const { data: order } = useOrder(isOpen ? orderId : "");
-  const orderDate = order?.orderDate ?? null;
-  const { data: customer } = useCustomer(isOpen && order?.customerId ? order.customerId : "");
-  const { data: invoiceSettings } = useInvoiceSettings();
-  const serverTerms: string =
-    customer?.defaultPaymentTerms || invoiceSettings?.defaultTerms || "Net 30";
-  const anchor = orderDate ? calendarDateFromIso(orderDate) : tenantTodayIso(zone);
-  const [pickedTerms, setPickedTerms] = React.useState<string | null>(null); // null = not changed
-  const [typedDueDate, setTypedDueDate] = React.useState<string | null>(null);
-  const terms = pickedTerms ?? serverTerms;
-  const dueDate = typedDueDate ?? addDaysIso(anchor, daysForTerms(terms));
+  // W-1790 (lead ruling): the web computes no default terms and no due date. "Customer's default terms" posts nothing and
+  // the server applies its own rule (createPartialFromOrder: the customer's terms, else the business's, from the order's
+  // date); picked terms post the label only and the server counts the date from them; a typed date posts the date only.
+  const [terms, setTerms] = React.useState(""); // "" = the customer's default terms
+  const [typedDueDate, setTypedDueDate] = React.useState("");
   const termsId = React.useId();
   const dueDateId = React.useId();
   const [send, setSend] = React.useState(false);
@@ -74,8 +56,8 @@ export function SplitInvoiceModal({
     });
     setQtyById(next);
     setOverById({});
-    setPickedTerms(null);
-    setTypedDueDate(null);
+    setTerms("");
+    setTypedDueDate("");
     setSend(false);
   }, [isOpen, items]);
 
@@ -85,8 +67,8 @@ export function SplitInvoiceModal({
   );
 
   const onTermsChange = (newTerms: string) => {
-    setPickedTerms(newTerms);
-    setTypedDueDate(null);
+    setTerms(newTerms);
+    setTypedDueDate("");
   };
 
   const submit = () => {
@@ -105,11 +87,9 @@ export function SplitInvoiceModal({
         // The Net-N pick is the structured label, NOT the long-form T&C text
         // (`terms`) — posting it there would overwrite the tenant's configured
         // Terms & Conditions block on this invoice.
-        // Untouched: neither field, so the server's resolver decides. Changed: the label (none after a typed date) and
-        // the date it shows, counted from the server's own anchor.
-        ...(pickedTerms !== null || typedDueDate !== null
-          ? { paymentTermsLabel: terms || undefined, dueDate }
-          : {}),
+        // A typed date posts the date only; picked terms post the label only (the server counts the date); the
+        // customer's default posts neither, so the server's own rule decides.
+        ...(typedDueDate ? { dueDate: typedDueDate } : terms ? { paymentTermsLabel: terms } : {}),
         send,
       },
       {
@@ -243,6 +223,7 @@ export function SplitInvoiceModal({
             <PaymentTermsSelect
               id={termsId}
               value={terms}
+              emptyLabel="Customer's default terms"
               onChange={onTermsChange}
               onInvalidChange={setTermsInvalid}
               className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -255,12 +236,10 @@ export function SplitInvoiceModal({
             <input
               id={dueDateId}
               type="date"
-              value={dueDate}
+              value={typedDueDate}
               onChange={(e) => {
-                // A hand-typed due date supersedes the term that derived it —
-                // posting "Net 30" beside a date that is not issue+30 is the
-                // exact label/due-date disagreement this model eliminates.
-                setPickedTerms("");
+                // A typed due date replaces the terms: no label beside a date the terms did not count.
+                setTerms("");
                 setTypedDueDate(e.target.value);
               }}
               className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
