@@ -27,6 +27,15 @@ export const must = (r, what) => {
   if (r.status !== 0) throw new Error(`${what}: ${r.stderr || r.stdout || r.error?.code}`);
   return r.stdout;
 };
+/** runner.mjs exits 0 (ok) or 4 (a row failed); anything else died in setup: keep its output, throw its first stderr line. */
+export const runnerResult = (r, outDir) => {
+  writeFileSync(path.join(outDir, "runner.err"), `${r.stdout ?? ""}${r.stderr ?? ""}`);
+  if (r.status === 0 || r.status === 4) return { failed: r.status === 4 ? 1 : 0 };
+  const line = String(r.stderr ?? "")
+    .split("\n")
+    .find(Boolean);
+  throw new Error(`runner setup: ${line || r.error?.code || `exit ${r.status}`}`);
+};
 /** Where session-tree.mjs puts a tree: wtRootFor, not a path guessed from ROOT (a linked worktree differs). */
 export const treePathFor = (root, treeName, env = process.env) =>
   path.join(wtRootFor(root, env), treeName);
@@ -202,13 +211,10 @@ ${t}`)
             spec,
             JSON.stringify({ rows: rs, outDir, baseUrl, slug }),
           ]);
-          return {
-            failed:
-              sh("node", [path.join(ROOT, "scripts/beta/runner.mjs"), spec], { cwd: tree })
-                .status === 4
-                ? 1
-                : 0,
-          };
+          return runnerResult(
+            sh("node", [path.join(ROOT, "scripts/beta/runner.mjs"), spec], { cwd: tree }),
+            outDir,
+          );
         },
       },
     );
