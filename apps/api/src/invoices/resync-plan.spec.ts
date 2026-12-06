@@ -58,7 +58,7 @@ describe("partitionInvoiceLines (#2268)", () => {
  * B1659 fee exit (quick-1430, K-3): a hand-added fee line is not an order line (INV-1 (a)). The partition keeps it,
  * not bails, only when ALL hold: (i) it sits on a DRAFT, (ii) every live custom order line is linked by a line on a live
  * invoice, (iii) the counts are clean (linked billed qty equals invoicedQty; no cancelled line with invoicedQty > 0
- * lacks a linked line), (iv) the discount mode is not PRE_TAX. Every other shape keeps today's bail.
+ * lacks a linked line). The discount mode is never read (W-989 lifted the old rule (iv)). Every other shape keeps today's bail.
  */
 describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-1430)", () => {
   const fee = {
@@ -77,7 +77,7 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
     qty: 10,
     invoicedQty: 10,
   };
-  const facts = (lines: any[], preTax = false) => ({ lines, preTax });
+  const facts = (lines: any[]) => ({ lines });
   const draft = (items: any[], id = "inv-1") => ({ id, status: "DRAFT", items });
   const sent = (items: any[], id = "inv-s") => ({ id, status: "SENT", items });
   const MAP = new Map([["oi-1", "inv-1"]]);
@@ -141,8 +141,8 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
     ).toBeNull();
   });
 
-  it("stays null: (d) PRE_TAX mode", () => {
-    expect(partitionInvoiceLines([draft([cola, fee])], facts([colaLine], true))).toBeNull();
+  it("keeps the fee whatever the discount mode (W-989: the old rule (iv) is gone; the facts carry no mode)", () => {
+    expect(partitionInvoiceLines([draft([cola, fee])], facts([colaLine]))).toEqual(MAP);
   });
 
   // R-1640 M1: (e) must be null from `orderLineTest` ALONE, with rules (ii) and (iii) both true. Here every live custom

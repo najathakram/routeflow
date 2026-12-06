@@ -1,6 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest } from "@routeflow/pricing";
-import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
@@ -34,8 +33,7 @@ type ResyncItem = NsfLineFacts & {
 type ResyncInvoice = { id: string; status?: string; items?: ResyncItem[] };
 
 /**
- * B1659 PR-K (quick-1430): what the fee rule reads of the order. `lines` are ALL its lines, cancelled ones too; `preTax`
- * is the order's discount mode. The reach judge and the writer both build it from the SAME post-edit read.
+ * B1659 PR-K (quick-1430): what the fee rule reads of the order. `lines` are ALL its lines, cancelled ones too. The reach judge and the writer both build it from the SAME post-edit read.
  */
 export type KeepFacts = {
   lines: ReadonlyArray<{
@@ -45,23 +43,19 @@ export type KeepFacts = {
     status?: string;
     invoicedQty?: unknown;
   }>;
-  preTax: boolean;
 };
-
-/** B1659 PR-K (iv): the document's discount mode is PRE_TAX (dark today). The ONE mode read of the fee rule. */
-export const isPreTaxDoc = (doc: DiscountModeDoc): boolean => discountModeOf(doc) === "PRE_TAX";
 
 /**
  * B1659 PR-K: the hand-added fee lines a restate KEEPS (INV-1 (a): they are not order lines): an unlinked, non-NSF line
  * that fails `orderLineTest`, when ALL hold. (i) it sits on a DRAFT; (ii) every live custom order line is linked by a
  * line on a live invoice (a renamed one, B1138, stays loud); (iii) the counts are clean (linked billed qty equals invoicedQty on
- * every live line, and no cancelled line with invoicedQty > 0 lacks a linked line); (iv) the mode is not PRE_TAX.
+ * every live line, and no cancelled line with invoicedQty > 0 lacks a linked line). The discount mode is not read (W-989).
  */
 export function keptFeeLines(
   invoices: ResyncInvoice[],
   facts?: KeepFacts,
 ): (it: ResyncItem, inv: ResyncInvoice) => boolean {
-  if (!facts || facts.preTax) return () => false;
+  if (!facts) return () => false;
   const live = facts.lines.filter((l) => l.status !== "CANCELLED");
   const billed = new Map<string, number>();
   for (const inv of invoices)
@@ -206,7 +200,7 @@ export async function loadResyncInputs(
   );
   let all = loose ? await readOrder() : null;
   if (loose && !all) return null;
-  const facts: KeepFacts | undefined = all && { lines: all.lineItems, preTax: isPreTaxDoc(all) };
+  const facts: KeepFacts | undefined = all && { lines: all.lineItems };
   // Partition lines to invoices; null = unclean (untracked or shared line) -> bail.
   const invoiceByLine = partitionInvoiceLines(invoices, facts);
   if (!invoiceByLine) return null;
@@ -222,7 +216,7 @@ export async function loadResyncInputs(
 
 /**
  * B1659 PR-K: the fee rows of the order's sole DRAFT the pre-delivery reconcile (B1661) keeps, by the SAME rule and
- * facts as the partition above (rule (i) to (iv)); empty when nothing vouches for them.
+ * facts as the partition above (rule (i) to (iii)); empty when nothing vouches for them.
  */
 export async function handFeeIds(
   db: any,
@@ -245,6 +239,6 @@ export async function handFeeIds(
     select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
   });
   const inv = { id: draft.id, status: draft.status, items };
-  const kept = keptFeeLines([inv], { lines, preTax: isPreTaxDoc(order) });
+  const kept = keptFeeLines([inv], { lines });
   return items.filter((it: any) => kept(it, inv)).map((it: any) => it.id);
 }

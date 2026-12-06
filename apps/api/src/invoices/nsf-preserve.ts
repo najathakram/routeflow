@@ -1,5 +1,5 @@
 import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing"; // discount-source: exempt (takes the ORDER mode from its caller; loads only invoice items)
-import { keptFeeTotals } from "./stored-tax-state";
+import { judgedTotalsOf, keptFeeTotals, type StoredTaxLine } from "./stored-tax-state";
 import { isNsfLine } from "./nsf-line";
 
 /**
@@ -15,13 +15,31 @@ import { isNsfLine } from "./nsf-line";
  * Callers delete with `keepIds` excluded and add `keptSubtotal` to the rebuilt subtotal and `keptTax` to the rebuilt
  * tax AFTER the order's own tax proration (neither enters the order-proportion tax share).
  */
+export type KeptLines = {
+  keepIds: string[];
+  keptSubtotal: number;
+  keptTax: number;
+  /** The kept rows as stored (NSF and hand-added fees), for the one stale-check sum (`restatedTaxOf`). */
+  keptRows: StoredTaxLine[];
+  feeCount: number;
+};
+
+/** Nothing kept yet: the per-draft placeholder `rebuildSiblingDrafts` fills in. */
+export const NO_KEPT: KeptLines = {
+  keepIds: [],
+  keptSubtotal: 0,
+  keptTax: 0,
+  keptRows: [],
+  feeCount: 0,
+};
+
 export async function keptLines(
   db: any,
   invoiceId: string,
   feeIds: readonly string[],
   isTaxExempt: boolean,
-  discountBase: DiscountTaxBase, // the ORDER's mode (SA-1141 R4); a kept fee exists only when it is not PRE_TAX
-): Promise<{ keepIds: string[]; keptSubtotal: number; keptTax: number }> {
+  discountBase: DiscountTaxBase, // the ORDER's mode (SA-1141 R4); the fee's own tax is the same in both modes (no discount)
+): Promise<KeptLines> {
   const items: Array<Record<string, any>> = await db.invoiceItem.findMany({
     where: { invoiceId },
     select: {
@@ -40,5 +58,27 @@ export async function keptLines(
     keepIds: [...nsf, ...fees].map((it) => it.id),
     keptSubtotal: roundMoney(nsf.reduce((n, it) => n + Number(it.subtotal), 0) + feeSum.subtotal),
     keptTax: feeSum.tax,
+    keptRows: [...nsf, ...fees] as StoredTaxLine[],
+    feeCount: fees.length,
   };
+}
+
+/**
+ * W-989: the tax a restate writes for a draft that KEEPS a hand-added fee under PRE_TAX: the stale check's own sum
+ * (`judgedTotalsOf`) over the rebuilt rows plus the kept rows, under the draft's stored discount, so the next edit
+ * never reads the draft as stale. null when it does not apply (LEGACY, or no hand-added fee kept): the caller's own tax stands.
+ */
+export function restatedTaxOf(
+  rebuilt: ReadonlyArray<StoredTaxLine>,
+  kept: Pick<KeptLines, "keptRows" | "feeCount">,
+  o: { discount: unknown; isTaxExempt: boolean; discountBase: DiscountTaxBase },
+): number | null {
+  if (!(o.discountBase === "PRE_TAX" && kept.feeCount > 0)) return null;
+  const opts = {
+    discount: 0,
+    shipping: 0,
+    isTaxExempt: o.isTaxExempt,
+    discountBase: o.discountBase,
+  };
+  return judgedTotalsOf([...rebuilt, ...kept.keptRows], opts, o.discount).tax;
 }

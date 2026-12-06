@@ -10,8 +10,7 @@ import type { MismatchCode } from "@routeflow/pricing";
 import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
-import { isPreTaxDoc, partitionInvoiceLines, type KeepFacts } from "./resync-plan";
-// discount-source: exempt (isPreTaxDoc reads invoices[0].order.createdAt, selected at the loader below)
+import { partitionInvoiceLines, type KeepFacts } from "./resync-plan";
 
 /**
  * B1659 (panel decision 2026-12-04, O2 AMENDED): the ONE home of "can an order write reach the order's invoices?".
@@ -87,7 +86,6 @@ function reachOf(
   invoices: ReachArgs,
   liveLines: LiveLines,
   heldLines: ReadonlyArray<ReachLine>,
-  preTax = false,
 ): ReachAnswer {
   if (invoices.length === 0) return { reach: "NO_INVOICE" };
   const isOrderLine = liveOrderLineTest(liveLines);
@@ -95,7 +93,7 @@ function reachOf(
     (i.items ?? []).some((it) => !it.orderItemId && isOrderLine(it)),
   );
   if (!shouldSkipInPlaceResync(heldLines)) {
-    if (partitionInvoiceLines(invoices as never, { lines: liveLines, preTax }) !== null)
+    if (partitionInvoiceLines(invoices as never, { lines: liveLines }) !== null)
       return { reach: "REACHES" };
     // The writer bails: on an unlinked line (a hand-added fee line counts here unless it is on a DRAFT whose counts are
     // clean, PR-K, quick-1430), or a line two invoices bill.
@@ -181,8 +179,7 @@ export async function orderInvoiceReach(
     where: { orderId },
     select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
   });
-  const preTax = isPreTaxDoc({ createdAt: (invoices[0] as any).order?.createdAt });
-  return judgeOrderInvoiceReach(invoices, lines, heldLines, preTax);
+  return judgeOrderInvoiceReach(invoices, lines, heldLines);
 }
 
 /** Box 3 (owner queue, recommended texts shipped): the edit refusal in the words of whoever made the edit. */
