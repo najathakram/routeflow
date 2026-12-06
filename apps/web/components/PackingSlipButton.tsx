@@ -26,7 +26,8 @@ export function PackingSlipButton({
   const perms = useMyPermissions(user?.id, { enabled: !!user });
   const slips = usePackingSlips();
   const { toast } = useToast();
-  if (!mayPrintPackingSlip(perms.data) || (!orderId && !invoiceId)) return null;
+  if (!mayPrintPackingSlip(perms.data, invoiceId ? "invoice" : "order") || (!orderId && !invoiceId))
+    return null;
 
   const what = invoiceId ? "invoice" : "order";
   const print = async () => {

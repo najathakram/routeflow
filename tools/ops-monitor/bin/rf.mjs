@@ -1214,13 +1214,15 @@ export function auditFromSnapshot(snap) {
     ownerQueue: {
       open: q.filter((o) => (o.state ?? "open") === "open").length,
       booked: q.filter((o) => o.state === "booked").length,
-      answered: (snap.answeredRecently ?? []).length,
+      answered: (snap.answeredRecently ?? []).filter(
+        (a) => !DONE_STATUSES.includes((snap.items ?? []).find((i) => i.id === a.id)?.status),
+      ).length,
     },
     untrackedPrs: {
       open: (prs.open ?? []).filter((p) => !p.item).length,
       merged: (prs.merged ?? []).filter((p) => !p.item).length,
     },
-    bugs: { total: (snap.bugs ?? []).length, byFix: tally(snap.bugs ?? [], (b) => b.fix) },
+    bugs: { total: (snap.bugs ?? []).length, byFix: tally(snap.bugs ?? [], (b) => b.fix?.state) },
   };
 }
 
@@ -1228,7 +1230,8 @@ export function auditFromSnapshot(snap) {
 export function auditFromState(state) {
   const items = [...state.items.values()];
   const queue = items.filter((i) => i.tags?.includes("owner-queue") && i.status !== "dropped");
-  const answered = queue.filter((i) => i.answeredAt).length;
+  const answered = queue.filter((i) => i.answeredAt && !DONE_STATUSES.includes(i.status)).length;
+  const unanswered = queue.filter((i) => !i.answeredAt).length;
   return {
     source: "events",
     at: state.lastEventAt ? new Date(state.lastEventAt).toISOString() : null,
@@ -1242,7 +1245,7 @@ export function auditFromState(state) {
         !i.tags?.includes("problem") &&
         !i.tags?.includes("owner-ask"),
     ).length,
-    ownerQueue: { open: queue.length - answered, booked: 0, answered },
+    ownerQueue: { open: unanswered, booked: 0, answered },
     untrackedPrs: null,
     bugs: null,
   };

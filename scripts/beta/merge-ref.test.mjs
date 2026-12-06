@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mergeCommit } from "./merge-ref.mjs";
 import { runLine } from "./post.mjs";
-import { gateLine, betaOf, ghAvailable } from "./test-util.mjs";
+import { ALL_ENGINES, engineGap, gateLine, betaOf } from "./test-util.mjs";
 
 const H = "a".repeat(40);
 const M = "b".repeat(40);
@@ -32,10 +32,13 @@ test("a PR with no merge ref (a conflict) falls back to its head and says so", (
     kind: "head",
   });
 });
-test(
-  "the BETA line carries the merge sha after the viewports and still counts at the PR head",
-  { skip: !ghAvailable() },
-  () => {
+for (const engine of ALL_ENGINES) {
+  const gap = engineGap(engine);
+  if (gap) {
+    test(`BETA line gate case [${engine}]: engine present`, () => assert.fail(gap));
+    continue;
+  }
+  test(`the BETA line carries the merge sha after the viewports and still counts at the PR head [${engine}]`, () => {
     const l = runLine({
       n: 5108,
       head: H,
@@ -45,11 +48,14 @@ test(
     });
     assert.match(l, /· merge bbbbbbbbbb · PASS$/);
     const at = (line) =>
-      gateLine({
-        number: 5108,
-        head: H,
-        comments: [{ body: line, createdAt: "2026-12-05T00:00:00Z" }],
-      });
+      gateLine(
+        {
+          number: 5108,
+          head: H,
+          comments: [{ body: line, createdAt: "2026-12-05T00:00:00Z" }],
+        },
+        engine,
+      );
     assert.equal(betaOf(at(l)), 1);
-  },
-);
+  });
+}
