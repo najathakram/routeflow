@@ -46,12 +46,19 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const po = data as PurchaseOrder | undefined;
   const receive = useReceivePurchaseOrder();
   const { data: lineRows } = useProductsByIds((po?.items ?? []).map((i) => i.productId));
-  // One key per page open. It rotates only after a receipt that definitely saved nothing (a 400/409 refusal, or a
-  // lost response whose refetch shows nothing landed AND the clerk then changed an entry: a new body under the old
-  // key is refused by the server, po-receipt-writer.ts:112-125). A lost response keeps key and body so an
-  // unchanged Confirm replays safely (inventory.service.ts:1931 returns the saved PO).
+  // One key per page open. It rotates only after a definitive refusal (a 400/409 that saved nothing). After a lost
+  // response or a 5xx the receipt is frozen and locked: Retry sends the identical body under the same key, so the
+  // server applies it once (a different body under the key is a 409, po-receipt-writer.ts:112-125; the same body
+  // replays, inventory.service.ts:1931).
   const submittingRef = React.useRef(false); // set synchronously: a double-click never posts twice
-  const keyRef = React.useRef<{ key: string; body: string | null }>({ key: newKey(), body: null });
+  const keyRef = React.useRef({ key: newKey() });
+  // The receipt as sent, kept after a lost response so Retry sends exactly this body under exactly this key.
+  const frozenRef = React.useRef<{
+    body: ReturnType<typeof buildReceiveBody>;
+    key: string;
+    before: Map<string, number>;
+  } | null>(null);
+  const [unsure, setUnsure] = React.useState(false); // lost response / 5xx: locked until a definitive answer
   const [entries, setEntries] = React.useState<Record<string, ReceiveEntry>>({});
   const [notes, setNotes] = React.useState("");
   const [vendorReference, setVendorReference] = React.useState("");
@@ -189,38 +196,33 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     return { created: false };
   };
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (blocked || submittingRef.current || checking || saved) return;
-    submittingRef.current = true;
-    const body = buildReceiveBody(lines, list, { notes, vendorReference });
-    const sent = JSON.stringify(body);
-    // Not-committed case (the lost response did not save): a changed body needs a new key.
-    if (keyRef.current.body !== null && keyRef.current.body !== sent) keyRef.current.key = newKey();
-    keyRef.current.body = sent;
-    const before = new Map(po.items.map((i) => [i.id, Number(i.qtyReceived ?? 0)]));
+  const send = (sent: NonNullable<typeof frozenRef.current>) => {
     const done = () => {
       toast({ title: "Purchase order received.", variant: "success" });
       leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
     };
     receive.mutate(
-      { id, idempotencyKey: keyRef.current.key, ...body },
+      { id, idempotencyKey: sent.key, ...sent.body },
       {
         onSuccess: done, // any 200 for this key (there is no replayed flag); the page then leaves
         onError: async (err) => {
-          submittingRef.current = false; // a failed post may be retried (key rules below)
+          submittingRef.current = false;
           const res = (err as { response?: { status?: number; data?: { code?: string } } })
             ?.response;
           const status = res?.status;
           if (status === 409 && res?.data?.code === "IDEMPOTENCY_KEY_CONFLICT") {
             // The key was used by a receipt that DID save: never re-post.
+            frozenRef.current = null;
+            setUnsure(false);
             setSaved(true);
             void refetch();
             return;
           }
           if (status && status < 500) {
-            // Definitive refusal, nothing committed: a new key, show the order as it is now.
-            keyRef.current = { key: newKey(), body: null };
+            // Definitive refusal, nothing committed: a new key, unlock, show the order as it is now.
+            keyRef.current = { key: newKey() };
+            frozenRef.current = null;
+            setUnsure(false);
             toast({
               title: genericToastCopy(
                 err,
@@ -231,13 +233,22 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             void refetch();
             return;
           }
-          // No response (timeout, dropped connection) or a 5xx: the receipt may have saved. Lock, look, decide.
+          // No response (timeout, dropped connection) or a 5xx: the receipt may have saved. Freeze the receipt
+          // and lock; the only action left is Retry (same body, same key). The refetch can only prove it saved.
+          frozenRef.current = sent;
+          setUnsure(true);
           setChecking(true);
           try {
-            const fresh = (await refetch())?.data as PurchaseOrder | undefined;
-            const landed = (fresh?.items ?? []).some(
-              (i) => Number(i.qtyReceived ?? 0) > (before.get(i.id) ?? 0),
-            );
+            const r = (await refetch()) as
+              { isError?: boolean; status?: string; data?: unknown } | undefined;
+            // A failed refetch hands back the cached order: that says nothing, so it never counts.
+            const ok = !!r && r.isError !== true && r.status !== "error";
+            const fresh = r?.data as PurchaseOrder | undefined;
+            const landed =
+              ok &&
+              (fresh?.items ?? []).some(
+                (i) => Number(i.qtyReceived ?? 0) > (sent.before.get(i.id) ?? 0),
+              );
             if (landed) done();
           } finally {
             setChecking(false);
@@ -246,7 +257,25 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       },
     );
   };
-  const locked = checking || saved;
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingRef.current || checking || saved) return;
+    if (frozenRef.current) {
+      // Retry: the identical frozen receipt, never what is on screen now.
+      submittingRef.current = true;
+      send(frozenRef.current);
+      return;
+    }
+    if (blocked) return;
+    submittingRef.current = true;
+    send({
+      body: buildReceiveBody(lines, list, { notes, vendorReference }),
+      key: keyRef.current.key,
+      before: new Map(po.items.map((i) => [i.id, Number(i.qtyReceived ?? 0)])),
+    });
+  };
+  const locked = unsure || saved;
 
   return (
     <form
@@ -418,9 +447,10 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </div>
       </fieldset>
 
-      {checking && (
+      {unsure && (
         <p role="status" className="text-right text-xs text-navy/70">
-          Checking whether the receipt was saved…
+          We couldn&apos;t confirm this receipt. Retry sends the same receipt and never posts it
+          twice.
         </p>
       )}
       {saved && (
@@ -431,7 +461,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           </Link>
         </p>
       )}
-      {blocked && (
+      {blocked && !unsure && (
         <p data-testid="confirm-reason" className="text-right text-xs text-navy/70">
           {blocked}
         </p>
@@ -440,8 +470,12 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         <Button type="button" variant="secondary" onClick={() => router.push(back)}>
           Cancel
         </Button>
-        <Button type="submit" loading={receive.isPending} disabled={blocked !== null || locked}>
-          Confirm receipt
+        <Button
+          type="submit"
+          loading={receive.isPending}
+          disabled={unsure ? checking : blocked !== null || saved}
+        >
+          {unsure ? "Retry" : "Confirm receipt"}
         </Button>
       </div>
     </form>

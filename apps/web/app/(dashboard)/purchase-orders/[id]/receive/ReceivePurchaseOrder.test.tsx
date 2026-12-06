@@ -95,6 +95,8 @@ const show = () =>
 const plainPo = po;
 beforeEach(() => {
   jest.clearAllMocks();
+  post.mockReset(); // clearAllMocks keeps queued once-values from an earlier test
+  refetch.mockReset();
   po = plainPo;
   refetch.mockImplementation(async () => ({ data: po }));
 });
@@ -110,11 +112,9 @@ describe("ReceivePurchaseOrder", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled(),
-    );
-    // The first try failed; the clerk retries the same page: the SAME key, so the server applies it once.
-    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+    // The first try was lost; Retry sends the same receipt under the SAME key, so the server applies it once.
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 
     const [url, body, cfg] = post.mock.calls[0];
@@ -341,52 +341,100 @@ describe("ReceivePurchaseOrder", () => {
   });
 
   describe("a receipt that may or may not have been saved (Idempotency-Key)", () => {
+    const LOCKED =
+      "We couldn't confirm this receipt. Retry sends the same receipt and never posts it twice.";
     const keyOf = (n: number) => post.mock.calls[n][2].headers["Idempotency-Key"];
-    const confirm = async (n: number) => {
-      fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    const click = async (name: string, n: number) => {
+      fireEvent.click(screen.getByRole("button", { name }));
       await waitFor(() => expect(post).toHaveBeenCalledTimes(n));
     };
-    const unlocked = () =>
-      waitFor(() => expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled());
+    const confirm = (n: number) => click("Confirm receipt", n);
+    const retry = (n: number) => click("Retry", n);
+    const retryReady = () =>
+      waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
     const landed = () => ({
       ...plainPo,
       status: "RECEIVED",
       items: [{ ...plainPo.items[0], qtyReceived: "10" }],
     });
 
-    it("lost response, refetch shows it saved: lock while checking, then redirect, no second POST", async () => {
+    it("lost response, refetch shows it saved: locked with the fixed line, then redirect, no second POST", async () => {
       post.mockRejectedValueOnce(new Error("timeout"));
       let release: (v: unknown) => void = () => {};
       refetch.mockImplementationOnce(() => new Promise((r) => (release = r)));
       show();
       await confirm(1);
-      expect(
-        await screen.findByText("Checking whether the receipt was saved…"),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
+      expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
       expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
       release({ data: landed() });
       await waitFor(() => expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
       expect(post).toHaveBeenCalledTimes(1);
     });
 
-    it("lost response, refetch shows it did not save: an unchanged Confirm reuses the key", async () => {
+    it("(a) lost response, the refetch fails, then Retry: the identical body under the same key", async () => {
       post.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ data: {} });
+      refetch.mockImplementationOnce(async () => ({
+        isError: true,
+        status: "error",
+        data: landed(),
+      }));
       show();
+      fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "2" } });
       await confirm(1);
-      await unlocked();
-      await confirm(2);
+      await retryReady();
+      // a failed refetch hands back cached data: it must not read as "saved" nor unlock
+      expect(screen.getByText(LOCKED)).toBeInTheDocument();
+      expect(push).not.toHaveBeenCalled();
+      await retry(2);
+      expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1]);
       expect(keyOf(1)).toBe(keyOf(0));
     });
 
-    it("lost response, not saved, then an edit: a new key (nothing was committed)", async () => {
+    it("a refetch that works and shows nothing saved still only offers Retry, same body and key", async () => {
       post.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ data: {} });
       show();
       await confirm(1);
-      await unlocked();
-      fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "6" } });
-      await confirm(2);
-      expect(keyOf(1)).not.toBe(keyOf(0));
+      await retryReady();
+      expect(screen.queryByRole("button", { name: "Confirm receipt" })).toBeNull();
+      await retry(2);
+      expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1]);
+      expect(keyOf(1)).toBe(keyOf(0));
+    });
+
+    it("(b) lost response, then an edit attempt: every input is disabled and the value stays", async () => {
+      post.mockRejectedValueOnce(new Error("timeout"));
+      show();
+      await confirm(1);
+      await retryReady();
+      for (const label of ["Arriving Widget", "Damaged Widget", "Notes", "Supplier reference"]) {
+        expect(screen.getByLabelText(label)).toBeDisabled();
+      }
+      await userEvent.type(screen.getByLabelText("Arriving Widget"), "6"); // a disabled input takes no typing
+      expect((screen.getByLabelText("Arriving Widget") as HTMLInputElement).value).toBe("10");
+    });
+
+    it("a 5xx is treated like a lost response", async () => {
+      post.mockRejectedValueOnce({ response: { status: 503 } });
+      show();
+      await confirm(1);
+      expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+    });
+
+    it("Retry answered by a plain 409 unlocks with a new key", async () => {
+      post
+        .mockRejectedValueOnce(new Error("timeout"))
+        .mockRejectedValueOnce({ response: { status: 409, data: { message: "x" } } })
+        .mockResolvedValueOnce({ data: {} });
+      show();
+      await confirm(1);
+      await retryReady();
+      await retry(2);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled(),
+      );
+      await confirm(3);
+      expect(keyOf(2)).not.toBe(keyOf(0));
     });
 
     it("IDEMPOTENCY_KEY_CONFLICT: says it was already saved, links to the order, never re-posts", async () => {
@@ -411,7 +459,9 @@ describe("ReceivePurchaseOrder", () => {
         .mockResolvedValueOnce({ data: {} });
       show();
       await confirm(1);
-      await unlocked();
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled(),
+      );
       await confirm(2);
       expect(keyOf(1)).not.toBe(keyOf(0));
     });
