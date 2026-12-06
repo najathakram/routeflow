@@ -54,24 +54,31 @@ export function useServerColumnStore(screenId: ListScreenId): ColumnStore {
   const key = listPrefKey(screenId);
   const [picked, setPicked] = React.useState<string[] | null>(null);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  React.useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
-  // Shows at once; the write waits 400 ms so a run of toggles is one PATCH. A failed write keeps the
-  // local choice for this visit (the next read of the preferences shows what the server holds).
-  const save = React.useCallback(
+  const pending = React.useRef<string[] | null>(null);
+  const write = React.useCallback(
     (hidden: string[]) => {
-      setPicked(hidden);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => {
-        mutate({ [key]: JSON.stringify({ v: 1, hidden, views: [] }) }, { onError: () => {} });
-      }, 400);
+      mutate({ [key]: JSON.stringify({ v: 1, hidden, views: [] }) }, { onError: () => {} });
     },
     [key, mutate],
   );
+  // Leaving the page sends the last choice at once instead of dropping it.
+  const flush = React.useRef<() => void>(() => {});
+  flush.current = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const hidden = pending.current;
+    pending.current = null;
+    if (hidden) write(hidden);
+  };
+  React.useEffect(() => () => flush.current(), []);
+  // Shows at once; the write waits 400 ms so a run of toggles is one PATCH. A failed write keeps the
+  // local choice for this visit (the next read of the preferences shows what the server holds).
+  const save = React.useCallback((hidden: string[]) => {
+    setPicked(hidden);
+    pending.current = hidden;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => flush.current(), 400);
+  }, []);
   const stored = prefs.data?.[key];
   return React.useMemo(
     () => ({ value: picked ? { v: 1, hidden: picked, views: [] } : stored, save }),

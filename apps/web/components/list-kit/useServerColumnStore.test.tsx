@@ -43,4 +43,16 @@ describe("useServerColumnStore (W-1374 P-61c)", () => {
     );
     expect(result.current.value).toEqual({ v: 1, hidden: ["phone"], views: [] });
   });
+
+  it("leaving the page sends the pending choice once, with the latest value", () => {
+    const { result, unmount } = renderHook(() => useServerColumnStore("invoices"));
+    act(() => result.current.save(["email"]));
+    act(() => result.current.save(["phone"]));
+    expect(mutate).not.toHaveBeenCalled();
+    unmount();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate.mock.calls[0][0]).toEqual({
+      "list.invoices": '{"v":1,"hidden":["phone"],"views":[]}',
+    });
+  });
 });
