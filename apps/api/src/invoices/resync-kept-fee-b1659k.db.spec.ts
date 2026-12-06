@@ -8,6 +8,13 @@
  * approved by `assertTestTenant`, deleted in FK order in afterAll. Dummy figures only.
  */
 
+let mockPreTaxFrom: Date | null = null; // W-989: the PRE_TAX block sets a past instant (the real constant is dark on this base)
+jest.mock("@routeflow/pricing", () => ({
+  ...jest.requireActual("@routeflow/pricing"),
+  get DISCOUNT_PRE_TAX_FROM() {
+    return mockPreTaxFrom;
+  },
+}));
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
     getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
@@ -169,7 +176,7 @@ describeDb(
      */
     async function seed(
       label: string,
-      o: { status?: string; exempt?: boolean; orderStatus?: string } = {},
+      o: { status?: string; exempt?: boolean; orderStatus?: string; discount?: number } = {},
     ) {
       seq += 1;
       const slug = assertTestTenant(
@@ -195,12 +202,22 @@ describeDb(
         data: { tenantId, name: `p ${label}`, unit: "each", pricePerUnit: 10 },
       });
       const exempt = o.exempt === true;
+      const D = o.discount ?? 0;
+      const mode = mockPreTaxFrom ? "PRE_TAX" : "LEGACY_POST_TAX";
+      const head = sumInvoiceTotals(
+        [
+          { subtotal: 100, taxRate: 0.08 },
+          { subtotal: 10, taxRate: 0.08 },
+        ],
+        { discount: D, shipping: 0, isTaxExempt: exempt, discountBase: mode },
+      );
       const order = await prisma.order.create({
         data: {
           tenantId,
           customerId: customer.id,
           status: (o.orderStatus ?? "DELIVERED") as any,
           subtotal: 100,
+          discountAmount: D,
           tax: exempt ? 0 : 8,
           total: exempt ? 100 : 108,
         },
@@ -224,8 +241,9 @@ describeDb(
           invoiceNumber: `INV-K-${RUN}-${seq}`,
           status: (o.status ?? "DRAFT") as any,
           subtotal: 110,
-          taxAmount: exempt ? 0 : 8.8,
-          total: exempt ? 110 : 118.8,
+          discount: D,
+          taxAmount: head.tax,
+          total: head.total,
         },
       });
       const goods = await prisma.invoiceItem.create({
@@ -260,15 +278,28 @@ describeDb(
         goods,
         fee,
         exempt,
+        discount: D,
       };
     }
 
     /** The order side of an edit, 10 -> 12 units: subtotal 120, tax 9.60 (0 for an exempt customer). */
-    async function editQtyTo12(s: { orderId: string; lineId: string; exempt: boolean }) {
+    async function editQtyTo12(s: {
+      orderId: string;
+      lineId: string;
+      exempt: boolean;
+      discount?: number;
+    }) {
       await prisma.orderItem.update({ where: { id: s.lineId }, data: { qty: 12, subtotal: 120 } });
+      const D = s.discount ?? 0;
+      const o = sumInvoiceTotals([{ subtotal: 120, taxRate: 0.08 }], {
+        discount: D,
+        shipping: 0,
+        isTaxExempt: s.exempt,
+        discountBase: mockPreTaxFrom ? "PRE_TAX" : "LEGACY_POST_TAX",
+      });
       await prisma.order.update({
         where: { id: s.orderId },
-        data: { subtotal: 120, tax: s.exempt ? 0 : 9.6, total: s.exempt ? 120 : 129.6 },
+        data: { subtotal: 120, discountAmount: D, tax: o.tax, total: o.total },
       });
     }
 
@@ -279,69 +310,112 @@ describeDb(
       return [inv.subtotal, inv.taxAmount, inv.total].map((v) => Number(v).toFixed(2));
     };
 
-    it("K-4 (money) 100 at 8% plus a fee 10 at 8%, edited to 120: 130 / 10.40 / 140.40, the fee row kept", async () => {
-      const s = await seed("k4");
-      await editQtyTo12(s);
-      const updated: any = await resync(s);
-      // Wrong value today: null (the restate bails on the fee line, nothing is written). The NSF-path maths
-      // would give 130.00 / 9.60 / 139.60: the fee's own tax lost.
-      expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]);
-      expect(await figures(s.invoiceId)).toEqual(["130.00", "10.40", "140.40"]);
-      const fee = await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } });
-      expect(fee).not.toBeNull(); // the SAME row, not deleted and re-created
-      expect(Number(fee!.subtotal)).toBe(10);
-      const goods = await prisma.invoiceItem.findFirstOrThrow({
-        where: { invoiceId: s.invoiceId, orderItemId: s.lineId },
+    for (const mode of ["LEGACY_POST_TAX", "PRE_TAX"] as const) {
+      describe(`mode ${mode}`, () => {
+        beforeEach(() => {
+          mockPreTaxFrom = mode === "PRE_TAX" ? new Date(0) : null; // the mode is read off createdAt: now
+        });
+        afterEach(() => {
+          mockPreTaxFrom = null;
+        });
+        it("K-4 (money) 100 at 8% plus a fee 10 at 8%, edited to 120: 130 / 10.40 / 140.40, the fee row kept", async () => {
+          const s = await seed("k4");
+          await editQtyTo12(s);
+          const updated: any = await resync(s);
+          // Wrong value today: null (the restate bails on the fee line, nothing is written). The NSF-path maths
+          // would give 130.00 / 9.60 / 139.60: the fee's own tax lost.
+          expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]);
+          expect(await figures(s.invoiceId)).toEqual(["130.00", "10.40", "140.40"]);
+          const fee = await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } });
+          expect(fee).not.toBeNull(); // the SAME row, not deleted and re-created
+          expect(Number(fee!.subtotal)).toBe(10);
+          const goods = await prisma.invoiceItem.findFirstOrThrow({
+            where: { invoiceId: s.invoiceId, orderItemId: s.lineId },
+          });
+          expect(Number(goods.subtotal)).toBe(120);
+          const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineId } });
+          expect(Number(line.invoicedQty)).toBe(12);
+        }, 60_000);
+
+        it("K-5 a tax-exempt customer: the fee's tax is 0, the same as the editor's own save", async () => {
+          const s = await seed("k5", { exempt: true });
+          await editQtyTo12(s);
+          const updated: any = await resync(s);
+          expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]); // today: null
+          expect(await figures(s.invoiceId)).toEqual(["130.00", "0.00", "130.00"]);
+          expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
+        }, 60_000);
+
+        it("K-6 idempotence: an unchanged order with a fee is rebuilt to sumInvoiceTotals over the final rows", async () => {
+          const s = await seed("k6");
+          const updated: any = await resync(s);
+          expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]); // today: null
+          const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+          const sum = sumInvoiceTotals(rows, {
+            discount: 0,
+            shipping: 0,
+            discountBase: mode,
+          });
+          const [subtotal, tax, total] = await figures(s.invoiceId);
+          expect(Math.abs(Number(subtotal) - sum.subtotal)).toBeLessThanOrEqual(0.01); // the B294 tolerance
+          expect(Math.abs(Number(tax) - sum.tax)).toBeLessThanOrEqual(0.01);
+          expect(Math.abs(Number(total) - sum.total)).toBeLessThanOrEqual(0.01);
+          expect([subtotal, tax, total]).toEqual(["110.00", "8.80", "118.80"]); // no drift on an unchanged order
+        }, 60_000);
+
+        it("K-7 a 10.00 discount with a kept fee at the goods rate: the restate equals the editor's own save", async () => {
+          const s = await seed("k7", { discount: 10 });
+          await editQtyTo12(s);
+          const updated: any = await resync(s);
+          expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]);
+          const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+          const sum = sumInvoiceTotals(rows, { discount: 10, shipping: 0, discountBase: mode });
+          const [subtotal, tax, total] = await figures(s.invoiceId);
+          // Observed: LEGACY 130.00 / 10.40 / 130.40 (the discount never touches tax); PRE_TAX 130.00 / 9.60 / 129.60.
+          expect([subtotal, tax, total]).toEqual(
+            mode === "PRE_TAX" ? ["130.00", "9.60", "129.60"] : ["130.00", "10.40", "130.40"],
+          );
+          expect([sum.subtotal, sum.tax, sum.total]).toEqual([130, Number(tax), Number(total)]);
+          expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
+        }, 60_000);
+
+        it("K-7g KNOWN GAP (W-989, owner policy pending): fee 10 at 2% + goods 120 at 8% + discount 10: the restate pins today's figure", async () => {
+          // PRE_TAX: the restate writes order tax 8.80 (discount on the order lines) + fee tax 0.20 = 9.00, while the editor's
+          // own save spreads the discount over the fee line too and writes 9.05. Whether a discount reduces a hand-added
+          // fee's base is an owner policy question; if it is ruled, THIS figure changes deliberately. LEGACY agrees (9.80).
+          const s = await seed("k7g", { discount: 10 });
+          await prisma.invoiceItem.update({ where: { id: s.fee.id }, data: { taxRate: 0.02 } });
+          await editQtyTo12(s);
+          const updated: any = await resync(s);
+          expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]);
+          const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+          const editor = sumInvoiceTotals(rows, { discount: 10, shipping: 0, discountBase: mode });
+          expect(await figures(s.invoiceId)).toEqual(
+            mode === "PRE_TAX" ? ["130.00", "9.00", "129.00"] : ["130.00", "9.80", "129.80"],
+          );
+          expect(editor.tax).toBe(mode === "PRE_TAX" ? 9.05 : 9.8);
+        }, 60_000);
+
+        it("K-9 a PAID sibling with a fee, order unchanged: no restate of the fee, the total unchanged, no credit created", async () => {
+          const s = await seed("k9", { status: "PAID" });
+          const updated = await resync(s);
+          expect(updated).toBeNull(); // rule (i): a fee on an issued invoice stays loud, nothing is written
+          expect(await figures(s.invoiceId)).toEqual(["110.00", "8.80", "118.80"]);
+          expect(await prisma.invoiceItem.count({ where: { invoiceId: s.invoiceId } })).toBe(2);
+          expect(await prisma.creditNote.count({ where: { tenantId: s.tenantId } })).toBe(0);
+        }, 60_000);
+
+        it("K-8 the pre-delivery reconcile (B1661): a hand-added fee on the DRAFT is kept with its tax, not deleted", async () => {
+          const s = await seed("k8", { orderStatus: "CONFIRMED" });
+          await editQtyTo12(s);
+          await tenantCtx.run(s.tenantId, () =>
+            invoices.reconcileOrderDraftInvoice(s.orderId, { basis: "order" }),
+          );
+          // Wrong value today: the fee row is deleted; the invoice holds 120.00 / 9.60 / 129.60.
+          expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
+          expect(await figures(s.invoiceId)).toEqual(["130.00", "10.40", "140.40"]);
+        }, 60_000);
       });
-      expect(Number(goods.subtotal)).toBe(120);
-      const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineId } });
-      expect(Number(line.invoicedQty)).toBe(12);
-    }, 60_000);
-
-    it("K-5 a tax-exempt customer: the fee's tax is 0, the same as the editor's own save", async () => {
-      const s = await seed("k5", { exempt: true });
-      await editQtyTo12(s);
-      const updated: any = await resync(s);
-      expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]); // today: null
-      expect(await figures(s.invoiceId)).toEqual(["130.00", "0.00", "130.00"]);
-      expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
-    }, 60_000);
-
-    it("K-6 idempotence: an unchanged order with a fee is rebuilt to sumInvoiceTotals over the final rows", async () => {
-      const s = await seed("k6");
-      const updated: any = await resync(s);
-      expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]); // today: null
-      const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
-      const sum = sumInvoiceTotals(rows, {
-        discount: 0,
-        shipping: 0,
-        discountBase: "LEGACY_POST_TAX",
-      });
-      const [subtotal, tax, total] = await figures(s.invoiceId);
-      expect(Math.abs(Number(subtotal) - sum.subtotal)).toBeLessThanOrEqual(0.01); // the B294 tolerance
-      expect(Math.abs(Number(tax) - sum.tax)).toBeLessThanOrEqual(0.01);
-      expect(Math.abs(Number(total) - sum.total)).toBeLessThanOrEqual(0.01);
-      expect([subtotal, tax, total]).toEqual(["110.00", "8.80", "118.80"]); // no drift on an unchanged order
-    }, 60_000);
-
-    it("K-9 a PAID sibling with a fee, order unchanged: no restate of the fee, the total unchanged, no credit created", async () => {
-      const s = await seed("k9", { status: "PAID" });
-      const updated = await resync(s);
-      expect(updated).toBeNull(); // rule (i): a fee on an issued invoice stays loud, nothing is written
-      expect(await figures(s.invoiceId)).toEqual(["110.00", "8.80", "118.80"]);
-      expect(await prisma.invoiceItem.count({ where: { invoiceId: s.invoiceId } })).toBe(2);
-      expect(await prisma.creditNote.count({ where: { tenantId: s.tenantId } })).toBe(0);
-    }, 60_000);
-
-    it("K-8 the pre-delivery reconcile (B1661): a hand-added fee on the DRAFT is kept with its tax, not deleted", async () => {
-      const s = await seed("k8", { orderStatus: "CONFIRMED" });
-      await editQtyTo12(s);
-      await tenantCtx.run(s.tenantId, () =>
-        invoices.reconcileOrderDraftInvoice(s.orderId, { basis: "order" }),
-      );
-      // Wrong value today: the fee row is deleted; the invoice holds 120.00 / 9.60 / 129.60.
-      expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
-      expect(await figures(s.invoiceId)).toEqual(["130.00", "10.40", "140.40"]);
-    }, 60_000);
+    }
   },
 );

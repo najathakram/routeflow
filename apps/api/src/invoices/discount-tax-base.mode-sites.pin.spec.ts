@@ -223,7 +223,6 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(inv)",
   ],
   // B1659 PR-K (quick-1430): the fee rule's PRE_TAX bail (iv) reads the ORDER's mode once, for the reach judge and the writer.
-  "apps/api/src/invoices/resync-plan.ts": ["discountModeOf(doc)"],
   "apps/api/src/invoices/stored-tax-state.ts": ["discountModeOf(invoice)"],
   // B1659 C1: Update from order prices a new line on the ORDER's own mode (the same call as the draft-from-order build).
   "apps/api/src/invoices/update-from-order.ts": ["discountModeOf(order)"],
