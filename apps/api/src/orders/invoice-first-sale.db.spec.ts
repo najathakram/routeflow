@@ -133,7 +133,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       ({
         customerId: customer.id,
         items,
-        deliveredNow: true,
+        deliveredNow: false,
         idempotencyKey: key,
         asDraft: true,
         ...extra,
@@ -208,7 +208,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.onHand()).toEqual([97, 98]);
   }, 120_000);
 
-  it("(2) a draft moves no stock: DRAFT order, DRAFT invoice billing every line, deliveredNow ignored", async () => {
+  it("(2) a draft moves no stock: DRAFT order, DRAFT invoice billing every line; asDraft with deliveredNow is a 400", async () => {
     const t = await seed();
     const key = `if1s7a-${randomUUID()}`;
     const invoice: any = await t.draft(key);
@@ -224,6 +224,13 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.onHand()).toEqual([100, 100]);
     const lines = await h.prisma.orderItem.findMany({ where: { orderId: order.id } });
     expect(lines.map((l) => Number(l.invoicedQty)).sort()).toEqual([2, 3]);
+    // 7b fix 4: a draft is never delivered on the spot: the pair is a 400 and writes nothing.
+    const bad = `if1s7b-${randomUUID()}`;
+    await expect(t.draft(bad, { deliveredNow: true })).rejects.toMatchObject({
+      status: 400,
+      response: { code: "ORDER_DRAFT_CANNOT_DELIVER_NOW" },
+    });
+    expect(await t.orders(bad)).toHaveLength(0);
   }, 60_000);
 
   it("(3) finalize promotes once (stock there), delivers, sends; the same key again resumes with no second row or send", async () => {

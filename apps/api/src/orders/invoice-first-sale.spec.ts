@@ -80,18 +80,19 @@ describe("draftInvoiceFirstSale", () => {
       ...extra,
     }) as never;
 
-  it("invoice-led + asDraft: createSale as a draft (never delivered or sent), under the keyed lock", async () => {
+  it("invoice-led + asDraft: createSale as a draft (never sent), under the keyed lock; a delivery asked for is createSale's to refuse", async () => {
     const o = fake();
     await draftInvoiceFirstSale(
       o as never,
-      dto({ asDraft: true, deliveredOn: "2026-01-01" }),
+      dto({ asDraft: true, deliveredNow: true, deliveredOn: "2026-01-01" }),
       user,
     );
+    // 7b fix 4: the draft is no longer made quietly "not delivered"; createSale answers asDraft + a delivery with its 400.
     expect(o.createSale.mock.calls[0][0]).toMatchObject({
       asDraft: true,
-      deliveredNow: false,
+      deliveredNow: true,
+      deliveredOn: "2026-01-01",
       send: false,
-      deliveredOn: undefined,
     });
     expect(withAdvisoryLock).toHaveBeenCalledWith(
       expect.objectContaining({ family: "invoice-first-sale", key: "t1:k1", mode: "wait" }),
