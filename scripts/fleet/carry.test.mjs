@@ -550,7 +550,7 @@ test("parity: more than two seats, and a newer FAIL by a seat that also has a PA
 {number: 5161, headRefOid: "${H}", statusCheckRollup: [], comments: ${JSON.stringify(comments)}} | gate`;
     const r = spawnSync("gh", ["api", "rate_limit", "--jq", prog], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
-    const jqV = Number(/ v=(d+)/.exec(r.stdout)[1]);
+    const jqV = Number(/ v=(\d+)/.exec(r.stdout)[1]);
     const gh = () =>
       lines
         .map((body, i) => JSON.stringify([i + 1, `2026-12-06T00:0${i}:00Z`, "MEMBER", body]))

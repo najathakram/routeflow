@@ -8,14 +8,9 @@
 // Need: tier 2 (tooling, trusted classifier) one read, any other tier two (read-rule.mjs marksNeeded upper bound).
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { checkCarry } from "./carry.mjs";
+import { checkCarry, newerFail } from "./carry.mjs";
 import { ghRun, loadConfig } from "./lib.mjs";
-import {
-  independentPasses,
-  multiVerdictComments,
-  readsAt,
-  readVerdictComments,
-} from "./verdicts.mjs";
+import { multiVerdictComments, readsAt, readVerdictComments } from "./verdicts.mjs";
 
 export { multiVerdictComments };
 
@@ -35,6 +30,9 @@ export function parseTrainList(text) {
       };
     });
 }
+
+/** Distinct reader names among the PASSes: the count gate-delta.jq calls v (not capped at two). */
+export const readCount = (passes) => new Set(passes.map((p) => p.seat)).size;
 
 export const needFor = (tier) => (Number(tier) === 2 ? 1 : 2);
 
@@ -100,7 +98,7 @@ export function rowFor({ gh, repo, entry, carryCheck }) {
       ci: rollup(v.statusCheckRollup),
       mergeState: v.mergeStateStatus,
       fails: at.fails.length,
-      verdictsAtHead: independentPasses(at.passes).length,
+      verdictsAtHead: readCount(at.passes),
       multi,
     };
     if (v.state === "OPEN" && row.verdictsAtHead < row.need && !row.fails) {
@@ -113,9 +111,15 @@ export function rowFor({ gh, repo, entry, carryCheck }) {
             !readsAt(verdicts, x.sha).fails.length,
         );
       row.from = old ? old.sha : null;
-      row.carry = row.from
-        ? carryCheck({ pr: entry.pr, from: row.from })
-        : { ok: false, why: "no earlier PASS" };
+      const nf = row.from ? newerFail(verdicts, row.from) : null;
+      row.carry = nf
+        ? {
+            ok: false,
+            why: `FAIL at ${nf.sha.slice(0, 10)} is newer than the PASS at ${row.from.slice(0, 10)}`,
+          }
+        : row.from
+          ? carryCheck({ pr: entry.pr, from: row.from })
+          : { ok: false, why: "no earlier PASS" };
     }
     return row;
   } catch (e) {

@@ -17,6 +17,19 @@ import { readsAt, readVerdictComments } from "./verdicts.mjs";
 
 export const TRAILER = /^Bookkeeping-Follow-Up:\s*pending\s*$/im;
 
+/**
+ * A FAIL at ANY sha that comes after the newest PASS at `from` (verdicts oldest first). Such a FAIL means the code
+ * reviewed at `from` was later rejected somewhere, so the PASS must not be repeated. Returns the FAIL or null.
+ */
+export function newerFail(verdicts, from) {
+  let lastPass = -1;
+  verdicts.forEach((v, i) => {
+    if (v.sha === from && v.verdict === "PASS") lastPass = i;
+  });
+  if (lastPass < 0) return null;
+  return verdicts.slice(lastPass + 1).find((v) => v.verdict === "FAIL") ?? null;
+}
+
 /** Pure rules. Returns { ok, why, passes }. verdicts: parsed comments for the PR, oldest first. */
 export function evaluateCarry({ from, head, verdicts, diffEmpty, message }) {
   const no = (why) => ({ ok: false, why, passes: [] });
@@ -27,6 +40,11 @@ export function evaluateCarry({ from, head, verdicts, diffEmpty, message }) {
   if (at.fails.length)
     return no(`FAIL at ${from.slice(0, 10)} by ${at.fails.map((v) => v.seat).join(", ")}`);
   if (!at.passes.length) return no(`no PASS verdict at ${from.slice(0, 10)}`);
+  const nf = newerFail(verdicts, from);
+  if (nf)
+    return no(
+      `FAIL at ${nf.sha.slice(0, 10)} by ${nf.seat} is newer than the PASS at ${from.slice(0, 10)}`,
+    );
   if (!diffEmpty) return no("diff of the PR's own files between --from and head is not empty");
   if (!TRAILER.test(String(message ?? "")))
     return no("head commit has no Bookkeeping-Follow-Up: pending trailer");
@@ -50,6 +68,17 @@ export const realGit = (args) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
+/** `git diff --quiet`: exit 0 clean, exit 1 differs (runner throws with status 1), anything else is an error. */
+export function quietDiffClean(git, from, head, files) {
+  try {
+    git(["diff", "--quiet", "--no-ext-diff", "--no-textconv", from, head, "--", ...files]);
+    return true;
+  } catch (e) {
+    if (e && e.status === 1) return false;
+    throw e;
+  }
+}
+
 /** Gathers the facts through gh and git (both injectable) and applies evaluateCarry. Never posts. */
 export function checkCarry({ gh, git = realGit, repo, pr, from }) {
   let head;
@@ -71,15 +100,21 @@ export function checkCarry({ gh, git = realGit, repo, pr, from }) {
   let diffEmpty = false;
   let message = "";
   try {
-    for (const ref of [`pull/${pr}/head`, from]) {
+    for (const ref of [`pull/${pr}/head`, from, "master"]) {
       try {
         git(["fetch", "-q", "origin", ref]);
       } catch {
         /* from may already be local; the diff below fails closed if not */
       }
     }
-    const files = prPaths(listFiles(gh, repo, pr));
-    diffEmpty = files.length > 0 && String(git(["diff", from, head, "--", ...files])).trim() === "";
+    // Own files: the PR files at the head AND the files changed up to `from` (so a partial revert of reviewed code is
+    // caught). Either list empty fails closed.
+    const mb = String(git(["merge-base", "origin/master", from])).trim();
+    const atFrom = String(git(["diff", "--name-only", mb, from]))
+      .split(/\r?\n/)
+      .filter(Boolean);
+    const files = [...new Set([...prPaths(listFiles(gh, repo, pr)), ...atFrom])];
+    diffEmpty = atFrom.length > 0 && files.length > 0 && quietDiffClean(git, from, head, files);
     message = String(git(["log", "-1", "--format=%B", head]));
   } catch (e) {
     return {
