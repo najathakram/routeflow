@@ -7,7 +7,9 @@ import { SplitInvoiceModal } from "./SplitInvoiceModal";
 // B1668: the split invoice's default due date is today plus the terms in the BUSINESS's day, not the
 // device's local date cut to a UTC day. The clock is fixed to Thursday 2026-12-03 20:00 in New York
 // (2026-12-04T01:00Z): the business is still on Dec 3 while UTC has already rolled to Dec 4. The zone is
-// the business's (mocked), so the answer does not depend on the machine's own TZ.
+// the business's (mocked), so the answer does not depend on the machine's own TZ. The device is pinned
+// to UTC so the old device-day code fails here on every machine, not only on a UTC one.
+process.env.TZ = "UTC";
 
 const mockCreate = jest.fn();
 let mockZone: string | undefined = "America/New_York";
