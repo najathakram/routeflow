@@ -403,11 +403,14 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     const s = await seed();
     const a = { orderItemId: s.lineA.id, answer: "KEPT" };
     expect(
-      (await refusal(run(s, { shippedLines: [a, { ...a, answer: "CAME_BACK" }] }))).status,
+      ((await refusal(run(s, { shippedLines: [a, { ...a, answer: "CAME_BACK" }] }))) as any).status,
     ).toBe(400);
     expect(
-      (await refusal(run(s, { shippedLines: [a, { orderItemId: randomUUID(), answer: "KEPT" }] })))
-        .status,
+      (
+        (await refusal(
+          run(s, { shippedLines: [a, { orderItemId: randomUUID(), answer: "KEPT" }] }),
+        )) as any
+      ).status,
     ).toBe(400);
     expect(await stateOf(s)).toEqual({ invoice: "SENT", order: "DELIVERED" });
   }, 90_000);
