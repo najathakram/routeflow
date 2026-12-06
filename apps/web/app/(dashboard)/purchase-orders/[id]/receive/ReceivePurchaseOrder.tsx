@@ -46,12 +46,16 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const po = data as PurchaseOrder | undefined;
   const receive = useReceivePurchaseOrder();
   const { data: lineRows } = useProductsByIds((po?.items ?? []).map((i) => i.productId));
-  // One key per page open for an identical retry; any entry change after a post was sent mints a new one (the
-  // server rejects a reused key with a different body, and a corrected receipt is a new receipt).
+  // One key per page open. It rotates only after a receipt that definitely saved nothing (a 400/409 refusal, or a
+  // lost response whose refetch shows nothing landed AND the clerk then changed an entry: a new body under the old
+  // key is refused by the server, po-receipt-writer.ts:112-125). A lost response keeps key and body so an
+  // unchanged Confirm replays safely (inventory.service.ts:1931 returns the saved PO).
   const keyRef = React.useRef<{ key: string; body: string | null }>({ key: newKey(), body: null });
   const [entries, setEntries] = React.useState<Record<string, ReceiveEntry>>({});
   const [notes, setNotes] = React.useState("");
   const [vendorReference, setVendorReference] = React.useState("");
+  const [checking, setChecking] = React.useState(false); // lost response: is the receipt saved?
+  const [saved, setSaved] = React.useState(false); // IDEMPOTENCY_KEY_CONFLICT: it was saved already
   const [scanMiss, setScanMiss] = React.useState<string | undefined>();
 
   React.useEffect(() => {
@@ -84,10 +88,17 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   // pattern in inventory/_components/use-po-scan.ts:65 (`linesRef.current = lines`, then written on every add).
   const entriesRef = React.useRef(entries);
   entriesRef.current = entries;
+  // Lines whose arriving the clerk typed or scanned (a line with only damaged entered still counts as untouched).
+  const arrivingSet = React.useRef(new Set<string>());
+  const scanModeRef = React.useRef(false);
   const entryOf = (l: ReceiveLine): ReceiveEntry =>
-    entriesRef.current[l.id] ?? { arriving: outstandingOf(l), damaged: 0 };
+    entriesRef.current[l.id] ?? {
+      arriving: scanModeRef.current ? 0 : outstandingOf(l),
+      damaged: 0,
+    };
   const [scanMode, setScanMode] = React.useState(false);
   const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
+    if (patch.arriving !== undefined) arrivingSet.current.add(l.id);
     const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch } };
     entriesRef.current = next;
     setEntries(next);
@@ -159,12 +170,15 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     }
     setScanMiss(undefined);
     const step = level === "BOX" && l.unitsPerBox > 1 ? l.unitsPerBox : 1;
-    const touched = l.id in entriesRef.current;
+    const touched = arrivingSet.current.has(l.id);
     // Scan mode: the clerk is counting what arrived, so a line not scanned or typed into receives 0, never its
     // prefill (which would put goods that were never counted into stock).
     const next = { ...entriesRef.current };
-    for (const o of lines) if (!(o.id in next)) next[o.id] = { arriving: 0, damaged: 0 };
+    for (const o of lines)
+      if (!arrivingSet.current.has(o.id))
+        next[o.id] = { arriving: 0, damaged: next[o.id]?.damaged ?? 0 };
     entriesRef.current = next;
+    scanModeRef.current = true;
     setScanMode(true);
     set(l, { arriving: touched ? entryOf(l).arriving + step : step });
     return { created: false };
@@ -172,34 +186,60 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (blocked || receive.isPending) return;
+    if (blocked || receive.isPending || checking || saved) return;
     const body = buildReceiveBody(lines, list, { notes, vendorReference });
     const sent = JSON.stringify(body);
+    // Not-committed case (the lost response did not save): a changed body needs a new key.
     if (keyRef.current.body !== null && keyRef.current.body !== sent) keyRef.current.key = newKey();
     keyRef.current.body = sent;
+    const before = new Map(po.items.map((i) => [i.id, Number(i.qtyReceived ?? 0)]));
+    const done = () => {
+      toast({ title: "Purchase order received.", variant: "success" });
+      leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
+    };
     receive.mutate(
       { id, idempotencyKey: keyRef.current.key, ...body },
       {
-        onSuccess: () => {
-          toast({ title: "Purchase order received.", variant: "success" });
-          leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
-        },
-        onError: (err) => {
-          // 400/409: the order moved under us (another receipt, an edit). Say what to do, show it as it is now.
-          const status = (err as { response?: { status?: number } })?.response?.status;
-          const stale = status === 400 || status === 409;
-          toast({
-            title: genericToastCopy(
-              err,
-              "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
-            ),
-            variant: "error",
-          });
-          if (stale) void refetch();
+        onSuccess: done, // any 200 for this key (there is no replayed flag)
+        onError: async (err) => {
+          const res = (err as { response?: { status?: number; data?: { code?: string } } })
+            ?.response;
+          const status = res?.status;
+          if (status === 409 && res?.data?.code === "IDEMPOTENCY_KEY_CONFLICT") {
+            // The key was used by a receipt that DID save: never re-post.
+            setSaved(true);
+            void refetch();
+            return;
+          }
+          if (status && status < 500) {
+            // Definitive refusal, nothing committed: a new key, show the order as it is now.
+            keyRef.current = { key: newKey(), body: null };
+            toast({
+              title: genericToastCopy(
+                err,
+                "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
+              ),
+              variant: "error",
+            });
+            void refetch();
+            return;
+          }
+          // No response (timeout, dropped connection) or a 5xx: the receipt may have saved. Lock, look, decide.
+          setChecking(true);
+          try {
+            const fresh = (await refetch())?.data as PurchaseOrder | undefined;
+            const landed = (fresh?.items ?? []).some(
+              (i) => Number(i.qtyReceived ?? 0) > (before.get(i.id) ?? 0),
+            );
+            if (landed) done();
+          } finally {
+            setChecking(false);
+          }
         },
       },
     );
   };
+  const locked = checking || saved;
 
   return (
     <form
@@ -228,147 +268,162 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </p>
       </div>
 
-      {scanMode && (
-        <p data-testid="scan-mode" className="text-xs font-medium text-navy/70">
-          Scan mode: unscanned lines receive 0
-        </p>
-      )}
-      <PurchaseOrderScanBar
-        onAdd={(p, lv) => scanRef.current!(p, lv)}
-        hasLine={(pid) => onLine.has(pid)}
-        addedIds={onLine}
-        hint={scanMiss}
-      />
+      <fieldset disabled={locked} className="m-0 min-w-0 space-y-4 border-0 p-0">
+        {scanMode && (
+          <p data-testid="scan-mode" role="status" className="text-xs font-medium text-navy/70">
+            Scan mode: unscanned lines receive 0
+          </p>
+        )}
+        <PurchaseOrderScanBar
+          onAdd={(p, lv) => scanRef.current!(p, lv)}
+          hasLine={(pid) => onLine.has(pid)}
+          addedIds={onLine}
+          hint={scanMiss}
+        />
 
-      <ul className="space-y-3">
-        {lines.map((l, i) => {
-          const st = statuses[i];
-          const en = list[i];
-          const boxed = l.unitsPerBox > 1;
-          const split = normalizeBoxesPieces({ qty: en.arriving, unitsPerBox: l.unitsPerBox });
-          const setSplit = (boxes: number, pieces: number) =>
-            set(l, {
-              arriving: normalizeBoxesPieces({ boxes, pieces, unitsPerBox: l.unitsPerBox }).qty,
-            });
-          const num = (v: string) => Math.max(0, Number(v) || 0);
-          return (
-            <li key={l.id} className="rounded-lg border border-surface-border p-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <span className="min-w-0 break-words font-medium text-navy [overflow-wrap:anywhere]">
-                  {l.name}
-                </span>
-                <span className="text-xs text-navy/70">
-                  Ordered{" "}
-                  {boxed ? unitsLabel(Number(l.qtyOrdered), l.unitsPerBox) : Number(l.qtyOrdered)}
-                  {st.outstanding !== Number(l.qtyOrdered)
-                    ? `, ${boxed ? unitsLabel(st.outstanding, l.unitsPerBox) : st.outstanding} left`
-                    : ""}
-                </span>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-3">
-                <div>
-                  <span className="text-xs text-navy/70">Arriving</span>
-                  {boxed ? (
-                    <div className="flex items-center gap-1">
+        <ul className="space-y-3">
+          {lines.map((l, i) => {
+            const st = statuses[i];
+            const en = list[i];
+            const boxed = l.unitsPerBox > 1;
+            const split = normalizeBoxesPieces({ qty: en.arriving, unitsPerBox: l.unitsPerBox });
+            const setSplit = (boxes: number, pieces: number) =>
+              set(l, {
+                arriving: normalizeBoxesPieces({ boxes, pieces, unitsPerBox: l.unitsPerBox }).qty,
+              });
+            const num = (v: string) => Math.max(0, Number(v) || 0);
+            return (
+              <li key={l.id} className="rounded-lg border border-surface-border p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span className="min-w-0 break-words font-medium text-navy [overflow-wrap:anywhere]">
+                    {l.name}
+                  </span>
+                  <span className="text-xs text-navy/70">
+                    Ordered{" "}
+                    {boxed ? unitsLabel(Number(l.qtyOrdered), l.unitsPerBox) : Number(l.qtyOrdered)}
+                    {st.outstanding !== Number(l.qtyOrdered)
+                      ? `, ${boxed ? unitsLabel(st.outstanding, l.unitsPerBox) : st.outstanding} left`
+                      : ""}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-xs text-navy/70">Arriving</span>
+                    {boxed ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          aria-label={`Arriving boxes ${l.name}`}
+                          className={INPUT}
+                          value={split.boxes ?? 0}
+                          onChange={(e) =>
+                            setSplit(Math.trunc(num(e.target.value)), split.pieces ?? 0)
+                          }
+                        />
+                        <span className="text-navy/30">+</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          aria-label={`Arriving pieces ${l.name}`}
+                          className={INPUT}
+                          value={split.pieces ?? 0}
+                          onChange={(e) =>
+                            setSplit(split.boxes ?? 0, Math.trunc(num(e.target.value)))
+                          }
+                        />
+                      </div>
+                    ) : (
                       <input
                         type="number"
                         min={0}
-                        step={1}
-                        aria-label={`Arriving boxes ${l.name}`}
+                        step={0.001}
+                        aria-label={`Arriving ${l.name}`}
                         className={INPUT}
-                        value={split.boxes ?? 0}
-                        onChange={(e) =>
-                          setSplit(Math.trunc(num(e.target.value)), split.pieces ?? 0)
-                        }
+                        value={en.arriving}
+                        onChange={(e) => set(l, { arriving: num(e.target.value) })}
                       />
-                      <span className="text-navy/30">+</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        aria-label={`Arriving pieces ${l.name}`}
-                        className={INPUT}
-                        value={split.pieces ?? 0}
-                        onChange={(e) =>
-                          setSplit(split.boxes ?? 0, Math.trunc(num(e.target.value)))
-                        }
-                      />
-                    </div>
-                  ) : (
+                    )}
+                    {boxed && (
+                      <p data-testid="receive-line-total" className="mt-1 text-[11px] text-navy/70">
+                        = {en.arriving.toLocaleString("en-US")} pcs
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-xs text-navy/70">Damaged (pieces)</span>
                     <input
                       type="number"
                       min={0}
-                      step={0.001}
-                      aria-label={`Arriving ${l.name}`}
+                      step={boxed ? 1 : 0.001}
+                      aria-label={`Damaged ${l.name}`}
                       className={INPUT}
-                      value={en.arriving}
-                      onChange={(e) => set(l, { arriving: num(e.target.value) })}
+                      value={en.damaged}
+                      onChange={(e) =>
+                        set(l, {
+                          damaged: boxed ? Math.trunc(num(e.target.value)) : num(e.target.value),
+                        })
+                      }
                     />
-                  )}
-                  {boxed && (
-                    <p data-testid="receive-line-total" className="mt-1 text-[11px] text-navy/70">
-                      = {en.arriving.toLocaleString("en-US")} pcs
-                    </p>
-                  )}
+                  </div>
                 </div>
-                <div>
-                  <span className="text-xs text-navy/70">Damaged (pieces)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={boxed ? 1 : 0.001}
-                    aria-label={`Damaged ${l.name}`}
-                    className={INPUT}
-                    value={en.damaged}
-                    onChange={(e) =>
-                      set(l, {
-                        damaged: boxed ? Math.trunc(num(e.target.value)) : num(e.target.value),
-                      })
-                    }
-                  />
-                </div>
-              </div>
-              <p className="mt-2 text-xs text-navy/70">
-                Accepted into stock:{" "}
-                <span data-testid={`accepted-${l.id}`} className="font-medium text-navy">
-                  {st.accepted}
-                </span>{" "}
-                pcs
-                {en.damaged > 0 && !st.hold
-                  ? `. Damaged value ${formatMoney(st.damagedValue)}`
-                  : ""}
-              </p>
-              {st.hold && (
-                <p role="alert" className="mt-1 text-xs font-medium text-danger">
-                  {st.hold}
+                <p className="mt-2 text-xs text-navy/70">
+                  Accepted into stock:{" "}
+                  <span data-testid={`accepted-${l.id}`} className="font-medium text-navy">
+                    {st.accepted}
+                  </span>{" "}
+                  pcs
+                  {en.damaged > 0 && !st.hold
+                    ? `. Damaged value ${formatMoney(st.damagedValue)}`
+                    : ""}
                 </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                {st.hold && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-danger">
+                    {st.hold}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-sm text-navy">
-          Supplier reference
-          <input
-            className={`${INPUT} mt-1 text-left`}
-            maxLength={120}
-            placeholder="Delivery note or invoice no."
-            value={vendorReference}
-            onChange={(e) => setVendorReference(e.target.value)}
-          />
-        </label>
-        <label className="block text-sm text-navy">
-          Notes
-          <input
-            className={`${INPUT} mt-1 text-left`}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </label>
-      </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm text-navy">
+            Supplier reference
+            <input
+              className={`${INPUT} mt-1 text-left`}
+              maxLength={120}
+              placeholder="Delivery note or invoice no."
+              value={vendorReference}
+              onChange={(e) => setVendorReference(e.target.value)}
+            />
+          </label>
+          <label className="block text-sm text-navy">
+            Notes
+            <input
+              className={`${INPUT} mt-1 text-left`}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </label>
+        </div>
+      </fieldset>
 
+      {checking && (
+        <p role="status" className="text-right text-xs text-navy/70">
+          Checking whether the receipt was saved…
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="text-right text-xs font-medium text-navy">
+          This receipt was already saved.{" "}
+          <Link href={back} className="text-brand-500 underline">
+            Back to the order
+          </Link>
+        </p>
+      )}
       {blocked && (
         <p data-testid="confirm-reason" className="text-right text-xs text-navy/70">
           {blocked}
@@ -378,7 +433,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         <Button type="button" variant="secondary" onClick={() => router.push(back)}>
           Cancel
         </Button>
-        <Button type="submit" loading={receive.isPending} disabled={blocked !== null}>
+        <Button type="submit" loading={receive.isPending} disabled={blocked !== null || locked}>
           Confirm receipt
         </Button>
       </div>

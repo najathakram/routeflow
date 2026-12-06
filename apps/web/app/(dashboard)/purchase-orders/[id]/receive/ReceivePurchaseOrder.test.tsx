@@ -96,6 +96,7 @@ const plainPo = po;
 beforeEach(() => {
   jest.clearAllMocks();
   po = plainPo;
+  refetch.mockImplementation(async () => ({ data: po }));
 });
 
 describe("ReceivePurchaseOrder", () => {
@@ -109,6 +110,9 @@ describe("ReceivePurchaseOrder", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled(),
+    );
     // The first try failed; the clerk retries the same page: the SAME key, so the server applies it once.
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
@@ -291,35 +295,125 @@ describe("ReceivePurchaseOrder", () => {
       expect(val("Arriving Doohickey")).toBe("6"); // typed after
       expect(val("Arriving Widget")).toBe("2");
     });
+
+    it("the scan-mode notice is a status message", () => {
+      threeLines();
+      show();
+      fireEvent.click(screen.getByText("scan on order"));
+      expect(screen.getByTestId("scan-mode")).toHaveAttribute("role", "status");
+    });
+
+    it("a line with only damaged entered receives 0 once scanning starts", () => {
+      threeLines();
+      show();
+      fireEvent.change(screen.getByLabelText("Damaged Gadget"), { target: { value: "3" } });
+      fireEvent.click(screen.getByText("scan on order"));
+      expect(val("Arriving Gadget")).toBe("0");
+      expect(val("Damaged Gadget")).toBe("3");
+    });
+
+    it("a line that appears after a refetch in scan mode starts at 0", () => {
+      threeLines();
+      const ui = () => (
+        <QueryClientProvider client={qcShared}>
+          <ReceivePurchaseOrder id="po1" />
+        </QueryClientProvider>
+      );
+      const qcShared = new QueryClient();
+      const view = render(ui());
+      fireEvent.click(screen.getByText("scan on order"));
+      const base = po.items[0];
+      po = {
+        ...po,
+        items: [
+          ...po.items,
+          {
+            ...base,
+            id: "i4",
+            productId: "p4",
+            product: { id: "p4", name: "Newcomer", unit: "ea" },
+          },
+        ],
+      };
+      view.rerender(ui());
+      expect(val("Arriving Newcomer")).toBe("0");
+    });
   });
 
-  describe("Idempotency-Key after a refused receipt", () => {
-    const refuse = () =>
-      post.mockRejectedValueOnce({ response: { status: 409, data: { message: "changed" } } });
+  describe("a receipt that may or may not have been saved (Idempotency-Key)", () => {
     const keyOf = (n: number) => post.mock.calls[n][2].headers["Idempotency-Key"];
     const confirm = async (n: number) => {
       fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
       await waitFor(() => expect(post).toHaveBeenCalledTimes(n));
     };
+    const unlocked = () =>
+      waitFor(() => expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled());
+    const landed = () => ({
+      ...plainPo,
+      status: "RECEIVED",
+      items: [{ ...plainPo.items[0], qtyReceived: "10" }],
+    });
 
-    it("an identical retry reuses the key", async () => {
-      refuse();
-      post.mockResolvedValueOnce({ data: {} });
+    it("lost response, refetch shows it saved: lock while checking, then redirect, no second POST", async () => {
+      post.mockRejectedValueOnce(new Error("timeout"));
+      let release: (v: unknown) => void = () => {};
+      refetch.mockImplementationOnce(() => new Promise((r) => (release = r)));
       show();
       await confirm(1);
+      expect(
+        await screen.findByText("Checking whether the receipt was saved…"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
+      expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
+      release({ data: landed() });
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("lost response, refetch shows it did not save: an unchanged Confirm reuses the key", async () => {
+      post.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ data: {} });
+      show();
+      await confirm(1);
+      await unlocked();
       await confirm(2);
       expect(keyOf(1)).toBe(keyOf(0));
     });
 
-    it("a changed entry after a failed POST mints a new key", async () => {
-      refuse();
-      post.mockResolvedValueOnce({ data: {} });
+    it("lost response, not saved, then an edit: a new key (nothing was committed)", async () => {
+      post.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ data: {} });
       show();
       await confirm(1);
+      await unlocked();
       fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "6" } });
       await confirm(2);
       expect(keyOf(1)).not.toBe(keyOf(0));
-      expect(post.mock.calls[1][1].items[0].receivedQty).toBe(6);
+    });
+
+    it("IDEMPOTENCY_KEY_CONFLICT: says it was already saved, links to the order, never re-posts", async () => {
+      post.mockRejectedValueOnce({
+        response: { status: 409, data: { code: "IDEMPOTENCY_KEY_CONFLICT" } },
+      });
+      show();
+      await confirm(1);
+      expect(await screen.findByText("This receipt was already saved.")).toBeInTheDocument();
+      expect(refetch).toHaveBeenCalled();
+      expect(screen.getByRole("link", { name: "Back to the order" })).toHaveAttribute(
+        "href",
+        "/purchase-orders/po1",
+      );
+      expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("a plain 409, then Confirm: a new key (nothing was committed)", async () => {
+      post
+        .mockRejectedValueOnce({ response: { status: 409, data: { message: "changed" } } })
+        .mockResolvedValueOnce({ data: {} });
+      show();
+      await confirm(1);
+      await unlocked();
+      await confirm(2);
+      expect(keyOf(1)).not.toBe(keyOf(0));
     });
   });
 });
