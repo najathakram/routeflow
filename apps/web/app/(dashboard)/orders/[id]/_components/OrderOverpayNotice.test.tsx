@@ -111,3 +111,43 @@ describe("useOrderOverpayGuard", () => {
     expect(screen.queryByTestId("order-overpay-notice")).toBeNull();
   });
 });
+
+describe("REG-B1595 C4: the below-credit notice (409 ORDER_EDIT_BELOW_CREDIT)", () => {
+  const below = {
+    response: {
+      status: 409,
+      data: {
+        code: "ORDER_EDIT_BELOW_CREDIT",
+        message: "RAW SERVER TEXT",
+        invoiceId: "inv-1",
+        creditNoteId: "cn-1",
+        productName: "Acme Cola",
+        by: "qty",
+        credited: { qty: 4, amount: 40 },
+        next: { qty: 3, subtotal: 30 },
+      },
+    },
+  };
+  it("names the line and the lowest it can go, with a link that opens the credit note", () => {
+    render(<Harness error={below} />);
+    fireEvent.click(screen.getByText("go"));
+    const notice = screen.getByTestId("order-below-credit-notice");
+    expect(notice).toHaveTextContent("Acme Cola");
+    expect(notice).toHaveTextContent("below 4");
+    expect(notice).not.toHaveTextContent("RAW SERVER TEXT");
+    expect(screen.getByRole("link", { name: "Open the credit note" })).toHaveAttribute(
+      "href",
+      "/credit-notes/cn-1",
+    );
+    expect(screen.queryByTestId("order-overpay-notice")).toBeNull();
+  });
+  it("Dismiss clears it, and leaving edit mode clears it", () => {
+    const { rerender } = render(<Harness error={below} />);
+    fireEvent.click(screen.getByText("go"));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("order-below-credit-notice")).toBeNull();
+    fireEvent.click(screen.getByText("go"));
+    rerender(<Harness error={below} editing={false} />);
+    expect(screen.queryByTestId("order-below-credit-notice")).toBeNull();
+  });
+});

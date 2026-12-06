@@ -15,6 +15,7 @@ import {
   loadInvoiceEditInputs,
   correctIssuedMatters,
   creditByLineOf,
+  cutsOf,
   readCorrectIssued,
   type InvoiceEditChange,
 } from "./invoice-edit-policy";
@@ -261,6 +262,8 @@ export interface IssuedEditCtx {
     discount?: number | null;
     shippingFee?: number | null;
     acceptLineTotal?: AcceptLineTotal | null;
+    /** W-1721: the optional reason the admin gave; kept on the `invoice.revised` row. */
+    revisionReason?: string | null;
   };
   issueDate?: Date;
   due: { dueDate: Date | null; depositDueDate: Date | null };
@@ -336,7 +339,7 @@ export async function assertEditableUnderLock(
   edit: IssuedEditCtx,
   change: InvoiceEditChange & { newTax?: number; lines?: ReadonlyArray<EditedLine> | null },
 ): Promise<void> {
-  if (edit.mode === "DRAFT") return;
+  if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change.lines); // B1536
   const { invoice: inv } = locked;
   const admin = edit.mayEdit; // IF-2c: who may edit, decided once before the transaction
   // The loader reads only what a MONEY edit is judged on; an order-linked invoice is refused before it matters.
@@ -409,6 +412,23 @@ export async function assertEditableUnderLock(
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
   await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal); // C-2: a raise vs the limit
+}
+
+/** B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them). */
+async function assertDraftKeepsCredit(
+  tx: any,
+  locked: LockedInvoiceForEdit,
+  lines: ReadonlyArray<EditedLine> | null | undefined,
+): Promise<void> {
+  const cuts = lines ? cutsOf(locked.storedRows, lineChangesOf(locked.storedRows, lines)) : {};
+  if (Object.keys(cuts).length === 0) return;
+  const ids = locked.storedRows.map((r) => r.id);
+  const credit = await creditByLineOf(tx, locked.invoice.id, ids);
+  const { blocked } = invoiceEditDecision(
+    { admin: true, status: InvoiceStatus.DRAFT, orderId: locked.invoice.orderId, ...credit },
+    { money: true, lineChanges: cuts },
+  );
+  if (blocked) throw invoiceEditRefusal(blocked);
 }
 
 /**

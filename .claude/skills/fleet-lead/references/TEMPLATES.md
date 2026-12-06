@@ -23,3 +23,5 @@ that sha; tier 1; squash; base check before, ref check after; BUILDING → SUCCE
 background, printing visibility, open PRs with `mergeStateStatus` and `isDraft`, and master's ref.
 
 Advisory (dark, owner ruling pending on the budget): a change to a skill, hook, model or routing rule should carry a `factory-eval report` (`scripts/factory-eval.mjs`, frozen task set in `evals/factory/`).
+- (j) Builder briefs carry path:line pointers gathered once by a cheap agent and a turn cap (default 60; hand back what is committed at the cap), and name the plan section to read, never the whole plan set. Anchor: owner 2026-12-06 cost, LEAD-METHODS 18-19.
+- (k) Reader briefs start from the Haiku-built pack (diff, relevant ranges, governing rules). After a master merge the re-read is `git diff <last passed head> <head> -- <PR files>`; an empty delta is a carry. The item's landing gate must be runnable now (LEAD-METHODS 16-17). Anchor: owner 2026-12-06 cost.

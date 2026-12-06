@@ -102,6 +102,10 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     const tenantId = (await prisma.tenant.create({ data: { slug, name: `if1s8 ${slug}` } })).id;
     createdTenantIds.push(tenantId);
     h.switchOn.add(tenantId);
+    // B1593 (R3): a sale edit on a PARTIAL or PAID invoice needs the IF-2a switch, so the paid rows seed it on
+    await prisma.systemConfig.create({
+      data: { tenantId, key: "invoices.correctIssued", value: "true" },
+    });
     const user = async (tag: string, role: string) =>
       (
         await prisma.user.create({

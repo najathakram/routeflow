@@ -6,7 +6,12 @@ export const STEP_VERBS = {
   goto: (a) => typeof a === "string" && a.startsWith("/"),
   click: (a) => a && typeof a.role === "string" && typeof a.name === "string",
   fill: (a) => a && typeof a.label === "string" && typeof a.value === "string",
-  waitFor: (a) => a && typeof a.text === "string",
+  waitFor: (a) => {
+    if (!a || typeof a !== "object") return false;
+    const keys = Object.keys(a).sort().join();
+    if (keys === "text") return typeof a.text === "string";
+    return keys === "name,role" && typeof a.role === "string" && typeof a.name === "string";
+  },
   press: (a) => typeof a === "string" && a.length > 0,
 };
 
