@@ -8,7 +8,8 @@
  * approved by `assertTestTenant`, deleted in FK order in afterAll. Dummy figures only.
  */
 
-// W-989: this spec pins the LEGACY after-discount figures (it creates documents "now", so it would move to PRE_TAX on the
+// W-989: K-4/K-5/K-6/K-8 are held LEGACY until the lift PR fix/w989-keptfee-pretax removes PR-K condition (iv) (keptFeeLines bails on a
+// PRE_TAX document); #5172 merges only together with or after it. This spec pins the LEGACY after-discount figures (it creates documents "now", so it would move to PRE_TAX on the
 // cutover date). The PRE_TAX behaviour is pinned in the pricing spec and the mode specs; the cutover is held dark here.
 jest.mock("@routeflow/pricing", () => ({
   ...jest.requireActual("@routeflow/pricing"),
