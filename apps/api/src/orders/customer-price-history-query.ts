@@ -1,5 +1,7 @@
-import { InvoiceStatus, OrderStatus, PriceType } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { OrderStatus, PriceType } from "@prisma/client";
+import { roundMoney, tenantDayOf } from "@routeflow/pricing";
+import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
+import { resolveZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /** A tenant-scoped Prisma client: what `prisma.forTenant()` returns. */
@@ -26,7 +28,7 @@ export type CustomerPriceHistory = Record<
  * price when staff chose it (MANUAL), else null. A tier price above Retail comes back here as SPECIAL, and the number
  * alone can't tell it from an upsell. It's never "the newest MANUAL row": a newer line below list ends an upsell.
  *
- * n3 (owner ruling 12-01, lead 7328399827): a line on a PLAIN invoice (no order behind it; not VOID, not DRAFT) is a paid
+ * n3 (owner ruling 12-01, lead 7328399827): a line on a PLAIN invoice (no order behind it; a real sale, not DRAFT, VOID or WRITTEN_OFF) is a paid
  * price too, under the same filters. Across orders and plain invoices the newest SALE wins (business dates, see below). A
  * line billed FROM an order is never read twice: only invoices with no `orderId` are read, so the order line counts for it.
  */
@@ -41,15 +43,16 @@ export async function loadCustomerPriceHistory(
     unitLabel: null,
   } as const;
   const select = {
+    id: true,
     productId: true,
     unitPrice: true,
     originalPrice: true,
     priceType: true,
-    updatedAt: true,
   } as const;
-  // Order side: ONE newest line per product, picked by SALE date, never by `updatedAt` (billing or delivery bumps an old
-  // line). Prisma cannot order a null `orderDate` by its `createdAt` fallback, so the dated and the undated orders are two
-  // reads (each distinct per product, so at most two rows a product) and the newer sale is settled below.
+  // Order side: ONE newest line per product, picked by the SALE DAY and then by when the sale was entered, never by
+  // `updatedAt` (billing or delivery bumps an old line). Prisma cannot order a null `orderDate` by its `createdAt`
+  // fallback, so dated and undated orders are two reads (each distinct per product, at most two rows a product) and the
+  // newer sale is settled below.
   const orderLinesOf = (dated: boolean) =>
     db.orderItem.findMany({
       where: {
@@ -61,13 +64,15 @@ export async function loadCustomerPriceHistory(
         },
         ...line,
       },
-      orderBy: dated
-        ? [{ order: { orderDate: "desc" } }, { updatedAt: "desc" }]
-        : [{ order: { createdAt: "desc" } }, { updatedAt: "desc" }],
+      orderBy: [
+        ...(dated ? [{ order: { orderDate: "desc" as const } }] : []),
+        { order: { createdAt: "desc" as const } },
+        { id: "desc" as const },
+      ],
       distinct: ["productId"],
       select: { ...select, order: { select: { orderDate: true, createdAt: true } } },
     });
-  const [datedOrderLines, undatedOrderLines, invoiceLines] = await Promise.all([
+  const [datedOrderLines, undatedOrderLines, invoiceLines, zone] = await Promise.all([
     orderLinesOf(true),
     orderLinesOf(false),
     db.invoiceItem.findMany({
@@ -76,35 +81,50 @@ export async function loadCustomerPriceHistory(
           customerId,
           customer: notWalkIn,
           orderId: null,
-          // a VOID invoice was never a sale, and a DRAFT has not been issued (paid) yet
-          status: { notIn: [InvoiceStatus.VOID, InvoiceStatus.DRAFT] },
+          // the same "a real sale" set the line readers use: no DRAFT, VOID or WRITTEN_OFF invoice sets a price
+          status: REAL_INVOICE_STATUSES,
         },
         ...line,
       },
-      // the newest SALE among plain invoices (its business date), then the newest save
-      orderBy: [{ invoice: { issueDate: "desc" } }, { updatedAt: "desc" }],
+      // the newest SALE among plain invoices: its issue day, then when it was entered
+      orderBy: [
+        { invoice: { issueDate: "desc" } },
+        { invoice: { createdAt: "desc" } },
+        { id: "desc" },
+      ],
       distinct: ["productId"],
-      select: { ...select, invoice: { select: { issueDate: true } } },
+      select: { ...select, invoice: { select: { issueDate: true, createdAt: true } } },
     }),
+    tenantZoneOf(db, customerId),
   ]);
-  // Across the two tables the newest SALE wins: the order's business date (else its entry time) against the invoice's
-  // issue date, never `updatedAt` alone, which billing, delivery or a notes edit bumps on an old line. A tie is settled
-  // by the newest save. (An unreadable date counts as oldest.)
-  const at = (d: Date | string | null | undefined) => (d == null ? 0 : new Date(d).getTime() || 0);
+  // Across the two tables the newest SALE wins, compared on the tenant's sale DAY (an order's `orderDate` and an
+  // invoice's `issueDate` are midnight-UTC stamps of that day; an undated order sells on the tenant's day of its entry
+  // instant). Two sales on one day: the one entered later, then the higher line id. Never `updatedAt`.
+  const stampDay = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+  const entered = (d: Date | string | null | undefined) => (d == null ? 0 : new Date(d).getTime());
   const ranked = [
     ...[...datedOrderLines, ...undatedOrderLines].map((l) => ({
       l,
-      sale: at(l.order?.orderDate ?? l.order?.createdAt),
-      saved: at(l.updatedAt),
+      day: l.order?.orderDate
+        ? stampDay(l.order.orderDate)
+        : l.order?.createdAt
+          ? tenantDayOf(new Date(l.order.createdAt), zone)
+          : "",
+      at: entered(l.order?.createdAt),
     })),
-    ...invoiceLines.map((l) => ({ l, sale: at(l.invoice?.issueDate), saved: at(l.updatedAt) })),
+    ...invoiceLines.map((l) => ({
+      l,
+      day: l.invoice?.issueDate ? stampDay(l.invoice.issueDate) : "",
+      at: entered(l.invoice?.createdAt),
+    })),
   ];
+  const newer = (a: (typeof ranked)[number], b: (typeof ranked)[number]) =>
+    a.day !== b.day ? a.day > b.day : a.at !== b.at ? a.at > b.at : a.l.id > b.l.id;
   const newest = new Map<string, (typeof ranked)[number]>();
   for (const r of ranked) {
     if (!r.l.productId) continue;
     const held = newest.get(r.l.productId);
-    if (!held || r.sale > held.sale || (r.sale === held.sale && r.saved > held.saved))
-      newest.set(r.l.productId, r);
+    if (!held || newer(r, held)) newest.set(r.l.productId, r);
   }
   const items = [...newest.values()].map((r) => r.l);
 
@@ -121,4 +141,14 @@ export async function loadCustomerPriceHistory(
         },
       ]),
   );
+}
+
+/** The tenant's zone, read through the customer's tenant (UTC when it has none), so callers keep their shape. */
+async function tenantZoneOf(db: PriceHistoryDb, customerId: string): Promise<string | null> {
+  const customer = await db.customer.findFirst({
+    where: { id: customerId },
+    select: { tenantId: true },
+  });
+  if (!customer?.tenantId) return null;
+  return (await resolveZone(db, { tenantId: customer.tenantId })).zone;
 }

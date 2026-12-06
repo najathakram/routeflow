@@ -1,16 +1,19 @@
 /**
  * Lead 7328399827 (n3, owner ruling 12-01): a line on a PLAIN invoice (one with no order behind it) counts toward the
- * customer's last price paid, so a price set on a plain invoice is the last price staff see on the next order. A line
- * billed from an order is never read twice: only invoices with no `orderId` are read, and the order line already counts.
+ * customer's last price paid. A line billed from an order is never read twice (only invoices with no `orderId` are read).
+ * The newest SALE wins, on the tenant's sale DAY, then by when it was entered, then by line id. `updatedAt` (a touch by
+ * billing, delivery or a notes edit) never ranks.
  *
  * Like price-history-unit-lines.spec.ts, the Prisma client is a FAKE THAT EVALUATES the `where` and the `orderBy` the
  * query really builds (and throws on a key it does not model), so dropping a filter or flipping a sort turns a case red.
- * Times are whole days (1 = Mon, 2 = Tue, 3 = Wed).
+ * Times are days of Nov 2026 with a fraction for the time of day (2.5 = Tue noon UTC). A sale day is the whole day
+ * (midnight UTC, the house stamp); an entry time is the instant.
  */
 import { InvoiceStatus, OrderStatus, PriceType } from "@prisma/client";
 import { loadCustomerPriceHistory } from "./customer-price-history-query";
 
 interface Line {
+  id: string;
   productId: string;
   unitPrice: number;
   originalPrice: number | null;
@@ -34,10 +37,13 @@ interface InvoiceLine extends Line {
     status: InvoiceStatus;
     isWalkIn: boolean | null;
     issueDate: number;
+    createdAt: number;
   };
 }
 
-const day = (n: number) => new Date(Date.UTC(2026, 10, n));
+const at = (n: number) => new Date(Date.UTC(2026, 10, 1) + (n - 1) * 86_400_000);
+const stamp = (n: number) => at(Math.floor(n));
+const hours = (h: number) => h / 24;
 
 const walkInOk = (where: any, isWalkIn: boolean | null) => {
   const or = where?.customer?.OR as Array<{ isWalkIn: boolean | null }> | undefined;
@@ -59,7 +65,6 @@ function lineFilter(where: Record<string, any>, parentKey: "order" | "invoice", 
       }
       if (parent.customerId !== p.customerId) return false;
       if (p.status?.notIn?.includes(parent.status)) return false;
-      if (p.status && "not" in p.status && parent.status === p.status.not) return false;
       if ("orderId" in p && p.orderId === null && parent.orderId !== null) return false;
       // orders read dated (orderDate not null) and undated (null) apart
       if ("orderDate" in p && p.orderDate === null && parent.orderDate !== null) return false;
@@ -85,21 +90,23 @@ function fakeFindMany<T extends Line>(rows: T[], parentKey: "order" | "invoice")
       "priceType",
       "unitLabel",
     ]);
-    let out = rows.filter(keep);
-    // Evaluates the sort the query asks for: `updatedAt` and `<parent>.issueDate`/`orderDate`/`createdAt`, each "asc" or "desc", in order.
+    // Evaluates the sort the query asks for, each "asc" or "desc", in order: the line `id` and `<parent>.<date>`.
+    // `updatedAt` is NOT modelled, so a query that ranks by touch throws here.
     const keys = [args.orderBy ?? []].flat() as Array<Record<string, any>>;
-    const valueOf = (r: any, k: Record<string, any>): [number, string] => {
-      if (k.updatedAt) return [r.updatedAt, k.updatedAt];
+    const valueOf = (r: any, k: Record<string, any>): [number | string, string] => {
+      if (k.id) return [r.id, k.id];
       const [field] = Object.keys(k[parentKey] ?? {});
-      if (field === "issueDate" || field === "orderDate" || field === "createdAt")
-        return [r[parentKey][field], k[parentKey][field]];
+      if (field === "issueDate" || field === "orderDate" || field === "createdAt") {
+        const v = r[parentKey][field];
+        return [field === "createdAt" ? at(v).getTime() : stamp(v).getTime(), k[parentKey][field]];
+      }
       throw new Error(`fake does not model orderBy ${JSON.stringify(k)}`);
     };
-    out = [...out].sort((a, b) => {
+    let out = rows.filter(keep).sort((a, b) => {
       for (const k of keys) {
         const [x, dir] = valueOf(a, k);
         const [y] = valueOf(b, k);
-        if (x !== y) return dir === "desc" ? y - x : x - y;
+        if (x !== y) return (x < y ? -1 : 1) * (dir === "desc" ? -1 : 1);
       }
       return 0;
     });
@@ -109,39 +116,52 @@ function fakeFindMany<T extends Line>(rows: T[], parentKey: "order" | "invoice")
     }
     return out.map((r: any) => ({
       ...r,
-      updatedAt: day(r.updatedAt),
       ...(parentKey === "order"
         ? {
             order: {
               ...r.order,
-              orderDate: r.order.orderDate == null ? null : day(r.order.orderDate),
-              createdAt: day(r.order.createdAt),
+              orderDate: r.order.orderDate == null ? null : stamp(r.order.orderDate),
+              createdAt: at(r.order.createdAt),
             },
           }
-        : { invoice: { ...r.invoice, issueDate: day(r.invoice.issueDate) } }),
+        : {
+            invoice: {
+              ...r.invoice,
+              issueDate: stamp(r.invoice.issueDate),
+              createdAt: at(r.invoice.createdAt),
+            },
+          }),
     }));
   };
 }
 
-const history = (orders: OrderLine[], invoices: InvoiceLine[], customerId = "c1") =>
+const history = (
+  orders: OrderLine[],
+  invoices: InvoiceLine[],
+  opts: { customerId?: string; zone?: string | null } = {},
+) =>
   loadCustomerPriceHistory(
     {
       orderItem: { findMany: fakeFindMany(orders, "order") },
       invoiceItem: { findMany: fakeFindMany(invoices, "invoice") },
+      customer: { findFirst: async () => ({ tenantId: "t1" }) },
+      tenantConfig: { findUnique: async () => ({ timezone: opts.zone ?? null }) },
     } as any,
-    customerId,
+    opts.customerId ?? "c1",
   );
 
-const base: Line = {
+let seq = 0;
+const base = (): Line => ({
+  id: `l${String(++seq).padStart(4, "0")}`,
   productId: "p1",
   unitPrice: 50,
   originalPrice: 42,
   priceType: PriceType.MANUAL,
   unitLabel: null,
   updatedAt: 1,
-};
+});
 const orderLine = (over: Partial<OrderLine> = {}): OrderLine => ({
-  ...base,
+  ...base(),
   ...over,
   order: {
     customerId: "c1",
@@ -153,7 +173,7 @@ const orderLine = (over: Partial<OrderLine> = {}): OrderLine => ({
   },
 });
 const invoiceLine = (over: Partial<InvoiceLine> = {}): InvoiceLine => ({
-  ...base,
+  ...base(),
   ...over,
   invoice: {
     customerId: "c1",
@@ -161,17 +181,17 @@ const invoiceLine = (over: Partial<InvoiceLine> = {}): InvoiceLine => ({
     status: InvoiceStatus.SENT,
     isWalkIn: null,
     issueDate: 1,
+    createdAt: 1,
     ...over.invoice,
   },
 });
+const price = async (...args: Parameters<typeof history>) => (await history(...args)).p1?.lastPrice;
 
 describe("last price paid reads plain-invoice lines (n3 owner ruling)", () => {
   it("a price set on a plain invoice is the customer's last price", async () => {
     expect(
       await history([], [invoiceLine({ unitPrice: 39, priceType: PriceType.DISCOUNTED })]),
-    ).toEqual({
-      p1: { lastPrice: 39, stickyPrice: null, listPriceAtTime: 42 },
-    });
+    ).toEqual({ p1: { lastPrice: 39, stickyPrice: null, listPriceAtTime: 42 } });
   });
 
   it("a staff-set (MANUAL) price on a plain invoice is remembered like one on an order", async () => {
@@ -180,42 +200,98 @@ describe("last price paid reads plain-invoice lines (n3 owner ruling)", () => {
     });
   });
 
-  it("review MAJOR: the newest SALE wins, not the newest touch. Billing an older order does not beat a newer plain invoice", async () => {
-    // Mon: order O1, p1 at $55 (MANUAL). Tue: a plain invoice sells p1 at $50 (MANUAL). Wed: O1 is billed, which bumps
-    // its line's updatedAt. The last price paid is Tuesday's $50.
-    const o1 = orderLine({ unitPrice: 55, updatedAt: 3, order: { createdAt: 1 } as any });
+  it("the newest SALE wins, not the newest touch: billing an older order does not beat a newer plain invoice", async () => {
+    // Mon: order, $55. Tue: a plain invoice, $50. Wed: the order is billed, which bumps its line's updatedAt.
+    const mon = orderLine({ unitPrice: 55, updatedAt: 3, order: { createdAt: 1 } as any });
     const tue = invoiceLine({ unitPrice: 50, updatedAt: 2, invoice: { issueDate: 2 } as any });
-    expect(await history([o1], [tue])).toEqual({
-      p1: { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
-    });
+    expect(await price([mon], [tue])).toBe(50);
     // and the other way round: a notes edit on an old plain-invoice line never makes its price the newest
     const oldInvoice = invoiceLine({
       unitPrice: 39,
       updatedAt: 9,
       invoice: { issueDate: 1 } as any,
     });
-    const thuOrder = orderLine({ unitPrice: 55, updatedAt: 4, order: { createdAt: 4 } as any });
-    expect((await history([thuOrder], [oldInvoice])).p1.lastPrice).toBe(55);
+    const thu = orderLine({ unitPrice: 55, updatedAt: 4, order: { createdAt: 4 } as any });
+    expect(await price([thu], [oldInvoice])).toBe(55);
   });
 
-  it("an order's business date (orderDate) is its sale date when set, not its entry time", async () => {
+  it("an order's business date (orderDate) is its sale day when set, not its entry time", async () => {
     const backDated = orderLine({ unitPrice: 55, order: { orderDate: 1, createdAt: 5 } as any });
-    const tue = invoiceLine({ unitPrice: 50, invoice: { issueDate: 2 } as any });
-    expect((await history([backDated], [tue])).p1.lastPrice).toBe(50);
+    const tue = invoiceLine({ unitPrice: 50, invoice: { issueDate: 2, createdAt: 2 } as any });
+    expect(await price([backDated], [tue])).toBe(50);
   });
 
   it("among plain invoices the newest issue date wins, whatever was saved last", async () => {
-    const tue = invoiceLine({ unitPrice: 50, updatedAt: 2, invoice: { issueDate: 2 } as any });
+    const tue = invoiceLine({ unitPrice: 50, invoice: { issueDate: 2, createdAt: 2 } as any });
     const monEditedLater = invoiceLine({
       unitPrice: 39,
       updatedAt: 9,
-      invoice: { issueDate: 1 } as any,
+      invoice: { issueDate: 1, createdAt: 1 } as any,
     });
-    expect((await history([], [monEditedLater, tue])).p1.lastPrice).toBe(50);
+    expect(await price([], [monEditedLater, tue])).toBe(50);
   });
 
-  it("among ORDER lines too the newest sale wins: an older order's line, touched later, never beats a newer order", async () => {
-    // A: sold Mon, its line bumped Fri by delivery ($55). B: sold Wed, saved Wed ($60).
+  it("on the same sale day the one entered later wins, either way round", async () => {
+    const early = orderLine({ unitPrice: 10, order: { createdAt: 2 + hours(9) } as any });
+    const late = invoiceLine({
+      unitPrice: 12,
+      invoice: { issueDate: 2, createdAt: 2 + hours(15) } as any,
+    });
+    expect(await price([early], [late])).toBe(12);
+    const lateOrder = orderLine({ unitPrice: 10, order: { createdAt: 2 + hours(15) } as any });
+    const earlyInvoice = invoiceLine({
+      unitPrice: 12,
+      invoice: { issueDate: 2, createdAt: 2 + hours(9) } as any,
+    });
+    expect(await price([lateOrder], [earlyInvoice])).toBe(10);
+  });
+
+  it("same day, same instant: the higher line id wins, never the touch", async () => {
+    const a = orderLine({ id: "a", unitPrice: 10, updatedAt: 9, order: { createdAt: 2 } as any });
+    const b = orderLine({ id: "b", unitPrice: 11, updatedAt: 1, order: { createdAt: 2 } as any });
+    expect(await price([a, b], [])).toBe(11);
+  });
+
+  it("an order at 09:00 UTC for $10 then a plain invoice later the same day for $12 gives $12", async () => {
+    const order = orderLine({ unitPrice: 10, order: { createdAt: 5 + hours(9) } as any });
+    const invoice = invoiceLine({
+      unitPrice: 12,
+      invoice: { issueDate: 5, createdAt: 5 + hours(14) } as any,
+    });
+    expect(await price([order], [invoice])).toBe(12);
+  });
+
+  it("a tenant in New York: an order at 23:00 local the day before, then an invoice the next day, gives the invoice", async () => {
+    // 23:00 EST on Nov 4 is 04:00 UTC on Nov 5: by the clock the order was entered on Nov 5, but on the tenant's day it is
+    // still Nov 4. The invoice is for Nov 5 (entered a little earlier, at 02:00 UTC, as a sale dated for the next day).
+    const order = orderLine({ unitPrice: 10, order: { createdAt: 5 + hours(4) } as any });
+    const invoice = invoiceLine({
+      unitPrice: 12,
+      invoice: { issueDate: 5, createdAt: 5 + hours(2) } as any,
+    });
+    expect(await price([order], [invoice], { zone: "America/New_York" })).toBe(12);
+    // in a UTC tenant the order is on Nov 5 too and, entered later, it is the newer sale
+    expect(await price([order], [invoice], { zone: null })).toBe(10);
+  });
+
+  it("same day, same instant, one on an order and one on a plain invoice: the higher line id wins", async () => {
+    const order = orderLine({ id: "z1", unitPrice: 10, order: { createdAt: 3 } as any });
+    const invoice = invoiceLine({
+      id: "a1",
+      unitPrice: 12,
+      invoice: { issueDate: 3, createdAt: 3 } as any,
+    });
+    expect(await price([order], [invoice])).toBe(10);
+    const order2 = orderLine({ id: "a2", unitPrice: 10, order: { createdAt: 3 } as any });
+    const invoice2 = invoiceLine({
+      id: "z2",
+      unitPrice: 12,
+      invoice: { issueDate: 3, createdAt: 3 } as any,
+    });
+    expect(await price([order2], [invoice2])).toBe(12);
+  });
+
+  it("among ORDER lines the newest sale wins: an older order's line, touched later, never beats a newer order", async () => {
     const a = orderLine({
       unitPrice: 55,
       updatedAt: 5,
@@ -226,61 +302,62 @@ describe("last price paid reads plain-invoice lines (n3 owner ruling)", () => {
       updatedAt: 3,
       order: { orderDate: 3, createdAt: 3 } as any,
     });
-    expect((await history([a, b], [])).p1.lastPrice).toBe(60);
+    expect(await price([a, b], [])).toBe(60);
+    const tue = invoiceLine({ unitPrice: 50, invoice: { issueDate: 2, createdAt: 2 } as any });
+    expect(await price([a, b], [tue])).toBe(60);
   });
 
-  it("an older order's line touched later never lets a plain invoice beat the newest order", async () => {
-    const a = orderLine({
-      unitPrice: 55,
-      updatedAt: 5,
-      order: { orderDate: 1, createdAt: 1 } as any,
-    });
-    const b = orderLine({
-      unitPrice: 60,
-      updatedAt: 3,
-      order: { orderDate: 3, createdAt: 3 } as any,
-    });
-    const tue = invoiceLine({ unitPrice: 50, updatedAt: 2, invoice: { issueDate: 2 } as any });
-    expect((await history([a, b], [tue])).p1.lastPrice).toBe(60);
-  });
-
-  it("an order with no orderDate sells on its entry time", async () => {
-    const a = orderLine({
-      unitPrice: 55,
-      updatedAt: 5,
-      order: { orderDate: 1, createdAt: 1 } as any,
-    });
-    const b = orderLine({
-      unitPrice: 60,
-      updatedAt: 3,
-      order: { orderDate: 3, createdAt: 3 } as any,
-    });
-    // an order with no orderDate sells on its entry time, so it ranks against a dated one by that
-    const undated = orderLine({
-      unitPrice: 62,
-      updatedAt: 2,
-      order: { orderDate: null, createdAt: 4 } as any,
-    });
-    expect((await history([a, b, undated], [])).p1.lastPrice).toBe(62);
+  it("an order with no orderDate sells on the day it was entered", async () => {
+    const a = orderLine({ unitPrice: 55, order: { orderDate: 1, createdAt: 1 } as any });
+    const undated = orderLine({ unitPrice: 62, order: { orderDate: null, createdAt: 4 } as any });
+    expect(await price([a, undated], [])).toBe(62);
   });
 
   it("counted once: a line billed from an order is never read from its invoice (the order line counts)", async () => {
-    // INV-1 was issued from the order; its copy of the line is NEWER and carries a different price
     const billedCopy = invoiceLine({
       unitPrice: 1,
       updatedAt: 9,
-      invoice: {
-        customerId: "c1",
-        orderId: "o1",
-        status: InvoiceStatus.SENT,
-        isWalkIn: null,
-        issueDate: 1,
-      },
+      invoice: { orderId: "o1", issueDate: 9, createdAt: 9 } as any,
     });
-    expect(await history([orderLine({ unitPrice: 50 })], [billedCopy])).toEqual({
-      p1: { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
-    });
+    expect(await price([orderLine({ unitPrice: 50 })], [billedCopy])).toBe(50);
     expect(await history([], [billedCopy])).toEqual({});
+  });
+
+  it.each([InvoiceStatus.VOID, InvoiceStatus.DRAFT, InvoiceStatus.WRITTEN_OFF])(
+    "a %s plain invoice does not set the price (not a real sale)",
+    async (status) => {
+      expect(await history([], [invoiceLine({ invoice: { status } as any })])).toEqual({});
+      expect(
+        await price(
+          [orderLine({ unitPrice: 50 })],
+          [invoiceLine({ unitPrice: 9, invoice: { status, issueDate: 9, createdAt: 9 } as any })],
+        ),
+      ).toBe(50);
+    },
+  );
+
+  it.each([InvoiceStatus.SENT, InvoiceStatus.PAID, InvoiceStatus.OVERDUE])(
+    "a %s plain invoice sets the price",
+    async (status) => {
+      expect(await price([], [invoiceLine({ invoice: { status } as any })])).toBe(50);
+    },
+  );
+
+  it("a walk-in customer's plain invoice does not set the price", async () => {
+    expect(await history([], [invoiceLine({ invoice: { isWalkIn: true } as any })])).toEqual({});
+  });
+
+  it("another customer's plain invoice does not set the price", async () => {
+    expect(await history([], [invoiceLine({ invoice: { customerId: "c2" } as any })])).toEqual({});
+  });
+
+  it("keeps the order-side line exclusions on invoice lines: PROMO, a unit line, no original price", async () => {
+    const rows = [
+      invoiceLine({ priceType: PriceType.PROMO }),
+      invoiceLine({ unitLabel: "Case" }),
+      invoiceLine({ originalPrice: null }),
+    ];
+    expect(await history([], rows)).toEqual({});
   });
 
   it("the fake refuses a where key it does not model", async () => {
