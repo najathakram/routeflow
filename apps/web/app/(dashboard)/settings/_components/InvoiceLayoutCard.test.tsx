@@ -23,6 +23,7 @@ const ON = {
   hidePerPiece: false,
   hideAmountPaid: false,
   hideBalanceDue: false,
+  hideSectionSubtotals: false,
 };
 
 // Wired like the Invoicing tab: pending = the in-flight PATCH body while the save runs.
@@ -300,5 +301,17 @@ describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", 
     apiClient.get.mockResolvedValue({ data: { timezone } });
     renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
     expect(await within(preview()).findByText(heading)).toBeInTheDocument();
+  });
+});
+
+// W-1485 PR2c: the section subtotal switch exists in the api but grouping is not on yet, so the card hides the row.
+// Grouping PR-4 un-hides it in the same diff that turns grouping on.
+describe("InvoiceLayoutCard section subtotals switch", () => {
+  it("is not rendered until grouping ships", () => {
+    renderWithProviders(<Harness />);
+    expect(
+      screen.queryByRole("checkbox", { name: "Show a subtotal under each category section" }),
+    ).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Show barcodes on invoices" })).toBeInTheDocument();
   });
 });
