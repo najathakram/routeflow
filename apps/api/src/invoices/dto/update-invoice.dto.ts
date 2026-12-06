@@ -14,14 +14,18 @@ import {
   ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
-import { SHIPPED_LINE_ANSWER_VALUES, type ShippedLineAnswerValue } from "@routeflow/types";
+import type { ShippedLineAnswerValue } from "@routeflow/types";
 import { Trim } from "../../common/transforms/trim.transform";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { MAX_SHIPPING_CARRIER, MAX_SHIPPING_TRACKING } from "../../orders/shipment-text";
 import { CreateInvoiceDto, CreateInvoiceItemDto } from "./create-invoice.dto";
 
 /** IF-1S PR 3: what happened to a shipped line an invoice-led sale correction cuts or removes. */
-export const SHIPPED_LINE_ANSWERS = SHIPPED_LINE_ANSWER_VALUES;
+// A local literal (L-261: the API never value-imports @routeflow/types); pinned to the shared values by shipped-line-answers-parity.spec.ts.
+export const SHIPPED_LINE_ANSWERS = [
+  "KEPT",
+  "CAME_BACK",
+] as const satisfies readonly ShippedLineAnswerValue[];
 export type ShippedLineAnswer = ShippedLineAnswerValue;
 
 /**
