@@ -25,7 +25,10 @@ export function PurchaseOrderScanBar({
   onRetry,
 }: {
   /** `level` is what the scanned code carries (absent for a name pick). */
-  onAdd: (product: any, level?: SellLevel) => { created: boolean; refused?: boolean };
+  onAdd: (
+    product: any,
+    level?: SellLevel,
+  ) => { created: boolean; refused?: boolean; missed?: boolean };
   disabled?: boolean;
   hint?: string;
   /** Shown beside the hint as "Try again" (a failed catalog read). */
@@ -49,6 +52,13 @@ export function PurchaseOrderScanBar({
   // being typed, so a scan result never touches the text; only a live-list pick clears or restores it.
   const add = (product: any, level?: SellLevel, fromScan = false) => {
     const r = onAdd(product, level);
+    if (r.missed) {
+      // Not taken by the caller (it shows its own hint): clear the bar so the next scan lands on its own.
+      if (!fromScan) setText("");
+      setNote("");
+      inputRef.current?.focus();
+      return r;
+    }
     if (r.refused) {
       // A family is a container: keep what was typed and say what to do.
       // A scan puts its own code back only into an empty bar (scans are serial, so `scanning` is this one).

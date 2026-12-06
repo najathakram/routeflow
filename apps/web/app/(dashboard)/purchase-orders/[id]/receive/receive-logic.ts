@@ -1,4 +1,9 @@
-import { formatQtySplit, normalizeBoxesPieces, poLineValueOf } from "@routeflow/pricing";
+import { poLineValueOf } from "@routeflow/pricing";
+import {
+  outstandingQty,
+  overReceiptMessage,
+  sayQty,
+} from "../../../inventory/_components/purchase-orders-shared";
 
 /** One PO line as the receive page reads it. `unitsPerBox` is the line's resolved pack (0/1 = not boxed). */
 export interface ReceiveLine {
@@ -19,15 +24,8 @@ export interface ReceiveEntry {
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** Still to come on this line (3 dp: quantities are Decimal(10,3), raw float subtraction leaves artifacts). */
-export const outstandingOf = (l: ReceiveLine) =>
-  Math.max(0, round3(Number(l.qtyOrdered ?? 0) - Number(l.qtyReceived ?? 0)));
-
-const say = (l: ReceiveLine, n: number) => {
-  if (!(l.unitsPerBox > 1)) return String(n);
-  const s = normalizeBoxesPieces({ qty: n, unitsPerBox: l.unitsPerBox });
-  return formatQtySplit({ qty: s.qty, boxes: s.boxes, pieces: s.pieces });
-};
+/** Still to come on this line (the one rule shared with the receive modal, purchase-orders-shared). */
+export const outstandingOf = (l: ReceiveLine) => outstandingQty(l);
 
 export interface ReceiveLineStatus {
   outstanding: number;
@@ -51,18 +49,26 @@ export function lineStatus(l: ReceiveLine, e: ReceiveEntry): ReceiveLineStatus {
     },
     e.damaged,
   );
-  let hold: string | null = null;
-  if (e.damaged > e.arriving) {
-    hold = `${say(l, e.damaged)} damaged is more than the ${say(l, e.arriving)} arriving.`;
-  } else if (e.arriving > outstanding) {
-    const tail = outstanding === Number(l.qtyOrdered ?? 0) ? "ordered" : "still to come";
-    hold = `${say(l, e.arriving)} is more than the ${say(l, outstanding)} ${tail}.`;
-  }
+  const hold =
+    e.damaged > e.arriving
+      ? `${sayQty(e.damaged, l.unitsPerBox)} damaged is more than the ${sayQty(e.arriving, l.unitsPerBox)} arriving.`
+      : overReceiptMessage(e.arriving, l, l.unitsPerBox);
   return { outstanding, accepted, damagedValue, hold };
 }
 
+/** Why Confirm is off (the first line's hold, or nothing arriving at all), or null when it is open. */
+export function confirmBlock(lines: ReceiveLine[], entries: ReceiveEntry[]): string | null {
+  for (let i = 0; i < lines.length; i++) {
+    const hold = lineStatus(lines[i], entries[i]).hold;
+    if (hold) return hold;
+  }
+  return entries.some((e) => e.arriving > 0)
+    ? null
+    : "Enter a quantity arriving on at least one line.";
+}
+
 export const canConfirm = (lines: ReceiveLine[], entries: ReceiveEntry[]) =>
-  lines.every((l, i) => lineStatus(l, entries[i]).hold === null);
+  confirmBlock(lines, entries) === null;
 
 /** The POST body (api #5101/#5106): pieces only; damaged, notes and the supplier reference only when set. */
 export function buildReceiveBody(

@@ -378,6 +378,8 @@ export interface ReceivePurchaseOrderItemInput {
 export function useReceivePurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
+    // The receive page owns its error copy (one fixed toast); the app-wide handler must not add a second.
+    meta: { localErrorToast: true },
     mutationFn: ({
       id,
       items,
