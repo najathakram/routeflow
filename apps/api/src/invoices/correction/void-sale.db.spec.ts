@@ -33,7 +33,9 @@ let tenantSeq = 0;
 describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let voider: InvoiceSaleVoider;
+  const emitted = jest.fn(); // the gateway's emitOrderStatusChanged
   const createdTenantIds: string[] = [];
+  beforeEach(() => emitted.mockClear());
 
   async function cleanupTenant(tenantId: string): Promise<void> {
     const w = { where: { tenantId } };
@@ -63,6 +65,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       h.invoicesService,
       h.orders,
       (h.orders as any).featureConfig,
+      { emitOrderStatusChanged: emitted } as any,
     );
   }, 120_000);
 
@@ -278,6 +281,12 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(await newRows(s)).toEqual([]);
     expect(await onHand(s.pA.id)).toBe(90);
     const rows = await voidedRows(s);
+    expect(emitted).toHaveBeenCalledTimes(1); // once, after commit
+    expect(emitted.mock.calls[0][1]).toMatchObject({
+      orderId: s.order.id,
+      status: "CANCELLED",
+      previousStatus: "DELIVERED",
+    });
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows[0].meta)).toContain("customer cancelled the deal");
   }, 90_000);
@@ -303,6 +312,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] }),
     );
     expect(out).not.toBe("NO_REFUSAL");
+    expect(emitted).not.toHaveBeenCalled(); // the cancel threw inside the transaction: no event
     expect(await stateOf(s)).toEqual({ invoice: "PARTIAL", order: "DELIVERED" });
     expect(await newRows(s)).toEqual([]);
     expect(await onHand(s.pA.id)).toBe(90);
@@ -323,6 +333,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       status: 409,
       code: "INVOICE_VOID_SALE_ANSWER_MISSING",
     });
+    expect(emitted).not.toHaveBeenCalled(); // a refusal before any write: no event
     expect(await stateOf(s)).toEqual({ invoice: "SENT", order: "DELIVERED" });
     expect(await newRows(s)).toEqual([]);
   }, 90_000);

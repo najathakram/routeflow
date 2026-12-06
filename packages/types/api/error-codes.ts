@@ -1142,6 +1142,10 @@ export const API_ERROR_CODES = {
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
+  /** 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders). */
+  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
+  /** 400 from GET and PUT /users/:id/permissions: the person is not an operator. */
+  PERMISSIONS_TARGET_NOT_OPERATOR: "PERMISSIONS_TARGET_NOT_OPERATOR",
   /** A product's parent cannot be used (400); `reason` names the rule. See the header list. */
   PRODUCT_PARENT_INVALID: "PRODUCT_PARENT_INVALID",
   /** A tenant time zone write named something that is not an IANA zone (400, SA-738). Nothing was written. */

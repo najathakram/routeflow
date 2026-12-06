@@ -3,10 +3,15 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
-import { formatQtySplit, linePack, normalizeBoxesPieces } from "@routeflow/pricing";
+import { linePack, normalizeBoxesPieces } from "@routeflow/pricing";
 import { unitsLabel } from "@/lib/stock-label";
 import { useReceivePurchaseOrder } from "@/lib/api/inventory";
-import type { POItem, PurchaseOrder } from "./purchase-orders-shared";
+import {
+  outstandingQty,
+  overReceiptMessage,
+  type POItem,
+  type PurchaseOrder,
+} from "./purchase-orders-shared";
 import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./modal-panel";
 
 export function ReceivePOModal({
@@ -32,16 +37,7 @@ export function ReceivePOModal({
   // so a line ordered at pack 12 on a product later repacked to 6 still receives at 12.
   const unitsPerBoxFor = (item: POItem) =>
     linePack(item, Number(catalogById.get(item.productId)?.unitsPerBox ?? 0));
-  /** Still outstanding on this line — never pre-fill more, the API rejects a
-   *  receipt larger than what remains rather than silently under-receiving.
-   *  Rounded to the column's 3dp: quantities are Decimal(10,3) and the raw
-   *  float subtraction yields artifacts (1.2 − 0.4 = 0.7999999999999999) that
-   *  would both pre-fill and label a 16-digit quantity. */
-  const outstandingOf = (item: POItem) =>
-    Math.max(
-      0,
-      Math.round((Number(item.qtyOrdered ?? 0) - Number(item.qtyReceived ?? 0)) * 1000) / 1000,
-    );
+  const outstandingOf = outstandingQty;
 
   // Non-boxed items: a single pieces input (unchanged behavior).
   const [receivedQtys, setReceivedQtys] = React.useState<Record<string, string>>(
@@ -77,23 +73,9 @@ export function ReceivePOModal({
     }
     return Number(receivedQtys[item.id] ?? 0);
   };
-  /** The warning for a line that takes in more than is still to come, or null. The API refuses such a
-   *  receipt (409/400 "only N outstanding"), so Confirm stays off until it is fixed. */
-  const overReceiptOf = (item: POItem): string | null => {
-    const qty = receivingQtyOf(item);
-    const outstanding = outstandingOf(item);
-    if (!(qty > outstanding)) return null;
-    const upb = unitsPerBoxFor(item);
-    const say = (n: number) =>
-      upb > 1
-        ? (() => {
-            const s = normalizeBoxesPieces({ qty: n, unitsPerBox: upb });
-            return formatQtySplit({ qty: s.qty, boxes: s.boxes, pieces: s.pieces });
-          })()
-        : String(n);
-    const tail = outstanding === Number(item.qtyOrdered ?? 0) ? "ordered" : "still to come";
-    return `${say(qty)} is more than the ${say(outstanding)} ${tail}.`;
-  };
+  /** The warning for a line that takes in more than is still to come, or null (the API refuses it). */
+  const overReceiptOf = (item: POItem): string | null =>
+    overReceiptMessage(receivingQtyOf(item), item, unitsPerBoxFor(item));
   const anyOverReceipt = po.items.some((item) => overReceiptOf(item) !== null);
 
   const handleSubmit = (e: React.FormEvent) => {

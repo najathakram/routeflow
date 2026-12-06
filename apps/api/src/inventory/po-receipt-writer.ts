@@ -11,6 +11,7 @@
  * - This file imports nothing from the charge writer: a charge is its own request (L-340 lock order).
  */
 import { BadRequestException, ConflictException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { createHash, randomUUID } from "crypto";
 import { IDEMPOTENCY_KEY_CONFLICT } from "../common/api-error-codes";
 
@@ -67,6 +68,36 @@ export function receiveRequestHash(
     .digest("hex");
 }
 
+/** What stock gets from a receipt line: arriving minus damaged (W-1482 B). The one place that subtraction lives. */
+export function acceptedQty(
+  arriving: Prisma.Decimal.Value,
+  damaged: Prisma.Decimal.Value = 0,
+): Prisma.Decimal {
+  return new Prisma.Decimal(arriving).minus(new Prisma.Decimal(damaged));
+}
+
+/** Damaged pieces recorded per PO line, summed over its receipts. Re-apply reads accepted, never `qtyReceived` alone. */
+export async function damagedByItem(
+  tx: { purchaseOrderReceiptLine: { findMany(args: object): Promise<unknown> } },
+  itemIds: string[],
+): Promise<Map<string, Prisma.Decimal>> {
+  const out = new Map<string, Prisma.Decimal>();
+  if (itemIds.length === 0) return out;
+  const rows =
+    ((await tx.purchaseOrderReceiptLine.findMany({
+      where: { purchaseOrderItemId: { in: itemIds }, qtyDamaged: { gt: 0 } },
+      select: { purchaseOrderItemId: true, qtyDamaged: true },
+    })) as Array<{ purchaseOrderItemId: string; qtyDamaged: Prisma.Decimal.Value }> | undefined) ??
+    [];
+  for (const r of rows) {
+    out.set(
+      r.purchaseOrderItemId,
+      (out.get(r.purchaseOrderItemId) ?? new Prisma.Decimal(0)).plus(r.qtyDamaged),
+    );
+  }
+  return out;
+}
+
 interface ReceiptReader {
   purchaseOrderReceipt: { findUnique(args: object): Promise<unknown> };
 }
@@ -104,7 +135,12 @@ export interface WriteReceiptInput {
   notes?: string | null;
   vendorReference?: string | null;
   /** One entry per line that arrives (arriving > 0), in pieces. */
-  lines: Array<{ purchaseOrderItemId: string; qtyArriving: number | string }>;
+  lines: Array<{
+    purchaseOrderItemId: string;
+    qtyArriving: number | string;
+    /** Pieces that arrived broken: recorded, never stock. 0 <= damaged <= arriving. */
+    qtyDamaged?: number | string;
+  }>;
 }
 
 /** The one receipt write site. Returns the receipt id and each line's id by PO item, for the movements. */
@@ -136,6 +172,7 @@ export async function writeReceipt(
       receiptId,
       purchaseOrderItemId: l.purchaseOrderItemId,
       qtyArriving: String(l.qtyArriving),
+      qtyDamaged: String(l.qtyDamaged ?? 0),
     };
   });
   if (rows.length > 0) await tx.purchaseOrderReceiptLine.createMany({ data: rows });
