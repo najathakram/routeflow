@@ -18,6 +18,8 @@ const at = (iso: string) => new Date(`${iso}T15:00:00.000Z`);
 
 const matches = (row: Row, where: Row): boolean =>
   Object.entries(where).every(([key, cond]) => {
+    if (key === "NOT") return !matches(row, cond);
+    if (key === "invoice") return row.invoice ? matches(row.invoice, cond.is) : false;
     const v = row[key];
     if (cond === null || typeof cond !== "object" || cond instanceof Date) return v === cond;
     return Object.entries(cond as Row).every(([op, arg]) => {
@@ -62,6 +64,18 @@ const ret = (o: Row) => ({
 const win = (db: any, days: number) =>
   buyerSpendTotal(db, "c1", ZONE, tenantDayBefore(ZONE, days, NOW), NOW);
 const all = (db: any) => buyerSpendTotal(db, "c1", ZONE);
+
+describe("buyerSpendTotal: opening-balance invoices (IF-3c)", () => {
+  it("a marked invoice is not spend", async () => {
+    const db = mk({
+      inv: [
+        inv({ total: 100, issueDate: day("2026-11-01") }),
+        inv({ total: 900, issueDate: day("2026-11-01"), legacyDocumentId: "CSV:acme-open-1" }),
+      ],
+    });
+    expect(await all(db)).toBe(100);
+  });
+});
 
 describe("buyerSpendTotal: refunds (SA-1217 M1)", () => {
   it("$100 sale, $40 return: $60 as a credit note", async () => {

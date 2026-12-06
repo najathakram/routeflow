@@ -1,5 +1,6 @@
 import { BadRequestException, UnprocessableEntityException } from "@nestjs/common";
 import { InvoiceStatus, PaymentStatus, Prisma } from "@prisma/client";
+import { isOpeningInvoice } from "../common/invoiced-sales";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { confirmedBalance } from "./invoice-balance-classify";
 import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
@@ -258,6 +259,20 @@ export function assertReminderIssued(status: string): void {
   throw new BadRequestException({
     code: API_ERROR_CODES.REMINDER_NOT_ISSUED,
     message: "A reminder can only be sent for an invoice that has been issued and is still unpaid.",
+  });
+}
+
+/**
+ * IF-3c: a reminder skips an opening-balance invoice by default (it is carried-over history the customer may not expect an
+ * email about). The tenant key `import.openingItemsReminders` is LATER; until it lands the default is a hard skip.
+ * Statements still list the row (it is owed money); only the reminder is refused.
+ */
+export function assertReminderNotOpening(inv: { legacyDocumentId?: string | null }): void {
+  if (!isOpeningInvoice(inv)) return;
+  throw new BadRequestException({
+    code: API_ERROR_CODES.REMINDER_NOT_ISSUED,
+    message:
+      "This invoice is an opening balance carried over from before RouteFlow, so no reminder is sent for it. It still appears on the customer's statement.",
   });
 }
 

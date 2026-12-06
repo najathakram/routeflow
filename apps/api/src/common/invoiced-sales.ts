@@ -1,4 +1,4 @@
-import { CostingMethod, CreditNoteStatus, InvoiceStatus } from "@prisma/client";
+import { CostingMethod, CreditNoteStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { badDebtPreTax, roundMoney } from "@routeflow/pricing";
 import { effectiveUnitCost, standardUnitCost } from "../inventory/effective-unit-cost";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
@@ -78,6 +78,18 @@ export const ACCRUAL_REVENUE_STATUSES = {
  * account block do NOT spread it: the customer still owes the money.
  */
 export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
+
+/**
+ * IF-3c: credit notes against an opening-balance invoice come off neither net sales nor buyer spend (the invoice was never
+ * counted as a sale); they still reduce the receivable. A freeform credit with no invoice stays in. Spread into the
+ * `where` of the net-sales and buyer-spend credit-note reads.
+ */
+export const EXCLUDE_OPENING_CREDIT_NOTES = {
+  NOT: { invoice: { is: { legacyDocumentId: { not: null } } } },
+} as const;
+
+/** The same predicate for a raw `FROM "Invoice"` query (unaliased table). */
+export const EXCLUDE_OPENING_INVOICES_SQL = Prisma.sql`AND "legacyDocumentId" IS NULL`;
 
 /** The same predicate for an invoice already in memory (a read by id, where there is no `where` to spread into). */
 export function isOpeningInvoice(invoice: { legacyDocumentId?: string | null }): boolean {
@@ -320,6 +332,7 @@ export async function fetchAccrualNetSales(
         tenantId,
         createdAt: eventWindow,
         ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
         ...customerFilter,
       },
       _sum: { amount: true },
@@ -373,7 +386,12 @@ export async function fetchAccrualNetSalesByCustomer(
     }),
     db.creditNote.groupBy({
       by: ["customerId"],
-      where: { tenantId, createdAt: eventWindow, ...ACCRUAL_CREDIT_NOTE_FILTER },
+      where: {
+        tenantId,
+        createdAt: eventWindow,
+        ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
+      },
       _sum: { amount: true },
     }),
     db.return.groupBy({
@@ -486,7 +504,12 @@ async function fetchAccrualNetRows(
       },
     }),
     db.creditNote.findMany({
-      where: { tenantId, createdAt: eventWindow, ...ACCRUAL_CREDIT_NOTE_FILTER },
+      where: {
+        tenantId,
+        createdAt: eventWindow,
+        ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
+      },
       select: {
         customerId: true,
         createdAt: true,

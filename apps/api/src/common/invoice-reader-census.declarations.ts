@@ -1,0 +1,200 @@
+/**
+ * IF-3c PR 23b: what each Invoice reader decides about an opening-balance invoice. See invoice-reader-census.ts for the
+ * meanings. A new reader fails the census until it adds a row here.
+ */
+import type { Declaration } from "./invoice-reader-census";
+
+export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }> = {
+  "analytics/analytics.service.ts": { v: "X", why: "sales, last-sale and DSO analytics (23a)" },
+  "bookkeeping/bookkeeping.service.ts": {
+    v: "per-site",
+    why: "mixes P&L sales (X) with receivables and lists (I); each site is marked",
+  },
+  "buyer/buyer-dashboard.service.ts": { v: "I", why: "open invoices the buyer still owes" },
+  "buyer/buyer-spend.ts": { v: "X", why: "buyer spend is sales (23a)" },
+  "buyer/buyer.controller.ts": {
+    v: "I",
+    why: "paid count and open balance of the buyer's own account; spend goes through buyer-spend (X)",
+  },
+  "buyer/statement.service.ts": { v: "I", why: "buyer statement lists what is owed" },
+  "common/invoiced-sales.ts": { v: "X", why: "the sales fetchers and the predicate itself" },
+  "credit-notes/auto-apply-candidates.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "credit-notes/credit-notes.service.ts": {
+    v: "N/A",
+    why: "credit-note writes against one invoice by id",
+  },
+  "credit-notes/line-credit-headroom.ts": {
+    v: "N/A",
+    why: "per-line credit headroom of one invoice",
+  },
+  "credit-notes/sourced-credit-guard.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "customers/account-statement.ts": { v: "I", why: "account statement" },
+  "customers/customer-price-history.service.ts": {
+    v: "X",
+    why: "price history of real sales (23a)",
+  },
+  "customers/customer-statement.ts": {
+    v: "I",
+    why: "customer statement: the marked row is owed money",
+  },
+  "customers/customers.service.ts": {
+    v: "I",
+    why: "row lock by id and the customer-has-invoices count that blocks a delete: a marked invoice must count",
+  },
+  "customers/invoice-account-balance.ts": { v: "I", why: "the account block printed on invoices" },
+  "import/duplicate-match.service.ts": {
+    v: "I",
+    why: "duplicate detection compares against every real document, marked ones included",
+  },
+  "import/import.service.ts": { v: "N/A", why: "import sync reads one invoice by number or id" },
+  "invoices/credit-exposure.ts": {
+    v: "I",
+    why: "credit exposure counts what the customer owes (tenant key for opening rows is LATER)",
+  },
+  "invoices/delivered-reconcile.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "invoices/delivery-payment-writer.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "invoices/invoice-balance-sql.ts": {
+    v: "I",
+    why: "balance and overdue SQL: aging and receivables",
+  },
+  "invoices/invoice-credit-gate.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "invoices/invoice-kpi-summary.ts": {
+    v: "per-site",
+    why: "open-balance tiles are I, average days to pay is X; each site is marked",
+  },
+  "invoices/invoice-line-relink.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "invoices/invoice-list.ts": { v: "I", why: "the invoice list shows every invoice" },
+  "invoices/invoice-partition.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "invoices/invoice-payments.ts": { v: "N/A", why: "payment writes on one invoice by id" },
+  "invoices/invoice-restriction-lines.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "invoices/invoice-send-guard.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "invoices/invoice-write-off-backfill.ts": {
+    v: "N/A",
+    why: "backfill over written-off invoices by id",
+  },
+  "invoices/invoices.service.ts": {
+    v: "I",
+    why: "lists, one-invoice writes and order-bound fee aggregates; none is a sales total",
+  },
+  "invoices/locked-invoice-edit.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "invoices/order-backsync-preflight.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "invoices/order-backsync.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "invoices/partial-price-follow.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "invoices/payment-allocation.service.ts": {
+    v: "I",
+    why: "oldest-first allocation pays opening invoices too",
+  },
+  "invoices/payment-void-tx.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "invoices/price-adjustment-ledger.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "invoices/resync-plan.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "invoices/standalone-payment-writer.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "invoices/stored-tax-state.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "invoices/update-from-order.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "order-corrections/order-corrections.service.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "orders/counter-sale/counter-sale.service.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "orders/counter-sale/pickup-complete.service.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "orders/delivered-line-correction.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "orders/edit-overpay-judge.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "orders/merge-lock-recheck.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "orders/order-cancel-impact.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "orders/order-edit-restrictions.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "orders/orders.service.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "payment-requests/payment-requests.service.ts": {
+    v: "I",
+    why: "open invoices to pay: the customer owes them",
+  },
+  "platform-admin/platform-admin.service.ts": {
+    v: "X",
+    why: "first-ever send per tenant is activity; imported history is not",
+  },
+  "receivables/receivables-reader.ts": {
+    v: "I",
+    why: "the receivables reader: aging and balances",
+  },
+  "regulated/regulated-ledger.service.ts": {
+    v: "N/A",
+    why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
+  },
+  "returns/inline-return-refund.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "returns/inline-returns-quote.service.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "returns/inline-returns.service.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "returns/order-bound-census.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "routes/complete-payment-reconcile.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "routes/routes.service.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "routes/run-invoice-balance.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "sales-agents/commission-engine.service.ts": { v: "X", why: "commission is sales (23a)" },
+  "sales-facts/sales-facts.service.ts": { v: "X", why: "sales facts (23a)" },
+  "units/units.service.ts": {
+    v: "N/A",
+    why: "reads InvoiceItem unit labels; a marked invoice has no lines",
+  },
+};

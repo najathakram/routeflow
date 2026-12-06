@@ -123,6 +123,7 @@ describe("ProductInsightsService (#2118)", () => {
         tenantId: "test-tenant",
         // A2: WRITTEN_OFF is a sale; only DRAFT/VOID are out.
         status: { notIn: ["DRAFT", "VOID"] },
+        legacyDocumentId: null, // IF-3c: an opening balance is not a sale
         items: { some: { productId: "p1" } },
         issueDate: {
           gte: new Date("2026-06-01T00:00:00.000Z"),
