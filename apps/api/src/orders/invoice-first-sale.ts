@@ -110,7 +110,7 @@ export async function finalizeInvoiceFirstSale(
         { silent: true }, // the draft's customer is told by the invoice, not by an order-confirmed push
       );
     if (order.status !== OrderStatus.DELIVERED)
-      await markSaleDelivered(orders.prisma, order.id, new Date());
+      await markSaleDelivered(orders.prisma, order.id, new Date(), OrderStatus.PENDING); // a cancel since the promote wins
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
       orders.invoicesService.createInvoiceFromOrder(order.id), // returns the existing ones; builds one a crash left out

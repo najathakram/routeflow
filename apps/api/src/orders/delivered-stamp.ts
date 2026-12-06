@@ -311,17 +311,32 @@ export async function stampDeliveredAfterEdit(
 /**
  * The counter sale's DELIVERED write (createSale): status, `deliveredAt` and the stamp in ONE transaction.
  * It bypasses changeStatus on purpose (that fires a second draft invoice), so it books the stamp itself.
+ * `from` (IF-1S.7 7b, the invoice-first finalize): the status the caller expects. The write is then a compare-and-set on it,
+ * so a cancel that landed since is never written over with DELIVERED: 409, and nothing (the stamp included) is written.
  */
 export async function markSaleDelivered(
   prisma: Pick<PrismaService, "tenantTransaction">,
   orderId: string,
   deliveredAt: Date,
+  from?: OrderStatus,
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
-    await tx.order.update({
-      where: { id: orderId },
-      data: { status: OrderStatus.DELIVERED, deliveredAt },
-    });
+    if (from) {
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: from },
+        data: { status: OrderStatus.DELIVERED, deliveredAt },
+      });
+      if (claimed.count === 0)
+        throw new ConflictException({
+          code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
+          message: "This sale's order was changed after it was created",
+        });
+    } else {
+      await tx.order.update({
+        where: { id: orderId },
+        data: { status: OrderStatus.DELIVERED, deliveredAt },
+      });
+    }
     await stampDeliveredInFull(tx, orderId, "entry");
   });
 }
