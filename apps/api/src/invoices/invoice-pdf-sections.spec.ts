@@ -202,3 +202,14 @@ describe("section row layout", () => {
     expect(flat(text.props?.style).flex).toBe(1);
   });
 });
+
+it("planPdfSections: a null, blank or negative stored subtotal prints headings and no section totals, even when the sections sum to zero", () => {
+  const zero = [line("a", "Snacks", 5), line("b", "Snacks", -5)];
+  for (const stored of [null, undefined, "", -1]) {
+    const plan = planPdfSections(zero, "category", stored);
+    expect(plan?.totalsPrinted).toBe(false);
+    expect(plan?.sections.every((s) => s.total === null)).toBe(true);
+    expect(plan?.sections).toHaveLength(1);
+  }
+  expect(planPdfSections(zero, "category", "0.00")?.totalsPrinted).toBe(true);
+});

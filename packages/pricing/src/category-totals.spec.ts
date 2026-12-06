@@ -151,8 +151,15 @@ describe("reconcileCategoryTotals", () => {
     expect(reconcileCategoryTotals(lines, "category", "abc")?.reconciled).toBe(false);
   });
 
-  it("reconciles a negative stored subtotal (credit-only invoice)", () => {
+  it("is not reconciled for a negative stored subtotal (credit-only invoice prints no section totals)", () => {
     const out = reconcileCategoryTotals([l("a", "Returns", -4.5)], "category", -4.5);
-    expect(out?.reconciled).toBe(true);
+    expect(out?.reconciled).toBe(false);
+  });
+
+  it("treats an empty or blank stored subtotal as missing, never as 0", () => {
+    const zero = [l("a", "Beverages", 0)];
+    expect(reconcileCategoryTotals(zero, "category", "")?.reconciled).toBe(false);
+    expect(reconcileCategoryTotals(zero, "category", "  ")?.reconciled).toBe(false);
+    expect(reconcileCategoryTotals(zero, "category", "0.00")?.reconciled).toBe(true);
   });
 });

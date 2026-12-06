@@ -62,7 +62,7 @@ export interface ReconciledCategoryTotals {
 
 /**
  * The reconcile guard every renderer shares: `categoryTotals` plus the comparison to the stored `Invoice.subtotal`.
- * Print section totals only when `reconciled`; otherwise print none (headings stay). `null` = not grouped by category.
+ * Print section totals only when `reconciled` (never for a missing, blank or negative stored subtotal); otherwise print none (headings stay). `null` = not grouped by category.
  */
 export function reconcileCategoryTotals<T extends TotalableLine>(
   orderedLines: readonly T[],
@@ -73,7 +73,9 @@ export function reconcileCategoryTotals<T extends TotalableLine>(
   if (totals === null) return null;
   const stored = Number(storedSubtotal);
   const sumCents = totals.reduce((sum, t) => sum + signedCents(t.subtotal), 0);
+  const missing = storedSubtotal == null || String(storedSubtotal).trim() === "";
+  // A negative (credit-only) stored subtotal prints no section totals, same as a missing one.
   const reconciled =
-    storedSubtotal != null && Number.isFinite(stored) && sumCents === signedCents(stored);
+    !missing && Number.isFinite(stored) && stored >= 0 && sumCents === signedCents(stored);
   return { totals, reconciled };
 }

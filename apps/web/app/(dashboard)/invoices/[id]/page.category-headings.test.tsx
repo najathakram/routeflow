@@ -172,4 +172,21 @@ describe("staff invoice page: category headings (W-1485)", () => {
     expect(screen.queryAllByTestId("section-subtotal-row")).toHaveLength(0);
     expect(screen.getAllByText("Acme Cola")).toHaveLength(1);
   });
+
+  it("a credit-only invoice shows no section subtotal rows", () => {
+    mockInvoice = {
+      ...invoiceWith(
+        [labeled("a", "Acme Return", "Beverages")].map((i) => ({
+          ...i,
+          subtotal: -10,
+          total: -10,
+        })),
+      ),
+      lineGrouping: "category",
+      subtotal: "-10.00",
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getAllByText("Acme Return")).toHaveLength(1);
+    expect(screen.queryAllByTestId("section-subtotal-row")).toHaveLength(0);
+  });
 });
