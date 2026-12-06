@@ -11,7 +11,7 @@ export type CustomerPriceHistory = Record<
 >;
 
 /**
- * A customer's remembered per-product price (the "sticky" price): the most recently saved non-promo, non-unit-aware
+ * A customer's remembered per-product price (the "sticky" price): the newest-sale non-promo, non-unit-aware
  * order line that carried an original price. The ONE query behind `OrdersService.getCustomerPriceHistory` (which orders
  * bill from) and the units v2 Customer view (which must show the same price), so the two cannot drift.
  *
@@ -47,17 +47,29 @@ export async function loadCustomerPriceHistory(
     priceType: true,
     updatedAt: true,
   } as const;
-  const [orderLines, invoiceLines] = await Promise.all([
+  // Order side: ONE newest line per product, picked by SALE date, never by `updatedAt` (billing or delivery bumps an old
+  // line). Prisma cannot order a null `orderDate` by its `createdAt` fallback, so the dated and the undated orders are two
+  // reads (each distinct per product, so at most two rows a product) and the newer sale is settled below.
+  const orderLinesOf = (dated: boolean) =>
     db.orderItem.findMany({
       where: {
-        order: { customerId, customer: notWalkIn, status: { notIn: [OrderStatus.CANCELLED] } },
+        order: {
+          customerId,
+          customer: notWalkIn,
+          status: { notIn: [OrderStatus.CANCELLED] },
+          orderDate: dated ? { not: null } : null,
+        },
         ...line,
       },
-      // Order by updatedAt so the MOST RECENTLY SAVED override wins among orders (unchanged).
-      orderBy: { updatedAt: "desc" },
+      orderBy: dated
+        ? [{ order: { orderDate: "desc" } }, { updatedAt: "desc" }]
+        : [{ order: { createdAt: "desc" } }, { updatedAt: "desc" }],
       distinct: ["productId"],
       select: { ...select, order: { select: { orderDate: true, createdAt: true } } },
-    }),
+    });
+  const [datedOrderLines, undatedOrderLines, invoiceLines] = await Promise.all([
+    orderLinesOf(true),
+    orderLinesOf(false),
     db.invoiceItem.findMany({
       where: {
         invoice: {
@@ -80,7 +92,7 @@ export async function loadCustomerPriceHistory(
   // by the newest save. (An unreadable date counts as oldest.)
   const at = (d: Date | string | null | undefined) => (d == null ? 0 : new Date(d).getTime() || 0);
   const ranked = [
-    ...orderLines.map((l) => ({
+    ...[...datedOrderLines, ...undatedOrderLines].map((l) => ({
       l,
       sale: at(l.order?.orderDate ?? l.order?.createdAt),
       saved: at(l.updatedAt),
