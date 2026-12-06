@@ -32,7 +32,7 @@ function fakeFindMany(rows: Row[]) {
   return async (args: { where: Record<string, any>; orderBy?: unknown; distinct?: string[] }) => {
     const { where, orderBy, distinct } = args;
     for (const key of Object.keys(where)) {
-      if (!["order", "originalPrice", "priceType", "unitLabel"].includes(key)) {
+      if (!["order", "originalPrice", "priceType", "unitLabel", "OR"].includes(key)) {
         throw new Error(`fake findMany does not model where.${key} — extend it with the filter`);
       }
     }
@@ -40,8 +40,14 @@ function fakeFindMany(rows: Row[]) {
       if (where.order) {
         if (r.order.customerId !== where.order.customerId) return false;
         if (where.order.status?.notIn?.includes(r.order.status)) return false;
-        // these rows are all undated orders: the dated read finds none
-        if (where.order.orderDate && "not" in where.order.orderDate) return false;
+      }
+      // the second read: lines of the product entered at or after the window start
+      if (where.OR) {
+        const day = 86_400_000;
+        const open = (where.OR as Array<Record<string, any>>).some(
+          (c) => c.productId === r.productId && r.entered * day >= c.order.createdAt.gte.getTime(),
+        );
+        if (!open) return false;
       }
       if (where.originalPrice && "not" in where.originalPrice && where.originalPrice.not === null) {
         if (r.originalPrice === null) return false;
@@ -54,7 +60,7 @@ function fakeFindMany(rows: Row[]) {
     });
     // the query's order: newest entry first, then the higher id; anything else it asks for must be modelled here
     for (const k of [orderBy ?? []].flat() as Array<Record<string, any>>) {
-      if (!k.id && !k.order?.createdAt && !k.order?.orderDate)
+      if (!k.id && !k.order?.createdAt)
         throw new Error(`fake does not model orderBy ${JSON.stringify(k)}`);
     }
     if (orderBy) out = [...out].sort((a, b) => b.entered - a.entered);
