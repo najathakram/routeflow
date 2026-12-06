@@ -71,6 +71,11 @@ import { IdempotencyService } from "../common/idempotency.service";
 import { AddonService } from "../billing/addon.service";
 import { NO_RESTOCK_REASONS } from "./returns.service";
 import { restockReturnItems } from "./returns-restock.util";
+import { billedPart } from "./never-billed-split";
+
+/** F8: a stored INLINE row that is wholly never billed (frozen at capture, no invoice line behind it). */
+const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQty?: unknown }) =>
+  !i.sourceInvoiceItemId && Number(i.neverBilledQty ?? 0) > 0;
 import { inlineRestockFactors } from "../products/pack-intro-undo";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
@@ -228,8 +233,9 @@ export class InlineReturnsService {
     // Regulated ledger reversal, grouped per SOURCE order — an inline return's goods can come
     // from MULTIPLE source orders, unlike a STANDARD return.
     const bySource = new Map<string, Map<string, number>>();
-    for (const item of ret.items as any[]) {
-      if (!item.sourceOrderId) continue;
+    // F8 (L-427): only the billed part reverses; never-billed pieces were never charged (the STANDARD receive's rule)
+    for (const item of (ret.items as any[]).map(billedPart)) {
+      if (!item.sourceOrderId || !(Number(item.qty) > 0)) continue;
       const m = bySource.get(item.sourceOrderId) ?? new Map<string, number>();
       m.set(item.productId, (m.get(item.productId) ?? 0) + Number(item.qty));
       bySource.set(item.sourceOrderId, m);
@@ -401,13 +407,15 @@ export class InlineReturnsService {
     // SA-740 (row 190): lock the carrying order, plus the SOURCE sale when it is a different one, in ONE id-sorted,
     // tenant-bound statement (the set and order `refund()` takes, so a capture and a refund cannot deadlock). It replaces
     // the old carrying-only lock, which had no tenant predicate. The customer advisory lock the caller holds stays first.
-    await lockRefundOrders(
-      tx,
-      tenantId,
-      dto.sourceOrderId && dto.sourceOrderId !== dto.orderId
-        ? [dto.orderId, dto.sourceOrderId]
-        : [dto.orderId],
-    );
+    // F8 (ROW_LOCK_ORDER): the source orders whose never-billed gap the pricing reads join the SAME statement, so every Order
+    // row is taken id-sorted in one go (a refund locking its carrying and source orders cannot cross it).
+    const gapOrderIds = await this.quoteService.gapOrderIdsForCapture(tx, dto, {
+      defaultSourceOrderId: dto.orderId,
+    });
+    const lockedOrderIds = [
+      ...new Set([dto.orderId, ...(dto.sourceOrderId ? [dto.sourceOrderId] : []), ...gapOrderIds]),
+    ];
+    await lockRefundOrders(tx, tenantId, lockedOrderIds);
     const order = await tx.order.findFirst({
       where: { id: dto.orderId },
       select: { id: true, customerId: true, total: true, status: true, routeRunId: true },
@@ -478,8 +486,9 @@ export class InlineReturnsService {
       },
       user,
       tx,
-      // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source
-      { defaultSourceOrderId: dto.orderId },
+      // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source. F8: each source
+      // order's never-billed gap is read and taken under that order's row lock.
+      { defaultSourceOrderId: dto.orderId, lockGapOrders: lockedOrderIds },
     );
 
     // B948 / SA-628a (c): a source line may never be credited past its value by a credit note + an inline return.
@@ -534,6 +543,8 @@ export class InlineReturnsService {
         sourceOrderId: c.sourceOrderId,
         sourceInvoiceItemId: c.sourceInvoiceItemId,
         sourceOrderItemId: c.sourceOrderItemId,
+        // F8: never-billed pieces are frozen at capture, in PIECES (this row's axis); null on every billed chunk
+        neverBilledQty: c.neverBilled ? c.pieces : null,
         unitPrice: c.unitPrice,
         subtotal: c.subtotal,
         taxAmount: c.taxAmount,
@@ -688,7 +699,10 @@ export class InlineReturnsService {
   /** SA-727 (M3): a refund needs every source invoice paid in full; a $0 return has nothing to refund. */
   private async assertRefundable(
     tx: any,
-    priced: { total: number; chunks: Array<{ sourceInvoiceItemId: string | null }> },
+    priced: {
+      total: number;
+      chunks: Array<{ sourceInvoiceItemId: string | null; neverBilled?: boolean }>;
+    },
   ): Promise<void> {
     if (!(priced.total > 0.001)) {
       throw new ConflictException({
@@ -698,7 +712,8 @@ export class InlineReturnsService {
     }
     const src = await loadSourceInvoicesState(
       tx,
-      priced.chunks.map((c) => c.sourceInvoiceItemId),
+      // F8: a never-billed chunk names no invoice line and credits 0.00: it never asks for a paid invoice
+      priced.chunks.filter((c) => !c.neverBilled).map((c) => c.sourceInvoiceItemId),
     );
     // paid in full AND none of it store credit (F4): the ONE refusal, shared with the STANDARD refund
     const refusal = refundSourcesRefusal(src);
@@ -1103,13 +1118,32 @@ export class InlineReturnsService {
   }
 
   /**
+   * B1660 PR-3d (R-1616 / R-1652): the Credit memo door only. After the capture has committed (its own settle ran inside
+   * it, unchanged), the tenant's "Automatically apply credits" pass takes what is left of the note, oldest invoice
+   * first, in its own transaction. The same pass runs for every new memo through the one predicate, so there is no
+   * mode branch; a held note (its carrying order not met) is not taken. The memo already saved: the pass never throws.
+   */
+  async capture(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
+    const out = await this.captureCore(dto, user, door);
+    if (door !== "credit-memo" || !out?.creditNoteId) return out;
+    return {
+      ...out,
+      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
+    };
+  }
+
+  /**
    * Captures an inline return against an existing carrying order: prices it (the same
    * engine the quote endpoint uses), and either restocks + reverses the regulated ledger +
    * issues a standalone credit note immediately, or (above the driver cap) holds the whole
    * credit for approval — HIGH-4: a held return's restock/ledger reversal is DEFERRED to
    * `approve()`, never applied at capture.
    */
-  async capture(
+  private async captureCore(
     dto: CaptureInlineReturnDto,
     user: JwtPayload,
     door: InlineReturnDoor = "inline",
@@ -1301,6 +1335,7 @@ export class InlineReturnsService {
       },
       creditNoteNumber,
       tenantId,
+      [{ type: "Return", id: fresh.id }], // W-1504 PR-3b
     );
 
     // N-1 guarded link: under the row lock the caller already holds this can only ever match
@@ -1641,6 +1676,7 @@ export class InlineReturnsService {
       const items = fresh.items as Array<{
         sourceOrderId?: string | null;
         sourceInvoiceItemId?: string | null;
+        neverBilledQty?: unknown;
       }>;
       await lockRefundOrders(tx, tenantId, [
         fresh.orderId,
@@ -1667,9 +1703,10 @@ export class InlineReturnsService {
       }
 
       // M3: every source invoice paid in full, read under the invoice locks
+      // F8: a never-billed row names no invoice line and refunds 0.00: it never asks for a paid invoice
       const src = await loadSourceInvoicesState(
         tx,
-        items.map((i) => i.sourceInvoiceItemId),
+        items.filter((i) => !isNeverBilledRow(i)).map((i) => i.sourceInvoiceItemId),
         { beforeInvoiceRead: (invoiceIds) => lockRefundInvoices(tx, tenantId, invoiceIds) },
       );
       // paid in full AND none of it store credit (F4, read under the same invoice locks)
@@ -1845,6 +1882,7 @@ export class InlineReturnsService {
       const items = fresh.items as Array<{
         sourceOrderId?: string | null;
         sourceInvoiceItemId?: string | null;
+        neverBilledQty?: unknown;
       }>;
       await lockRefundOrders(tx, tenantId, [
         fresh.orderId,

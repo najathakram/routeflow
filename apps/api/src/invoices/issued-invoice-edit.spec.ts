@@ -78,7 +78,7 @@ const fakeTx = (): any => ({
   buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([]) },
   creditNote: { count: jest.fn().mockResolvedValue(0) },
   returnItem: { count: jest.fn().mockResolvedValue(0) },
-  systemConfig: { findFirst: jest.fn().mockResolvedValue(null) }, // IF-2a: the switch, off (no row)
+  systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "false" }) }, // IF-2a: the switch, opted out
   order: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn() },
   // stampEditedPositions reads the order's line ranks only for an order-linked invoice (none here)
 });

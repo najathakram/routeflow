@@ -142,12 +142,11 @@ import { lockReturnCustomer } from "./return-customer-lock";
 import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
 import {
   billedPart,
-  freezeNeverBilled,
-  isTruckReturn,
-  type InvoicedQty,
+  takesNeverBilledFirst,
   neverDeliveredMessage,
   splitReturnItems,
 } from "./never-billed-split";
+import { freezeFromGap, readNeverBilledGap } from "./never-billed-gap";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
 import {
   CHARGE_ITEM_SELECT,
@@ -633,7 +632,7 @@ export class ReturnsService {
           if (
             gap &&
             "unresolved" in gap &&
-            isTruckReturn({ kind: "STANDARD", capturedRole: userRole })
+            takesNeverBilledFirst({ kind: "STANDARD", capturedRole: userRole })
           )
             throw new ConflictException({
               code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
@@ -693,7 +692,7 @@ export class ReturnsService {
           status: "PENDING",
           kind: "STANDARD",
           // B1458 (SA-1328): the ONE stored origin. A return created in the DRIVER role came back on the truck, so its receive
-          // takes never-billed pieces first (`isTruckReturn`); every other role is billed first. From the JWT, never the body.
+          // takes never-billed pieces first (`takesNeverBilledFirst`); every other role is billed first. From the JWT, never the body.
           capturedById: userId,
           capturedRole: userRole ?? null,
           items: {
@@ -991,7 +990,7 @@ export class ReturnsService {
       // B1531b ruling 3: a product with NO live line was never billed, for every role: any other return freezes those items
       // alone (products with a live line stay billed first), and one that cannot be frozen whole is refused.
       const items = ret.orderId
-        ? await this.freezeNeverBilledSplit(tx, ret, { droppedOnly: !isTruckReturn(ret) })
+        ? await this.freezeNeverBilledSplit(tx, ret, { droppedOnly: !takesNeverBilledFirst(ret) })
         : ret.items;
 
       if (opts?.restock === false) {
@@ -1050,69 +1049,22 @@ export class ReturnsService {
     { droppedOnly = false }: { droppedOnly?: boolean } = {},
   ) {
     const orderId = ret.orderId as string;
-    // PACK_LINE_SELECT carries `deliveredQty` (IF-1S PR 2): `lineNeverBilled` reads what left, and the shelf gap below is
-    // measured against the same figure.
+    // PACK_LINE_SELECT carries `deliveredQty` (IF-1S PR 2). B1531b: the products with no live line (`noLiveLineProducts`, the
+    // one predicate); an office return freezes only those, and with none in scope nothing else is read.
     const rawLines: any[] = await tx.orderItem.findMany({
       where: { orderId },
       select: PACK_LINE_SELECT,
     });
-    // B1531b: the products with no live line (`noLiveLineProducts`, the one predicate); an office return freezes only those
     const gone = noLiveLineProducts(rawLines ?? []);
     const scope = droppedOnly ? ret.items.filter((it) => gone.has(it.productId)) : ret.items;
     if (scope.length === 0) return ret.items;
-    const [basis, others, order, bookedOut] = await Promise.all([
-      deliveredBasisByLine(tx, orderId),
-      tx.returnItem.findMany({
-        where: {
-          returnId: { not: ret.id },
-          neverBilledQty: { not: null },
-          return: { orderId, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
-        },
-        select: { productId: true, neverBilledQty: true, sourceOrderItemId: true },
-      }),
-      // SA-1420: the SAME order read the refund prices from (REFUND_RETURN_INCLUDE's invoices and lines), never its own filter
-      tx.order.findUnique({ where: { id: orderId }, select: REFUND_RETURN_INCLUDE.order.select }),
-      bookedOutByProduct(tx, orderId),
-    ]);
-    // B1531: the gap also holds each product's shelf gap (the one create()'s caps read), in the line's unit, so a line
-    // lowered to the bill after delivery cannot hide never-delivered pieces. An unresolved product adds nothing (create
-    // refuses a truck return of it).
-    const offLine = new Map<string, number>();
-    for (const [productId, g] of shelfGapByProduct(
-      rawLines,
-      bookedOut,
-      await standardPackBases(tx, orderId, rawLines),
-    ))
-      if ("pieces" in g && g.pieces > 0 && (!droppedOnly || gone.has(productId)))
-        offLine.set(productId, Math.round((g.pieces / g.factor) * 1000) / 1000);
-    const invoiced = await this.invoicedQtyOf(order, tx);
-    // R-920 MINOR 1: what other live returns already named on each line, read only when this return names a line
-    const named: any[] = ret.items.some((it) => it.sourceOrderItemId)
-      ? await tx.returnItem.findMany({
-          where: {
-            returnId: { not: ret.id },
-            sourceOrderItemId: { not: null },
-            return: { orderId, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
-          },
-          select: { sourceOrderItemId: true, qty: true },
-        })
-      : [];
-    const priorOnLine = new Map<string, number>();
-    for (const o of named ?? [])
-      if (o.sourceOrderItemId)
-        priorOnLine.set(
-          o.sourceOrderItemId,
-          (priorOnLine.get(o.sourceOrderItemId) ?? 0) + Number(o.qty ?? 0),
-        );
-    const frozen = freezeNeverBilled(
-      scope,
-      rawLines,
-      basis,
-      others,
-      invoiced,
-      offLine,
-      priorOnLine,
-    );
+    // F8: the ONE read of the order's gap, shared with the INLINE capture (`readNeverBilledGap`): the delivered basis, the
+    // creditable invoices, the B1531 shelf gap, and the splits other live returns of either door froze (not this one's own).
+    const gap = await readNeverBilledGap(tx, orderId, { excludeReturnId: ret.id, lines: rawLines });
+    if (droppedOnly)
+      for (const productId of [...gap.offLine.keys()])
+        if (!gone.has(productId)) gap.offLine.delete(productId);
+    const frozen = freezeFromGap(gap, scope);
     // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
     // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
     for (const it of scope) {
@@ -1136,37 +1088,6 @@ export class ReturnsService {
       } else out.push(it);
     }
     return out;
-  }
-
-  /**
-   * SA-1420: what the order's CREDITABLE invoices charged, in each order line's own unit: the same invoice set `priceReturn`
-   * prices from (`CREDIT_SOURCE_EXCLUDED` left out), each item counted in pieces (`piecesPerQtyOf`) and back into its line's
-   * unit through the order's pack bases (`packBasesOf`, the factor the refund uses). An item that names no line counts against
-   * its product.
-   */
-  private async invoicedQtyOf(order: any, db: any): Promise<InvoicedQty> {
-    const byLine = new Map<string, number>();
-    const unattributed = new Map<string, number>();
-    const creditable: any[] = (order?.invoices ?? []).filter(
-      (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
-    );
-    if (creditable.length === 0) return { byLine, unattributed, chargedByProduct: new Map() };
-    const packBases = await this.packBasesOf(order, db);
-    const factorOf = (productId: string | null | undefined) => {
-      const b = productId ? packBases.get(productId) : undefined;
-      return b && "factor" in b && b.factor > 0 ? b.factor : 1;
-    };
-    // B1531b C1: the third map, from this same read: every creditable item of a product, whatever line it names
-    const chargedByProduct = chargedByProductOf(creditable, factorOf);
-    for (const inv of creditable)
-      for (const it of inv.items ?? []) {
-        const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
-        if (!(units > 0)) continue;
-        if (it.orderItemId) byLine.set(it.orderItemId, (byLine.get(it.orderItemId) ?? 0) + units);
-        else if (it.productId)
-          unattributed.set(it.productId, (unattributed.get(it.productId) ?? 0) + units);
-      }
-    return { byLine, unattributed, chargedByProduct };
   }
 
   /**

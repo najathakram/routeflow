@@ -68,6 +68,12 @@ import { StockAvailabilityQueryDto } from "./dto/stock-availability-query.dto";
 import { MAX_STOCK_AVAILABILITY_IDS } from "./stock-availability";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { permissionDeniedException } from "../auth/permissions/permission-errors";
+import type { OperatorPermissionGroup } from "@routeflow/types";
+
+/** Who may print an order's slip; an invoice's slip adds FINANCE. */
+const ORDER_SLIP_GROUPS: OperatorPermissionGroup[] = ["ORDERS", "DISPATCH"];
 @RequirePermission("ORDERS")
 @ApiTags("orders")
 @ApiBearerAuth()
@@ -83,6 +89,8 @@ export class OrdersController {
     private readonly stockAvailability: StockAvailabilityService,
     // SA-1063: tell the office when a CUSTOMER principal places, edits or cancels an order (see the pin spec).
     @Optional() private readonly staffOrderEmail?: StaffOrderEmailService,
+    // IF-6b: the per-document rule on POST /orders/packing-slips (a Global module; absent only in bare unit builds).
+    @Optional() private readonly permissions?: OperatorPermissionsService,
   ) {}
 
   private readonly logger = new Logger(OrdersController.name);
@@ -549,12 +557,48 @@ export class OrdersController {
     );
   }
 
-  /** #3168: one PDF with a packing slip page per carrier order (no prices). */
-  @RequirePermission("ORDERS", "DISPATCH")
+  /** Mirrors RolesGuard.checkGroups for one document kind; a bare unit build (no permissions service) skips it. */
+  private async slipGroups(
+    user: JwtPayload,
+    groups: OperatorPermissionGroup[],
+    doc: "order" | "invoice",
+  ): Promise<void> {
+    const permissions = this.permissions;
+    if (!permissions) return;
+    const where = `handler=OrdersController.packingSlips doc=${doc} tenant=${user.tenantId ?? "-"}`;
+    let mode: ReturnType<OperatorPermissionsService["mode"]> | undefined;
+    let allowed: boolean;
+    try {
+      mode = permissions.mode();
+      allowed = await permissions.hasAny(user, groups);
+    } catch (err) {
+      if (mode === "shadow") {
+        this.logger.error(
+          `permission lookup failed (shadow, allowed) groups=${groups.join("|")} ${where}`,
+        );
+        return;
+      }
+      throw err;
+    }
+    if (allowed) return;
+    if (mode !== "shadow") throw permissionDeniedException(groups);
+    this.logger.warn(`would-deny groups=${groups.join("|")} ${where}`);
+  }
+
+  /**
+   * #3168: one PDF with a packing slip page per carrier order (no prices). IF-6b: anyone who can open the document.
+   * An invoice's slip needs FINANCE, ORDERS or DISPATCH; an order's keeps ORDERS or DISPATCH (billing-only staff cannot
+   * open orders). Customers and drivers stay out through @Roles.
+   */
+  @RequirePermission("ORDERS", "DISPATCH", "FINANCE")
   @Post("packing-slips")
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
-  packingSlips(@Body() dto: PackingSlipsDto) {
+  async packingSlips(@Body() dto: PackingSlipsDto, @CurrentUser() user: JwtPayload) {
+    // The per-document rule, run through the guard's own mode rule (roles.guard.ts checkGroups): shadow logs, live refuses.
+    if (dto.orderIds?.length) await this.slipGroups(user, ORDER_SLIP_GROUPS, "order");
+    if (dto.invoiceIds?.length)
+      await this.slipGroups(user, [...ORDER_SLIP_GROUPS, "FINANCE"], "invoice");
     return this.packingSlipService.generate(dto.orderIds, dto.invoiceIds);
   }
 

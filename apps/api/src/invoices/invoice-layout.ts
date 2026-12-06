@@ -21,7 +21,17 @@ export const INVOICE_LAYOUT_KEYS = {
  */
 export const LINE_GROUPING_SEED_KEY = "invoice.showCategorySections";
 
-export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean };
+/**
+ * IF-4b: how the account block reads. `owed` (default, today) prints the other unpaid invoices and the open balance; `account`
+ * prints the statement's own figures, credit available and balance after credit included. A string key, not a switch, so it
+ * stays out of `INVOICE_LAYOUT_KEYS`; only the exact string "account" turns it on.
+ */
+export const ACCOUNT_BALANCE_MODE_KEY = "invoice.accountBalanceMode";
+export type AccountBalanceMode = "owed" | "account";
+
+export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean } & {
+  accountBalanceMode: AccountBalanceMode;
+};
 
 export function parseInvoiceLayout(
   raw: Readonly<Record<string, string | null | undefined>>,
@@ -34,6 +44,7 @@ export function parseInvoiceLayout(
     hideAmountPaid: on("hideAmountPaid"),
     hideBalanceDue: on("hideBalanceDue"),
     showAccountBalance: on("showAccountBalance"),
+    accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
   };
 }
 

@@ -74,7 +74,7 @@ const TIME = String.raw`(?:\s*~?\s*(\d{1,2}):(\d{2})\s*Z)?`;
 // date and an optional trailing parenthetical. Anything else ("plan 10-16", "after census",
 // "Phase 3", "unscheduled (slipped past 10-17)") is free text, not an ETA.
 const ETA_RE = new RegExp(
-  `^~?\\s*${DATE}${TIME}(?:\\s*(?:to|-|–|—)\\s*${DATE}${TIME})?(?:\\s*\\([^)]*\\))?$`,
+  `^(?:est\\.?\\s*)?~?\\s*${DATE}${TIME}(?:\\s*(?:to|-|–|—)\\s*${DATE}${TIME})?(?:\\s*\\([^)]*\\))?$`,
   "i",
 );
 

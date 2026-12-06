@@ -96,6 +96,7 @@ import { tenantSafeParentView } from "../products/product-parent";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { paidInstantOf } from "../common/paid-instant";
 import { advisoryXactLock } from "../common/db-locks";
+import { loadPoReconciliation } from "./po-reconciliation";
 
 /** What clients render when a bill is blocked as a duplicate. */
 export interface VendorBillDuplicatePayload {
@@ -3584,6 +3585,10 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
    * `totalPaid` still reflects the draw (via the normal per-bill payments
    * relation), so `outstanding` stays correct either way.
    */
+  getPoReconciliation(poId: string) {
+    return loadPoReconciliation(this.prisma, poId);
+  }
+
   async getSupplierStatement(supplierId: string) {
     const supplier = await this.prisma.forTenant().supplier.findUnique({
       where: { id: supplierId },

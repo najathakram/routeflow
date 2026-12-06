@@ -43,6 +43,11 @@ jest.mock("@/lib/api-client", () => ({
     delete: (...a: unknown[]) => mockDelete(...a),
   },
 }));
+// W-1504 R16: the staff-only History panel reads its own endpoint; this spec counts the page's other calls.
+jest.mock("@/lib/api/audit", () => ({
+  ...jest.requireActual("@/lib/api/audit"),
+  useAuditHistory: () => ({ isPending: true, isError: false }),
+}));
 jest.mock("@/lib/api/invoices", () => {
   const actual = jest.requireActual("@/lib/api/invoices");
   const idle = () => ({

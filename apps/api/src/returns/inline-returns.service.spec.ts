@@ -107,11 +107,12 @@ const codeOf = async (p: Promise<unknown>) =>
 describe("InlineReturnsService", () => {
   let service: InlineReturnsService;
   let prisma: ReturnType<typeof createMockPrisma>;
-  let quoteService: { priceInlineReturn: jest.Mock };
+  let quoteService: { priceInlineReturn: jest.Mock; gapOrderIdsForCapture: jest.Mock };
   let creditNotes: {
     mintStandaloneInTx: jest.Mock;
     settleOrderCreditsInTx: jest.Mock;
     cancelStandaloneInTx: jest.Mock;
+    autoApplyMemoAcrossInvoices: jest.Mock;
   };
   let ledger: {
     reverseReturnEntries: jest.Mock;
@@ -128,7 +129,10 @@ describe("InlineReturnsService", () => {
     // SA-1101 A-7: the inline customer lock keys on the customer ROW's tenant, so the customer is read
     prisma.customer.findUnique.mockResolvedValue({ id: "cust-1", tenantId: "test-tenant" });
     stock = wireStockHelper(prisma, { ample: true });
-    quoteService = { priceInlineReturn: jest.fn().mockResolvedValue(priced()) };
+    quoteService = {
+      gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+      priceInlineReturn: jest.fn().mockResolvedValue(priced()),
+    };
     creditNotes = {
       // Echoes back the requested amount/customer so a test that mints a DIFFERENT amount
       // (a reduced approval) sees the matching figure on the returned `minted` row too —
@@ -143,6 +147,13 @@ describe("InlineReturnsService", () => {
       ),
       settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
       cancelStandaloneInTx: jest.fn().mockResolvedValue({ restored: 30 }),
+      autoApplyMemoAcrossInvoices: jest.fn().mockResolvedValue({
+        enabled: true,
+        applications: [],
+        remaining: 30,
+        noUnpaidInvoices: true,
+        held: false,
+      }),
     };
     ledger = {
       reverseReturnEntries: jest.fn().mockResolvedValue(undefined),
@@ -316,6 +327,28 @@ describe("InlineReturnsService", () => {
       expect(addonService.hasAddon).not.toHaveBeenCalled();
     });
 
+    // B1660 PR-3d (R-1616 / R-1652): the save-time "Automatically apply credits" pass, memo door only.
+    describe("the save-time auto-apply pass (PR-3d)", () => {
+      beforeEach(() => {
+        jest.spyOn(service as any, "lineHeadroomRefusal").mockResolvedValue(null);
+        (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
+      });
+
+      it("the memo door runs the pass for the issued note after the capture, and the response carries its answer", async () => {
+        const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+        expect(creditNotes.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1");
+        expect(out.creditNoteId).toBe("cn-1");
+        expect(out.autoApplyResult).toMatchObject({ enabled: true, noUnpaidInvoices: true });
+      });
+
+      it("the order-entry door never runs it (its credit is settled on its own order, as today)", async () => {
+        addonService.hasAddon.mockResolvedValue(true);
+        const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR);
+        expect(creditNotes.autoApplyMemoAcrossInvoices).not.toHaveBeenCalled();
+        expect(out).not.toHaveProperty("autoApplyResult");
+      });
+    });
+
     it("with the door credit-memo every other check still runs: CUSTOMER refused, another customer's order refused", async () => {
       await expect(service.quote(CAPTURE_DTO as any, CUSTOMER, "credit-memo")).rejects.toThrow(
         ForbiddenException,
@@ -366,6 +399,7 @@ describe("InlineReturnsService", () => {
       expect.objectContaining({ customerId: "cust-1", amount: 30 }),
       expect.any(String),
       "test-tenant",
+      [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
     );
     // N-1 guarded link: the return is REFUNDED with the minted CN attached.
     expect(prisma.return.updateMany).toHaveBeenCalledWith(
@@ -626,6 +660,7 @@ describe("InlineReturnsService", () => {
       expect.objectContaining({ customerId: "cust-1", amount: 30 }),
       expect.any(String),
       expect.anything(),
+      [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
     );
     expect(prisma.return.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1503,6 +1538,7 @@ describe("InlineReturnsService", () => {
         expect.objectContaining({ amount: 40 }),
         expect.any(String),
         "test-tenant",
+        [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
       );
       expect(prisma.return.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1650,6 +1686,7 @@ describe("InlineReturnsService", () => {
         expect.objectContaining({ amount: 15 }),
         expect.any(String),
         "test-tenant",
+        [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
       );
     });
 

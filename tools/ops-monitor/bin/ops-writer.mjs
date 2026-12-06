@@ -70,11 +70,34 @@ export async function superviseOnce({ writerMachine, maxAgeMs, retryMs = 15_000 
   const ours = Boolean(cmd && /ops-monitor[\\/]server\.mjs/.test(cmd) && /--views/.test(cmd));
   const changed = ours && record.sha ? deps.codeChanged(record.sha, deps.head) : null;
   const lockLine = deps.clearStoreLock ? deps.clearStoreLock() : null;
-  const tell = (r) => (lockLine ? { ...r, line: `${r.line}; ${lockLine}` } : r);
+  const tell = (r) => {
+    const line = [r.line, replaced && `replaced hung writer pid ${replaced}`, lockLine].filter(
+      Boolean,
+    );
+    return { ...r, line: line.join("; ") };
+  };
+  // A --views writer we did not start whose /api/snapshot fails twice is hung (one sat 10 min on 12-05): kill it and replace it.
+  let replaced = null;
+  if (!ours && deps.findWriters && deps.snapshot) {
+    const strays = deps.findWriters();
+    if (
+      strays.length &&
+      !(await deps.snapshot()) &&
+      (await deps.sleep(retryMs), !(await deps.snapshot()))
+    ) {
+      for (const s of strays) {
+        deps.kill(s.pid);
+        // a stray that will not exit still holds the port: never start a second writer beside it
+        if (!(await deps.waitDown(s.pid)))
+          return { ok: false, line: `hung writer pid ${s.pid} did not stop` };
+      }
+      replaced = strays.map((s) => s.pid).join(",");
+    }
+  }
   // one 5 s miss is not "down": a busy writer (a long sync) can miss one; act on two in a row
-  let health = await deps.health();
+  let health = replaced ? null : await deps.health();
   let missedOnce = false;
-  if (!health) {
+  if (!health && !replaced) {
     await deps.sleep(retryMs);
     health = await deps.health();
     missedOnce = Boolean(health);
@@ -154,6 +177,48 @@ function commandLine(pid) {
 const gitOut = (args) =>
   execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", timeout: 30_000 }).trim();
 
+async function fetchOk(url, ms) {
+  try {
+    return (await fetch(url, { signal: AbortSignal.timeout(ms) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Every running `ops-monitor/server.mjs --views` (ours or not), other than this process: [{ pid, cmd }]. */
+function listWriters(port) {
+  const opts = { encoding: "utf8", timeout: 20_000, windowsHide: true };
+  const r =
+    process.platform === "win32"
+      ? spawnSync(
+          "powershell",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }',
+          ],
+          opts,
+        )
+      : spawnSync("ps", ["-eo", "pid=,args="], opts);
+  return r.status === 0 ? parseWriters(r.stdout || "", port, process.pid) : [];
+}
+
+/** Pure: the `--views` writers in a process listing (pid|args or pid args per line), minus selfPid. A writer started on a
+ * non-default --port is another instance, never ours to kill when :port fails. */
+export function parseWriters(stdout, port, selfPid) {
+  return stdout
+    .split(String.fromCharCode(10))
+    .map((l) => /^\s*(\d+)[|\s]\s*(.*)$/.exec(l))
+    .filter((m) => m && /ops-monitor[\\/]server\.mjs/.test(m[2]) && /--views/.test(m[2]))
+    .filter((m) => {
+      const own = /--port[= ](\d+)/.exec(m[2]);
+      return !own || own[1] === String(port);
+    })
+    .map((m) => ({ pid: Number(m[1]), cmd: m[2].trim() }))
+    .filter((w) => w.pid !== selfPid);
+}
+
 async function fetchHealth(url) {
   try {
     const r = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5000) });
@@ -180,6 +245,8 @@ export async function main(argv = process.argv.slice(2)) {
     machine: machineId(loadConfig()),
     head: gitOut(["rev-parse", "HEAD"]),
     health: () => fetchHealth(url),
+    snapshot: () => fetchOk(`${url}/api/snapshot`, 8000),
+    findWriters: () => listWriters(new URL(url).port || "4317"),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     clearStoreLock: () =>
       clearStaleStoreLock({ dir: specsDir(), note: join(home, "store-lock.txt") }),

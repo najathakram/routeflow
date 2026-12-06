@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Install a NEW worktree's node_modules in ~1.5 min from a shared, sealed store (infra review A1, part A).
 //   node scripts/tree-install.mjs [--tree <dir>]      kill switch: RF_TREE_INSTALL=off (plain npm ci instead)
+//   node scripts/tree-install.mjs --gc [--apply [--only <entry>]]   part B GC: report, or remove unreferenced entries
 // Store <RF_INSTALL_STORE or ~/.routeflow/install-store>/v2/<sha256 of package-lock.json>: one `npm ci --ignore-scripts`
 // per lockfile under the heavy slot (25 GB free needed when queueing AND at slot grant). Sealed only if every lockfile
 // package is at its locked version (`npm ls` reports ~1,800 "extraneous" on a clean install, so it cannot gate): plan
@@ -13,13 +14,14 @@
 // root + workspace postinstall (package dist, prisma generate) and git hooks. Before linking: every file's size and
 // mtime, and the ACE on the store root plus 64 sampled files (RF_TREE_INSTALL_DEEP=1 also re-hashes all content).
 // Self-heal, never blind: a failed check re-hashes every file; content equal to the seal = re-seal (mtime back, read-
-// only, ACE) and link; different = rename the store to <sha>.quarantine-<ts> (never deleted) and rebuild it.
+// only, ACE) and link; different = rename the store to <sha>.quarantine-<ts> (kept; only --gc removes it, once
+// unreferenced) and rebuild it.
 // darwin (owner 12-02): the same store, but each tree's files are APFS CLONES (`cp -c`, clonefile), copy-on-write, so a
 // tree's write lands on its own blocks and the store needs no seal or read-only flag; each module root is cloned whole,
 // then checked against the plan entry for entry. Another volume, a volume that cannot clone, any other host (no seal)
 // or the kill switch runs a plain npm ci in the tree. NEVER links node_modules
 // itself to another tree or the store (lesson 10-23); refuses a tree with any node_modules. Deletes only its own
-// unfinished .building-* folders. One store build per lockfile at a time: <sha>.build-lock (atomic mkdir, owner pid; a
+// unfinished .building-* folders, and under --gc --apply entries no tree uses (see gcPlan). One store build per lockfile at a time: <sha>.build-lock (atomic mkdir, owner pid; a
 // dead owner's lock is broken) makes a second builder wait, then use the sealed store (12-02: two lanes both built one
 // and the loser left ~2 GB behind). Disk floors are net of other runs: each run holds 2.5 GB (link) or 5 GB (full
 // install) in ~/.routeflow/disk-reservations/<pid>.json from before its first floor check to its end, every check
@@ -204,12 +206,18 @@ export function storeRemove(p, ownBuild = null) {
     }
     return;
   }
+  // Part B GC (lead 2026-12-02): this run's own renamed entry, directly in a store root (`v<N>`), after the GC checks.
+  const gcOwn = new RegExp(`\\.gc-${process.pid}-\\d+$`).test(path.basename(p));
+  if (gcOwn && /^v\d+$/.test(path.basename(path.dirname(p))) && st.isDirectory()) {
+    fs.rmSync(p, { recursive: true, force: true });
+    return;
+  }
   const rel = ownBuild ? path.relative(ownBuild, p) : "";
   const own = !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
   const building = !!ownBuild && path.basename(ownBuild).includes(`.building-${process.pid}-`);
   if (!own || !building || fs.existsSync(path.join(ownBuild, MANIFEST)))
     throw new Error(
-      `tree-install: refused to delete ${p} (store-root guard: link entries and own build only)`,
+      `tree-install: refused to delete ${p} (store-root guard: link entries, own build and own GC entry only)`,
     );
   fs.rmSync(p, { recursive: true, force: true });
 }
@@ -650,6 +658,42 @@ export function smokeTree(tree, plan, workspaces, { run, log, bins = SMOKE_BINS 
   return 0;
 }
 
+/** B1609: `prisma generate` copies runtime files out of the store-linked @prisma/client, and a copy keeps the
+ *  read-only flag (B1582). When the store carried that flag (store code from before B1582 puts it back), the tree's
+ *  generated copies came out read-only and the next generate after a schema change failed with EPERM. After
+ *  postinstall, every private (single-link) read-only file under each module root's .prisma is made writable; a
+ *  file with more than one link is a store link and is never touched. Attribute only: no content changes. A non-zero
+ *  count means the store was read-only when generate ran. Returns the count. */
+export function clearPrivateReadOnly(tree, workspaces, { log }) {
+  let n = 0;
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) {
+        const st = fs.statSync(p);
+        if (st.nlink === 1 && !(st.mode & 0o200)) {
+          fs.chmodSync(p, st.mode | 0o200);
+          n++;
+        }
+      }
+    }
+  };
+  for (const r of moduleRoots(workspaces)) walk(path.join(tree, r, ".prisma"));
+  if (n)
+    log(
+      `tree-install: cleared the read-only flag on ${n} private file${n === 1 ? "" : "s"} under .prisma ` +
+        "(B1609: the store was read-only when prisma generate copied them)",
+    );
+  return n;
+}
+
 /** What `npm ci` would run after install, minus husky: root and workspace postinstall, then the git hooks. */
 async function afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb }) {
   // Postinstall (package builds, prisma generate) writes after the link-time check: re-check, net of other runs.
@@ -675,6 +719,176 @@ async function afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb })
   return 0;
 }
 
+// ---- Part B GC (lead ruling 2026-12-02; the owner's 12-01 bar: "GC removes only unreferenced entries") ----------
+// `tree-install --gc` reports; `--gc --apply [--only <entry>]` removes. An entry under the store root goes only if it
+// is not the current lockfile's store, no tree marker names it, every file in it has one link (no tree shares its
+// data), and, for a .building leftover or a killed GC's folder, its pid is dead. Removal: take that sha's build lock,
+// rename to <entry>.gc-<pid>-<ts>, re-check the links on the renamed folder (a tree may have linked meanwhile: rename
+// back and keep it), then delete through storeRemove's one GC case.
+const GC_WHY = {
+  current: "the current lockfile's store",
+  marker: "a tree marker names it",
+  links: "a file in it has more than one link",
+  live: "its build is still running",
+  gcLive: "a running GC owns it",
+  lock: "a build lock",
+  other: "not a store entry",
+  locked: "a build of that lockfile holds its lock",
+};
+
+export function gcEntryKind(name) {
+  if (/^[0-9a-f]{64}\.build-lock$/.test(name)) return { kind: "lock" };
+  const gc = /^([0-9a-f]{64}).*\.gc-(\d+)-\d+$/.exec(name);
+  if (gc) return { kind: "gc", sha: gc[1], pid: Number(gc[2]) };
+  if (/^[0-9a-f]{64}$/.test(name)) return { kind: "store", sha: name };
+  const b = /^([0-9a-f]{64})\.building-(\d+)-\d+$/.exec(name);
+  if (b) return { kind: "building", sha: b[1], pid: Number(b[2]) };
+  const q = /^([0-9a-f]{64})\.quarantine-\d+$/.exec(name);
+  if (q) return { kind: "quarantine", sha: q[1] };
+  return { kind: "other" };
+}
+
+/** Files under dir; stops at the first with more than one link when `stopAtLink` (returns -1 then). */
+function walkLinks(dir, stopAtLink) {
+  let files = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) stack.push(p);
+      else if (e.isFile()) {
+        files++;
+        if (stopAtLink && fs.lstatSync(p).nlink > 1) return -1;
+      }
+    }
+  }
+  return files;
+}
+
+const samePath = (a, b) =>
+  IS_WIN
+    ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+    : path.resolve(a) === path.resolve(b);
+
+/** One entry's verdict: { remove, why, files }. */
+function gcJudge(storeRoot, name, { markers, keepShas, isAlive }) {
+  const k = gcEntryKind(name);
+  const p = path.join(storeRoot, name);
+  if (k.kind === "lock") return { ...k, remove: false, why: GC_WHY.lock };
+  if (k.kind === "other" || !fs.lstatSync(p).isDirectory())
+    return { kind: "other", remove: false, why: GC_WHY.other };
+  if (k.kind === "store" && keepShas.includes(k.sha))
+    return { ...k, remove: false, why: GC_WHY.current };
+  if (k.kind === "building" && isAlive(k.pid)) return { ...k, remove: false, why: GC_WHY.live };
+  if (k.kind === "gc" && isAlive(k.pid)) return { ...k, remove: false, why: GC_WHY.gcLive };
+  if (markers.some((m) => samePath(m, p))) return { ...k, remove: false, why: GC_WHY.marker };
+  const files = walkLinks(p, true);
+  if (files < 0) return { ...k, remove: false, why: GC_WHY.links };
+  return { ...k, remove: true, files };
+}
+
+const treeMarkers = (trees) =>
+  trees.map((t) => readJson(path.join(t, "node_modules", TREE_MARKER))?.store).filter(Boolean);
+
+/** The GC report: every entry under the store root, sorted, each `remove` or kept with a reason. */
+export function gcPlan(storeRoot, { trees = [], keepShas = [], isAlive = alive } = {}) {
+  if (!fs.existsSync(storeRoot)) return [];
+  const markers = treeMarkers(trees);
+  return fs
+    .readdirSync(storeRoot)
+    .sort()
+    .map((name) => ({ name, ...gcJudge(storeRoot, name, { markers, keepShas, isAlive }) }));
+}
+
+function gcApply(storeRoot, plan, o) {
+  const { only, log, now, afterRename = () => {}, trees, keepShas, isAlive } = o;
+  for (const e of plan.filter((x) => x.remove && (!only || x.name === only))) {
+    const lock = path.join(storeRoot, `${e.sha}.build-lock`);
+    try {
+      acquireLock(lock, `gc ${e.sha.slice(0, 12)}`, lock, () => { throw new Refusal("busy"); }, 0, BUILD_LOCK_LABEL); // prettier-ignore
+    } catch (err) {
+      if (!(err instanceof Refusal)) throw err;
+      log(`tree-install: gc keep ${e.name} (${GC_WHY.locked})`);
+      continue;
+    }
+    try {
+      const again = gcJudge(storeRoot, e.name, { markers: treeMarkers(trees), keepShas, isAlive });
+      if (!again.remove) {
+        log(`tree-install: gc keep ${e.name} (${again.why}, seen under the lock)`);
+        continue;
+      }
+      const from = path.join(storeRoot, e.name);
+      const to = path.join(
+        storeRoot,
+        `${e.name.replace(/\.gc-\d+-\d+$/, "")}.gc-${process.pid}-${now()}`,
+      );
+      fs.renameSync(from, to);
+      afterRename(to);
+      if (walkLinks(to, true) < 0) {
+        fs.renameSync(to, from);
+        log(`tree-install: gc keep ${e.name} (a link appeared during GC; put back)`);
+        continue;
+      }
+      storeRemove(to);
+      log(`tree-install: gc removed ${e.name} (${e.kind}, ${e.files} files)`);
+    } finally {
+      releaseLock(lock, undefined, BUILD_LOCK_LABEL);
+    }
+  }
+}
+
+/** Trees that may name a store: this repo's worktrees and every folder in the wt root beside the main checkout. */
+function defaultGcTrees(cwd) {
+  const git = (args) =>
+    spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true }).stdout?.trim() ?? "";
+  const listed = git(["worktree", "list", "--porcelain"])
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => l.slice("worktree ".length));
+  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const wt = common ? path.join(path.dirname(path.dirname(common)), "wt") : null;
+  const inWt = wt && fs.existsSync(wt) ? fs.readdirSync(wt).map((n) => path.join(wt, n)) : [];
+  return [...new Set([...listed, ...inWt].map((p) => path.resolve(p)))];
+}
+
+/** The shas GC never removes: the lockfile of origin/master and of the tree it runs in. No origin lockfile: refuse. */
+function defaultKeepShas(cwd) {
+  const r = spawnSync("git", ["show", "origin/master:package-lock.json"], {
+    cwd,
+    maxBuffer: 256 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (r.status !== 0) throw new Refusal("cannot read origin/master's package-lock.json; GC needs it to keep the current store"); // prettier-ignore
+  const shas = [lockSha(r.stdout)];
+  const own = path.join(cwd, "package-lock.json");
+  if (fs.existsSync(own)) shas.push(lockSha(fs.readFileSync(own)));
+  return shas;
+}
+
+async function gcMain(o, deps) {
+  const { env = process.env, log = console.log, now = Date.now } = deps;
+  const storeRoot = storeRootFor(env);
+  const trees = deps.gcTrees ?? defaultGcTrees(o.tree);
+  const keepShas = deps.keepShas ?? defaultKeepShas(o.tree);
+  const isAlive = deps.isAlive ?? alive;
+  const plan = gcPlan(storeRoot, { trees, keepShas, isAlive });
+  if (o.only) {
+    const e = plan.find((x) => x.name === o.only);
+    if (!e) throw new Refusal(`no entry ${o.only} under ${storeRoot}`);
+    if (!e.remove) throw new Refusal(`${o.only} is kept: ${e.why}`);
+  }
+  for (const e of plan) {
+    if (!e.remove) log(`tree-install: gc keep ${e.name} (${e.why})`);
+    else if (!o.apply || (o.only && e.name !== o.only))
+      log(`tree-install: gc would remove ${e.name} (${e.kind}, ${e.files} files)`);
+  }
+  if (o.apply)
+    gcApply(storeRoot, plan, { only: o.only, log, now, afterRename: deps.gcAfterRename, trees, keepShas, isAlive }); // prettier-ignore
+  else log("tree-install: gc report only; add --apply to remove (--only <entry> for one)");
+  return 0;
+}
+
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const { env = process.env, run = runCmd, log = console.log, now = Date.now } = deps;
   const owner = Number(env.RF_DISK_RESERVATION_OWNER) || null;
@@ -688,8 +902,13 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--tree" && argv[i + 1]) o.tree = argv[++i];
     else if (argv[i] === "--store-step" && argv[i + 1]) o.storeStep = argv[++i];
+    else if (argv[i] === "--gc") o.gc = true;
+    else if (argv[i] === "--apply") o.apply = true;
+    else if (argv[i] === "--only" && argv[i + 1]) o.only = argv[++i];
     else throw new Refusal(`unknown argument ${JSON.stringify(argv[i])}; use --tree <dir>`);
   }
+  if ((o.apply || o.only) && !o.gc) throw new Refusal("--apply and --only go with --gc");
+  if (o.gc) return gcMain(o, deps);
   if (o.storeStep) return storeStep(path.resolve(o.storeStep), { run, freeGb, log });
   const tree = path.resolve(o.tree);
   const lockPath = path.join(tree, "package-lock.json");
@@ -820,6 +1039,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     );
     const after = await afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb });
     if (after !== 0) return after;
+    clearPrivateReadOnly(tree, workspaces, { log });
     return smokeTree(tree, plan, workspaces, { run, log, bins: deps.smokeBins ?? SMOKE_BINS });
   }
 }

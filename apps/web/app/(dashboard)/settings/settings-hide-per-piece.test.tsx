@@ -61,6 +61,7 @@ describe("Settings > Invoicing: Show price per piece on invoices", () => {
     const box = await perPieceBox();
     await waitFor(() => expect(box.checked).toBe(true));
     await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
     await waitFor(() => expect(perPiecePatches()).toHaveLength(1));
     expect(perPiecePatches()[0][1]).toEqual({ hidePerPiece: true });
   });
@@ -71,6 +72,7 @@ describe("Settings > Invoicing: Show price per piece on invoices", () => {
     const box = await perPieceBox();
     await waitFor(() => expect(box.checked).toBe(false));
     await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
     await waitFor(() => expect(perPiecePatches()).toHaveLength(1));
     expect(perPiecePatches()[0][1]).toEqual({ hidePerPiece: false });
   });

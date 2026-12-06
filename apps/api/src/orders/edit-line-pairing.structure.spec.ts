@@ -77,7 +77,7 @@ describe("one pairing helper for the buyer, staff and driver edits (row 373b)", 
     // bookkeeping: a nested `lineItems: { create }` of another model, listed so a change there is seen.
     expect(writers.sort()).toEqual([
       "bookkeeping/bookkeeping.service.ts",
-      "invoices/invoices.service.ts",
+      "invoices/order-backsync.ts", // R-1711 PR-1: moved out of invoices.service.ts
       "order-templates/order-templates.service.ts",
       "orders/merge-unlisted-lines.ts", // W-1187: the merges' one unlisted-line append (a loser line moved, nothing to pair)
       "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved verbatim (loser lines carried, nothing to pair)

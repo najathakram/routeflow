@@ -15,6 +15,7 @@ import type { ReturnReason } from "./enums";
 
 export type { ReturnPriceSource } from "./enums";
 import type { ReturnPriceSource } from "./enums";
+import type { MemoAutoApplyResult } from "./credit-notes";
 
 // ─── Request: POST /returns/inline/quote ────────────────────────────────────────
 //
@@ -194,6 +195,9 @@ export interface InlineReturnQuoteChunk {
    *  us. The server credits such a chunk with no sales tax and does not add it to stock; the screen reads this to say "Not added
    *  to stock". True or false on every chunk from this API; absent only from an older one. Never sent by the client. */
   neverSold?: boolean;
+  /** F8 (owner R3 = A): pieces that left on the source sale but were never billed. Credited 0.00 and restocked; names the source
+   *  order but no invoice line. Absent on every other chunk. Never sent by the client. */
+  neverBilled?: boolean;
   /** B1660: the source invoice's number (null: no source line). Quote only; absent from an older API. */
   sourceInvoiceNumber?: string | null;
   /** B1660: pieces the source line can still be credited, from the capture's own per-line counter (0 = already credited in
@@ -350,6 +354,8 @@ export interface InlineReturnRecord {
    *  credit note), so a saved-but-unrefunded return shows a marker; false on the refund response. ABSENT on every other
    *  response (a STORE_CREDIT capture is unchanged). The order-detail/list reads do not carry it yet. */
   refundPending?: boolean;
+  /** B1660 PR-3d (R-1652): on POST /credit-memos only, what the save-time "Automatically apply credits" pass did. */
+  autoApplyResult?: MemoAutoApplyResult;
   creditSubtotal?: number | null;
   creditTax?: number | null;
   creditCategoryTax?: number | null;

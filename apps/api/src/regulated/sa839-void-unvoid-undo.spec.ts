@@ -66,6 +66,16 @@ describe("SA-839: regulated ledger void / unvoid / undo (unit lane, real ledger)
   beforeEach(async () => {
     w = new Sa839LedgerWorld();
     const p = w.prisma as any;
+    // W-1504 PR-3b wiring only: the credit-note audit row reads the note raw (credit-audit.ts readNote); answer that
+    // one read from the world's notes. Every other raw read keeps the world's answer.
+    const worldRaw = p.$queryRaw;
+    p.$queryRaw = jest.fn((sql: TemplateStringsArray, ...values: unknown[]) => {
+      if (Array.isArray(sql) && sql.join("?").includes('FROM "CreditNote" WHERE id = ?')) {
+        const n = w.creditNotes.get(values[0] as string);
+        return Promise.resolve(n ? [n] : []);
+      }
+      return worldRaw(sql, ...values);
+    });
     invoices = await buildSplitInvoicesService(InvoicesService, p, w.service as any);
 
     const numbering = { reserveNext: jest.fn() };
@@ -93,7 +103,13 @@ describe("SA-839: regulated ledger void / unvoid / undo (unit lane, real ledger)
           { provide: RouteFlowGateway, useValue: { emitCreditNoteCreated: jest.fn() } },
           { provide: CreditNotesService, useValue: { cancelStandaloneInTx } },
           { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(true) } },
-          { provide: InlineReturnsQuoteService, useValue: { priceInlineReturn: jest.fn() } },
+          {
+            provide: InlineReturnsQuoteService,
+            useValue: {
+              gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+              priceInlineReturn: jest.fn(),
+            },
+          },
           { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
         ],
       }).compile()

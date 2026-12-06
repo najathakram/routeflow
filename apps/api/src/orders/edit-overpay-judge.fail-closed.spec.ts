@@ -80,11 +80,11 @@ describe("W-871: the overpay judge fails closed when the re-sync cannot project"
   });
 
   it("an increase passes (paid 10.00, new order total 12.00)", async () => {
-    await expect(judge(fakeTx(LIVE, PAID_10, 12), [])).resolves.toBeUndefined();
+    await expect(judge(fakeTx(LIVE, PAID_10, 12), [])).resolves.toBeInstanceOf(Array);
   });
 
   it("half a cent of rounding passes", async () => {
-    await expect(judge(fakeTx(LIVE, PAID_10, 9.996), [])).resolves.toBeUndefined();
+    await expect(judge(fakeTx(LIVE, PAID_10, 9.996), [])).resolves.toBeInstanceOf(Array);
   });
 
   it("credit notes, advances and VOID payments are not external money", async () => {
@@ -98,7 +98,7 @@ describe("W-871: the overpay judge fails closed when the re-sync cannot project"
       ],
       5,
     );
-    await expect(judge(tx, [])).resolves.toBeUndefined();
+    await expect(judge(tx, [])).resolves.toBeInstanceOf(Array);
   });
 
   it("an in-flight PENDING check counts (it may clear)", async () => {
@@ -113,19 +113,21 @@ describe("W-871: the overpay judge fails closed when the re-sync cannot project"
   });
 
   it("no live invoice: nothing to judge", async () => {
-    await expect(judge(fakeTx([], [], 0), [])).resolves.toBeUndefined();
+    await expect(judge(fakeTx([], [], 0), [])).resolves.toBeInstanceOf(Array);
   });
 
   it("every live invoice projected: the per-invoice judgement alone decides (no order-total fallback)", async () => {
     // inv-1 projects to 10.00 (an NSF fee on the invoice, say) while the order total is 7.00: not refused.
     const tx = fakeTx(LIVE, PAID_10, 7);
-    await expect(judge(tx, [{ invoiceId: "inv-1", projectedTotal: 10 }])).resolves.toBeUndefined();
+    await expect(judge(tx, [{ invoiceId: "inv-1", projectedTotal: 10 }])).resolves.toBeInstanceOf(
+      Array,
+    );
     expect(tx.order.findUnique).not.toHaveBeenCalled();
   });
 
   it("a pre-delivery edit (no re-sync) never takes the fallback", async () => {
     const tx = fakeTx(LIVE, PAID_10, 7);
-    await expect(judge(tx, [], { resync: false, partials: true })).resolves.toBeUndefined();
+    await expect(judge(tx, [], { resync: false, partials: true })).resolves.toBeInstanceOf(Array);
     expect(tx.invoice.findMany).not.toHaveBeenCalled();
   });
 });
@@ -145,10 +147,10 @@ describe("SA-956: only a cut is refused", () => {
     });
 
   it("(a) a qty increase to 11.00 passes (head: 409, the level 13.00 > 11.00)", async () => {
-    await expect(run(11)).resolves.toBeUndefined();
+    await expect(run(11)).resolves.toBeInstanceOf(Array);
   });
   it("(b) an edit that keeps 10.00 passes (head: 409)", async () => {
-    await expect(run(10)).resolves.toBeUndefined();
+    await expect(run(10)).resolves.toBeInstanceOf(Array);
   });
   it("(c) a cut to 9.00 is 409 ORDER_EDIT_WOULD_OVERPAY before and after", async () => {
     await expect(run(9)).rejects.toMatchObject({
@@ -157,7 +159,8 @@ describe("SA-956: only a cut is refused", () => {
     });
   });
   it("half a cent of rounding on a cut is not a cut", async () => {
-    await expect(run(9.996, 10)).resolves.toBeUndefined(); // half a cent of rounding is not a cut
+    // half a cent of rounding is not a cut
+    await expect(run(9.996, 10)).resolves.toBeInstanceOf(Array);
   });
   it("an unreadable prior total fails closed (treated as a cut)", async () => {
     await expect(run(11, Number.NaN)).rejects.toMatchObject({ status: 409 });

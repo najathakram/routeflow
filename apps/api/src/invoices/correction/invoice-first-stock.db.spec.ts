@@ -5,7 +5,7 @@
  * carries the before / after lines and the stock lines.
  *
  * Today every case below is 409 INVOICE_EDIT_REFUSED (reason ORDER_LINKED): an issued order-linked invoice edits only on
- * its order. The switch (`invoices.editMovesStock`) reads "on" only for the tenants a case seeds with it.
+ * its order. The switch (`invoice_edit_moves_stock`) reads "on" only for the tenants a case seeds with it.
  *
  * Every write case ends with the per-order parity: Σ the order's SALE rows (`ORDER:<orderId>`) per product = -Σ pieces of
  * max(qty, deliveredQty) over its lines.
@@ -48,6 +48,10 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await h.prisma.regulatedFiling.deleteMany(w);
     await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.auditLog.deleteMany(w);
+    await h.prisma.buyerPaymentRequest.deleteMany(w);
+    await h.prisma.creditNoteItem.deleteMany(w);
+    await h.prisma.creditNote.deleteMany(w);
+    await h.prisma.systemConfig.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
     await h.prisma.returnItem.deleteMany(w);
     await h.prisma.return.deleteMany(w);
@@ -89,7 +93,9 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
    *  - `paid`: a CASH payment on the invoice;
    *  - `siblings`: A and B are billed on two invoices of the sale (one each), as a regulated split or a partial bill does;
    *  - `billA`: the invoice bills only this much of A (a partial bill: one live invoice that does not cover the sale);
-   *  - `filedA`: A is regulated and its SALE ledger row sits in a LOCKED filing period.
+   *  - `filedA`: A is regulated and its SALE ledger row sits in a LOCKED filing period; "late": the row is also booked on
+   *    the invoice and the period is locked only by `lockFiling()` (B1593 S11b: after the order door's pre-lock check);
+   *  - `correctIssued` (default on): IF-2a's `invoices.correctIssued`, the pair the switch gate requires (B1593).
    */
   async function seed(
     opts: {
@@ -99,7 +105,8 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       paid?: number;
       siblings?: boolean;
       billA?: number;
-      filedA?: boolean;
+      filedA?: boolean | "late";
+      correctIssued?: boolean;
     } = {},
   ) {
     const { prisma } = h;
@@ -108,6 +115,14 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     const tenantId = (await prisma.tenant.create({ data: { slug, name: `if1s3 ${slug}` } })).id;
     createdTenantIds.push(tenantId);
     if (opts.on !== false) h.switchOn.add(tenantId);
+    // IF-2a: absent means on, so an "off" tenant stores the explicit "false".
+    await prisma.systemConfig.create({
+      data: {
+        tenantId,
+        key: "invoices.correctIssued",
+        value: opts.correctIssued === false ? "false" : "true",
+      },
+    });
     const user = async (tag: string, role: string) =>
       (
         await prisma.user.create({
@@ -149,7 +164,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           ...(regulated && category ? { trackedCategoryId: category.id } : {}),
         },
       });
-    const pA = await product("A", 5, opts.filedA);
+    const pA = await product("A", 5, !!opts.filedA);
     const pB = await product("B", 4);
     const pC = await product("C", 5);
     const shipped = opts.shipped !== false;
@@ -262,6 +277,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           entryType: "SALE",
           orderId: order.id,
           orderItemId: items[0].id,
+          ...(opts.filedA === "late" ? { invoiceId: invoice.id } : {}),
           qty: 10,
           unitBasisQty: 10,
           netSales: 50,
@@ -270,7 +286,10 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           periodBucket: "2026-09",
         } as any,
       });
-      await prisma.regulatedFiling.create({
+    }
+    const lockFiling = async () =>
+      category &&
+      prisma.regulatedFiling.create({
         data: {
           tenantId,
           trackedCategoryId: category.id,
@@ -287,7 +306,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           totalCategoryTax: 0,
         } as any,
       });
-    }
+    if (opts.filedA === true) await lockFiling();
     const principal = (role: keyof typeof users): JwtPayload =>
       ({
         sub: users[role],
@@ -312,6 +331,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       users,
       principal,
       baseline,
+      lockFiling,
     };
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
@@ -406,7 +426,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
 
   // --- E4 / E5: the two shapes the owner named -------------------------------------------------------------------------
 
-  it("E4 issued 10 to 12 through PATCH /invoices: 200, SALE total -12, on-hand start - 12, payment kept, number unchanged, invoice.revised stock -2", async () => {
+  it("REG-B1593 S8 (E4, the seed now pairs correctIssued on) issued 10 to 12 through PATCH /invoices: 200, SALE total -12, on-hand start - 12, payment kept, number unchanged, invoice.revised stock -2", async () => {
     const s = await seed({ paid: 20 });
     const before = await invoiceOf(s.invoice.id);
     const out: any = await patch(s, {
@@ -829,5 +849,240 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     ).rejects.toEqual(coded(409, "FILED_PERIOD_LOCKED")); // today: 409 ORDER_LINKED
     expect(await newRows(s)).toEqual([]);
     expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(50);
+  }, 90_000);
+
+  // --- B1593: the sale edit's money refusals (decision 2026-12-02, PR 2 as shrunk by the sequencing addendum) ------------
+
+  /** A live (ISSUED) credit note on the sale invoice: one item of 4 units / $20, citing line A's invoice line or no line. */
+  async function creditA(s: Seeded, cited = true) {
+    const invLineA = await h.prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id, orderItemId: s.lineA.id },
+    });
+    const cn = await h.prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        invoiceId: s.invoice.id,
+        creditNoteNumber: `CN-B1593-${RUN}-${tenantSeq}-${randomUUID().slice(0, 4)}`,
+        amount: 20,
+        status: "ISSUED",
+        items: {
+          create: [
+            { tenantId: s.tenantId, invoiceItemId: cited ? invLineA.id : null, qty: 4, amount: 20 },
+          ],
+        },
+      } as any,
+      include: { items: true },
+    });
+    return { cn, invLineA };
+  }
+  const cutA = async (s: Seeded, qty: number, shipped = true) =>
+    patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty } }),
+      ...(shipped ? { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] } : {}),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+  /** Nothing written: no stock row, A still 10 on the sale, the invoice still 50.00. */
+  async function expectUntouched(s: Seeded) {
+    expect(await newRows(s)).toEqual([]);
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(10);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(50);
+  }
+  const belowCredit = (invLineAId: string, qty: number) =>
+    coded(409, "ORDER_EDIT_BELOW_CREDIT", {
+      invoiceId: expect.any(String),
+      invoiceItemId: invLineAId,
+      credited: expect.objectContaining({ qty: 4, amount: 20 }),
+      next: { qty, subtotal: qty * 5 },
+    });
+
+  it("REG-B1593 S1: not shipped, 20 paid, A cut 10 to 3 through PATCH /invoices: 409 ORDER_EDIT_WOULD_OVERPAY, nothing written", async () => {
+    const s = await seed({ shipped: false, paid: 20 });
+    // Red (pre-R4, O&R predicted): 200, total 15.00 with 20.00 paid, one +7 SALE row, one revised row.
+    await expect(cutA(s, 3, false)).rejects.toEqual(
+      coded(409, "ORDER_EDIT_WOULD_OVERPAY", { paid: 20, projectedTotal: 15, excess: 5 }),
+    );
+    await expectUntouched(s);
+    const payments = await h.prisma.invoicePayment.findMany({ where: { invoiceId: s.invoice.id } });
+    expect(payments.map((p) => Number(p.amount))).toEqual([20]);
+    expect(await revisedRows(s)).toHaveLength(0);
+  }, 90_000);
+
+  it("REG-B1593 S2 guard: not shipped, 20 paid, A cut 10 to 4 (total 20): 200, status PAID", async () => {
+    const s = await seed({ shipped: false, paid: 20 });
+    await cutA(s, 4, false);
+    const inv = await invoiceOf(s.invoice.id);
+    expect({ status: inv.status, total: Number(inv.total) }).toEqual({ status: "PAID", total: 20 });
+    await expectParity(s);
+  }, 90_000);
+
+  it.each([true, false])(
+    "REG-B1593 S3 (shipped %s): a credit note cites 4 of line A, the sale edit cuts A to 2: 409 ORDER_EDIT_BELOW_CREDIT naming line A, 0 rows, invoice unchanged",
+    async (shipped) => {
+      const s = await seed({ shipped });
+      const { cn, invLineA } = await creditA(s);
+      // shipped: green with B1595 in the base (guard). Not shipped (F2): red pre-R4, 200 with A rebuilt to 2 (total 10).
+      await expect(cutA(s, 2, shipped)).rejects.toEqual(belowCredit(invLineA.id, 2));
+      await expectUntouched(s);
+      const item = await h.prisma.creditNoteItem.findUniqueOrThrow({
+        where: { id: cn.items[0].id },
+      });
+      expect(await h.prisma.invoiceItem.count({ where: { id: item.invoiceItemId! } })).toBe(1);
+    },
+    90_000,
+  );
+
+  it("REG-B1593 S5: a credit-note item citing no line refuses a cut of A 10 to 8, and an increase of A 10 to 12 still passes", async () => {
+    const s = await seed();
+    await creditA(s, false);
+    // Guard with B1595 in the base (pre-B1595: 200 and 200).
+    await expect(cutA(s, 8)).rejects.toEqual(
+      coded(409, "ORDER_EDIT_BELOW_CREDIT", { uncited: true }),
+    );
+    await expectUntouched(s);
+    await cutA(s, 12);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(60);
+    await expectParity(s);
+  }, 90_000);
+
+  it("REG-B1593 S6 Race A: a credit note citing 4 of A commits after the translator's read and before the engine: 409 ORDER_EDIT_BELOW_CREDIT, 0 rows", async () => {
+    const s = await seed();
+    const invLineA = await h.prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id, orderItemId: s.lineA.id },
+    });
+    const real = h.orders.updateOrderItems.bind(h.orders) as (...a: any[]) => Promise<any>;
+    jest.spyOn(h.orders, "updateOrderItems").mockImplementation((async (...args: any[]) => {
+      await creditA(s); // committed on its own, before the edit transaction opens
+      return real(...args);
+    }) as any);
+    // Guard with B1595 in the base (the floor reads the credit under the billing lock); any pre-lock design is 200 here.
+    await expect(cutA(s, 2)).rejects.toEqual(belowCredit(invLineA.id, 2));
+    await expectUntouched(s);
+  }, 90_000);
+
+  it("REG-B1593 S7: correctIssued off, a PARTIAL sale invoice (20 paid) raised 10 to 12: 409 INVOICE_EDIT_REFUSED PAID, 0 rows", async () => {
+    const s = await seed({ paid: 20, correctIssued: false });
+    // Red (pre-R3): 200, PARTIAL, total 60 (the sale door ignored the tenant's IF-2a switch).
+    await expect(cutA(s, 12)).rejects.toEqual(refused("PAID"));
+    await expectUntouched(s);
+    expect(await revisedRows(s)).toHaveLength(0);
+  }, 90_000);
+
+  it("REG-B1593 S9: every price on the sale set to 0: 409 INVOICE_EDIT_REFUSED ZERO_TOTAL, 0 rows", async () => {
+    const s = await seed({ shipped: false });
+    // Red (pre-R3): 200, total 0.00.
+    await expect(
+      patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { unitPrice: 0 } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      }),
+    ).rejects.toEqual(refused("ZERO_TOTAL"));
+    await expectUntouched(s);
+    expect(Number((await lineOf(s.lineA.id)).unitPrice)).toBe(5);
+  }, 90_000);
+
+  it("REG-B1593 S10 guard: an open CARD request for the customer does not refuse the sale edit (A raised 10 to 12): 200", async () => {
+    const s = await seed();
+    await h.prisma.buyerPaymentRequest.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        invoiceId: s.invoice.id,
+        kind: "CARD",
+        status: "PENDING",
+        amount: 50,
+      },
+    });
+    await cutA(s, 12); // R1: no open-request refusal on the sale door
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(60);
+    await expectParity(s);
+  }, 90_000);
+
+  it("REG-B1593 S11 guard: a price-only sale edit of A in a filed month: 409 FILED_PERIOD_LOCKED, 0 rows", async () => {
+    const s = await seed({ filedA: true });
+    await expect(
+      patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { unitPrice: 4 } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      }),
+    ).rejects.toEqual(coded(409, "FILED_PERIOD_LOCKED"));
+    await expectUntouched(s);
+  }, 90_000);
+
+  it("REG-B1593 C2: the same cut below credit from PATCH /invoices/:id (switch on) and from the order edit gets the same 409", async () => {
+    const s = await seed();
+    const { invLineA } = await creditA(s);
+    const body = (e: any) => {
+      const r = e?.response ?? {};
+      return {
+        status: e?.status,
+        code: r.code,
+        invoiceId: r.invoiceId,
+        invoiceItemId: r.invoiceItemId,
+        orderItemId: r.orderItemId,
+        by: r.by,
+        credited: r.credited,
+        next: r.next,
+      };
+    };
+    const viaInvoice = body(await cutA(s, 2).catch((e) => e));
+    const viaOrder = body(
+      await h.tenantCtx
+        .run(s.tenantId, () =>
+          h.orders.updateOrderItems(
+            s.order.id,
+            {
+              replaceAll: false,
+              items: [{ id: s.lineA.id, qty: 2, unitPrice: 5, billOnly: true }],
+            } as any,
+            s.principal("TENANT_ADMIN"),
+          ),
+        )
+        .catch((e) => e),
+    );
+    expect(viaInvoice).toEqual(viaOrder);
+    expect(viaInvoice).toMatchObject({
+      status: 409,
+      code: "ORDER_EDIT_BELOW_CREDIT",
+      invoiceId: s.invoice.id,
+      invoiceItemId: invLineA.id,
+      orderItemId: s.lineA.id,
+    });
+    await expectUntouched(s);
+  }, 90_000);
+
+  it("REG-B1593 S12: a void that commits after the translator's read refuses the sale edit 409 INVOICE_STALE, 0 rows", async () => {
+    const s = await seed({ shipped: false });
+    const real = h.orders.updateOrderItems.bind(h.orders) as (...a: any[]) => Promise<any>;
+    jest.spyOn(h.orders, "updateOrderItems").mockImplementation((async (...args: any[]) => {
+      await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "VOID" } });
+      return real(...args); // the void is committed before the edit transaction opens
+    }) as any);
+    await expect(cutA(s, 8, false)).rejects.toEqual(coded(409, "INVOICE_STALE"));
+    expect(await newRows(s)).toEqual([]);
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(10);
+  }, 90_000);
+
+  it("REG-B1593 S11b: a filing locked after the order door's pre-lock check, A's SALE row booked on the invoice: the seam refuses 409 FILED_PERIOD_LOCKED in the transaction, 0 rows", async () => {
+    const s = await seed({ filedA: "late" });
+    const real = h.invoicesService.resyncOrderInvoicesForEdit.bind(h.invoicesService) as (
+      ...a: any[]
+    ) => Promise<any>;
+    const resync = jest
+      .spyOn(h.invoicesService, "resyncOrderInvoicesForEdit")
+      .mockImplementation((async (...args: any[]) => {
+        await s.lockFiling(); // committed on its own, inside the edit, before the restatement
+        return real(...args);
+      }) as any);
+    // Red without the seam's `assertSalesNotLockedForEdit` (reading): nothing in the transaction asks the filing lock
+    // before the rows are rewritten, so the answer is a 200 or the ledger guard's LEDGER_PERIOD_LOCKED, never this code.
+    await expect(
+      patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { unitPrice: 4 } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      }),
+    ).rejects.toEqual(coded(409, "FILED_PERIOD_LOCKED"));
+    expect(resync).toHaveBeenCalledTimes(1);
+    await expectUntouched(s);
   }, 90_000);
 });

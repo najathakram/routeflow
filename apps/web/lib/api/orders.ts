@@ -20,6 +20,8 @@ import type {
   OrderCancelBlockedReason,
   BuyerEditClosedReason,
   LineEditModeFields,
+  UpdateFromOrderInvoiceBlock,
+  InvoiceOutOfStep,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
@@ -50,6 +52,8 @@ export type {
 export interface Order {
   id: string;
   orderNumber: string;
+  /** B1659 N3: present on an edit response whose invoice could not be brought along (never on a plain read). */
+  invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. */
   discountTaxBase?: DiscountTaxBaseValue;
   /** Row 372: the latest edit revision (GET /orders/:id); the edit save sends it back as `expectedRevisionNumber`. */
@@ -593,6 +597,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       expectedRevisionNumber?: number;
       /** B1372 N2: the staff confirmed the edit turns a sent invoice back into a draft (else 409 ORDER_EDIT_REVERTS_SENT_INVOICE). */
       ackSentRevert?: boolean;
+      /** B1659 PR-C2: "Update invoice and save" (the order edit and the invoice update, all or nothing). */
+      invoiceUpdate?: UpdateFromOrderInvoiceBlock;
     } & RestrictionAck
   >({
     meta: {
@@ -629,6 +635,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       // #2406: this write carried an inline return — refresh the order-detail "Returns on
       // this order" panel (GET /returns?orderId=), which reads the server's own figures.
       if (variables.inlineReturn) qc.invalidateQueries({ queryKey: ["returns"] });
+      // B1659 MF1: "Update invoice and save" changed the invoice too; refresh what shows it.
+      if (variables.invoiceUpdate) qc.invalidateQueries({ queryKey: ["invoices"] });
     },
   });
 }

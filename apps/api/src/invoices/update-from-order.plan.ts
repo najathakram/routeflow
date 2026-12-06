@@ -1,4 +1,4 @@
-import { orderLineTest, roundMoney } from "@routeflow/pricing";
+import { orderLineTest, pairOf, roundMoney, samePack } from "@routeflow/pricing";
 import type {
   UpdateFromOrderChoice,
   UpdateFromOrderFigures,
@@ -48,25 +48,28 @@ const sumFigures = (lines: UpdateFromOrderFigures[]): UpdateFromOrderFigures => 
   return { qty, unitPrice: lines.length === 1 ? lines[0].unitPrice : 0, subtotal };
 };
 
-const samePack = (a: number | null, b: number | null) => a == null || b == null || a === b;
+// The ONE pairing rule (draft lines, and sibling lines for "billed elsewhere") lives in @routeflow/pricing, so the
+// read-only owner report imports the same body. Re-exported here for the plan's callers and spec.
+export { pairOf };
+
+/** The order lines as the ONE pairing rule reads them: id, product, and the name of a product-less (custom) line only. */
+export const pairingLines = (
+  lines: ReadonlyArray<{ id: string; productId?: string | null; name?: string | null }>,
+) =>
+  lines.map((l) => ({
+    id: l.id,
+    productId: l.productId ?? null,
+    name: l.productId ? null : (l.name ?? null),
+  }));
 
 /**
- * The ONE pairing rule (draft lines, and sibling lines for "billed elsewhere"): a live link first; else exactly one live
- * order line of the same product, or for a product-less line exactly one live custom line of the same name. Two or more
- * hits are `ambiguous` (never attributed); an NSF line pairs with nothing.
+ * The live order lines `pairOf` pairs one invoice line to, asked about one candidate at a time, in order-line order: the
+ * group an AMBIGUOUS line could belong to. The same rule, never a second pairing body.
  */
-export function pairOf(
+export const pairGroup = (
   it: Pick<PlanInvoiceLine, "productId" | "description" | "orderItemId" | "nsf">,
   order: ReadonlyArray<Pick<PlanOrderLine, "id" | "productId" | "name">>,
-  live: ReadonlySet<string>,
-): { id: string | null; ambiguous: boolean } {
-  if (it.nsf) return { id: null, ambiguous: false };
-  if (it.orderItemId && live.has(it.orderItemId)) return { id: it.orderItemId, ambiguous: false };
-  const hits = it.productId
-    ? order.filter((o) => o.productId === it.productId)
-    : order.filter((o) => !o.productId && o.name === it.description);
-  return { id: hits.length === 1 ? hits[0].id : null, ambiguous: hits.length > 1 };
-}
+): string[] => order.filter((o) => pairOf(it, [o], new Set([o.id])).id === o.id).map((o) => o.id);
 
 export function planUpdateFromOrder(input: {
   invoice: PlanInvoiceLine[];

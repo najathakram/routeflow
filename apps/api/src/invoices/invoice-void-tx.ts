@@ -3,6 +3,8 @@ import { CreditNoteStatus, InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
+import { lockSourcedCreditNotes } from "../credit-notes/credit-note-locks";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
@@ -21,13 +23,8 @@ export interface InvoiceVoidDeps {
   creditNotes: Pick<CreditNotesService, "releaseInvoiceCreditsInTx">;
   commissionEngine: Pick<CommissionEngineService, "syncInvoiceCommissionSafe">;
   ledger: Pick<RegulatedLedgerService, "settleRegulatedLedger">;
-  /** InvoicesService.adjustInvoicedQtyForInvoice (private), bound by the service. */
-  adjustInvoicedQty: (
-    tx: any,
-    invoiceId: string,
-    orderId: string | null,
-    direction: -1 | 1,
-  ) => Promise<void>;
+  /** F2 (F-4): re-derives the order's invoicedQty from the invoices that are left (invoiced-qty-derive.ts), bound by the service. */
+  rederiveInvoicedQty: (tx: any, orderId: string | null, leaving: string) => Promise<void>;
 }
 
 /**
@@ -171,6 +168,9 @@ export async function assertNoLiveReturnCreditCut(
   tx: any,
   invoiceId: string,
 ): Promise<SourcedNote[]> {
+  // W-1504 PR-3c (R-1475 LOW-1): the sourced notes are locked after the invoice (Invoice -> CreditNote, B1052) and read
+  // under that lock, so a concurrent apply can't leave the guard or the core's flip deciding from a stale amountUsed.
+  await lockSourcedCreditNotes(tx, invoiceId);
   const notes: SourcedNote[] = await tx.creditNote.findMany({
     where: sourcedLiveNotesWhere(invoiceId),
     select: { id: true, amount: true, amountUsed: true, invoiceId: true },
@@ -214,7 +214,7 @@ async function voidInvoiceCoreInTx(
   if (claimed.count === 0) {
     throw new ConflictException("Invoice was already voided.");
   }
-  await deps.adjustInvoicedQty(tx, id, orderId, -1);
+  await deps.rederiveInvoicedQty(tx, orderId, id); // after the VOID claim above: the derivation leaves this invoice out
   // Sales agents & commissions: a voided invoice targets zero — this
   // emits the compensating CLAWBACK adjustment when commission was claimed.
   await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
@@ -229,6 +229,7 @@ async function voidInvoiceCoreInTx(
     // not source (T11).
     if (cn.invoiceId !== id) continue;
     const decided = noteVoidOutcome(cn);
+    const before = await snapshotCreditNoteInTx(tx, cn.id); // W-1504 PR-3b
     await tx.creditNote.update({
       where: { id: cn.id },
       data:
@@ -238,6 +239,15 @@ async function voidInvoiceCoreInTx(
             // === 0) — the same "fully consumed" condition applyCreditInTx (:450-461) flips
             // to APPLIED, so a capped note must read APPLIED too, never a stale ISSUED.
             { amount: decided.newAmount, status: CreditNoteStatus.APPLIED },
+    });
+    // W-1504 PR-3b: an unused note is voided; a used one is capped to what it paid, never labelled "voided".
+    // The outcome is noteVoidOutcome's (B1664): the one rule the guard and the core share.
+    await writeCreditNoteEventInTx(tx, {
+      action: decided.outcome === "voided" ? "credit-note.voided" : "credit-note.capped",
+      noteId: cn.id,
+      before,
+      refs: [{ type: "Invoice", id }],
+      extra: { cause: "invoice-void" },
     });
     outcomes.push({ id: cn.id, outcome: decided.outcome });
   }

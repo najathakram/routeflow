@@ -255,8 +255,12 @@ export class InvoicesController {
    * VOID/WRITTEN_OFF (see `InvoicesService.updateTerms`).
    */
   @Patch(":id/terms")
-  updateTerms(@Param("id") id: string, @Body() dto: UpdateInvoiceTermsDto) {
-    return this.invoicesService.updateTerms(id, dto);
+  updateTerms(
+    @Param("id") id: string,
+    @Body() dto: UpdateInvoiceTermsDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.updateTerms(id, dto, user);
   }
 
   /** B1659 PR-C1: the review sheet's rows and server totals for the choices passed; writes nothing. */
@@ -284,7 +288,7 @@ export class InvoicesController {
   @Post(":id/send-email")
   sendEmail(
     @Param("id") id: string,
-    @Body() body: { email?: string; variant?: string },
+    @Body() body: { email?: string; variant?: string; ccRemove?: string[] },
     @CurrentUser() user: JwtPayload,
   ) {
     const variant =
@@ -294,6 +298,12 @@ export class InvoicesController {
     return this.invoicesService.sendEmail(id, body?.email, variant, user?.sub ?? null, {
       copyActorId,
       principal: user,
+      // IF-8b: staff pressed Send; the send dialog may have removed CC addresses for this one send
+      staffCc: {
+        remove: Array.isArray(body?.ccRemove)
+          ? body.ccRemove.filter((a): a is string => typeof a === "string").slice(0, 10)
+          : undefined,
+      },
     });
   }
 

@@ -43,6 +43,7 @@ const CUSTOMER_ID = "cust-b1052-send";
 const invoice = {
   id: INVOICE_ID,
   orderId: ORDER_ID,
+  tenantId: "t-1",
   customerId: CUSTOMER_ID,
   invoiceNumber: "INV-B1052-1",
   status: InvoiceStatus.DRAFT, // SA-857: only the DRAFT -> SENT issue settles and sweeps credits

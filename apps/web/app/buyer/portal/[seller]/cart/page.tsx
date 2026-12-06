@@ -51,6 +51,7 @@ import {
   FULFIL_METHOD_NOT_OFFERED_COPY,
   buyerFulfilmentChoice,
   isFulfilMethodNotOffered,
+  sellerShowsRouteWording,
 } from "@/lib/buyer-fulfilment";
 import { buyerBlockedMessage, parseSellingRestricted } from "@/lib/api/selling-restricted";
 import { API_ERROR_CODES, buyerNeedsStateCopy } from "@routeflow/types";
@@ -282,7 +283,8 @@ export default function BuyerCartPage() {
         items: cartOrderItems(lines),
         notes: notes || undefined,
         urgent,
-        requestedDeliveryDate: deliveryDate || undefined,
+        requestedDeliveryDate:
+          sellerShowsRouteWording(capability) && deliveryDate ? deliveryDate : undefined,
         status: "PENDING",
         forceNew,
         ...(fulfillPath ? { fulfillPath } : {}),
@@ -293,7 +295,8 @@ export default function BuyerCartPage() {
       setForceNew(false);
 
       if (mergeTarget) {
-        router.push(`/buyer/portal/${sellerSlug}/orders/${mergeTarget.id}`);
+        // The server id is the truth; the client-derived merge target is only a fallback.
+        router.push(`/buyer/portal/${sellerSlug}/orders/${result?.id ?? mergeTarget.id}`);
       } else {
         setOrderPlaced(result);
       }
@@ -644,15 +647,17 @@ export default function BuyerCartPage() {
           <div className="rounded-xl border border-surface-border bg-white p-4 space-y-4">
             <h3 className="text-sm font-semibold text-navy">Order options</h3>
 
-            <div>
-              <label className="block text-xs text-navy/70 mb-1">Requested delivery date</label>
-              <input
-                type="date"
-                value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
-                className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-buyer-500 focus:outline-none focus:ring-1 focus:ring-buyer-500"
-              />
-            </div>
+            {sellerShowsRouteWording(capability) && (
+              <div>
+                <label className="block text-xs text-navy/70 mb-1">Requested delivery date</label>
+                <input
+                  type="date"
+                  value={deliveryDate}
+                  onChange={(e) => setDeliveryDate(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-buyer-500 focus:outline-none focus:ring-1 focus:ring-buyer-500"
+                />
+              </div>
+            )}
 
             {choice.showChoice && (
               <fieldset>

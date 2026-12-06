@@ -17,9 +17,12 @@ on:
     paths:
       - "tools/**"
       - "scripts/fleet/**"
+      - "scripts/beta/**"
+      - "scripts/lib/test-tenants.cjs"
       - "scripts/ci/**"
       - "scripts/brief/**"
       - ".claude/skills/model-routing/**"
+      - ".claude/skills/future-proof/**"
       - ".github/workflows/**"
       - ".claude/settings.json"
       - ".claude/hooks/**"
@@ -37,6 +40,7 @@ on:
       - "scripts/campaign/reg-token.mjs"
       - "scripts/lib/heavy-slot.mjs"
       - "scripts/janitor.mjs"
+      - "apps/web/package.json"
       - "scripts/lib/registry-root.mjs"
       - "scripts/lib/registry-source.json"
       # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from
@@ -63,6 +67,9 @@ on:
       - "scripts/lib/scrubbed-git-env.cjs"
       # scripts/fleet/session-tree.test.mjs -> session-tree.mjs -> the install floor it shares with tree-install.
       - "scripts/lib/install-floor.mjs"
+      # .claude/hooks/npm-ci-guard.test.mjs and scripts/janitor.mjs (through launch-once and graph-job): the wt root and the install census.
+      - "scripts/lib/wt-root.mjs"
+      - "scripts/lib/wt-install-census.mjs"
       - "scripts/lib/graph-core.cjs"
       - "scripts/lib/graph-python.mjs"
       - "scripts/lib/graph-limits.mjs"
@@ -109,7 +116,9 @@ jobs:
         run: node scripts/ci/run-self-tests.mjs tools scripts/fleet
 
       - name: Fleet, CI, brief and cost-reader script tests (node --test)
+        env:
+          GH_TOKEN: ${{ github.token }} # scripts/beta gate tests run the filter under gojq (gh --jq) as well as jq
         run: |
-          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs')
+          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/beta/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs' '.claude/skills/future-proof/scripts/*.test.mjs' '.claude/hooks/*.test.mjs')
           if [ -z "$files" ]; then echo "no test files"; exit 0; fi
           node --test $files

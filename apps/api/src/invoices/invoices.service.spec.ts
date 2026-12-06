@@ -1603,6 +1603,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
         depositPercent: 30,
@@ -1622,6 +1623,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
       });
@@ -3359,6 +3361,20 @@ describe("InvoicesService", () => {
         { productId: "p-race", qty: 3, orderItemId: "oi-race" },
       ]);
       prisma.orderItem.findMany.mockImplementation(async () => [{ ...orderItemRow }]);
+      // F2: the release re-derives from the invoices that are left: another live invoice still bills 7 of the 10 units
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          items: [
+            {
+              orderItemId: "oi-race",
+              qty: 7,
+              productId: "p-race",
+              description: "p",
+              systemKind: null,
+            },
+          ],
+        },
+      ]);
       prisma.orderItem.update.mockImplementation(async (args: any) => {
         if (args?.where?.id === "oi-race") orderItemRow.invoicedQty = args.data.invoicedQty;
         return { ...orderItemRow };
@@ -3375,8 +3391,9 @@ describe("InvoicesService", () => {
       // status filter at all, so BOTH calls succeed — red now (fulfilled has 2).
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      // Exactly one release of this invoice line's 3 units (10 -> 7). Today's
-      // unconditional double-void releases it twice (10 -> 4).
+      // Exactly one release of this invoice line's 3 units (10 -> 7: the other live invoice still bills 7).
+      // The re-derive is idempotent, so the claim-count asserts above carry "once"; the exact-counter oracle for
+      // concurrent voids is F2-T5 in invoice-void-delete-invoicedqty.db.spec.ts (real Postgres).
       expect(orderItemRow.invoicedQty).toBe(7);
     });
   });
@@ -4910,6 +4927,23 @@ describe("InvoicesService", () => {
       expect(prisma.invoice.update).not.toHaveBeenCalled();
     });
 
+    it("B1607 follow-up: a WRITTEN_OFF invoice bails with null, writes nothing, and the bail logs the order and invoice ids", async () => {
+      const warn = jest.spyOn((service as any).logger, "warn").mockImplementation(() => undefined);
+      prisma.invoice.findMany.mockResolvedValue([
+        inv({ id: "inv-wo", status: InvoiceStatus.WRITTEN_OFF, invoiceNumber: "INV-B1607-NUM" }),
+      ] as any);
+      const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      expect(res).toBeNull();
+      expect(prisma.invoice.update).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(warn.mock.calls[0]);
+      expect(logged).toContain("B1607");
+      expect(logged).toContain("ord-1");
+      expect(logged).toContain("inv-wo");
+      expect(logged).not.toContain("INV-B1607-NUM"); // ids only, never the invoice number
+      warn.mockRestore();
+    });
+
     it("rebuilds a SENT invoice at the edited order qty, keeps the payment, recomputes to PARTIAL", async () => {
       prisma.invoice.findMany.mockResolvedValue([
         inv({ payments: [{ amount: 30, status: "PAID" }] }),
@@ -5465,6 +5499,7 @@ describe("InvoicesService", () => {
             customer: {},
           })),
           findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue([]), // split numbering probe: no sibling yet
         },
         order: { findFirst: jest.fn().mockResolvedValue({ status: "PENDING" }) }, // F2b re-judge
         orderItem: {
@@ -8231,6 +8266,8 @@ describe("InvoicesService", () => {
 
     // ─── WP3 note (item 6 of this package): updateTerms ────────────────────
     describe("updateTerms — narrow post-issue correction", () => {
+      // W-1487 item 22: after issue only an admin changes the terms or due date (invoice-terms-edit.admin.spec.ts).
+      const ADMIN = { sub: "u-admin", role: "TENANT_ADMIN" };
       it("rejects a VOID invoice", async () => {
         prisma.invoice.findUnique.mockResolvedValue({
           id: "inv-void",
@@ -8242,7 +8279,7 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.updateTerms("inv-void", { paymentTermsLabel: "Net 45" }),
+          service.updateTerms("inv-void", { paymentTermsLabel: "Net 45" }, ADMIN),
         ).rejects.toBeInstanceOf(BadRequestException);
         expect(prisma.invoice.update).not.toHaveBeenCalled();
       });
@@ -8258,7 +8295,7 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.updateTerms("inv-wo", { paymentTermsLabel: "Net 45" }),
+          service.updateTerms("inv-wo", { paymentTermsLabel: "Net 45" }, ADMIN),
         ).rejects.toBeInstanceOf(BadRequestException);
       });
 
@@ -8273,10 +8310,10 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-paid", status: InvoiceStatus.PAID });
 
-        await service.updateTerms("inv-paid", { paymentTermsLabel: "Net 45 (corrected)" });
+        await service.updateTerms("inv-paid", { paymentTermsLabel: "Net 60" }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
-        expect(data.paymentTermsLabel).toBe("Net 45 (corrected)");
+        expect(data.paymentTermsLabel).toBe("Net 60");
         expect(data.status).toBe(InvoiceStatus.PAID);
       });
 
@@ -8292,7 +8329,7 @@ describe("InvoicesService", () => {
         prisma.invoice.update.mockResolvedValue({ id: "inv-over", status: InvoiceStatus.SENT });
 
         const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
-        await service.updateTerms("inv-over", { dueDate: future });
+        await service.updateTerms("inv-over", { dueDate: future }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.status).toBe(InvoiceStatus.SENT);
@@ -8310,7 +8347,7 @@ describe("InvoicesService", () => {
         prisma.invoice.update.mockResolvedValue({ id: "inv-sent", status: InvoiceStatus.OVERDUE });
 
         const past = new Date(Date.now() - 5 * 86_400_000).toISOString();
-        await service.updateTerms("inv-sent", { dueDate: past });
+        await service.updateTerms("inv-sent", { dueDate: past }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.status).toBe(InvoiceStatus.OVERDUE);
@@ -8327,7 +8364,7 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-note" });
 
-        await service.updateTerms("inv-note", { dueDate: "2026-07-01" });
+        await service.updateTerms("inv-note", { dueDate: "2026-07-01" }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.internalNotes).toContain("existing note");
@@ -8349,7 +8386,7 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-order-linked" });
 
-        await service.updateTerms("inv-order-linked", { referenceNumber: "PO-42" });
+        await service.updateTerms("inv-order-linked", { referenceNumber: "PO-42" }, ADMIN);
 
         expect(resyncSpy).not.toHaveBeenCalled();
       });
@@ -8367,11 +8404,15 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-clear" });
 
-        await service.updateTerms("inv-clear", {
-          paymentTermsLabel: "",
-          referenceNumber: "",
-          subject: "",
-        });
+        await service.updateTerms(
+          "inv-clear",
+          {
+            paymentTermsLabel: "",
+            referenceNumber: "",
+            subject: "",
+          },
+          ADMIN,
+        );
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.paymentTermsLabel).toBeNull();

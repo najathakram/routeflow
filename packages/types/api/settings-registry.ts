@@ -113,6 +113,9 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
   // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
   cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
+  // IF-8b: who is copied on the invoice email (0-3 addresses) and whether automatic sends copy them; a tenant admin sets both on Settings > Invoicing.
+  cfg("invoice.ccRecipients", "/settings?tab=invoicing", { adminOnly: true }),
+  cfg("invoice.ccAutomaticSends", "/settings?tab=invoicing", { adminOnly: true }),
   ...[
     "fromName",
     "fromEmail",
@@ -139,6 +142,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("invoice.hideAmountPaid", "/settings?tab=invoicing"),
   cfg("invoice.hideBalanceDue", "/settings?tab=invoicing"),
   cfg("invoice.showAccountBalance", "/settings?tab=invoicing"), // SA-1197
+  cfg("invoice.accountBalanceMode", "/settings?tab=invoicing"), // IF-4b
   cfg("invoice.depositDefaultPercent", "/settings?tab=invoicing"),
   {
     key: "invoice.depositCollectAtOrder",
@@ -300,6 +304,15 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     status: "live",
     screen: "/settings?tab=profile",
     adminOnly: true,
+  },
+  // B1660 PR-3d (R-1616): "Automatically apply credits", a `TenantConfig.creditAutoApplyOnSend` column written by
+  // `PATCH /settings/invoice` (a Finance permission, so not admin-only) from Settings > Invoicing.
+  {
+    key: "creditAutoApplyOnSend",
+    home: "tenantConfig",
+    kind: "config",
+    status: "live",
+    screen: "/settings?tab=invoicing",
   },
   // ── userPref: derived from PREF so the list cannot drift ─────────────────────
   {

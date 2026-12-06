@@ -1,3 +1,4 @@
+import { reconcilePoLines } from "@routeflow/pricing";
 import { billLinesTotal } from "./bill-lines-total";
 
 describe("billLinesTotal", () => {
@@ -29,5 +30,15 @@ describe("billLinesTotal", () => {
 
   it("no lines is 0", () => {
     expect(billLinesTotal([])).toBe(0);
+  });
+
+  it("the PO reconciliation's billed total equals billLinesTotal, sub-cent lines and negatives included", () => {
+    const lines = [
+      { productId: "p1", qty: 3, unitCost: 0.335 },
+      { productId: null, qty: 1, unitCost: -2.5 },
+      { productId: "p1", qty: 0, unitCost: 4 },
+    ];
+    const po = [{ productId: "p1", qtyOrdered: 3, qtyReceived: 3, unitCost: 1, totalCost: 3 }];
+    expect(reconcilePoLines(po, lines).totals.billed).toBe(billLinesTotal(lines));
   });
 });

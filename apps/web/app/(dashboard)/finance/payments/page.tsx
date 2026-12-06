@@ -17,10 +17,15 @@ import {
   type PaymentListParams,
   type StandalonePaymentDto,
 } from "@/lib/api/invoices";
-import { useInvoices } from "@/lib/api/invoices";
-import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
-import { waterfallAllocations, allocationTotals } from "@/lib/api/supplier-payments";
-import { clampAllocationInput } from "@/lib/payment-allocation";
+import { allocationsOfPlan } from "@/lib/api/payment-preview";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import {
+  PaymentPlanSection,
+  handlePlanSaveError,
+  planBlocked,
+  shownPlan,
+  usePaymentPlanForm,
+} from "@/components/PaymentPlanSection";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
@@ -49,7 +54,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
-import { CREDIT_WORDS, type PaymentStatus } from "@routeflow/types";
+import { staffMay, type PaymentStatus } from "@routeflow/types";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
@@ -71,13 +76,6 @@ function SortIcon({ col, sortBy, sortDir }: { col: string; sortBy: string; sortD
 }
 
 // ─── Record Payment Modal ──────────────────────────────────────────────────────
-
-interface Allocation {
-  invoiceId: string;
-  amount: string;
-  invoiceNumber: string;
-  amountDue: number;
-}
 
 function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   const { toast } = useToast();
@@ -126,69 +124,16 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   const [method, setMethod] = React.useState<SelectablePaymentMethod>("CASH");
   const [reference, setReference] = React.useState("");
   const [notes, setNotes] = React.useState("");
-  const [allocations, setAllocations] = React.useState<Allocation[]>([]);
   const [file, setFile] = React.useState<File | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const { data: invoicesData } = useInvoices(
-    { customerId: customerId || undefined, page: 1, limit: 50 },
-    { enabled: !!customerId },
-  );
-
-  // Open invoices, oldest first — the array order IS the pre-fill allocation order.
-  const customerInvoices = React.useMemo(() => {
-    if (!customerId || !invoicesData?.data) return [];
-    return invoicesData.data
-      .filter((inv) => isOpenInvoiceStatus(inv.status) && (inv.balanceDue ?? 0) > 0.001)
-      .sort((a, b) =>
-        (a.issueDate ?? a.createdAt ?? "").localeCompare(b.issueDate ?? b.createdAt ?? ""),
-      );
-  }, [customerId, invoicesData]);
-
-  // When customer changes, reset allocations and pre-fill greedily. The
-  // waterfall/clamp/remainder arithmetic lives in ONE place
-  // (`@/lib/api/supplier-payments`) shared with CustomerRecordPaymentModal and
-  // RecordSupplierPaymentModal — don't re-derive it here.
-  React.useEffect(() => {
-    if (!customerId || !customerInvoices.length) {
-      setAllocations([]);
-      return;
-    }
-    const { allocations: prefill } = waterfallAllocations(
-      parseFloat(totalAmount) || 0,
-      customerInvoices.map((inv) => ({ id: inv.id, amountDue: inv.balanceDue ?? 0 })),
-    );
-    const byId = new Map(prefill.map((a) => [a.id, a.amount]));
-    setAllocations(
-      customerInvoices.map((inv) => ({
-        invoiceId: inv.id,
-        invoiceNumber: inv.invoiceNumber,
-        amountDue: inv.balanceDue ?? 0,
-        amount: byId.has(inv.id) ? byId.get(inv.id)!.toFixed(2) : "",
-      })),
-    );
-  }, [customerId, customerInvoices.length, totalAmount]);
-
-  const total = parseFloat(totalAmount) || 0;
-  const {
-    allocated: allocatedTotal,
-    excess,
-    overAllocated,
-  } = allocationTotals(
-    total,
-    // `|| null` also swallows a NaN from a half-typed value, as the old
-    // `parseFloat(a.amount) || 0` did.
-    allocations.map((a) => ({ amount: parseFloat(a.amount) || null })),
-  );
-
-  // REG-B1002 / B313: cap each row at its invoice's balance, same helper as
-  // CustomerRecordPaymentModal.
-  const updateAlloc = (idx: number, val: string) =>
-    setAllocations((prev) =>
-      prev.map((a, i) =>
-        i === idx ? { ...a, amount: clampAllocationInput(val, a.amountDue) } : a,
-      ),
-    );
+  // W-1503 A5c: the invoice table is the server's plan, as on the customer form (A5). Typed amounts are pins; the
+  // screen never orders, fills or clamps invoices itself (REG-B838 / REG-B1002: the planner refuses what is over).
+  const deniedGroups = useDeniedGroups();
+  const mayHand = staffMay(user?.role, "SPLIT_PAYMENT_BY_HAND", deniedGroups);
+  const form = usePaymentPlanForm({ customerId, totalAmount, mayHand });
+  const { total, excess } = form;
+  const blocked = planBlocked(form) || statusCheck.unknown;
 
   const customers = customersData?.data ?? [];
 
@@ -202,11 +147,9 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       toast({ title: "Enter a valid amount", variant: "error" });
       return;
     }
-    if (overAllocated) {
-      toast({ title: "Allocated more than the amount received", variant: "error" });
-      return;
-    }
-    const validAllocs = allocations.filter((a) => a.amount && parseFloat(a.amount) > 0);
+    // The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render.
+    const shown = shownPlan(form);
+    if (blocked || !shown) return;
     // X1: bind TMethod to web's enterable subset at the use site — `method`
     // is now typed `SelectablePaymentMethod` above, so this compiles without
     // the `as any` the loosened (generic, `TMethod = string`) shared DTO used
@@ -222,10 +165,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       notes: notes || undefined,
       status,
       ...(recordAnyway ? { recordAnyway: true } : {}),
-      allocations: validAllocs.map((a) => ({
-        invoiceId: a.invoiceId,
-        amount: parseFloat(a.amount),
-      })),
+      allocations: allocationsOfPlan(shown),
     };
     rememberPaymentProof(keyScope, file); // so a status check that finds the payment can attach it
     try {
@@ -263,6 +203,8 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       }
       onClose();
     } catch (err: unknown) {
+      // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
+      if (handlePlanSaveError(form, err, toast)) return;
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
       if (toastDuplicatePaymentRef(err, toast, user?.role, () => void handleSave(status, true)))
         return;
@@ -293,6 +235,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
                 onChange={(e) => {
                   if (paymentKey.hasUnknown()) return; // SA-824: never re-scope an unknown attempt
                   setCustomerId(e.target.value);
+                  form.setPins({}); // amounts set for one customer's invoices never carry to another's
                 }}
                 disabled={customerLocked}
                 className={fieldCls}
@@ -426,80 +369,8 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          {/* Invoice allocation */}
-          {customerId && (
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-navy">Apply to invoices</h3>
-                <button
-                  type="button"
-                  onClick={() => setAllocations((prev) => prev.map((a) => ({ ...a, amount: "" })))}
-                  className="text-xs text-brand-500 hover:underline"
-                >
-                  Clear
-                </button>
-              </div>
-              {customerInvoices.length === 0 ? (
-                <p className="text-sm text-navy/70 italic">No unpaid invoices for this customer.</p>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-surface-border">
-                  <table className="w-full text-sm">
-                    <thead className="bg-surface-raised text-xs font-medium text-navy/70">
-                      <tr>
-                        <th className="px-3 py-2 text-left">Invoice #</th>
-                        <th className="px-3 py-2 text-right">Amount Due</th>
-                        <th className="px-3 py-2 text-right">Apply ($)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-surface-border">
-                      {allocations.map((a, idx) => (
-                        <tr key={a.invoiceId}>
-                          <td className="px-3 py-2 font-medium text-brand-600">
-                            {a.invoiceNumber}
-                          </td>
-                          <td className="px-3 py-2 text-right text-navy">{fmt(a.amountDue)}</td>
-                          <td className="px-3 py-2 text-right">
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              max={a.amountDue}
-                              value={a.amount}
-                              onChange={(e) => updateAlloc(idx, e.target.value)}
-                              className="w-28 rounded border border-surface-border px-2 py-1 text-right text-sm focus:outline-none focus:ring-1 focus:ring-brand-500"
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              <div className="mt-3 space-y-1 text-sm text-right">
-                <div className="flex justify-between text-navy/70">
-                  <span>Allocated:</span>
-                  <span>{fmt(allocatedTotal)}</span>
-                </div>
-                <div className="flex justify-between text-navy/70">
-                  <span>Total received:</span>
-                  <span>{fmt(total)}</span>
-                </div>
-                {overAllocated ? (
-                  <div className="flex justify-between font-medium text-danger">
-                    <span>⚠ Allocated more than received:</span>
-                    <span>{fmt(allocatedTotal - total)}</span>
-                  </div>
-                ) : (
-                  excess > 0.001 && (
-                    <div className="flex justify-between font-medium text-amber-600">
-                      <span>⚠ {CREDIT_WORDS.kept}:</span>
-                      <span>{fmt(excess)}</span>
-                    </div>
-                  )
-                )}
-              </div>
-            </div>
-          )}
+          {/* Invoice allocation: the server's plan (W-1503 A5c) */}
+          {customerId && <PaymentPlanSection form={form} />}
         </div>
 
         <div className="px-6 pb-2">
@@ -515,7 +386,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
           <button
             onClick={() => handleSave("DRAFT")}
             // B1385: a draft cannot carry a leftover (it would become spendable credit); save as paid, or allocate it all
-            disabled={record.isPending || overAllocated || statusCheck.unknown || excess > 0.001}
+            disabled={record.isPending || blocked || excess > 0.001}
             title={excess > 0.001 ? "Allocate the full amount to save as a draft" : undefined}
             className="rounded-lg border border-surface-border px-4 py-2 text-sm text-navy hover:bg-surface-raised disabled:opacity-50"
           >
@@ -523,7 +394,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
           </button>
           <button
             onClick={() => handleSave("PAID")}
-            disabled={record.isPending || overAllocated || statusCheck.unknown}
+            disabled={record.isPending || blocked}
             className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50"
           >
             {record.isPending ? "Saving…" : "Save as paid"}
@@ -553,7 +424,7 @@ export default function FinancePaymentsPage() {
   const [customerId, setCustomerId] = React.useState("");
   const [sortBy, setSortBy] = React.useState("paidAt");
   const [sortDir, setSortDir] = React.useState("desc");
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [showModal, setShowModal] = React.useState(false);
   const [voidConfirm, setVoidConfirm] = React.useState<{
     invoiceId: string;

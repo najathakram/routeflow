@@ -28,15 +28,23 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
  */
 export function useUrlPage(
   key = "page",
+  scope?: string,
 ): [number, (next: number | ((prev: number) => number)) => void] {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const page = parsePage(searchParams.get(key));
+  const urlPage = parsePage(searchParams.get(key));
+  // `scope` is the search the list is showing. A page belongs to the search it was chosen under: when the search
+  // changes, useUrlSearch drops `page` from the live URL with a shallow replaceState, but useSearchParams only
+  // catches up a render later, so for that render the list would ask for the NEW search on the OLD page (a false
+  // "No ... found" after a search from page 2). Until the user picks a page again, a changed scope is page 1.
+  const owner = React.useRef(scope);
+  const page = scope === owner.current ? urlPage : 1;
 
   const setPage = React.useCallback(
     (next: number | ((prev: number) => number)) => {
+      if (next !== 1) owner.current = scope; // the reset to page 1 does not claim the new search; a chosen page does
       // Read the live query string, not this render's snapshot, so the
       // functional-updater form sees the current page and a concurrent filter
       // write isn't clobbered (the stale-snapshot trap useUrlSearch documents).
@@ -54,7 +62,7 @@ export function useUrlPage(
       if (qs === new URLSearchParams(window.location.search).toString()) return;
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
-    [router, pathname, key],
+    [router, pathname, key, scope],
   );
 
   return [page, setPage];

@@ -257,6 +257,7 @@ describe("InvoicesService", () => {
       const draft = {
         id: "i2",
         orderId: "ord-2",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
       };

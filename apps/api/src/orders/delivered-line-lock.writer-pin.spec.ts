@@ -188,7 +188,7 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "invoicedQty set to what each draft bills",
   },
-  "invoices/update-from-order.ts::setInvoicedQty": {
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": {
     kind: "not-a-lock-column",
     reason: "B1659 C1: invoicedQty set to what the live invoices bill on each line",
   },
@@ -210,7 +210,7 @@ const REGISTRY: Record<string, Entry> = {
     kind: "excluded",
     reason: "excluded: by design (SA-814a)",
   },
-  "invoices/invoices.service.ts::recomputeOrderFromInvoices": {
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": {
     kind: "excluded",
     reason:
       "excluded: the invoice is the billing authority (SA-803/B663); B1050 keeps stock booked at max(qty, delivered)",

@@ -82,13 +82,29 @@ type Row = Omit<MismatchOrder, "lines"> & {
   invoices: MismatchInvoice[];
 };
 
-function judge(row: Row): OutOfStepOrder | null {
-  const report = orderInvoiceMismatch(
+const reportOf = (row: Row) =>
+  orderInvoiceMismatch(
     { id: row.id, status: row.status, lines: row.lineItems },
     row.invoices,
     row.lineItems.flatMap((l) => l.invoiceItems) as never,
   );
+
+function judge(row: Row): OutOfStepOrder | null {
+  const report = reportOf(row);
   if (!report) return null;
+  // B1659 P1 (OPEN-3): an order with no live invoice is read only for a stale counter, so only COUNTER_DRIFT can name it.
+  if (row.invoices.length === 0) {
+    const drift = report.findings.some((f) => f.code === "COUNTER_DRIFT");
+    return drift
+      ? {
+          orderId: row.id,
+          orderStatus: row.status,
+          high: true,
+          reasons: ["COUNTER_DRIFT"],
+          invoices: [],
+        }
+      : null;
+  }
   return {
     orderId: row.id,
     orderStatus: row.status,
@@ -105,7 +121,14 @@ function judge(row: Row): OutOfStepOrder | null {
 export async function findOutOfStepOrders(
   db: OutOfStepReader,
   tenantId: string,
-  opts: { after?: string; take?: number; orderId?: string; onlyHigh?: boolean } = {},
+  opts: {
+    after?: string;
+    take?: number;
+    orderId?: string;
+    onlyHigh?: boolean;
+    /** B1659 P1 (OPEN-3): also read orders with NO live invoice but a live line still counted as invoiced. Daily sweep only. */
+    orphans?: boolean;
+  } = {},
 ): Promise<{ found: OutOfStepOrder[]; next: string | null }> {
   if (!tenantId) throw new Error("findOutOfStepOrders needs a tenantId");
   const take = opts.take ?? OUT_OF_STEP_PAGE;
@@ -113,7 +136,17 @@ export async function findOutOfStepOrders(
     where: {
       tenantId,
       ...(opts.orderId ? { id: opts.orderId } : opts.after ? { id: { gt: opts.after } } : {}),
-      invoices: { some: { ...NOT_VOID, tenantId } },
+      ...(opts.orphans
+        ? {
+            OR: [
+              { invoices: { some: { ...NOT_VOID, tenantId } } },
+              {
+                invoices: { none: { ...NOT_VOID, tenantId } },
+                lineItems: { some: { status: { not: "CANCELLED" }, invoicedQty: { gt: 0 } } },
+              },
+            ],
+          }
+        : { invoices: { some: { ...NOT_VOID, tenantId } } }),
     },
     orderBy: { id: "asc" },
     take,
@@ -125,7 +158,38 @@ export async function findOutOfStepOrders(
   return { found, next };
 }
 
-/** Every page of one tenant, high findings only. */
+/**
+ * B1659 PR-F: the issue gate's read of ONE order through the same predicate: its HIGH reason codes, the invoices those
+ * findings name (`atFault`, ids only), and every live invoice. null = in step (a medium or info finding never refuses).
+ */
+export async function judgeOrderForIssue(
+  db: OutOfStepReader,
+  tenantId: string,
+  orderId: string,
+): Promise<{
+  reasons: MismatchCode[];
+  atFault: string[];
+  invoices: Array<{ id: string; status: string }>;
+  orderStatus: string;
+} | null> {
+  if (!tenantId) throw new Error("judgeOrderForIssue needs a tenantId");
+  const [row] = (await db.order.findMany({
+    where: { tenantId, id: orderId, invoices: { some: { ...NOT_VOID, tenantId } } },
+    take: 1,
+    select: stateSelect(tenantId),
+  })) as Row[];
+  const report = row ? reportOf(row) : null;
+  if (!row || !report?.high) return null;
+  const high = report.findings.filter((f) => f.severity === "high");
+  return {
+    reasons: [...new Set(high.map((f) => f.code))],
+    atFault: [...new Set(high.map((f) => f.invoiceId).filter((i): i is string => !!i))],
+    invoices: row.invoices.map((i) => ({ id: i.id, status: i.status })),
+    orderStatus: row.status,
+  };
+}
+
+/** Every page of one tenant, high findings only; the daily sweep also reads the no-live-invoice orders (OPEN-3). */
 export async function findAllOutOfStepOrders(
   db: OutOfStepReader,
   tenantId: string,
@@ -133,7 +197,7 @@ export async function findAllOutOfStepOrders(
   const all: OutOfStepOrder[] = [];
   let after: string | undefined;
   for (;;) {
-    const page = await findOutOfStepOrders(db, tenantId, { after });
+    const page = await findOutOfStepOrders(db, tenantId, { after, orphans: true });
     all.push(...page.found);
     if (!page.next) return all;
     after = page.next;

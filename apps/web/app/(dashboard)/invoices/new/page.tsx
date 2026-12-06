@@ -64,6 +64,7 @@ import {
   type UnknownSale,
 } from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
+import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { displayProductName } from "@/lib/product-display";
@@ -145,6 +146,7 @@ import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
+import { useDefaultDeposit } from "./use-default-deposit";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -539,6 +541,7 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
   const [customer, setCustomer] = React.useState<Customer | null>(null);
   const { orders, isLoading } = useUninvoicedOrders(customer?.id);
   const createFromOrder = useCreateInvoiceFromOrder();
+  const licenseGuard = useInvoiceLicenseGuard(customer); // no form lines here, so no Remove exit
   const [splitOrder, setSplitOrder] = React.useState<{
     id: string;
     orderNumber: string | null;
@@ -556,19 +559,7 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
         router.push(`/invoices/${inv.id}`);
       },
       onError: (err: any) => {
-        // The invoice-time license backstop blocks a regulated line with an
-        // unverified/expired license. This page has no inline guard, so point the
-        // operator to the order where they can capture the license / override.
-        const data = err?.response?.data;
-        if (err?.response?.status === 409 && data?.code === "REGULATED_AUTH_REQUIRED") {
-          toast({
-            title: "License required for a regulated line",
-            description:
-              "Open the order to capture the customer's license or record a responsibility override, then invoice it.",
-            variant: "error",
-          });
-          return;
-        }
+        if (licenseGuard.handle(err, () => billWhole(orderId), orderId)) return; // C-1: the License modal, ORDER scope
         toast({ title: "Could not create the invoice", variant: "error" });
       },
     });
@@ -650,6 +641,7 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
           }}
         />
       )}
+      {licenseGuard.dialog}
     </div>
   );
 }
@@ -835,6 +827,9 @@ export default function NewInvoicePage() {
   // date then wins over the tenant-default seed and over an issue-date change.
   const dueDateEditedRef = React.useRef(false);
   const [items, setItems] = React.useState<LineItemState[]>([createEmptyItem()]);
+  const licenseGuard = useInvoiceLicenseGuard(customer, (ids) =>
+    setItems((p) => removeBlockedLines(p, ids, categoryOfPicked, createEmptyItem)),
+  );
   // Live cost/margin — the negotiation floor (pos-cost-roles-spec §1).
   const { data: marginConfig } = useMarginConfig();
   const [floorAcked, setFloorAcked] = React.useState<Set<string>>(new Set());
@@ -848,11 +843,6 @@ export default function NewInvoicePage() {
   }, [scrollToKey, items]);
   const [notes, setNotes, notesWire] = useClearableText(); // B1579
   const [termsText, setTermsText, termsWire] = useClearableText();
-  // Deposit schedule — deliberately minimal (Tier 1), standalone invoices only:
-  // CreateSaleDto has no deposit fields, so this never applies to a "new sale".
-  const [depositOpen, setDepositOpen] = React.useState(false);
-  const [depositPercent, setDepositPercent] = React.useState<number | null>(null);
-  const [depositDueDate, setDepositDueDate] = React.useState("");
   const [adjustment, setAdjustment] = React.useState(0);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [showAvgCost, setShowAvgCost] = React.useState(false);
@@ -938,6 +928,19 @@ export default function NewInvoicePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer]);
 
+  // Deposit schedule (Tier 1) with the C-3 default prefill: use-default-deposit.ts.
+  const {
+    depositOpen,
+    depositPercent,
+    depositDueDate,
+    setDepositOpen,
+    setDepositPercent,
+    setDepositDueDate,
+    removeDeposit,
+    restoreDeposit,
+    depositPayload,
+  } = useDefaultDeposit(customer, invoiceSettings?.depositDefaultPercent, issueDate);
+
   const customerPricesQuery = useCustomerPrices(customer?.id);
   const { data: customerPricesData } = customerPricesQuery;
   // Per-product PRICE resolved from the CustomerPrice TIER override through
@@ -992,6 +995,7 @@ export default function NewInvoicePage() {
   const saveBlocked = priceBlocked || termsInvalid;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
+  const categoryOfPicked = (id: string) => pickedProducts.current.get(id)?.trackedCategoryId;
   // A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
   // prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
   React.useEffect(() => {
@@ -1247,9 +1251,7 @@ export default function NewInvoicePage() {
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
-      setDepositOpen(s.depositOpen);
-      setDepositPercent(s.depositPercent);
-      setDepositDueDate(s.depositDueDate);
+      restoreDeposit(s, !!s.customer);
       setAdjustment(s.adjustment);
       setItems(
         s.lines.length
@@ -1732,9 +1734,7 @@ export default function NewInvoicePage() {
       // (or vice versa) isn't a usable schedule, so validate() already blocks
       // submit on that combination — this mirrors the same completeness check
       // rather than silently sending a half-set deposit.
-      ...(depositOpen && depositPercent != null && depositPercent > 0 && depositDueDate
-        ? { depositPercent, depositDueDate }
-        : {}),
+      ...depositPayload(),
       ...(sendNow ? { send: true } : {}),
     };
   }
@@ -1789,6 +1789,7 @@ export default function NewInvoicePage() {
       }
     } catch (err) {
       if (rw.handle(err, () => handlePreview(lines))) return; // row 510
+      if (licenseGuard.handle(err, () => handlePreview(lines))) return; // C-1: the draft save
       toast({
         title: "Couldn't build preview",
         description:
@@ -1836,6 +1837,7 @@ export default function NewInvoicePage() {
       toast({ title: "Invoice downloaded", variant: "success" });
     } catch (err) {
       if (rw.handle(err, () => handleDownload(lines))) return; // row 510
+      if (licenseGuard.handle(err, () => handleDownload(lines))) return; // C-1
       toast({
         title: "Couldn't generate PDF",
         description:
@@ -2027,6 +2029,7 @@ export default function NewInvoicePage() {
           },
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
+            if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
             toast({
               title: "Failed to save invoice",
               description:
@@ -2057,6 +2060,7 @@ export default function NewInvoicePage() {
       },
       onError: (err: unknown) => {
         if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
+        if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
         // Row 466: the draft was committed and only the send failed. Open it; never offer a
         // second create (a retry here would duplicate the invoice).
         const keptId = keptDraftInvoiceId(err);
@@ -2364,7 +2368,7 @@ export default function NewInvoicePage() {
                             min={0.01}
                             max={99.99}
                             value={depositPercent}
-                            onChange={(v) => setDepositPercent(v)}
+                            onChange={setDepositPercent}
                             className={cn(
                               "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                               errors.depositPercent ? "border-danger" : "border-surface-border",
@@ -2394,11 +2398,7 @@ export default function NewInvoicePage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setDepositOpen(false);
-                          setDepositPercent(null);
-                          setDepositDueDate("");
-                        }}
+                        onClick={removeDeposit}
                         className="text-xs font-medium text-navy/50 hover:text-danger transition-colors"
                       >
                         Remove deposit
@@ -3286,6 +3286,7 @@ export default function NewInvoicePage() {
         </div>
       ) : null}
       {rw.dialog}
+      {licenseGuard.dialog}
     </div>
   );
 }

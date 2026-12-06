@@ -52,10 +52,14 @@ export type MockPrisma = jest.Mocked<PrismaService> & {
  * raw SQL for its audit row. Every raw read of "AdvancePayment" answers one row; any other raw read answers [].
  */
 const ADVANCE_ROW = { tenantId: "test-tenant", balance: 0 };
+// PR-3b: credit-audit.ts reads the note the same way (numbering's own "CreditNote" reads keep []).
+const NOTE_ROW = { tenantId: "test-tenant", status: "ISSUED", amount: 0, amountUsed: 0 };
 const rawRead = () =>
-  jest.fn(async (sql?: TemplateStringsArray) =>
-    /"AdvancePayment"/.test(sql?.join?.("") ?? "") ? [{ ...ADVANCE_ROW }] : [],
-  );
+  jest.fn(async (sql?: TemplateStringsArray) => {
+    const text = sql?.join?.("") ?? "";
+    if (/"AdvancePayment"/.test(text)) return [{ ...ADVANCE_ROW }];
+    return /"amountUsed" FROM "CreditNote" WHERE id =/.test(text) ? [{ ...NOTE_ROW }] : [];
+  });
 
 export function createMockPrisma(): MockPrisma {
   const modelMethods = MODEL_METHODS;
@@ -154,6 +158,8 @@ export function createMockPrisma(): MockPrisma {
     driverLocation: modelProxy(),
     product: productProxy(),
     productUnit: modelProxy(),
+    // B1580: the tier-unit rows loadVariantLadders reads (default findMany -> [], no own tier unit).
+    productTierUnit: modelProxy(),
     // SA-797: the pack word's tenant unit (findOne's packTenantUnitId, the update's value precondition).
     tenantUnit: modelProxy(),
     // #2717 M1: additive barcode-by-level / photo rows (product-catalog-sync.ts). Default

@@ -5507,8 +5507,18 @@ describe("PlatformAdminService — audit provenance", () => {
     it("writes the supplied zone into the new TenantConfig row", async () => {
       await service.createTenant(dto);
       expect(prisma.tenantConfig.create).toHaveBeenCalledWith({
-        data: { tenantId: TENANT_ID, businessName: "Acme Wholesale", timezone: "America/Chicago" },
+        data: {
+          tenantId: TENANT_ID,
+          businessName: "Acme Wholesale",
+          timezone: "America/Chicago",
+          creditAutoApplyOnSend: true,
+        },
       });
+    });
+
+    it("T8 (R-1617): a super-admin created tenant starts with Automatically apply credits ON", async () => {
+      await service.createTenant(dto);
+      expect(prisma.tenantConfig.create.mock.calls[0][0].data.creditAutoApplyOnSend).toBe(true);
     });
 
     it("stores the case-corrected name of a valid zone", async () => {

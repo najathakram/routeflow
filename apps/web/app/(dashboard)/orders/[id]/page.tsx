@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { useEditFromInvoice } from "./_components/useEditFromInvoice";
 import {
   AlertTriangle,
   User,
@@ -57,7 +58,9 @@ import { useOrderOverpayGuard } from "./_components/OrderOverpayNotice";
 import { useOrderStaleRevision } from "./_components/OrderStaleNotice";
 import { rebaseOnReload } from "./_components/order-edit-rebase";
 import { describeCancelImpact } from "@/lib/cancel-impact";
-import { fmtCalendarDate, isInternalEmail } from "@/lib/formatting";
+import { isInternalEmail } from "@/lib/formatting";
+import { seesStaffControls } from "@/lib/default-unit-line";
+import { OrderInvoiceStatusLine } from "./_components/OrderInvoiceStatusLine";
 import { formatMoney } from "@/lib/format";
 import { OrderRevisionLog } from "./_components/OrderRevisionLog";
 import { SendInvoiceModal, type InvoiceModalData } from "./_components/SendInvoiceModal";
@@ -112,6 +115,7 @@ import { StickyEditBar } from "./_components/StickyEditBar";
 import { DemoteReasonModal } from "./_components/DemoteReasonModal";
 import { EditTaxLabel } from "./_components/EditTaxLabel";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
+import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
 import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authorizations";
 import { parseSellingRestricted } from "@/lib/api/selling-restricted";
@@ -318,7 +322,7 @@ export default function OrderDetailPage() {
   // Item editing
   const [isEditing, setIsEditing] = React.useState(false);
   const { cardRef: linesCardRef, markSaved: markLinesSaved } = useScrollAfterSave(isEditing);
-  const overpay = useOrderOverpayGuard(order, isEditing);
+  const overpay = useOrderOverpayGuard(order, isEditing, () => handleSaveItems()); // B1659 C2
   const stale = useOrderStaleRevision(order, isEditing, (fresh, base) => {
     const n = rebaseOnReload(
       {
@@ -416,24 +420,24 @@ export default function OrderDetailPage() {
     };
   }, [isEditing, dismiss]);
 
+  // IF-2.13: arrived from an issued invoice's "Edit on order" link (enters edit mode once; null otherwise).
+  const editInv = useEditFromInvoice({
+    ready: !!order,
+    locked: !!order?.editItemsLocked,
+    enterEditMode,
+  });
+
   React.useEffect(() => {
     if (order) {
-      setTitle(order.orderNumber);
+      setTitle(editInv && isEditing ? `Editing invoice ${editInv}` : order.orderNumber);
       setLocalStatus(order.status as ApiOrderStatus);
       // Auto-enter edit mode for draft orders so the user can immediately add items
       if (order.status === "DRAFT" && !draftAutoEntered) {
         setDraftAutoEntered(true);
-        setEditItems(
-          order.lineItems.filter((li) => li.status !== "CANCELLED").map(buildEditItemFromLine),
-        );
-        setPendingDeletes([]);
-        setEditShippingFee(Number(order.shippingFee ?? 0));
-        setEditCredits(creditSelectionsFromOrder(order));
-        setCreditsTouched(false);
-        setIsEditing(true);
+        enterEditMode();
       }
     }
-  }, [order, setTitle, draftAutoEntered]);
+  }, [order, setTitle, draftAutoEntered, editInv, isEditing]);
 
   if (isLoading) {
     return (
@@ -485,7 +489,7 @@ export default function OrderDetailPage() {
     localStatus === order.status ? localStatus : "",
     order.cancelBlockedReason === "WITH_CARRIER",
   );
-
+  const onSplit = access.invoiceActions && !isEditing ? setSplitInvoiceOpen : undefined;
   const changeRequests = order.changeRequests ?? [];
   const pendingChangeRequests = changeRequests.filter((cr) => cr.status === "PENDING");
 
@@ -670,15 +674,14 @@ export default function OrderDetailPage() {
     // the server default.
     if (sentEdit.ask(() => handleSaveItems())) return; // B1372 K2: an already-sent invoice turns back into a draft
     saveLatchRef.current = true;
-    const onSaved = () => {
+    const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
       setIsEditing(false);
       setEditItems([]);
       setEditCredits([]);
       setCreditsTouched(false);
       returnSave.onSuccess();
-      // r4 F16: the page used to return to the detail with only a small "Edited 1×" chip.
-      toast({ title: savedTitle(order!, editItems, pendingDeletes), variant: "success" });
+      toast(orderEditSavedToast(savedTitle(order!, editItems, pendingDeletes), res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({
@@ -686,7 +689,7 @@ export default function OrderDetailPage() {
         items: updates,
         replaceAll: false,
         expectedRevisionNumber: stale.expected(), // row 372: the revision this editor loaded
-        ...sentEdit.ack(), // B1372 N2: the confirmed revert
+        ...{ ...sentEdit.ack(), ...overpay.ack() }, // B1372 N2 revert; B1659 C2 invoiceUpdate
         ...(feeChanged ? { shippingFee: editShippingFee } : {}),
         // Credit-note selection: only sent when the operator actually touched
         // the picker — undefined on the wire leaves the server's stored
@@ -1021,7 +1024,7 @@ export default function OrderDetailPage() {
               status={localStatus as BadgeStatus}
               fulfillPath={order?.fulfillPath}
             />
-            <OrderStaffFlags order={order} />
+            <OrderStaffFlags order={order} onSplit={onSplit} />
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2.5 text-sm text-navy/70">
             <OrderDateHeader createdAt={order.createdAt} orderDate={order.orderDate} />
@@ -1993,14 +1996,11 @@ export default function OrderDetailPage() {
                           {inv.invoiceNumber}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Badge status={inv.status as BadgeStatus} />
-                        {inv.dueDate && (
-                          <span className="text-xs text-navy/70">
-                            Due {fmtCalendarDate(inv.dueDate)}
-                          </span>
-                        )}
-                      </div>
+                      <OrderInvoiceStatusLine
+                        status={inv.status}
+                        dueDate={inv.dueDate}
+                        staff={seesStaffControls(user?.role)}
+                      />
                       <div className="flex items-center gap-3">
                         <button
                           type="button"

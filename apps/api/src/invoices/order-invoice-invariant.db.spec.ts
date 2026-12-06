@@ -11,6 +11,11 @@
  * merge, staff create-merge, replay. Rows proved by their own DB spec (named below, checked to exist with that title)
  * and pinned here by the gate in their source: door request, pickup-complete, counter completion. The spec fails if a
  * path name is missing from the table.
+ *
+ * R-1649 P3 (G-b): the rows named W<n> start from a HEALTHY order (every line billed and linked) and drive the real
+ * writer; each must succeed and `findOutOfStepOrders` must then find no BROKEN_LINK, COUNTER_DRIFT or OVER_BILLED for
+ * the order. The row list lives in `testing/inv1-paths.ts`, which `orders/unit-line-writers.ast.spec.ts` (G-a) reads:
+ * every writer of a link or counter there must name one of these rows.
  * SAFETY: one throwaway `qa-b1659i-<run>` tenant approved by `assertTestTenant`. Dummy data only.
  */
 jest.mock("../notifications/notifications.service", () => ({
@@ -34,23 +39,13 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
 import { judgeOrderInvoiceReach } from "./invoice-order-match";
 import { replayMergeReconcile } from "../orders/replay-merge-reconcile";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { UpdateFromOrderService } from "./update-from-order";
+import { findOutOfStepOrders } from "./out-of-step-finder";
+import { PATHS, type Path } from "./testing/inv1-paths";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
-
-/** Every write path that touches an order's lines (decision A-19). A new path is added here or the spec fails. */
-const PATHS = [
-  "staff edit",
-  "driver edit",
-  "buyer edit",
-  "buyer merge",
-  "staff create-merge",
-  "replay",
-  "door request",
-  "pickup-complete",
-  "counter completion",
-] as const;
-type Path = (typeof PATHS)[number];
 
 /** Rows proved by their own DB spec: the file, a test title it must hold, and the gate its entry point must call. */
 const ELSEWHERE: Partial<Record<Path, { spec: string; title: string; src: string; gate: string }>> =
@@ -72,7 +67,7 @@ const ELSEWHERE: Partial<Record<Path, { spec: string; title: string; src: string
       spec: "../orders/counter-sale/pickup-complete.b1659.db.spec.ts",
       title: "A-12 (F3) a mismatch that commits between the pre-flight and the status write",
       src: "../orders/counter-sale/pickup-complete.service.ts",
-      gate: "assertInvoicesInStep(this.prisma.forTenant(), id, OUT_OF_STEP_PICKUP_MESSAGE)",
+      gate: "assertInvoicesInStep(this.prisma.forTenant(), id, {",
     },
   };
 
@@ -82,6 +77,8 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
   let prisma: PrismaService;
   let tenantCtx: TenantContextService;
   let orders: any;
+  let invoicesFull: any;
+  let fromOrder: UpdateFromOrderService;
   const run = randomUUID().slice(0, 8);
   const slug = assertTestTenant(`qa-b1659i-${run}`, "order-invoice-invariant.db.spec.ts");
   let tenantId = "";
@@ -96,6 +93,7 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
   const orderIds: string[] = [];
   const routeIds: string[] = [];
   const runIds: string[] = [];
+  const regulatedCats: string[] = [];
 
   const who = (role: string, sub: string): JwtPayload =>
     ({
@@ -280,6 +278,118 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
     return { refused: false, inv1: await inv1Holds(orderId) };
   }
 
+  /**
+   * A HEALTHY start for the G-b rows: every line billed and linked, counters equal to what the live invoices bill.
+   * `one`: one invoice (`invStatus`) bills both lines. `split`: A (SENT) bills line 1, B (`invStatus`) bills line 2.
+   */
+  async function healthy(
+    status: string,
+    opts: { invStatus?: string; split?: boolean; delivered?: boolean | "first" } = {},
+  ) {
+    const [p1, p2] = [await product(), await product()];
+    const dq = opts.delivered ? { deliveredQty: 0 } : {};
+    const o = await raw.order.create({
+      data: {
+        customerId,
+        tenantId,
+        status: status as any,
+        subtotal: "100.00",
+        total: "100.00",
+        lineItems: {
+          create: [
+            {
+              tenantId,
+              productId: p1,
+              qty: 6,
+              invoicedQty: 6,
+              unitPrice: "10.00",
+              subtotal: "60.00",
+              ...dq,
+            },
+            {
+              tenantId,
+              productId: p2,
+              qty: 4,
+              invoicedQty: 4,
+              unitPrice: "10.00",
+              subtotal: "40.00",
+              ...dq,
+            },
+          ],
+        },
+      },
+      include: { lineItems: true },
+    });
+    orderIds.push(o.id);
+    if (opts.delivered)
+      for (const l of o.lineItems.filter((x) => opts.delivered !== "first" || x.productId === p1))
+        await raw.orderItem.update({ where: { id: l.id }, data: { deliveredQty: l.qty } });
+    const l1 = o.lineItems.find((l) => l.productId === p1)!;
+    const l2 = o.lineItems.find((l) => l.productId === p2)!;
+    const mk = async (invStatus: string, lines: Array<[typeof l1, number]>, tag: string) =>
+      raw.invoice.create({
+        data: {
+          tenantId,
+          customerId,
+          orderId: o.id,
+          invoiceNumber: `INV-B1659I-${tag}-${randomUUID().slice(0, 8)}`,
+          status: invStatus as any,
+          subtotal: String(lines.reduce((t, [, q]) => t + q * 10, 0)),
+          total: String(lines.reduce((t, [, q]) => t + q * 10, 0)),
+          items: {
+            create: lines.map(([l, q]) => ({
+              tenantId,
+              orderItemId: l.id,
+              productId: l.productId,
+              description: "cola",
+              qty: q,
+              unitPrice: "10.00",
+              subtotal: String(q * 10),
+            })),
+          } as any,
+        },
+      });
+    const invStatus = opts.invStatus ?? "DRAFT";
+    const invs = opts.split
+      ? [await mk("SENT", [[l1, 6]], "A"), await mk(invStatus, [[l2, 4]], "B")]
+      : [
+          await mk(
+            invStatus,
+            [
+              [l1, 6],
+              [l2, 4],
+            ],
+            "A",
+          ),
+        ];
+    return { o, p1, p2, l1, l2, invs, extra: await product() };
+  }
+
+  /** G-b: the finder's verdict for ONE order (the tenant also holds the poisoned rows above): the three guarded codes. */
+  async function guardedCodes(orderId: string): Promise<string[]> {
+    const { found } = await findOutOfStepOrders(raw as never, tenantId, {
+      orderId,
+      onlyHigh: false,
+    });
+    const bad = new Set(["BROKEN_LINK", "COUNTER_DRIFT", "OVER_BILLED"]);
+    return found.flatMap((f) => f.reasons).filter((r) => bad.has(r));
+  }
+
+  /**
+   * One G-b write from a healthy start. It must SUCCEED (a throw is a real failure to read, never swallowed), and the
+   * finder then finds none of BROKEN_LINK, COUNTER_DRIFT, OVER_BILLED for the order.
+   */
+  async function rowF(orderId: string, write: () => Promise<unknown>) {
+    const err: any = await tenantCtx.run(tenantId, write).then(
+      () => null,
+      (e) => e,
+    );
+    if (err) throw err; // a refusal here is a bug to report, never a pass (and never an it.todo)
+    const codes = await guardedCodes(orderId);
+    expect({ orderId, codes }).toEqual({ orderId, codes: [] });
+    return { refused: Boolean(err), code: err?.response?.code, inv1: codes.length === 0 };
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
     raw = new PrismaClient({ adapter: new PrismaPg(pool) });
@@ -303,6 +413,30 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
       commissionEngine: { syncInvoiceCommissionSafe: async () => undefined },
       logger: new Logger("b1659i-invoices"),
     });
+    // G-b: the void / delete / unvoid / hand-edit / Update-from-order rows need the real credit-note and ledger calls
+    // (the F2 harness): the rest of the collaborators answer any method with a no-op.
+    invoicesFull = Object.assign(Object.create(InvoicesService.prototype), {
+      prisma,
+      creditNotes: new CreditNotesService(
+        prisma,
+        anyMethod as any,
+        anyMethod as any,
+        { syncInvoiceCommissionSafe: async () => undefined } as any,
+        anyMethod as any,
+      ),
+      authority: { can: async () => false },
+      ledger: {
+        reverseInvoiceEntries: jest.fn().mockResolvedValue(undefined),
+        writeSaleEntries: jest.fn().mockResolvedValue(undefined),
+        settleRegulatedLedger: jest.fn().mockResolvedValue({ written: 0, amendedPeriod: null }),
+        resyncInvoiceLedger: jest.fn().mockResolvedValue(undefined),
+      },
+      gateway: anyMethod,
+      commissionEngine: anyMethod,
+      sellingRestrictions: anyMethod,
+      logger: new Logger("b1659i-invoices-full"),
+    });
+    fromOrder = new UpdateFromOrderService(prisma, invoicesFull);
     orders = Object.assign(Object.create(OrdersService.prototype), {
       prisma,
       gateway: { emitOrderStatusChanged: jest.fn(), emitOrderCreated: jest.fn() },
@@ -369,6 +503,9 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
     await raw.driver.deleteMany({ where: { tenantId } });
     await raw.stockMovement.deleteMany({ where: { productId: { in: productIds } } });
     await raw.product.deleteMany({ where: { id: { in: productIds } } });
+    await raw.trackedCategory
+      .deleteMany({ where: { id: { in: regulatedCats } } })
+      .catch(() => undefined);
     await raw.customer.deleteMany({ where: { tenantId } });
     await raw.user.deleteMany({ where: { id: { in: userIds } } });
     await raw.tenant.deleteMany({ where: { id: tenantId } });
@@ -459,6 +596,172 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
       if (r.refused) expect(reconcile).not.toHaveBeenCalled();
       return r;
     },
+    // ── G-b (R-1649 P3): the writer rows of the link-guard map. Each starts healthy and asserts the finder is clean. ──
+    "W8 sole draft replace-all": async () => {
+      const s = await healthy("PENDING");
+      return rowF(s.o.id, () =>
+        orders.updateOrderItems(
+          s.o.id,
+          {
+            replaceAll: true,
+            items: [
+              { productId: s.p1, qty: 6 },
+              { productId: s.p2, qty: 4 },
+            ],
+          },
+          who("OPERATOR", operatorUserId),
+        ),
+      );
+    },
+    "W9 regulated sibling drafts": async () => {
+      const s = await healthy("OUT_FOR_DELIVERY", {
+        split: true,
+        invStatus: "DRAFT",
+        delivered: "first",
+      });
+      const cat = await raw.trackedCategory.create({
+        data: { tenantId, name: `b1659i reg ${run}`, invoiceTreatment: "SEPARATE_INVOICE" } as any,
+      });
+      await raw.product.update({ where: { id: s.p2 }, data: { trackedCategoryId: cat.id } });
+      await raw.orderItem.update({ where: { id: s.l2.id }, data: { trackedCategoryId: cat.id } });
+      const group = randomUUID();
+      await raw.invoice.updateMany({
+        where: { orderId: s.o.id },
+        data: { invoiceGroupId: group, status: "DRAFT" as any },
+      });
+      const [base, r1] = s.invs; // the regulated sibling carries the -R1 suffix
+      await raw.invoice.update({
+        where: { id: r1.id },
+        data: { invoiceNumber: `${base.invoiceNumber}-R1` },
+      });
+      regulatedCats.push(cat.id);
+      return rowF(s.o.id, () =>
+        orders.updateOrderItems(
+          s.o.id,
+          { replaceAll: false, items: [{ id: s.l2.id, qty: 3 }] },
+          who("OPERATOR", operatorUserId),
+        ),
+      );
+    },
+    "W10 resync after edit": async () => {
+      const s = await healthy("OUT_FOR_DELIVERY", { invStatus: "DRAFT", delivered: "first" });
+      return rowF(s.o.id, () =>
+        orders.updateOrderItems(
+          s.o.id,
+          { replaceAll: false, items: [{ id: s.l2.id, qty: 3 }] },
+          who("OPERATOR", operatorUserId),
+        ),
+      );
+    },
+    "W11 update from order": async () => {
+      // The unlinked exact pair: line 2 billed by a line that lost its link and a counter that reads 0 (the poisoned shape).
+      const s = await healthy("PENDING");
+      await raw.invoiceItem.updateMany({
+        where: { invoiceId: s.invs[0].id, orderItemId: s.l2.id },
+        data: { orderItemId: null },
+      });
+      await raw.orderItem.update({ where: { id: s.l2.id }, data: { invoicedQty: 0 } });
+      const id = s.invs[0].id;
+      const p: any = await tenantCtx.run(tenantId, () => fromOrder.preview(id, {}));
+      return rowF(s.o.id, () =>
+        fromOrder.apply(
+          id,
+          {
+            choices: {},
+            expectedUpdatedAt: p.updatedAt,
+            expectedNewTotal: p.newInvoiceTotal,
+            expectedOrderTotal: p.orderTotalAfter,
+          } as any,
+          null,
+        ),
+      );
+    },
+    "W13 hand-added product line": async () => {
+      const s = await healthy("DELIVERED", { invStatus: "DRAFT", delivered: true });
+      const rows = await raw.invoiceItem.findMany({ where: { invoiceId: s.invs[0].id } });
+      const items = [
+        ...rows.map((r) => ({
+          id: r.id,
+          productId: r.productId ?? undefined,
+          orderItemId: r.orderItemId ?? undefined,
+          description: r.description,
+          qty: Number(r.qty),
+          unitPrice: Number(r.unitPrice),
+          taxRate: Number(r.taxRate),
+        })),
+        { productId: s.extra, description: "extra", qty: 2, unitPrice: 10, taxRate: 0 },
+      ];
+      const at = (await raw.invoice.findUniqueOrThrow({ where: { id: s.invs[0].id } })).updatedAt;
+      return rowF(s.o.id, () =>
+        invoicesFull.update(s.invs[0].id, { items, expectedUpdatedAt: at.toISOString() } as any),
+      );
+    },
+    "W14 void": async () => {
+      const s = await healthy("DELIVERED", { split: true, invStatus: "SENT", delivered: true });
+      return rowF(s.o.id, () =>
+        invoicesFull.voidInvoice(s.invs[1].id, who("TENANT_ADMIN", operatorUserId), {} as any),
+      );
+    },
+    "W15 delete": async () => {
+      const s = await healthy("DELIVERED", { split: true, invStatus: "DRAFT", delivered: true });
+      return rowF(s.o.id, () =>
+        invoicesFull.deleteInvoice(s.invs[1].id, who("TENANT_ADMIN", operatorUserId)),
+      );
+    },
+    "W17 unvoid": async () => {
+      const s = await healthy("DELIVERED", { split: true, invStatus: "SENT", delivered: true });
+      const jwt = who("TENANT_ADMIN", operatorUserId);
+      await tenantCtx.run(tenantId, () => invoicesFull.voidInvoice(s.invs[1].id, jwt, {} as any));
+      return rowF(s.o.id, () => invoicesFull.unvoidInvoice(s.invs[1].id, jwt));
+    },
+    "W22 strike-off": async () => {
+      // A SENT invoice bills both lines: the billed line is struck off, never deleted; the invoice follows and keeps no unlinked line.
+      const s = await healthy("OUT_FOR_DELIVERY", { invStatus: "SENT" });
+      const r = await rowF(s.o.id, () =>
+        orders.updateOrderItems(
+          s.o.id,
+          { replaceAll: false, items: [{ id: s.l2.id, action: "DELETE" }] },
+          who("OPERATOR", operatorUserId),
+        ),
+      );
+      const line = await raw.orderItem.findUnique({ where: { id: s.l2.id } });
+      expect(line).not.toBeNull(); // never a hard delete of a billed line
+      {
+        // struck off (qty 0), and no invoice line for the product is left without its link (a hard delete would null it)
+        expect(line?.status).toBe("CANCELLED");
+        expect(
+          await raw.invoiceItem.count({
+            where: { invoice: { orderId: s.o.id }, productId: s.p2, orderItemId: null },
+          }),
+        ).toBe(0);
+      }
+      return r;
+    },
+    "W25 merge leaves a draft partial": async () => {
+      // A pending order that already bills a DRAFT partial (4 of 10) beside a plain pending order of the same customer.
+      const s = await healthy("PENDING");
+      await raw.orderItem.update({ where: { id: s.l2.id }, data: { qty: 10, invoicedQty: 4 } });
+      const other = await raw.order.create({
+        data: {
+          customerId,
+          tenantId,
+          status: "PENDING" as any,
+          subtotal: "10.00",
+          total: "10.00",
+          lineItems: {
+            create: [
+              { tenantId, productId: s.extra, qty: 1, unitPrice: "10.00", subtotal: "10.00" },
+            ],
+          },
+        },
+      });
+      orderIds.push(other.id);
+      const before = await snapshot(s.o.id);
+      const r = await rowF(s.o.id, () => orders.mergeAllPendingForCustomer(customerId, {}));
+      // the order that bills a DRAFT is left out of the fold: nothing of it moved
+      expect(await snapshot(s.o.id)).toEqual(before);
+      return r;
+    },
   };
 
   it("the table names every path, each exactly once, driven here or proved elsewhere", () => {
@@ -482,6 +785,6 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
       // Wrong value on master (post-delivery rows): saved with INV-1 broken ({ refused: false, inv1: false }).
       expect(r.refused ? true : r.inv1).toBe(true);
     },
-    60_000,
+    180_000,
   );
 });

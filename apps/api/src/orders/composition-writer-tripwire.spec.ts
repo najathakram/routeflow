@@ -25,7 +25,7 @@ const REGISTRY: Record<string, Entry> = {
   "orders/order-merge-fold.ts::forceConsolidateCustomerImpl": { kind: "order" },
   "orders/orders.service.ts::approveChangeRequestAtStop": { kind: "order" },
   "order-templates/order-templates.service.ts::createOrderFromTemplate": { kind: "order" },
-  "invoices/invoices.service.ts::recomputeOrderFromInvoices": { kind: "order" },
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": { kind: "order" }, // R-1711 PR-1: moved out of invoices.service.ts
   "orders/backorder-marker-writes.ts::writeValues": {
     kind: "exempt",
     reason:
@@ -183,12 +183,17 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "B1659: writes only InvoiceItem.orderItemId (the provenance link) on existing rows; no qty, price or composition column",
   },
+  "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": {
+    kind: "exempt",
+    reason:
+      "B1659 PR-B: moves only InvoiceItem.orderItemId (a link to a cancelled line becomes its live pair) on existing rows; no qty, price or composition column",
+  },
   "invoices/update-from-order.ts::write": {
     kind: "exempt",
     reason:
       "B1659 C1: a kept row changes only its link, position and an exempt customer's levy; every new row is built by deps.build (buildInvoiceItemData, which carries the component rows) and a removed row takes its components with it; the order side follows through recomputeOrderFromInvoices, an 'order' writer",
   },
-  "invoices/update-from-order.ts::setInvoicedQty": {
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": {
     kind: "exempt",
     reason: "invoicedQty only",
   },
