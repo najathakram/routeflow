@@ -55,10 +55,10 @@ export interface CancelOrderTxOptions {
   /** IF-1S.5: the reason the invoice voids below record on their `invoice.voided` row (absent: none, as the office cancel). */
   voidReason?: string | null;
   /**
-   * IF-1S.5: line ids whose delivered goods CAME BACK (void sale). The stock credit reads those lines as undelivered, so
-   * every unit returns; a VIEW for the credit only, like bookedFloor (the line row is never written). Absent: unchanged.
+   * IF-1S.5: the void sale keeps the delivered units of lines the customer KEPT, so the in-lock delivered-units refusal
+   * (B56) is off for it; the legacy / missing-quantities refusal (B692) stays ON. Absent: unchanged.
    */
-  returnedLines?: ReadonlySet<string>;
+  keepDeliveredUnits?: boolean;
 }
 
 /**
@@ -119,7 +119,7 @@ export async function cancelOrderInTx(
     bookedFloor,
     skipDeliveryStateCheck,
     voidReason,
-    returnedLines,
+    keepDeliveredUnits,
   } = opts;
   const id = order.id;
   await lockOrderForCancel(tx, id);
@@ -129,7 +129,11 @@ export async function cancelOrderInTx(
   throwIfInTransitUnderLock(carrier, lockedStatus); // #3219 S5
   // SA-814h: delivered units / legacy missing quantities, re-read under the lock (the pre-checks are advisory).
   if (!skipDeliveryStateCheck)
-    await assertCancelDeliveryStateUnderLock(tx, { id, status: lockedStatus });
+    await assertCancelDeliveryStateUnderLock(
+      tx,
+      { id, status: lockedStatus },
+      keepDeliveredUnits ? { refuseDeliveredUnits: false } : {},
+    );
   const cancelReturnsStock = lockedStatus !== OrderStatus.DRAFT;
   const lockedOrder = { ...order, status: lockedStatus };
   // SA-404f F2: compare-and-set on the cancellable set the pre-check used (`fromStatuses`) — a retry after
@@ -171,10 +175,6 @@ export async function cancelOrderInTx(
         bookedFloor.has(li.id)
           ? { ...li, qty: Math.max(Number(li.qty), bookedFloor.get(li.id)!) }
           : li,
-      );
-    if (returnedLines)
-      activeItems = activeItems.map((li: any) =>
-        returnedLines.has(li.id) ? { ...li, deliveredQty: 0 } : li,
       );
     await deps.settleStockForEdit(tx, lockedOrder, activeItems, [], user, {
       notes,

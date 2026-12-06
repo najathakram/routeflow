@@ -24,12 +24,7 @@ const line = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("cancelOrderInTx: the stock credit honours the booked floor (counter sale 12, cut to 10, void)", () => {
-  async function cancel(
-    items: unknown[],
-    bookedFloor?: Map<string, number>,
-    unitsPerBox = null,
-    returnedLines?: Set<string>,
-  ) {
+  async function cancel(items: unknown[], bookedFloor?: Map<string, number>, unitsPerBox = null) {
     const h = await buildOrdersService();
     const { prisma } = h;
     prisma.order.findUnique.mockResolvedValue(ORDER);
@@ -48,7 +43,6 @@ describe("cancelOrderInTx: the stock credit honours the booked floor (counter sa
         user: { sub: "u", role: "OPERATOR", tenantId: "t" },
         notes: "CANCEL",
         bookedFloor,
-        returnedLines,
         skipDeliveryStateCheck: true, // this spec pins the stock credit, not the SA-814h guard
       } as never),
     );
@@ -74,15 +68,9 @@ describe("cancelOrderInTx: the stock credit honours the booked floor (counter sa
     expect(await cancel([line()])).toEqual([10]);
   });
 
-  it("IF-1S.5 returnedLines: a delivered line that came back credits all 10; a kept one credits 0", async () => {
-    const d = line({ qty: 10, deliveredQty: 10 });
-    expect(await cancel([d], undefined, null, new Set(["l1"]))).toEqual([10]);
-    expect(await cancel([d], undefined, null, new Set())).toEqual([]); // kept: stays booked
-  });
-
-  it("IF-1S.5 returnedLines absent or empty leaves every existing caller byte-identical", async () => {
-    expect(await cancel([line()], new Map([["l1", 12]]), null, new Set())).toEqual([12]);
-    expect(await cancel([line()], undefined, null, undefined)).toEqual([10]);
+  it("IF-1S.5 came-back line (written to 0): floor 10 credits all 10 even at qty 0 or cut to 8", async () => {
+    expect(await cancel([line({ qty: 0, deliveredQty: 0 })], new Map([["l1", 10]]))).toEqual([10]);
+    expect(await cancel([line({ qty: 8, deliveredQty: 0 })], new Map([["l1", 10]]))).toEqual([10]);
   });
 
   it("a box-unaware boxed line (qty in boxes, pack 6): 3 boxes booked, cut to 2, back = 3 x 6 pieces", async () => {

@@ -22,6 +22,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
+import { IdempotencyService } from "../../common/idempotency.service";
 import { InvoiceSaleVoider } from "./void-sale";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -66,6 +67,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       h.orders,
       (h.orders as any).featureConfig,
       { emitOrderStatusChanged: emitted } as any,
+      new IdempotencyService(),
     );
   }, 120_000);
 
@@ -81,6 +83,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
    */
   async function seed(
     opts: {
+      cutTo?: number; // A's qty after an earlier cut (delivered stays 10)
+      legacy?: boolean; // DELIVERED, no recorded quantity at all
+      colZero?: boolean; // delivery rows but the column reads 0 (SA-1089)
       on?: boolean;
       shipped?: boolean;
       withB?: boolean;
@@ -145,15 +150,15 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           orderId: order.id,
           productId: l.product.id,
           status: shipped ? "DELIVERED" : "CONFIRMED",
-          qty: l.qty,
-          deliveredQty: shipped ? l.qty : 0,
+          qty: l.product.id === pA.id && opts.cutTo != null ? opts.cutTo : l.qty,
+          deliveredQty: shipped && !opts.legacy && !opts.colZero ? l.qty : 0,
           invoicedQty: l.qty,
           unitPrice: l.price,
           subtotal: l.qty * l.price,
         },
       });
       items.push(li);
-      if (shipped)
+      if (shipped && !opts.legacy)
         await prisma.deliveryMutation.create({
           data: {
             tenantId,
@@ -240,8 +245,8 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
 
-  const run = (s: Seeded, dto: Record<string, unknown> = {}) =>
-    h.tenantCtx.run(s.tenantId, () => voider.voidSale(s.invoice.id, dto as any, s.principal));
+  const run = (s: Seeded, dto: Record<string, unknown> = {}, key?: string) =>
+    h.tenantCtx.run(s.tenantId, () => voider.voidSale(s.invoice.id, dto as any, s.principal, key));
   const newRows = async (s: Seeded) =>
     (
       await h.prisma.stockMovement.findMany({
@@ -344,5 +349,84 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       await refusal(run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] })),
     ).toEqual({ status: 409, code: "INVOICE_VOID_SALE_NOT_A_SALE" });
     expect(await stateOf(s)).toEqual({ invoice: "SENT", order: "DELIVERED" });
+  }, 90_000);
+
+  const CAME_BACK_A = (s: Seeded) => ({
+    shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }],
+  });
+
+  it("FIX1 came back is WRITTEN: the line reads delivered 0 and its evidence rows sum 0, so a reopen re-takes the full qty", async () => {
+    const s = await seed();
+    await run(s, CAME_BACK_A(s));
+    const line = await h.prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineA.id } });
+    const rows = await h.prisma.deliveryMutation.findMany({ where: { orderItemId: s.lineA.id } });
+    expect({
+      d: Number(line.deliveredQty),
+      rows: rows.reduce((n, r) => n + Number(r.quantityDelivered), 0),
+    }).toEqual({ d: 0, rows: 0 }); // wrong value: { d: 10, rows: 10 }
+  }, 90_000);
+
+  it("FIX2 came back, line cut below delivered (qty 8, delivered 10): the credit is the 10 delivered, on-hand 100", async () => {
+    const s = await seed({ cutTo: 8 });
+    await run(s, CAME_BACK_A(s));
+    expect(await newRows(s)).toEqual([{ p: s.pA.id, type: "SALE", q: 10 }]); // wrong value: +8
+    expect(await onHand(s.pA.id)).toBe(100);
+  }, 90_000);
+
+  it("FIX3 an old DELIVERED sale with no recorded quantity: 409 ORDER_DELIVERY_QUANTITIES_MISSING, nothing written", async () => {
+    const s = await seed({ legacy: true });
+    expect(await refusal(run(s, {}))).toEqual({
+      status: 409,
+      code: "ORDER_DELIVERY_QUANTITIES_MISSING",
+    });
+    expect(await stateOf(s)).toEqual({ invoice: "SENT", order: "DELIVERED" });
+    expect(await onHand(s.pA.id)).toBe(90);
+  }, 90_000);
+
+  it("FIX4 delivery rows beside a column of 0 count as shipped: no answer is 409, kept moves no stock", async () => {
+    const s = await seed({ colZero: true });
+    expect(await refusal(run(s, {}))).toEqual({
+      status: 409,
+      code: "INVOICE_VOID_SALE_ANSWER_MISSING",
+    });
+    await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] });
+    expect(await newRows(s)).toEqual([]); // wrong value: +10 (the column said not shipped)
+  }, 90_000);
+
+  it("FIX5 void-sale passes the order's carrier guard to the cancel, never null", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "void-sale.ts"), "utf8");
+    expect(src).not.toMatch(/carrier:s*null/);
+    expect(src).toMatch(/carrierEditGuard/);
+  });
+
+  it("FIX6a a duplicate or unknown answer id is a 400, nothing written", async () => {
+    const s = await seed();
+    const a = { orderItemId: s.lineA.id, answer: "KEPT" };
+    expect(
+      (await refusal(run(s, { shippedLines: [a, { ...a, answer: "CAME_BACK" }] }))).status,
+    ).toBe(400);
+    expect(
+      (await refusal(run(s, { shippedLines: [a, { orderItemId: randomUUID(), answer: "KEPT" }] })))
+        .status,
+    ).toBe(400);
+    expect(await stateOf(s)).toEqual({ invoice: "SENT", order: "DELIVERED" });
+  }, 90_000);
+
+  it("FIX6b the same Idempotency-Key twice: the retry replays (no error), one event, one void row", async () => {
+    const s = await seed();
+    const dto = { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] };
+    await run(s, dto, "key-" + RUN);
+    await run(s, dto, "key-" + RUN); // wrong value: 409 INVOICE_VOID_SALE_NOT_A_SALE
+    expect(emitted).toHaveBeenCalledTimes(1);
+    expect(await voidedRows(s)).toHaveLength(1);
+  }, 90_000);
+
+  it("FIX6c an emit that throws after the commit never turns the void into an error", async () => {
+    const s = await seed();
+    emitted.mockImplementationOnce(() => {
+      throw new Error("socket down");
+    });
+    await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] });
+    expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
   }, 90_000);
 });

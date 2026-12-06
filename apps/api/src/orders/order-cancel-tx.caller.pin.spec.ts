@@ -14,15 +14,11 @@ import * as ts from "typescript";
  *  3. that caller's `fromStatuses` is exactly `[OrderStatus.DELIVERED]`; and no skipping caller may list PARTIALLY_DELIVERED.
  */
 const SRC = path.resolve(__dirname, "..");
-// invoices/correction/void-sale.ts (IF-1S.5): skips because every shipped line is answered KEPT / CAME_BACK before the cancel.
+// invoices/correction/void-sale.ts (IF-1S.5) calls the cancel WITHOUT the skip: it is a caller, never a skipper.
 const CALLERS = [
   "invoices/correction/void-sale.ts",
   "orders/counter-sale/counter-sale-void.service.ts",
   "orders/orders.service.ts",
-];
-const SKIPPERS = [
-  "invoices/correction/void-sale.ts",
-  "orders/counter-sale/counter-sale-void.service.ts",
 ];
 
 type Call = { file: string; skip: boolean; fromStatuses: string[] | null };
@@ -85,8 +81,10 @@ describe("cancelOrderInTx callers (row 653)", () => {
     expect([...new Set(calls.map((c) => c.file))].sort()).toEqual(CALLERS);
   });
 
-  it("only the counter-sale void and the void sale skip the in-lock delivery-state check", () => {
-    expect([...new Set(calls.filter((c) => c.skip).map((c) => c.file))]).toEqual(SKIPPERS);
+  it("only the counter-sale void skips the in-lock delivery-state check", () => {
+    expect([...new Set(calls.filter((c) => c.skip).map((c) => c.file))]).toEqual([
+      "orders/counter-sale/counter-sale-void.service.ts",
+    ]);
   });
 
   it("the skipping caller cancels from [OrderStatus.DELIVERED] alone", () => {
