@@ -1,4 +1,4 @@
-import { inPlacePatch, invoiceHeaderData, isNoOpEdit, type EditedLine } from "./invoice-edit-plan";
+import { inPlacePatch, invoiceHeaderData, isNoOpEdit, type EditedLine } from "./invoice-edit-plan"; // discount-source: exempt (the figure-free edit path; recomputes nothing, reads no mode)
 import {
   assertEditableUnderLock,
   type IssuedEditCtx,

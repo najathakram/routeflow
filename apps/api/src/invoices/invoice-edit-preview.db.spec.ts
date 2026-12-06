@@ -197,6 +197,52 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
     expect(p).toMatchObject({ route: "credit_note", totalAfter: 80, paid: 100, excess: 20 });
   });
 
+  it("W-1722: a cut below the paid amount lists the line cut: its own line id and the quantity removed", async () => {
+    const s = await paidInvoice("redlines");
+    const p = await preview(s, { items: screen(s, { qty: 8 }) });
+    expect(p.route).toBe("credit_note");
+    expect(p.excess).toBe(20);
+    expect(p.reductionLines).toEqual([
+      {
+        sourceLineId: s.rows[0].id,
+        productId: s.product.id,
+        description: "widget 0",
+        qty: 2,
+        boxes: null,
+        pieces: null,
+        unitsPerBox: null,
+      },
+    ]);
+  });
+
+  it("W-1722: an invoice discount (LEGACY mode today) does not change the quantities listed", async () => {
+    const s = await paidInvoice("redlines-disc");
+    const disc = await preview(s, { items: screen(s, { qty: 8 }), discount: 5 });
+    expect(disc.route).toBe("credit_note");
+    expect(disc.reductionLines).toEqual([expect.objectContaining({ qty: 2 })]);
+  });
+
+  it("W-1722: a price-only cut below paid is credit_note with excess > 0 and no rows", async () => {
+    const s = await paidInvoice("redlines-price");
+    const p = await preview(s, { items: screen(s, { unitPrice: 8 }) });
+    expect(p).toMatchObject({ route: "credit_note", excess: 20 });
+    expect(p.reductionLines).toEqual([]);
+  });
+
+  it("W-1722: a line-discount cut below paid is credit_note with excess > 0 and no rows", async () => {
+    const s = await paidInvoice("redlines-linedisc");
+    const p = await preview(s, { items: screen(s, { discount: 25 }) });
+    expect(p).toMatchObject({ route: "credit_note", excess: 25 });
+    expect(p.reductionLines).toEqual([]);
+  });
+
+  it("W-1722: no reductionLines on an in-place edit", async () => {
+    const s = await paidInvoice("redlines-none");
+    const p = await preview(s, { items: screen(s, { qty: 13 }) });
+    expect(p.route).toBe("in_place");
+    expect(p.reductionLines).toBeUndefined();
+  });
+
   it("a payment of 30.00 lands between preview and save: the save recomputes, PAID with balance 0.00", async () => {
     const s = await paidInvoice("race");
     const body = { items: screen(s, { qty: 13 }) };

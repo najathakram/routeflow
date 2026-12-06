@@ -225,3 +225,34 @@ describe("record kit leave guard", () => {
     expect(screen.queryByText("Discard your changes?")).toBeNull();
   });
 });
+
+describe("record kit leave guard: a custom warning", () => {
+  function Locked() {
+    const router = useRouter();
+    const leave = useRecordLeaveGuard({
+      what: "receipt",
+      ready: true,
+      value: { n: 1 },
+      warning: { title: "Leave this page?", description: "The receipt may already be saved." },
+    });
+    return (
+      <div>
+        <button type="button" onClick={() => router.push("/orders")}>
+          Go to orders
+        </button>
+        <span data-testid="dirty">{String(leave.dirty)}</span>
+        {leave.dialog}
+      </div>
+    );
+  }
+
+  it("asks with the caller's own fixed copy instead of Discard your changes", async () => {
+    // A warning means the record is held (a lost receipt): it asks even though nothing was typed.
+    renderInKit(<Locked />);
+    await userEvent.click(screen.getByRole("button", { name: "Go to orders" }));
+    expect(await screen.findByText("Leave this page?")).toBeInTheDocument();
+    expect(screen.getByText("The receipt may already be saved.")).toBeInTheDocument();
+    expect(screen.queryByText("Discard your changes?")).toBeNull();
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+});

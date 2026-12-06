@@ -4,6 +4,7 @@ import { PrismaService, isTxClient } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditService } from "../audit/audit.service";
 import { roundMoney } from "@routeflow/pricing";
+import { EXCLUDE_OPENING_INVOICES, isOpeningInvoice } from "../common/invoiced-sales";
 import { isNsfLine } from "../invoices/nsf-line";
 import { txConflictState } from "../common/tx-retry";
 import {
@@ -143,6 +144,7 @@ export class CommissionEngineService {
     if (!(await this.entitlements.hasFlag(tenantId, "flag.sales_agents"))) return;
 
     const client = db ?? this.prisma.forTenant();
+    // census: N/A order-bound: syncs the invoices of one order, a marked invoice has none
     const invoices = await client.invoice.findMany({
       where: { orderId, status: { not: "DRAFT" } },
       select: { id: true },
@@ -206,9 +208,11 @@ export class CommissionEngineService {
       customerFilter.agentAssignments = { some: { agentId: scope.agentId } };
     }
 
+    // census: X commission sweep
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where: {
         status: { not: "DRAFT" },
+        ...EXCLUDE_OPENING_INVOICES,
         customer: customerFilter,
         OR: [{ issueDate: { gte: fromDate } }, { order: { orderDate: { gte: fromDate } } }],
       },
@@ -279,7 +283,9 @@ export class CommissionEngineService {
     if (!invoice) return; // removal path owns deletes
 
     const basisDate: Date = invoice.order?.orderDate ?? invoice.issueDate;
-    const issued = invoice.status !== "DRAFT" && invoice.status !== "VOID";
+    // IF-3c: an opening-balance invoice is a receivable, never commissionable (treated as not issued: no accrual).
+    const issued =
+      invoice.status !== "DRAFT" && invoice.status !== "VOID" && !isOpeningInvoice(invoice);
 
     // The attributed agent = the AgentAssignment row covering basisDate. No
     // covering assignment → house account → resolvedAgentId stays null and

@@ -17,6 +17,7 @@ const CALLERS = [
   "orders/invoice-first-sale.ts", // IF-1S.7 7a: the draft / finalize of an invoice-led sale asks the switch (no stock write here)
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
   "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
+  "invoices/correction/void-sale.ts", // IF-1S.5: void sale is an invoice-led sale action (isSaleEdit), no stock write of its own
   "invoices/invoice-edit-policy.ts", // B1593 (P2): the detail read asks `isSaleEdit`, the translator's own test (no stock)
 ];
 const NO_STOCK_WRITER = (rel: string) =>

@@ -632,6 +632,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#markSent": "Order > Invoice > CreditNote",
     "invoices/invoices.service.ts#rebuildIssuedDepositMirrorOnDelivery": "Order > Invoice",
+    "invoices/correction/void-sale.ts#voidSale": "Order > Invoice", // IF-1S.5: the cancel's own lock, taken first to judge under it
     "invoices/invoice-draft-return.ts#revertInvoiceToDraftFlow": "Order > Invoice", // SA-1508: lockInvoiceRow first
     "invoices/invoice-order-match.ts#assertDoorReachesInvoices": "Order > Invoice", // B1659: withOrderBillingLock, then reads
     "invoices/invoice-order-match.ts#assertEditReachesInvoices": "Order > Invoice", // B1659: withOrderBillingLock, then reads

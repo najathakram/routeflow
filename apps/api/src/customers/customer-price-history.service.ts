@@ -27,6 +27,7 @@ import {
   knownPieceCostAt,
   roundQty,
   type CostIndex,
+  EXCLUDE_OPENING_INVOICES,
 } from "../common/invoiced-sales";
 import { BACKING_ORDER_STATUSES } from "../invoices/credit-exposure";
 import { PrismaService } from "../prisma/prisma.service";
@@ -265,6 +266,7 @@ export class CustomerPriceHistoryService {
           tenantId,
           customerId,
           status: ISSUED_STATUSES,
+          ...EXCLUDE_OPENING_INVOICES,
           items: { some: { productId } },
           ...(ex ? { OR: [{ orderId: null }, { orderId: { not: ex } }] } : {}),
         },
@@ -517,6 +519,7 @@ export class CustomerPriceHistoryService {
       where: {
         tenantId,
         status: ISSUED_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId } },
       },
       orderBy: [{ issueDate: "desc" }, { id: "desc" }],
@@ -654,6 +657,7 @@ export class CustomerPriceHistoryService {
         tenantId,
         customerId,
         status: ISSUED_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId: { in: ids } } },
         ...(ex ? { OR: [{ orderId: null }, { orderId: { not: ex } }] } : {}),
       },
