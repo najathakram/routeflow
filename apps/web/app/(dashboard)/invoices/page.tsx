@@ -45,9 +45,11 @@ import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { INVOICE_STATUS_LABEL } from "@routeflow/types";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   CustomerInvoiceStatusText,
+  INVOICE_STATUS_TAB_ORDER,
   InvoiceStatusLegend,
   InvoiceStatusText,
 } from "@/lib/invoice-status-display";
@@ -342,16 +344,13 @@ function PaymentSummaryBar({
 
 // ─── Status filter tabs ────────────────────────────────────────────────────────
 
+// W-1470 PR2: the words come from the shared status table (the rows and the status key read the same one).
 const STATUS_TABS = [
   { value: "", label: "All" },
-  { value: "DRAFT", label: "Draft" },
-  { value: "SENT", label: "Sent" },
-  { value: "VIEWED", label: "Viewed" },
-  { value: "PARTIAL", label: "Partial" },
-  { value: "OVERDUE", label: "Overdue" },
-  { value: "PAID", label: "Paid" },
-  { value: "VOID", label: "Void" },
-  { value: "WRITTEN_OFF", label: "Written off" },
+  ...INVOICE_STATUS_TAB_ORDER.map((value) => ({
+    value: value as string,
+    label: INVOICE_STATUS_LABEL[value],
+  })),
 ];
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
