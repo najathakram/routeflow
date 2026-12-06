@@ -31,10 +31,6 @@ const PINNED: Record<string, [number, string]> = {
     1,
     "subscription add-on monthly = SKU monthlyPrice x seat quantity (not a product line)",
   ],
-  "vendor-bills/bill-lines-total.ts": [
-    1,
-    "an AP vendor-bill line: qty x unitCost (falling back to unitPrice), summed and rounded for the BILL total; not a sale line",
-  ],
 };
 
 // quantity x price, or price x quantity, optionally through Number(...) on either side.

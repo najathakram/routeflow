@@ -39,6 +39,8 @@ E. Tenant scoping — every new/changed query via forTenant()/tenantTransaction;
 F. Cross-boundary — no locally redeclared enum/shape; @routeflow/types is the source (L-072).
 G. Concurrency — no second lock on withAdvisoryLock; no transaction into updateOrderItems.
 H. Seams — for any computed amount with two halves, are both fed from the same filtered set?
+I. Reinvention: for each new exported function or component, name the existing one it duplicates or
+   write 'none: <grep>'. (The `pr-form` job's "Reuse check" summary lists new clones as a hint.)
 
 Ignore style, formatting, bookkeeping-follow-up items. Report only what would hold the merge or
 that an approver must know. Hard cap ~12 tool calls; work from the diff and the files it touches.

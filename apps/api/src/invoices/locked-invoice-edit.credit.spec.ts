@@ -57,7 +57,7 @@ const fakeTx = (): any => ({
   buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([]) },
   creditNote: { count: jest.fn().mockResolvedValue(0) },
   returnItem: { count: jest.fn().mockResolvedValue(0) },
-  systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
+  systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "false" }) }, // IF-2a: the switch, opted out
   order: { findUnique: jest.fn() },
   customer: { findFirst: jest.fn().mockResolvedValue({ creditLimit: 1000 }) },
 });
