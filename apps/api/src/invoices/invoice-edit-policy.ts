@@ -13,7 +13,7 @@ import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
 import { QTY_EPSILON, shouldSkipInPlaceResync } from "../orders/merge-idempotency";
-import { isLiveDeliveredLine } from "../orders/delivered-line-lock";
+import { holdsLiveDeliveredLine } from "../orders/delivered-line-lock";
 import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
@@ -485,7 +485,7 @@ export async function creditByLineOf(
  * later CONFIRMED to PENDING). The reopen clears only deliveredAt and keeps the delivered stamps
  * (delivered-stamp.ts:23-24) and writes no row of its own, so the stamp is the signal: the order is back at CONFIRMED or
  * PENDING (a PARTIALLY_DELIVERED order is not a reopen: the office may strike off or cut its undelivered rest,
- * delivered-line-lock.ts:18-33), at least one live line shows delivered goods (`isLiveDeliveredLine`), and every
+ * delivered-line-lock.ts:18-33), at least one live line shows delivered goods (`holdsLiveDeliveredLine`), and every
  * counted line (qty above the epsilon, not cancelled) is still delivered in full. Known gap: a stop reopen recomputes
  * deliveredQty from the route rows, so that order reads PART as before.
  */
@@ -497,7 +497,7 @@ export function wasReopenedAfterDelivery(
   const counted = lines.filter((l) => l.status !== "CANCELLED" && Number(l.qty ?? 0) > QTY_EPSILON);
   return (
     counted.length > 0 &&
-    lines.some(isLiveDeliveredLine) &&
+    holdsLiveDeliveredLine(lines) &&
     counted.every((l) => Number(l.deliveredQty ?? 0) >= Number(l.qty ?? 0) - QTY_EPSILON)
   );
 }
