@@ -23,6 +23,7 @@ jest.mock("@/lib/api/finance", () => ({
       arAging: {
         total: 0,
         overdue: 0,
+        over30: 0,
         current: 0,
         days1_30: 0,
         days31_60: 0,

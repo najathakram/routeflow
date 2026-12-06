@@ -12,6 +12,8 @@ export interface FinanceDashboard {
     total: number;
     /** The server's overdue total (every non-current bucket); the web never sums buckets itself. */
     overdue: number;
+    /** The server's "more than 30 days late" total. */
+    over30: number;
     current: number;
     days1_30: number;
     days31_60: number;

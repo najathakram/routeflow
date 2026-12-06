@@ -22,6 +22,7 @@ const finance = {
   arAging: {
     total: 1000,
     overdue: 777.77,
+    over30: 333.33,
     current: 400,
     days1_30: 300,
     days31_60: 150,
@@ -76,6 +77,9 @@ describe("Finance overview AR cards (W-1492)", () => {
   });
   it("shows the Overdue figure exactly as the server sent it", () => {
     renderWithProviders(<FinanceDashboardPage />);
+    expect(screen.getByText("Over 30 days late").closest("a,div")!.textContent).toContain(
+      "$333.33",
+    );
     const kpi = screen.getByText("Past due, all ages").closest(".rounded-card") as HTMLElement;
     expect(within(kpi).getByText("$777.77")).toBeTruthy();
   });
@@ -99,6 +103,9 @@ describe("Finance overview AR cards (W-1492)", () => {
       .parentElement as HTMLElement;
     expect(kpi.classList.contains("grid-cols-2")).toBe(true);
     expect(kpi.classList.contains("lg:grid-cols-4")).toBe(true);
+    const tile = screen.getByText("Outstanding AR").closest(".rounded-card") as HTMLElement;
+    expect(tile.className).toContain("min-w-0");
+    expect(tile.className).toContain("break-words");
     const buckets = screen.getByText("1 to 30 days").closest("button")!
       .parentElement as HTMLElement;
     expect(buckets.classList.contains("grid-cols-2")).toBe(true);

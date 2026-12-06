@@ -64,6 +64,8 @@ export interface ReceivablesTotals {
 }
 
 export interface ReceivablesSummary extends ReceivablesTotals {
+  /** Owed money more than one aging interval (30 days) late: every bucket past the first; never the delivered line. */
+  over30: number;
   otherDrafts: { count: number; total: number };
   byBucket: Record<AgingBucket, number>;
   byCustomer: Record<string, ReceivablesTotals>;
@@ -127,6 +129,7 @@ export function summarizeReceivables(rows: readonly ReceivableMoneyRow[]): Recei
 
   return {
     ...toTotals(all),
+    over30: fromCents(buckets.b2 + buckets.b3 + buckets.b4),
     otherDrafts: { count: other.count, total: fromCents(other.cents) },
     byBucket: Object.fromEntries(AGING_BUCKETS.map((b) => [b, fromCents(buckets[b])])) as Record<
       AgingBucket,

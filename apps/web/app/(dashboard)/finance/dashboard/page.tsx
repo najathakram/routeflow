@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { fmt, fmtShort } from "@/lib/formatting";
+import { KPI_TILE } from "@/lib/kpi-tile";
 import { ArDeliveredLine, ArRankCards } from "./_components/ar-rank-cards";
 
 const CHART_COLORS = ["#1e3a5f", "#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
@@ -174,7 +175,7 @@ export default function FinanceDashboardPage() {
     setTitle("Finance overview");
   }, [setTitle]);
   const router = useRouter();
-  const { data, isLoading, refetch } = useFinanceDashboard();
+  const { data, isLoading, isError, refetch } = useFinanceDashboard();
   const arLink = arAgingLink(usePlanFlag("flag.reports"), "finance");
 
   const summaryRows = [
@@ -261,7 +262,7 @@ export default function FinanceDashboardPage() {
 
       {/* KPI stat row */}
       <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <div className="rounded-card border border-line bg-paper p-4 shadow-card">
+        <div className={cn(KPI_TILE, "rounded-card border border-line bg-paper p-4 shadow-card")}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Outstanding AR
           </p>
@@ -270,7 +271,12 @@ export default function FinanceDashboardPage() {
           </p>
           <p className="mt-1 text-xs text-navy/70">Across all open invoices</p>
         </div>
-        <div className="rounded-card border border-danger/40 bg-paper p-4 shadow-card ring-2 ring-danger/10">
+        <div
+          className={cn(
+            KPI_TILE,
+            "rounded-card border border-danger/40 bg-paper p-4 shadow-card ring-2 ring-danger/10",
+          )}
+        >
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Overdue
           </p>
@@ -279,7 +285,12 @@ export default function FinanceDashboardPage() {
           </p>
           <p className="mt-1 text-xs text-navy/70">Past due, all ages</p>
         </div>
-        <div className="rounded-card border border-success/40 bg-paper p-4 shadow-card ring-2 ring-success/10">
+        <div
+          className={cn(
+            KPI_TILE,
+            "rounded-card border border-success/40 bg-paper p-4 shadow-card ring-2 ring-success/10",
+          )}
+        >
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Collected this week
           </p>
@@ -288,7 +299,7 @@ export default function FinanceDashboardPage() {
           </p>
           <p className="mt-1 text-xs text-navy/70">Payments received</p>
         </div>
-        <div className="rounded-card border border-line bg-paper p-4 shadow-card">
+        <div className={cn(KPI_TILE, "rounded-card border border-line bg-paper p-4 shadow-card")}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Collected this month
           </p>
@@ -362,7 +373,12 @@ export default function FinanceDashboardPage() {
         </div>
       </div>
 
-      <ArRankCards topOwers={ar?.topOwers ?? []} oldestOverdue={ar?.oldestOverdue ?? []} />
+      <ArRankCards
+        topOwers={ar?.topOwers ?? []}
+        oldestOverdue={ar?.oldestOverdue ?? []}
+        failed={isError && !data}
+        onRetry={() => refetch()}
+      />
 
       {/* Sales and Expenses + Top Expenses row */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -485,23 +501,26 @@ export default function FinanceDashboardPage() {
                 )}
               </div>
               <p className="mt-3 font-mono tabular-nums text-lg font-bold text-navy">
-                {fmt(ar?.days90plus ?? 0)}
+                {fmt(ar?.over30 ?? 0)}
               </p>
-              <p className="text-xs text-navy/70">Overdue 90+ days</p>
+              <p className="text-xs text-navy/70">Over 30 days late</p>
             </>
           );
           // B8: a plan without Reports keeps the figure and loses only the navigation.
           return arLink ? (
             <Link
               href={arLink.href}
-              className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-orange-200 hover:shadow-dropdown"
+              className={cn(
+                KPI_TILE,
+                "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-orange-200 hover:shadow-dropdown",
+              )}
             >
               {body}
             </Link>
           ) : (
             <div
               data-testid="overdue-tile"
-              className="rounded-card border border-line bg-paper p-4 shadow-card"
+              className={cn(KPI_TILE, "rounded-card border border-line bg-paper p-4 shadow-card")}
             >
               {body}
             </div>
@@ -510,7 +529,10 @@ export default function FinanceDashboardPage() {
 
         <Link
           href="/finance/payments"
-          className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-green-200 hover:shadow-dropdown"
+          className={cn(
+            KPI_TILE,
+            "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-green-200 hover:shadow-dropdown",
+          )}
         >
           <div className="flex items-center justify-between">
             <span className="flex h-9 w-9 items-center justify-center rounded-ctl text-success bg-success-bg">
@@ -526,7 +548,10 @@ export default function FinanceDashboardPage() {
 
         <Link
           href="/vendor-bills?tab=other"
-          className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-red-200 hover:shadow-dropdown"
+          className={cn(
+            KPI_TILE,
+            "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-red-200 hover:shadow-dropdown",
+          )}
         >
           <div className="flex items-center justify-between">
             <span className="flex h-9 w-9 items-center justify-center rounded-ctl text-danger bg-danger-bg">

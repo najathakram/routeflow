@@ -54,14 +54,39 @@ function RankCard({
 export function ArRankCards({
   topOwers,
   oldestOverdue,
+  failed = false,
+  onRetry,
 }: {
   topOwers: ArAging["topOwers"];
   oldestOverdue: ArAging["oldestOverdue"];
+  /** The dashboard request failed: show the error, never the good-news empty lines. */
+  failed?: boolean;
+  onRetry?: () => void;
 }) {
+  if (failed)
+    return (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-paper px-5 py-4 shadow-card"
+      >
+        <p className="text-sm font-semibold text-navy">
+          We could not load the largest balances and oldest overdue invoices.
+        </p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex h-[34px] items-center rounded-ctl border border-line-strong bg-paper px-3.5 text-[13px] font-medium text-navy hover:bg-surface-raised"
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    );
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <RankCard
-        title="Largest balances"
+        title="Top 5 largest balances"
         hint="Customers owing the most"
         empty="No customer owes money."
       >
@@ -69,7 +94,7 @@ export function ArRankCards({
           <li key={o.customerId}>
             <Link href={`/customers/${o.customerId}`} className={ROW}>
               <span className="min-w-0 truncate text-sm font-medium text-navy">
-                {o.customerName}
+                {o.customerName || o.customerId}
               </span>
               <span className="font-mono tabular-nums text-sm font-semibold text-navy">
                 {fmt(o.owed)}
@@ -80,7 +105,7 @@ export function ArRankCards({
                 ) : null}
                 {o.overdue > 0 && o.deliveredNotInvoiced > 0 ? " · " : null}
                 {o.deliveredNotInvoiced > 0 ? (
-                  <span>{fmt(o.deliveredNotInvoiced)} delivered</span>
+                  <span>{fmt(o.deliveredNotInvoiced)} delivered, not yet invoiced</span>
                 ) : null}
               </span>
             </Link>
@@ -88,7 +113,7 @@ export function ArRankCards({
         ))}
       </RankCard>
       <RankCard
-        title="Oldest overdue"
+        title="Top 5 oldest overdue"
         hint="Invoices furthest past due"
         empty="No overdue invoices."
       >
@@ -108,9 +133,11 @@ export function ArRankCards({
                 href={`/customers/${i.customerId}`}
                 className="min-w-0 truncate hover:underline"
               >
-                {i.customerName}
+                {i.customerName || i.customerId}
               </Link>
-              <span className="text-danger">{i.daysPastDue} days late</span>
+              <span className="text-danger">
+                {i.daysPastDue} {i.daysPastDue === 1 ? "day" : "days"} late
+              </span>
             </span>
           </li>
         ))}

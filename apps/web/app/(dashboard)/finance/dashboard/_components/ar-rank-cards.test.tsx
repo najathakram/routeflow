@@ -78,6 +78,27 @@ describe("ArRankCards", () => {
         .getAttribute("href"),
     ).toBe("/customers/c-1");
   });
+  it("a failed load shows an error with Retry and none of the good-news lines", () => {
+    const retry = jest.fn();
+    renderWithProviders(<ArRankCards topOwers={[]} oldestOverdue={[]} failed onRetry={retry} />);
+    expect(screen.getByRole("alert").textContent).toMatch(/could not load/i);
+    expect(screen.queryByText(/no customer owes money/i)).toBeNull();
+    expect(screen.queryByText(/no overdue invoices/i)).toBeNull();
+    screen.getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+  it("copy: singular day, delivered says not yet invoiced, Top 5, id when the name is missing", () => {
+    renderWithProviders(
+      <ArRankCards
+        topOwers={[{ ...owers[0], customerName: "", deliveredNotInvoiced: 25 }]}
+        oldestOverdue={[{ ...oldest[0], daysPastDue: 1 }]}
+      />,
+    );
+    expect(screen.getByText("1 day late")).toBeTruthy();
+    expect(screen.getByText(/[$]25[.]00 delivered, not yet invoiced/)).toBeTruthy();
+    expect(screen.getAllByRole("heading", { name: /top 5/i })).toBeTruthy();
+    expect(screen.getAllByText("c-1").length).toBeGreaterThan(0);
+  });
   it("says so plainly when there is nothing to rank", () => {
     renderWithProviders(<ArRankCards topOwers={[]} oldestOverdue={[]} />);
     expect(screen.getByText(/no customer owes money/i)).toBeTruthy();

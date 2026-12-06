@@ -1592,6 +1592,7 @@ export class BookkeepingService implements OnModuleInit {
     return {
       arAging: {
         total: aging.owed,
+        over30: aging.over30, // W-1492: "more than 30 days late", one server figure (pricing summarizeReceivables)
         overdue: aging.overdue, // W-1492 PR-2: the one server overdue figure (every non-current bucket), so the web sums nothing
         current: aging.byBucket.current,
         days1_15: legacy.b1,

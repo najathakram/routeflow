@@ -77,6 +77,8 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     expect(ids(report.deliveredInvoices)).toEqual(["d1"]);
     const { arAging } = await service.getFinanceDashboard();
     expect(arAging.total).toBe(0);
+    expect(arAging.overdue).toBe(0);
+    expect(arAging.over30).toBe(0);
     expect(arAging.deliveredNotInvoiced).toBe(50);
   });
 
@@ -85,6 +87,8 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     const { arAging } = await service.getFinanceDashboard();
     expect(arAging.days31_60).toBe(100);
     expect(arAging.days1_30).toBe(0);
+    expect(arAging.overdue).toBe(100);
+    expect(arAging.over30).toBe(100); // 40 days late is more than 30
     expect(arAging.days31_45).toBe(100); // the legacy 15-day ladder stays until row 26 swaps the cards
     const report: any = await service.getArAgingInvoices();
     expect(ids(report.buckets.days31_60)).toEqual(["s1"]);
@@ -270,6 +274,8 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
       expect(Object.keys(arAging).sort()).toEqual(
         [
           "total",
+          "overdue",
+          "over30",
           "current",
           "days1_15",
           "days16_30",

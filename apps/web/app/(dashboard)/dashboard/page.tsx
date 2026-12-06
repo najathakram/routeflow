@@ -25,6 +25,7 @@ import { StatCard, Badge, Table, Button, Card, cn, EmptyState } from "@routeflow
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
+import { KPI_TILE } from "@/lib/kpi-tile";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
 import { useOrders, type Order } from "@/lib/api/orders";
@@ -357,13 +358,6 @@ const PIPELINE_TILES: Record<
 const PIPELINE_STATUSES = ORDER_STATUS_VALUES.filter(
   (st): st is PipelineStatus => st !== "DRAFT" && st !== "REFUSED",
 );
-
-/**
- * Layout for a KPI tile (CSS only; the shared StatCard is untouched): the label wraps instead of
- * truncating and the value is a size smaller on phones and may break rather than run under the icon.
- */
-const KPI_TILE =
-  "min-w-0 [&_p:first-child]:whitespace-normal [&_p:first-child]:overflow-visible [&_p:first-child]:leading-tight [&_p:nth-child(2)]:text-xl sm:[&_p:nth-child(2)]:text-2xl [&_p:nth-child(2)]:break-words";
 
 /** A panel whose OWN request failed: fixed copy and a retry, never the good-news empty state. */
 function PanelLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {

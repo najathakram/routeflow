@@ -20,6 +20,7 @@ jest.mock("@/lib/api/plan-flags", () => ({ usePlanFlag: () => reports }));
 const bucket = {
   total: 300,
   overdue: 200,
+  over30: 40,
   current: 100,
   days1_30: 100,
   days31_60: 60,
@@ -63,7 +64,7 @@ describe("Finance overview AR links follow the plan's Reports flag", () => {
     // The figure stays; only the navigation goes (the tile is a plain card, same content).
     const tile = screen.getByTestId("overdue-tile");
     expect(tile.tagName).toBe("DIV");
-    expect(tile.textContent).toContain("Overdue 90+ days");
+    expect(tile.textContent).toContain("Over 30 days late");
     expect(tile.querySelector("svg.lucide-arrow-right")).toBeNull();
     expect(screen.getByText("total outstanding")).toBeTruthy();
   });
