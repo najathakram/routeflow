@@ -13,7 +13,7 @@ import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
 import { runRecord, allowCarry } from "./record.mjs";
 import { mergeCommit } from "./merge-ref.mjs";
-import { wtRootFor } from "../fleet/session-tree.mjs";
+import { must, runnerResult, removeTree, treePathFor } from "./run-next-steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -23,29 +23,6 @@ const sh = (cmd, args, o = {}) =>
     ...o,
   });
 const gh = (args, input) => sh("gh", args, { input });
-export const must = (r, what) => {
-  if (r.status !== 0) throw new Error(`${what}: ${r.stderr || r.stdout || r.error?.code}`);
-  return r.stdout;
-};
-/** runner.mjs exits 0 (ok) or 4 (a row failed); anything else died in setup: keep its output, throw its first stderr line. */
-export const runnerResult = (r, outDir) => {
-  writeFileSync(path.join(outDir, "runner.err"), `${r.stdout ?? ""}${r.stderr ?? ""}`);
-  if (r.status === 0 || r.status === 4) return { failed: r.status === 4 ? 1 : 0 };
-  const line = String(r.stderr ?? "")
-    .split("\n")
-    .find(Boolean);
-  throw new Error(`runner setup: ${line || r.error?.code || `exit ${r.status}`}`);
-};
-/** Plain `git worktree remove` (never --force): a dirty tree is kept and named, the tick goes on. */
-export const removeTree = (git, tree, log = console.error) => {
-  const r = git(["worktree", "remove", tree]);
-  if (r.status === 0) return true;
-  log(`beta: kept tree ${tree}: ${String(r.stderr || r.error?.code || `exit ${r.status}`).trim()}`);
-  return false;
-};
-/** Where session-tree.mjs puts a tree: wtRootFor, not a path guessed from ROOT (a linked worktree differs). */
-export const treePathFor = (root, treeName, env = process.env) =>
-  path.join(wtRootFor(root, env), treeName);
 
 function lastBetaPass(comments, n) {
   const re = new RegExp(`^BETA · #${n} at ([0-9a-f]{40}).* · PASS`);

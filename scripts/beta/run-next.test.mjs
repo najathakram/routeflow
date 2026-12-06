@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { must, treePathFor, runnerResult, removeTree } from "./run-next.mjs";
+import { must, treePathFor, runnerResult, removeTree } from "./run-next-steps.mjs";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 import { wtRootFor } from "../fleet/session-tree.mjs";
 
