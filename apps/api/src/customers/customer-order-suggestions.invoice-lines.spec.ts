@@ -77,7 +77,8 @@ describe("usually buys counts plain-invoice lines (n3 owner ruling)", () => {
       tenantId: "test-tenant",
       customerId: "c1",
       orderId: null,
-      status: { notIn: ["VOID", "DRAFT"] },
+      // the same real-sale set the price readers use: no DRAFT, VOID or WRITTEN_OFF invoice counts
+      status: { notIn: ["DRAFT", "VOID", "WRITTEN_OFF"] },
       issueDate: { gte: since },
     });
     expect(prisma.invoiceItem.findMany).not.toHaveBeenCalled();

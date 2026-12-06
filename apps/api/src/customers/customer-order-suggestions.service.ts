@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { InvoiceStatus, ItemStatus, OrderStatus, type Prisma } from "@prisma/client";
+import { ItemStatus, OrderStatus, type Prisma } from "@prisma/client";
 import type {
   OrderSuggestionProduct,
   OrderSuggestionsResponse,
@@ -7,6 +7,7 @@ import type {
   RecentOrderSummary,
   UsuallyBuysItem,
 } from "@routeflow/types";
+import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { PrismaService } from "../prisma/prisma.service";
 import { tenantSafeParent } from "../products/product-parent";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
@@ -31,11 +32,6 @@ const DAY_MS = 86_400_000;
 /** Orders that never count: cancelled, and a DRAFT (not placed yet). */
 const NOT_PLACED: Prisma.EnumOrderStatusFilter = {
   notIn: [OrderStatus.CANCELLED, OrderStatus.DRAFT],
-};
-
-/** Plain invoices that never count: a VOID one, and a DRAFT (not issued yet). */
-const NOT_ISSUED: Prisma.EnumInvoiceStatusFilter = {
-  notIn: [InvoiceStatus.VOID, InvoiceStatus.DRAFT],
 };
 
 /** Order lines that can be re-added through the normal add-line path: a catalog product, not cancelled, not a bundle. */
@@ -158,7 +154,7 @@ export class CustomerOrderSuggestionsService {
             tenantId,
             customerId,
             orderId: null,
-            status: NOT_ISSUED,
+            status: REAL_INVOICE_STATUSES,
             issueDate: { gte: since },
           },
         },
