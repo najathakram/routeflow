@@ -141,6 +141,16 @@ describe("finalizeInvoiceFirstSale", () => {
     );
   });
 
+  it("delivers only from PENDING (the compare-and-set status), so a cancel that landed after the promote wins", async () => {
+    await finalizeInvoiceFirstSale(fake() as never, user, "k1");
+    expect(markSaleDelivered).toHaveBeenCalledWith(
+      expect.anything(),
+      "o1",
+      expect.any(Date),
+      "PENDING",
+    );
+  });
+
   it("resumes: a PENDING order is not promoted again; a DELIVERED one is not delivered again; a sent invoice is not re-sent", async () => {
     const pending = fake({ status: "PENDING" });
     await finalizeInvoiceFirstSale(pending as never, user, "k1");

@@ -353,6 +353,21 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.moves()).toHaveLength(2);
   }, 120_000);
 
+  it("(9) 7b fix 2: a cancel that lands between the promote and the delivery wins: 409, the order stays CANCELLED", async () => {
+    const t = await seed();
+    const key = `if1s7b-${randomUUID()}`;
+    await t.draft(key);
+    const real = h.orders.changeStatus.bind(h.orders) as (...a: unknown[]) => Promise<unknown>;
+    jest.spyOn(h.orders, "changeStatus").mockImplementation((async (...a: unknown[]) => {
+      const done = await real(...a);
+      const [id, dto, user] = a as [string, { status: string }, unknown];
+      if (dto.status === "PENDING") await real(id, { status: "CANCELLED" }, user, { silent: true });
+      return done;
+    }) as never);
+    await expect(t.finalize(key)).rejects.toMatchObject({ status: 409 });
+    expect((await t.orders(key))[0].status).toBe("CANCELLED");
+  }, 120_000);
+
   it("(7) finalize refuses an unknown key (404) and a business that is not invoice-led (nothing delivered)", async () => {
     const t = await seed();
     await expect(t.finalize(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({ status: 404 });
