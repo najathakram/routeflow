@@ -121,6 +121,12 @@ async function openForm(basis: RegExp) {
   return user;
 }
 
+/** A line's Tax box starts unticked; an operator who ticks it expects the 8% on screen (it only exists off the sale basis). */
+async function tickLineTax(user: ReturnType<typeof userEvent.setup>) {
+  const box = screen.queryByRole("checkbox") as HTMLInputElement | null;
+  if (box && !box.checked) await user.click(box);
+}
+
 async function typeAdjustment(user: ReturnType<typeof userEvent.setup>, value: string) {
   const input = screen.getByText("Adjustment").parentElement!.querySelector("input")!;
   await user.clear(input);
@@ -150,6 +156,7 @@ beforeEach(() => {
 describe("W-1755: New sale, the total on screen is the total the server saves", () => {
   it("REG-W-1755-SURCHARGE: a +5.00 Adjustment is posted as shippingFee, footer 15.80 = saved 15.80", async () => {
     const user = await openForm(/new sale/i);
+    await tickLineTax(user);
     await typeAdjustment(user, "5");
     const body = await submitSale(user);
     expectFooterIsSaved(body, false);
@@ -159,8 +166,8 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
 
   it("REG-W-1755-TAX-UNTICK: a sale line has no Tax checkbox, so tax can not be unticked off the footer", async () => {
     const user = await openForm(/new sale/i);
-    const box = screen.queryByRole("checkbox");
-    if (box) await user.click(box);
+    const box = screen.queryByRole("checkbox") as HTMLInputElement | null;
+    if (box?.checked) await user.click(box); // the operator unticks Tax on the line
     const body = await submitSale(user);
     expectFooterIsSaved(body, false); // tax 0.80, total 10.80
     expect(saved(body, false).total).toBe(10.8);
@@ -169,6 +176,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
 
   it("REG-W-1755-LINE-DISCOUNT: a $2.00 line discount typed on Other charge never reaches the sale footer", async () => {
     const user = await openForm(/other charge/i);
+    await tickLineTax(user);
     await user.type(screen.getByLabelText("Line discount"), "2");
     await user.click(screen.getByRole("button", { name: "Change" }));
     await user.click(screen.getByRole("button", { name: /new sale/i }));
@@ -185,6 +193,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   it("REG-W-1755-EXEMPT: a tax-exempt customer's footer shows no tax, like the server", async () => {
     mockCustomer = { id: "cust-1", businessName: "Acme Co", isTaxExempt: true };
     const user = await openForm(/new sale/i);
+    await tickLineTax(user);
     const body = await submitSale(user);
     expectFooterIsSaved(body, true); // tax 0.00, total 10.00
     expect(saved(body, true).total).toBe(10);
@@ -192,6 +201,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
 
   it("a discount Adjustment (-3.00) is posted as discountAmount only, and the footer matches the save", async () => {
     const user = await openForm(/new sale/i);
+    await tickLineTax(user);
     await typeAdjustment(user, "-3");
     const body = await submitSale(user);
     expect(body.discountAmount).toBe(3);
@@ -201,6 +211,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
 
   it("no Adjustment posts neither discountAmount nor shippingFee", async () => {
     const user = await openForm(/new sale/i);
+    await tickLineTax(user);
     const body = await submitSale(user);
     expect(body).not.toHaveProperty("shippingFee");
     expect(body).not.toHaveProperty("discountAmount");
