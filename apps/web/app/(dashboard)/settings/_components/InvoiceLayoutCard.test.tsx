@@ -234,9 +234,9 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
 describe("InvoiceLayoutCard: statement figures on the open balance block (IF-4b)", () => {
   const NAME = "Show credit available and balance after credit";
 
-  it("is absent while the open balance block is off", () => {
+  it("is disabled while the open balance block is off (lead ruling: nested, not hidden)", () => {
     renderWithProviders(<Harness />);
-    expect(screen.queryByRole("checkbox", { name: NAME })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: NAME })).toBeDisabled();
   });
 
   it("starts unchecked (absent = owed) and checking it PATCHes account; the preview shows the credit rows", async () => {

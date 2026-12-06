@@ -7,6 +7,7 @@ import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
   InventoryValuation,
+  ChargeRow,
   ProductCountRequest,
   ProductCountResult,
   PurchaseOrderPdfResponse,
@@ -236,6 +237,50 @@ export function usePurchaseOrder(id: string | null) {
     queryKey: ["inventory", "purchase-orders", id],
     queryFn: () => apiClient.get(`/inventory/purchase-orders/${id}`).then((r) => r.data),
     enabled: !!id,
+  });
+}
+
+/** W-1482 E1: add an expected (ESTIMATE) charge to a PO. The Idempotency-Key makes a retried add apply once. */
+export function useAddPoCharge() {
+  const qc = useQueryClient();
+  return useMutation({
+    // Fixed copy is the caller's; the app-wide handler must not add a second toast.
+    meta: { localErrorToast: true },
+    mutationFn: ({
+      id,
+      idempotencyKey,
+      ...body
+    }: {
+      id: string;
+      amount: number;
+      taxAmount?: number;
+      basis?: "VALUE" | "QUANTITY";
+      label?: string;
+      idempotencyKey: string;
+    }): Promise<ChargeRow> =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/charges`, body, {
+          headers: { "Idempotency-Key": idempotencyKey },
+        })
+        .then((r) => r.data),
+    // Settled, not only success: a committed add whose reply was lost must still show in the list.
+    onSettled: (_d, _e, v) =>
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
+  });
+}
+
+/** W-1482 E1: void an expected charge (admin-only route). */
+export function useVoidPoCharge() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, chargeId }: { id: string; chargeId: string }): Promise<ChargeRow> =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/charges/${chargeId}/void`)
+        .then((r) => r.data),
+    // Settled, not only success: a committed add whose reply was lost must still show in the list.
+    onSettled: (_d, _e, v) =>
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
   });
 }
 
