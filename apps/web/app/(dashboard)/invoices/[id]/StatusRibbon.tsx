@@ -1,4 +1,5 @@
 import { cn } from "@routeflow/ui/web";
+import type { InvoiceTwoFactInput } from "@routeflow/types";
 import type { InvoiceStatus } from "@/lib/api/invoices";
 import { customerDetailRibbon, staffDetailRibbon } from "@/lib/invoice-status-display";
 
@@ -6,9 +7,17 @@ import { customerDetailRibbon, staffDetailRibbon } from "@/lib/invoice-status-di
  * The diagonal corner badge on the invoice document (moved out of page.tsx for the size ratchet).
  * W-1470 PR-2: staff read the shared tone; a customer keeps master's ribbon (both in lib/invoice-status-display).
  */
-export function StatusRibbon({ status, staff }: { status: InvoiceStatus; staff: boolean }) {
+export function StatusRibbon({
+  status,
+  staff,
+  twoFact,
+}: {
+  status: InvoiceStatus;
+  staff: boolean;
+  twoFact?: Omit<InvoiceTwoFactInput, "status">;
+}) {
   if (status === "DRAFT") return null;
-  const r = staff ? staffDetailRibbon(status) : customerDetailRibbon(status);
+  const r = staff ? staffDetailRibbon(status, twoFact) : customerDetailRibbon(status);
   if (!r) return null;
 
   return (
