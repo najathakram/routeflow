@@ -602,6 +602,12 @@ enum CollectionOutcome {
   PAID_ALREADY
   DISPUTED
   OTHER
+  // W-1490 PR-0: staff answers to "did they pay?" (DISPUTED above is reused).
+  RECEIVED
+  PARTIALLY_RECEIVED
+  NOT_RECEIVED
+  ALREADY_RECORDED
+  REVIEW_LATER
 }
 
 // W-1493: what staff did. Only EMAIL is sent from RouteFlow; CALL, SMS and VISIT record outreach done elsewhere.
@@ -632,6 +638,8 @@ model CollectionEntry {
   promiseDate    DateTime?           @db.Date
   // Plain user id (no FK); null only for a system writer.
   userId         String?
+  // W-1490 PR-0: payment an answer points at (plain id, no FK; the writer checks it belongs to the invoice).
+  paymentId      String?
   createdAt      DateTime            @default(now())
 
   tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)

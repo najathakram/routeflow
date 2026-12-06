@@ -903,6 +903,11 @@ export const COLLECTION_OUTCOME_VALUES = [
   "PAID_ALREADY",
   "DISPUTED",
   "OTHER",
+  "RECEIVED",
+  "PARTIALLY_RECEIVED",
+  "NOT_RECEIVED",
+  "ALREADY_RECORDED",
+  "REVIEW_LATER",
 ] as const;
 export type CollectionOutcomeValue = (typeof COLLECTION_OUTCOME_VALUES)[number];
 

@@ -17,7 +17,7 @@ import {
  * Collection rows hold RESTRICT FKs into "Customer" / "Invoice" (SA-1313: never Cascade); a dismissal cascades from its
  * payment (a staff mark never blocks a payment delete).
  */
-const FOLDER = "20261201000500_collections_tables";
+const FOLDER = "20261206000100_collections_tables";
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
 const SCHEMA_DIR = join(__dirname, "..", "..", "prisma", "schema");
 const NEW_TABLES = [
@@ -52,7 +52,7 @@ describe("Sitting 2 collections tables: the migration folder", () => {
   it("sorts after the previous newest migration and owns its timestamp", () => {
     const all = readdirSync(MIGRATIONS_DIR).filter((n) => n !== "migration_lock.toml");
     expect(FOLDER > "20261129000400_invoice_line_grouping").toBe(true);
-    expect(all.filter((n) => n.startsWith("20261201000500"))).toEqual([FOLDER]);
+    expect(all.filter((n) => n.startsWith("20261206000100"))).toEqual([FOLDER]);
   });
 
   it("is one bounded transaction", () => {

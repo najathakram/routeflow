@@ -11,6 +11,8 @@
 --                              PAYMENT_REVIEW_CATEGORIES (apps/api/src/invoices/payment-review-categories.ts).
 --   "InvoicePayment"           + "disputedAt" TIMESTAMP(3) NULL, "disputedById" TEXT NULL, "disputeNote" TEXT NULL (W-1491 owner Q3 (a):
 --                              a flag only, a disputed payment still counts everywhere). No default, no backfill.
+--   "CollectionEntry"."paymentId" TEXT NULL (W-1490 PR-0): the payment a RECEIVED / PARTIALLY_RECEIVED answer points at; plain id, no FK.
+--   "CollectionOutcome" carries the 6 call results then the 5 W-1490 answers (RECEIVED, PARTIALLY_RECEIVED, NOT_RECEIVED, ALREADY_RECORDED, REVIEW_LATER).
 --   User ids ("userId", "lastById", "collectorUserId", "lastContactById", "disputedById") are plain TEXT with no FK (house convention).
 --   Every plain index leads on "tenantId", except "CollectionEntry"("customerId") and ("invoiceId"): FK-support indexes so the
 --   RESTRICT check on an Invoice / Customer delete never scans the ever-growing log (R-471; later would need CONCURRENTLY).
@@ -27,7 +29,7 @@
 -- "InvoicePayment" (writes to those tables wait; reads go on), each held to COMMIT. The "InvoicePayment" ALTER TABLE ADD COLUMN runs LAST and
 -- takes ACCESS EXCLUSIVE (blocks reads and writes of payments) from that statement to COMMIT, which is metadata only (no scan, no rewrite):
 -- milliseconds once granted. Every lock wait is bounded by lock_timeout 5s; run in a quiet window. A timeout rolls the whole file back
--- (recorded FAILED; recover with `prisma migrate resolve --rolled-back 20261201000500_collections_tables` from apps/api, then re-run;
+-- (recorded FAILED; recover with `prisma migrate resolve --rolled-back 20261206000100_collections_tables` from apps/api, then re-run;
 -- NEVER `--applied`).
 -- DEPLOY ORDER (L-184): the generated client selects the three new "InvoicePayment" columns on every payment read, so merge only after the
 -- owner sitting: fresh backup, `prod-migrate.mjs`, `schema-drift.mjs` exit 0, THEN merge.
@@ -44,7 +46,7 @@ SET LOCAL lock_timeout = '5s';
 CREATE TYPE "CollectionEntryKind" AS ENUM ('ANSWER', 'SNOOZE_CLEARED', 'REMINDER_SENT', 'CONTACT', 'PROMISE', 'PROMISE_CLEARED', 'DISPUTE_OPENED', 'DISPUTE_RESOLVED', 'COLLECTOR_ASSIGNED', 'STATEMENT_SENT');
 
 -- CreateEnum
-CREATE TYPE "CollectionOutcome" AS ENUM ('NO_ANSWER', 'LEFT_MESSAGE', 'WILL_PAY', 'PAID_ALREADY', 'DISPUTED', 'OTHER');
+CREATE TYPE "CollectionOutcome" AS ENUM ('NO_ANSWER', 'LEFT_MESSAGE', 'WILL_PAY', 'PAID_ALREADY', 'DISPUTED', 'OTHER', 'RECEIVED', 'PARTIALLY_RECEIVED', 'NOT_RECEIVED', 'ALREADY_RECORDED', 'REVIEW_LATER');
 
 -- CreateEnum
 CREATE TYPE "ContactChannel" AS ENUM ('CALL', 'EMAIL', 'SMS', 'VISIT');
@@ -63,6 +65,7 @@ CREATE TABLE "CollectionEntry" (
     "promiseAmount" DECIMAL(10,2),
     "promiseDate" DATE,
     "userId" TEXT,
+    "paymentId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "CollectionEntry_pkey" PRIMARY KEY ("id"),
