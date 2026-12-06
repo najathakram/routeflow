@@ -17,6 +17,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import { correctionRoute, stockEffectOf, stockOwnerFor } from "./correction/correction-plan";
+import type { SaleEditPort } from "./correction/sale-revision";
 import type { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 import { dueDateStamps } from "./invoice-due-dates";
 import {
@@ -49,7 +50,7 @@ import {
  * never the save's 409.
  */
 export async function previewInvoiceEdit(
-  deps: { prisma: PrismaService; entitlements?: EntitlementsService },
+  deps: { prisma: PrismaService; entitlements?: EntitlementsService; saleEditor?: SaleEditPort },
   id: string,
   dto: UpdateInvoiceDto,
   actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
@@ -97,6 +98,9 @@ export async function previewInvoiceEdit(
 
   // An order-linked invoice is corrected through its order: the order editor owns its figures and its stock.
   if (invoice.orderId) {
+    // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
+    const sale = await deps.saleEditor?.preview(invoice, dto, actor);
+    if (sale) return saleEditPreview(base, sale, storedRows, items, paid);
     const lines = items.map((it: any) => ({
       rowId: storedRows.some((r) => r.id === it.id) ? it.id : null,
       productId: it.productId,
@@ -240,6 +244,41 @@ export async function previewInvoiceEdit(
         qty: Number((l.data as any).qty),
       })),
     ),
+  };
+}
+
+/** The order-linked answer of an invoice-led sale edit: the dry run's figures, or the refusal the save would answer. */
+function saleEditPreview(
+  base: Pick<
+    InvoiceEditPreview,
+    "orderId" | "stockOwner" | "statusBefore" | "totalBefore" | "taxBefore" | "paid"
+  >,
+  sale: NonNullable<Awaited<ReturnType<SaleEditPort["preview"]>>>,
+  storedRows: any[],
+  items: any[],
+  paid: number,
+): InvoiceEditPreview {
+  const f = sale.figures;
+  const lines = items.map((it) => ({
+    rowId: storedRows.some((r) => r.id === it.id) ? (it.id as string) : null,
+    productId: it.productId,
+    description: it.description,
+    qty: Number(it.qty),
+  }));
+  return {
+    ...base,
+    route: f ? "in_place" : "through_order",
+    excess: 0,
+    periodKey: null,
+    statusAfter: f ? f.status : null,
+    totalAfter: f ? f.total : null,
+    subtotalAfter: f ? f.subtotal : null,
+    taxAfter: f ? f.tax : null,
+    taxDifference: f ? roundMoney(f.tax - base.taxBefore) : null,
+    balanceAfter: f ? Math.max(0, roundMoney(f.total - paid)) : null,
+    resyncs: { commission: !!f && roundMoney(f.total - base.totalBefore) !== 0, ledger: false },
+    stockEffect: stockEffectOf(storedRows, lines),
+    saleEdit: sale.saleEdit,
   };
 }
 

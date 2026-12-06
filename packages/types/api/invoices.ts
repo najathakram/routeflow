@@ -192,6 +192,33 @@ export interface InvoiceEditPreview {
     change: number;
     applied: false;
   }>;
+  /**
+   * IF-1S.4 PR 4a: set only for an invoice-led sale edit (the order-linked route, with the figures above filled in by a
+   * dry run of the order edit that is rolled back). `route` is `in_place` then; a refusal the real save would answer
+   * leaves the figures null, `route` as `through_order`, and names its code in `saleEdit.wouldRefuse`.
+   */
+  saleEdit?: InvoiceSaleEditPreview;
+}
+
+/** What happened to a shipped line the edit cuts or removes (the DTO's `shippedLines[].answer`). */
+export type ShippedLineAnswerValue = "KEPT" | "CAME_BACK";
+
+/** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
+export interface ShippedCut {
+  orderItemId: string;
+  description: string;
+  /** Pieces already out on the truck (the order line's delivered figure). */
+  delivered: number;
+  qtyBefore: number;
+  qtyAfter: number;
+}
+
+export interface InvoiceSaleEditPreview {
+  /** The code the real save would answer with (for example `ORDER_EDIT_WOULD_OVERPAY`), else null. */
+  wouldRefuse: string | null;
+  shippedCuts: ShippedCut[];
+  /** The sale's stock rows the edit would write, in pieces (+ back on the shelf, - out), per answer. Empty without a cut. */
+  stockByAnswer: Record<ShippedLineAnswerValue, Array<{ productId: string; pieces: number }>>;
 }
 
 // ─── Invoice revisions (IF-2b) ─────────────────────────────────────────────

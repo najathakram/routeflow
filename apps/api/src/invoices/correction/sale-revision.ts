@@ -1,7 +1,7 @@
 import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
-import type { InvoiceRevisionSource } from "@routeflow/types";
+import type { InvoiceRevisionSource, InvoiceSaleEditPreview } from "@routeflow/types";
 import { orderStockReference } from "../../orders/order-stock";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import {
@@ -25,6 +25,27 @@ export interface SaleRevisionInput {
   reason: string | null;
   /** IF-1S PR 8: the other invoices of the sale's sibling group, each with the token the translator read. */
   siblings?: ReadonlyArray<{ invoiceId: string; expectedUpdatedAt: string }>;
+  /**
+   * IF-1S.4 PR 4a: the "What changes" preview. The engine runs the whole edit and the restatement, then throws
+   * `SaleEditDryRun` (the transaction rolls back); only `previewSaleEdit` sets it.
+   */
+  dryRun?: boolean;
+}
+
+/** What the restated invoice and the stock rows read, in the edit transaction, just before a dry run rolls back. */
+export interface SaleEditDryRunFigures {
+  status: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  stock: Array<{ productId: string; pieces: number }>;
+}
+
+/** The dry run's answer travels as this error, thrown inside the edit transaction so it rolls back (like `EditDryRun`). */
+export class SaleEditDryRun extends Error {
+  constructor(readonly figures: SaleEditDryRunFigures) {
+    super("sale edit dry run");
+  }
 }
 
 /**
@@ -151,4 +172,10 @@ export function saleRevisionOf(
 /** IF-1S PR 3: the sale editor InvoicesService calls for an admin's issued line edit (`null`: not a sale correction). */
 export interface SaleEditPort {
   edit(inv: Record<string, any>, dto: object, actor?: object): Promise<unknown>; // null: not a sale correction
+  /** IF-1S.4 PR 4a: the read-only answer for the same body (`null`: not a sale correction). */
+  preview(
+    inv: Record<string, any>,
+    dto: object,
+    actor?: object,
+  ): Promise<{ figures: SaleEditDryRunFigures | null; saleEdit: InvoiceSaleEditPreview } | null>;
 }
