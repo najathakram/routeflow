@@ -128,6 +128,7 @@ export async function afterIssuedEditInTx(
     after: { ...after, lines: after.items ?? [] },
     figureFree: !opts.money,
     consented: !!edit.consented,
+    reason: edit.dto.revisionReason,
   });
   return after;
 }

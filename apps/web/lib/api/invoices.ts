@@ -526,6 +526,8 @@ export function useUpdateInvoice() {
         expectedUpdatedAt?: string;
         /** IF-2.13: the server's own figures echoed from a 409 TOTAL_NOT_FROM_LINES, once the user agrees to save at them. */
         acceptLineTotal?: AcceptLineTotal;
+        /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
+        revisionReason?: string;
       }
   >({
     meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
