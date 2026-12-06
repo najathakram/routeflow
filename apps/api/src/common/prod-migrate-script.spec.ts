@@ -133,14 +133,14 @@ describe("prod-migrate.mjs contract (R4)", () => {
         FAKE_PRISMA_STATUS_EXIT: "0",
         FAKE_PRISMA_DIFF_EXIT: "2",
         // W-1555: the deploy-gated step reads _prisma_migrations whenever a gated folder is in the tree (from
-        // 20261201000900 on), and 127.0.0.1:1 would refuse it (exit 5). The jest-only preload testing/fake-gate-db.cjs
+        // 20261206000300 on), and 127.0.0.1:1 would refuse it (exit 5). The jest-only preload testing/fake-gate-db.cjs
         // (no hook in the script) lists that gated folder here and stands in for `pg` without a socket, reporting every
         // listed folder applied, so this case runs the gate path today. It removes itself from NODE_OPTIONS, so the
         // drift child below runs unaffected.
         NODE_OPTIONS: `--require ${FAKE_GATE_DB_PRELOAD}`,
         FAKE_GATE_DB: "applied",
         FAKE_GATE_DIR: path.resolve(API_DIR, "prisma/migrations"),
-        FAKE_GATE_FOLDER: "20261201000900_counter_group_stamp",
+        FAKE_GATE_FOLDER: "20261206000300_counter_group_stamp",
       });
       prependToPath(env, dir);
 
