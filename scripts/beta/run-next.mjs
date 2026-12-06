@@ -13,6 +13,7 @@ import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
 import { runRecord, allowCarry } from "./record.mjs";
 import { mergeCommit } from "./merge-ref.mjs";
+import { wtRootFor } from "../fleet/session-tree.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -22,10 +23,13 @@ const sh = (cmd, args, o = {}) =>
     ...o,
   });
 const gh = (args, input) => sh("gh", args, { input });
-const must = (r, what) => {
-  if (r.status !== 0) throw new Error(`${what}: ${r.stderr || r.stdout}`);
+export const must = (r, what) => {
+  if (r.status !== 0) throw new Error(`${what}: ${r.stderr || r.stdout || r.error?.code}`);
   return r.stdout;
 };
+/** Where session-tree.mjs puts a tree: wtRootFor, not a path guessed from ROOT (a linked worktree differs). */
+export const treePathFor = (root, treeName, env = process.env) =>
+  path.join(wtRootFor(root, env), treeName);
 
 function lastBetaPass(comments, n) {
   const re = new RegExp(`^BETA · #${n} at ([0-9a-f]{40}).* · PASS`);
@@ -144,7 +148,7 @@ ${t}`)
   }
   const built = mergeCommit({ n, head }, (a) => sh("git", a, { cwd: ROOT })); // the merge result CI tests
   const treeName = `beta-${n}-${head.slice(0, 10)}`;
-  const tree = path.resolve(ROOT, "..", "wt", treeName);
+  const tree = treePathFor(ROOT, treeName);
   const outDir = path.join(ROOT, "local-assets/beta", n, head);
   mkdirSync(outDir, { recursive: true });
   must(
