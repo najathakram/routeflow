@@ -1,0 +1,342 @@
+/**
+ * IF-1S.7 PR 7a (money, API only), real Postgres: an invoice-led business saves a sale as a DRAFT order + DRAFT invoice with
+ * NO stock moved (`asDraft`), and the finalize promotes it once (stock is taken there), delivers it, and sends its invoice,
+ * resumable by the Idempotency-Key, under ONE advisory lock family (`invoice-first-sale`, keyed tenant + key) so two parallel
+ * first submits of one key never both resume it.
+ *
+ * Cases: (1) 20 parallel same-key drafts -> one order, one invoice, no stock; (2) a draft moves no stock; (3) finalize
+ * promotes once and a second finalize (and 20 parallel ones) resumes with no second stock row or send; (4) a crash mid-run
+ * resumes (after the promote; before the invoice); (5) a business that is not invoice-led rings exactly as before, whatever
+ * `asDraft` says; (6) the restriction-override ack is required at finalize (the draft never stamps it); (7) finalize refuses
+ * an unknown key and a non-invoice-led business.
+ *
+ * Collected only by jest.db.config.js. SAFETY: throwaway `qa-if1s7a-<run>-<n>` tenants approved by `assertTestTenant`;
+ * `afterAll` deletes exactly the tenants this run created, in FK order.
+ */
+jest.mock("../invoices/invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({
+    getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
+  })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { ConflictException } from "@nestjs/common";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { describeDb } from "../common/testing/db-spec";
+import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+let tenantSeq = 0;
+
+describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real Postgres", () => {
+  let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
+  const createdTenantIds: string[] = [];
+
+  async function cleanupTenant(tenantId: string): Promise<void> {
+    const w = { where: { tenantId } };
+    await h.prisma.regulatedFiling.deleteMany(w);
+    await h.prisma.regulatedSalesLedger.deleteMany(w);
+    await h.prisma.auditLog.deleteMany(w);
+    await h.prisma.buyerPaymentRequest.deleteMany(w);
+    await h.prisma.creditNoteItem.deleteMany(w);
+    await h.prisma.creditNote.deleteMany(w);
+    await h.prisma.systemConfig.deleteMany(w);
+    await h.prisma.stockMovement.deleteMany(w);
+    await h.prisma.returnItem.deleteMany(w);
+    await h.prisma.return.deleteMany(w);
+    await h.prisma.deliveryMutation.deleteMany(w);
+    await h.prisma.invoicePayment.deleteMany(w);
+    await h.prisma.invoiceItem.deleteMany(w);
+    await h.prisma.invoice.deleteMany(w);
+    await h.prisma.orderRevision.deleteMany(w);
+    await h.prisma.orderItem.deleteMany(w);
+    await h.prisma.order.deleteMany(w);
+    await h.prisma.customer.deleteMany(w);
+    await h.prisma.product.deleteMany(w);
+    await h.prisma.user.deleteMany(w);
+    await h.prisma.tenant.delete({ where: { id: tenantId } });
+  }
+
+  beforeAll(async () => {
+    h = await buildInvoiceLedHarness();
+  }, 120_000);
+
+  afterEach(() => jest.restoreAllMocks());
+
+  afterAll(async () => {
+    for (const tenantId of createdTenantIds) {
+      // eslint-disable-next-line no-await-in-loop
+      await cleanupTenant(tenantId).catch(() => undefined);
+    }
+    await h?.prisma.$disconnect();
+  }, 120_000);
+
+  /** A tenant (switch on unless `on: false`), an operator, one customer and two products (100 on hand, $5 and $4). */
+  async function seed(opts: { on?: boolean } = {}) {
+    const { prisma } = h;
+    tenantSeq += 1;
+    const slug = assertTestTenant(`qa-if1s7a-${RUN}-${tenantSeq}`, "invoice-first-sale.db.spec.ts");
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: `if1s7a ${slug}` } })).id;
+    createdTenantIds.push(tenantId);
+    if (opts.on !== false) h.switchOn.add(tenantId);
+    const mk = async (tag: string, role: string) =>
+      (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-${slug}@example.invalid`,
+            username: `${tag}-${slug}`,
+            role: role as never,
+            tenantId,
+          },
+        })
+      ).id;
+    const buyer = await mk("c", "CUSTOMER");
+    const operatorId = await mk("o", "OPERATOR");
+    const customer = await prisma.customer.create({
+      data: { userId: buyer, businessName: "Acme Retail", contactName: "Tester", tenantId },
+    });
+    const product = (tag: string, price: number) =>
+      prisma.product.create({
+        data: {
+          name: `${tag} ${slug}`,
+          unit: "ea",
+          pricePerUnit: price,
+          currentStock: 100,
+          tenantId,
+        },
+      });
+    const pA = await product("A", 5);
+    const pB = await product("B", 4);
+    const user = {
+      sub: operatorId,
+      username: "operator",
+      role: "OPERATOR",
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    } as JwtPayload;
+    const inTenant = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
+    const items = [
+      { productId: pA.id, qty: 3 },
+      { productId: pB.id, qty: 2 },
+    ];
+    const dto = (key: string, extra: Record<string, unknown> = {}) =>
+      ({
+        customerId: customer.id,
+        items,
+        deliveredNow: true,
+        idempotencyKey: key,
+        asDraft: true,
+        ...extra,
+      }) as never;
+    const draft = (key: string, extra: Record<string, unknown> = {}) =>
+      inTenant(() => draftInvoiceFirstSale(h.orders, dto(key, extra), user));
+    const finalize = (key: string, ack: Record<string, unknown> = {}) =>
+      inTenant(() => finalizeInvoiceFirstSale(h.orders, user, key, ack));
+    const productIds = [pA.id, pB.id];
+    const orders = (key: string) =>
+      prisma.order.findMany({ where: { tenantId, idempotencyKey: key } });
+    const invoicesOf = (orderId: string) =>
+      prisma.invoice.findMany({ where: { tenantId, orderId }, orderBy: { createdAt: "asc" } });
+    const moves = () =>
+      prisma.stockMovement.findMany({ where: { tenantId, productId: { in: productIds } } });
+    const onHand = async () =>
+      (
+        await prisma.product.findMany({
+          where: { id: { in: productIds } },
+          orderBy: { name: "asc" },
+        })
+      ).map((p) => Number(p.currentStock));
+    return {
+      tenantId,
+      customerId: customer.id,
+      productIds,
+      user,
+      inTenant,
+      draft,
+      finalize,
+      orders,
+      invoicesOf,
+      moves,
+      onHand,
+    };
+  }
+
+  it("(1) 20 parallel first submits of one key write ONE draft order and ONE draft invoice, and no stock", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    const results = await Promise.all(Array.from({ length: 20 }, () => t.draft(key)));
+
+    const stored = await t.orders(key);
+    expect(stored).toHaveLength(1);
+    expect(stored[0].status).toBe("DRAFT");
+    const invoices = await t.invoicesOf(stored[0].id);
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0].status).toBe("DRAFT");
+    expect(new Set(results.map((r: any) => r.id))).toEqual(new Set([invoices[0].id]));
+    expect(await t.moves()).toHaveLength(0);
+    expect(await t.onHand()).toEqual([100, 100]);
+
+    // Stock rows appear only after the finalize: one per line.
+    await t.finalize(key);
+    expect(await t.moves()).toHaveLength(2);
+    expect(await t.onHand()).toEqual([97, 98]);
+  }, 120_000);
+
+  it("(2) a draft moves no stock: DRAFT order, DRAFT invoice billing every line, deliveredNow ignored", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    const invoice: any = await t.draft(key);
+
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("DRAFT");
+    expect(order.deliveredAt).toBeNull();
+    expect(invoice.status).toBe("DRAFT");
+    expect(invoice.orderId).toBe(order.id);
+    expect(Number(invoice.total)).toBe(23); // 3 x 5 + 2 x 4
+    expect(Number(order.total)).toBe(23);
+    expect(await t.moves()).toHaveLength(0);
+    expect(await t.onHand()).toEqual([100, 100]);
+    const lines = await h.prisma.orderItem.findMany({ where: { orderId: order.id } });
+    expect(lines.map((l) => Number(l.invoicedQty)).sort()).toEqual([2, 3]);
+  }, 60_000);
+
+  it("(3) finalize promotes once (stock there), delivers, sends; the same key again resumes with no second row or send", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key);
+
+    const first: any = await t.finalize(key);
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("DELIVERED");
+    expect(first.status).toBe("SENT");
+    expect(await t.moves()).toHaveLength(2);
+    expect(await t.onHand()).toEqual([97, 98]);
+    const sentAt = (await t.invoicesOf(order.id))[0].sentAt;
+
+    const second: any = await t.finalize(key);
+    expect(second.id).toBe(first.id);
+    expect(await t.moves()).toHaveLength(2);
+    expect(await t.onHand()).toEqual([97, 98]);
+    expect((await t.invoicesOf(order.id)).map((i) => i.sentAt)).toEqual([sentAt]);
+    expect(await t.invoicesOf(order.id)).toHaveLength(1);
+
+    // 20 parallel finalizes of a second draft: one promote, one stock set, one send.
+    const key2 = `if1s7a-${randomUUID()}`;
+    await t.draft(key2);
+    const all = await Promise.all(Array.from({ length: 20 }, () => t.finalize(key2)));
+    expect(new Set(all.map((r: any) => r.id)).size).toBe(1);
+    expect(await t.moves()).toHaveLength(4);
+    expect(await t.onHand()).toEqual([94, 96]);
+  }, 120_000);
+
+  it("(4) a crash mid-run resumes: after the promote (no delivery yet) and before any invoice (a bare DRAFT order)", async () => {
+    const t = await seed();
+    // (a) promoted, then the process died: order PENDING with stock taken, invoice still DRAFT.
+    const keyA = `if1s7a-${randomUUID()}`;
+    await t.draft(keyA);
+    const [orderA] = await t.orders(keyA);
+    await t.inTenant(() =>
+      h.orders.changeStatus(orderA.id, { status: "PENDING" }, t.user, { silent: true }),
+    );
+    expect(await t.moves()).toHaveLength(2);
+    const doneA: any = await t.finalize(keyA);
+    expect(doneA.status).toBe("SENT");
+    expect((await t.orders(keyA))[0].status).toBe("DELIVERED");
+    expect(await t.moves()).toHaveLength(2); // the promote's rows only, never a second set
+
+    // (b) the draft order committed and the invoice step never ran (storedSaleState: DRAFT, no invoice = incomplete).
+    const keyB = `if1s7a-${randomUUID()}`;
+    await t.inTenant(() =>
+      h.orders.create(
+        {
+          customerId: t.customerId,
+          items: [{ productId: t.productIds[0], qty: 1 }],
+          status: "DRAFT",
+          idempotencyKey: keyB,
+        } as never,
+        t.user,
+        { skipAutoMerge: true },
+      ),
+    );
+    const [orderB] = await t.orders(keyB);
+    expect(await t.invoicesOf(orderB.id)).toHaveLength(0);
+    const doneB: any = await t.finalize(keyB);
+    expect(doneB.status).toBe("SENT");
+    expect(await t.invoicesOf(orderB.id)).toHaveLength(1);
+    expect((await t.orders(keyB))[0].status).toBe("DELIVERED");
+    expect(await t.moves()).toHaveLength(3);
+  }, 120_000);
+
+  it("(5) a business that is not invoice-led rings exactly as before, whatever asDraft says", async () => {
+    const t = await seed({ on: false });
+    const keyA = `if1s7a-${randomUUID()}`;
+    const keyB = `if1s7a-${randomUUID()}`;
+    const withFlag: any = await t.draft(keyA, { asDraft: true });
+    const plain: any = await t.draft(keyB, { asDraft: undefined });
+
+    for (const [key, inv] of [
+      [keyA, withFlag],
+      [keyB, plain],
+    ] as const) {
+      const [order] = await t.orders(key);
+      expect(order.status).toBe("DELIVERED"); // deliveredNow, as ever
+      expect(inv.status).toBe("SENT");
+      expect(await t.invoicesOf(order.id)).toHaveLength(1);
+    }
+    expect(await t.moves()).toHaveLength(4); // stock taken at the sale, both times
+    expect(await t.onHand()).toEqual([94, 96]);
+  }, 120_000);
+
+  it("(6) the restriction-override ack is required at finalize (the draft never stamps it) and is carried to the judge", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key); // a draft is never judged
+
+    const seen: unknown[] = [];
+    jest.spyOn(h.orders.sellingRestrictions, "assertLinesSellable").mockImplementation((async (
+      a: any,
+    ) => {
+      if (a.channel !== "STAFF" || !a.ack) return undefined; // the invoice billing's own judge carries no ack
+      seen.push(a.ack);
+      if (!a.ack.warningHash)
+        throw new ConflictException({ code: "RESTRICTION_WARNING", warningHash: "h1" });
+      return undefined;
+    }) as never);
+
+    await expect(t.finalize(key)).rejects.toMatchObject({ status: 409 });
+    expect((await t.orders(key))[0].status).toBe("DRAFT");
+    expect(await t.moves()).toHaveLength(0);
+
+    const ack = {
+      warningHash: "h1",
+      restrictionOverrides: [{ lineKey: "l:x", reason: "Licensed buyer" }],
+    };
+    const done: any = await t.finalize(key, ack);
+    expect(done.status).toBe("SENT");
+    expect(seen.at(-1)).toMatchObject({ warningHash: "h1" });
+    expect(await t.moves()).toHaveLength(2);
+  }, 120_000);
+
+  it("(7) finalize refuses an unknown key (404) and a business that is not invoice-led (nothing delivered)", async () => {
+    const t = await seed();
+    await expect(t.finalize(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({ status: 404 });
+
+    const off = await seed({ on: false });
+    const key = `if1s7a-${randomUUID()}`;
+    await off.draft(key, { deliveredNow: false }); // an ordinary PENDING sale with a draft invoice
+    const moved = (await off.moves()).length;
+    await expect(off.finalize(key)).rejects.toMatchObject({ status: 400 });
+    expect((await off.orders(key))[0].status).toBe("PENDING");
+    expect(await off.moves()).toHaveLength(moved);
+  }, 120_000);
+});
