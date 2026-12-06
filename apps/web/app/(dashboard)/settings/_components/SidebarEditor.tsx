@@ -9,6 +9,7 @@ import {
   type NavPreset,
 } from "@routeflow/types";
 import { Button, Card, cn, useToast } from "@routeflow/ui/web";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { SortableLines, useSortableLine, type LineMove } from "@/components/SortableLines";
 import { useNavLayout, useUpdateNavLayout } from "@/lib/api/nav-layout";
 import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
@@ -49,6 +50,10 @@ export function SidebarEditor() {
 
   const saved = savedQuery.data ?? DEFAULT_NAV_LAYOUT;
   const current = draft ?? saved;
+  const dirty = draft !== null && !sameNavLayout(draft, saved);
+  // An unsaved arrangement is never lost to a link, Back or a tab close without a question. The value is the draft
+  // while dirty and null while clean, so Save (draft cleared), Discard or moving a row back leaves it clean.
+  const leave = useRecordLeaveGuard({ what: "sidebar", ready: true, value: dirty ? draft : null });
   // The rows follow the draft's grouping (W-1500), so choosing a preset regroups the list and the preview at once.
   const preset = navPresetOf(current);
   const indexNav = React.useMemo(
@@ -87,7 +92,6 @@ export function SidebarEditor() {
     );
   }
 
-  const dirty = draft !== null && !sameNavLayout(draft, saved);
   const atDefault = sameNavLayout(current, DEFAULT_NAV_LAYOUT);
   const edit = (next: NavLayout) => setDraft(next);
   const move = (id: string, to: number) =>
@@ -112,6 +116,7 @@ export function SidebarEditor() {
 
   return (
     <div className="space-y-4">
+      {leave.dialog}
       <p className="text-sm text-navy/70">
         Choose the menu order, pin up to {NAV_LAYOUT_MAX_PINNED} pages to the top, and hide pages
         your team doesn&apos;t use. Hiding a page only takes it out of the menu. It doesn&apos;t
