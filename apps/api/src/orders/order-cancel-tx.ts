@@ -52,6 +52,13 @@ export interface CancelOrderTxOptions {
    * void sets it: it undoes its own hand-over first (step 9), so its lines legitimately read delivered.
    */
   skipDeliveryStateCheck?: boolean;
+  /** IF-1S.5: the reason the invoice voids below record on their `invoice.voided` row (absent: none, as the office cancel). */
+  voidReason?: string | null;
+  /**
+   * IF-1S.5: line ids whose delivered goods CAME BACK (void sale). The stock credit reads those lines as undelivered, so
+   * every unit returns; a VIEW for the credit only, like bookedFloor (the line row is never written). Absent: unchanged.
+   */
+  returnedLines?: ReadonlySet<string>;
 }
 
 /**
@@ -111,6 +118,8 @@ export async function cancelOrderInTx(
     notes,
     bookedFloor,
     skipDeliveryStateCheck,
+    voidReason,
+    returnedLines,
   } = opts;
   const id = order.id;
   await lockOrderForCancel(tx, id);
@@ -163,6 +172,10 @@ export async function cancelOrderInTx(
           ? { ...li, qty: Math.max(Number(li.qty), bookedFloor.get(li.id)!) }
           : li,
       );
+    if (returnedLines)
+      activeItems = activeItems.map((li: any) =>
+        returnedLines.has(li.id) ? { ...li, deliveredQty: 0 } : li,
+      );
     await deps.settleStockForEdit(tx, lockedOrder, activeItems, [], user, {
       notes,
     });
@@ -178,7 +191,7 @@ export async function cancelOrderInTx(
   for (const inv of invoices)
     await deps.invoices.voidInvoiceInTx(tx, inv.id, id, {
       actor: auditActorOf(user),
-      reason: null,
+      reason: voidReason ?? null,
     });
   if (cancelReturnsStock) {
     // Mark what this cancel released. Pre-F07 cancels left items untouched

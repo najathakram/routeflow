@@ -87,10 +87,13 @@ function added(it: EditItem): Entry {
   return { productId: it.productId, ...figures(it) };
 }
 
+/** The one test of "a shipped line" (a delivered figure on record): the removal below and the void sale (IF-1S.5) both ask it. */
+export const isShippedLine = (line: Pick<SaleLine, "deliveredQty">) => num(line.deliveredQty) > EPS;
+
 /** A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no mark (409). */
 function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>): Entry {
   const entry: Entry = { id: line.id, action: "CANCEL" };
-  if (num(line.deliveredQty) > EPS) {
+  if (isShippedLine(line)) {
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.deliveredTo = 0;
