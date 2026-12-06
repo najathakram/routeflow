@@ -394,7 +394,7 @@ export function PurchaseOrdersTab({
                           <Link
                             href={`/purchase-orders/${po.id}/receive`}
                             title="Receive"
-                            aria-label="Receive"
+                            aria-label={`Receive ${po.poNumber}`}
                             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy"
                           >
                             <PackageCheck className="h-4 w-4" />

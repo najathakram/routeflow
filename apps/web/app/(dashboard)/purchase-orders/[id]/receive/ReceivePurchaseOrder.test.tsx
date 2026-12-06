@@ -5,7 +5,8 @@ import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react
 import { ReceivePurchaseOrder } from "./ReceivePurchaseOrder";
 
 const push = jest.fn();
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+const replace = jest.fn();
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push, replace }) }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 const toast = jest.fn();
 jest.mock("@routeflow/ui/web", () => {
@@ -129,7 +130,7 @@ describe("ReceivePurchaseOrder", () => {
     const key = cfg.headers["Idempotency-Key"];
     expect(key).toMatch(/^[\x21-\x7e]{8,128}$/);
     expect(post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(key);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
   });
 
   it("holds Confirm while damaged is above arriving", () => {
@@ -212,7 +213,7 @@ describe("ReceivePurchaseOrder", () => {
     expect(JSON.stringify(leaveArgs.at(-1).value)).not.toBe(first);
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await waitFor(() => expect(leaveWithoutAsking).toHaveBeenCalled());
-    expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1");
+    expect(replace).toHaveBeenCalledWith("/purchase-orders/po1?received=1");
   });
 
   it("a 409 or 400 refusal says what to do and refetches the order", async () => {
@@ -245,13 +246,13 @@ describe("ReceivePurchaseOrder", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("D3: while the receipt is unconfirmed there is no Cancel (leaving is the guarded Back link)", async () => {
+  it("D3: while the receipt is unconfirmed Cancel stays (it leaves through the guard's warning)", async () => {
     post.mockRejectedValueOnce(new Error("timeout"));
     show();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await screen.findByRole("button", { name: "Retry" });
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
   describe("D3: 403/404 are definitive refusals (fixed copy, no lock)", () => {
@@ -267,7 +268,7 @@ describe("ReceivePurchaseOrder", () => {
         );
         const title = toast.mock.calls.find((c) => c[0].variant === "error")![0].title;
         expect(title).not.toMatch(/SECRET/);
-        expect(title).toMatch(/can't be received|not allowed|no longer/i);
+        expect(title).toMatch(/Ask an admin/);
         expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
         expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled();
         expect(screen.getByLabelText("Arriving Widget")).toBeEnabled();
@@ -429,7 +430,7 @@ describe("ReceivePurchaseOrder", () => {
       expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
       expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
       release({ data: landed() });
-      await waitFor(() => expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
       expect(post).toHaveBeenCalledTimes(1);
     });
 
@@ -501,21 +502,26 @@ describe("ReceivePurchaseOrder", () => {
       expect(await screen.findByText(LOCKED)).toBeInTheDocument();
     });
 
-    it("Retry answered by a plain 409 unlocks with a new key", async () => {
-      post
-        .mockRejectedValueOnce(new Error("timeout"))
-        .mockRejectedValueOnce({ response: { status: 409, data: { message: "x" } } })
-        .mockResolvedValueOnce({ data: {} });
-      show();
-      await confirm(1);
-      await retryReady();
-      await retry(2);
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled(),
-      );
-      await confirm(3);
-      expect(keyOf(2)).not.toBe(keyOf(0));
-    });
+    it.each([400, 403, 404, 409])(
+      "D3: a %i answering a Retry keeps the lock and the same key (the first send may have saved)",
+      async (status) => {
+        post
+          .mockRejectedValueOnce(new Error("timeout"))
+          .mockRejectedValueOnce({ response: { status, data: { message: "x" } } })
+          .mockResolvedValueOnce({ data: {} });
+        show();
+        await confirm(1);
+        await retryReady();
+        await retry(2);
+        await retryReady();
+        expect(screen.queryByRole("button", { name: "Confirm receipt" })).toBeNull();
+        expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
+        await retry(3);
+        expect(keyOf(1)).toBe(keyOf(0));
+        expect(keyOf(2)).toBe(keyOf(0));
+        expect(post.mock.calls[2][1]).toEqual(post.mock.calls[0][1]);
+      },
+    );
 
     it("IDEMPOTENCY_KEY_CONFLICT: says it was already saved, links to the order, never re-posts", async () => {
       post.mockRejectedValueOnce({
@@ -560,7 +566,7 @@ describe("ReceivePurchaseOrder", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(post).toHaveBeenCalledTimes(1);
     finish({ data: {} });
-    await waitFor(() => expect(push).toHaveBeenCalled());
+    await waitFor(() => expect(replace).toHaveBeenCalled());
   });
 
   it("the page heading is the only h1-level title (the top bar owns h1) and inputs are 44px tall", () => {

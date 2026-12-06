@@ -369,7 +369,7 @@ describe("PurchaseOrdersTab", () => {
   it("D3: the row Receive is a client-side Link, named Receive, with a 44px hit target", () => {
     listData = { data: [po({ id: "b", poNumber: "PO-B", status: "SENT" })] };
     render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
-    const link = screen.getByRole("link", { name: "Receive" });
+    const link = screen.getByRole("link", { name: /^Receive PO-B$/ });
     expect(link).toHaveAttribute("data-next-link");
     expect(link.className).toMatch(/min-h-\[44px\]/);
     expect(link.className).toMatch(/min-w-\[44px\]/);

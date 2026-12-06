@@ -206,9 +206,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   };
 
   const send = (sent: NonNullable<typeof frozenRef.current>) => {
+    // A Retry (the receipt is frozen) may follow a receipt that saved: only a first send's refusal is definitive.
+    const isRetry = frozenRef.current !== null;
     const done = () => {
       toast({ title: "Purchase order received.", variant: "success" });
-      leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
+      leave.leaveWithoutAsking(() => router.replace(`${back}?received=1`));
     };
     receive.mutate(
       { id, idempotencyKey: sent.key, ...sent.body },
@@ -227,7 +229,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             void refetch();
             return;
           }
-          if (status === 403 || status === 404) {
+          if (!isRetry && (status === 403 || status === 404)) {
             // Definitive refusal (no permission, or the order is gone): nothing committed, fixed copy only
             // (never the server's string, B980), no lock and no frozen key.
             keyRef.current = { key: newKey() };
@@ -235,12 +237,12 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             setUnsure(false);
             toast({
               title:
-                "This receipt can't be received here. You may not have access, or the order is no longer available.",
+                "This receipt can't be received here. You may not have access, or the order is no longer available. Ask an admin, or reopen the order from the list.",
               variant: "error",
             });
             return;
           }
-          if (status === 400 || status === 409) {
+          if (!isRetry && (status === 400 || status === 409)) {
             // Definitive refusal, nothing committed: a new key, unlock, show the order as it is now.
             keyRef.current = { key: newKey() };
             frozenRef.current = null;
@@ -489,11 +491,9 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </p>
       )}
       <div className="flex justify-end gap-2">
-        {!unsure && (
-          <Button type="button" variant="secondary" onClick={() => router.push(back)}>
-            Cancel
-          </Button>
-        )}
+        <Button type="button" variant="secondary" onClick={() => router.push(back)}>
+          Cancel
+        </Button>
         <Button
           type="submit"
           loading={receive.isPending}
