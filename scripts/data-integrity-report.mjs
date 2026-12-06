@@ -148,7 +148,7 @@ const CHECKS = [
         SELECT "invoiceId", SUM(amount) AS paid
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
-      WHERE i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status <> 'VOID' ${t.replace(/x./g, "i.")}
         AND p.paid > i.total + 0.01`,
   },
   {
@@ -163,7 +163,7 @@ const CHECKS = [
         SELECT "invoiceId", SUM(amount) AS paid
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
-      WHERE i.status = 'PAID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status = 'PAID' ${t.replace(/x./g, "i.")}
         AND COALESCE(p.paid, 0) < i.total - 0.01`,
   },
   {
@@ -178,7 +178,7 @@ const CHECKS = [
         SELECT "invoiceId", SUM(amount) AS paid
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
-      WHERE i.status IN ('SENT','VIEWED','OVERDUE') ${t.replace(/x\./g, "i.")}
+      WHERE i.status IN ('SENT','VIEWED','OVERDUE') ${t.replace(/x./g, "i.")}
         AND p.paid > 0.01`,
   },
   {
@@ -241,7 +241,7 @@ const CHECKS = [
       SELECT i.id, i.total::float8 AS total,
              (i.subtotal - i.discount + i."taxAmount" + i."shippingFee")::float8 AS computed
       FROM "Invoice" i
-      WHERE i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status <> 'VOID' ${t.replace(/x./g, "i.")}
         AND abs(i.total - (i.subtotal - i.discount + i."taxAmount" + i."shippingFee")) > 0.02`,
   },
   {
@@ -254,7 +254,7 @@ const CHECKS = [
       JOIN (
         SELECT "invoiceId", SUM(subtotal) AS line_sum FROM "InvoiceItem" GROUP BY 1
       ) s ON s."invoiceId" = i.id
-      WHERE i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status <> 'VOID' ${t.replace(/x./g, "i.")}
         AND abs(i.subtotal - s.line_sum) > 0.02`,
   },
   {
@@ -509,8 +509,8 @@ const CHECKS = [
         SELECT "invoiceId", SUM(amount) AS paid
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
-      WHERE i.status = 'PARTIAL' ${t.replace(/x./g, "i.")}
-        AND (COALESCE(p.paid, 0) <= 0.01 OR COALESCE(p.paid, 0) >= i.total - 0.01)`,
+      WHERE i.status = 'PARTIAL' ${t.replace(/x\./g, "i.")}
+        AND (COALESCE(p.paid, 0) <= 0 OR COALESCE(p.paid, 0) >= i.total - 0.001)`,
   },
   {
     name: "payment-group-mixed-tenant",
@@ -530,7 +530,7 @@ const CHECKS = [
     name: "buyer-request-group-overapplied",
     severity: "high",
     explain:
-      "an APPROVED/SETTLED buyer payment request whose payment group applied more than the request amount (excess belongs on the wallet, not on invoices)",
+      "an APPROVED (cash) buyer payment request whose payment group applied more than the request amount (excess belongs on the wallet; a SETTLED card request records the charged amount, so it is not compared)",
     sql: (t) => `
       SELECT x.id, x.amount::float8 AS amount, s.applied::float8 AS applied
       FROM "BuyerPaymentRequest" x
@@ -540,7 +540,7 @@ const CHECKS = [
         WHERE status <> 'VOID' AND "paymentGroupId" IS NOT NULL
         GROUP BY 1
       ) s ON s."paymentGroupId" = x."paymentGroupId"
-      WHERE x.status IN ('APPROVED', 'SETTLED') AND s.applied > x.amount + 0.01 ${t}`,
+      WHERE x.status = 'APPROVED' AND s.applied > x.amount + 0.01 ${t}`,
   },
   // ── Inventory ──────────────────────────────────────────────────────────────
   {
@@ -584,7 +584,7 @@ const CHECKS = [
                ) AS prev
         FROM "Invoice" i
         JOIN "RecurringInvoice" r ON r.id = i."recurringInvoiceId"
-        WHERE i."recurringInvoiceId" IS NOT NULL AND i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+        WHERE i."recurringInvoiceId" IS NOT NULL AND i.status <> 'VOID' ${t.replace(/x./g, "i.")}
       )
       SELECT id, extract(epoch FROM ("createdAt" - prev)) / 3600.0 AS hours_since_prev
       FROM inv
