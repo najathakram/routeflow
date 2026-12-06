@@ -274,6 +274,10 @@ export const API_ERROR_CODES = {
   // sale editor `path` ride the body). The sibling-group edit lands with IF-1S PR 8.
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  // IF-1S.5: POST /invoices/:id/void-sale. NOT_A_SALE: not an invoice-led sale the void can take (use Void invoice);
+  // ANSWER_MISSING: a shipped line has no KEPT / CAME_BACK answer (the body lists `orderItemIds`).
+  INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
+  INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
