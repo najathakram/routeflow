@@ -75,6 +75,7 @@ export { endSentence, renderBrandedEmail, tenantHeaderHtml };
 // shared with the email too — one formatter, never a second copy of the same
 // boxes/pieces/unitLabel display logic.
 import { showOriginalPrice, qtyCellText } from "../invoices/invoice-pdf-item";
+import { emailSectionParts } from "./invoice-email-sections";
 import {
   baseUnitSuffix,
   formatInvoiceLineCounts,
@@ -1198,7 +1199,12 @@ export class EmailService {
       /** W-1185: the line's selling unit (live product.unit): a plain line counts in it. */
       unit?: string | null;
       systemKind?: string | null;
+      /** W-1485: the line's frozen category label (sections of a grouped invoice). */
+      productCategoryLabel?: string | null;
     }[];
+    /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
+    lineGrouping?: string | null;
+    storedSubtotal?: number | null;
     pdfUrl?: string;
     isReminder?: boolean;
     /**
@@ -2131,7 +2137,12 @@ export class EmailService {
         baseLabel?: string | null;
         unit?: string | null;
         systemKind?: string | null;
+        /** W-1485: the line's frozen category label (sections of a grouped invoice). */
+        productCategoryLabel?: string | null;
       }[];
+      /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
+      lineGrouping?: string | null;
+      storedSubtotal?: number | null;
       pdfUrl?: string;
       isReminder?: boolean;
       /** I-120: the completion email's intro (see sendInvoice's doc). */
@@ -2168,8 +2179,18 @@ export class EmailService {
       : (params.changedSinceSent ?? []).map(
           (n) => `Invoice ${n} changed since we last sent it. This is the updated copy.`,
         );
-    const itemRows = params.items
-      .map((it) => {
+    // W-1485 PR-2c: a grouped invoice prints a heading per category (+ a subtotal when it reconciles; invoice-email-sections.ts)
+    const sectionCols = showPerPiece ? 5 : 4;
+    const sectionLabelCols = showPerPiece ? 4 : 3;
+    const sectionCell =
+      "padding:8px 12px;border-bottom:1px solid #f0f0f0;font-size:14px;color:#1D2A3D;font-weight:600;";
+    const itemRows = emailSectionParts(params.items, params.lineGrouping, params.storedSubtotal)
+      .map((part) => {
+        if (part.kind === "heading")
+          return `<tr><td colspan="${sectionCols}" style="${sectionCell}background:#f9fafb;">${escapeHtml(part.title)}</td></tr>`;
+        if (part.kind === "subtotal")
+          return `<tr><td colspan="${sectionLabelCols}" style="${sectionCell}">${escapeHtml(part.title)} subtotal</td><td style="${sectionCell}text-align:right;">${fmt(part.total)}</td></tr>`;
+        const it = part.item;
         // F03/R9 — mirrors the web invoice detail renderer and the PDF: name the
         // free units (a BOGO line's reduced subtotal otherwise reads as a pricing
         // error), and delegate the strikethrough decision to the SAME
@@ -2205,7 +2226,6 @@ export class EmailService {
         </tr>`;
       })
       .join("");
-
     const reminderBanner = params.isReminder
       ? `<div style="background:#fff7ed;border-left:4px solid #f97316;padding:12px 16px;margin-bottom:24px;border-radius:4px;">
            <p style="margin:0;font-size:14px;color:#9a3412;font-weight:600;">Payment Reminder</p>
@@ -2409,8 +2429,11 @@ export class EmailService {
         .join("\n"),
     );
     bodyText.push(
-      params.items
-        .map((it) => {
+      emailSectionParts(params.items, params.lineGrouping, params.storedSubtotal)
+        .map((part) => {
+          if (part.kind === "heading") return part.title;
+          if (part.kind === "subtotal") return `${part.title} subtotal: ${fmt(part.total)}`;
+          const it = part.item;
           const freeUnits = it.promoFreeUnits != null ? Number(it.promoFreeUnits) : 0;
           return `${it.description} — qty ${qtyCellText(it)}${freeUnits > 0 ? ` (${freeUnits} free)` : ""} @ ${fmt(it.unitPrice)}${showPerPiece && it.perBaseUnit ? ` (${formatPerBaseUnitPrice(it.perBaseUnit)})` : ""} = ${fmt(it.subtotal)}`;
         })

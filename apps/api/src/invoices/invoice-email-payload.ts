@@ -47,6 +47,16 @@ function itemPerBaseUnit(it: any) {
   );
 }
 
+/** W-1485 PR-2c: what the email needs to print category sections (a null/blank stored subtotal stays null, never 0). */
+function emailGroupingFields(inv: any) {
+  const raw = inv.subtotal;
+  const stored = raw == null || String(raw).trim() === "" ? null : Number(raw);
+  return {
+    lineGrouping: (inv.lineGrouping ?? null) as string | null,
+    storedSubtotal: stored != null && Number.isFinite(stored) ? stored : null,
+  };
+}
+
 export function buildInvoiceEmailPayload(
   inv: any,
   ctx: {
@@ -92,7 +102,9 @@ export function buildInvoiceEmailPayload(
       promoFreeUnits: it.promoFreeUnits != null ? Number(it.promoFreeUnits) : null,
       ...invoiceItemQtyFields(it),
       perBaseUnit: itemPerBaseUnit(it),
+      productCategoryLabel: it.productCategoryLabel ?? null,
     })),
+    ...emailGroupingFields(inv),
     pdfUrl: ctx.pdfUrl,
     attachment: ctx.attachment,
     isReminder: false,
@@ -151,7 +163,9 @@ export function buildReminderEmailPayload(inv: any, x: EmailPayloadParts) {
       promoFreeUnits: it.promoFreeUnits != null ? Number(it.promoFreeUnits) : null,
       ...invoiceItemQtyFields(it),
       perBaseUnit: itemPerBaseUnit(it),
+      productCategoryLabel: it.productCategoryLabel ?? null,
     })),
+    ...emailGroupingFields(inv),
     pdfUrl,
     attachment,
     isReminder: true,
