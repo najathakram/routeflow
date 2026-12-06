@@ -8,6 +8,8 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
     "This invoice covers only part of its order. Void it and make a new one, or add a credit note.",
+  ORDER_REOPENED_AFTER_PAYMENT:
+    "This order was reopened after it was paid. Deliver it again, or give credit.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
   PAYING_CASH: "A cash payment is waiting for approval. Approve or reject it, then you can edit.",
   PAYING_ONLINE:
@@ -32,4 +34,23 @@ export function invoiceEditRefusalCopy(reason: string | null | undefined): strin
     INVOICE_EDIT_REFUSAL_COPY[reason as InvoiceEditBlockReason] ??
     "This invoice can't be changed right now."
   );
+}
+
+/** W-1761: why Void is off (null while it is on), with the path that works. */
+export function voidDisabledReason(status: string): string | null {
+  if (status === "PAID")
+    return "A paid invoice can't be voided. Give credit, or remove the payment first.";
+  if (status === "VOID") return "This invoice is already void.";
+  if (status === "WRITTEN_OFF") return "This invoice was written off, so it can't be voided.";
+  return null;
+}
+
+/**
+ * W-1761: the sentence under the disabled Edit item, from the server's reason alone plus the invoice status. A paid
+ * invoice can't be voided, so the part-of-order advice drops "void it" and names Give credit.
+ */
+export function invoiceEditHint(reason: string | null | undefined, status: string): string {
+  if (reason === "PART_OF_ORDER" && status === "PAID")
+    return "This invoice covers only part of its order. Give credit instead.";
+  return invoiceEditRefusalCopy(reason);
 }
