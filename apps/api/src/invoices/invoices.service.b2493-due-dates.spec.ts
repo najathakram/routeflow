@@ -248,9 +248,31 @@ describe("InvoicesService — #2493 due dates under a negative-offset process zo
       ]);
     });
 
-    it("a posted due date still wins over the label", async () => {
+    // Round 4 (R-2395/R-2396): with a posted date the label is kept only when it counts to that date (mobile posts both).
+    it("a label with the date it counts to keeps the label", async () => {
+      await post({ paymentTermsLabel: "Net 15", dueDate: "2026-10-10" });
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-10-10T00:00:00.000Z"),
+        "Net 15",
+      ]);
+    });
+
+    it("a label with another date: the date wins and no label is stored", async () => {
       await post({ paymentTermsLabel: "Net 15", dueDate: "2026-11-01" });
-      expect(saved().dueDate).toEqual(new Date("2026-11-01T00:00:00.000Z"));
+      // [label "Net 15" before]
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-11-01T00:00:00.000Z"),
+        null,
+      ]);
+    });
+
+    it("an unreadable label with a date is created with the date and no label (not a 400)", async () => {
+      await post({ paymentTermsLabel: "Net soon", dueDate: "2026-11-01" });
+      // [label "Net soon" before]
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-11-01T00:00:00.000Z"),
+        null,
+      ]);
     });
 
     it("a label no term rule reads, with no date, is a 400 and nothing is created", async () => {

@@ -82,11 +82,13 @@ describe("SplitInvoiceModal - the server owns the default terms and due date (W-
     expect(posted()).not.toHaveProperty("dueDate");
   });
 
-  it("a typed due date posts the date only and returns the terms to the customer's default", () => {
+  it("a typed due date posts the date only, and the terms box says it is set by the due date", () => {
     renderModal();
     pick("Net 15");
     fireEvent.change(dueInput(), { target: { value: "2027-02-01" } });
     expect(termsSelect().value).toBe("");
+    // Round 4 (R-2395/R-2396): not "Customer's default terms", which a typed date does not save.
+    expect(termsSelect().selectedOptions[0]!.textContent).toBe("Set by due date");
     create();
     expect(posted().dueDate).toBe("2027-02-01");
     expect(posted()).not.toHaveProperty("paymentTermsLabel");

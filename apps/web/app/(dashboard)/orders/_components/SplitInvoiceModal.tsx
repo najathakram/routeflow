@@ -223,7 +223,8 @@ export function SplitInvoiceModal({
             <PaymentTermsSelect
               id={termsId}
               value={terms}
-              emptyLabel="Customer's default terms"
+              // Round 4: a typed date saves no terms, so the empty choice names it, not the customer's default.
+              emptyLabel={typedDueDate ? "Set by due date" : "Customer's default terms"}
               onChange={onTermsChange}
               onInvalidChange={setTermsInvalid}
               className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -238,7 +239,7 @@ export function SplitInvoiceModal({
               type="date"
               value={typedDueDate}
               onChange={(e) => {
-                // A typed due date replaces the terms: no label beside a date the terms did not count.
+                // A typed due date replaces the terms: it posts no label ("Set by due date").
                 setTerms("");
                 setTypedDueDate(e.target.value);
               }}
