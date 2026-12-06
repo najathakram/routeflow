@@ -106,7 +106,7 @@ describe("SA-1034 price-edit capability — create (pack line)", () => {
     expect(staffMayMock).toHaveBeenCalledWith(
       operatorPayload.role,
       "EDIT_LINE_PRICE",
-      DEFAULT_DENIED_GROUPS,
+      [...DEFAULT_DENIED_GROUPS, "PAYMENT_SPLIT"], // + the grant-required group (R-559)
     );
     expect(h.prisma.order.create).not.toHaveBeenCalled();
     expect(h.prisma.$transaction).not.toHaveBeenCalled();
@@ -186,7 +186,7 @@ describe("SA-1034 price-edit capability — updateOrderItems", () => {
       expect(staffMayMock).toHaveBeenCalledWith(
         operatorPayload.role,
         "EDIT_LINE_PRICE",
-        DEFAULT_DENIED_GROUPS,
+        [...DEFAULT_DENIED_GROUPS, "PAYMENT_SPLIT"], // + the grant-required group (R-559)
       );
       expect(h.prisma.orderItem.update).not.toHaveBeenCalled();
     });

@@ -725,6 +725,7 @@ export const OPERATOR_PERMISSION_GROUP_VALUES = [
   "REPORTS",
   "BAD_DEBT",
   "COUNTER",
+  "PAYMENT_SPLIT",
 ] as const;
 export type OperatorPermissionGroup = (typeof OPERATOR_PERMISSION_GROUP_VALUES)[number];
 

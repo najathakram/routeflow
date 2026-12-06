@@ -260,7 +260,13 @@ describe("OrdersController — merge choice vs orderDate", () => {
       for (const [, opts] of calls)
         expect(opts).toEqual({
           forMerge: true,
-          mergeAs: { explicit: "PICKUP", audience: "staff", role, deniedGroups: [] },
+          mergeAs: {
+            explicit: "PICKUP",
+            audience: "staff",
+            role,
+            // an operator is denied the grant-required PAYMENT_SPLIT with no grant record (R-559); an admin reads nothing
+            deniedGroups: role === "OPERATOR" ? ["PAYMENT_SPLIT"] : [],
+          },
         });
     }
   });
@@ -272,7 +278,12 @@ describe("OrdersController — merge choice vs orderDate", () => {
     });
     expect(ordersService.findActiveOrder).toHaveBeenLastCalledWith("cust-1", {
       forMerge: true,
-      mergeAs: { explicit: "PICKUP", audience: "staff", role: "OPERATOR", deniedGroups: [] },
+      mergeAs: {
+        explicit: "PICKUP",
+        audience: "staff",
+        role: "OPERATOR",
+        deniedGroups: ["PAYMENT_SPLIT"], // grant-required, no grant record (R-559)
+      },
     });
   });
 

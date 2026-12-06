@@ -50,18 +50,19 @@ describe("GET /users/me/permissions", () => {
 
   afterEach(() => app.close());
 
-  it("an operator with no denied groups gets all 11 groups and is not an account admin", async () => {
+  it("an operator with no denied groups gets every group but PAYMENT_SPLIT (no grant record) and is not an account admin", async () => {
     prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 0 });
     const res = await request(app.getHttpServer()).get("/users/me/permissions").expect(200);
     expect(res.body).toEqual({
       role: "OPERATOR",
       isAccountAdmin: false,
-      groups: ALL,
+      groups: ALL.filter((g) => g !== "PAYMENT_SPLIT"),
       version: 0,
       mode: "shadow",
       priceEditAllowed: true,
     });
-    expect(res.body.groups).toHaveLength(11); // SA-1050 added BAD_DEBT, W-1496 T3a COUNTER
+    // 12 groups (+ BAD_DEBT, COUNTER T3a, PAYMENT_SPLIT H-4a); PAYMENT_SPLIT needs a grant record (R-559), so 11 held
+    expect(res.body.groups).toHaveLength(11);
   });
 
   it("an operator whose token carries a legacy isAdmin flag is still not an account admin", async () => {
@@ -78,12 +79,14 @@ describe("GET /users/me/permissions", () => {
       permissionsVersion: 4,
     });
     const res = await request(app.getHttpServer()).get("/users/me/permissions").expect(200);
-    expect(res.body.groups).toEqual(ALL.filter((g) => g !== "FINANCE" && g !== "PRICING"));
+    expect(res.body.groups).toEqual(
+      ALL.filter((g) => g !== "FINANCE" && g !== "PRICING" && g !== "PAYMENT_SPLIT"),
+    );
     expect(res.body.version).toBe(4);
     expect(res.body.isAccountAdmin).toBe(false);
   });
 
-  it("the account admin gets all 11 groups and isAccountAdmin true, with no user read", async () => {
+  it("the account admin gets all 12 groups and isAccountAdmin true, with no user read", async () => {
     caller = { sub: "ad1", username: "ad", role: "TENANT_ADMIN", tenantId: "t1" };
     const res = await request(app.getHttpServer()).get("/users/me/permissions").expect(200);
     expect(res.body).toEqual({
