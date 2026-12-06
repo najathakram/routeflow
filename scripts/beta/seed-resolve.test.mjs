@@ -24,7 +24,7 @@ const fakeFetch =
 
 test("seed-map.json: every entry names a path, a search value and the field it must match", () => {
   for (const [k, v] of Object.entries(MAP)) {
-    assert.match(k, /^[a-z]+\.[a-z]+$/);
+    assert.match(k, /^[a-z][A-Za-z]*\.[a-z][A-Za-z]*$/);
     assert.ok(v.path.startsWith("/") && v.search && v.field, k);
   }
 });
@@ -86,4 +86,32 @@ test("neededKeys reads the tokens rows use; substitutePath fills them and names 
     "/invoices/inv-9/edit",
   );
   assert.throws(() => substitutePath("/i/{seed.invoice.fixture}", {}), /invoice\.fixture/);
+});
+test("purchaseOrder.receivable resolves by poNumber from the inventory list, sending no search param", async () => {
+  const calls = [];
+  const f = fakeFetch(
+    {
+      "/inventory/purchase-orders": [
+        { id: "po-x", poNumber: "PO-0001" },
+        { id: "po-7", poNumber: "E2E-FIX-PO-001" },
+      ],
+    },
+    calls,
+  );
+  const ids = await resolveSeedIds(MAP, ["purchaseOrder.receivable"], cfg, f);
+  assert.deepEqual(ids, { "purchaseOrder.receivable": "po-7" });
+  assert.doesNotMatch(calls[1].url, /search=/);
+  await assert.rejects(
+    resolveSeedIds(
+      MAP,
+      ["purchaseOrder.receivable"],
+      cfg,
+      fakeFetch({ "/inventory/purchase-orders": [{ id: "x", poNumber: "PO-0001" }] }),
+    ),
+    /purchaseOrder\.receivable/,
+  );
+  assert.equal(
+    substitutePath("/purchase-orders/{seed.purchaseOrder.receivable}/receive", ids),
+    "/purchase-orders/po-7/receive",
+  );
 });

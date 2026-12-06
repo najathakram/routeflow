@@ -163,17 +163,23 @@ export interface PackingSlipsRequest {
 }
 
 /**
- * IF-6a: is the "Packing slip" button shown? Admins always; an OPERATOR only while holding ORDERS or
- * DISPATCH (the same groups `POST /orders/packing-slips` requires). Everyone else, and a read that is
- * still pending, gets no button (hidden, not disabled). Shared by web and mobile.
+ * IF-6a / IF-6b: is the "Packing slip" button shown? Admins always; an OPERATOR for the document they can open.
+ * An ORDER's slip: ORDERS or DISPATCH. An INVOICE's slip (`doc: "invoice"`): also FINANCE, since billing staff open
+ * invoices (box 6 = A). The default is the order rule, so a caller that passes no document keeps today's answer.
+ * Everyone else, and a read that is still pending, gets no button (hidden, not disabled). Shared by web and mobile.
  */
 export function mayPrintPackingSlip(
   perms: { role: string; groups: readonly string[] } | null | undefined,
+  doc: "order" | "invoice" = "order",
 ): boolean {
   if (!perms) return false;
   if (perms.role === "TENANT_ADMIN" || perms.role === "SUPER_ADMIN") return true;
   if (perms.role !== "OPERATOR") return false;
-  return perms.groups.includes("ORDERS") || perms.groups.includes("DISPATCH");
+  return (
+    perms.groups.includes("ORDERS") ||
+    perms.groups.includes("DISPATCH") ||
+    (doc === "invoice" && perms.groups.includes("FINANCE"))
+  );
 }
 
 export interface PackingSlipsResult {
