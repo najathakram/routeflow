@@ -220,7 +220,7 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     creditNote: { count: jest.fn().mockResolvedValue(0) },
     returnItem: { count: jest.fn().mockResolvedValue(0) },
     order: { findUnique: jest.fn() },
-    orderItem: { count: jest.fn().mockResolvedValue(0) },
+    orderItem: { findMany: jest.fn().mockResolvedValue([]) },
     customer: { findFirst: jest.fn().mockResolvedValue({ isTaxExempt: false }) },
     systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
     ...over,
@@ -315,12 +315,26 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     const reopened = await loadInvoiceEditInputs(
       dbOf({
         order,
-        orderItem: { count: jest.fn().mockResolvedValue(1) },
+        orderItem: {
+          findMany: jest.fn().mockResolvedValue([{ qty: "5.000", deliveredQty: "5.000" }]),
+        },
         invoicePayment: { findMany: jest.fn().mockResolvedValue([{ status: "DRAFT" }]) },
       }),
       inv({ orderId: "o1" }),
     );
     expect(reopened.orderReach).toBe("REOPENED");
+    // paid at the stop, part delivered, never reopened: a line is short of its qty, so the answer stays PART
+    const partDelivered = await loadInvoiceEditInputs(
+      dbOf({
+        order,
+        orderItem: {
+          findMany: jest.fn().mockResolvedValue([{ qty: "5.000", deliveredQty: "2.000" }]),
+        },
+        invoicePayment: { findMany: jest.fn().mockResolvedValue([{ status: "DRAFT" }]) },
+      }),
+      inv({ orderId: "o1" }),
+    );
+    expect(partDelivered.orderReach).toBe("PART");
     expect(
       invoiceEditDecision({
         ...(inv({ orderId: "o1" }) as any),

@@ -552,6 +552,30 @@ describeDb(
           orderId: s.orderId,
         });
       });
+      it("W-1761: prepaid, part delivered, never reopened: still PART_OF_ORDER", async () => {
+        const s = await paidInvoice("g-prepaid-part", { withOrder: true });
+        const line = await prisma.orderItem.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId!,
+            productId: s.product.id,
+            qty: 10,
+            deliveredQty: 4,
+            invoicedQty: 10,
+            unitPrice: 10,
+            subtotal: 100,
+          },
+        });
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { orderItemId: line.id },
+        });
+        await prisma.order.update({
+          where: { id: s.orderId! },
+          data: { status: "PARTIALLY_DELIVERED", deliveredAt: null },
+        });
+        expect((await detail(s)).editBlocked).toMatchObject({ reason: "PART_OF_ORDER" });
+      });
       it("part of an order: the detail says PART_OF_ORDER; the save is refused ORDER_LINKED (today's save reason)", async () => {
         // an undelivered order (no deliveredAt) whose invoice holds a live payment: orderReachOf => PART
         const s = await paidInvoice("g-part", { status: "PARTIAL", paid: 50, withOrder: true });

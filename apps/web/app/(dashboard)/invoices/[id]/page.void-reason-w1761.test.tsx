@@ -9,6 +9,15 @@ import InvoiceDetailPage from "./page";
 let mockInvoice: Record<string, unknown>;
 let mockRole = "TENANT_ADMIN";
 let mockSearch = "";
+let mockReadOnly = false;
+jest.mock("@/lib/read-only-gate", () => ({
+  ...jest.requireActual("@/lib/read-only-gate"),
+  useReadOnlyGate: () => ({
+    readOnly: mockReadOnly,
+    line: mockReadOnly ? "This workspace is read-only." : null,
+    hintId: "ro-line",
+  }),
+}));
 const mockSend = jest.fn();
 let mockRevisions: unknown[] = [];
 let mockDenied: string[] = [];
@@ -116,6 +125,7 @@ describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
     mockRole = "TENANT_ADMIN";
     mockRevisions = [];
     mockDenied = [];
+    mockReadOnly = false;
   });
 
   it("a reopened-after-payment order never says the invoice covers only part", async () => {
@@ -153,5 +163,22 @@ describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
     expect(screen.getByText(/Void it and make a new one/i)).toBeInTheDocument();
+  });
+
+  it("a part-paid invoice can still be voided: Void is enabled and carries no reason", async () => {
+    mockInvoice = { ...paid, status: "PARTIAL", paidAmount: "10.00", balanceDue: "12.50" };
+    renderWithProviders(<InvoiceDetailPage />);
+    await openMore();
+    expect(screen.getByRole("button", { name: /void invoice/i })).toBeEnabled();
+    expect(screen.queryByText(/can't be voided/i)).toBeNull();
+  });
+
+  it("a Void held off only by read-only mode says so", async () => {
+    mockInvoice = { ...paid, status: "SENT", paidAmount: "0.00", balanceDue: "22.50" };
+    mockReadOnly = true;
+    renderWithProviders(<InvoiceDetailPage />);
+    await openMore();
+    expect(screen.getByRole("button", { name: /void invoice/i })).toBeDisabled();
+    expect(screen.getAllByText("This workspace is read-only.").length).toBeGreaterThan(0);
   });
 });

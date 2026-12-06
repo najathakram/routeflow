@@ -12,7 +12,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
-import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { QTY_EPSILON, shouldSkipInPlaceResync } from "../orders/merge-idempotency";
 import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
@@ -486,9 +486,18 @@ async function orderReachOf(
 ): Promise<"REACHES" | "PART" | "REOPENED"> {
   if (!delivered) {
     if (livePayments === 0) return "REACHES";
-    // W-1761: a line already delivered on an order that is no longer delivered means it was reopened after it was paid
-    const wasDelivered = await db.orderItem.count({ where: { orderId, deliveredQty: { gt: 0 } } });
-    return wasDelivered > 0 ? "REOPENED" : "PART";
+    // W-1761: a "Reopen order" (DELIVERED -> CONFIRMED) clears only deliveredAt; every line keeps its delivered stamp
+    // (delivered-stamp.ts:23-24), and the demotion writes no status row of its own (a reason line in the notes and a
+    // body-less HTTP audit row). So "was delivered in full, then reopened" is: every live line's deliveredQty still
+    // covers its qty. A part-delivered order that was never reopened has a line short of its qty, and stays PART.
+    const lines: Array<{ qty: unknown; deliveredQty: unknown }> = await db.orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      select: { qty: true, deliveredQty: true },
+    });
+    const reopened =
+      lines.length > 0 &&
+      lines.every((l) => Number(l.deliveredQty ?? 0) >= Number(l.qty ?? 0) - QTY_EPSILON);
+    return reopened ? "REOPENED" : "PART";
   }
   const plan = await loadResyncInputs(db, orderId);
   return plan && !shouldSkipInPlaceResync(plan.order.lineItems) ? "REACHES" : "PART";

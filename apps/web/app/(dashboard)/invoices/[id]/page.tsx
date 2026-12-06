@@ -2373,7 +2373,11 @@ export default function InvoiceDetailPage() {
                   danger: true,
                   disabled: !canVoid || readOnlyGate.readOnly,
                   // W-1761: a disabled Void says why (visible text, so it reads on touch too)
-                  hint: voidDisabledReason(status) ?? undefined,
+                  hint: !canVoid
+                    ? (voidDisabledReason(status) ?? undefined)
+                    : readOnlyGate.readOnly
+                      ? (readOnlyGate.line ?? "This workspace is read-only.")
+                      : undefined,
                 },
                 // SA-1050: moved here from the Record payment dropdown (a loss is not a way to be paid). Offered on
                 // an open invoice; read-only keeps it in the menu but disabled, like the other writes. The server
