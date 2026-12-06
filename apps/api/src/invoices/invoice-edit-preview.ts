@@ -282,6 +282,7 @@ function saleEditPreview(
       totalAfter: f ? f.total : null,
       subtotalAfter: f ? f.subtotal : null,
       taxAfter: f ? f.tax : null,
+      taxDifference: f ? roundMoney(f.tax - base.taxBefore) : null,
       balanceAfter: f ? Math.max(0, roundMoney(f.total - paid)) : null,
       stock: f ? f.stock : [],
     };
@@ -297,7 +298,7 @@ function saleEditPreview(
     totalAfter: top.totalAfter,
     subtotalAfter: top.subtotalAfter,
     taxAfter: top.taxAfter,
-    taxDifference: top.taxAfter == null ? null : roundMoney(top.taxAfter - base.taxBefore),
+    taxDifference: top.taxDifference,
     balanceAfter: top.balanceAfter,
     resyncs: {
       commission: top.totalAfter != null && roundMoney(top.totalAfter - base.totalBefore) !== 0,

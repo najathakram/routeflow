@@ -92,12 +92,12 @@ export function IssuedEditReview({
         totalAfter: chosen.totalAfter,
         subtotalAfter: chosen.subtotalAfter,
         taxAfter: chosen.taxAfter,
+        taxDifference: chosen.taxDifference,
         balanceAfter: chosen.balanceAfter,
       }
     : serverPreview;
   const retryable = !!chosen?.retryable;
-  const canSave = preview.route === "in_place" && !retryable;
-  const taxMoves = chosen ? preview.taxAfter !== preview.taxBefore : preview.taxDifference !== 0;
+  const canSave = preview.route === "in_place" && !retryable && !chosen?.wouldRefuse;
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
@@ -116,7 +116,7 @@ export function IssuedEditReview({
       {preview.route === "credit_note" && (
         <p className="text-sm text-navy">
           Paid {fmt(preview.paid)}. The new total {fmt(preview.totalAfter)} is {fmt(preview.excess)}{" "}
-          less than that. Add a credit note for the difference instead.
+          less than that. Add a credit memo for the difference instead.
         </p>
       )}
       {preview.route === "dated_note" && (
@@ -131,7 +131,8 @@ export function IssuedEditReview({
           <ul className="flex flex-col gap-1 text-navy/80">
             {cuts.map((c) => (
               <li key={c.orderItemId} data-testid={`shipped-cut-${c.orderItemId}`}>
-                {c.description}: already delivered, {c.qtyBefore} → {c.qtyAfter}
+                {c.description}: {c.delivered} delivered, on the invoice {c.qtyBefore} →{" "}
+                {c.qtyAfter}
               </li>
             ))}
           </ul>
@@ -161,7 +162,7 @@ export function IssuedEditReview({
         <p className="text-sm text-navy">
           {chosen.wouldRefuse === "ORDER_EDIT_WOULD_OVERPAY"
             ? OVERPAY_COPY
-            : "This change can't be saved right now."}
+            : "This change can't be saved."}
         </p>
       )}
       {!chosen && preview.route === "through_order" && (
@@ -180,7 +181,7 @@ export function IssuedEditReview({
           <dd>
             {fmt(preview.totalBefore)} → {fmt(preview.totalAfter)}
           </dd>
-          {preview.taxDifference != null && taxMoves && (
+          {preview.taxDifference != null && preview.taxDifference !== 0 && (
             <>
               <dt>Tax</dt>
               <dd>
@@ -203,7 +204,9 @@ export function IssuedEditReview({
         <p className="text-xs text-navy/70">
           {chosen.stock.some((r) => r.pieces > 0)
             ? "The pieces go back on the shelf."
-            : "Stock doesn't change."}
+            : chosen.stock.some((r) => r.pieces < 0)
+              ? "Stock goes out."
+              : "Stock doesn't change."}
         </p>
       )}
       {canSave && !chosen && preview.stockEffect.length > 0 && preview.stockOwner === "order" && (

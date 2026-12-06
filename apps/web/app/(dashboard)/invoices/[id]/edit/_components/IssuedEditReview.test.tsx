@@ -103,6 +103,7 @@ const answerOf = (extra: Record<string, unknown> = {}) => ({
   totalAfter: 80,
   subtotalAfter: 80,
   taxAfter: 0,
+  taxDifference: 0,
   balanceAfter: 80,
   stock: [],
   ...extra,
@@ -122,7 +123,15 @@ const saleEdit = (kept: Record<string, unknown> = {}, back: Record<string, unkno
   },
 });
 const salePreview = (se = saleEdit(), extra: Record<string, unknown> = {}) =>
-  preview({ route: "in_place", stockOwner: "order", orderId: "o1", saleEdit: se, ...extra });
+  preview({
+    route: "in_place",
+    stockOwner: "order",
+    orderId: "o1",
+    taxAfter: 0,
+    taxDifference: 0,
+    saleEdit: se,
+    ...extra,
+  });
 const saleShow = (p: any) => {
   const onSave = jest.fn();
   renderWithProviders(
@@ -211,5 +220,67 @@ describe("IssuedEditReview shipped-line question (IF-1S.4 PR 4b)", () => {
     await user.type(screen.getByLabelText(/why are you changing this/i), "short shipped");
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(onSave).toHaveBeenCalledWith("short shipped", [{ orderItemId: "oi-1", answer: "KEPT" }]);
+  });
+  it("the Tax row follows the chosen answer's own taxDifference, not KEPT's", async () => {
+    saleShow(
+      salePreview(
+        saleEdit(
+          {
+            route: "through_order",
+            wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
+            totalAfter: null,
+            taxAfter: null,
+            taxDifference: null,
+          },
+          { taxAfter: 5, taxDifference: 5 },
+        ),
+      ),
+    );
+    await userEvent.setup().click(screen.getByRole("radio", { name: /came back/i }));
+    expect(screen.getByText("Tax")).toBeInTheDocument();
+  });
+  it("shows the delivered count on a cut line", () => {
+    saleShow(salePreview());
+    expect(screen.getByTestId("shipped-cut-oi-1").textContent).toMatch(/10 delivered/);
+  });
+  it("stock rows are signed: a negative row reads as out, all zero as no change", async () => {
+    saleShow(
+      salePreview(
+        saleEdit(
+          { stock: [{ productId: "p", pieces: -2 }] },
+          { stock: [{ productId: "p", pieces: 0 }] },
+        ),
+      ),
+    );
+    expect(screen.getByText("Stock goes out.")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("radio", { name: /came back/i }));
+    expect(screen.getByText("Stock doesn't change.")).toBeInTheDocument();
+  });
+  it("two cut lines each get the chosen answer", async () => {
+    const se = saleEdit();
+    se.shippedCuts.push({
+      orderItemId: "oi-2",
+      description: "Mints",
+      delivered: 4,
+      qtyBefore: 4,
+      qtyAfter: 0,
+    });
+    const onSave = saleShow(salePreview(se));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /came back/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(onSave).toHaveBeenCalledWith(undefined, [
+      { orderItemId: "oi-1", answer: "CAME_BACK" },
+      { orderItemId: "oi-2", answer: "CAME_BACK" },
+    ]);
+  });
+  it("a transient KEPT answer blocks Save before any choice", () => {
+    saleShow(salePreview(saleEdit({ route: "through_order", retryable: true, totalAfter: null })));
+    expect(screen.getByText(/couldn't check this just now/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+  it("a refusal on an in_place answer still blocks Save", () => {
+    saleShow(salePreview(saleEdit({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY" })));
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
 });
