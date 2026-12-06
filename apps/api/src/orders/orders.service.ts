@@ -18,7 +18,7 @@ import { LeaderCron } from "../common/cron-lock";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import * as inlineReturn from "./order-inline-return";
 import { customerIsTaxExempt, editedOrderTotals, orderTotalsOf } from "./order-totals";
-import { stampDiscountMode } from "../common/discount-tax-mode";
+import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (the ORDER's own createdAt; loaders use include)
 import { prepareInlineReturn, replayAfterCheck } from "./order-inline-return";
 import { reserveInlineReturnNumber as reserveReturnNo } from "./order-inline-return";
 import { applyInlineReturnInTx as applyReturn } from "./order-inline-return";
@@ -193,7 +193,6 @@ import { dueStamp } from "../invoices/invoice-due-dates";
 import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
-  // discount-source: exempt (editedOrderTotals reads the ORDER's own createdAt; its loaders use include (every scalar))
   decrementStockForSale,
   restoreStockForReopen,
   settleStockForEdit,
@@ -1124,17 +1123,15 @@ export class OrdersService implements OnApplicationBootstrap {
 
     if (isTaxExempt) for (const li of lineItemsData) li.categoryTaxAmount = 0; // unit lines priced their own levy
     subtotal = roundMoney(subtotal);
-    // Opus review of 942d5d69: rounded here (not left raw) so the
-    // discount-vs-subtotal comparison inside assertMoneyInvariantsOrThrow
-    // below compares two cents-rounded values, never a raw client float
-    // against an already-rounded subtotal.
+    // Opus review of 942d5d69: rounded here (not left raw) so the discount-vs-subtotal comparison inside
+    // assertMoneyInvariantsOrThrow compares two cents-rounded values, never a raw client float.
     const orderDiscount = roundMoney(dto.discountAmount ?? 0);
     // Optional shipping fee — never taxed; added after tax like Invoice.shippingFee.
     const orderShippingFee = roundMoney(Math.max(0, dto.shippingFee ?? 0));
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     // RF-4: fold the regulated category tax (Σ per-line) into the order total. The
     // `tax` column stays REGULAR tax only; category tax is reconstructable from the
     // line snapshots (Σ categoryTaxAmount), so no dedicated Order column is needed.
-    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       regularTax: tax,
       categoryTax,
