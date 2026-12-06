@@ -94,3 +94,39 @@ test("the CLI exits 0 and warns (not a silent notice) when it cannot run: bad ba
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^::warning title=new-clones did not run::/m);
 });
+
+test("test dirs, *.fixtures.ts, *-spec.ts and *-mock.ts are ignored, so clones there do not block", () => {
+  for (const p of [
+    "apps/api/test/orders.e2e-helpers.ts",
+    "apps/api/src/testing/stage-db-harness.ts",
+    "apps/api/src/orders/orders.fixtures.ts",
+    "apps/web/lib/order.fixture.ts",
+    "apps/web/lib/orders-spec.ts",
+    "apps/web/lib/api-mock.ts",
+  ])
+    assert.equal(isScannable(p), false, p);
+  const side = (name) => ({ name, start: 1, end: 20 });
+  const added = (f) => new Map([[f, new Set(Array.from({ length: 20 }, (_, i) => i + 1))]]);
+  for (const f of ["apps/api/test/helpers.ts", "apps/api/src/orders.fixtures.ts"])
+    assert.deepEqual(
+      newCloneWarnings(
+        { duplicates: [{ firstFile: side(f), secondFile: side("src/a.ts") }] },
+        added(f),
+      ),
+      [],
+      f,
+    );
+});
+
+test("the summary says when annotations are capped, so the overflow notice is not lost", () => {
+  const many = Array.from({ length: 31 }, (_, i) => ({
+    file: `src/f${i}.ts`,
+    line: 1,
+    endLine: 9,
+    otherFile: "src/a.ts",
+    otherLine: 1,
+    tokens: 60,
+    kind: "exact",
+  }));
+  assert.match(summaryMarkdown(many), /Only the first 30 clones are annotated.*all 31/);
+});

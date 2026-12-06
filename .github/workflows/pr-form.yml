@@ -42,7 +42,7 @@ jobs:
 
   # Guard 2 (W-1741, owner 2026-12-06 "make it block"): a new clone of existing code turns THIS job red unless a
   # commit in the PR carries `Reuse-Waiver: <reason, 15+ characters>` (or the PR body has that line); honoured
-  # waivers are logged. A tool failure (jscpd, git) fails open with a warning. Whether a red job stops the merge
+  # waivers are logged on the runner (thrown away), so put the `Reuse-Waiver:` line in the PR body: that is the lasting record. A tool failure (jscpd, git) fails open with a warning. Whether a red job stops the merge
   # depends on `new-clones` being a required check on master (branch protection), which is the owner's switch.
   # The integration test has no continue-on-error. jscpd is installed outside the workspace (no monorepo
   # install); an install failure warns and skips the later steps.

@@ -126,6 +126,10 @@ test("the CLI blocks (exit 1) a new clone, passes it with a valid Reuse-Waiver t
         env: {
           ...scrubbedGitEnv(),
           GITHUB_STEP_SUMMARY: "",
+          GH_TOKEN: "",
+          GITHUB_REPOSITORY: "",
+          PR_NUMBER: "",
+          PR_BODY: "",
           RF_AUDIT_LOG: path.join(dir, "audit.log"),
         },
       });

@@ -11,7 +11,7 @@
 // Output: `::error file=,line=::` annotations plus a job-summary table ($GITHUB_STEP_SUMMARY). BLOCKING (owner
 // 2026-12-06, "Yes, make it block"): a new clone with no valid waiver exits 1. Waiver: a `Reuse-Waiver: <reason>`
 // trailer (reason of at least 15 characters) on any commit in the PR range, or a `Reuse-Waiver:` line in the PR body.
-// Every honoured waiver is appended to the audit log (<git dir>/skip-verify.log, or RF_AUDIT_LOG). When jscpd or git
+// Every honoured waiver is appended to the audit log (<git dir>/skip-verify.log, or RF_AUDIT_LOG), but on a CI runner that file is thrown away: the lasting record is the `Reuse-Waiver:` line in the PR body. When jscpd or git
 // itself fails the check fails OPEN (exit 0, a `::warning title=new-clones did not run::`): a broken tool is not a clone.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -40,6 +40,10 @@ const IGNORE_RES = [
   /(^|\/)(generated|dist|build|\.next|node_modules|coverage)\//,
   /\.generated\.(ts|tsx)$/,
   /\.d\.ts$/,
+  /(^|\/)(test|testing)\//,
+  /-spec\.(ts|tsx)$/,
+  /\.fixtures?\.(ts|tsx)$/,
+  /-mock\.(ts|tsx)$/,
 ];
 
 // Globs handed to jscpd (-i) so ignored files never enter the scan; isIgnored() re-checks the report.
@@ -60,6 +64,16 @@ export const JSCPD_IGNORE = [
   "**/coverage/**",
   "**/*.generated.ts",
   "**/*.d.ts",
+  "**/test/**",
+  "**/testing/**",
+  "**/*-spec.ts",
+  "**/*-spec.tsx",
+  "**/*.fixture.ts",
+  "**/*.fixture.tsx",
+  "**/*.fixtures.ts",
+  "**/*.fixtures.tsx",
+  "**/*-mock.ts",
+  "**/*-mock.tsx",
   "local-assets/**",
   "docs/**",
   "mockups/**",
@@ -112,7 +126,7 @@ const esc = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(
 export const WAIVER_MIN_CHARS = 15;
 export const WAIVER_HELP =
   "To waive: add a `Reuse-Waiver: <why this copy is right, 15+ characters>` trailer to a commit in this PR, " +
-  "or a `Reuse-Waiver:` line to the PR body, then re-run the job.";
+  "or a `Reuse-Waiver:` line to the PR body (the PR body line is the lasting record; the runner log is thrown away), then re-run the job.";
 
 export function annotation(w) {
   const msg =
@@ -166,6 +180,11 @@ export function summaryMarkdown(warnings) {
     lines.push("No new clones of existing code.");
     return lines.join("\n") + "\n";
   }
+  if (warnings.length > MAX_ANNOTATIONS)
+    lines.push(
+      `Only the first ${MAX_ANNOTATIONS} clones are annotated on the files; all ${warnings.length} are listed below.`,
+      "",
+    );
   lines.push(
     `${warnings.length} new clone${warnings.length === 1 ? "" : "s"}. A clone is a copy of existing code, even with renamed names. ${WAIVER_HELP}`,
     "",
@@ -331,6 +350,8 @@ export function decide({ warnings, note, cwd, base, prBody, logPath, log = conso
     };
   }
   for (const w of warnings.slice(0, MAX_ANNOTATIONS)) log(annotation(w));
+  if (warnings.length > MAX_ANNOTATIONS)
+    log(`::notice::${warnings.length - MAX_ANNOTATIONS} more new clones in the job summary`);
   if (waivers.rejected.length > 0)
     log(
       `::error title=Reuse-Waiver too short::a waiver needs a reason of at least ${WAIVER_MIN_CHARS} characters; got ${waivers.rejected.map((r) => JSON.stringify(r)).join(", ")}`,
