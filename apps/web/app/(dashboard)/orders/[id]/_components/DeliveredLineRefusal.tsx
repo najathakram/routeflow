@@ -2,6 +2,7 @@
 
 import { Button } from "@routeflow/ui/web";
 import { Lock, RotateCcw } from "lucide-react";
+import { API_ERROR_CODES } from "@routeflow/types";
 import { lockedLineHint } from "@/lib/order-line-lock";
 
 /** The refused delivered line, as the page keeps it until the edit ends or the order reopens. */
@@ -32,7 +33,7 @@ export function deliveredRefusalOf(
 ): DeliveredRefusal | null {
   const data = (err as { response?: { data?: { code?: string; message?: string } } })?.response
     ?.data;
-  if (data?.code !== "LINE_ALREADY_DELIVERED") return null;
+  if (data?.code !== API_ERROR_CODES.LINE_ALREADY_DELIVERED) return null;
   const delivered = lines.filter((l) => Number(l.deliveredQty ?? 0) > 0);
   const line = delivered.find((l) => sent.some((u) => u.id === l.id)) ?? delivered[0];
   const name = line?.product?.name ?? line?.productName ?? "This line";

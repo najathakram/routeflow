@@ -127,7 +127,12 @@ import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authori
 import { parseSellingRestricted } from "@/lib/api/selling-restricted";
 import { BlockedLinesDialog } from "@/components/BlockedLinesDialog";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { postDeliveryInvoicePrompt, routeHeldNotice, type BlockedLine } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  postDeliveryInvoicePrompt,
+  routeHeldNotice,
+  type BlockedLine,
+} from "@routeflow/types";
 import {
   deliveryStepsAbsentReason,
   isPosOrder,
@@ -526,7 +531,7 @@ export default function OrderDetailPage() {
             const refused = resolveRefusalToast(err?.response?.data?.code);
             if (!refused) return guardError(run)(err);
             toast({ ...refused, variant: "error" });
-            if (err?.response?.data?.code === "CHANGE_REQUEST_ALREADY_RESOLVED")
+            if (err?.response?.data?.code === API_ERROR_CODES.CHANGE_REQUEST_ALREADY_RESOLVED)
               setDeclineTargetId(null);
           },
         },
