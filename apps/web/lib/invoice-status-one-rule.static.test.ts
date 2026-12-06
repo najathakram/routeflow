@@ -4,16 +4,16 @@ import { INVOICE_STATUS_VALUES } from "@routeflow/types";
 
 /**
  * W-1470 (S-7), shrink-only: an invoice status keyed to a colour class or a Badge variant lives in ONE web file,
- * `lib/invoice-status-display.tsx`. `invoices/[id]/page.tsx` is the one listed exception until the detail-page PR removes
- * it (do not add to this list; take from it). The invoices list no longer holds its own status renderer or the browser-day
+ * `lib/invoice-status-display.tsx`. PR-2 moved the detail page's ribbon map into that file, so the exception list is
+ * empty; never add to it. The invoices list no longer holds its own status renderer or the browser-day
  * `calendarDaysUntil`.
  */
 const WEB = path.resolve(__dirname, "..");
 const ONE_FILE = "lib/invoice-status-display.tsx";
 /** R-356 F3: every web source folder a screen can live in. */
 const ROOTS = ["app", "lib", "components", "hooks"];
-/** Shrink-only: PR-2 deletes this entry. */
-const LISTED_EXCEPTIONS = new Set<string>(["app/(dashboard)/invoices/[id]/page.tsx"]);
+/** Shrink-only, and empty since PR-2 moved the detail ribbon into the one file. */
+const LISTED_EXCEPTIONS = new Set<string>([]);
 /** An invoice status key whose value (a string, or an object's first string) holds a text, bg or border colour class. */
 const STATUS_WORDS = new RegExp(
   `\\b(${INVOICE_STATUS_VALUES.join("|")})\\b\\s*:\\s*\\{?[^"'\`\\n]{0,20}["'\`][^"'\`]*\\b(text|bg|border)-`,
@@ -55,6 +55,8 @@ describe("one invoice status rule (S-7)", () => {
       /\b(SENT|VIEWED|WRITTEN_OFF)\b\s*:\s*["'`](success|warning|danger|info|neutral)["'`]/,
       // R-356 F3: a comparison chain to a class: s === "OVERDUE" ? "text-red-600" : ...
       /===\s*["'`](SENT|VIEWED|PARTIAL|OVERDUE|WRITTEN_OFF)["'`]\s*\?\s*["'`][^"'`]*\b(text|bg|border)-/,
+      // R-356d N3: an if/return to a class: if (s === "OVERDUE") return "text-red-600";
+      /===\s*["'`](SENT|VIEWED|PARTIAL|OVERDUE|WRITTEN_OFF)["'`]\s*\)\s*return\b[^;\n]{0,80}\b(text|bg|border)-/,
     ];
     for (const root of ROOTS) {
       for (const file of walk(path.join(WEB, root))) {

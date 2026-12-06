@@ -94,8 +94,20 @@ function killTree(child) {
  * Runs `git args` (or opts.cmd, a test hook) once. Resolves {code, stdout, stderr}; ENOENT
  * resolves code 127. Rejects on timeout or a spawn failure such as EAGAIN/ENOMEM.
  */
-export function runGit(args, { cwd, env, input, timeoutMs, cmd = "git", spawn = nodeSpawn } = {}) {
-  const limit = timeoutMs ?? gitTimeoutMs();
+export function runGit(
+  args,
+  { cwd, env, input, timeoutMs, deadline, cmd = "git", spawn = nodeSpawn } = {},
+) {
+  // `deadline` (epoch ms, a specs-lock lease's end) caps the timeout, counted from the spawn itself:
+  // time spent queued in the limiter is not free. A passed deadline never spawns.
+  const left = Number.isFinite(deadline) ? deadline - Date.now() : Infinity;
+  const limit = Math.min(timeoutMs ?? gitTimeoutMs(), left);
+  if (limit <= 0)
+    return Promise.reject(
+      Object.assign(new Error("git not started: the specs lock lease is spent"), {
+        code: "GIT_TIMEOUT",
+      }),
+    );
   return new Promise((resolve, reject) => {
     let child;
     try {

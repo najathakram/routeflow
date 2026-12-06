@@ -78,6 +78,8 @@ export interface SendInvoiceEmailResult {
   sentTo: string;
   /** W-1443: the staff address that got a private copy; set ONLY when that copy was delivered. */
   copiedTo?: string;
+  /** IF-8b: the business CC addresses this email was sent to copy (the send asked for them; each has its own delivery row). */
+  ccTo?: string[];
   /**
    * Non-blocking warning: the tenant's own SMTP failed but Resend (RouteFlow's
    * platform mail service) rescued the send, so `success` is still true. Set by
@@ -119,7 +121,13 @@ export interface StandalonePaymentDto<TMethod = string> {
   status?: "DRAFT" | "PAID";
   /** Row 498: the staff "Record anyway" resend of a payment refused 409 DUPLICATE_PAYMENT_REF. */
   recordAnyway?: boolean;
-  allocations: { invoiceId: string; amount: number }[];
+  /**
+   * W-1503: `seenBalance` is the balance the screen showed (the preview's `balanceBefore`); a save whose figure moved
+   * is refused 409 ALLOCATION_BALANCE_CHANGED. `handSet` marks an amount the person typed. Neither is in the key hash.
+   */
+  allocations: { invoiceId: string; amount: number; seenBalance?: number; handSet?: boolean }[];
+  /** W-1503 A3: the invoices the person picked (absent = every open invoice). */
+  scopeInvoiceIds?: string[];
 }
 
 export interface PaymentListParams {

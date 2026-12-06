@@ -5,6 +5,8 @@ import {
   Delete,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -24,6 +26,8 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { refDedupeFromRequest } from "./payment-ref-dedupe";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
+import { UpdateFromOrderService } from "./update-from-order";
+import { UpdateFromOrderApplyDto, UpdateFromOrderPreviewDto } from "./dto/update-from-order.dto";
 import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import {
@@ -38,6 +42,7 @@ import { CreatePartialInvoiceDto } from "./dto/create-partial-invoice.dto";
 import { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 import { DuplicateInvoiceDto } from "./dto/duplicate-invoice.dto";
 import { UnvoidInvoiceDto } from "./dto/unvoid-invoice.dto";
+import { VoidInvoiceDto } from "./dto/void-invoice.dto";
 import { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { KpiSummaryDto } from "./dto/kpi-summary.dto";
 import { PriceAdjustmentDto } from "./dto/price-adjustment.dto";
@@ -54,14 +59,21 @@ export class InvoicesController {
   constructor(
     private readonly invoicesService: InvoicesService,
     private readonly invoicePdfService: InvoicePdfService,
+    private readonly fromOrder: UpdateFromOrderService,
   ) {}
 
   @Post()
-  create(@Body() dto: CreateInvoiceDto, @CurrentUser() user: JwtPayload) {
+  create(
+    @Body() dto: CreateInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+    // IF-1a: optional (an old client is unchanged); a retry with the same key and body returns the first invoice.
+    @Headers("idempotency-key") rawIdempotencyKey?: string,
+  ) {
     return this.invoicesService.create(dto, user, {
       source: "request",
-      warnSite: "invoices.manual",
-    }); // SA-982 PR-2: a client write
+      warnSite: "invoices.manual", // SA-982 PR-2: a client write
+      idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
+    });
   }
 
   @RequirePermission("FINANCE", "ORDERS")
@@ -127,6 +139,7 @@ export class InvoicesController {
       actor: user?.sub ?? null,
       idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
       refDedupe: refDedupeFromRequest(user, dto), // row 498: the staff "record anyway" flag
+      handSplit: { principal: user }, // W-1503 A3: this route only (shadow until the FINANCE switch-on)
     });
   }
 
@@ -189,6 +202,14 @@ export class InvoicesController {
     });
   }
 
+  /** IF-2b: the revision record (the invoice's `invoice.revised` audit rows), staff only, under the invoice read's groups. */
+  @RequirePermission("FINANCE", "ORDERS")
+  @Get(":id/revisions")
+  @Roles(UserRole.OPERATOR)
+  revisions(@Param("id") id: string) {
+    return this.invoicesService.revisions(id);
+  }
+
   @RequirePermission("FINANCE", "ORDERS")
   @Get(":id")
   @Roles(UserRole.OPERATOR, UserRole.CUSTOMER, UserRole.DRIVER)
@@ -208,6 +229,17 @@ export class InvoicesController {
     return this.invoicesService.update(id, dto, user, { userAgent, appVersion, xClient });
   }
 
+  /** IF-2p: the read-only "What changes" step for the same body as `PATCH :id` (writes nothing). */
+  @Post(":id/edit-preview")
+  @HttpCode(HttpStatus.OK)
+  editPreview(
+    @Param("id") id: string,
+    @Body() dto: UpdateInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.previewEdit(id, dto, user);
+  }
+
   /**
    * Set/clear carrier shipment tracking on an invoice. Works on any non-void
    * invoice (you usually ship AFTER billing, so this is not gated to DRAFT like
@@ -223,12 +255,32 @@ export class InvoicesController {
    * VOID/WRITTEN_OFF (see `InvoicesService.updateTerms`).
    */
   @Patch(":id/terms")
-  updateTerms(@Param("id") id: string, @Body() dto: UpdateInvoiceTermsDto) {
-    return this.invoicesService.updateTerms(id, dto);
+  updateTerms(
+    @Param("id") id: string,
+    @Body() dto: UpdateInvoiceTermsDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.updateTerms(id, dto, user);
   }
 
-  @Post(":id/send") send(@Param("id") id: string) {
-    return this.invoicesService.send(id);
+  /** B1659 PR-C1: the review sheet's rows and server totals for the choices passed; writes nothing. */
+  @Post(":id/update-from-order/preview")
+  updateFromOrderPreview(@Param("id") id: string, @Body() dto: UpdateFromOrderPreviewDto) {
+    return this.fromOrder.preview(id, dto.choices);
+  }
+
+  /** B1659 PR-C1: apply every row's choice to a DRAFT under the order lock; never sends. */
+  @Post(":id/update-from-order")
+  updateFromOrder(
+    @Param("id") id: string,
+    @Body() dto: UpdateFromOrderApplyDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.fromOrder.apply(id, dto, user?.sub ?? null);
+  }
+
+  @Post(":id/send") send(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.send(id, { principal: user }); // C-2: staff see the credit figures
   }
 
   /** Send the invoice as an actual email (marks as SENT). Optional `variant`
@@ -236,7 +288,7 @@ export class InvoicesController {
   @Post(":id/send-email")
   sendEmail(
     @Param("id") id: string,
-    @Body() body: { email?: string; variant?: string },
+    @Body() body: { email?: string; variant?: string; ccRemove?: string[] },
     @CurrentUser() user: JwtPayload,
   ) {
     const variant =
@@ -245,6 +297,13 @@ export class InvoicesController {
     const copyActorId = user?.impersonatedBy ? null : (user?.sub ?? null);
     return this.invoicesService.sendEmail(id, body?.email, variant, user?.sub ?? null, {
       copyActorId,
+      principal: user,
+      // IF-8b: staff pressed Send; the send dialog may have removed CC addresses for this one send
+      staffCc: {
+        remove: Array.isArray(body?.ccRemove)
+          ? body.ccRemove.filter((a): a is string => typeof a === "string").slice(0, 10)
+          : undefined,
+      },
     });
   }
 
@@ -253,13 +312,17 @@ export class InvoicesController {
   sendReminder(@Param("id") id: string, @Body() body: { email?: string }) {
     return this.invoicesService.sendReminder(id, body?.email);
   }
-  @Post(":id/void") void(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.invoicesService.voidInvoice(id, user);
+  @Post(":id/void") void(
+    @Param("id") id: string,
+    @Body() dto: VoidInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.voidInvoice(id, user, dto);
   }
   @Post(":id/revert-to-draft")
   @Roles(UserRole.OPERATOR)
-  revertToDraft(@Param("id") id: string) {
-    return this.invoicesService.revertInvoiceToDraft(id);
+  revertToDraft(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.revertInvoiceToDraft(id, user);
   }
 
   @Post(":id/unvoid")
@@ -268,8 +331,8 @@ export class InvoicesController {
     return this.invoicesService.unvoidInvoice(id, user, dto);
   }
 
-  @Post(":id/reopen") reopenInvoice(@Param("id") id: string) {
-    return this.invoicesService.reopenInvoice(id);
+  @Post(":id/reopen") reopenInvoice(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.reopenInvoice(id, user);
   }
   @Post(":id/duplicate") duplicate(
     @Param("id") id: string,
@@ -352,8 +415,8 @@ export class InvoicesController {
   }
 
   @Delete(":id")
-  deleteInvoice(@Param("id") id: string) {
-    return this.invoicesService.deleteInvoice(id);
+  deleteInvoice(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.deleteInvoice(id, user);
   }
 
   @Delete(":id/payments/:paymentId")

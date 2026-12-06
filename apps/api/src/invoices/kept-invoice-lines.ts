@@ -1,8 +1,13 @@
+import { randomUUID } from "crypto";
+import { ConflictException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { carryProductCategoryLabels } from "./invoice-line-grouping";
 import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
 
 /**
- * B297 PR4 (SA-734r2 R6): which of a draft's existing InvoiceItem rows a rebuild may KEEP in place.
+ * B297 PR4 (SA-734r2 R6): which of a draft's existing InvoiceItem rows a rebuild may KEEP in place. B1600: every
+ * order-derived rebuild (sibling, resync, order reconcile) goes through `rebuildKeptItems`.
  *
  * `rebuildSiblingDrafts` used to delete every order-derived line and re-create it under a NEW id, so the
  * regulated ledger's `invoiceItemId` pointers (void, price correction, the return bridge all key on it) could
@@ -11,7 +16,8 @@ import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line
  * unchanged is now kept as the SAME row, with any other changed column (a note, a description, a price
  * label) written in place: its ledger rows stay valid, and a ledger re-sync of it writes nothing
  * (`RegulatedLedgerService.syncInvoiceEntries`). A line whose ledger-relevant shape changed is deleted and
- * re-created exactly as before, so it gets its one REVERSAL + SALE pair.
+ * re-created exactly as before, so it gets its one REVERSAL + SALE pair. B1594: its credit-note items and return items
+ * follow it to the new row (`rebuildKeptItems`), so the line's credit headroom still counts them.
  *
  * Matched on `orderItemId` (the stable identity of an order-derived line). A line the rebuild writes with a
  * nested object (a composition line's `components`) is never kept: it is re-created as before.
@@ -127,15 +133,38 @@ function sameLine(row: Record<string, any>, data: Record<string, any>): boolean 
   return Object.entries(data).every(([k, v]) => k in row && same(row[k], v));
 }
 
+/**
+ * B1595 M2 (R-1781, MF1): the qty axis of a line (boxes on a boxed selling-unit line, pieces otherwise: `piecesPerQtyOf`,
+ * SA-401a), read the way the credit headroom reads it: the line's own snapshot first, then its product's pack. The product
+ * rides on the stored side (`a.product`), and `b` is the SAME line after the edit, so it is read under that product too.
+ * A plain "each" line (no snapshot) is axis 1, so "each to Case x12" is another axis and is refused, never converted.
+ */
+export const sameAxis = (a: Record<string, any>, b: Record<string, any>): boolean =>
+  piecesPerQtyOf(a) === piecesPerQtyOf({ ...b, product: b.product ?? a.product });
+
 /** The slice of the Prisma client `rebuildKeptItems` writes through (the caller's transaction). */
 interface KeptItemsDb {
   invoiceItem: {
     findMany: (args: {
       where: { invoiceId: string };
-      include: { product: { select: typeof LINE_NAME_PRODUCT_SELECT } };
+      include: { product: { select: typeof LINE_NAME_PRODUCT_SELECT & { unitsPerBox: true } } };
     }) => Promise<Array<Record<string, any>>>;
     deleteMany: (args: { where: Record<string, any> }) => Promise<unknown>;
     update: (args: { where: { id: string }; data: Record<string, any> }) => Promise<unknown>;
+  };
+  creditNoteItem: {
+    count: (args: { where: { invoiceItemId: string } }) => Promise<number>;
+    updateMany: (args: {
+      where: { invoiceItemId: string };
+      data: { invoiceItemId: string };
+    }) => Promise<unknown>;
+  };
+  returnItem: {
+    count: (args: { where: { sourceInvoiceItemId: string } }) => Promise<number>;
+    updateMany: (args: {
+      where: { sourceInvoiceItemId: string };
+      data: { sourceInvoiceItemId: string };
+    }) => Promise<unknown>;
   };
 }
 
@@ -143,6 +172,10 @@ interface KeptItemsDb {
  * The draft rebuild's item step, in the caller's transaction: read the FULL stored rows, delete every line that is
  * neither an NSF fee (`nsfKeepIds`) nor KEPT (`splitKeptItems`), write the kept lines' other columns in place, and
  * return the lines to create under the draft update.
+ *
+ * B1594 (NEW-A): a deleted line with exactly ONE successor (a created line with its `orderItemId`) hands its credit-note
+ * items and return items to it, under an id set here, so the credit headroom still counts them. With 0 or 2+ successors
+ * the pointers stay put: IF-2a's uncited-credit rule then fails closed.
  */
 export async function rebuildKeptItems(
   db: KeptItemsDb,
@@ -152,10 +185,48 @@ export async function rebuildKeptItems(
 ): Promise<Array<Record<string, any>>> {
   const existing = await db.invoiceItem.findMany({
     where: { invoiceId },
-    include: { product: { select: LINE_NAME_PRODUCT_SELECT } },
+    include: { product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } } }, // unitsPerBox: the axis fallback (sameAxis)
   });
   // W-1485: a rebuilt line keeps the heading it was created under (the carry mutates and returns the same array)
   const kept = splitKeptItems(existing, carryProductCategoryLabels(itemsData, existing));
+  const gone = existing.filter((e) => !nsfKeepIds.includes(e.id) && !kept.keepIds.includes(e.id));
+  const heirOf = (g: Record<string, any>) =>
+    g.orderItemId ? kept.create.filter((c) => c.orderItemId === g.orderItemId) : [];
+  // B1595 M2 (R-1781): refuse BEFORE any hand-over or delete. The throw is not reachable from the order door today (its judge
+  // refuses first and `priorPack` keeps the pack); it covers the callers that skip that door (merge winner, delivered basis).
+  for (const g of gone) {
+    const heirs = heirOf(g);
+    if (heirs.length !== 1 || sameAxis(g, heirs[0])) continue;
+    const cited =
+      (await db.creditNoteItem.count({ where: { invoiceItemId: g.id } })) +
+      (await db.returnItem.count({ where: { sourceInvoiceItemId: g.id } }));
+    if (cited === 0) continue; // nothing reads its qty: free to change unit
+    throw new ConflictException({
+      code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+      message: "This change cuts an invoice line below what a credit note or return already took.",
+      invoiceId,
+      uncited: false,
+      invoiceItemId: g.id,
+      orderItemId: g.orderItemId ?? null,
+      productName: g.product?.name ?? g.description,
+      by: "unit",
+    });
+  }
+  for (const g of gone) {
+    if (!g.orderItemId) continue;
+    const heirs = heirOf(g);
+    if (heirs.length !== 1) continue; // 0 or 2+: leave it; IF-2a's uncited rule fails closed
+    heirs[0].id ??= randomUUID();
+    const to = heirs[0].id as string;
+    await db.creditNoteItem.updateMany({
+      where: { invoiceItemId: g.id },
+      data: { invoiceItemId: to },
+    });
+    await db.returnItem.updateMany({
+      where: { sourceInvoiceItemId: g.id },
+      data: { sourceInvoiceItemId: to },
+    });
+  }
   await db.invoiceItem.deleteMany({
     where: { invoiceId, id: { notIn: [...nsfKeepIds, ...kept.keepIds] } },
   });

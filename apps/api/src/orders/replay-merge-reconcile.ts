@@ -4,6 +4,15 @@ import * as carrierGuard from "./order-carrier-guard";
 import { holdsLiveDeliveredLine } from "./delivered-line-lock";
 import { IDEMPOTENCY_REPLAY_NEEDS_RECONCILE, shouldSkipInPlaceResync } from "./merge-idempotency";
 import type { AppliedCreditNoteDto } from "./dto/create-order.dto";
+import { orderInvoiceReach } from "../invoices/invoice-order-match";
+
+const needsReconcile = (orderId: string) =>
+  new ConflictException({
+    code: IDEMPOTENCY_REPLAY_NEEDS_RECONCILE,
+    orderId,
+    message:
+      "This order was already submitted and later dispatched; open it to reconcile its invoice",
+  });
 
 /**
  * `OrdersService.replayMergeReconcile`'s body, lifted VERBATIM (the service sits at its size ratchet and S19 must grow it).
@@ -35,7 +44,9 @@ export async function replayMergeReconcile(
     select: {
       status: true,
       ...{ id: true, tenantId: true, fulfillPath: true, shippedAt: true }, // #3219 S4: carrier routing
-      lineItems: { select: { qty: true, invoicedQty: true, deliveredQty: true, status: true } },
+      lineItems: {
+        select: { id: true, qty: true, invoicedQty: true, deliveredQty: true, status: true },
+      },
     },
   });
   if (!order) {
@@ -66,6 +77,14 @@ export async function replayMergeReconcile(
       // re-stamp by a later invoice sync), so the fold's own predicate answers over the
       // current lines: resync when the order is wholly invoiced, skip when partially.
       skipInPlaceResync = shouldSkipInPlaceResync(lines);
+      // B1659: the fold's judge refuses an edit its invoices cannot follow; a replay asks the same rule (current rows).
+      const at = await orderInvoiceReach(deps.prisma.forTenant(), orderId, lines);
+      if (at.reach === "OUT_OF_STEP") {
+        deps.logger.warn(
+          `replay reconcile refused: invoices out of step order=${orderId} (${at.reason})`,
+        );
+        throw needsReconcile(orderId);
+      }
     } else {
       // Nothing shows as invoiced. Two indistinguishable states produce that:
       //   (a) the order genuinely has nothing billed — then `resyncOrderInvoicesForEdit` is a
@@ -86,12 +105,7 @@ export async function replayMergeReconcile(
             `tenant=${deps.prisma.getTenantId()} customer=${customerId} order=${orderId} ` +
             `status=${order.status} invoices=${invoiceCount}`,
         );
-        throw new ConflictException({
-          code: IDEMPOTENCY_REPLAY_NEEDS_RECONCILE,
-          orderId,
-          message:
-            "This order was already submitted and later dispatched; open it to reconcile its invoice",
-        });
+        throw needsReconcile(orderId);
       }
     }
   }

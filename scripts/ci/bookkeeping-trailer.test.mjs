@@ -190,6 +190,81 @@ test("stop.mjs Gate 2: the planted reverse-order branch with no trailer of its o
   }
 });
 
+// Gate 2 anchors on the HAND-written map only. The fleet job's auto PR (generated/** + _meta.json's generated
+// block) is machine-owned: its squash commit must not re-anchor 2b, and an uncommitted machine-only map change must
+// not satisfy 2a, or code landed since the last hand landing goes unflagged.
+const META = { ".claude/code-map/_meta.json": '{ "mappedSha": "0000000000" }\n' };
+const autoRefresh = (r) => {
+  r.write(".claude/code-map/generated/api/fixture.md", "# generated\n");
+  r.write(
+    ".claude/code-map/_meta.json",
+    '{ "mappedSha": "0000000000", "generated": { "sha": "1" } }\n',
+  );
+  r.git("add", ".claude/code-map");
+  r.git("commit", "-q", "-m", "docs(code-map): auto-refresh to 1111111111 (#4765)");
+};
+
+test("stop.mjs Gate 2b: an auto-refresh commit after unmapped code does not re-anchor (exit 2, STALE)", () => {
+  const r = makeRepo(META);
+  try {
+    r.git("checkout", "-q", "-b", "infra/x");
+    r.commit(".claude/code-map/INDEX.md", "docs(code-map): hand landing");
+    r.commit("apps/api/prisma/schema/fixture.prisma", "feat: code with no map entry");
+    autoRefresh(r);
+    const res = r.stop();
+    assert.equal(res.status, 2, res.stdout);
+    assert.match(res.stderr, /code map is STALE/);
+  } finally {
+    r.done();
+  }
+});
+
+test("stop.mjs Gate 2b: a hand-written map commit after the code re-anchors (exit 0)", () => {
+  const r = makeRepo(META);
+  try {
+    r.git("checkout", "-q", "-b", "infra/x");
+    r.commit("apps/api/prisma/schema/fixture.prisma", "feat: code");
+    autoRefresh(r);
+    r.commit(".claude/code-map/CHANGELOG.md", "docs(code-map): hand landing for the code");
+    const res = r.stop();
+    assert.equal(res.status, 0, res.stderr);
+  } finally {
+    r.done();
+  }
+});
+
+test("stop.mjs Gate 2a: uncommitted code with only generated/ or _meta.json changed is blocked (exit 2)", () => {
+  for (const mapFile of [
+    ".claude/code-map/generated/api/fixture.md",
+    ".claude/code-map/_meta.json",
+  ]) {
+    const r = makeRepo(META);
+    try {
+      r.git("checkout", "-q", "-b", "infra/x");
+      r.write("apps/api/prisma/schema/fixture.prisma", "// change\n");
+      r.write(mapFile, '{ "generated": { "sha": "2" } }\n');
+      const res = r.stop();
+      assert.equal(res.status, 2, `${mapFile}: ${res.stdout}`);
+      assert.match(res.stderr, /code-map\/ was not updated/, mapFile);
+    } finally {
+      r.done();
+    }
+  }
+});
+
+test("stop.mjs Gate 2a: uncommitted code with a hand-written map change passes (exit 0)", () => {
+  const r = makeRepo(META);
+  try {
+    r.git("checkout", "-q", "-b", "infra/x");
+    r.write("apps/api/prisma/schema/fixture.prisma", "// change\n");
+    r.write(".claude/code-map/api.md", "# api\n");
+    const res = r.stop();
+    assert.equal(res.status, 0, res.stderr);
+  } finally {
+    r.done();
+  }
+});
+
 test("stop.mjs Gate 6: a Design-Gate line on the last real commit under a merge-master HEAD is silent", () => {
   const r = makeRepo({ ".claude/skills/future-proof/SKILL.md": "---\nname: future-proof\n---\n" });
   try {

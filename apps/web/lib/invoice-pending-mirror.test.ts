@@ -1,4 +1,9 @@
-import { isPendingMirrorInvoice, paidInAdvance, pendingMirrorCopy } from "./invoice-pending-mirror";
+import {
+  isPendingMirrorInvoice,
+  paidInAdvance,
+  pendingMirrorBannerTail,
+  pendingMirrorCopy,
+} from "./invoice-pending-mirror";
 
 const draft = {
   orderId: "o1",
@@ -82,4 +87,21 @@ describe("paidInAdvance (UX guide B6)", () => {
       "none",
     );
   });
+});
+
+describe("pendingMirrorBannerTail (B1659 beta O-06): the banner never claims the invoice updates itself", () => {
+  it.each([
+    [false, "delivered"],
+    [null, "handed over or delivered"],
+    [true, "handed over"],
+  ])(
+    "store-only %s names the moment (%s), says to edit the order, and points at Update from order",
+    (storeOnly, moment) => {
+      const tail = pendingMirrorBannerTail(storeOnly);
+      expect(tail).toBe(
+        ` until it's ${moment}. To change what's billed, edit the order. If the invoice doesn't match the order, choose Update from order.`,
+      );
+      expect(tail).not.toMatch(/automatic/i);
+    },
+  );
 });

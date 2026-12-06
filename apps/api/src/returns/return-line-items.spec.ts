@@ -106,6 +106,26 @@ describe("resolveLineItems (rule 4)", () => {
     }
   });
 
+  it("B1531b T6: a line-named item on a CANCELLED line of a product with no live line is RETURN_LINE_REMOVED, by name", () => {
+    const gone = {
+      id: "D",
+      productId: "p2",
+      qty: 0,
+      status: "CANCELLED",
+      name: null,
+      product: { unitsPerBox: null, name: "Acme cola" },
+    };
+    const got = codeOf(() =>
+      resolve([{ productId: "p2", orderItemId: "D", qty: 1 }], order(lineA, gone) as any),
+    );
+    expect(got).toMatchObject({
+      type: BadRequestException,
+      code: API_ERROR_CODES.RETURN_LINE_REMOVED,
+    });
+    expect(got?.message).toContain("Acme cola");
+    expect(got?.message).not.toContain("p2");
+  });
+
   it("G-r6: qty with boxes, a split on a box-unaware line, and no count at all are RETURN_LINE_COUNT_SHAPE (400)", () => {
     const legacy = { id: "L", productId: P, qty: 4, status: "ACTIVE", unitsPerBox: 12 };
     const shapes: any[] = [

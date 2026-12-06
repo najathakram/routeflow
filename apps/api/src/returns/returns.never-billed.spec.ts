@@ -4,6 +4,7 @@
  * with its line. The DB spec is the money proof; this one runs in every lane.
  */
 import { ReturnsService } from "./returns.service";
+import * as piecesUtil from "./returns-pieces.util";
 
 const ORDER = "o1";
 const LINE = { id: "L", productId: "P", qty: 12, status: "DELIVERED" };
@@ -22,6 +23,7 @@ function harness(ret: any) {
       findMany: jest.fn().mockResolvedValue([]),
     },
     orderItem: { findMany: jest.fn().mockResolvedValue([LINE]) },
+    stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
     // SA-1420: the receive reads the refund's own order view; no invoice = the evidence gap alone
     order: { findUnique: jest.fn().mockResolvedValue({ id: ORDER, invoices: [], lineItems: [] }) },
     deliveryMutation: {
@@ -74,7 +76,9 @@ describe("B1458 receive freezes the split and reverses the billed part only", ()
       const h = harness(truck(2, role));
       await h.svc.receive("r1", "operator-user", { restock: false });
       expect(h.updates).toEqual([]);
-      expect(h.tx.orderItem.findMany).not.toHaveBeenCalled();
+      // B1531b ruling 3: the office receive reads the lines (a product with NO live line is frozen for every role); P has a
+      // live line, so nothing else is read and nothing is frozen
+      expect(h.tx.returnItem.findMany).not.toHaveBeenCalled();
       expect([...h.ledger.reverseReturnEntries.mock.calls[0][0].returnedByProduct]).toEqual([
         ["P", 2],
       ]);
@@ -91,10 +95,23 @@ describe("B1458 receive freezes the split and reverses the billed part only", ()
     expect([...h.ledger.reverseReturnEntries.mock.calls[0][0].returnedByProduct]).toEqual([
       ["P", 1],
     ]);
+    // F8: one read of both kinds' splits on the order (never-billed-gap.ts): STANDARD returns ON it, INLINE items SOURCED to it
     expect(h.tx.returnItem.findMany.mock.calls[0][0].where).toMatchObject({
       returnId: { not: "r1" },
       neverBilledQty: { not: null },
-      return: { orderId: ORDER, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
+      OR: [
+        {
+          return: {
+            orderId: ORDER,
+            kind: "STANDARD",
+            status: { notIn: ["CANCELLED", "REJECTED"] },
+          },
+        },
+        {
+          sourceOrderId: ORDER,
+          return: { kind: "INLINE", status: { notIn: ["CANCELLED", "REJECTED"] } },
+        },
+      ],
     });
   });
   it("SA-1420 (a): an invoice SENT for 12 before a short delivery: nothing frozen, the 2 charged pieces reverse", async () => {
@@ -273,8 +290,13 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
         },
       ],
     });
-    h.svc.packBasesOf = jest.fn().mockResolvedValue(new Map([["P", { factor: 12 }]]));
-    await h.svc.receive("r1", "operator-user", { restock: false });
+    // the order's pack basis (the shared gap reader's `standardPackBases`, the refund's `packBasesOf` seam)
+    const packs = jest
+      .spyOn(piecesUtil, "standardPackBases")
+      .mockResolvedValue(new Map([["P", { factor: 12 }]]) as any);
+    await h.svc
+      .receive("r1", "operator-user", { restock: false })
+      .finally(() => packs.mockRestore());
     // 2 boxes - max(1 delivered, 1 invoiced) = 1 never billed: the returned box takes it (0.00); raw qty 12 would say 0
     expect(h.updates).toEqual([{ where: { id: "i1" }, data: { neverBilledQty: 1 } }]);
   });

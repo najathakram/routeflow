@@ -81,7 +81,11 @@ describeDb("MigrationService BT-9, real Postgres", () => {
           externalId: "e1",
           payload: { name: "Cola", sku: "S-1", price: "1,234.56" },
         },
-        { entityType: "PRODUCT", externalId: "e2", payload: { name: "Cola Twin", sku: "S-1" } },
+        {
+          entityType: "PRODUCT",
+          externalId: "e2",
+          payload: { name: "Cola Twin", sku: "S-1", price: "1" },
+        },
         {
           entityType: "PRODUCT",
           externalId: "e3",
@@ -122,12 +126,12 @@ describeDb("MigrationService BT-9, real Postgres", () => {
         {
           entityType: "PRODUCT" as const,
           externalId: "re1",
-          payload: { name: "Reimp A", sku: "RE-1" },
+          payload: { name: "Reimp A", sku: "RE-1", price: "1" },
         },
         {
           entityType: "PRODUCT" as const,
           externalId: "re2",
-          payload: { name: "Reimp B", sku: "RE-2" },
+          payload: { name: "Reimp B", sku: "RE-2", price: "1" },
         },
       ];
       const first = await service.createJob({ source: "ZOHO" });
@@ -154,15 +158,31 @@ describeDb("MigrationService BT-9, real Postgres", () => {
     await tenantCtx.run(tenantId, async () => {
       const first = await service.createJob({ source: "ZOHO" });
       await service.stageRecords(first.id, [
-        { entityType: "PRODUCT", externalId: "dup-a1", payload: { name: "Dup A", sku: "DUP-1" } },
-        { entityType: "PRODUCT", externalId: "dup-a2", payload: { name: "Dup B", sku: "DUP-2" } },
+        {
+          entityType: "PRODUCT",
+          externalId: "dup-a1",
+          payload: { name: "Dup A", sku: "DUP-1", price: "1" },
+        },
+        {
+          entityType: "PRODUCT",
+          externalId: "dup-a2",
+          payload: { name: "Dup B", sku: "DUP-2", price: "1" },
+        },
       ]);
       expect((await service.confirmJob(first.id)).committed).toBe(2);
 
       const second = await service.createJob({ source: "ZOHO" });
       await service.stageRecords(second.id, [
-        { entityType: "PRODUCT", externalId: "dup-b1", payload: { name: "Dup A2", sku: "DUP-1" } },
-        { entityType: "PRODUCT", externalId: "dup-b2", payload: { name: "Dup B2", sku: "DUP-2" } },
+        {
+          entityType: "PRODUCT",
+          externalId: "dup-b1",
+          payload: { name: "Dup A2", sku: "DUP-1", price: "1" },
+        },
+        {
+          entityType: "PRODUCT",
+          externalId: "dup-b2",
+          payload: { name: "Dup B2", sku: "DUP-2", price: "1" },
+        },
       ]);
       const res = await service.confirmJob(second.id);
       expect(res).toMatchObject({ committed: 0, skipped: 2 });

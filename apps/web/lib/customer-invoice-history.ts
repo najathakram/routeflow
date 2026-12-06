@@ -4,8 +4,10 @@ import type { Invoice } from "@/lib/api/invoices";
 import { daysPastDue } from "@/lib/days-past-due";
 import { OPEN_INVOICE_STATUS_LIST } from "@/lib/open-invoice-status";
 
-/** The customer page's invoice history: rows a page, the search debounce, and the "Due soon" window (days). */
-export const HISTORY_PAGE_SIZE = 25;
+/**
+ * The customer page's invoice history: the search debounce and the "Due soon" window (days). Rows a page come from the
+ * list kit (IF-9b: `list.customerInvoices.pageSize`, else the business default, else 20).
+ */
 export const SEARCH_DEBOUNCE_MS = 300;
 export const DUE_SOON_DAYS = 7;
 
@@ -30,6 +32,7 @@ export interface HistoryQueryState {
   sortBy: HistorySortKey;
   sortOrder: "asc" | "desc";
   page: number;
+  limit: number;
 }
 
 export interface HistoryQueryParams {
@@ -50,7 +53,7 @@ export function historyQueryParams(state: HistoryQueryState): HistoryQueryParams
   const params: HistoryQueryParams = {
     customerId: state.customerId,
     page: state.page,
-    limit: HISTORY_PAGE_SIZE,
+    limit: state.limit,
     sortBy: state.sortBy,
     sortOrder: state.sortOrder,
   };
@@ -82,8 +85,10 @@ export function historyQueryParams(state: HistoryQueryState): HistoryQueryParams
 export const HISTORY_EXPORT_LIMIT = 1000;
 
 /** The CSV export runs the view's own server filters, search and sort, from page 1 at the export limit. */
-export function historyExportParams(state: HistoryQueryState): HistoryQueryParams {
-  return { ...historyQueryParams({ ...state, page: 1 }), limit: HISTORY_EXPORT_LIMIT };
+export function historyExportParams(
+  state: Omit<HistoryQueryState, "page" | "limit"> & { page?: number },
+): HistoryQueryParams {
+  return historyQueryParams({ ...state, page: 1, limit: HISTORY_EXPORT_LIMIT });
 }
 
 export const HISTORY_CSV_HEADERS = [

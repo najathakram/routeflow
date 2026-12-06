@@ -53,10 +53,12 @@ describe("registry `grant` declaration (WP7 T12)", () => {
         "metered_msgs",
         "catalog_varieties",
         "mixed_packs",
+        "invoice_edit_moves_stock",
         "routes_dispatch",
         "fulfilment_model",
         "counter_sales",
         "promotions",
+        "import_opening_balances",
       ].sort(),
     );
   });

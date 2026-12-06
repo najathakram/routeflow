@@ -127,8 +127,13 @@ Post the detail as a PR review comment so it sits next to the code. Then set the
 
 ## Gates
 
+Run only the required tests locally (owner 12-03): the specs the change touched, your own new
+cases, and the DB spec when DB code changed. The full suites run in CI; read the PR's CI result for
+them instead of re-running them here.
+
 ```bash
-npm run verify           # check-types + lint + test, plus lockfile and signature scan
+npm run check-types -w <touched workspace>
+npx jest <touched and new specs>
 npm run test:e2e         # Playwright, if the change is user-visible on web
 ```
 

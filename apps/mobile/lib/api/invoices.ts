@@ -1,4 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { keptDraftInvoiceId } from "../kept-draft-invoice";
 import type { InvoicePdfVariant } from "../invoice-pdf-variant";
@@ -168,7 +170,10 @@ export interface CreateInvoiceDto extends RestrictionAck {
   /** Business date of the invoice (YYYY-MM-DD); defaults to today server-side. */
   issueDate?: string;
   dueDate?: string;
+  /** The long-form Terms & Conditions. Omit it to keep the business default (never a "Net 30" label). */
   terms?: string;
+  /** C-9: the structured payment-term label ("Net 15"), as web sends it. */
+  paymentTermsLabel?: string;
   notes?: string;
   /** Invoice-level $ discount — applied AFTER tax (never shrinks the tax base). */
   discount?: number;
@@ -187,8 +192,15 @@ export interface CreateInvoiceDto extends RestrictionAck {
 
 export function useCreateInvoice() {
   const qc = useQueryClient();
+  // IF-1a (mirrors web): one Idempotency-Key per create attempt, reused on a retry of it; the server replays.
+  const [keys] = useState(createAttemptKeyHolder);
   return useMutation<Invoice, Error, CreateInvoiceDto>({
-    mutationFn: (dto) => apiClient.post("/invoices", dto).then((r) => r.data),
+    mutationFn: (dto) =>
+      withAttemptKey(keys, dto, (key) =>
+        apiClient
+          .post("/invoices", dto, { headers: { "Idempotency-Key": key } })
+          .then((r) => r.data),
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["admin", "invoices"] });

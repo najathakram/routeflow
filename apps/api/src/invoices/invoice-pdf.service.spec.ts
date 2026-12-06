@@ -718,3 +718,39 @@ describe("InvoicePdfService.generateAndUpload — tenant scope (REG-B188)", () =
     expect(storage.upload).not.toHaveBeenCalled();
   });
 });
+
+describe("InvoicePdfService.generateAndUpload - section totals guard (W-1485)", () => {
+  const item = (id: string, subtotal: number, productCategoryLabel: string | null) => ({
+    ...baseInvoiceFixture().items[0],
+    id,
+    subtotal,
+    productCategoryLabel,
+  });
+  const grouped = (subtotal: number, lineGrouping: string | null = "category") =>
+    baseInvoiceFixture({
+      lineGrouping,
+      subtotal,
+      total: subtotal,
+      items: [item("i1", 10, "Snacks"), item("i2", 5, null)],
+    });
+
+  async function warnsFor(inv: any) {
+    const prisma = createMockPrisma();
+    prisma.invoice.findUnique.mockResolvedValue(inv as any);
+    prisma.tenantConfig.findUnique.mockResolvedValue(TENANT_CONFIG as any);
+    const service = await makeService(prisma, makeStorage(), null);
+    const warn = jest.spyOn((service as any).logger, "warn").mockImplementation(() => undefined);
+    await service.generateAndUpload("inv-1");
+    return warn.mock.calls.filter(([m]) => String(m).includes("section totals"));
+  }
+
+  it("logs exactly one warning when the sections do not add up to the stored subtotal", async () => {
+    expect(await warnsFor(grouped(16))).toHaveLength(1);
+    expect(await warnsFor(grouped(15.01))).toHaveLength(1); // one cent
+  });
+
+  it("logs nothing when they reconcile or the invoice is not grouped", async () => {
+    expect(await warnsFor(grouped(15))).toHaveLength(0);
+    expect(await warnsFor(grouped(16, null))).toHaveLength(0);
+  });
+});

@@ -43,6 +43,7 @@ import {
   invoiceLineDto,
   type InvoiceTotalsLine,
 } from "../../../../../lib/invoice-totals";
+import { wireDiscountBase } from "../../../../../lib/discount-tax-base";
 import { isPendingOrderMirror } from "../../../../../lib/invoices-logic";
 import { hasUnitLine, unitLabelsOf } from "../../../../../lib/invoice-line-unit";
 import {
@@ -365,9 +366,11 @@ export default function EditInvoiceScreen() {
       discount: invDiscount ?? 0,
       shippingFee: shippingFee ?? 0,
       isTaxExempt,
+      // SA-1141 R7: an existing invoice keeps the base the server stamped on it, never the clock's.
+      discountBase: wireDiscountBase(invoice?.discountTaxBase),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, invDiscount, shippingFee, isTaxExempt, tenantTaxRate]);
+  }, [lines, invDiscount, shippingFee, isTaxExempt, tenantTaxRate, invoice?.discountTaxBase]);
 
   const dirty = useMemo(
     () =>

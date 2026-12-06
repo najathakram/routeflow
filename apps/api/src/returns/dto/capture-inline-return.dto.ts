@@ -19,7 +19,7 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 /** Byte-identical to `ReturnsService`'s `VALID_RETURN_REASONS` (returns.service.ts) —
  * class-validator decorators need a literal array, so this can't just import the const, but
  * the two are pinned together by `returns-reason-parity.spec.ts`. */
-const CAPTURE_REASONS = [
+export const CAPTURE_REASONS = [
   "DAMAGED",
   "WRONG_ITEM",
   "CUSTOMER_REFUSED",

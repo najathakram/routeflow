@@ -58,6 +58,7 @@ describe("Settings > Invoicing: Show barcodes on invoices (SA-1031 W-R1)", () =>
     const box = await barcodeBox();
     await waitFor(() => expect(box.checked).toBe(true));
     await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
     await waitFor(() => expect(barcodePatches()).toHaveLength(1));
     expect(barcodePatches()[0][1]).toEqual({ hideBarcodes: true });
   });
@@ -68,6 +69,7 @@ describe("Settings > Invoicing: Show barcodes on invoices (SA-1031 W-R1)", () =>
     const box = await barcodeBox();
     await waitFor(() => expect(box.checked).toBe(false));
     await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
     await waitFor(() => expect(barcodePatches()).toHaveLength(1));
     expect(barcodePatches()[0][1]).toEqual({ hideBarcodes: false });
   });

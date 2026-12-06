@@ -13,6 +13,10 @@ import path from "node:path";
 
 const API_DIR = path.resolve(__dirname, "../..");
 const SCRIPT = path.resolve(API_DIR, "scripts/prod-migrate.mjs");
+// NODE_OPTIONS splits on spaces and backslashes are escapes there, so the --require path uses forward slashes.
+const FAKE_GATE_DB_PRELOAD = path
+  .resolve(__dirname, "testing/fake-gate-db.cjs")
+  .replace(/\\/g, "/");
 
 const PROXY_VARS = [
   "POSTGRES_USER",
@@ -40,12 +44,12 @@ function prependToPath(env: NodeJS.ProcessEnv, dir: string): void {
   env[key] = `${dir}${path.delimiter}${env[key] ?? ""}`;
 }
 
-function run(env: NodeJS.ProcessEnv) {
+function run(env: NodeJS.ProcessEnv, timeout = 30_000) {
   return spawnSync(process.execPath, [SCRIPT], {
     cwd: API_DIR,
     encoding: "utf8",
     env,
-    timeout: 30_000,
+    timeout,
   });
 }
 
@@ -114,6 +118,9 @@ describe("prod-migrate.mjs contract (R4)", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
+    // B1553 (approved test amendment): prod-migrate requires the Railway proxy vars, so its drift child always runs
+    // with a RAILWAY_* variable loaded, and the drift stub is ignored there by design: the REAL drift check runs and
+    // fails against the dead proxy port. Slower by design (real prisma's connect retries), hence the long timeouts.
     it("prints the redacted resolved target and propagates a failing post-deploy drift check", () => {
       const env = scrubbedEnv({
         POSTGRES_USER: "u",
@@ -125,10 +132,19 @@ describe("prod-migrate.mjs contract (R4)", () => {
         SCHEMA_DRIFT_PRISMA_CLI: fakePrisma,
         FAKE_PRISMA_STATUS_EXIT: "0",
         FAKE_PRISMA_DIFF_EXIT: "2",
+        // W-1555: the deploy-gated step reads _prisma_migrations whenever a gated folder is in the tree (from
+        // 20261201000900 on), and 127.0.0.1:1 would refuse it (exit 5). The jest-only preload testing/fake-gate-db.cjs
+        // (no hook in the script) lists that gated folder here and stands in for `pg` without a socket, reporting every
+        // listed folder applied, so this case runs the gate path today. It removes itself from NODE_OPTIONS, so the
+        // drift child below runs unaffected.
+        NODE_OPTIONS: `--require ${FAKE_GATE_DB_PRELOAD}`,
+        FAKE_GATE_DB: "applied",
+        FAKE_GATE_DIR: path.resolve(API_DIR, "prisma/migrations"),
+        FAKE_GATE_FOLDER: "20261201000900_counter_group_stamp",
       });
       prependToPath(env, dir);
 
-      const res = run(env);
+      const res = run(env, 80_000);
       const combined = res.stdout + res.stderr;
 
       // The target line names the database actually resolved, password redacted.
@@ -138,11 +154,17 @@ describe("prod-migrate.mjs contract (R4)", () => {
       expect(combined).not.toContain("p w");
       expect(combined).not.toContain("p%20w");
 
-      // The drift step runs after deploy, using the stub (proving the override actually
-      // reached the drift child), and its non-zero status is propagated as prod-migrate's own.
+      // The drift step runs after deploy with the stub IGNORED (a Railway environment is loaded), so the real drift
+      // check runs, cannot reach the dead port, and its non-zero status is propagated as prod-migrate's own.
       expect(res.stdout).toContain("post-deploy schema drift check");
-      expect(res.stderr).toContain("SCHEMA_DRIFT_PRISMA_CLI override in effect");
-      expect(res.stderr).toContain("DRIFT DETECTED");
+      expect(res.stderr).toContain(
+        "SCHEMA_DRIFT_PRISMA_CLI is ignored: a Railway environment is loaded; the real drift check runs",
+      );
+      // The gate read came from the stand-in, never a real database.
+      expect(res.stderr).toContain(
+        "FAKE_GATE_DB: every listed folder reported applied (no socket opened)",
+      );
+      expect(res.stdout).toContain("no gated folder pending");
       expect(res.stderr).toContain("post-deploy drift check FAILED");
       expect(res.stdout).not.toContain("✅ Migration applied.");
       // A spawnSync timeout-kill (Node's own {timeout} option firing) also leaves res.status
@@ -159,8 +181,9 @@ describe("prod-migrate.mjs contract (R4)", () => {
       // no second outcome to report -- this is the only assertion FIX3 has scope to change until
       // RT3 is unblocked and lands.
       expect(res.signal).toBeNull();
-      expect(res.status).toBe(2);
-    });
+      expect(res.status).not.toBeNull();
+      expect(res.status).not.toBe(0);
+    }, 90_000);
 
     it("uses the real prisma CLI for the drift check when SCHEMA_DRIFT_PRISMA_CLI is unset", () => {
       // The real path is proven the same way schema-drift-script.spec.ts's T3(h) does: spawn

@@ -55,6 +55,8 @@ export const PAGE_SURFACES: readonly PageSurface[] = [
   { href: "/shipments", primaryRead: "InvoicesController.findAll" },
   { href: "/drivers", primaryRead: "DriversController.findAll" },
   { href: "/customers", primaryRead: "CustomersController.findAll" },
+  // IF-5b: Customer statements lists customers through the same read.
+  { href: "/statements", primaryRead: "CustomersController.findAll" },
   { href: "/sales-agents", primaryRead: "SalesAgentsController.findAll", addon: "hasSalesAgents" },
   { href: "/inventory", primaryRead: "InventoryController.getStockOverview" },
   { href: "/purchase-orders", primaryRead: "InventoryController.listPOs" },

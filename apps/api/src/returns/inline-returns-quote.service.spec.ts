@@ -393,69 +393,91 @@ describe("InlineReturnsQuoteService — Opus fix-round BLOCKER: the matching/all
     expect(result.total).toBe(24.0);
   });
 
-  it("re-review fix: a null-unitsPerBox DRAFT invoice-line snapshot still caps/prices correctly via product.unitsPerBox fallback (2 of 12 pieces -> $8.00)", async () => {
-    (db.customer.findFirst as jest.Mock).mockResolvedValue({
-      id: "cust-1",
-      pricingTier: 1,
-      isTaxExempt: false,
-    });
-    (db.customerPrice.findMany as jest.Mock).mockResolvedValue([]);
-    (db.product.findMany as jest.Mock).mockResolvedValue([
-      {
-        id: "prod-1",
-        pricePerUnit: 24,
-        priceTier2: 24,
-        priceTier3: 24,
-        priceTier4: 24,
-        priceTier5: 24,
-        unitsPerBox: 6,
-      },
-    ]);
-    (db.invoice.findMany as jest.Mock).mockResolvedValue([
-      {
-        orderId: "order-1",
-        subtotal: 48,
-        discount: 0,
-        taxAmount: 0,
-        items: [
-          {
-            id: "invitem-1",
-            orderItemId: "oi-1",
-            productId: "prod-1",
-            // A selling-unit line (boxes/pieces both null) ALWAYS snapshots unitsPerBox:
-            // null on a DRAFT invoice's `update()` (invoices.service.ts:3500 only stores it
-            // for a box-split line) — 2 selling units (boxes) at $24/box = $48, box size 6
-            // known only on the product (12 total pieces, $4/piece).
-            qty: 2,
-            unitPrice: 24,
-            subtotal: 48,
-            boxes: null,
-            pieces: null,
-            unitsPerBox: null,
-            promoFreeUnits: null,
-            taxRate: 0,
-            categoryTaxAmount: 0,
-          },
-        ],
-      },
-    ]);
-    (db.return.findMany as jest.Mock).mockResolvedValue([]);
-    (db.returnItem.findMany as jest.Mock).mockResolvedValue([]);
+  // B786 (SA plan-w1475 ruling 12-02): the null snapshot's pack comes from the ORDER line it was sold on, never the product's live
+  // pack. Same figures as before; the pack now travels on the invoice item's order line.
+  it.each([
+    ["the order line's pack (B786: never the live product pack)", { unitsPerBox: 6 }, 8],
+    [
+      "no pack anywhere while the product is packed 6 today: 409 INLINE_RETURN_PACK_UNKNOWN",
+      null,
+      null,
+    ],
+  ])(
+    "re-review fix: a null-unitsPerBox DRAFT invoice-line snapshot caps/prices via %s (2 of 12 pieces -> $8.00)",
+    async (_label, orderItem, expected) => {
+      (db.customer.findFirst as jest.Mock).mockResolvedValue({
+        id: "cust-1",
+        pricingTier: 1,
+        isTaxExempt: false,
+      });
+      (db.customerPrice.findMany as jest.Mock).mockResolvedValue([]);
+      (db.product.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: "prod-1",
+          pricePerUnit: 24,
+          priceTier2: 24,
+          priceTier3: 24,
+          priceTier4: 24,
+          priceTier5: 24,
+          unitsPerBox: 6,
+        },
+      ]);
+      (db.invoice.findMany as jest.Mock).mockResolvedValue([
+        {
+          orderId: "order-1",
+          subtotal: 48,
+          discount: 0,
+          taxAmount: 0,
+          items: [
+            {
+              id: "invitem-1",
+              orderItemId: "oi-1",
+              productId: "prod-1",
+              // A selling-unit line (boxes/pieces both null) ALWAYS snapshots unitsPerBox:
+              // null on a DRAFT invoice's `update()` (invoices.service.ts:3500 only stores it
+              // for a box-split line) — 2 selling units (boxes) at $24/box = $48, box size 6
+              // known only on the product (12 total pieces, $4/piece).
+              qty: 2,
+              unitPrice: 24,
+              subtotal: 48,
+              boxes: null,
+              pieces: null,
+              unitsPerBox: null,
+              promoFreeUnits: null,
+              taxRate: 0,
+              categoryTaxAmount: 0,
+              orderItem,
+            },
+          ],
+        },
+      ]);
+      (db.return.findMany as jest.Mock).mockResolvedValue([]);
+      (db.returnItem.findMany as jest.Mock).mockResolvedValue([]);
 
-    // Return 2 pieces of this line. Pre-fix: piecesQty trusted the null snapshot (upb
-    // treated as 0), so the cap read as 2 pieces of supply instead of the true 12, and with
-    // no unitsPerBox priceMatchedChunk's chunkInLineAxis fell through to chunkPieces itself
-    // (2) — the SAME axis as line.qty (2 boxes) — prorating the full line: $48. Fixed: upb
-    // resolves to the product's 6, so chunkInLineAxis = 2/6 boxes, prorating 2 of the line's
-    // true 12 pieces at $4.00/piece -> $8.00.
-    const result = await service.quote(
-      { customerId: "cust-1", items: [{ productId: "prod-1", qty: 1, boxes: 0, pieces: 2 }] },
-      OPERATOR,
-    );
+      if (expected === null) {
+        await expect(
+          service.quote(
+            { customerId: "cust-1", items: [{ productId: "prod-1", qty: 1, boxes: 0, pieces: 2 }] },
+            OPERATOR,
+          ),
+        ).rejects.toMatchObject({ response: { code: "INLINE_RETURN_PACK_UNKNOWN" } });
+        return;
+      }
+      // Return 2 pieces of this line. Pre-fix: piecesQty trusted the null snapshot (upb
+      // treated as 0), so the cap read as 2 pieces of supply instead of the true 12, and with
+      // no unitsPerBox priceMatchedChunk's chunkInLineAxis fell through to chunkPieces itself
+      // (2) — the SAME axis as line.qty (2 boxes) — prorating the full line: $48. Fixed: upb
+      // resolves to the order line's 6, so chunkInLineAxis = 2/6 boxes, prorating 2 of the line's
+      // true 12 pieces at $4.00/piece -> $8.00.
+      const result = await service.quote(
+        { customerId: "cust-1", items: [{ productId: "prod-1", qty: 1, boxes: 0, pieces: 2 }] },
+        OPERATOR,
+      );
 
-    expect(result.total).toBe(8.0);
-    expect(result.total).not.toBe(48.0);
-  });
+      expect(result.total).toBe(expected);
+      expect(result.total).not.toBe(48.0);
+    },
+  );
 
   // SA-101(2)/B3/B765 interim guard: before this fix, `matchingSet.find(l => l.productId
   // === productId)?.unitsPerBox` picked the NEWEST invoice's line and silently applied its

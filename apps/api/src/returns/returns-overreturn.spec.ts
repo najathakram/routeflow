@@ -63,6 +63,7 @@ describe("ReturnsService.create → cumulative over-return / double-refund race 
         // returnItem for INLINE-kind rows sourced from this order — always empty here, no
         // INLINE return exists in this suite.
         returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+        stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
         order: prisma.order,
         customer: prisma.customer,
         $executeRaw: txExecuteRaw,

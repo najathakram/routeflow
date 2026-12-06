@@ -1,0 +1,1099 @@
+/**
+ * IF-1S PR 2 (decision 2026-12-01, "Failing tests: PR 2 — engine"), real Postgres, with a REAL OrdersService over a REAL
+ * InvoicesService and ReturnsService: an invoice-led sale's shipped line is billed down ("kept": no stock row) or corrected
+ * ("came back": one SALE row returns the pieces), a DELIVERED line with no delivered figure is refused, and DELIVERED joins
+ * the correction lock class when the decider can answer CORRECT there (R-681).
+ *
+ * The switch (`invoice_edit_moves_stock`) is on through the orders service's own `featureConfig` read (no registry row: the
+ * owner's v1 hold), per tenant; the "switch off" cases read "unset", which is what every live tenant reads today.
+ *
+ * Every case ends with the per-order parity the ledger script cannot see: Σ the order's SALE rows (`ORDER:<orderId>`) per
+ * product = -Σ pieces of max(qty, deliveredQty) over its lines, and the replayed request moves nothing.
+ *
+ * Collected only by jest.db.config.js. SAFETY: throwaway `qa-if1s2-<run>-<n>` tenants approved by `assertTestTenant`;
+ * `afterAll` deletes exactly the tenants this run created, in FK order.
+ */
+jest.mock("../invoices/invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({
+    getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
+  })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { Logger } from "@nestjs/common";
+import { Test, TestingModule } from "@nestjs/testing";
+import { MovementType } from "@prisma/client";
+import { randomUUID } from "crypto";
+import { InvoicesService } from "../invoices/invoices.service";
+import { InvoicePdfService } from "../invoices/invoice-pdf.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { EmailService } from "../email/email.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { MessagingService } from "../messaging/messaging.service";
+import { StorageService } from "../storage/storage.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { EntitlementAuthority } from "../billing/entitlement-authority.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
+import { EstimatesService } from "../estimates/estimates.service";
+import { NumberingService } from "../import/numbering.service";
+import { ReturnsService } from "../returns/returns.service";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { applyStockMovements } from "../inventory/stock-movements";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { OrdersService } from "./orders.service";
+import { orderStockReference } from "./order-stock";
+import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+let tenantSeq = 0;
+
+describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () => {
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let invoicesService: InvoicesService;
+  let returnsService: ReturnsService;
+  let orders: any;
+  const createdTenantIds: string[] = [];
+  /** The tenants whose switch reads "on" (every other tenant reads "unset", as a live tenant does today). */
+  const switchOn = new Set<string>();
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    const anyMethod = new Proxy(
+      {},
+      { get: (_t, prop) => (prop === "then" || typeof prop === "symbol" ? undefined : jest.fn()) },
+    );
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        InvoicesService,
+        ReturnsService,
+        {
+          provide: SellingRestrictionsService,
+          useValue: { assertLinesSellable: jest.fn().mockResolvedValue(undefined) },
+        },
+        EstimatesService,
+        NumberingService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: RouteFlowGateway, useValue: anyMethod },
+        {
+          provide: EmailService,
+          useValue: {
+            sendInvoice: jest.fn().mockResolvedValue({ delivered: true, transport: "resend" }),
+            isEmailConfigured: jest.fn().mockResolvedValue(true),
+          },
+        },
+        { provide: InvoicePdfService, useValue: { getOrGenerate: jest.fn() } },
+        {
+          provide: SystemConfigService,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            getAll: jest.fn().mockResolvedValue({}),
+            set: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        RegulatedLedgerService,
+        {
+          provide: AuthorizationGuardService,
+          useValue: {
+            assertAuthorizedOrThrow: jest.fn().mockResolvedValue(undefined),
+            checkAuthorized: jest.fn().mockResolvedValue({ blocked: [] }),
+          },
+        },
+        {
+          provide: CreditNotesService,
+          useValue: {
+            autoApplyOldestCreditsInTx: jest
+              .fn()
+              .mockResolvedValue({ applied: 0, invoiceStatus: null }),
+            settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
+            releaseInvoiceCreditsInTx: jest.fn().mockResolvedValue([]),
+            previewOrderCreditRelease: jest.fn().mockResolvedValue([]),
+            releaseOrderCreditsInTx: jest.fn().mockResolvedValue(undefined),
+            // R-738: the refund mint is not under test here; the claimed Return.refundAmount is
+            create: jest.fn().mockImplementation(async () => ({ id: randomUUID() })),
+          },
+        },
+        {
+          provide: MessagingService,
+          useValue: {
+            notify: jest.fn().mockResolvedValue([]),
+            notifyEvent: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: StorageService,
+          useValue: {
+            upload: jest.fn().mockResolvedValue("stored"),
+            presignedUrl: jest.fn().mockResolvedValue("https://signed/url"),
+            delete: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: EntitlementAuthority,
+          useValue: { can: jest.fn().mockResolvedValue(false) },
+        },
+        { provide: EntitlementsService, useValue: { hasFlag: jest.fn().mockResolvedValue(false) } },
+        {
+          provide: CommissionEngineService,
+          useValue: {
+            syncInvoiceCommissionSafe: jest.fn().mockResolvedValue(undefined),
+            syncOrderInvoices: jest.fn().mockResolvedValue(undefined),
+            removeInvoiceCommission: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+      ],
+    }).compile();
+    invoicesService = module.get(InvoicesService);
+    returnsService = module.get(ReturnsService);
+    orders = Object.assign(Object.create(OrdersService.prototype), {
+      prisma,
+      gateway: anyMethod,
+      systemConfig: { get: async () => null, getAll: async () => ({}) },
+      entitlements: { hasFlag: async () => true },
+      sellingRestrictions: {
+        getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
+        assertLinesSellable: async () => undefined,
+      },
+      authGuard: { assertAuthorizedOrThrow: async () => undefined },
+      promotionsService: { activeForCatalog: async () => [] },
+      tenantCtx,
+      invoicesService,
+      logger: new Logger("if1s-pr2-orders"),
+      inlineReturns: {},
+      creditNotes: {
+        settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
+        previewOrderCreditRelease: async () => [],
+        releaseOrderCreditsInTx: async () => undefined,
+      },
+      notifications: {
+        sendToCustomer: jest.fn().mockResolvedValue(undefined),
+        sendToUser: jest.fn().mockResolvedValue(1),
+      },
+      messaging: { notifyEvent: jest.fn().mockResolvedValue(undefined) },
+      oversellReader: { read: async () => false },
+      featureConfig: {
+        getEffectiveMode: async (tenantId: string, key: string) =>
+          key === INVOICE_EDIT_MOVES_STOCK_KEY && switchOn.has(tenantId) ? "on" : "unset",
+      },
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    for (const tenantId of createdTenantIds) {
+      // eslint-disable-next-line no-await-in-loop
+      await cleanupTenant(tenantId).catch(() => undefined); // never masks a test's own result
+    }
+    await prisma?.$disconnect();
+  }, 120_000);
+
+  async function cleanupTenant(tenantId: string): Promise<void> {
+    const w = { where: { tenantId } };
+    await prisma.regulatedSalesLedger.deleteMany(w);
+    await prisma.auditLog.deleteMany(w);
+    await prisma.stockMovement.deleteMany(w);
+    await prisma.returnItem.deleteMany(w);
+    await prisma.return.deleteMany(w);
+    await prisma.deliveryMutation.deleteMany(w);
+    await prisma.invoicePayment.deleteMany(w);
+    await prisma.invoiceItem.deleteMany(w);
+    await prisma.invoice.deleteMany(w);
+    await prisma.orderRevision.deleteMany(w);
+    await prisma.orderItem.deleteMany(w);
+    await prisma.order.deleteMany(w);
+    await prisma.customer.deleteMany(w);
+    await prisma.product.deleteMany(w);
+    await prisma.policyValue.deleteMany(w);
+    await prisma.user.deleteMany(w);
+    await prisma.tenant.delete({ where: { id: tenantId } });
+  }
+
+  /**
+   * A DELIVERED office sale (no route) of 10 x A at $5, its SENT invoice billing every line, and the create settle's SALE
+   * rows through the one writer. Variants:
+   *  - `on`: the switch (default on);
+   *  - `dA`: A's delivered figure (default 10, with an office DELIVERED row); 0 = a legacy line with no figure and no row;
+   *  - `qA`: A's quantity (default 10); with `dA` above it, an over-delivered line (a later cut below what left);
+   *  - `partial`: the order is PARTIALLY_DELIVERED and a line delivered short of its qty is PARTIAL;
+   *  - `withB`: a second line, 5 x B at $4, delivered `withB.d` (an office row when d > 0);
+   *  - `paid`: a CASH payment on the invoice.
+   */
+  async function seed(
+    opts: {
+      on?: boolean;
+      dA?: number;
+      qA?: number;
+      partial?: boolean;
+      withB?: { d: number };
+      paid?: number;
+      /** R-738: no invoice rows at all (an invoiced order whose invoice was deleted): the never-invoiced refund branch */
+      noInvoice?: boolean;
+      /** R-812: a second line of product A (its own qty, delivered and unit price), after line A */
+      secondLineA?: { q: number; d: number; price: number };
+    } = {},
+  ) {
+    tenantSeq += 1;
+    const slug = assertTestTenant(`qa-if1s2-${RUN}-${tenantSeq}`, "invoice-led-edit.db.spec.ts");
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: `if1s2 ${slug}` } })).id;
+    createdTenantIds.push(tenantId);
+    if (opts.on !== false) switchOn.add(tenantId);
+    const user = async (tag: string, role: string) =>
+      (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-${slug}@example.invalid`,
+            username: `${tag}-${slug}`,
+            role: role as any,
+            tenantId,
+          },
+        })
+      ).id;
+    const buyer = await user("c", "CUSTOMER");
+    const users = {
+      TENANT_ADMIN: await user("a", "TENANT_ADMIN"),
+      OPERATOR: await user("o", "OPERATOR"),
+      DRIVER: await user("d", "DRIVER"),
+    };
+    const customer = await prisma.customer.create({
+      data: { userId: buyer, businessName: "Acme Retail", contactName: "Tester", tenantId },
+    });
+    const product = (tag: string, price: number, stock: number) =>
+      prisma.product.create({
+        data: {
+          name: `${tag} ${slug}`,
+          unit: "ea",
+          pricePerUnit: price,
+          currentStock: stock,
+          tenantId,
+        },
+      });
+    const pA = await product("A", 5, 100);
+    const pB = await product("B", 4, 50);
+    const pC = await product("C", 5, 40);
+    const dA = opts.dA ?? 10;
+    const lines = [
+      { product: pA, qty: opts.qA ?? 10, price: 5, d: dA },
+      ...(opts.secondLineA
+        ? [
+            {
+              product: pA,
+              qty: opts.secondLineA.q,
+              price: opts.secondLineA.price,
+              d: opts.secondLineA.d,
+            },
+          ]
+        : []),
+      ...(opts.withB ? [{ product: pB, qty: 5, price: 4, d: opts.withB.d }] : []),
+    ];
+    const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
+    const order = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        status: opts.partial ? "PARTIALLY_DELIVERED" : "DELIVERED",
+        subtotal: total,
+        total,
+        tenantId,
+      },
+    });
+    const items: { id: string }[] = [];
+    for (const l of lines) {
+      const li = await prisma.orderItem.create({
+        data: {
+          tenantId,
+          orderId: order.id,
+          productId: l.product.id,
+          status: opts.partial && l.d < l.qty ? "PARTIAL" : "DELIVERED",
+          qty: l.qty,
+          deliveredQty: l.d,
+          invoicedQty: opts.noInvoice ? 0 : l.qty,
+          unitPrice: l.price,
+          subtotal: l.qty * l.price,
+        },
+      });
+      items.push(li);
+      if (l.d > 0)
+        await prisma.deliveryMutation.create({
+          data: {
+            tenantId,
+            orderId: order.id,
+            orderItemId: li.id,
+            productId: l.product.id,
+            routeRunStopId: null,
+            driverId: null,
+            type: "DELIVERED",
+            quantityDelivered: l.d,
+            note: OFFICE_MARKED_NOTE,
+          },
+        });
+    }
+    await tenantCtx.run(tenantId, () =>
+      prisma.$transaction((tx) =>
+        applyStockMovements(
+          tx,
+          tenantId,
+          lines.map((l) => ({
+            productId: l.product.id,
+            type: MovementType.SALE,
+            quantity: -Math.max(l.qty, l.d), // booked = max(qty, delivered), as the engine books it
+            reference: orderStockReference(order.id),
+            notes: "CREATE",
+          })),
+        ),
+      ),
+    );
+    const invoice = opts.noInvoice
+      ? null
+      : await prisma.invoice.create({
+          data: {
+            tenantId,
+            customerId: customer.id,
+            orderId: order.id,
+            invoiceNumber: `INV-IF1S2-${RUN}-${tenantSeq}`,
+            status: "SENT",
+            subtotal: total,
+            total,
+            items: {
+              create: lines.map((l, k) => ({
+                tenantId,
+                orderItemId: items[k].id,
+                productId: l.product.id,
+                description: l.product.name,
+                qty: l.qty,
+                unitPrice: l.price,
+                subtotal: l.qty * l.price,
+              })),
+            } as any,
+          },
+        });
+    if (opts.paid && invoice)
+      await prisma.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: invoice.id,
+          amount: opts.paid.toFixed(2),
+          method: "CASH",
+          status: "PAID",
+        } as any,
+      });
+    const principal = (role: keyof typeof users): JwtPayload =>
+      ({
+        sub: users[role],
+        username: `${role.toLowerCase()}-${slug}`,
+        role,
+        status: "ACTIVE",
+        forcePasswordChange: false,
+        tenantId,
+        tenantSlug: slug,
+      }) as JwtPayload;
+    const baseline = await prisma.stockMovement.count({ where: { tenantId } });
+    return {
+      tenantId,
+      order,
+      lineA: items[0],
+      lineB: items[1],
+      invoice,
+      pA,
+      pB,
+      pC,
+      users,
+      principal,
+      baseline,
+    };
+  }
+  type Seeded = Awaited<ReturnType<typeof seed>>;
+
+  const edit = (s: Seeded, items: unknown[], role: "TENANT_ADMIN" | "OPERATOR" = "TENANT_ADMIN") =>
+    tenantCtx.run(s.tenantId, () =>
+      orders.updateOrderItems(s.order.id, { replaceAll: false, items }, s.principal(role)),
+    );
+  /** Every stock row written since the seed (the create settle's rows excluded). */
+  const newRows = async (s: Seeded) =>
+    (
+      await prisma.stockMovement.findMany({
+        where: { tenantId: s.tenantId },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      })
+    ).slice(s.baseline);
+  const onHand = async (productId: string) =>
+    Number((await prisma.product.findUniqueOrThrow({ where: { id: productId } })).currentStock);
+  const lineOf = (id: string) => prisma.orderItem.findUniqueOrThrow({ where: { id } });
+  const invoiceQtyOf = async (s: Seeded, productId: string) =>
+    (await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice!.id, productId } })).reduce(
+      (sum, it) => sum + Number(it.qty),
+      0,
+    );
+
+  /** Σ SALE rows of `ORDER:<orderId>` per product = -Σ max(qty, deliveredQty) over the order's lines (pieces: no packs here). */
+  async function expectParity(s: Seeded) {
+    const lines = await prisma.orderItem.findMany({ where: { orderId: s.order.id } });
+    const sales = await prisma.stockMovement.findMany({
+      where: { tenantId: s.tenantId, reference: orderStockReference(s.order.id), type: "SALE" },
+    });
+    const products = new Set([...lines.map((l) => l.productId!), ...sales.map((m) => m.productId)]);
+    for (const p of products) {
+      const booked = lines
+        .filter((l) => l.productId === p)
+        .reduce((sum, l) => sum + Math.max(Number(l.qty), Number(l.deliveredQty ?? 0)), 0);
+      const sold = sales
+        .filter((m) => m.productId === p)
+        .reduce((sum, m) => sum + Number(m.quantity), 0);
+      expect({ product: p, sold }).toEqual({ product: p, sold: 0 - booked }); // 0 - 0 is 0, never -0
+    }
+  }
+  /** The same request again: whatever it answers, it moves nothing and parity still holds. */
+  async function expectReplayMovesNothing(s: Seeded, items: unknown[], role?: "TENANT_ADMIN") {
+    const before = (await newRows(s)).length;
+    await edit(s, items, role).catch(() => undefined);
+    expect((await newRows(s)).length).toBe(before);
+    await expectParity(s);
+  }
+  const conflictCode = (code: string) =>
+    expect.objectContaining({ status: 409, response: expect.objectContaining({ code }) });
+
+  // --- kept / came back on a cut -------------------------------------------------------------------------------------
+
+  it("shipped 10, bill 8, kept: 200, 0 stock rows, qty 8, delivered 10, on-hand 90, invoice restated to 8 in the tx", async () => {
+    const s = await seed();
+    const items = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, items); // today: 409 LINE_ALREADY_DELIVERED
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 10 });
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
+    expect({ status: inv.status, total: Number(inv.total) }).toEqual({ status: "SENT", total: 40 });
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("shipped 10, bill 8, came back (admin): one SALE row of +2, delivered 8, order.line-corrected, on-hand 92", async () => {
+    const s = await seed();
+    const items = [{ id: s.lineA.id, qty: 8, correctDelivered: true }];
+    await edit(s, items); // today: 409 (REOPEN_FIRST copy)
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 },
+    ]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(8);
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(
+      await prisma.auditLog.count({
+        where: { tenantId: s.tenantId, action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED },
+      }),
+    ).toBe(1);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  // B1590 (decision 2026-12-02, O1): a came-back cut after a kept cut returns only the cut pieces; the kept 2 stay out.
+  const lineCorrectedDeltas = async (s: Seeded) =>
+    (
+      await prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED },
+        orderBy: { createdAt: "asc" },
+      })
+    ).map((r) => (r.meta as any).stockDeltaPieces);
+  const officeRowsOf = async (s: Seeded) =>
+    (await prisma.deliveryMutation.findMany({ where: { orderItemId: s.lineA.id } })).reduce(
+      (sum, m) => sum + Number(m.quantityDelivered ?? 0),
+      0,
+    );
+
+  it("REG-B1590: shipped 10, kept to 8, then came back to 6: one SALE row of +2, delivered 8, office rows 8, on-hand 92, invoice bills 6, replay moves nothing", async () => {
+    const s = await seed();
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    const items = [{ id: s.lineA.id, qty: 6, correctDelivered: true }];
+    await edit(s, items);
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 }, // wrong value: q 4
+    ]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 6, d: 8 }); // wrong value: d 6
+    expect(await officeRowsOf(s)).toBe(8);
+    expect(await onHand(s.pA.id)).toBe(92); // wrong value: 94
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(6);
+    expect(await lineCorrectedDeltas(s)).toEqual([2]); // wrong value: [4]
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("REG-B1590 pin: kept to 8, then the line taken off with deliveredTo 0: one +10 row, delivered 0", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    await edit(s, [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }]);
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 10 },
+    ]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(0);
+    expect(await onHand(s.pA.id)).toBe(100);
+    expect(await lineCorrectedDeltas(s)).toEqual([10]);
+    await expectParity(s);
+  }, 90_000);
+
+  it("guard: shipped 10, cut to 8 with neither mark: 409, 0 rows (old clients)", async () => {
+    const s = await seed();
+    await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
+      conflictCode("LINE_ALREADY_DELIVERED"),
+    );
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  it("guard: came back sent by a caller who may not restock (operator): 409, never a +2 row", async () => {
+    const s = await seed();
+    await expect(
+      edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }], "OPERATOR"),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- IF-2c (R-1158): who may correct an invoice-led sale follows the tenant's issued-invoice edit policy ----------------
+
+  /** The tenant's `invoicing.issuedEditBy` row, and the operator's switched-off permission groups. */
+  async function issuedEditBy(s: Seeded, value: "admins-and-finance", deniedGroups: string[] = []) {
+    await prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value,
+        reason: "IF-2c spec",
+      },
+    });
+    await prisma.user.update({
+      where: { id: s.users.OPERATOR },
+      data: { deniedPermissionGroups: deniedGroups as any },
+    });
+  }
+
+  it("R-1158: admins-and-finance, operator holding Finance: kept cut 10 to 8 is 200, qty 8, invoice 8, 0 stock rows", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance");
+    const items = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, items, "OPERATOR"); // before the fix: 409 (LOCKED ROLE: the admin-only predicate)
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 10 });
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+  }, 90_000);
+
+  it("R-1158: admins-and-finance, operator holding Finance: the order read says CORRECT, as the admin's does", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance");
+    const modeAs = async (role: "TENANT_ADMIN" | "OPERATOR") => {
+      const o: any = await tenantCtx.run(s.tenantId, () =>
+        orders.findOne(s.order.id, s.principal(role)),
+      );
+      return o.lineItems.find((l: { id: string }) => l.id === s.lineA.id).lineEditMode;
+    };
+    expect({ admin: await modeAs("TENANT_ADMIN"), op: await modeAs("OPERATOR") }).toEqual({
+      admin: "CORRECT",
+      op: "CORRECT",
+    }); // before the fix: op LOCKED
+  }, 90_000);
+
+  it("R-1158 guard: admins-and-finance, operator with Finance switched off: 409, 0 rows", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance", ["FINANCE"]);
+    await expect(
+      edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }], "OPERATOR"),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  it("guard: kept and came back on one entry is a 400, nothing written", async () => {
+    const s = await seed();
+    await expect(
+      edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true, correctDelivered: true }]),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await newRows(s)).toEqual([]);
+  }, 90_000);
+
+  // --- removals and swaps --------------------------------------------------------------------------------------------
+
+  it("shipped line removed, kept: 0 rows, on-hand 90, the line stays live at 0 with delivered 10, the invoice has no such line", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    const items = [{ id: s.lineA.id, action: "CANCEL", billOnly: true }];
+    await edit(s, items); // today: 409 "can't be removed"
+    expect(await newRows(s)).toEqual([]); // wrong value after the build: +10
+    expect(await onHand(s.pA.id)).toBe(90);
+    const a = await lineOf(s.lineA.id);
+    expect({ status: a.status, qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({
+      status: "DELIVERED",
+      qty: 0,
+      d: 10,
+    });
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(0);
+    expect(
+      await prisma.invoiceItem.count({ where: { invoiceId: s.invoice!.id, productId: s.pA.id } }),
+    ).toBe(0);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("shipped line removed, came back: one +10 row, delivered 0", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    const items = [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }];
+    await edit(s, items); // today: 409
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, q: 10 },
+    ]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(0);
+    expect(await onHand(s.pA.id)).toBe(100);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("swap A to C on a shipped line, came back: one +10 A row and one -10 C row in one transaction", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    const items = [
+      { id: s.lineA.id, action: "CANCEL", deliveredTo: 0 },
+      { productId: s.pC.id, qty: 10, unitPrice: 5 },
+    ];
+    await edit(s, items); // today: 409
+    const rows = await newRows(s);
+    expect(
+      rows.map((r) => ({ p: r.productId, q: Number(r.quantity) })).sort((x, y) => x.q - y.q),
+    ).toEqual([
+      { p: s.pC.id, q: -10 },
+      { p: s.pA.id, q: 10 },
+    ]); // wrong value: only one of them
+    expect({ a: await onHand(s.pA.id), c: await onHand(s.pC.id) }).toEqual({ a: 100, c: 30 });
+    await expectParity(s);
+  }, 90_000);
+
+  it("guard: shipped 10 raised to 12 (came back mark): SALE total -12 for A", async () => {
+    const s = await seed();
+    const items = [{ id: s.lineA.id, qty: 12, correctDelivered: true }];
+    await edit(s, items);
+    expect(await onHand(s.pA.id)).toBe(88);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(12);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  // --- a DELIVERED line with no delivered figure (B1063 shape), beside the lock-class case (R-680 N3) -----------------
+
+  it("delivered-0 (a): no line has a delivered figure, cut 10 to 8: 409 ORDER_DELIVERY_QUANTITIES_MISSING, 0 rows", async () => {
+    const s = await seed({ dA: 0 });
+    await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
+      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+    ); // wrong value: 200 with a +2 row
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  it("delivered-0 (b): A delivered, B has delivered 0, cut B 5 to 3: 409 ORDER_DELIVERY_QUANTITIES_MISSING, 0 rows", async () => {
+    const s = await seed({ withB: { d: 0 } });
+    await expect(edit(s, [{ id: s.lineB!.id, qty: 3 }])).rejects.toEqual(
+      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+    ); // wrong values: 200 with a +2 row (B1063), or 409 ORDER_CHANGED_DURING_EDIT
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- R-681: the lock class follows the decider -----------------------------------------------------------------------
+
+  it("R-681: an unrelated line add on an invoice-led DELIVERED order that holds a delivered line (admin): 200, one SALE -3 row", async () => {
+    const s = await seed();
+    const items = [{ productId: s.pC.id, qty: 3, unitPrice: 5 }];
+    await edit(s, items); // after PR 1: 409 ORDER_CHANGED_DURING_EDIT
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pC.id, type: "SALE", q: -3 },
+    ]);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- money guard ------------------------------------------------------------------------------------------------------
+
+  it("guard: a kept cut that takes the total below the amount paid: 409 ORDER_EDIT_WOULD_OVERPAY, 0 stock rows", async () => {
+    const s = await seed({ paid: 50 });
+    await expect(edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }])).rejects.toEqual(
+      conflictCode("ORDER_EDIT_WOULD_OVERPAY"),
+    );
+    expect(await newRows(s)).toEqual([]);
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(10);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- switch off: master's answer --------------------------------------------------------------------------------------
+
+  it("switch off: kept, came back, kept removal and came-back removal each get master's 409, 0 rows", async () => {
+    const s = await seed({ on: false, withB: { d: 5 } });
+    for (const items of [
+      [{ id: s.lineA.id, qty: 8, billOnly: true }],
+      [{ id: s.lineA.id, qty: 8, correctDelivered: true }],
+      [{ id: s.lineA.id, action: "CANCEL", billOnly: true }],
+      [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }],
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(edit(s, items)).rejects.toEqual(conflictCode("LINE_ALREADY_DELIVERED"));
+    }
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  it("switch off: an unrelated line add on a DELIVERED order still books its own SALE row only (master)", async () => {
+    const s = await seed({ on: false });
+    await edit(s, [{ productId: s.pC.id, qty: 3, unitPrice: 5 }]);
+    expect((await newRows(s)).map((r) => ({ p: r.productId, q: Number(r.quantity) }))).toEqual([
+      { p: s.pC.id, q: -3 },
+    ]);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- amendment (followups.md:38): the return cap and the never-billed gap read deliveredQty ---------------------------
+
+  /** A truck (DRIVER-created) STANDARD return of `qty` x A, approved and received with restock. */
+  async function truckReturn(s: Seeded, qty: number) {
+    const created: any = await tenantCtx.run(s.tenantId, () =>
+      returnsService.create(
+        { orderId: s.order.id, reason: "EXCESS_ORDER", items: [{ productId: s.pA.id, qty }] },
+        s.users.DRIVER,
+        "DRIVER",
+      ),
+    );
+    await tenantCtx.run(s.tenantId, () => returnsService.approve(created.id));
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.receive(created.id, s.users.OPERATOR, { restock: true }),
+    );
+    const item: any = await prisma.returnItem.findFirstOrThrow({ where: { returnId: created.id } });
+    const estimate = Number(
+      ((await tenantCtx.run(s.tenantId, () => returnsService.findOne(created.id))) as any)
+        .refundEstimate ?? 0,
+    );
+    return { neverBilled: Number(item.neverBilledQty ?? 0), estimate };
+  }
+  const returnedOf = async (s: Seeded) =>
+    (
+      await prisma.stockMovement.findMany({
+        where: { tenantId: s.tenantId, productId: s.pA.id, type: MovementType.RETURN },
+      })
+    ).reduce((sum, r) => sum + Number(r.quantity), 0);
+
+  it("amendment: a shipped line billed down 10 to 0 (kept), then a truck return of 10: taken, stock +10, all never-billed, refund 0", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await edit(s, [{ id: s.lineA.id, action: "CANCEL", billOnly: true }]);
+    const r = await truckReturn(s, 10); // wrong value: 409 / 400 (the cap reads the billed qty 0)
+    expect(await returnedOf(s)).toBe(10);
+    expect(await onHand(s.pA.id)).toBe(100);
+    expect(r).toEqual({ neverBilled: 10, estimate: 0 }); // wrong value: refund 10 pieces (50.00)
+  }, 90_000);
+
+  it("REG-B1590: after kept 8 then came back 6, a truck return of 2 is all never-billed and refunds 0.00", async () => {
+    const s = await seed();
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    await edit(s, [{ id: s.lineA.id, qty: 6, correctDelivered: true }]);
+    const r = await truckReturn(s, 2);
+    expect(await returnedOf(s)).toBe(2);
+    expect(await onHand(s.pA.id)).toBe(94); // 92 after the came-back cut, +2 returned
+    expect(r).toEqual({ neverBilled: 2, estimate: 0 }); // wrong value: neverBilled 0
+  }, 90_000);
+
+  it("amendment mirror: billed 10, truck return of 10: nothing never-billed, refund 10 pieces (50.00)", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    const r = await truckReturn(s, 10);
+    expect(await returnedOf(s)).toBe(10);
+    expect(r).toEqual({ neverBilled: 0, estimate: 50 });
+  }, 90_000);
+
+  // --- Amendment 1 pins (R-731): the switch-off over-delivered line, partial delivery, the void step -------------------
+
+  /** An office (OPERATOR-created) STANDARD return of `qty` x A, approved and received with restock: billed first. */
+  async function officeReturn(s: Seeded, qty: number) {
+    const created: any = await tenantCtx.run(s.tenantId, () =>
+      returnsService.create(
+        { orderId: s.order.id, reason: "EXCESS_ORDER", items: [{ productId: s.pA.id, qty }] },
+        s.users.OPERATOR,
+        "OPERATOR",
+      ),
+    );
+    await tenantCtx.run(s.tenantId, () => returnsService.approve(created.id));
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.receive(created.id, s.users.OPERATOR, { restock: true }),
+    );
+    const item: any = await prisma.returnItem.findFirstOrThrow({ where: { returnId: created.id } });
+    const estimate = Number(
+      ((await tenantCtx.run(s.tenantId, () => returnsService.findOne(created.id))) as any)
+        .refundEstimate ?? 0,
+    );
+    return { neverBilled: Number(item.neverBilledQty ?? 0), estimate };
+  }
+
+  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: a truck return of 3 is taken (stock +3), never-billed first: 2 never billed, refund 1 piece (5.00)", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4 });
+    const r = await truckReturn(s, 3); // master: 400 (the cap read qty 2)
+    expect(await returnedOf(s)).toBe(3);
+    expect(r).toEqual({ neverBilled: 2, estimate: 5 });
+  }, 90_000);
+
+  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: an office return of 3 is taken (stock +3), billed first: refund never above the 2 billed pieces (10.00)", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4 });
+    const r = await officeReturn(s, 3); // master: 400 (the cap read qty 2)
+    expect(await returnedOf(s)).toBe(3);
+    expect(r).toEqual({ neverBilled: 0, estimate: 10 }); // wrong value: 15.00 (a refund for a piece nobody paid for)
+  }, 90_000);
+
+  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: a return of 5 is a 400, no RETURN row", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4 });
+    await expect(truckReturn(s, 5)).rejects.toMatchObject({ status: 400 });
+    expect(await returnedOf(s)).toBe(0);
+  }, 90_000);
+
+  // --- Amendment 2 (decision record, 12-02): the never-invoiced refund pool. Prior = the order's STANDARD returns with refund
+  // evidence (REFUNDED, or a credit note link, or refundedAt), replayed in refund order through one engine; exhaustion is a 400
+  // RETURN_ALREADY_REFUNDED and the return stays RECEIVED. Cases are numbered as in the record.
+
+  /** A STANDARD return of `qty` x A created by `role` (PENDING); its id. `orderItemId` names the line (absent = pooled). */
+  async function createdReturn(
+    s: Seeded,
+    qty: number,
+    role: "OPERATOR" | "DRIVER",
+    orderItemId?: string,
+  ) {
+    const created: any = await tenantCtx.run(s.tenantId, () =>
+      returnsService.create(
+        {
+          orderId: s.order.id,
+          reason: "EXCESS_ORDER",
+          items: [{ productId: s.pA.id, qty, ...(orderItemId ? { orderItemId } : {}) }],
+        },
+        s.users[role],
+        role,
+      ),
+    );
+    return created.id as string;
+  }
+  /** Approves and receives (restock) a created return. */
+  async function receiveIt(s: Seeded, returnId: string) {
+    await tenantCtx.run(s.tenantId, () => returnsService.approve(returnId));
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.receive(returnId, s.users.OPERATOR, { restock: true }),
+    );
+    return returnId;
+  }
+  const receivedReturn = async (
+    s: Seeded,
+    qty: number,
+    role: "OPERATOR" | "DRIVER",
+    orderItemId?: string,
+  ) => receiveIt(s, await createdReturn(s, qty, role, orderItemId));
+  /** Refunds a received return as store credit; the claimed Return.refundAmount. */
+  async function refundOf(s: Seeded, returnId: string, dto: any = { method: "CREDIT_NOTE" }) {
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.processRefund(returnId, dto, s.principal("TENANT_ADMIN")),
+    );
+    const row: any = await prisma.return.findUniqueOrThrow({ where: { id: returnId } });
+    return Number(row.refundAmount ?? 0);
+  }
+  /** Rule 6: the refund is refused 400 RETURN_ALREADY_REFUNDED and the return stays RECEIVED, with no claim and no note. */
+  async function expectRefused(s: Seeded, returnId: string) {
+    const err: any = await tenantCtx
+      .run(s.tenantId, () =>
+        returnsService.processRefund(
+          returnId,
+          { method: "CREDIT_NOTE" } as any,
+          s.principal("TENANT_ADMIN"),
+        ),
+      )
+      .then(() => undefined)
+      .catch((e) => e);
+    expect(err?.getStatus?.()).toBe(400);
+    expect(err.getResponse()).toMatchObject({ code: "RETURN_ALREADY_REFUNDED" });
+    expect(String(err.getResponse().message)).not.toMatch(/cancel/i);
+    const row: any = await prisma.return.findUniqueOrThrow({ where: { id: returnId } });
+    expect({
+      status: row.status,
+      creditNoteId: row.creditNoteId,
+      refundAmount: row.refundAmount,
+    }).toEqual({
+      status: "RECEIVED",
+      creditNoteId: null,
+      refundAmount: null,
+    });
+  }
+  const estimateOf = async (s: Seeded, returnId: string) => {
+    const r: any = await tenantCtx.run(s.tenantId, () => returnsService.findOne(returnId));
+    return { estimate: Number(r.refundEstimate ?? 0), reason: r.refundEstimateReason ?? null };
+  };
+  const neverInvoiced = (dA = 4) => seed({ on: false, qA: 2, dA, noInvoice: true });
+
+  it("case 3: never invoiced A {q2, d4} at 5.00: office 2 refunded 10.00, then office 2 is refused RETURN_ALREADY_REFUNDED (wrong value: 10.00, 20.00 in all)", async () => {
+    const s = await neverInvoiced();
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
+    const second = await receivedReturn(s, 2, "OPERATOR");
+    expect(await estimateOf(s, second)).toEqual({ estimate: 0, reason: "ALREADY_REFUNDED" });
+    await expectRefused(s, second);
+    expect(await returnedOf(s)).toBe(4);
+  }, 90_000);
+
+  it("R-738 kept: a truck return of 2 (never billed, 0.00), then an office return of 2: 10.00", async () => {
+    const s = await neverInvoiced();
+    expect(await refundOf(s, await receivedReturn(s, 2, "DRIVER"))).toBe(0);
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
+  }, 90_000);
+
+  it("case 4: office 1 then 3: 5.00, 5.00; in reverse refund order (3 first): 10.00, then 1 is refused", async () => {
+    const s = await neverInvoiced();
+    expect(await refundOf(s, await receivedReturn(s, 1, "OPERATOR"))).toBe(5);
+    expect(await refundOf(s, await receivedReturn(s, 3, "OPERATOR"))).toBe(5); // wrong value: 10.00 (15.00 in all)
+    const t = await neverInvoiced();
+    const one = await receivedReturn(t, 1, "OPERATOR");
+    const three = await receivedReturn(t, 3, "OPERATOR");
+    expect(await refundOf(t, three)).toBe(10);
+    await expectRefused(t, one);
+  }, 90_000);
+
+  it("case 15 (supersedes the created-before pin): two office returns of 2 received, the LATER one refunded first: 10.00, then the earlier one is refused", async () => {
+    const s = await neverInvoiced();
+    const first = await receivedReturn(s, 2, "OPERATOR");
+    const second = await receivedReturn(s, 2, "OPERATOR");
+    expect(await refundOf(s, second)).toBe(10); // wrong value (created-before, eb1e1f37c1): 0.00
+    await expectRefused(s, first);
+  }, 90_000);
+
+  it("case 5: an earlier PENDING return reserves nothing: R2 refunded 10.00 (wrong value: 0.00), then R1 received is refused", async () => {
+    const s = await neverInvoiced();
+    const r1 = await createdReturn(s, 2, "OPERATOR");
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
+    await receiveIt(s, r1);
+    await expectRefused(s, r1);
+  }, 90_000);
+
+  it("case 6: a truck return created first and not received reserves nothing: office 2 refunded 10.00; once received (2 never billed) it closes at 0.00", async () => {
+    const s = await neverInvoiced();
+    const truck = await createdReturn(s, 2, "DRIVER");
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10); // wrong value: 0.00
+    await receiveIt(s, truck);
+    expect(
+      Number(
+        (await prisma.returnItem.findFirstOrThrow({ where: { returnId: truck } })).neverBilledQty,
+      ),
+    ).toBe(2);
+    expect(await refundOf(s, truck)).toBe(0);
+    expect((await prisma.return.findUniqueOrThrow({ where: { id: truck } })).status).toBe(
+      "REFUNDED",
+    );
+  }, 90_000);
+
+  it("case 12 (RT4): a legacy PROCESSED return with a credit note link counts: a new return of 2 on A {q2, d4} is refused (wrong value by status only: 10.00)", async () => {
+    const s = await neverInvoiced(); // d4: the create cap must admit the second return; 2 billed at 5.00 = 10.00
+    const legacy = await receivedReturn(s, 2, "OPERATOR");
+    await prisma.return.update({
+      where: { id: legacy },
+      data: { status: "PROCESSED", creditNoteId: randomUUID(), refundAmount: 10 },
+    });
+    await expectRefused(s, await receivedReturn(s, 2, "OPERATOR"));
+  }, 90_000);
+
+  it("case 13: REJECTED, CANCELLED, PENDING, RECEIVED and a PROCESSED row with no evidence hold nothing: a return of 2 refunds 10.00", async () => {
+    const s = await neverInvoiced(10);
+    const rejected = await createdReturn(s, 2, "OPERATOR");
+    await tenantCtx.run(s.tenantId, () => returnsService.reject(rejected));
+    const cancelled = await createdReturn(s, 2, "OPERATOR");
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.cancel(cancelled, s.principal("TENANT_ADMIN")),
+    );
+    await createdReturn(s, 2, "OPERATOR"); // PENDING
+    await receivedReturn(s, 2, "OPERATOR"); // RECEIVED
+    const processed = await receivedReturn(s, 2, "OPERATOR");
+    await prisma.return.update({ where: { id: processed }, data: { status: "PROCESSED" } });
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
+  }, 90_000);
+
+  it("case 13: a REFUNDED return with a null refundedAt counts; an EXTERNAL_REFUND counts", async () => {
+    const s = await neverInvoiced();
+    const r1 = await receivedReturn(s, 2, "OPERATOR");
+    expect(await refundOf(s, r1)).toBe(10);
+    await prisma.return.update({ where: { id: r1 }, data: { refundedAt: null } });
+    await expectRefused(s, await receivedReturn(s, 2, "OPERATOR"));
+    // An EXTERNAL_REFUND row: a recorded refund of a never-invoiced order is refused today by the paid-in-full gate (SA-740r2),
+    // so the row is a legacy one, written as the claim writes it (REFUNDED, refundedAt, no credit note link)
+    const t = await neverInvoiced();
+    const e1 = await receivedReturn(t, 2, "OPERATOR");
+    await prisma.return.update({
+      where: { id: e1 },
+      data: {
+        status: "REFUNDED",
+        refundMethod: "EXTERNAL_REFUND",
+        refundedAt: new Date(),
+        refundAmount: 10,
+      },
+    });
+    await expectRefused(t, await receivedReturn(t, 2, "OPERATOR"));
+  }, 90_000);
+
+  // --- R-812 MAJOR (mac-4, executed probe): cases 1 and 2. Never invoiced, A on two lines: line 1 {qty 2, delivered 4} at 5.00
+  // (10.00), line 2 {qty 2, delivered 2} at 7.00 (14.00).
+  const twoLines = () =>
+    seed({ on: false, qA: 2, dA: 4, noInvoice: true, secondLineA: { q: 2, d: 2, price: 7 } });
+
+  it("case 1 (R-812): a line-1 return of 4 (10.00), then a line-2 return of 2: 14.00; each detail counts only what was refunded before it", async () => {
+    const s = await twoLines();
+    const first = await receivedReturn(s, 4, "OPERATOR", s.lineA.id);
+    expect(await refundOf(s, first)).toBe(10);
+    const second = await receivedReturn(s, 2, "OPERATOR", s.lineB!.id);
+    // wrong value (eb1e1f37c1): 0.00, closed REFUNDED with no credit note (the pool lost the 4, not the 2 line 1 billed)
+    expect(await refundOf(s, second)).toBe(14);
+    expect((await estimateOf(s, first)).estimate).toBe(10);
+    expect((await estimateOf(s, second)).estimate).toBe(14);
+  }, 90_000);
+
+  it("case 2: the other order: a line-2 return of 2 (14.00), then a line-1 return of 4: 10.00", async () => {
+    const s = await twoLines();
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR", s.lineB!.id))).toBe(14);
+    expect(await refundOf(s, await receivedReturn(s, 4, "OPERATOR", s.lineA.id))).toBe(10);
+  }, 90_000);
+
+  it("R-731 minor 1: PARTIALLY_DELIVERED 10 / delivered 6, kept cut to 8: one +2 row, delivered stays 6, replay moves nothing", async () => {
+    const s = await seed({ partial: true, dA: 6 });
+    const items = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, items);
+    expect(
+      (await newRows(s)).map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) })),
+    ).toEqual([{ p: s.pA.id, type: "SALE", q: 2 }]); // booked 10 -> 8: only the 2 that never left come back
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 6 });
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("R-731 minor 2: kept take-off of the only billed line goes to the void step: 409 ORDER_EDIT_EMPTIES_INVOICE, 0 rows", async () => {
+    const s = await seed();
+    await expect(edit(s, [{ id: s.lineA.id, action: "CANCEL", billOnly: true }])).rejects.toEqual(
+      conflictCode("ORDER_EDIT_EMPTIES_INVOICE"),
+    ); // wrong value: 200 and an invoice billing nothing
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ status: a.status, qty: Number(a.qty) }).toEqual({ status: "DELIVERED", qty: 10 });
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
+    await expectParity(s);
+  }, 90_000);
+});

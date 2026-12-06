@@ -285,9 +285,19 @@ export async function sampleMachineLoad({
   return { cpuPct, memPct: total > 0 ? Math.round(((total - free) / total) * 1000) / 10 : 0 };
 }
 
-/** A (live, heartbeating) holder that has held its slot longer than the hold cap. */
-export function holderOverCap(holder, now, maxHoldMs) {
-  return Boolean(holder) && now - holder.startedAt > maxHoldMs;
+/**
+ * The hold cap a holder is judged by: the one its own lock entry records (a job that raised
+ * RF_HEAVY_SLOT_MAX_HOLD_MIN, like graph-refresh's full run), else the reader's. Judging a raised-cap holder by
+ * the reader's 90 min default made every waiter give up on a healthy 3 h build (R-1353).
+ */
+export function holderCapMs(holder, maxHoldMs) {
+  const own = Number(holder?.maxHoldMs);
+  return Number.isFinite(own) && own > 0 ? own : maxHoldMs;
+}
+
+/** A (live, heartbeating) holder that has held its slot longer than its hold cap plus `graceMs`. */
+export function holderOverCap(holder, now, maxHoldMs, graceMs = 0) {
+  return Boolean(holder) && now - holder.startedAt > holderCapMs(holder, maxHoldMs) + graceMs;
 }
 
 /** A positive-number env knob in ms (test-only timing knobs), else the default. */
@@ -434,11 +444,36 @@ const GIT_VALUE_OPTS = new Set([
   "--exec-path",
 ]);
 
+const API_WORKSPACES = new Set(["apps/api", "@routeflow/api"]);
+const API_RATCHET_RE = /(^|[\\/])check-types-ratchet\.mjs$/;
+
+/** True when npm args aim at the API workspace and nothing else (-w / --workspace / --prefix / -C, any form). */
+function apiOnlyNpm(list) {
+  let api = false;
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (a === "--") break;
+    if (a === "-ws" || a === "--workspaces" || a.startsWith("--workspaces=")) return false;
+    const m = /^(-w|--workspace|--prefix|-C)(?:=(.*))?$/.exec(a);
+    if (!m) continue;
+    const v = m[2] ?? list[++i];
+    const ws = String(v ?? "")
+      .replace(/\\/g, "/")
+      .replace(/^\.\//, "")
+      .replace(/\/+$/, "");
+    if (!API_WORKSPACES.has(ws)) return false;
+    api = true;
+  }
+  return api;
+}
+
 /**
  * A6 (infra review 2026-12-01): why `cmd args` runs WITHOUT a heavy slot, or null when it takes one. A `git push`
  * and a whole `npm run verify` take a verify seat and then their own slot inside (lock order: seat, then slot).
  * Wrapped in a slot they held it idle while their verify waited up to 60 min for a seat whose holders were queued
  * for that same slot; and the network part of a push never needs a slot.
+ * Mac 12-02: the API type ratchet (`npm run check-types` aimed at apps/api alone, or the ratchet script itself) waits
+ * for free RAM first and then takes its own slot; held in a slot around it, that RAM wait starved every queued job.
  */
 export function unslottedReason(cmd, args = []) {
   const c = String(cmd ?? "").trim();
@@ -447,6 +482,9 @@ export function unslottedReason(cmd, args = []) {
   const why = (what) =>
     `heavy-slot: "${what}" runs WITHOUT a slot: it takes a verify seat and then its own slot inside, and a slot ` +
     "held around it sat idle while it waited for a seat (A6, 12-01). Running it now.";
+  const whyApi = (what) =>
+    `heavy-slot: "${what}" runs WITHOUT a slot: the API ratchet waits for free RAM first and then takes its own slot, ` +
+    "and a slot held around it starved every queued job while it waited for RAM (Mac 12-02). Running it now.";
   if (base === "git") {
     for (let i = 0; i < list.length; i++) {
       if (!list[i].startsWith("-")) return list[i] === "push" ? why("git push") : null;
@@ -459,7 +497,14 @@ export function unslottedReason(cmd, args = []) {
     const verb = at < 0 ? "" : list[at].toLowerCase();
     if (verb !== "run" && verb !== "run-script") return null;
     const script = list.slice(at + 1).find((a) => !a.startsWith("-"));
-    return script === "verify" ? why("npm run verify") : null;
+    if (script === "verify") return why("npm run verify");
+    return script === "check-types" && apiOnlyNpm(list)
+      ? whyApi("npm run check-types -w apps/api")
+      : null;
+  }
+  if (base === "node") {
+    const file = list.find((a) => !a.startsWith("-"));
+    return file && API_RATCHET_RE.test(file) ? whyApi("node check-types-ratchet.mjs") : null;
   }
   if (/\s/.test(c)) {
     const words = c.split(/\s+/);
@@ -474,7 +519,7 @@ export function unslottedReason(cmd, args = []) {
       .filter(Boolean);
     for (let i = 0; i < w.length; i++) {
       const b = exeBase(w[i]);
-      if (b !== "git" && b !== "npm") continue;
+      if (b !== "git" && b !== "npm" && b !== "node") continue;
       const r = unslottedReason(w[i], w.slice(i + 1));
       if (r) return r;
     }
@@ -1192,6 +1237,7 @@ async function acquire(cfg, state) {
             heartbeatAt: startedAt,
             token,
             slot: free,
+            maxHoldMs: cfg.maxHoldMs, // waiters and status judge this holder by its own cap (R-1353)
             ...(freeGbBefore === undefined ? {} : { freeGbBefore }),
           };
           fs.writeSync(fd, JSON.stringify(lock));
@@ -1206,13 +1252,13 @@ async function acquire(cfg, state) {
       if (
         free < 0 &&
         snap.holders.length &&
-        snap.holders.every((h) => holderOverCap(h.entry, now, cfg.maxHoldMs + cfg.holdGraceMs))
+        snap.holders.every((h) => holderOverCap(h.entry, now, cfg.maxHoldMs, cfg.holdGraceMs))
       ) {
         const holder = snap.holders[0].entry;
         throw new HeavySlotTimeout(
           `heavy-slot: gave up waiting for a slot (position ${g.position} of ${g.total}); ` +
             `held by ${describeHolder(holder)} for ${((now - holder.startedAt) / 60_000).toFixed(1)} min, ` +
-            `over the ${(cfg.maxHoldMs / 60_000).toFixed(2)} min hold cap (RF_HEAVY_SLOT_MAX_HOLD_MIN) ` +
+            `over the ${(holderCapMs(holder, cfg.maxHoldMs) / 60_000).toFixed(2)} min hold cap (RF_HEAVY_SLOT_MAX_HOLD_MIN) ` +
             `and its ${(cfg.holdGraceMs / 60_000).toFixed(2)} min grace, while still heartbeating (wedged but alive?). Nothing was run. ` +
             `Check \`node scripts/heavy-slot.mjs status\`, then retry.`,
           holder,
@@ -1481,7 +1527,7 @@ export function formatStatus(
       `holder: ${e.label} on ${e.branch || "?"} — pid ${e.pid}, ${min(now - e.startedAt)} min, ` +
         `heartbeat ${Math.round((now - e.heartbeatAt) / 1000)}s ago (${h.name})` +
         (holderOverCap(e, now, maxHoldMs)
-          ? ` \u2014 OVER HOLD CAP (> ${(maxHoldMs / 60_000).toFixed(0)} min; the holder ends its job at the cap, waiters give up ${HOLD_GRACE_MS / 60_000} min later)`
+          ? ` \u2014 OVER HOLD CAP (> ${(holderCapMs(e, maxHoldMs) / 60_000).toFixed(0)} min; the holder ends its job at the cap, waiters give up ${HOLD_GRACE_MS / 60_000} min later)`
           : ""),
     );
   }

@@ -19,6 +19,7 @@ import { InlineReturnLinesDto } from "../../returns/dto/capture-inline-return.dt
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { MAX_UNIT_PRICE } from "@routeflow/pricing";
+import { UpdateFromOrderInvoiceBlockDto } from "../../invoices/dto/update-from-order.dto";
 
 class UpdateOrderItemDto {
   @IsOptional()
@@ -91,6 +92,17 @@ class UpdateOrderItemDto {
   @IsOptional()
   @IsIn([true])
   correctDelivered?: true;
+
+  /**
+   * IF-1S PR 2: the "kept" answer for a shipped line on an invoice-led sale. The customer keeps the goods and is billed
+   * less: `qty` may go below what was delivered (a take-off bills 0 and keeps the line live), `deliveredQty` never moves,
+   * so booked stays `max(qty, deliveredQty)` and no stock row is written. Honoured only where the line's decision is
+   * CORRECT or BILL_ONLY on an invoice-led sale; anywhere else the entry gets master's answer. Never with `correctDelivered`
+   * or `deliveredTo` (the "came back" answer), never with a substitution (`assertBillOnlyShape`, a 400).
+   */
+  @IsOptional()
+  @IsIn([true])
+  billOnly?: true;
 
   /**
    * Box/piece split for products with `unitsPerBox > 1`. When EITHER is
@@ -174,6 +186,15 @@ export class UpdateOrderItemsDto extends RestrictionAckDto {
   @IsOptional()
   @IsBoolean()
   ackSentRevert?: boolean;
+
+  /**
+   * B1659 C1b (amendments 3 and 4), STAFF only: bring the order's DRAFT invoice in step with this edit in the SAME
+   * transaction (the confirm), or price the choices without saving (`dryRun: true`, answered 200 and rolled back).
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => UpdateFromOrderInvoiceBlockDto)
+  invoiceUpdate?: UpdateFromOrderInvoiceBlockDto;
 
   /**
    * B297 row 352 — BUYER edit only: the client names every existing line with `items[].orderItemId`, so an

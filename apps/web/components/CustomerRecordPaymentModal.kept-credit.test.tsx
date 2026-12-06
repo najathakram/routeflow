@@ -1,11 +1,12 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
+import { previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
 /**
  * SA-1211 A1.7(e): a payment above what the open invoices need leaves an excess that stays on the account. The line reads
- * "Kept as credit" (CREDIT_WORDS.kept), never "Unallocated (→ advance)". Only the words moved: the amount is `totals.excess`.
+ * "Kept as credit" (CREDIT_WORDS.kept), never "Unallocated (→ advance)". Only the words moved: the amount is the plan's `excess` (W-1503 A5).
  */
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -22,6 +23,13 @@ const open = (id: string, n: string, issued: string, balanceDue: number) => ({
   createdAt: `${issued}T00:00:00.000Z`,
   balanceDue,
 });
+// W-1503 A5: the form draws the server's plan over these open invoices.
+const mockPreview = jest.fn(
+  previewRoute(() => [
+    { id: "a", invoiceNumber: "INV-A", issueDate: "2026-08-01T00:00:00.000Z", balanceDue: 100 },
+    { id: "b", invoiceNumber: "INV-B", issueDate: "2026-09-01T00:00:00.000Z", balanceDue: 250 },
+  ]),
+);
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async () => ({
@@ -30,7 +38,7 @@ jest.mock("@/lib/api-client", () => ({
         meta: {},
       },
     })),
-    post: jest.fn(),
+    post: (...a: [string, unknown]) => mockPreview(...a),
   },
 }));
 

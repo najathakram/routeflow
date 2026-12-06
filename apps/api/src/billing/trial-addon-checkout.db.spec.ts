@@ -27,7 +27,7 @@ import { BILLING_EVENTS } from "./plan-catalog.constants";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
 import { fakeStripeProducts } from "../testing/fake-stripe-products";
 import { pinWallClock } from "../testing/pin-clock";
-import { strictFake } from "../testing/strict-fake";
+import { strictFake, strictMisses } from "../testing/strict-fake";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -55,11 +55,7 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
   let seq = 0;
   let createdVersionId: string | undefined;
   /** W-1338: every member the rig's Stripe fakes were asked for and lack (see strict-fake.ts). */
-  const fakeMisses: string[] = [];
-  afterEach(() => {
-    // A missing fake member is named here, not read as a 503 from fail-closed code three frames later.
-    expect(fakeMisses.splice(0)).toEqual([]);
-  });
+  const fakeMisses = strictMisses();
   /** Catalog monthly prices, read back (a pre-existing published catalog is reused untouched). */
   const price: Record<string, number> = {};
 
@@ -2340,6 +2336,7 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
       await expect(r.mutations.checkoutAddonLines(r.tenantId, "year")).resolves.toEqual({
         lineItems: [],
         skus: [],
+        names: [],
         invalid: [],
       });
     });

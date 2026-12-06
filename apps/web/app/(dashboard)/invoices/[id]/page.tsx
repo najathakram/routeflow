@@ -1,6 +1,7 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
+import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -33,8 +34,9 @@ import {
   Clock,
   Wallet,
 } from "lucide-react";
-import { Badge, Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
+import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
+import { InvoiceStatusBadge, invoiceDetailFacts } from "@/lib/invoice-status-display";
 import {
   useInvoice,
   useSendInvoice,
@@ -63,22 +65,27 @@ import {
   type InvoicePayment,
   type CheckStatus,
 } from "@/lib/api/invoices";
-import { isPendingMirrorInvoice, pendingMirrorCopy } from "@/lib/invoice-pending-mirror";
+import { isPendingMirrorInvoice, pendingMirrorBannerTail } from "@/lib/invoice-pending-mirror";
 import { InvoicePreviewToggle } from "./InvoicePreviewToggle";
+import { StatusRibbon } from "./StatusRibbon";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
+import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
+import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
 import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { useCustomerAdvancePayments } from "@/lib/api/customers";
 import { fmt, fmtCalendarDate, fmtDate, isInternalEmail } from "@/lib/formatting";
 import { seesStaffControls } from "@/lib/default-unit-line";
-import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
-import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { EditTermsModal, editTermsErrorCopy, type EditTermsFields } from "./EditTermsModal";
 import {
   basePriceText,
   editPaymentCap,
@@ -112,7 +119,9 @@ import {
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
 import { ShipmentCard } from "@/components/ShipmentCard";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
@@ -125,16 +134,22 @@ import {
   tenantTodayIso,
   useResyncOnZone,
   useTenantTimeZone,
+  useTenantToday,
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
+import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
+import { VoidPaymentModal } from "./VoidPaymentModal";
+import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { voidFailureDescription } from "@/lib/invoice-void-copy";
+import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { GiveCreditAction } from "./GiveCreditAction";
 import {
   PAYMENT_PHOTO_LATER_COPY,
   finishFoundPayment,
@@ -151,7 +166,8 @@ import {
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
-import { withCopyNote } from "@/lib/invoice-email-copy";
+import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
+import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 
 // ─── Credit-note relation on a payment row ─────────────────────────────────────
 // WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
@@ -238,49 +254,20 @@ function DraftPaymentBadge() {
   );
 }
 
-// ─── Status ribbon (diagonal corner badge on invoice doc) ─────────────────────
-
-function StatusRibbon({ status }: { status: InvoiceStatus }) {
-  if (status === "DRAFT") return null;
-
-  const ribbonStyle: Record<string, { bg: string; text: string; label: string }> = {
-    SENT: { bg: "bg-teal-500", text: "text-white", label: "Sent" },
-    VIEWED: { bg: "bg-purple-500", text: "text-white", label: "Viewed" },
-    PARTIAL: { bg: "bg-yellow-500", text: "text-white", label: "Partial" },
-    PAID: { bg: "bg-green-500", text: "text-white", label: "Paid" },
-    VOID: { bg: "bg-red-500", text: "text-white", label: "Void" },
-    OVERDUE: { bg: "bg-red-500", text: "text-white", label: "Overdue" },
-    WRITTEN_OFF: { bg: "bg-stone-500", text: "text-white", label: "Written off" },
-  };
-
-  const r = ribbonStyle[status];
-  if (!r) return null;
-
-  return (
-    <div className="pointer-events-none absolute right-0 top-0 h-24 w-24 overflow-hidden">
-      <div
-        className={cn(
-          "absolute right-[-28px] top-[18px] w-[120px] rotate-45 py-1 text-center text-xs font-bold tracking-wider shadow-sm uppercase",
-          r.bg,
-          r.text,
-        )}
-      >
-        {r.label}
-      </div>
-    </div>
-  );
-}
-
 // ─── "What's Next" guidance banner ────────────────────────────────────────────
 
 function WhatsNextBanner({
-  status,
+  state,
+  lateBy,
+  partial,
   onRecordPayment,
 }: {
-  status: InvoiceStatus;
+  state: string;
+  lateBy: string;
+  partial: boolean;
   onRecordPayment: () => void;
 }) {
-  if (status === "DRAFT") {
+  if (state === "DRAFT") {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
@@ -291,7 +278,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "SENT" || status === "VIEWED") {
+  if (state === "SENT" || state === "VIEWED") {
     return (
       <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
         <div className="flex items-start gap-3">
@@ -311,7 +298,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "PARTIAL") {
+  if (state === "PARTIAL") {
     return (
       <div className="flex items-center justify-between gap-3 rounded-lg border border-yellow-200 bg-yellow-50 px-4 py-3">
         <div className="flex items-start gap-3">
@@ -331,13 +318,22 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "OVERDUE") {
+  if (state === "OVERDUE") {
     return (
       <div className="flex items-center justify-between gap-3 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3">
         <div className="flex items-start gap-3">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
           <p className="text-sm text-orange-700">
-            <strong>This invoice is overdue.</strong> Contact your customer for payment.
+            {partial ? (
+              <>
+                <strong>Partial payment received; overdue{lateBy}.</strong> Follow up for the
+                remaining balance.
+              </>
+            ) : (
+              <>
+                <strong>This invoice is overdue{lateBy}.</strong> Contact your customer for payment.
+              </>
+            )}
           </p>
         </div>
         <WriteButton
@@ -353,7 +349,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "PAID") {
+  if (state === "PAID") {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3">
         <CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
@@ -364,7 +360,7 @@ function WhatsNextBanner({
     );
   }
 
-  if (status === "WRITTEN_OFF") {
+  if (state === "WRITTEN_OFF") {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3">
         <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-stone-500" />
@@ -400,6 +396,7 @@ function RecordPaymentModal({
   balanceDue,
   isPending,
   statusCheck,
+  prefill,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -408,6 +405,8 @@ function RecordPaymentModal({
   isPending: boolean;
   /** SA-824: the unknown-outcome "Check payment status" state (Record is off while it is unknown). */
   statusCheck: PaymentStatusCheckState;
+  /** W-1503 H-3w: "Record again" on a voided row opens the form filled from that row. */
+  prefill?: Partial<PaymentFormState> | null;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   const [form, setForm] = React.useState<PaymentFormState>({
@@ -434,12 +433,13 @@ function RecordPaymentModal({
         settledAt: "",
         reference: "",
         notes: "",
+        ...prefill,
       });
       setAmountError("");
       setFile(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, balanceDue]);
+  }, [isOpen, balanceDue, prefill]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1123,186 +1123,6 @@ function WriteOffModal({
   );
 }
 
-// ─── Edit terms modal (WP3 PATCH /invoices/:id/terms) ─────────────────────────
-interface EditTermsFields {
-  dueDate?: string;
-  paymentTermsLabel?: string;
-  referenceNumber?: string;
-  subject?: string;
-}
-
-function EditTermsModal({
-  isOpen,
-  onClose,
-  onConfirm,
-  invoice,
-  isPending,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  onConfirm: (fields: EditTermsFields) => void;
-  invoice: Invoice;
-  isPending: boolean;
-}) {
-  const [dueDate, setDueDate] = React.useState("");
-  const [paymentTermsLabel, setPaymentTermsLabel] = React.useState("");
-  const [referenceNumber, setReferenceNumber] = React.useState("");
-  const [subject, setSubject] = React.useState("");
-  // R-345d N5: a custom days box showing an error holds Save (the create and edit forms do the same).
-  const [termsInvalid, setTermsInvalid] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!isOpen) return;
-    setDueDate(invoice.dueDate ? invoice.dueDate.slice(0, 10) : "");
-    setPaymentTermsLabel(invoice.paymentTermsLabel ?? "");
-    setReferenceNumber(invoice.referenceNumber ?? "");
-    setSubject(invoice.subject ?? "");
-  }, [isOpen, invoice]);
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (termsInvalid) return;
-    onConfirm({
-      // dueDate stays undefined-when-empty: the DTO takes an ISO date and this
-      // modal never clears a due date.
-      dueDate: dueDate || undefined,
-      // The three text fields are sent even when empty: "" is how this modal
-      // CLEARS a stale label / reference / subject (the server maps it to null,
-      // same convention as the DRAFT edit page and the customer/supplier
-      // default-terms selects). Collapsing them to undefined would make the
-      // server treat a deliberately blanked field as "leave unchanged" and the
-      // old value would reappear on the next refetch.
-      paymentTermsLabel,
-      referenceNumber: referenceNumber.trim(),
-      subject: subject.trim(),
-    });
-  }
-
-  const inputCls =
-    "h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500";
-
-  return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      title="Edit terms"
-      description={`Correct the due date, payment terms, reference, or subject on invoice ${invoice.invoiceNumber}. Line items, discounts, and payments are untouched.`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" form="edit-terms-form" loading={isPending} disabled={termsInvalid}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      <form id="edit-terms-form" onSubmit={handleSubmit} className="space-y-3">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-navy/80">Due Date</label>
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
-            <PaymentTermsSelect
-              value={paymentTermsLabel}
-              emptyLabel="Select terms…"
-              onInvalidChange={setTermsInvalid}
-              onChange={(label) => {
-                setPaymentTermsLabel(label);
-                // The client-reported bug: changing the term used to leave the old due
-                // date in place, persisting "Net 60" over Net-30 arithmetic. A known term
-                // recomputes from the ISSUE date (the anchor the server itself uses);
-                // picking "Select terms…" leaves the date alone for a manual correction.
-                const days = getDaysForTerms(label);
-                if (days != null && invoice.issueDate) {
-                  setDueDate(addDaysIso(String(invoice.issueDate).slice(0, 10), days));
-                }
-              }}
-              className={inputCls}
-            />
-          </div>
-        </div>
-        {/* Only promise the recalculation when there IS an issue date to anchor
-            it — the onChange above is a no-op without one, so the copy would
-            otherwise describe behavior the user cannot get. */}
-        {invoice.issueDate ? (
-          <p className="text-xs text-navy/50">
-            Picking a term recalculates the due date from the issue date (
-            {fmtCalendarDate(invoice.issueDate)}).
-          </p>
-        ) : null}
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Reference / PO Number
-          </label>
-          <input
-            type="text"
-            value={referenceNumber}
-            onChange={(e) => setReferenceNumber(e.target.value)}
-            className={inputCls}
-          />
-        </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Subject</label>
-          <input
-            type="text"
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className={inputCls}
-          />
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-// ─── Delete payment confirm modal ─────────────────────────────────────────────
-
-function DeletePaymentModal({
-  isOpen,
-  onClose,
-  onConfirm,
-  amount,
-  isPending,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  amount: number;
-  isPending: boolean;
-}) {
-  return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      title="Delete payment?"
-      description={`Remove payment of ${fmt(amount)} from this invoice?`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={onConfirm} loading={isPending}>
-            Delete payment
-          </Button>
-        </>
-      }
-    >
-      <p className="text-sm text-navy/70">
-        The invoice balance will be updated automatically. This action cannot be undone.
-      </p>
-    </Modal>
-  );
-}
-
 // ─── Mark check bounced (NSF) modal ───────────────────────────────────────────
 
 function MarkBouncedModal({
@@ -1450,7 +1270,13 @@ function DropdownMenu({
   items,
 }: {
   trigger: React.ReactNode;
-  items: Array<{ label: string; onClick: () => void; disabled?: boolean; danger?: boolean }>;
+  items: Array<{
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    danger?: boolean;
+    hint?: string;
+  }>;
 }) {
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
@@ -1467,7 +1293,7 @@ function DropdownMenu({
     <div ref={ref} className="relative">
       <div onClick={() => setOpen((v) => !v)}>{trigger}</div>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
+        <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] max-w-[18rem] overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
           {items.map((item, i) => (
             <button
               key={i}
@@ -1478,6 +1304,7 @@ function DropdownMenu({
               disabled={item.disabled}
               className={cn(
                 "flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm transition-colors",
+                item.hint && "items-start",
                 item.disabled
                   ? "cursor-not-allowed text-navy/30"
                   : item.danger
@@ -1485,7 +1312,14 @@ function DropdownMenu({
                     : "text-navy hover:bg-surface-raised",
               )}
             >
-              {item.label}
+              {item.hint ? (
+                <span className="flex flex-col gap-0.5">
+                  {item.label}
+                  <span className="whitespace-normal text-xs text-navy/70">{item.hint}</span>
+                </span>
+              ) : (
+                item.label
+              )}
             </button>
           ))}
         </div>
@@ -1501,6 +1335,10 @@ export default function InvoiceDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
+  // IF-2.13: the history read needs FINANCE or ORDERS; with both off the row is not offered.
+  const deniedGroups = useDeniedGroups();
+  const revisionRowAllowed = !(deniedGroups.includes("FINANCE") && deniedGroups.includes("ORDERS"));
+  const savedIssued = useSearchParams()?.get("saved") === "issued"; // IF-2.13: just saved an issued edit
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
@@ -1509,10 +1347,11 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice();
-  const sendInvoiceEmail = useSendInvoiceEmail();
+  const sendInvoice = useSendInvoice({ localErrorToast: isSendOutOfStep });
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isSendOutOfStep });
   const sendInvoiceReminder = useSendInvoiceReminder();
-  const voidInvoice = useVoidInvoice();
+  const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
+  const voidInvoice = useVoidInvoice({ localErrorToast: true });
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
   const { duplicate: duplicateInvoice, dialog: duplicateDialog } = useDuplicateInvoiceAction();
@@ -1534,6 +1373,8 @@ export default function InvoiceDetailPage() {
   // REG-B1: the API refuses every invoice write for a non-staff role; the web renders none of the controls.
   // SUPER_ADMIN satisfies OPERATOR in RolesGuard, so a raw platform session keeps the staff controls.
   const isStaff = seesStaffControls(user?.role);
+  const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
+  const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
   const stampZone = useTenantTimeZone(seesHandOverStamp(user?.role)); // row 342: the hand-over time
   // The draft's wording follows the ORDER first (a PICKUP order is handed over at a mixed business too), then a
   // store-only business, which is POS-forced and never delivers. null = not known yet: neither moment is claimed.
@@ -1544,9 +1385,15 @@ export default function InvoiceDetailPage() {
       : fulfilmentCapability == null
         ? null
         : isStoreOnly(fulfilmentCapability);
-  const mirrorCopy = pendingMirrorCopy(orderStoreOnly);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
+  // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
+  const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
+    null,
+  );
+  React.useEffect(() => {
+    if (!isPaymentOpen) setPaymentPrefill(null);
+  }, [isPaymentOpen]);
   // SA-824: one Idempotency-Key per open, kept across a Cancel -> reopen while the outcome is unknown
   const keyScope = paymentKeyScope.invoice(id);
   const paymentKey = usePaymentSubmitKey(isPaymentOpen, keyScope);
@@ -1695,6 +1542,17 @@ export default function InvoiceDetailPage() {
     payments,
   );
   const status = invoice.status;
+  const twoFact = // W-1470 PR-3: badge + ribbon; a read without the server's two figures keeps the stored word
+    invoice.balanceDue != null && invoice.isOverdue != null
+      ? {
+          ...invoice,
+          balanceDue: invoice.balanceDue,
+          isOverdue: invoice.isOverdue,
+          dueDate: invoice.dueDate,
+          tenantDay,
+        }
+      : undefined;
+  const facts = invoiceDetailFacts(status, isStaff ? twoFact : undefined); // W-1470 PR2: banner state + red due date
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
   // ...and the "Terms & Conditions" row that falls back to the same payment terms text ("Net 30")
@@ -1743,7 +1601,9 @@ export default function InvoiceDetailPage() {
 
   // ── Action handlers ─────────────────────────────────────────────────────────
 
-  const handleSend = () => {
+  // IF-2.13: only an issued invoice on a tenant with the switch on gets the new Edit door; off, the screen is as before.
+  const issuedEditOn = isStaff && status !== "DRAFT" && invoice.issuedEditOn === true;
+  const handleSend = (ccRemove?: string[]) => {
     // An import sentinel (`…@imported.local` / `…@placeholder.local`) is not a real
     // inbox — treat it as "no email on file" so the operator gets the Mark-as-Sent
     // path instead of a send that can only fail.
@@ -1754,7 +1614,7 @@ export default function InvoiceDetailPage() {
       return;
     }
     sendInvoiceEmail.mutate(
-      { id: invoice.id, email: customerEmail, variant: pdfVariant },
+      { id: invoice.id, email: customerEmail, variant: pdfVariant, ccRemove },
       {
         onSuccess: (res) => {
           // Resend rescued a tenant-SMTP failure — this is still a success (the
@@ -1764,11 +1624,14 @@ export default function InvoiceDetailPage() {
           if (res.warning) {
             toast({
               title: `${pdfVariant === "draft" ? "Draft" : "Final"} invoice emailed`,
-              description: withCopyNote(
-                `Sent via RouteFlow's mail service${
-                  res.fromAddress ? ` (from ${res.fromAddress})` : ""
-                } — your own email couldn't send: ${res.warning}.`,
-                res.copiedTo,
+              description: withCcNote(
+                withCopyNote(
+                  `Sent via RouteFlow's mail service${
+                    res.fromAddress ? ` (from ${res.fromAddress})` : ""
+                  } — your own email couldn't send: ${res.warning}.`,
+                  res.copiedTo,
+                ),
+                res.ccTo,
               ),
               variant: "warning",
             });
@@ -1776,11 +1639,13 @@ export default function InvoiceDetailPage() {
           }
           toast({
             title: `${pdfVariant === "draft" ? "Draft" : "Final"} invoice emailed`,
-            description: withCopyNote(`Sent to ${res.sentTo}.`, res.copiedTo),
+            description: withCcNote(withCopyNote(`Sent to ${res.sentTo}.`, res.copiedTo), res.ccTo),
             variant: "success",
           });
         },
         onError: (e: any) => {
+          if (credit.caught(e)) return;
+          if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
@@ -1825,7 +1690,11 @@ export default function InvoiceDetailPage() {
           variant: "success",
         });
       },
-      onError: (e) => toast({ title: "Failed", description: e.message, variant: "error" }),
+      onError: (e) => {
+        if (credit.caught(e)) return setSendBlocked(null);
+        if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
+        toast({ title: "Failed", description: e.message, variant: "error" });
+      },
     });
   };
 
@@ -1891,11 +1760,7 @@ export default function InvoiceDetailPage() {
         // The server explains exactly what's in the way (e.g. "$80.00 in
         // cash/check/card payments — reverse or refund those first"). Swallowing
         // it behind "Please try again" left the operator with no way forward.
-        toast({
-          title: "Couldn't void this invoice",
-          description: voidFailureDescription(err),
-          variant: "error",
-        });
+        toast(voidFailureToast(err, (href) => router.push(href)));
       },
     });
   };
@@ -2060,7 +1925,12 @@ export default function InvoiceDetailPage() {
       },
       {
         onSuccess: () => toast({ title: "Payment voided", variant: "info" }),
-        onError: () => toast({ title: "Couldn't void this payment. Try again.", variant: "error" }),
+        onError: (err: any) =>
+          toast({
+            title: "Couldn't void this payment",
+            description: dayClosedCopy(err) ?? genericToastCopy(err),
+            variant: "error",
+          }),
       },
     );
   };
@@ -2072,12 +1942,12 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: () => {
           setDeletingPayment(null);
-          toast({ title: "Payment deleted", variant: "info" });
+          toast({ title: "Payment voided", variant: "info" });
         },
         onError: (err: any) => {
           toast({
-            title: "Failed to delete payment",
-            description: dayClosedCopy(err) ?? undefined,
+            title: "Couldn't void this payment",
+            description: dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
           });
         },
@@ -2155,7 +2025,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           toast({
             title: "Failed to update terms",
-            description: err?.response?.data?.message ?? "Please try again.",
+            description: editTermsErrorCopy(err),
             variant: "error",
           });
         },
@@ -2218,11 +2088,11 @@ export default function InvoiceDetailPage() {
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
             </h1>
-            <Badge status={status} />
+            <InvoiceStatusBadge status={status} staff={isStaff} twoFact={twoFact} />
             {user?.role !== "CUSTOMER" && <ToCollectChip state={invoice.toCollect} />}
             <TenantInvoiceRevisionMarks
               revisedAt={invoice.revisedAt}
@@ -2230,6 +2100,20 @@ export default function InvoiceDetailPage() {
               orderId={invoice.orderId}
             />
           </div>
+          <RevisedSendPrompt
+            show={savedIssued && invoice.sendState?.state === "changedSinceSent"}
+            sending={sendInvoiceEmail.isPending}
+            onSend={handleSend}
+            ccRecipients={invoiceCc.data?.recipients} // IF-8b: this send carries the CC list too (R-2042)
+            to={invoice.customer?.email}
+            ccPending={invoiceCc.isLoading}
+            ccFailed={invoiceCc.isError}
+            onCcRetry={() => void invoiceCc.refetch()}
+            onNotNow={() => router.replace(`/invoices/${id}`)}
+          />
+          {isStaff && issuedEditOn && revisionRowAllowed && (
+            <InvoiceRevisionHistory invoiceId={invoice.id} count={invoice.revisionCount ?? 0} />
+          )}
           <p className="mt-1 text-sm text-navy/70">
             {invoice.customer?.businessName ?? "—"}
             {(invoice as any).orderNumber ? ` · from ${(invoice as any).orderNumber}` : ""} · issued{" "}
@@ -2260,7 +2144,27 @@ export default function InvoiceDetailPage() {
                 Edit
               </Button>
             )}
-
+            {issuedEditOn && invoice.editAction === "EDIT" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<Pencil className="h-3.5 w-3.5" />}
+                href={`/invoices/${invoice.id}/edit`}
+              >
+                Edit
+              </Button>
+            )}
+            {issuedEditOn && invoice.editAction === "EDIT_ORDER" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<Pencil className="h-3.5 w-3.5" />}
+                href={`/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`}
+              >
+                Edit on order
+              </Button>
+            )}
+            <UpdateFromOrderAction invoice={invoice} status={status} />
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
             {((status === "DRAFT" && !isPendingMirror) ||
@@ -2272,6 +2176,11 @@ export default function InvoiceDetailPage() {
                 lockedLabel={sendsAfterLabel(orderStoreOnly)}
                 loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
                 onSend={handleSend}
+                ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
+                to={invoice.customer?.email}
+                ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
+                ccFailed={invoiceCc.isError}
+                onCcRetry={() => void invoiceCc.refetch()}
               />
             )}
             {canSendReminder({ status, balanceDue }) && (
@@ -2303,6 +2212,9 @@ export default function InvoiceDetailPage() {
             >
               Print
             </Button>
+
+            {/* IF-6a: packing slip (to pack) from THIS invoice's own lines; hidden without ORDERS/DISPATCH */}
+            <PackingSlipButton invoiceId={invoice.id} />
 
             {/* PDF Download — always available */}
             <Button
@@ -2395,6 +2307,9 @@ export default function InvoiceDetailPage() {
               />
             )}
 
+            {/* B1660 PR-3c: credit against this invoice */}
+            <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
+
             {/* Adjust prices — operator-only. Match backend gate exactly:
               PAID/VOID/WRITTEN_OFF reject with "Cannot adjust prices on a
               ${status} invoice. Issue a credit note instead." Hiding the
@@ -2430,6 +2345,16 @@ export default function InvoiceDetailPage() {
               }
               items={[
                 { label: "Duplicate", onClick: handleDuplicate },
+                ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
+                  ? [
+                      {
+                        label: "Edit invoice",
+                        onClick: () => undefined,
+                        disabled: true,
+                        hint: invoiceEditRefusalCopy(invoice.editBlocked.reason),
+                      },
+                    ]
+                  : []),
                 {
                   // WP3: narrow post-issue correction of dueDate/paymentTermsLabel/
                   // reference/subject only — blocked exactly where the API blocks it.
@@ -2489,7 +2414,14 @@ export default function InvoiceDetailPage() {
 
       {/* What's Next guidance banner */}
       {isStaff ? (
-        <WhatsNextBanner status={status} onRecordPayment={() => setIsPaymentOpen(true)} />
+        <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
+          <WhatsNextBanner
+            state={facts.state}
+            lateBy={facts.lateBy}
+            partial={facts.partial}
+            onRecordPayment={() => setIsPaymentOpen(true)}
+          />
+        </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
           {customerDueLine}
@@ -2501,15 +2433,14 @@ export default function InvoiceDetailPage() {
         <div className="flex items-start gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
           <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
           <div className="text-sm text-navy/80">
-            This invoice mirrors{" "}
+            This invoice follows{" "}
             <Link
               href={`/orders/${invoice.orderId}`}
               className="font-semibold text-brand-700 hover:underline"
             >
               order #{invoice.order?.orderNumber ?? ""}
-            </Link>{" "}
-            and updates automatically until it&apos;s {orderStoreOnly ? "handed over" : "delivered"}
-            . To change what&apos;s billed, edit the order — {mirrorCopy.note}
+            </Link>
+            {pendingMirrorBannerTail(orderStoreOnly)}
           </div>
         </div>
       )}
@@ -2517,9 +2448,9 @@ export default function InvoiceDetailPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
         <div className="lg:col-span-2">
-          <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-8 shadow-card">
+          <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-4 shadow-card sm:p-8">
             {/* Status ribbon */}
-            <StatusRibbon status={status} />
+            <StatusRibbon status={status} staff={isStaff} twoFact={twoFact} />
 
             {/* Invoice letterhead */}
             <div className="mb-6 flex items-start justify-between gap-4">
@@ -2580,7 +2511,10 @@ export default function InvoiceDetailPage() {
                 {invoice.dueDate && showTerms && (
                   <p className="text-sm text-navy/70">
                     <span className="font-medium text-navy">Due Date:</span>{" "}
-                    <span className={cn(status === "OVERDUE" && "font-medium text-danger")}>
+                    <span
+                      data-testid="invoice-due-date"
+                      className={cn(facts.late && "font-medium text-danger")}
+                    >
                       {fmtCalendarDate(invoice.dueDate)}
                     </span>
                   </p>
@@ -2616,17 +2550,17 @@ export default function InvoiceDetailPage() {
             </div>
 
             {/* Line items table — Ledger surface header */}
-            <div className="-mx-8 overflow-x-auto">
+            <div className="-mx-4 overflow-x-auto sm:-mx-8">
               <table className="w-full text-sm">
                 <thead className="border-y border-surface-border bg-surface-raised">
                   <tr>
-                    <th className="eyebrow-label px-8 py-2.5 text-left">Item</th>
-                    <th className="eyebrow-label px-4 py-2.5 text-right">Qty</th>
-                    <th className="eyebrow-label px-4 py-2.5 text-right">Unit Price</th>
+                    <th className="eyebrow-label px-4 py-2.5 text-left sm:px-8">Item</th>
+                    <th className="eyebrow-label px-2 py-2.5 text-right sm:px-4">Qty</th>
+                    <th className="eyebrow-label px-2 py-2.5 text-right sm:px-4">Unit Price</th>
                     {showPerPiece && (
-                      <th className="eyebrow-label px-4 py-2.5 text-right">Per piece</th>
+                      <th className="eyebrow-label px-2 py-2.5 text-right sm:px-4">Per piece</th>
                     )}
-                    <th className="eyebrow-label px-8 py-2.5 text-right">Amount</th>
+                    <th className="eyebrow-label px-4 py-2.5 text-right sm:px-8">Amount</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-border">
@@ -2636,7 +2570,7 @@ export default function InvoiceDetailPage() {
                         <tr key={`section-${rowIndex}-${row.label}`} className="bg-amber-50/40">
                           <td
                             colSpan={showPerPiece ? 5 : 4}
-                            className="px-8 py-2 text-[11px] font-semibold uppercase tracking-wider text-amber-700"
+                            className="px-4 py-2 text-[11px] font-semibold sm:px-8 uppercase tracking-wider text-amber-700"
                           >
                             {row.label}
                             {sectionedRows.grouped ? "" : " · regulated"}
@@ -2659,7 +2593,7 @@ export default function InvoiceDetailPage() {
                               : undefined
                         }
                       >
-                        <td className="px-8 py-3 font-medium text-navy">
+                        <td className="px-4 py-3 font-medium text-navy sm:px-8">
                           {item.description}
                           {item.notes && (
                             <LineNote note={item.notes} className="text-xs text-navy/60" />
@@ -2670,7 +2604,7 @@ export default function InvoiceDetailPage() {
                           )}
                           <RestrictionOverrideNote line={item} />
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-2 py-3 text-right sm:px-4">
                           <span
                             className="mono text-navy/70"
                             title={
@@ -2691,7 +2625,7 @@ export default function InvoiceDetailPage() {
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-2 py-3 text-right sm:px-4">
                           {/* Row 322c: the struck original follows pricing's showOriginalPrice (the PDF's rule). */}
                           {display.layout === "pieces" ? (
                             <InvoiceLinePrice
@@ -2714,7 +2648,7 @@ export default function InvoiceDetailPage() {
                           )}
                         </td>
                         {showPerPiece && (
-                          <td className="mono px-4 py-3 text-right text-navy/70">
+                          <td className="mono px-2 py-3 text-right text-navy/70 sm:px-4">
                             {item.perBaseUnit && display.layout === "today"
                               ? formatPerBaseUnitPrice(item.perBaseUnit)
                               : null}
@@ -2773,7 +2707,11 @@ export default function InvoiceDetailPage() {
 
           {/* Adjust prices Panel */}
           {showAdjustPanel && (
-            <AdjustPricesPanel invoice={invoice} onClose={() => setShowAdjustPanel(false)} />
+            <AdjustPricesPanel
+              invoice={invoice}
+              onClose={() => setShowAdjustPanel(false)}
+              onCreditRefused={credit.caught}
+            />
           )}
         </div>
 
@@ -2815,7 +2753,7 @@ export default function InvoiceDetailPage() {
             />
           )}
 
-          {/* Payment history */}
+          <span id="payment-history" className="block scroll-mt-24" />
           <Card title="Payment History">
             {payments.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-6 text-center">
@@ -2844,6 +2782,14 @@ export default function InvoiceDetailPage() {
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
                   const canSetCheckStatus = pmt.method === "CHECK" && !isVoided;
+                  // W-1503 H-3w: a voided cash/check/card row can be taken again, pre-filled. R-1311: only where
+                  // Record payment is offered (an open invoice); disabled while read-only, like Record payment.
+                  const canRecordAgain =
+                    isStaff &&
+                    isVoided &&
+                    canRecordPayment &&
+                    pmt.method !== "CREDIT_NOTE" &&
+                    pmt.method !== "ADVANCE";
                   return (
                     <li key={pmt.id} className="group flex items-start gap-3 px-6 py-4">
                       <div
@@ -2878,7 +2824,7 @@ export default function InvoiceDetailPage() {
                                 </span>
                               )}
                             </span>
-                            {isStaff && pmt.noLongerFits && !isVoided && (
+                            {isStaff && pmt.noLongerFits && !isVoided && !isEditable && (
                               <button
                                 onClick={() => handleVoidPayment(pmt)}
                                 className={cn(
@@ -2908,9 +2854,9 @@ export default function InvoiceDetailPage() {
                                     TAP_TARGET,
                                     "touch-reveal rounded p-1 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:text-danger",
                                   )}
-                                  title="Delete payment"
+                                  title="Void payment"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <XCircle className="h-3.5 w-3.5" />
                                 </button>
                               </>
                             )}
@@ -2943,6 +2889,22 @@ export default function InvoiceDetailPage() {
                           <p className="mt-1 text-xs font-medium text-warning">
                             {PAYMENT_NO_LONGER_FITS_COPY}
                           </p>
+                        )}
+                        {isVoided && (
+                          <VoidedPaymentLine
+                            payment={pmt}
+                            canRecordAgain={canRecordAgain}
+                            balanceDue={balanceDue}
+                            onRecordAgain={(amount) => {
+                              setPaymentPrefill({
+                                method: pmt.method as SelectablePaymentMethod,
+                                amount,
+                                reference: pmt.reference ?? "",
+                                notes: pmt.notes ?? "",
+                              });
+                              setIsPaymentOpen(true);
+                            }}
+                          />
                         )}
                         {pmt.notes && <p className="mt-0.5 text-xs text-navy/70">{pmt.notes}</p>}
                         {pmt.imageKey && (
@@ -3080,6 +3042,7 @@ export default function InvoiceDetailPage() {
               </div>
             </dl>
           </Card>
+          {isStaff && <AuditHistoryPanel entityType="invoice" entityId={invoice.id} />}
         </div>
       </div>
 
@@ -3091,6 +3054,7 @@ export default function InvoiceDetailPage() {
         balanceDue={balanceDue}
         isPending={recordPayment.isPending}
         statusCheck={paymentStatus}
+        prefill={paymentPrefill}
       />
 
       {isAdvanceOpen && invoice.customerId && (
@@ -3112,7 +3076,7 @@ export default function InvoiceDetailPage() {
         isPending={updatePayment.isPending}
       />
 
-      <DeletePaymentModal
+      <VoidPaymentModal
         isOpen={!!deletingPayment}
         onClose={() => setDeletingPayment(null)}
         onConfirm={handleDeletePayment}
@@ -3191,6 +3155,8 @@ export default function InvoiceDetailPage() {
         onConfirm={handleUpdateTerms}
         invoice={invoice}
         isPending={updateTerms.isPending}
+        // W-1487 item 22: after issue only a tenant admin changes the terms (the API's isAdminInTenant).
+        canChangeTerms={status === "DRAFT" || user?.role === "TENANT_ADMIN"}
       />
 
       <Modal
@@ -3295,6 +3261,7 @@ export default function InvoiceDetailPage() {
         </p>
       </Modal>
 
+      {credit.dialog}
       <NoEmailModal
         reason={sendBlocked}
         onClose={() => setSendBlocked(null)}

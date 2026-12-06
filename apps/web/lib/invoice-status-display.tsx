@@ -3,11 +3,14 @@ import {
   INVOICE_STATUS_BUYER_TONE,
   INVOICE_STATUS_LABEL,
   INVOICE_STATUS_LEGEND,
+  INVOICE_STATUS_VALUES,
   invoiceStatusTone,
+  invoiceTwoFactView,
   type InvoiceStatus,
   type InvoiceStatusTone,
+  type InvoiceTwoFactInput,
 } from "@routeflow/types";
-import { cn, type BadgeVariant } from "@routeflow/ui/web";
+import { Badge, cn, type BadgeStatus, type BadgeVariant } from "@routeflow/ui/web";
 import { calendarDateFromIso } from "@/lib/calendar-date";
 import { daysPastDue } from "@/lib/days-past-due";
 import { calendarDaysUntil } from "@/lib/formatting";
@@ -15,12 +18,34 @@ import { calendarDaysUntil } from "@/lib/formatting";
 /**
  * W-1470: the ONE web reading of an invoice status. `@routeflow/types` owns the table (tone and words per status); this
  * file turns a tone into a class or a Badge variant and reads the due date. No other web file keys an invoice status to a
- * colour (pinned by `invoice-status-one-rule.static.test.ts`).
+ * colour (pinned by `invoice-status-one-rule.static.test.ts`, whose exception list is empty).
  *
- * The rule (row 325, BT-5, moved here from the customer badge): "overdue" is the SERVER's one rule (`isOverdue`, the due
- * day ended in the tenant's zone) or a stored OVERDUE. Day counts are whole calendar days against the TENANT's day
+ * The staff rule (row 325, BT-5, moved here from the customer badge): "overdue" is the SERVER's one rule (`isOverdue`,
+ * the due day ended in the tenant's zone) or a stored OVERDUE. Day counts are whole calendar days against the TENANT's day
  * (`useTenantToday`), never the browser's clock; while the tenant's day is unknown no day count is claimed.
+ *
+ * Two CUSTOMER views are frozen exceptions (lead ruling 7210882888: a customer sees exactly what master showed them):
+ * `customerListStatusView` (the dashboard invoices list) and `customerDetailRibbon` (the invoice detail ribbon). Their
+ * words and colours are hard-coded on purpose, not read from the shared table, and the customer list reads the BROWSER's
+ * day, as master did (a customer cannot read the tenant zone). Each is pinned to master's own code by an oracle test.
  */
+
+/** Master's tab position per status; a Record, so the compiler asks for a rank when a status is added. */
+const INVOICE_STATUS_TAB_RANK: Record<InvoiceStatus, number> = {
+  DRAFT: 0,
+  SENT: 1,
+  VIEWED: 2,
+  PARTIAL: 3,
+  OVERDUE: 4,
+  PAID: 5,
+  VOID: 6,
+  WRITTEN_OFF: 7,
+};
+
+/** The invoice list's status filter tabs, in master's order (Overdue before Paid, unlike the enum). */
+export const INVOICE_STATUS_TAB_ORDER: InvoiceStatus[] = [...INVOICE_STATUS_VALUES].sort(
+  (a, b) => INVOICE_STATUS_TAB_RANK[a] - INVOICE_STATUS_TAB_RANK[b],
+);
 
 /** Tone to a text colour class (list rows, customer page). */
 export const INVOICE_STATUS_TEXT_CLASS: Record<InvoiceStatusTone, string> = {
@@ -40,7 +65,7 @@ export const INVOICE_STATUS_PILL_CLASS: Record<InvoiceStatusTone, string> = {
   warning: "bg-amber-100 text-amber-700",
   danger: "bg-red-100 text-red-700",
   success: "bg-green-100 text-green-700",
-  muted: "bg-gray-100 text-gray-400",
+  muted: "bg-gray-100 text-gray-600",
   stone: "bg-stone-100 text-stone-600",
 };
 
@@ -54,6 +79,124 @@ export const INVOICE_STATUS_BADGE_VARIANT: Record<InvoiceStatusTone, BadgeVarian
   muted: "neutral",
   stone: "neutral",
 };
+
+/** Tone to a solid ribbon (the invoice detail's corner ribbon, staff). */
+export const INVOICE_STATUS_RIBBON_CLASS: Record<InvoiceStatusTone, string> = {
+  neutral: "bg-gray-600 text-white",
+  info: "bg-blue-600 text-white",
+  warning: "bg-amber-700 text-white", // 12 px white text: amber-700 is 5.02:1 (amber-600 was 3.19:1, under AA)
+  danger: "bg-red-600 text-white",
+  success: "bg-green-700 text-white", // green-700 5.02:1 (green-600 was 3.30:1)
+  muted: "bg-gray-500 text-white",
+  stone: "bg-stone-500 text-white",
+};
+
+/**
+ * The invoice status Badge (detail header, payment detail, the order's invoice card). Staff read the shared tone and the
+ * shared staff word; a customer keeps master's `<Badge status>` (STATUS_MAP), per ruling 7210882888.
+ * W-1470 PR-3: given the server's facts (`twoFact`, staff only), the badge says both: "Sent · Overdue by 2 days".
+ */
+export function InvoiceStatusBadge({
+  status,
+  staff,
+  twoFact,
+}: {
+  status: string;
+  staff: boolean;
+  twoFact?: Omit<InvoiceTwoFactInput, "status">;
+}) {
+  if (!staff) {
+    return (
+      <Badge
+        data-testid="invoice-status-badge"
+        data-invoice-status={status}
+        status={status as BadgeStatus}
+      />
+    );
+  }
+  const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
+  const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
+  const tone = view?.tone ?? invoiceStatusTone(status);
+  return (
+    <Badge
+      data-testid="invoice-status-badge"
+      data-invoice-status={status}
+      data-tone={tone}
+      aria-label={view?.ariaLabel}
+      variant={INVOICE_STATUS_BADGE_VARIANT[tone]}
+      label={view?.label ?? known ?? status}
+    />
+  );
+}
+
+/**
+ * The CUSTOMER's invoice detail ribbon: master's map from `invoices/[id]/page.tsx`, moved here verbatim and frozen
+ * (ruling 7210882888). No ribbon for a draft or a status master did not know.
+ */
+export function customerDetailRibbon(status: string): { className: string; label: string } | null {
+  // Record<InvoiceStatus, …> so a new status fails type-check here (no-hand-typed-enum-mirrors); null = no ribbon.
+  const masterRibbon: Record<InvoiceStatus, { bg: string; text: string; label: string } | null> = {
+    DRAFT: null,
+    SENT: { bg: "bg-teal-500", text: "text-white", label: "Sent" },
+    VIEWED: { bg: "bg-purple-500", text: "text-white", label: "Viewed" },
+    PARTIAL: { bg: "bg-yellow-500", text: "text-white", label: "Partial" },
+    PAID: { bg: "bg-green-500", text: "text-white", label: "Paid" },
+    VOID: { bg: "bg-red-500", text: "text-white", label: "Void" },
+    OVERDUE: { bg: "bg-red-500", text: "text-white", label: "Overdue" },
+    WRITTEN_OFF: { bg: "bg-stone-500", text: "text-white", label: "Written off" },
+  };
+  const r = (
+    masterRibbon as Record<string, { bg: string; text: string; label: string } | null | undefined>
+  )[status];
+  return r ? { className: `${r.bg} ${r.text}`, label: r.label } : null;
+}
+
+/** The staff ribbon: the shared (or W-1470 PR-3 two-fact) state word and tone. No ribbon for a draft. */
+export function staffDetailRibbon(
+  status: string,
+  twoFact?: Omit<InvoiceTwoFactInput, "status">,
+): {
+  className: string;
+  label: string;
+  tone: InvoiceStatusTone;
+  /** W-1470 PR2: the time fact as a word, so a red ribbon never says "late" by colour alone. */
+  timeLabel: string | null;
+  ariaLabel: string;
+} | null {
+  if (status === "DRAFT") return null;
+  const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
+  const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
+  const tone = view?.tone ?? invoiceStatusTone(status);
+  const label = view?.stateLabel ?? known ?? status;
+  const late = view?.time?.kind === "overdue";
+  return {
+    className: INVOICE_STATUS_RIBBON_CLASS[tone],
+    label,
+    tone,
+    timeLabel: late ? "Overdue" : null,
+    ariaLabel: view?.ariaLabel ?? label,
+  };
+}
+
+/**
+ * W-1470 PR2: what the invoice detail's "What next" banner and red Due Date read. With the server's two facts the
+ * view decides (a Sent invoice past due is overdue; a stored OVERDUE the server no longer calls overdue reads Sent);
+ * a read without them keeps the stored word. `state` is a status key, "OVERDUE" whenever the invoice is late.
+ */
+export function invoiceDetailFacts(
+  status: string,
+  twoFact?: Omit<InvoiceTwoFactInput, "status">,
+): { state: string; late: boolean; lateBy: string; partial: boolean } {
+  const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
+  const late = view ? view.time?.kind === "overdue" : status === "OVERDUE";
+  const n = view?.time?.kind === "overdue" ? view.time.days : null;
+  return {
+    state: late ? "OVERDUE" : (view?.state ?? status),
+    late,
+    lateBy: n ? ` by ${days(n)}` : "",
+    partial: (view?.state ?? status) === "PARTIAL", // a late Partial keeps its part-payment words
+  };
+}
 
 /** The buyer portal's Badge variant per status, from the shared buyer tone table (B1122, unchanged by W-1470). */
 export function invoiceStatusBuyerVariant(status: InvoiceStatus): BadgeVariant {
@@ -125,18 +268,34 @@ export function invoiceStatusView(
   return plain;
 }
 
-/** A staff status as coloured text (the invoices list, the customer page). */
+/**
+ * A staff status as coloured text (the invoices list, the customer page). W-1470 PR-3: when the row carries the
+ * server's two figures (`total`, `balanceDue`, `isOverdue`) it reads `invoiceTwoFactView`; a read without them keeps
+ * the stored-status view (SA-1554 rule 1).
+ */
 export function InvoiceStatusText({
   status,
   dueDate,
   isOverdue,
   tenantDay,
-}: { status: string; dueDate?: string | null } & InvoiceStatusContext) {
-  const { label, tone } = invoiceStatusView(status, dueDate, { isOverdue, tenantDay });
+  total,
+  balanceDue,
+}: {
+  status: string;
+  dueDate?: string | null;
+  total?: number | string | null;
+  balanceDue?: number | string | null;
+} & InvoiceStatusContext) {
+  const view =
+    total != null && balanceDue != null && isOverdue != null
+      ? invoiceTwoFactView({ status, total, balanceDue, isOverdue, dueDate, tenantDay })
+      : null;
+  const { label, tone } = view ?? invoiceStatusView(status, dueDate, { isOverdue, tenantDay });
   return (
     <span
       data-invoice-status={status}
       data-tone={tone}
+      aria-label={view?.ariaLabel}
       className={cn("text-xs font-semibold", INVOICE_STATUS_TEXT_CLASS[tone])}
     >
       {label}

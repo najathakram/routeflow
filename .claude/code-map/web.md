@@ -125,3 +125,8 @@ Next.js 14 App Router operator/buyer dashboard with multi-tenant Radix + Tailwin
 | [web/landing-2026-11-29-w54.md](web/landing-2026-11-29-w54.md) | Window 54: phone footer keeps every link, PO scan bar on draft edit, admin term previews, operator e2e session refresh, driver regulated copy |
 | [web/landing-2026-11-30-w55.md](web/landing-2026-11-30-w55.md) | Window 55: customer Money card and invoice history tab, invoice category headings, product Sales card with range, returns and margin, refund toast wording, Purchase charge movement label |
 | [web/landing-2026-12-01-w56.md](web/landing-2026-12-01-w56.md) | Window 56: grid keyboard hook for inline PO editing (`use-grid-nav`), BILL_ONLY read as LOCKED |
+| [web/landing-2026-12-02-w57.md](web/landing-2026-12-02-w57.md) | Window 57: sidebar editor, payment form from the preview plan, list kit part 2b, reports picker and run panes below md, plan checkout and credit-limit guard |
+| [web/landing-2026-12-03-w58.md](web/landing-2026-12-03-w58.md) | Window 58: rows per page on Customers and Invoices (useListPageSize, default card), buyer dashboard price, stock reset preview |
+| [web/landing-2026-12-03-w59.md](web/landing-2026-12-03-w59.md) | Window 59: new-invoice notes and terms clear for good (useClearableText), edit page sends a blank |
+| [web/landing-2026-12-04-b1659-b1660.md](web/landing-2026-12-04-b1659-b1660.md) | B1660 PR-1: Undo for an inline return's credit memo (UndoReturnSheet, ReturnBackedNotice) |
+| [web/landing-2026-12-05-w60.md](web/landing-2026-12-05-w60.md) | 2026-12-05: one status rule on invoice detail, credit notes kit list, invoice license guard, History panel, payment plan form, supplier planner |

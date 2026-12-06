@@ -5,7 +5,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Check, Loader2, Sparkles } from "lucide-react";
 import { Card, Button, Badge, useToast, cn } from "@routeflow/ui/web";
-import { fmtDate } from "@/lib/formatting";
+import { checkoutPickConfirmCopy } from "@routeflow/types/plan-pick-copy";
+import { fmt, fmtDate } from "@/lib/formatting";
+import { checkoutAnchorWindowCopy } from "@/lib/checkout-anchor-window";
+import { formatChargeDate } from "@/lib/payment-due";
+import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import {
   usePlans,
   useRecommendation,
@@ -15,6 +19,7 @@ import {
   useUpgrade,
   useDowngrade,
   useResumeSubscription,
+  useCreateCheckout,
   dispatchPlanChange,
   type Cycle,
   type PlanDef,
@@ -47,12 +52,20 @@ export default function ChoosePlanPage() {
   const upgrade = useUpgrade();
   const downgrade = useDowngrade();
   const resume = useResumeSubscription();
+  const checkout = useCreateCheckout();
+  // AUTOPAY-1 W2: the first charge day is printed on the business's clock, never the browser's (the payment-due banner's source)
+  const tz = useTenantTimeZoneQuery();
+  const zone = tz.zone ?? (tz.isError ? "UTC" : null);
 
   const qc = useQueryClient();
   const [wantedCycle, setCycle] = React.useState<Cycle>("MONTHLY");
   const [selected, setSelected] = React.useState<string | null>(null);
   const [preview, setPreview] = React.useState<QuoteResult | null>(null);
+  // AUTOPAY-1 W2: once the server names CHECKOUT, the pick is paid at Stripe, which bills monthly only: the cycle toggle
+  // goes, the live cycle reads Monthly, and the cycle effect re-quotes (a failed re-quote clears the preview).
+  const [checkoutRoute, setCheckoutRoute] = React.useState(false);
   const applyPreview = React.useCallback((q: QuoteResult) => {
+    if (q.change?.action === "CHECKOUT") setCheckoutRoute(true);
     setPreview(q);
   }, []);
 
@@ -86,7 +99,7 @@ export default function ChoosePlanPage() {
   const catalog = plans.data;
   // A yearly offer shows only when the server says it can take a yearly checkout. Today's API has no such
   // field, so it stays hidden (C1, SA-1304); the live cycle is Monthly whenever the offer is closed.
-  const annualOffered = catalog?.annualCheckout === true;
+  const annualOffered = catalog?.annualCheckout === true && !checkoutRoute;
   const cycle: Cycle = annualOffered ? wantedCycle : "MONTHLY";
   const recommended = rec.data?.recommendedPlanKey;
 
@@ -111,7 +124,11 @@ export default function ChoosePlanPage() {
 
   const changeAction = preview?.change?.action ?? "SUBSCRIBE";
   const isCommitting =
-    subscribe.isPending || upgrade.isPending || downgrade.isPending || resume.isPending;
+    subscribe.isPending ||
+    upgrade.isPending ||
+    downgrade.isPending ||
+    resume.isPending ||
+    checkout.isPending;
   // The plan the tenant is on right now, normalized past legacy aliases server-side.
   // UX guide B10: the server's own answer (the recommendation read) is known on load; the quote's
   // `fromPlanKey` only exists after a pick, so it is the fallback, not the source.
@@ -166,6 +183,34 @@ export default function ChoosePlanPage() {
           : changeAction === "KEEP_CURRENT"
             ? "Could not keep your current plan"
             : "Could not subscribe";
+    if (changeAction === "CHECKOUT") {
+      // AUTOPAY-1 W2: the hook redirects to Stripe on success. Terms that moved (409 PAYMENT_TERMS_CHANGED; the app toast
+      // says so) re-quote, so the confirm shows the new figure; the window before the 1st is worded from retryAt.
+      dispatchPlanChange(
+        preview,
+        {
+          cycle,
+          upgrade: upgrade.mutate,
+          downgrade: downgrade.mutate,
+          subscribe: subscribe.mutate,
+          checkout: checkout.mutate,
+        },
+        {
+          onError: (err?: unknown) => {
+            const reopens = checkoutAnchorWindowCopy(err);
+            if (reopens) toast({ title: "Checkout isn't open yet", description: reopens });
+            const code = (err as { response?: { data?: { code?: string } } } | undefined)?.response
+              ?.data?.code;
+            if (code === API_ERROR_CODES.PAYMENT_TERMS_CHANGED)
+              quote.mutate(
+                { planKey: selected, cycle: "MONTHLY" },
+                { onSuccess: applyPreview, onError: clearPreview },
+              );
+          },
+        },
+      );
+      return;
+    }
     const handlers = {
       onSuccess: () => {
         toast(successCopy);
@@ -204,6 +249,7 @@ export default function ChoosePlanPage() {
         upgrade: upgrade.mutate,
         downgrade: downgrade.mutate,
         subscribe: subscribe.mutate,
+        checkout: checkout.mutate,
       },
       handlers,
     );
@@ -312,8 +358,26 @@ export default function ChoosePlanPage() {
         </p>
       )}
 
+      {/* AUTOPAY-1 W2: a pick paid at Stripe confirms the server's own terms only (no catalog subtotal, no due today,
+          no renewal, no proration). */}
+      {preview && changeAction === "CHECKOUT" && (
+        <CheckoutConfirm
+          planName={preview.planName}
+          checkoutLines={preview.change?.checkoutLines ?? null}
+          total={preview.change?.checkoutTotal ?? null}
+          firstChargeAt={preview.change?.firstChargeAt ?? null}
+          zone={zone}
+          busy={isCommitting || quote.isPending}
+          onConfirm={commit}
+          onDismiss={() => {
+            setPreview(null);
+            setSelected(null);
+          }}
+        />
+      )}
+
       {/* Quote summary */}
-      {preview && !preview.isCustom && (
+      {preview && !preview.isCustom && changeAction !== "CHECKOUT" && (
         <Card className="p-5">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
             Summary
@@ -387,5 +451,57 @@ export default function ChoosePlanPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+/**
+ * AUTOPAY-1 W2: the confirm before Stripe. Figures are the quote's own (every line the session bills, R-664); the day is
+ * on the business's clock. Without the server's lines Continue stays off: it never confirms the plan line alone.
+ */
+function CheckoutConfirm(p: {
+  planName: string;
+  checkoutLines: { name: string; quantity: number; monthly: number }[] | null;
+  total: number | null;
+  firstChargeAt: string | null;
+  zone: string | null;
+  busy: boolean;
+  onConfirm: () => void;
+  onDismiss: () => void;
+}) {
+  const day = p.firstChargeAt && p.zone ? formatChargeDate(p.firstChargeAt, p.zone) : null;
+  const lines = p.checkoutLines?.length ? p.checkoutLines : null;
+  const ready = lines != null && p.total != null && day != null;
+  // until the server's lines arrive the box shows a placeholder and Continue stays off
+  const shown: { name: string; quantity: number; monthly: number | null }[] = lines ?? [
+    { name: p.planName, quantity: 1, monthly: null },
+  ];
+  const copy = checkoutPickConfirmCopy({
+    planName: p.planName,
+    checkoutLines: shown.map((l) => ({
+      name: l.name,
+      quantity: l.quantity,
+      monthly: l.monthly != null ? fmt(l.monthly) : "…",
+    })),
+    total: p.total != null ? fmt(p.total) : "…",
+    firstChargeDay: day ?? "…",
+  });
+  return (
+    <Card className="p-5">
+      <h2 className="mb-2 text-base font-semibold text-slate-900">{copy.title}</h2>
+      {copy.lines.map((line) => (
+        <p key={line} className="text-sm text-slate-700">
+          {line}
+        </p>
+      ))}
+      <p className="mt-1 text-xs text-slate-500">{copy.note}</p>
+      <div className="mt-4 flex gap-2">
+        <Button className="flex-1" onClick={p.onConfirm} disabled={p.busy || !ready}>
+          {p.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : copy.confirm}
+        </Button>
+        <Button variant="secondary" onClick={p.onDismiss} disabled={p.busy}>
+          {copy.dismiss}
+        </Button>
+      </div>
+    </Card>
   );
 }

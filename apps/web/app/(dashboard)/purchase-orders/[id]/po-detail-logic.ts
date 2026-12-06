@@ -1,3 +1,4 @@
+import type { PurchaseOrderStatus } from "@routeflow/types";
 import type { POStatus } from "../../inventory/_components/purchase-orders-shared";
 
 export interface PoActions {
@@ -5,16 +6,25 @@ export interface PoActions {
   send: boolean;
   receive: boolean;
   close: boolean;
+  /** W-1477 S2b: DRAFT or SENT only (nothing received yet); the server also refuses a PO with a live bill. */
+  cancel: boolean;
 }
 
-/** Which actions a purchase order offers in each status — the same rules the list row applies. */
+/**
+ * Which actions a purchase order offers in each status — the same rules the list row applies and the server
+ * enforces. Keyed by the shared status type, so a new status does not compile until it has a row.
+ */
+const PO_ACTIONS: Record<PurchaseOrderStatus, PoActions> = {
+  DRAFT: { edit: true, send: true, receive: false, close: false, cancel: true },
+  SENT: { edit: true, send: false, receive: true, close: true, cancel: true },
+  PARTIAL: { edit: true, send: false, receive: true, close: true, cancel: false },
+  RECEIVED: { edit: true, send: false, receive: false, close: true, cancel: false },
+  CLOSED: { edit: false, send: false, receive: false, close: false, cancel: false },
+  CANCELLED: { edit: false, send: false, receive: false, close: false, cancel: false },
+};
+
 export function poActions(status: POStatus): PoActions {
-  return {
-    edit: status !== "CLOSED",
-    send: status === "DRAFT",
-    receive: status === "SENT" || status === "PARTIAL",
-    close: status === "SENT" || status === "PARTIAL" || status === "RECEIVED",
-  };
+  return PO_ACTIONS[status];
 }
 
 export interface CreateBillAction {

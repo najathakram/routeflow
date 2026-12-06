@@ -73,6 +73,8 @@ describeDb(
         header?: { taxAmount: number; total: number };
         withOrder?: boolean;
         off?: boolean;
+        /** IF-2a: store no switch row at all (the default, on). */
+        noRow?: boolean;
       } = {},
     ) => {
       const status = o.status ?? "PAID";
@@ -85,7 +87,10 @@ describeDb(
       if (status === "PAID")
         await prisma.invoice.update({ where: { id: s.inv.id }, data: { paidAt: PAID_AT } });
       await pay(s, o.paid ?? Number(s.inv.total));
-      if (!o.off) await switchOn(s);
+      if (!o.noRow)
+        await prisma.systemConfig.create({
+          data: { tenantId: s.tenantId, key: SWITCH, value: o.off ? "false" : "true" },
+        });
       return s;
     };
     const read = (s: S) =>
@@ -150,6 +155,17 @@ describeDb(
         toStatus: "PARTIAL",
       });
       expect(await prisma.invoice.count({ where: { tenantId: s.tenantId } })).toBe(1); // no second invoice
+    });
+
+    it("IF-2a default: with NO switch row a PAID save works (absent means on)", async () => {
+      const s = await paidInvoice("norow", { noRow: true });
+      expect(
+        await prisma.systemConfig.count({ where: { tenantId: s.tenantId, key: SWITCH } }),
+      ).toBe(0);
+      await save(s, { items: screen(s, { qty: 13 }) });
+      const after = (await read(s))!;
+      expect(Number(after.total)).toBe(130);
+      expect(after.status).toBe("PARTIAL"); // wrong value (switch read as off): 409 PAID, total stays 100
     });
 
     it("PARTIAL, paid 60.00 of 100.00, quantity 10 to 8", async () => {
@@ -227,9 +243,14 @@ describeDb(
         where: { tenantId: s.tenantId },
       });
       await save(s, { items: screen(s), discount: 0, shippingFee: 0, notes: "gate code 42" });
-      // Payment terms are not on the update DTO: they go through their own door, PATCH /invoices/:id/terms
+      // Payment terms are not on the update DTO: they go through their own door, PATCH /invoices/:id/terms (W-1487:
+      // admin-only after issue, so the admin edits them)
       await run(s.tenantId, () =>
-        invoicesService.updateTerms(s.inv.id, { paymentTermsLabel: "Net 30" }),
+        invoicesService.updateTerms(
+          s.inv.id,
+          { paymentTermsLabel: "Net 30" },
+          s.actor("TENANT_ADMIN"),
+        ),
       );
       const after = (await read(s))!;
       expect(after.notes).toBe("gate code 42");
@@ -537,6 +558,10 @@ describeDb(
       });
       it("a credit note citing a line still refuses a money edit CREDIT on a SENT invoice, whatever the line", async () => {
         const s = await seed("off-credit", { status: "SENT", lines: [TEN] });
+        // IF-2a: no row now means on, so the off case stores the opt-out.
+        await prisma.systemConfig.create({
+          data: { tenantId: s.tenantId, key: SWITCH, value: "false" },
+        });
         await creditNote(s, 20, [{ invoiceItemId: s.rows[0].id, qty: 2, amount: 20 }]);
         await refusedUntouched(s, { items: screen(s, { qty: 12 }) }, refused("CREDIT"));
       });

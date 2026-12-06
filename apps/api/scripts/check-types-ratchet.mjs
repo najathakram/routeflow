@@ -1,16 +1,20 @@
 #!/usr/bin/env node
-// B806: `npm run check-types -w @routeflow/api`. Type-checks src AND specs in one program (see
+// B806: `npm run check-types -w @routeflow/api`. Type-checks src AND specs (see
 // scripts/lib/check-types-ratchet-core.mjs for why and for the rules). The heap is set HERE, for
 // every caller (verify, CI, turbo): src + specs peaks near 3 GB and OOMs at Node's default heap.
+// W-1609 B2: the check runs as K chunks, P at a time (scripts/lib/check-types-chunks.mjs; K=8, P=2 by default,
+// CHECK_TYPES_CHUNKS=1 = one program). scripts/check-types-pin.mjs proves the chunks equal one program (run by hand).
 //
 //   node scripts/check-types-ratchet.mjs                  check (exit 0 = pass)
 //   node scripts/check-types-ratchet.mjs --lower-baseline  lower the spec baseline to what is left
 //   node scripts/check-types-ratchet.mjs --init-baseline   write the first baseline (refused if one exists)
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { enterApiTypecheckGate } from "../../../scripts/lib/api-typecheck-gate.mjs";
+import {
+  enterApiTypecheckGate,
+  waitForRamBeforeSlot,
+} from "../../../scripts/lib/api-typecheck-gate.mjs";
 import { spawnAsync, withHeavySlot } from "../../../scripts/lib/heavy-slot.mjs";
 import {
   HEAP_MB,
@@ -20,7 +24,8 @@ import {
   evaluate,
   lowerBaseline,
 } from "./lib/check-types-ratchet-core.mjs";
-import { RATCHET_SLOT_LABEL, needsHeavySlot } from "./lib/check-types-slot.mjs";
+import { chooseChunks, chunkHeapMb, runChunks } from "./lib/check-types-chunks.mjs";
+import { needsHeavySlot, runInOwnSlot } from "./lib/check-types-slot.mjs";
 
 const API_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG = path.join(API_DIR, "tsconfig.spec.json");
@@ -37,13 +42,18 @@ if (!["check", "--lower-baseline", "--init-baseline"].includes(mode)) {
 // Queue behind the machine-wide heavy slot (a 12 GB heap peaks outside it otherwise). Not in CI, not with RF_HEAVY_SLOT=off, and not
 // when a holder (the pre-push verify) already exports RF_HEAVY_SLOT_TOKEN: then this process just runs. Otherwise re-run this same
 // script inside the slot; the child inherits the token, so it takes the plain path below.
+// The RAM floor is waited for BEFORE the slot is taken, holding nothing (Mac 12-02: a RAM wait inside the slot starved 7 jobs).
 if (needsHeavySlot(process.env)) {
-  const code = await withHeavySlot({ label: RATCHET_SLOT_LABEL }, async () => {
-    const r = await spawnAsync(process.execPath, [
-      fileURLToPath(import.meta.url),
-      ...process.argv.slice(2),
-    ]);
-    return r.status ?? 1;
+  const code = await runInOwnSlot({
+    waitForRam: waitForRamBeforeSlot,
+    withSlot: withHeavySlot,
+    runChild: async () => {
+      const r = await spawnAsync(process.execPath, [
+        fileURLToPath(import.meta.url),
+        ...process.argv.slice(2),
+      ]);
+      return r.status ?? 1;
+    },
   });
   process.exit(code);
 }
@@ -56,37 +66,33 @@ if (!gate.ok) {
   process.exit(gate.code);
 }
 
-const heapFlag = `--max-old-space-size=${HEAP_MB}`;
-const nodeOptions = [process.env.NODE_OPTIONS ?? "", heapFlag].join(" ").trim();
-const res = spawnSync(process.execPath, [heapFlag, WORKER, CONFIG], {
-  cwd: API_DIR,
-  encoding: "utf8",
-  maxBuffer: 512 * 1024 * 1024,
-  env: { ...process.env, NODE_OPTIONS: nodeOptions },
-});
-gate.release();
-
-const oom = classifyWorkerExit(res);
-if (oom) {
-  console.error(`check-types (api): FAILED: ${oom.message}.`);
-  if (res.stderr) console.error(res.stderr.trim().split("\n").slice(-12).join("\n"));
-  process.exit(1);
-}
-if (res.status !== 0 || !res.stdout.trim()) {
-  console.error(
-    `check-types (api): the compile worker failed (status ${res.status}, signal ${res.signal}).`,
-  );
-  if (res.stderr) console.error(res.stderr.trim().split("\n").slice(-20).join("\n"));
-  process.exit(1);
-}
-const { files, diagnostics, nocheck, wallMs, peakRssMb } = JSON.parse(
-  res.stdout.trim().split("\n").pop(),
+const { chunks, parallel } = chooseChunks(process.env);
+const heapMb = chunkHeapMb(HEAP_MB, chunks);
+// runChunks rejects on the first failed chunk (exit, timeout, no or bad output) and has killed the others.
+const run = await runChunks({ worker: WORKER, config: CONFIG, chunks, parallel, heapMb }).catch(
+  (e) => e,
 );
+gate.release();
+if (run instanceof Error) {
+  const oom = run.exit && classifyWorkerExit(run.exit);
+  console.error(`check-types (api): FAILED: ${oom ? oom.message : run.message}.`);
+  const stderr = run.exit?.stderr?.trim();
+  if (stderr)
+    console.error(
+      stderr
+        .split("\n")
+        .slice(oom ? -12 : -20)
+        .join("\n"),
+    );
+  process.exit(1);
+}
+const { files, diagnostics, nocheck, wallMs, peakRssMb } = run;
 const baseline = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, "utf8")) : null;
 
 console.log(
   `check-types (api, src + specs): ${files} files, ${diagnostics.length} diagnostic(s) · ` +
-    `wall ${(wallMs / 1000).toFixed(1)}s · peak RSS ${peakRssMb} MB (heap cap ${HEAP_MB} MB)`,
+    `${chunks} chunk(s), ${parallel} at a time · wall ${(wallMs / 1000).toFixed(1)}s · ` +
+    `peak RSS ${peakRssMb} MB per chunk (heap cap ${heapMb} MB)`,
 );
 
 const writeBaseline = (obj) => writeFileSync(BASELINE, JSON.stringify(obj, null, 2) + "\n");

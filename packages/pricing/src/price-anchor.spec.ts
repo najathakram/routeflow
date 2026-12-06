@@ -327,9 +327,11 @@ describe("T7e / P8 / A2: materializePack", () => {
     expect(getTierPrice({ pricePerUnit: m.pricePerUnit, priceTier2: m.priceTier2 }, 2)).toBe(14.4);
   });
 
-  it("a materialized pack tier that holds a number but has its Auto bit set reads as Auto", () => {
+  it("after the write path is complete, a materialized pack tier that holds a number but has its Auto bit set reads as Auto", () => {
+    // B1581 / S1 amendment 1: a post-flip shape (11.04 under the bit at 8% rules, which materializePack refuses before
+    // the flip). Before the flip the same row reads as set: it is what getTierPrice bills.
     const p = { ...box12, priceTier2: "11.04" };
-    const view = buildLadderView(p, [], { packAuto: 0b00010 });
+    const view = buildLadderView(p, [], { packAuto: 0b00010, writePathComplete: true });
     expect(
       priceSource(
         view.rows.find((r) => r.ref === "pack")!,

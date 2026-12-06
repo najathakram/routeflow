@@ -268,7 +268,7 @@ test(
     const ls = JSON.parse((await rf("ls", "--json")).stdout);
     assert.equal(a.items.total, ls.length);
     assert.equal(a.items.byStatus.planned >= 1, true);
-    assert.equal(a.ownerQueue.answered, 1);
+    assert.equal(a.ownerQueue.answered, 0);
     assert.equal(a.ownerQueue.open, 0);
 
     const snap = {
@@ -279,7 +279,7 @@ test(
       ownerQueue: [{ state: "open" }, { state: "booked" }, { state: "open" }],
       answeredRecently: [{}, {}],
       prs: { open: [{ item: null }, { item: "3" }], merged: [{ item: null }] },
-      bugs: [{ fix: "none" }, { fix: "merged" }, { fix: "none" }],
+      bugs: [{ fix: { state: "none" } }, { fix: { state: "merged" } }, { fix: { state: "none" } }],
     };
     const file = join(tmp, "snap.json");
     writeFileSync(file, JSON.stringify(snap));
@@ -318,6 +318,9 @@ test(
       "console.log(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));\n" +
         "process.exit(process.argv.includes('--fail') ? 7 : 0);\n",
     );
+    // The filing tree is named outright, and the fleet dir is a throwaway: never this machine's.
+    const fleetDir = join(tmp, "fleet-for-bug-file");
+    mkdirSync(fleetDir, { recursive: true });
     const withEnv =
       (extra) =>
       (...args) =>
@@ -325,7 +328,17 @@ test(
           execFile(
             process.execPath,
             [RF, ...args],
-            { env: { ...env, RF_REPO_ROOT: repo, ...extra }, encoding: "utf8", timeout: 200000 },
+            {
+              env: {
+                ...env,
+                RF_REPO_ROOT: repo,
+                RF_BUG_TREE: repo,
+                RF_FLEET_DIR: fleetDir,
+                ...extra,
+              },
+              encoding: "utf8",
+              timeout: 200000,
+            },
             (err, stdout, stderr) =>
               res({
                 code: err ? (typeof err.code === "number" ? err.code : 1) : 0,
@@ -371,6 +384,18 @@ test(
     assert.equal(r.code, 1);
     r = await asLead("bug", "nope");
     assert.equal(r.code, 2);
+
+    // A dirty ops tree (the heartbeat's checkout) refuses before the script runs.
+    const ops = join(tmp, "ops-tree");
+    mkdirSync(ops, { recursive: true });
+    git(ops, "init", "--quiet");
+    writeFileSync(join(ops, "B9999.md"), "left behind\n");
+    writeFileSync(join(fleetDir, "scheduler-heartbeat.json"), JSON.stringify({ checkout: ops }));
+    r = await asLead("bug", "file", "--title", "x");
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /ops tree/);
+    assert.match(r.stderr, /B9999\.md/);
+    assert.equal(r.stdout, "", "the bugs script never ran");
   },
 );
 

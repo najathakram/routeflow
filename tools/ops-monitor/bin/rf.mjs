@@ -31,6 +31,7 @@ import {
   ROLES,
   needsBusinessStory,
 } from "../lib/schema.mjs";
+import { bugFilingTree } from "../lib/bug-tree.mjs";
 import { newEventId } from "../lib/ids.mjs";
 import {
   actorFor as identityActor,
@@ -1213,13 +1214,15 @@ export function auditFromSnapshot(snap) {
     ownerQueue: {
       open: q.filter((o) => (o.state ?? "open") === "open").length,
       booked: q.filter((o) => o.state === "booked").length,
-      answered: (snap.answeredRecently ?? []).length,
+      answered: (snap.answeredRecently ?? []).filter(
+        (a) => !DONE_STATUSES.includes((snap.items ?? []).find((i) => i.id === a.id)?.status),
+      ).length,
     },
     untrackedPrs: {
       open: (prs.open ?? []).filter((p) => !p.item).length,
       merged: (prs.merged ?? []).filter((p) => !p.item).length,
     },
-    bugs: { total: (snap.bugs ?? []).length, byFix: tally(snap.bugs ?? [], (b) => b.fix) },
+    bugs: { total: (snap.bugs ?? []).length, byFix: tally(snap.bugs ?? [], (b) => b.fix?.state) },
   };
 }
 
@@ -1227,7 +1230,8 @@ export function auditFromSnapshot(snap) {
 export function auditFromState(state) {
   const items = [...state.items.values()];
   const queue = items.filter((i) => i.tags?.includes("owner-queue") && i.status !== "dropped");
-  const answered = queue.filter((i) => i.answeredAt).length;
+  const answered = queue.filter((i) => i.answeredAt && !DONE_STATUSES.includes(i.status)).length;
+  const unanswered = queue.filter((i) => !i.answeredAt).length;
   return {
     source: "events",
     at: state.lastEventAt ? new Date(state.lastEventAt).toISOString() : null,
@@ -1241,7 +1245,7 @@ export function auditFromState(state) {
         !i.tags?.includes("problem") &&
         !i.tags?.includes("owner-ask"),
     ).length,
-    ownerQueue: { open: queue.length - answered, booked: 0, answered },
+    ownerQueue: { open: unanswered, booked: 0, answered },
     untrackedPrs: null,
     bugs: null,
   };
@@ -1433,8 +1437,24 @@ function runBugsScript(repo, args, env) {
 }
 
 /**
- * `rf bug file …`: a thin wrapper over `node scripts/campaign/bugs.mjs file …` in the routeflow
- * checkout, args passed through unchanged. Only the lanes lead and coordinator may run it (one
+ * The tree a filing runs in (lib/bug-tree.mjs: its own scratch worktree, never the ops tree), or
+ * null after printing why not. Says once on stderr where the filing will sit.
+ */
+function filingTree(env) {
+  const got = bugFilingTree({ env, repoRoot: env.RF_REPO_ROOT || REPO_ROOT });
+  if (got.refused) {
+    process.stderr.write(got.refused);
+    return null;
+  }
+  process.stderr.write(
+    `filing in ${got.tree}${got.created ? " (new scratch tree)" : ""}; it stays uncommitted there until a docs PR lands it\n`,
+  );
+  return got.tree;
+}
+
+/**
+ * `rf bug file …`: a thin wrapper over `node scripts/campaign/bugs.mjs file …` in the filing tree
+ * (filingTree), args passed through unchanged. Only the lanes lead and coordinator may run it (one
  * minter, so two lanes can never file the same bug number).
  */
 async function cmdBug(rest, env) {
@@ -1446,7 +1466,8 @@ async function cmdBug(rest, env) {
     process.stderr.write(minter.refused);
     return 1;
   }
-  const repo = env.RF_REPO_ROOT || REPO_ROOT;
+  const repo = filingTree(env);
+  if (!repo) return 1;
   const script = join(repo, "scripts", "campaign", "bugs.mjs");
   if (!existsSync(script)) {
     process.stderr.write(`error: ${script} not found\n`);
@@ -1667,7 +1688,8 @@ async function cmdTriage(positional, flags, env) {
     return 1;
   }
   const severity = flags.severity.trim();
-  const repo = c.env.RF_REPO_ROOT || REPO_ROOT;
+  const repo = filingTree(c.env);
+  if (!repo) return 1;
   const ran = await runBugsScript(
     repo,
     [

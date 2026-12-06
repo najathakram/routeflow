@@ -146,9 +146,10 @@ describe("R-345 F6: a create or edit form holds submit while the custom box show
     ["invoices/new/page.tsx", "const saveBlocked = priceBlocked || termsInvalid;"],
     [
       "invoices/[id]/edit/page.tsx",
-      "disabled={updateInvoice.isPending || priceBlocked || termsInvalid}",
+      "updateInvoice.isPending || previewEdit.isPending || priceBlocked || termsInvalid", // IF-2.13: review step
     ],
-    ["invoices/[id]/page.tsx", "disabled={termsInvalid}"],
+    // W-1487: the Edit terms modal moved out of invoices/[id]/page.tsx into its own file (the page's line cap)
+    ["invoices/[id]/EditTermsModal.tsx", "disabled={termsInvalid}"],
   ])("%s wires onInvalidChange into its submit", (file, hold) => {
     const src = fs.readFileSync(path.join(APP, file), "utf8");
     expect(src).toContain("onInvalidChange={setTermsInvalid}");

@@ -127,6 +127,9 @@ export const LOCK_FAMILIES = [
   // W-1437 A3 (SA-1338 guard 3): `<tenantId>:<fileSha256>` serialises the live-duplicate-file check with the batch insert
   // (xact lock, legacy-import upload). It opens no lock pool.
   "legacy-import-file",
+  // T1e: `<tenantId>` serialises the no-invoice credit-note creates of one business BEFORE their Serializable tx opens
+  // (session lock around the attempt loop; an invoice-linked create is serialised by its Invoice row lock instead).
+  "credit-note-create",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
@@ -138,13 +141,19 @@ export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
 /**
  * SA-893 (row 631, amends SA-821 MUST 1): THE ONE LOCK ORDER. A transaction takes its advisory locks first, in the order
  * order-merge -> payment-ref -> counter-tender -> counter-close (SA-851), and then its ROW locks in this order, each
- * table's rows id-sorted: Return -> Order -> Invoice -> CreditNote. Two transactions that take two of these tables in
+ * table's rows id-sorted: Return -> Order -> Invoice -> CreditNote -> PurchaseOrder (W-1482 C3: a PO charge locks the PO row in its own request; W-1483 P4a-2 inserts VendorBill directly before it). Two transactions that take two of these tables in
  * opposite orders deadlock (40P01), so every path follows it. That includes the implicit row lock of an UPDATE or DELETE:
  * an Order-centric path that must touch EXISTING Return rows locks them first, in one query by order or customer id, as
  * `releaseLiveOrderStockInTx` does (an insert locks no other row and is exempt). `order-lock-callers.guard.spec.ts`
  * reads this constant and classifies every transaction that touches two of the tables.
  */
-export const ROW_LOCK_ORDER = ["Return", "Order", "Invoice", "CreditNote"] as const;
+export const ROW_LOCK_ORDER = [
+  "Return",
+  "Order",
+  "Invoice",
+  "CreditNote",
+  "PurchaseOrder",
+] as const;
 export type RowLockTable = (typeof ROW_LOCK_ORDER)[number];
 export interface AdvisoryLockOptions {
   family: string;
@@ -196,6 +205,8 @@ const POOL_MAX: Record<string, number | undefined> = {
   "order-merge": 8,
   cron: 12,
   billing: 4,
+  // `credit-note-create`: request-path, one short Serializable tx per no-invoice credit note, per business; same size as `billing`.
+  "credit-note-create": 4,
   "tenant-mirror": 4,
   // Public, anonymous, request-path and short (check-slot-then-create), same
   // shape as `billing`'s reasoning — but reachable by anyone on the internet

@@ -26,7 +26,7 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   {
     field: "pricePerUnit",
     canonical: "Rate",
-    aliases: ["Rate", "Sales Rate", "Price", "Sales Price", "Selling Price"],
+    aliases: ["Rate", "Sales Rate", "Price", "Sales Price", "Selling Price", "Price per unit"],
   },
   {
     field: "priceTier2",
@@ -51,7 +51,7 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   {
     field: "unitsPerBox",
     canonical: "Units Per Box",
-    aliases: ["Units Per Box", "Pack Size", "Case Qty", "Units/Box"],
+    aliases: ["Units Per Box", "Pack Size", "Case Qty", "Units/Box", "Units per case"],
   },
   { field: "category", canonical: "Category", aliases: ["Category", "Item Category"] },
   {
@@ -157,6 +157,88 @@ export const CUSTOMER_IMPORT_TEMPLATE_HEADERS: string[] = [
   ...CUSTOMER_IMPORT_COLUMNS.map((c) => c.canonical),
   ...CUSTOMER_IMPORT_LITERAL_HEADERS,
 ];
+
+/**
+ * B1562 PR-1 (import-stock decision 2026-12-02, Q2-O2): the stock levels import's columns. A row finds its product by
+ * Product ID, then SKU, then barcode, then name. Exactly one stock column per file; `Available for Sale` and
+ * `Committed` are not stock (they are not aliases). Figures are pieces.
+ */
+export const INVENTORY_IMPORT_COLUMNS: ImportColumnAlias[] = [
+  { field: "id", canonical: "Product ID", aliases: ["Product ID", "RouteFlow ID"] },
+  { field: "name", canonical: "Item Name", aliases: ["Item Name", "Name", "Product Name"] },
+  { field: "sku", canonical: "SKU", aliases: ["SKU", "Item Code"] },
+  { field: "barcode", canonical: "Barcode", aliases: ["Barcode", "UPC", "EAN"] },
+  {
+    field: "stock",
+    canonical: "Closing Stock",
+    aliases: [
+      "Closing Stock",
+      "Closing Qty",
+      "Stock",
+      "Stock On Hand",
+      "Quantity On Hand",
+      "Qty On Hand",
+      "On Hand",
+      "Current Stock",
+    ],
+  },
+];
+
+/** One row of a stock levels import plan; the preview (`dryRun`) and the commit return the same shape. */
+export interface InventoryImportRow {
+  /** The row's line in the file (the header is line 1). */
+  row: number;
+  /** What the file calls the item: its name, else its SKU, barcode or Product ID. */
+  label: string;
+  /** set = the stock moves (or moved); unchanged = the figure already matches; skipped / refused = nothing written. */
+  status: "set" | "unchanged" | "skipped" | "refused";
+  /** Why a row was skipped or refused; null otherwise. */
+  reason: string | null;
+  productId: string | null;
+  /** The matched product's display name (a variant shows "Family - Variant"). */
+  productName: string | null;
+  kind: string | null;
+  /** True when the matched product is inactive (owner box 1 pending: its stock is written as today). */
+  inactive: boolean;
+  /** Stock before (preview: as read now; commit: under the product lock), in pieces. */
+  fromPieces: number | null;
+  /** The file's figure, in pieces. */
+  toPieces: number | null;
+  /** Pieces in the product's pack (1 when it has none). */
+  factor: number | null;
+  /** The product's own unit names, for showing a figure in its words. */
+  labels: { pack: string; piece: string } | null;
+  /** The file's figure read as cases; null while every figure is pieces (PR-1). */
+  cases: number | null;
+  /** The new figure is over 10x the current one (only when the current one is above 0). */
+  largeChange: boolean;
+  /** Commit only: the stock moved between the preview and the commit (the file's figure was still written). */
+  drift: string | null;
+}
+
+/** What a commit carries back from its preview for one row; a changed product, kind or pack refuses that row. */
+export interface InventoryImportRowExpectation {
+  row: number;
+  productId: string;
+  kind: string;
+  factor: number;
+  fromPieces: number;
+}
+
+export interface InventoryImportResult {
+  dryRun: boolean;
+  /** Stamped on every movement of a commit as `stock-import:<importId>`; null on a preview. */
+  importId: string | null;
+  updated: number;
+  /** Always 0: an unmatched row is listed, never created (owner answer 1). */
+  created: number;
+  skipped: number;
+  /** One line per skipped, refused or failed row ("label: reason"). */
+  errors: string[];
+  rows: InventoryImportRow[];
+  /** Rows that matched no product, for the download. */
+  unmatched: { row: number; label: string; reason: string }[];
+}
 
 /** Key columns the invoices, payments and expenses importers read by exact name (shown on those cards). */
 export const LEGACY_IMPORT_KEY_COLUMNS = {
