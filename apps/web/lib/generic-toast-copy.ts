@@ -215,6 +215,8 @@ const CODE_COPY: Record<string, string> = {
     "Too many invoices are overdue to list at once. Filter by customer, then try again.",
   [API_ERROR_CODES.REMINDER_NO_BALANCE_DUE]:
     "This invoice has no balance due, so there is nothing to remind about.",
+  [API_ERROR_CODES.REMINDER_OPENING_INVOICE]:
+    "Opening balances imported from your old system can't be sent reminders here.",
   [API_ERROR_CODES.REMINDER_NOT_ISSUED]:
     "A reminder can only be sent for an invoice that has been issued and is still unpaid.",
   // SA-778: a billing action refused in a support session. Fixed sentence, same as the server's.
