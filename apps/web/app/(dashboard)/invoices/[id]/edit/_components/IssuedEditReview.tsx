@@ -5,6 +5,7 @@ import {
   SHIPPED_LINE_ANSWER_VALUES,
   type InvoiceEditPreview,
   type InvoiceStatus,
+  API_ERROR_CODES,
   type ShippedLineAnswerValue,
 } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
@@ -160,7 +161,7 @@ export function IssuedEditReview({
       )}
       {!retryable && chosen?.wouldRefuse && (
         <p className="text-sm text-navy">
-          {chosen.wouldRefuse === "ORDER_EDIT_WOULD_OVERPAY"
+          {chosen.wouldRefuse === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY
             ? OVERPAY_COPY
             : "This change can't be saved."}
         </p>
