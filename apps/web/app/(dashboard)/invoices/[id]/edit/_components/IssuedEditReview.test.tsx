@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { IssuedEditReview } from "./IssuedEditReview";
 
@@ -55,5 +56,40 @@ describe("IssuedEditReview figures (IF-2.13)", () => {
     unmount();
     show(preview({ stockOwner: "none", stockEffect: eff }));
     expect(screen.getByText(/doesn't track stock/)).toBeInTheDocument();
+  });
+});
+
+describe("IssuedEditReview optional reason (W-1721)", () => {
+  const field = () => screen.getByLabelText(/Why are you changing this/i);
+  const save = (p: any = preview()) => {
+    const onSave = jest.fn();
+    renderWithProviders(
+      <IssuedEditReview preview={p} saving={false} onSave={onSave} onBack={jest.fn()} />,
+    );
+    return onSave;
+  };
+  it("saves with no reason when the field is left empty", async () => {
+    const onSave = save();
+    await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+    expect(onSave).toHaveBeenCalledWith(undefined);
+  });
+  it("hands the trimmed reason to onSave", async () => {
+    const onSave = save();
+    await userEvent.type(field(), "  price was wrong ");
+    await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+    expect(onSave).toHaveBeenCalledWith("price was wrong");
+  });
+  it("is capped at 500 characters and never shown when the edit cannot save in place", () => {
+    save();
+    expect(field()).toHaveAttribute("maxLength", "500");
+    renderWithProviders(
+      <IssuedEditReview
+        preview={preview({ route: "dated_note" })}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+      />,
+    );
+    expect(screen.getAllByLabelText(/Why are you changing this/i)).toHaveLength(1);
   });
 });
