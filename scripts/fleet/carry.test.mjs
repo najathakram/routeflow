@@ -423,13 +423,6 @@ test("evaluateCarry: a FAIL at another sha newer than the PASS at from refuses t
   });
   assert.equal(r.ok, false);
   assert.match(r.why, /FAIL/);
-  assert.equal(
-    evaluateCarry({
-      ...base(),
-      verdicts: [v("R-2", "reader-2", "FAIL", mid), v("R-1", "reader-1", "PASS")],
-    }).ok,
-    true,
-  );
 });
 
 test("checkCarry: probe 1, PASS at A then a later FAIL at B, head C: refuses", () => {
@@ -562,4 +555,107 @@ test("parity: more than two seats, and a newer FAIL by a seat that also has a PA
       assert.ok(at.fails.length > 0);
     } else assert.equal(readCount(at.passes), jqV);
   }
+});
+
+// ---- R-2255: per-seat latest verdict, any sha ----
+
+const at = (n) => `2026-12-06T0${n}:00:00Z`;
+const vt = (reviewer, seat, verdict, sha, n) => ({ ...v(reviewer, seat, verdict, sha), at: at(n) });
+
+test("evaluateCarry: PASS at A, FAIL at B, a late PASS at A by a third seat still refuses (seat 2 latest is FAIL)", () => {
+  const B = "c".repeat(40);
+  const r = evaluateCarry({
+    ...base(),
+    verdicts: [
+      vt("R-1", "reader-1", "PASS", FROM, 0),
+      vt("R-2", "reader-2", "FAIL", B, 1),
+      vt("R-3", "reader-3", "PASS", FROM, 2),
+    ],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /reader-2/);
+});
+
+test("evaluateCarry: a seat that FAILed and later PASSed at from is eligible", () => {
+  const B = "c".repeat(40);
+  const r = evaluateCarry({
+    ...base(),
+    verdicts: [vt("R-2", "reader-2", "FAIL", B, 0), vt("R-2", "reader-2", "PASS", FROM, 1)],
+  });
+  assert.equal(r.ok, true, r.why);
+});
+
+test("evaluateCarry: order is by comment time, not list position", () => {
+  const B = "c".repeat(40);
+  const r = evaluateCarry({
+    ...base(),
+    verdicts: [
+      vt("R-2", "reader-2", "PASS", FROM, 1),
+      vt("R-2", "reader-2", "FAIL", B, 2),
+      vt("R-9", "reader-2", "PASS", FROM, 0),
+    ],
+  });
+  assert.equal(r.ok, false);
+});
+
+test("checkCarry: the reader's three probes refuse, the control is eligible", () => {
+  const B = "c".repeat(40);
+  const row = (id, n, who, res, sha) => [
+    id,
+    at(n),
+    "MEMBER",
+    `VERDICT R-${id} · ${who} · #9000 at ${sha} · ${res}`,
+  ];
+  const mk = (files, rows) => (args) => {
+    const a = args.join(" ");
+    if (a.includes("/files"))
+      return files.map((f) => JSON.stringify([f, "", "modified", 1, 0])).join("\n") + "\n";
+    if (a.includes("head.sha")) return HEAD + "\n";
+    return rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  };
+  const P1 = row(1, 0, "reader-1", "PASS", FROM);
+  const F2 = row(2, 1, "reader-2", "FAIL", B);
+  const P3 = row(3, 2, "reader-3", "PASS", FROM);
+  const git =
+    (names, dirty = []) =>
+    (args) => {
+      if (args[0] === "log") return base().message;
+      if (args[0] === "merge-base") return "e\n";
+      if (args[0] === "diff" && args.includes("--name-only")) return names.join("\n") + "\n";
+      if (args[0] === "diff" && args.some((x) => dirty.includes(x)))
+        throw Object.assign(new Error("differs"), { status: 1 });
+      return "";
+    };
+  const run = (files, rows, g) =>
+    checkCarry({ gh: mk(files, rows), git: g, repo: "o/r", pr: 9000, from: FROM });
+  assert.equal(run(["x.mjs"], [P1, F2], git(["x.mjs"])).ok, false);
+  assert.equal(run(["y.mjs"], [P1], git(["x.mjs", "y.mjs"], ["x.mjs"])).ok, false);
+  assert.equal(run(["x.mjs"], [P1, F2, P3], git(["x.mjs"])).ok, false);
+  assert.equal(run(["x.mjs"], [P1], git(["x.mjs"])).ok, true);
+});
+
+test("rowFor: a seat whose latest verdict is a FAIL elsewhere is never carried and escalates", () => {
+  const B = "c".repeat(40);
+  const rows = [
+    [1, at(0), "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`],
+    [2, at(1), "MEMBER", `VERDICT R-2 · reader-2 · #9000 at ${B} · FAIL`],
+    [3, at(2), "MEMBER", `VERDICT R-3 · reader-3 · #9000 at ${FROM} · PASS`],
+  ];
+  const gh = (args) =>
+    args[0] === "pr"
+      ? JSON.stringify({
+          state: "OPEN",
+          headRefOid: HEAD,
+          mergeStateStatus: "CLEAN",
+          statusCheckRollup: [],
+        })
+      : rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  const r = rowFor({
+    gh,
+    repo: "o/r",
+    entry: { pr: 9000, tier: 1 },
+    carryCheck: () => ({ ok: true, why: "" }),
+  });
+  assert.equal(r.carry.ok, false);
+  assert.equal(escalations([r]).length, 1);
 });
