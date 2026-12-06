@@ -224,6 +224,7 @@ import { handFeeIds, loadResyncInputs } from "./resync-plan";
 import { bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
+import { resolvePartialInvoiceTerms } from "./partial-invoice-terms"; // W-1790
 import {
   newInvoiceText,
   orderDepositFields,
@@ -2494,24 +2495,15 @@ export class InvoicesService {
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
     const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
-    let dueDate: Date;
-    if (dto.dueDate) {
-      dueDate = calendarFieldStamp(dto.dueDate, "dueDate"); // #2256
-    } else if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
+    // W-1790: the due date and the stored label (the label always describes the arithmetic that set the date).
+    const { dueDate, paymentTermsLabel } = resolvePartialInvoiceTerms({
+      postedDueDate: dto.dueDate || overrides?.dueDate,
+      postedLabel: dto.paymentTermsLabel?.trim() || overrides?.paymentTermsLabel?.trim(),
+      issueDate,
+      defaultTerms,
+      defaultDays: dueDays,
+    });
     const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: see createInvoiceFromOrder — persist whichever string drove the
-    // dueDate math. The split-invoice UI posts the Net-N it picked as
-    // `paymentTermsLabel` alongside the date it derived from it; only an explicit
-    // dueDate from EITHER source with NO accompanying label persists null, since
-    // the label must never describe arithmetic that never ran.
-    const paymentTermsLabel =
-      dto.paymentTermsLabel?.trim() ||
-      overrides?.paymentTermsLabel?.trim() ||
-      (dto.dueDate || overrides?.dueDate ? null : defaultTerms);
     // Deposit default — see createInvoiceFromOrder for the full rationale. An explicit
     // deposit (dto.depositPercent, or a caller override) wins and is never clobbered;
     // otherwise the EFFECTIVE percent applies (customer override when set, else the
