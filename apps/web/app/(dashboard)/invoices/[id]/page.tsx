@@ -134,6 +134,7 @@ import {
   tenantTodayIso,
   useResyncOnZone,
   useTenantTimeZone,
+  useTenantToday,
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
@@ -1359,6 +1360,7 @@ export default function InvoiceDetailPage() {
   // REG-B1: the API refuses every invoice write for a non-staff role; the web renders none of the controls.
   // SUPER_ADMIN satisfies OPERATOR in RolesGuard, so a raw platform session keeps the staff controls.
   const isStaff = seesStaffControls(user?.role);
+  const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
   const stampZone = useTenantTimeZone(seesHandOverStamp(user?.role)); // row 342: the hand-over time
   // The draft's wording follows the ORDER first (a PICKUP order is handed over at a mixed business too), then a
@@ -2066,7 +2068,21 @@ export default function InvoiceDetailPage() {
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
             </h1>
-            <InvoiceStatusBadge status={status} staff={isStaff} />
+            <InvoiceStatusBadge
+              status={status}
+              staff={isStaff}
+              twoFact={
+                invoice.balanceDue != null && invoice.isOverdue != null
+                  ? {
+                      total: invoice.total,
+                      balanceDue: invoice.balanceDue,
+                      isOverdue: invoice.isOverdue,
+                      dueDate: invoice.dueDate,
+                      tenantDay,
+                    }
+                  : undefined
+              }
+            />
             {user?.role !== "CUSTOMER" && <ToCollectChip state={invoice.toCollect} />}
             <TenantInvoiceRevisionMarks
               revisedAt={invoice.revisedAt}

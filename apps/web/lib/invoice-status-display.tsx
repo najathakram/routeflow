@@ -4,8 +4,10 @@ import {
   INVOICE_STATUS_LABEL,
   INVOICE_STATUS_LEGEND,
   invoiceStatusTone,
+  invoiceTwoFactView,
   type InvoiceStatus,
   type InvoiceStatusTone,
+  type InvoiceTwoFactInput,
 } from "@routeflow/types";
 import { Badge, cn, type BadgeStatus, type BadgeVariant } from "@routeflow/ui/web";
 import { calendarDateFromIso } from "@/lib/calendar-date";
@@ -74,8 +76,17 @@ export const INVOICE_STATUS_RIBBON_CLASS: Record<InvoiceStatusTone, string> = {
 /**
  * The invoice status Badge (detail header, payment detail, the order's invoice card). Staff read the shared tone and the
  * shared staff word; a customer keeps master's `<Badge status>` (STATUS_MAP), per ruling 7210882888.
+ * W-1470 PR-3: given the server's facts (`twoFact`, staff only), the badge says both: "Sent · Overdue by 2 days".
  */
-export function InvoiceStatusBadge({ status, staff }: { status: string; staff: boolean }) {
+export function InvoiceStatusBadge({
+  status,
+  staff,
+  twoFact,
+}: {
+  status: string;
+  staff: boolean;
+  twoFact?: Omit<InvoiceTwoFactInput, "status">;
+}) {
   if (!staff) {
     return (
       <Badge
@@ -85,15 +96,17 @@ export function InvoiceStatusBadge({ status, staff }: { status: string; staff: b
       />
     );
   }
+  const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
   const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
-  const tone = invoiceStatusTone(status);
+  const tone = view?.tone ?? invoiceStatusTone(status);
   return (
     <Badge
       data-testid="invoice-status-badge"
       data-invoice-status={status}
       data-tone={tone}
+      aria-label={view?.ariaLabel}
       variant={INVOICE_STATUS_BADGE_VARIANT[tone]}
-      label={known ?? status}
+      label={view?.label ?? known ?? status}
     />
   );
 }
@@ -200,18 +213,34 @@ export function invoiceStatusView(
   return plain;
 }
 
-/** A staff status as coloured text (the invoices list, the customer page). */
+/**
+ * A staff status as coloured text (the invoices list, the customer page). W-1470 PR-3: when the row carries the
+ * server's two figures (`total`, `balanceDue`, `isOverdue`) it reads `invoiceTwoFactView`; a read without them keeps
+ * the stored-status view (SA-1554 rule 1).
+ */
 export function InvoiceStatusText({
   status,
   dueDate,
   isOverdue,
   tenantDay,
-}: { status: string; dueDate?: string | null } & InvoiceStatusContext) {
-  const { label, tone } = invoiceStatusView(status, dueDate, { isOverdue, tenantDay });
+  total,
+  balanceDue,
+}: {
+  status: string;
+  dueDate?: string | null;
+  total?: number | string | null;
+  balanceDue?: number | string | null;
+} & InvoiceStatusContext) {
+  const view =
+    total != null && balanceDue != null && isOverdue != null
+      ? invoiceTwoFactView({ status, total, balanceDue, isOverdue, dueDate, tenantDay })
+      : null;
+  const { label, tone } = view ?? invoiceStatusView(status, dueDate, { isOverdue, tenantDay });
   return (
     <span
       data-invoice-status={status}
       data-tone={tone}
+      aria-label={view?.ariaLabel}
       className={cn("text-xs font-semibold", INVOICE_STATUS_TEXT_CLASS[tone])}
     >
       {label}
