@@ -60,6 +60,7 @@ import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
 import {
   createEstimateCharge,
+  toChargeRow,
   voidEstimateCharge,
   type ChargeRow,
   type CreateChargeInput,
@@ -1736,6 +1737,7 @@ export class InventoryService {
   }
 
   async getPurchaseOrder(id: string) {
+    const tenantId = this.prisma.getTenantId();
     const po = await this.prisma.forTenant().purchaseOrder.findUnique({
       where: { id },
       include: {
@@ -1758,6 +1760,20 @@ export class InventoryService {
           },
         },
         vendorBill: { select: { id: true, billNumber: true, status: true } },
+        // W-1482 E0: the live expected charges. A nested include is not tenant-filtered by forTenant, so the
+        // tenant is explicit; voided and reversed rows are not live.
+        // getTenantId() is null only with no tenant context (SUPER_ADMIN), where forTenant() is unscoped too.
+        charges: {
+          where: {
+            ...(tenantId ? { tenantId } : {}),
+            kind: "ESTIMATE",
+            voidedAt: null,
+            // Neither half of a reversal pair is live: not the reversed row, not the reversing row.
+            reversedBy: null,
+            reversesChargeId: null,
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
       },
     });
     if (!po) throw new NotFoundException("Purchase order not found");
@@ -1848,7 +1864,6 @@ export class InventoryService {
       }
     }
     // A parent row from another tenant is never followed on a read (B1211's read-side twin).
-    const tenantId = this.prisma.getTenantId();
     const items = po.items.map((i) =>
       i.product
         ? {
@@ -1857,7 +1872,7 @@ export class InventoryService {
           }
         : i,
     );
-    return { ...po, items, receipts };
+    return { ...po, items, receipts, charges: (po.charges ?? []).map(toChargeRow) };
   }
 
   async sendPurchaseOrder(id: string) {
