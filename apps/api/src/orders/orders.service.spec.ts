@@ -8683,8 +8683,7 @@ describe("OrdersService", () => {
       prisma.product.findUnique.mockResolvedValue(catalogProduct); // in-tx ADD_ITEM price read
       prisma.product.findFirst.mockResolvedValue(catalogProduct); // pre-tx regulated guard read
       prisma.orderItem.findMany
-        .mockResolvedValueOnce([]) // getCustomerPriceHistory (hoisted, pre-tx): dated orders
-        .mockResolvedValueOnce([]) // ... and undated orders (n3: the query reads the two apart)
+        .mockResolvedValueOnce([]) // getCustomerPriceHistory (hoisted, pre-tx)
         .mockResolvedValueOnce([]) // B1659: the door reach check reads the held lines (no invoice: NO_INVOICE)
         .mockResolvedValueOnce([]) // WP1/F2 in-tx held snapshot — held 0
         .mockResolvedValue([

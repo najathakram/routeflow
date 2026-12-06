@@ -1,5 +1,6 @@
 import { OrderStatus, PriceType } from "@prisma/client";
-import { roundMoney, tenantDayOf } from "@routeflow/pricing";
+import { roundMoney } from "@routeflow/pricing";
+import { collectedDayOf } from "../common/calendar-date";
 import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { resolveZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -49,75 +50,108 @@ export async function loadCustomerPriceHistory(
     originalPrice: true,
     priceType: true,
   } as const;
-  // Order side: ONE newest line per product, picked by the SALE DAY and then by when the sale was entered, never by
-  // `updatedAt` (billing or delivery bumps an old line). Prisma cannot order a null `orderDate` by its `createdAt`
-  // fallback, so dated and undated orders are two reads (each distinct per product, at most two rows a product) and the
-  // newer sale is settled below.
-  const orderLinesOf = (dated: boolean) =>
+  // Which sale is the newest is settled by ONE comparator below, on the tenant's sale DAY. A read ordered by a raw date
+  // column cannot do that (an invoice's `issueDate` is a day stamp OR a real instant, an order's `orderDate` may be null or
+  // dated ahead), so each source is read in two steps:
+  //  1. the line entered last per product (distinct on the entry time, which no day rule can outrank by more than the
+  //     entry day itself): it tells where the winner can be, since a sale ranks on min(sale day, entry day) and so never
+  //     above the day it was entered;
+  //  2. every line of that product entered since the day before that line's rank, so the candidates are a few recent lines
+  //     per product, not the whole history.
+  const orderOf = (l: { order?: { orderDate: Date | null; createdAt: Date } | null }) => ({
+    sale: l.order ? (l.order.orderDate ?? l.order.createdAt) : null,
+    entered: l.order?.createdAt ?? null,
+  });
+  const invoiceOf = (l: { invoice?: { issueDate: Date; createdAt: Date } | null }) => ({
+    sale: l.invoice?.issueDate ?? null,
+    entered: l.invoice?.createdAt ?? null,
+  });
+  const orderParent = {
+    customerId,
+    customer: notWalkIn,
+    status: { notIn: [OrderStatus.CANCELLED] },
+  };
+  // the real-sale status set the line readers use: no DRAFT, VOID or WRITTEN_OFF invoice sets a price
+  const invoiceParent = {
+    customerId,
+    customer: notWalkIn,
+    orderId: null,
+    status: REAL_INVOICE_STATUSES,
+  };
+  const [lastOrders, lastInvoices, zone] = await Promise.all([
     db.orderItem.findMany({
-      where: {
-        order: {
-          customerId,
-          customer: notWalkIn,
-          status: { notIn: [OrderStatus.CANCELLED] },
-          orderDate: dated ? { not: null } : null,
-        },
-        ...line,
-      },
-      orderBy: [
-        ...(dated ? [{ order: { orderDate: "desc" as const } }] : []),
-        { order: { createdAt: "desc" as const } },
-        { id: "desc" as const },
-      ],
+      where: { order: orderParent, ...line },
+      orderBy: [{ order: { createdAt: "desc" } }, { id: "desc" }],
       distinct: ["productId"],
       select: { ...select, order: { select: { orderDate: true, createdAt: true } } },
-    });
-  const [datedOrderLines, undatedOrderLines, invoiceLines, zone] = await Promise.all([
-    orderLinesOf(true),
-    orderLinesOf(false),
+    }),
     db.invoiceItem.findMany({
-      where: {
-        invoice: {
-          customerId,
-          customer: notWalkIn,
-          orderId: null,
-          // the same "a real sale" set the line readers use: no DRAFT, VOID or WRITTEN_OFF invoice sets a price
-          status: REAL_INVOICE_STATUSES,
-        },
-        ...line,
-      },
-      // the newest SALE among plain invoices: its issue day, then when it was entered
-      orderBy: [
-        { invoice: { issueDate: "desc" } },
-        { invoice: { createdAt: "desc" } },
-        { id: "desc" },
-      ],
+      where: { invoice: invoiceParent, ...line },
+      orderBy: [{ invoice: { createdAt: "desc" } }, { id: "desc" }],
       distinct: ["productId"],
       select: { ...select, invoice: { select: { issueDate: true, createdAt: true } } },
     }),
     tenantZoneOf(db, customerId),
   ]);
-  // Across the two tables the newest SALE wins, compared on the tenant's sale DAY (an order's `orderDate` and an
-  // invoice's `issueDate` are midnight-UTC stamps of that day; an undated order sells on the tenant's day of its entry
-  // instant). Two sales on one day: the one entered later, then the higher line id. Never `updatedAt`.
-  const stampDay = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
-  const entered = (d: Date | string | null | undefined) => (d == null ? 0 : new Date(d).getTime());
+  // the earliest entry time that can still hold the winner for this line's product: the day before its rank day, in UTC
+  const since = (sale: Date | null, entered: Date | null): Date | null => {
+    const day = rankDay(sale, entered, zone);
+    return day ? new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000) : null;
+  };
+  const windowOf = <T extends { productId: string | null }>(
+    firsts: T[],
+    at: (l: T) => Date | null,
+  ) =>
+    firsts.flatMap((l) => {
+      const from = l.productId ? at(l) : null;
+      return from ? [{ productId: l.productId as string, from }] : [];
+    });
+  const orderWindows = windowOf(lastOrders, (l) => {
+    const o = orderOf(l);
+    return since(o.sale, o.entered);
+  });
+  const invoiceWindows = windowOf(lastInvoices, (l) => {
+    const v = invoiceOf(l);
+    return since(v.sale, v.entered);
+  });
+  const [orderLines, invoiceLines] = await Promise.all([
+    orderWindows.length
+      ? db.orderItem.findMany({
+          where: {
+            order: orderParent,
+            ...line,
+            OR: orderWindows.map((w) => ({
+              productId: w.productId,
+              order: { createdAt: { gte: w.from } },
+            })),
+          },
+          select: { ...select, order: { select: { orderDate: true, createdAt: true } } },
+        })
+      : [],
+    invoiceWindows.length
+      ? db.invoiceItem.findMany({
+          where: {
+            invoice: invoiceParent,
+            ...line,
+            OR: invoiceWindows.map((w) => ({
+              productId: w.productId,
+              invoice: { createdAt: { gte: w.from } },
+            })),
+          },
+          select: { ...select, invoice: { select: { issueDate: true, createdAt: true } } },
+        })
+      : [],
+  ]);
   const ranked = [
-    ...[...datedOrderLines, ...undatedOrderLines].map((l) => ({
-      l,
-      day: l.order?.orderDate
-        ? stampDay(l.order.orderDate)
-        : l.order?.createdAt
-          ? tenantDayOf(new Date(l.order.createdAt), zone)
-          : "",
-      at: entered(l.order?.createdAt),
-    })),
-    ...invoiceLines.map((l) => ({
-      l,
-      day: l.invoice?.issueDate ? stampDay(l.invoice.issueDate) : "",
-      at: entered(l.invoice?.createdAt),
-    })),
-  ];
+    // the lines read first are candidates themselves (the second read holds them again; a repeat never changes the winner)
+    ...[...lastOrders, ...orderLines].map((l) => ({ l, ...orderOf(l) })),
+    ...[...lastInvoices, ...invoiceLines].map((l) => ({ l, ...invoiceOf(l) })),
+  ].map((r) => ({
+    l: r.l,
+    day: rankDay(r.sale, r.entered, zone) ?? "",
+    at: r.entered ? r.entered.getTime() : 0,
+  }));
+  // the newest sale wins; two on one rank day: the one entered later, then the higher line id. Never `updatedAt`.
   const newer = (a: (typeof ranked)[number], b: (typeof ranked)[number]) =>
     a.day !== b.day ? a.day > b.day : a.at !== b.at ? a.at > b.at : a.l.id > b.l.id;
   const newest = new Map<string, (typeof ranked)[number]>();
@@ -151,4 +185,18 @@ async function tenantZoneOf(db: PriceHistoryDb, customerId: string): Promise<str
   });
   if (!customer?.tenantId) return null;
   return (await resolveZone(db, { tenantId: customer.tenantId })).zone;
+}
+
+/**
+ * The day a sale ranks on: the earlier of its sale day (an order's `orderDate`, else its entry; an invoice's `issueDate`)
+ * and the day it was entered, both read as the tenant's day by `collectedDayOf` (a stamp at 00:00:00.000Z keeps its
+ * literal date, any other instant takes the tenant-local day, so an invoice converted from an estimate, which stores a real
+ * instant, lands on the day it was made, W-1803). A price is agreed when it is entered, so a sale dated ahead never pins
+ * the remembered price before the day it was entered. Null when there is no usable date.
+ */
+function rankDay(sale: Date | null, entered: Date | null, zone: string | null): string | null {
+  const days = [sale, entered].flatMap((d) =>
+    d instanceof Date && !Number.isNaN(d.getTime()) ? [collectedDayOf(d, zone)] : [],
+  );
+  return days.length ? days.reduce((a, b) => (a < b ? a : b)) : null;
 }
