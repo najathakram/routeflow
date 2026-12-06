@@ -262,6 +262,8 @@ export interface IssuedEditCtx {
     discount?: number | null;
     shippingFee?: number | null;
     acceptLineTotal?: AcceptLineTotal | null;
+    /** W-1721: the optional reason the admin gave; kept on the `invoice.revised` row. */
+    revisionReason?: string | null;
   };
   issueDate?: Date;
   due: { dueDate: Date | null; depositDueDate: Date | null };

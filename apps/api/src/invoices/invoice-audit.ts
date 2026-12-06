@@ -3,6 +3,7 @@ import type { InvoiceRevisionSource } from "@routeflow/types";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { writeAuditEvent } from "../audit/audit-event";
+import { AUDIT_REASON_MAX } from "../audit/audit-event-registry";
 import { sumConfirmed } from "./payment-predicates";
 import { confirmedBalance } from "./invoice-balance-classify";
 import type { AuditActor } from "../audit/request-actor";
@@ -156,6 +157,8 @@ export function auditIssuedInvoiceEdit(
     after: RevisionView;
     figureFree: boolean;
     consented: boolean;
+    /** W-1721: why the admin changed it (optional); trimmed, blank is null, cut at `AUDIT_REASON_MAX`. */
+    reason?: string | null;
   },
 ) {
   const { before, after } = p;
@@ -175,6 +178,7 @@ export function auditIssuedInvoiceEdit(
     extra: {
       notesChanged: (before.notes ?? null) !== (after.notes ?? null),
       figureFree: p.figureFree,
+      reason: p.reason?.trim() ? p.reason.trim().slice(0, AUDIT_REASON_MAX) : null,
       ...(p.consented && {
         consented: true,
         taxBefore: num(before.taxAmount),
