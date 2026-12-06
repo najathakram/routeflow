@@ -42,6 +42,8 @@ beforeEach(() => {
   mockPatch.mockResolvedValue({ data: {} });
 });
 
+// W-1485 PR2c: hideSectionSubtotals stays out of this list until grouping ships; W-1485 PR-4 adds it here in the
+// same diff that removes the card filter.
 // R-2205 MINOR: the order is pinned as a literal list, not rebuilt with the card's own filter.
 const SHOWN_IDS = [
   "letterhead",

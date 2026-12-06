@@ -106,7 +106,11 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
 
   // F03/R9: see sendEmail's matching comment — the reminder renders the same item
   // table, so it honours the same hide-original-price setting.
-  const { hideOriginalPrice, hidePerPiece } = await readInvoiceLayout(deps.systemConfig);
+  const layout = await readInvoiceLayout(deps.systemConfig);
+  const { hideOriginalPrice, hidePerPiece } = layout;
+  // W-1485: the PDF's section-subtotal switch; the layout reader gains the key with #5153 (absent = false until then)
+  const hideSectionSubtotals =
+    (layout as { hideSectionSubtotals?: boolean }).hideSectionSubtotals === true;
 
   const reminderPayload = buildReminderEmailPayload(inv, {
     recipientEmail,
@@ -114,6 +118,7 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
     attachment,
     hideOriginalPrice,
     hidePerPiece,
+    hideSectionSubtotals,
   });
   const sendResult = await deps.emailService.sendInvoice(reminderPayload);
 
