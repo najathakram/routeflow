@@ -37,3 +37,29 @@ export interface SendPurchaseOrderRequest {
 export interface PurchaseOrderPdfResponse {
   url: string;
 }
+
+/** W-1477: quantity and money for one side of the three-way match. */
+export interface PoReconciliationQtyValue {
+  qty: number;
+  value: number;
+}
+
+/** W-1477: one product's ordered / received / billed figures. `variance` is billed minus received. */
+export interface PoReconciliationRow {
+  productId: string;
+  poLineCount: number;
+  ordered: PoReconciliationQtyValue;
+  received: PoReconciliationQtyValue;
+  billed: PoReconciliationQtyValue;
+  variance: PoReconciliationQtyValue & { within: boolean };
+}
+
+/** W-1477: `GET /vendor-bills/po-reconciliation/:poId` (FINANCE). `bill` is null, with no rows, when the PO has no live bill. */
+export interface PurchaseOrderReconciliation {
+  poId: string;
+  poNumber: string;
+  bill: { id: string; billNumber: string; status: string; taxAmount: number | null } | null;
+  rows: PoReconciliationRow[];
+  notOnPo: Array<{ productId: string | null } & PoReconciliationQtyValue>;
+  totals: { ordered: number; received: number; billed: number; variance: number };
+}

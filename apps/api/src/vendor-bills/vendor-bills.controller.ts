@@ -168,6 +168,11 @@ export class VendorBillsController {
     return this.vendorBillsService.getSupplierStatement(supplierId);
   }
 
+  // W-1477: PO vs received vs billed. Must be before :id or it is swallowed.
+  @Get("po-reconciliation/:poId") getPoReconciliation(@Param("poId") poId: string) {
+    return this.vendorBillsService.getPoReconciliation(poId);
+  }
+
   @Get(":id") findOne(@Param("id") id: string) {
     return this.vendorBillsService.findOne(id);
   }
