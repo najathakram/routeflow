@@ -22,6 +22,7 @@ on:
       - "scripts/ci/**"
       - "scripts/brief/**"
       - ".claude/skills/model-routing/**"
+      - ".claude/skills/future-proof/**"
       - ".github/workflows/**"
       - ".claude/settings.json"
       - ".claude/hooks/**"
@@ -115,6 +116,6 @@ jobs:
 
       - name: Fleet, CI, brief and cost-reader script tests (node --test)
         run: |
-          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/beta/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs' '.claude/hooks/*.test.mjs')
+          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/beta/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs' '.claude/skills/future-proof/scripts/*.test.mjs' '.claude/hooks/*.test.mjs')
           if [ -z "$files" ]; then echo "no test files"; exit 0; fi
           node --test $files

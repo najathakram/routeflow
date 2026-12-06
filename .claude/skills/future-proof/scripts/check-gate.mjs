@@ -14,7 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TEMPLATE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -34,9 +34,24 @@ const DATE = /\b\d{4}-\d{2}-\d{2}\b/;
 const DASH_ONLY = /^[-–—]*$/;
 // Guard 1 (reuse first): the Area sweep must carry a "what we already have" inventory.
 const PATH_LINE = /\S+\.\w+:\d+/;
-const INDUSTRY = /(?:^|[\s;(*-])Industry:\*{0,2}\s*[A-Za-z0-9"'`].{3,}/i;
-const NONE_FOUND =
-  /\bnone:\s*(?:grep|rg|git\s+grep|node\s+scripts\/graph\.mjs|graph\.mjs|mcp__graphify__\w+)\b.*(?:->|→|=>)\s*(?:0|no|zero)\s+(?:hits?|results?|matches)/i;
+// A labeled row starts a bullet ("- Exists: ...") or follows a ";" in a Lite one-liner, and runs to the
+// next ";" or the end of the line. Each check reads only its own row.
+const rowValues = (text, label) =>
+  [
+    ...text.matchAll(
+      new RegExp(`(?:^[ \\t]*[-*][ \\t]+|;[ \\t]*)\\**${label}:\\**[ \\t]*([^;\\n]*)`, "gim"),
+    ),
+  ].map((m) => m[1].trim());
+const NONE_VALUE =
+  /^(?:grep|rg|git\s+grep|node\s+scripts\/graph\.mjs|graph\.mjs|mcp__graphify__\w+)\s+(?!->|→|=>)\S.*?\s(?:->|→|=>)\s*0\s+hits?\b/i;
+const NOT_A_SOURCE = new Set(["none", "na", "tbd", "todo", "x"]);
+const namesSource = (v) => {
+  const bare = v
+    .replace(/[^A-Za-z0-9 ]/g, "")
+    .trim()
+    .toLowerCase();
+  return !NOT_A_SOURCE.has(bare) && (bare.match(/[a-z]/g) ?? []).length >= 4;
+};
 
 const AXES = [
   ["wholesaler / distributor", /^wholesal/i],
@@ -230,21 +245,23 @@ function checkBaseSha(gate, problems) {
   }
 }
 
-// Area sweep reuse rule: (a path:line row AND an "Industry:" source) OR a "none: grep ... -> 0 hits" line.
+// Area sweep reuse rule. Industry is always required (a named source). The Exists row needs a path:line;
+// "none: grep <words> -> 0 hits" stands in for it only when there is no Exists row.
 function checkReuse(where, lines, problems) {
   const text = lines.filter((l) => !/^\s*\|/.test(l)).join("\n");
   if (hasPlaceholder(text)) return; // an unfilled stub already fails on placeholders
-  if (NONE_FOUND.test(text)) return;
-  if (!PATH_LINE.test(text))
+  const exists = rowValues(text, "Exists");
+  const existsOk = exists.length
+    ? exists.some((v) => PATH_LINE.test(v))
+    : rowValues(text, "none").some((v) => NONE_VALUE.test(v));
+  if (!existsOk)
     problems.push(
       missing(
-        `${where}: list the existing engine or helper as path:line, or write "none: grep <words> -> 0 hits"`,
+        `${where}: an "Exists:" row needs an existing engine or helper as path:line, or (no Exists row) "none: grep <words> -> 0 hits"`,
       ),
     );
-  if (!INDUSTRY.test(text))
-    problems.push(
-      missing(`${where}: add an "Industry: <named source>" line (how others solve it)`),
-    );
+  if (!rowValues(text, "Industry").some(namesSource))
+    problems.push(missing(`${where}: add an "Industry: <named source>" row (how others solve it)`));
 }
 
 function checkFull(gate, problems) {
@@ -317,7 +334,7 @@ function check(text) {
 }
 
 // ── self-test ────────────────────────────────────────────────────────────────────────────────────
-function templateBlock(name) {
+export function templateBlock(name) {
   const text = readFileSync(TEMPLATE_PATH, "utf8").replace(/\r\n?/g, "\n");
   const m = text.match(new RegExp(`<!-- gate:${name} -->\\n([\\s\\S]*?)<!-- /gate:${name} -->`));
   if (!m) throw new Error(`no "gate:${name}" block in ${TEMPLATE_PATH}`);
@@ -327,22 +344,28 @@ function templateBlock(name) {
     .join("\n");
 }
 
-// A mechanical fill of the template: what a careless but complete author would paste.
-const fill = (block) =>
+// A lazy mechanical fill of the template: every placeholder becomes "x" (what a careless author pastes).
+export const fill = (block) =>
   block
     .replace(/<YYYY-MM-DD>/g, "2026-10-08")
     .replace(/<sha>/g, "1bf58be42")
     .replace(/<mark>/g, "LATER")
     .replace(/<size>/g, "S")
-    .replace(/<path:line[^<>]*>/g, "apps/api/src/x.ts:1")
-    .replace(/<named source[^<>]*>/g, "Google design-doc alternatives considered")
     .replace(PLACEHOLDERS, "x");
+
+// A real fill: the Area sweep reuse rows carry a path:line and a named source.
+export const fillReal = (block) =>
+  fill(
+    block
+      .replace(/<path:line[^<>]*>/g, "apps/api/src/x.ts:1")
+      .replace(/<named source[^<>]*>/g, "Google design-doc alternatives considered"),
+  );
 
 function selfTest() {
   const full = templateBlock("full");
   const lite = templateBlock("lite");
   const hotfix = templateBlock("hotfix");
-  const [F, L, H] = [full, lite, hotfix].map(fill);
+  const [F, L, H] = [full, lite, hotfix].map(fillReal);
   const has = (re) => (p) => p.some((x) => re.test(x.msg));
   const onlyPlaceholders = (p) => p.length > 0 && p.every((x) => x.kind === "placeholder");
   const clean = (p) => p.length === 0;
@@ -444,9 +467,11 @@ function main(argv) {
   return 1;
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2));
-} catch (e) {
-  console.error(`check-gate: ${e.message}`);
-  process.exitCode = 2;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (e) {
+    console.error(`check-gate: ${e.message}`);
+    process.exitCode = 2;
+  }
 }
