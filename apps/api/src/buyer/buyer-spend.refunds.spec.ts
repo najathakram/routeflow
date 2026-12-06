@@ -51,7 +51,7 @@ const mk = (d: { inv?: Row[]; cn?: Row[]; ret?: Row[] }) => ({
     aggregate: jest.fn(async () => ({ _sum: { total: 0 }, _count: 0 })),
   },
 });
-const inv = (o: Row) => ({ customerId: "c1", status: "PAID", ...o });
+const inv = (o: Row) => ({ customerId: "c1", status: "PAID", legacyDocumentId: null, ...o });
 const cn = (o: Row) => ({ customerId: "c1", status: "ISSUED", ...o });
 const ret = (o: Row) => ({
   customerId: "c1",

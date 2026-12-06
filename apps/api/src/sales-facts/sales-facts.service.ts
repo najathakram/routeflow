@@ -16,6 +16,7 @@ import {
   fetchProductCostFacts,
   knownPieceCostAt,
   roundQty,
+  EXCLUDE_OPENING_INVOICES,
 } from "../common/invoiced-sales";
 import type { PieceCostLookup } from "./product-margin";
 import { noteReturnWhere, refundNet, splitTax, type SplitTax } from "../common/refund-net-terms";
@@ -306,6 +307,7 @@ export class SalesFactsService {
       where: {
         tenantId,
         status: ACCRUAL_STATUS_FILTER,
+        ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId } },
         ...(opts.issueWindow ? { issueDate: opts.issueWindow } : {}),
         ...(opts.customerId ? { customerId: opts.customerId } : {}),
@@ -386,7 +388,12 @@ export class SalesFactsService {
     const items = await this.db().invoiceItem.findMany({
       where: {
         productId: { in: productIds },
-        invoice: { tenantId, status: ACCRUAL_STATUS_FILTER, issueDate: issueWindow },
+        invoice: {
+          tenantId,
+          status: ACCRUAL_STATUS_FILTER,
+          ...EXCLUDE_OPENING_INVOICES,
+          issueDate: issueWindow,
+        },
       },
       select: {
         productId: true,
@@ -412,7 +419,12 @@ export class SalesFactsService {
 
   /** Lifetime first / most recent sale stamps (accrual basis) — "never sold" vs "quiet window". */
   async productLifetime(tenantId: string, productId: string): Promise<ProductLifetime> {
-    const where = { tenantId, status: ACCRUAL_STATUS_FILTER, items: { some: { productId } } };
+    const where = {
+      tenantId,
+      status: ACCRUAL_STATUS_FILTER,
+      ...EXCLUDE_OPENING_INVOICES,
+      items: { some: { productId } },
+    };
     const db = this.db();
     const [first, last] = await Promise.all([
       db.invoice.findFirst({ where, orderBy: { issueDate: "asc" }, select: { issueDate: true } }),
@@ -744,7 +756,12 @@ export class SalesFactsService {
     headerDiscount: number;
   }> {
     const invoices = await this.db().invoice.findMany({
-      where: { tenantId, status: ACCRUAL_STATUS_FILTER, issueDate: issueWindow },
+      where: {
+        tenantId,
+        status: ACCRUAL_STATUS_FILTER,
+        ...EXCLUDE_OPENING_INVOICES,
+        issueDate: issueWindow,
+      },
       select: {
         total: true,
         taxAmount: true,

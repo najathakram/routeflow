@@ -72,6 +72,19 @@ export const ACCRUAL_REVENUE_STATUSES = {
 } as const;
 
 /**
+ * IF-3c PR 23a: the sales predicate for opening-balance invoices. An invoice posted from a staged opening item carries the
+ * marker `legacyDocumentId` (shape owned by legacy-import/post/opening-marker.ts); it is a receivable, not a sale. Spread this
+ * into the `where` of every SALES, TAX, COMMISSION and ANALYTICS read of Invoice. Receivables, statements, aging and the
+ * account block do NOT spread it: the customer still owes the money.
+ */
+export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
+
+/** The same predicate for an invoice already in memory (a read by id, where there is no `where` to spread into). */
+export function isOpeningInvoice(invoice: { legacyDocumentId?: string | null }): boolean {
+  return invoice.legacyDocumentId != null;
+}
+
+/**
  * Quantities are `Decimal(10,3)`, so they round to 3dp — NOT through `roundMoney`,
  * which is 2dp and would silently truncate a fractional imported qty. Money still
  * goes through `roundMoney` per the repo's money discipline.
@@ -147,6 +160,7 @@ export async function fetchInvoicedSaleLines(
   const invoices = await db.invoice.findMany({
     where: {
       status: opts.status ?? REAL_INVOICE_STATUSES,
+      ...EXCLUDE_OPENING_INVOICES,
       [opts.dateBasis]: { gte: opts.from, lte: opts.to },
     },
     select: {
@@ -284,7 +298,13 @@ export async function fetchAccrualNetSales(
 
   const [invoiceAgg, creditNoteAgg, returnAgg, externalTax, noteReturnTax] = await Promise.all([
     db.invoice.aggregate({
-      where: { tenantId, status: ACCRUAL_REVENUE_STATUSES, issueDate: window, ...customerFilter },
+      where: {
+        tenantId,
+        status: ACCRUAL_REVENUE_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
+        issueDate: window,
+        ...customerFilter,
+      },
       _sum: { total: true, taxAmount: true },
     }),
     // TODO B459 (returns-in-orders lane): once CreditNote.taxAmount ships,
@@ -343,7 +363,12 @@ export async function fetchAccrualNetSalesByCustomer(
   const [invoiceRows, creditNoteRows, returnRows, externalTax, noteReturnTax] = await Promise.all([
     db.invoice.groupBy({
       by: ["customerId"],
-      where: { tenantId, status: ACCRUAL_REVENUE_STATUSES, issueDate: window },
+      where: {
+        tenantId,
+        status: ACCRUAL_REVENUE_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
+        issueDate: window,
+      },
       _sum: { total: true, taxAmount: true },
     }),
     db.creditNote.groupBy({
@@ -444,7 +469,12 @@ async function fetchAccrualNetRows(
   const eventWindow = eventWindowOf(window, opts.timeZone);
   const [invoices, creditNotes, returns, noteReturns] = await Promise.all([
     db.invoice.findMany({
-      where: { tenantId, status: ACCRUAL_REVENUE_STATUSES, issueDate: window },
+      where: {
+        tenantId,
+        status: ACCRUAL_REVENUE_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
+        issueDate: window,
+      },
       select: {
         customerId: true,
         issueDate: true,
