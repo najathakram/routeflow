@@ -6,17 +6,19 @@ import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs"
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BETA_WIDTHS } from "./config.mjs";
-import { assertLocalBase, assertLogin } from "./capture.mjs";
+import { assertLocalBase, assertLogin, loginTenant, setupError } from "./capture.mjs";
 import { createCollector } from "./flow.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-async function run({ rows, outDir, baseUrl, slug, user, pass }) {
+export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}) {
   assertLocalBase(baseUrl);
   assertLogin({ BETA_LOGIN_USER: user, BETA_LOGIN_PASS: pass });
-  const { chromium } = createRequire(path.join(HERE, "..", "..", "apps", "web", "package.json"))(
-    "@playwright/test",
-  );
+  const workspace = loginTenant(process.env);
+  const chromium =
+    deps.chromium ??
+    createRequire(path.join(HERE, "..", "..", "apps", "web", "package.json"))("@playwright/test")
+      .chromium;
   mkdirSync(outDir, { recursive: true });
   const log = path.join(outDir, "flow.log");
   writeFileSync(log, "");
@@ -38,7 +40,7 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
         if (r.status() >= 400)
           col.failedRequests.push({ status: r.status(), url: new URL(r.url()).pathname });
       });
-      const note = (step, ok, t0) =>
+      const note = (step, ok, t0, error) =>
         appendFileSync(
           log,
           JSON.stringify({
@@ -47,6 +49,7 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
             step,
             ok,
             ms: Date.now() - t0,
+            ...(error ? { error } : {}),
             ...col.snapshot(),
           }) + "\n",
         );
@@ -54,6 +57,7 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
       try {
         let t = Date.now();
         await page.goto("/login");
+        await page.getByLabel("Workspace ID").fill(workspace);
         await page.getByLabel("Username or email").fill(user);
         await page.getByPlaceholder("Enter your password").fill(pass);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -80,8 +84,8 @@ async function run({ rows, outDir, baseUrl, slug, user, pass }) {
             break;
           }
         }
-      } catch {
-        note("setup", false, Date.now());
+      } catch (e) {
+        note("setup", false, Date.now(), setupError(e, [user, pass]));
         rowOk = false;
       }
       await page
