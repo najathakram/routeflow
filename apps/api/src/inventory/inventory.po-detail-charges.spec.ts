@@ -66,7 +66,7 @@ describe("InventoryService.getPurchaseOrder: expected charges (W-1482 E0)", () =
     ]);
   });
 
-  it("asks only for this tenant's live ESTIMATE charges (not voided, not reversed)", async () => {
+  it("asks only for this tenant's live ESTIMATE charges (not voided, neither half of a reversal)", async () => {
     prisma.purchaseOrder.findUnique.mockResolvedValue(po([]));
     await service.getPurchaseOrder("po-1");
     const inc = (prisma.purchaseOrder.findUnique.mock.calls[0][0] as any).include.charges;
@@ -75,6 +75,7 @@ describe("InventoryService.getPurchaseOrder: expected charges (W-1482 E0)", () =
       kind: "ESTIMATE",
       voidedAt: null,
       reversedBy: null,
+      reversesChargeId: null,
     });
     expect(inc.orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
   });
