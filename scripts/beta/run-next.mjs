@@ -13,6 +13,7 @@ import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
 import { runRecord, allowCarry } from "./record.mjs";
 import { mergeCommit } from "./merge-ref.mjs";
+import { must, runnerResult, removeTree, treePathFor } from "./run-next-steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -22,10 +23,6 @@ const sh = (cmd, args, o = {}) =>
     ...o,
   });
 const gh = (args, input) => sh("gh", args, { input });
-const must = (r, what) => {
-  if (r.status !== 0) throw new Error(`${what}: ${r.stderr || r.stdout}`);
-  return r.stdout;
-};
 
 function lastBetaPass(comments, n) {
   const re = new RegExp(`^BETA · #${n} at ([0-9a-f]{40}).* · PASS`);
@@ -144,7 +141,7 @@ ${t}`)
   }
   const built = mergeCommit({ n, head }, (a) => sh("git", a, { cwd: ROOT })); // the merge result CI tests
   const treeName = `beta-${n}-${head.slice(0, 10)}`;
-  const tree = path.resolve(ROOT, "..", "wt", treeName);
+  const tree = treePathFor(ROOT, treeName);
   const outDir = path.join(ROOT, "local-assets/beta", n, head);
   mkdirSync(outDir, { recursive: true });
   must(
@@ -198,13 +195,10 @@ ${t}`)
             spec,
             JSON.stringify({ rows: rs, outDir, baseUrl, slug }),
           ]);
-          return {
-            failed:
-              sh("node", [path.join(ROOT, "scripts/beta/runner.mjs"), spec], { cwd: tree })
-                .status === 4
-                ? 1
-                : 0,
-          };
+          return runnerResult(
+            sh("node", [path.join(ROOT, "scripts/beta/runner.mjs"), spec], { cwd: tree }),
+            outDir,
+          );
         },
       },
     );
@@ -249,7 +243,7 @@ ${t}`)
     };
   } finally {
     sh("npm", ["run", "local:down"], { cwd: tree });
-    sh("git", ["worktree", "remove", "--force", tree], { cwd: ROOT }); // the tree this tick made, only
+    removeTree((a) => sh("git", a, { cwd: ROOT }), tree); // the tree this tick made, only
   }
 }
 

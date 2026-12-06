@@ -251,16 +251,22 @@ export function ciChainCommands(chainText) {
 }
 
 // -> the harness test files no CI step runs
-export function unrunHarnessTests(testFiles, globs, chainCommands) {
+// An `*.integration.mjs` file (needs an installed binary, so no light-check glob) counts as run only when a workflow
+// step names its path.
+export function unrunHarnessTests(testFiles, globs, chainCommands, workflowTexts = []) {
   const res = globs.map((g) => globToRegExp(g.glob));
   return testFiles
-    .filter((f) => /\.test\.mjs$/.test(f) && !HARNESS_EXCLUDED.test(f))
+    .filter((f) => /\.(test|integration)\.mjs$/.test(f) && !HARNESS_EXCLUDED.test(f))
+    .filter((f) => !(f.endsWith(".integration.mjs") && workflowTexts.some((t) => t.includes(f))))
     .filter((f) => !res.some((re) => re.test(f)))
     .filter((f) => !chainCommands.some((c) => c.split(/\s+/).includes(f)));
 }
 
 const trackedTests = () =>
-  execFileSync("git", ["ls-files", "*.test.mjs"], { cwd: repoRoot, encoding: "utf8" })
+  execFileSync("git", ["ls-files", "*.test.mjs", "*.integration.mjs"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  })
     .split("\n")
     .filter(Boolean);
 const chainText = () => fs.readFileSync(path.join(repoRoot, "scripts", "verify-chain.txt"), "utf8");
@@ -268,7 +274,12 @@ const chainText = () => fs.readFileSync(path.join(repoRoot, "scripts", "verify-c
 test("W-1547: every harness *.test.mjs is run by a CI glob or a CI verify-chain row", () => {
   const files = trackedTests();
   assert.ok(files.includes("scripts/ci/workflows.test.mjs"), "git ls-files found no tests; broken");
-  const unrun = unrunHarnessTests(files, lsFilesGlobs(workflows), ciChainCommands(chainText()));
+  const unrun = unrunHarnessTests(
+    files,
+    lsFilesGlobs(workflows),
+    ciChainCommands(chainText()),
+    workflows.map((w) => w.text),
+  );
   const fresh = unrun.filter((f) => !(f in KNOWN_UNRUN));
   assert.deepEqual(
     fresh,
