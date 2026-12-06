@@ -28,6 +28,7 @@ describe('parseInvoiceLayout (T1, guard: master\'s `=== "true"` rule)', () => {
       hideOriginalPrice: "invoice.hideOriginalPrice",
       hideBarcodes: "invoice.hideBarcodes",
       hidePerPiece: "invoice.hidePerPiece",
+      hideSectionSubtotals: "invoice.hideSectionSubtotals",
       hideAmountPaid: "invoice.hideAmountPaid",
       hideBalanceDue: "invoice.hideBalanceDue",
       // SA-1197 (Q9): a SHOW key on the same parse, so absent = off
@@ -51,6 +52,7 @@ describe("readInvoiceLayout (T2)", () => {
       hideOriginalPrice: false,
       hideBarcodes: true,
       hidePerPiece: false,
+      hideSectionSubtotals: false,
       hideAmountPaid: false,
       hideBalanceDue: false,
       showAccountBalance: false,

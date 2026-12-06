@@ -164,6 +164,7 @@ describe("accrual net sales (B440/B455/B456)", () => {
     expect(invoiceArgs.where).toEqual({
       tenantId: "tenant-1",
       status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] },
+      legacyDocumentId: null,
       issueDate: window,
     });
     expect(invoiceArgs.where.paidAt).toBeUndefined();
@@ -304,6 +305,7 @@ describe("accrual net sales (B440/B455/B456)", () => {
     expect(invoiceArgs.where).toEqual({
       tenantId: "tenant-1",
       status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] },
+      legacyDocumentId: null,
       issueDate: window,
     });
 

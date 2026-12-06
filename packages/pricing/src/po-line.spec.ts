@@ -1,4 +1,4 @@
-import { buildPOLine, derivedCaseCost } from "./po-line";
+import { buildPOLine, derivedCaseCost, poLineValueOf } from "./po-line";
 
 describe("buildPOLine: a case line's total comes from the ENTERED case cost", () => {
   it("1,000 cases of 12 at $11.00 total exactly $11,000.00 (the per-piece route gave $11,000.40)", () => {
@@ -117,5 +117,24 @@ describe("derivedCaseCost from the exact total (a NEW row reads back what was ty
     expect(derivedCaseCost(0.9167, 12)).toBe(11.0004);
     expect(derivedCaseCost(0.9167, 12, { totalCost: null, qtyOrdered: 12000 })).toBe(11.0004);
     expect(derivedCaseCost(0.9167, 12, { totalCost: 0, qtyOrdered: 12000 })).toBe(11.0004);
+  });
+});
+
+describe("poLineValueOf: the value of part of a received line (W-1482 B)", () => {
+  it("prorates a case line from its total: 2 of 12 pieces at 60.00 is 10.00", () => {
+    expect(poLineValueOf({ totalCost: 60, qtyOrdered: 12, unitCost: 5, packSize: 12 }, 2)).toBe(10);
+  });
+  it("does not re-round the 4 dp piece cost: 0.9167 x 12 is 11.0004 but the entered total is 11.00", () => {
+    expect(
+      poLineValueOf({ totalCost: 11, qtyOrdered: 12, unitCost: 0.9167, packSize: 12 }, 12),
+    ).toBe(11);
+  });
+  it("a per-piece line is qty x unit cost, rounded", () => {
+    expect(poLineValueOf({ totalCost: 36, qtyOrdered: 6, unitCost: 6, packSize: null }, 2)).toBe(
+      12,
+    );
+  });
+  it("zero or negative quantity is 0", () => {
+    expect(poLineValueOf({ totalCost: 36, qtyOrdered: 6, unitCost: 6, packSize: null }, 0)).toBe(0);
   });
 });

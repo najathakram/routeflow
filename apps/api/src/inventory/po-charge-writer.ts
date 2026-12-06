@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { roundMoney } from "@routeflow/pricing";
 import type { PurchaseOrderChargeBasis } from "@prisma/client";
+import type { ChargeRow } from "@routeflow/types";
 import { chargeReplayOf, poChargeBodyHash, type StoredCharge } from "./po-charge-replay";
 
 /**
@@ -11,18 +12,7 @@ import { chargeReplayOf, poChargeBodyHash, type StoredCharge } from "./po-charge
  * C5 amount and tax are rounded once with `roundMoney`; a repeat with the same key returns the first response.
  * A charge writes no stock movement.
  */
-export interface ChargeRow {
-  id: string;
-  poId: string;
-  kind: "ESTIMATE";
-  basis: string;
-  label: string | null;
-  amount: number;
-  taxAmount: number;
-  effectiveAt: string;
-  createdAt: string;
-  voidedAt: string | null;
-}
+export type { ChargeRow };
 
 export interface CreateChargeInput {
   amount: number;
