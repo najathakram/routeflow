@@ -1,3 +1,4 @@
+import { billLinesFromPO } from "./po-bill-lines";
 import { computeLineSubtotal } from "./pricing";
 import { reconcilePoLines } from "./po-reconciliation";
 
@@ -53,21 +54,36 @@ describe("reconcilePoLines", () => {
     expect(r.billed).toEqual({ qty: 62, value: 62 });
   });
   it("billed = received is zero; billed 100 vs received 80 is +20 qty and +20.00", () => {
-    expect(row([po()], [bill()]).variance).toEqual({ qty: 0, value: 0, within: true });
+    expect(row([po()], [bill()]).variance).toEqual({
+      qty: 0,
+      value: 0,
+      valueWithinCent: true,
+      qtyMatched: true,
+    });
     expect(row([po({ qtyReceived: 80 })], [bill()]).variance).toEqual({
       qty: 20,
       value: 20,
-      within: false,
+      valueWithinCent: false,
+      qtyMatched: false,
     });
   });
   it("an under-billed line is negative, via integer cents", () => {
     const r = rec([po()], [bill({ qty: 90 })]);
-    expect(r.rows[0].variance).toEqual({ qty: -10, value: -10, within: false });
+    expect(r.rows[0].variance).toEqual({
+      qty: -10,
+      value: -10,
+      valueWithinCent: false,
+      qtyMatched: false,
+    });
     expect(r.totals.variance).toBe(-10);
   });
   it("a variance within one cent keeps its exact cents, flagged within", () => {
     const r = row([po({ qtyReceived: 1, totalCost: null })], [bill({ qty: 1, unitCost: 1.01 })]);
-    expect([r.variance.value, r.variance.within, r.billed.value]).toEqual([0.01, true, 1.01]);
+    expect([r.variance.value, r.variance.valueWithinCent, r.billed.value]).toEqual([
+      0.01,
+      true,
+      1.01,
+    ]);
   });
   it("a null or unknown product lands in notOnPo", () => {
     const r = rec(
@@ -92,5 +108,52 @@ describe("reconcilePoLines", () => {
     ]);
     expect(r.totals.variance).toBe(r.totals.billed - r.totals.received);
     expect(r.totals.variance).toBe(-1.1);
+  });
+  it("a negative discount and a deposit return keep signed cents; totals still balance", () => {
+    const b = [
+      bill(),
+      bill({ productId: null, qty: 1, unitCost: -5 }),
+      bill({ qty: 1, unitCost: -3 }),
+    ];
+    const r = rec([po({ qtyReceived: 100 })], b);
+    expect([r.rows[0].billed.value, r.notOnPo[0].value, r.totals.billed]).toEqual([97, -5, 92]);
+    expect(r.totals.variance).toBe(r.totals.billed - r.totals.received);
+    expect(r.totals.variance).toBe(-8);
+  });
+  it("received pro-rates the STORED total: a partial boxed receipt billed by billLinesFromPO is 0", () => {
+    const l = {
+      qtyOrdered: 36,
+      unitCost: "0.3053",
+      totalCost: "10.99",
+      packSize: 12,
+      qtyReceived: 18,
+    };
+    const bills = billLinesFromPO([{ ...l, productId: "p1", totalCost: "10.99" }] as never);
+    const r = row([po(l)], bills);
+    expect([r.variance.value, r.received.value]).toEqual([0, 5.5]);
+  });
+  it("a piece line with a stored total pro-rates it, not qty x unitCost", () => {
+    const l = { qtyOrdered: 3, qtyReceived: 1, unitCost: "0.3350", totalCost: "1.00" };
+    expect(row([po(l)]).received.value).toBe(0.33);
+    expect(row([po({ ...l, qtyReceived: 3 })]).received.value).toBe(1);
+  });
+  it("a null-total case line falls back to the derived case cost", () => {
+    const r = row([po({ ...case12, totalCost: null, qtyReceived: 30 })]);
+    expect(r.received.value).toBe(
+      computeLineSubtotal({ unitPrice: 11.0004, qty: 2, boxes: 2, pieces: 6, unitsPerBox: 12 }),
+    );
+  });
+  it("a lot line (2 boxes + 6 pieces) converts at its pack and flags qtyMatched", () => {
+    const lot = bill({ qty: 1, unitCost: 27.5, packSize: 30, unitLabel: "2 Boxes + 6 Pieces" });
+    const r = row([po({ ...case12, qtyReceived: 30 })], [lot]);
+    expect([r.billed.qty, r.variance.qtyMatched, r.variance.valueWithinCent]).toEqual([
+      30,
+      true,
+      true,
+    ]);
+    expect(row([po({ qtyReceived: 80 })], [bill()]).variance.qtyMatched).toBe(false);
+  });
+  it("a qty-0 bill line is counted like billLinesTotal does (as 1)", () => {
+    expect(row([po()], [bill({ qty: 0, unitCost: 4 })]).billed).toEqual({ qty: 1, value: 4 });
   });
 });

@@ -1,14 +1,16 @@
+import { billLineAmount } from "./bill-line-amount";
 import { billLineUnit } from "./bill-line-unit";
 import { fromCents, toCents } from "./cents";
 import { storedPOLineTotal } from "./po-display-total";
-import { derivedCaseCost } from "./po-line";
-import { computeLineSubtotal, roundMoney } from "./pricing";
+import { derivedCaseCost, round3 } from "./po-line";
+import { computeLineSubtotal, prorateLineSubtotal, roundMoney } from "./pricing";
 
 /**
  * W-1477 three-way match (PO vs received vs billed) per product. Pure: numbers or numeric strings in.
  * Groups by productId like the API gate (`po-bill-match.ts`); a product on 2+ PO lines is ONE row
  * (`poLineCount`). Null or unknown product bill lines go to `notOnPo`. Variance = billed - received in
- * INTEGER cents from two non-negative `toCents` values and is never zeroed: `within: true` (one cent or
+ * INTEGER signed cents (sign x `toCents(|v|)`: bills can carry negative lines) and is never zeroed:
+ * `valueWithinCent` (one cent or
  * less, PO_LINE_TOLERANCE) is a display flag only. Totals sum rounded line values; billed/variance add `notOnPo`.
  */
 type N = number | string;
@@ -37,7 +39,7 @@ export interface ReconRow {
   ordered: ReconQtyValue;
   received: ReconQtyValue;
   billed: ReconQtyValue;
-  variance: ReconQtyValue & { within: boolean };
+  variance: ReconQtyValue & { valueWithinCent: boolean; qtyMatched: boolean };
 }
 export interface PoReconciliation {
   rows: ReconRow[];
@@ -46,68 +48,72 @@ export interface PoReconciliation {
 }
 
 const TOLERANCE_CENTS = 1;
-const round3 = (n: number) => Math.round(Number((n * 1000).toFixed(4))) / 1000;
 const num = (v: unknown) => Number(v) || 0;
-const billValue = (b: ReconBillLine) => roundMoney((num(b.qty) || 1) * num(b.unitCost));
 const billPieces = (b: ReconBillLine) => (num(b.qty) || 1) * billLineUnit(b).factor;
+/** Signed integer cents: toCents refuses a negative, and a discount or deposit-return line is one. */
+const cents = (v: number) => (v < 0 ? -1 : 1) * toCents(Math.abs(roundMoney(v)));
 
 function receivedValue(l: ReconPoLine): number {
   const rcv = num(l.qtyReceived);
+  // The stored line total is the truth (R-029): pro-rate it, as billLinesFromPO builds the bill.
+  if (l.totalCost != null && l.totalCost !== "")
+    return prorateLineSubtotal(num(l.totalCost), rcv, num(l.qtyOrdered));
   const pack = Math.trunc(num(l.packSize));
   if (pack <= 1) return roundMoney(rcv * num(l.unitCost));
-  const unitPrice = derivedCaseCost(num(l.unitCost), pack, {
-    totalCost: l.totalCost == null || l.totalCost === "" ? null : num(l.totalCost),
-    qtyOrdered: num(l.qtyOrdered),
-  });
+  const unitPrice = derivedCaseCost(num(l.unitCost), pack, { qtyOrdered: num(l.qtyOrdered) });
   const [boxes, pieces] = [Math.floor(rcv / pack), rcv % pack];
   // qty is required by the type and ignored when boxes/pieces are given
   return computeLineSubtotal({ unitPrice, qty: boxes, boxes, pieces, unitsPerBox: pack });
 }
 
 export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoReconciliation {
-  type G = ReconRow & { rc: number; bc: number };
+  type G = ReconRow & { rc: number; raw: number };
   const groups = new Map<string, G>();
   for (const l of po) {
     const zero = () => ({ qty: 0, value: 0 });
     const g: G = groups.get(l.productId) ?? {
-      ...{ productId: l.productId, poLineCount: 0, rc: 0, bc: 0 },
+      ...{ productId: l.productId, poLineCount: 0, rc: 0, raw: 0 },
       ...{ ordered: zero(), received: zero(), billed: zero() },
-      variance: { ...zero(), within: true },
+      variance: { ...zero(), valueWithinCent: true, qtyMatched: true },
     };
     g.poLineCount += 1;
     g.ordered.qty = round3(g.ordered.qty + num(l.qtyOrdered));
     g.ordered.value = roundMoney(g.ordered.value + storedPOLineTotal(l));
     g.received.qty = round3(g.received.qty + num(l.qtyReceived));
-    g.rc += toCents(receivedValue(l));
+    g.rc += cents(receivedValue(l));
     groups.set(l.productId, g);
   }
   const notOnPo: PoReconciliation["notOnPo"] = [];
-  let strayCents = 0;
+  let rawAll = 0;
   for (const b of bill) {
     const g = b.productId ? groups.get(b.productId) : undefined;
-    const qty = round3(billPieces(b));
+    const [qty, amount] = [round3(billPieces(b)), billLineAmount(b)];
+    rawAll += amount;
     if (g) {
       g.billed.qty = round3(g.billed.qty + qty);
-      g.bc += toCents(billValue(b));
+      g.raw += amount;
     } else {
-      notOnPo.push({ productId: b.productId, qty, value: billValue(b) });
-      strayCents += toCents(billValue(b));
+      notOnPo.push({ productId: b.productId, qty, value: roundMoney(amount) });
     }
   }
-  const t = { ordered: 0, received: 0, billed: strayCents, variance: strayCents };
-  const rows = [...groups.values()].map(({ rc, bc, ...row }) => {
-    const diff = bc - rc;
-    const within = Math.abs(diff) <= TOLERANCE_CENTS;
+  const t = { ordered: 0, received: 0 };
+  const rows = [...groups.values()].map(({ rc, raw, ...row }) => {
+    const diff = cents(raw) - rc;
     row.received.value = fromCents(rc);
-    row.billed.value = fromCents(bc);
+    row.billed.value = fromCents(cents(raw));
     const qty = round3(row.billed.qty - row.received.qty);
-    row.variance = { qty, value: fromCents(diff), within };
-    t.ordered += toCents(row.ordered.value);
+    const [valueWithinCent, qtyMatched] = [Math.abs(diff) <= TOLERANCE_CENTS, qty === 0];
+    row.variance = { qty, value: fromCents(diff), valueWithinCent, qtyMatched };
+    t.ordered += cents(row.ordered.value);
     t.received += rc;
-    t.billed += bc;
-    t.variance += diff;
     return row;
   });
-  const totals = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, fromCents(v)]));
-  return { rows, notOnPo, totals: totals as PoReconciliation["totals"] };
+  // billed = billLinesTotal over every bill line (one rounding), so variance = billed - received exactly
+  const billed = cents(rawAll);
+  const totals = { ordered: fromCents(t.ordered), received: fromCents(t.received) };
+  return {
+    rows,
+    notOnPo,
+    totals: { ...totals, billed: fromCents(billed), variance: fromCents(billed - t.received) },
+  };
 }
