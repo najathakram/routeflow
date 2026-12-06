@@ -12,6 +12,7 @@
 # output is byte-identical to gate.jq.
 # Limit: a DELTA-CHECK comment cannot be authenticated (every comment comes from the same account). The chain proves the
 # script was run and said CLEAN; it is not a signature.
+# Portable to jq 1.7 and gojq: no `?.field` postfix.
 # The last line below calls the filter; gate-delta-test.sh drops that line to test the definition.
 def gate:
   . as $x | $x.headRefOid as $h | $x.number as $n
@@ -28,6 +29,6 @@ def gate:
                    | unique | map(select(. as $o | any($s[]; . == $o) | not)) ) )
     ) as $valid
   | ($valid | map(.[0:10]) | join("|")) as $alt
-  | "#\($x.number) \($h[0:10]) open=\([$x.statusCheckRollup[]|select((.status // "")=="IN_PROGRESS" or (.status // "")=="QUEUED" or (.state // "")=="PENDING")|(.name // .context)]|join(",")) red=\([$x.statusCheckRollup[]|(.conclusion // .state // "")|select(.=="FAILURE" or .=="ERROR" or .=="CANCELLED" or .=="TIMED_OUT")|.]|length) v=\([$x.comments[]|select(.body|test("^VERDICT R-[0-9]+ .* at ("+$alt+")"))|{r:(.body|capture("^VERDICT (?<r>R-[0-9]+)").r),t:.createdAt,p:(.body|split("\n")[0]|test("· PASS")),w:((.body|split("\n")[0]|capture("^VERDICT R-[0-9]+ · (?<w>[^·]+?) ·")?.w) // (.body|capture("^VERDICT (?<r>R-[0-9]+)").r))}]|group_by(.r)|map(max_by(.t))|map(select(.p))|map(.w)|unique|length) beta=\([$x.comments[]|select(.body|test("^BETA · #[0-9]+ at ("+$alt+").* · PASS"))]|length)"
+  | "#\($x.number) \($h[0:10]) open=\([$x.statusCheckRollup[]|select((.status // "")=="IN_PROGRESS" or (.status // "")=="QUEUED" or (.state // "")=="PENDING")|(.name // .context)]|join(",")) red=\([$x.statusCheckRollup[]|(.conclusion // .state // "")|select(.=="FAILURE" or .=="ERROR" or .=="CANCELLED" or .=="TIMED_OUT")|.]|length) v=\([$x.comments[]|select(.body|test("^VERDICT R-[0-9]+ .* at ("+$alt+")"))|{r:(.body|capture("^VERDICT (?<r>R-[0-9]+)").r),t:.createdAt,p:(.body|split("\n")[0]|test("· PASS")),w:((.body|split("\n")[0]|(capture("^VERDICT R-[0-9]+ · (?<w>[^·]+?) ·")? | .w)) // (.body|capture("^VERDICT (?<r>R-[0-9]+)").r))}]|group_by(.r)|map(max_by(.t))|map(select(.p))|map(.w)|unique|length) beta=\([$x.comments[]|select(.body|test("^BETA · #[0-9]+ at ("+$alt+").* · PASS"))]|length)"
     + (if ($valid | length) > 1 then " dc=\(($valid | length) - 1)" else "" end);
 gate

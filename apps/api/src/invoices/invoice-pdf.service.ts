@@ -15,6 +15,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InvoicePdfTemplate } from "./invoice-pdf-template";
+import { planPdfSections } from "./invoice-pdf-sections";
 import type { InvoicePdfVariant } from "./invoice-pdf-variant";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { invoiceBarcodeSource, invoiceItemCode } from "./invoice-item-code";
@@ -265,6 +266,18 @@ export class InvoicePdfService {
     const { hideOriginalPrice } = layout;
     // Owner ruling 2026-11-04: the Per piece column's switch, read once per render. Absent = shown; only "true" hides.
     const { hidePerPiece, hideAmountPaid, hideBalanceDue } = layout; // R6a: the Paid / Balance Due lines
+
+    // W-1485 guard: the template plans the same sections; the service only logs, once, when the totals are held back.
+    const sectionPlan = planPdfSections(
+      itemsWithDisplay as any[],
+      (inv as { lineGrouping?: string | null }).lineGrouping,
+      inv.subtotal,
+    );
+    if (sectionPlan && !sectionPlan.totalsPrinted) {
+      this.logger.warn(
+        `Invoice ${invoiceId}: section totals do not add up to the stored subtotal; the PDF prints section headings only`,
+      );
+    }
 
     const invWithBarcodes = {
       ...inv,

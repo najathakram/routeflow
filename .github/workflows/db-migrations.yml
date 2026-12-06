@@ -94,6 +94,9 @@ on:
       - "apps/api/src/buyer/buyer-link-scope.ts"
       - "apps/api/src/buyer/guards/buyer-seller-context.guard.ts"
       - "apps/api/src/orders/order-tracking.ts"
+      # W-1477: the PO reconciliation loader's tenant isolation (a bill row of another tenant never reaches
+      # the totals) is proven only by po-reconciliation.db.spec.ts; a loader-only edit must run this lane.
+      - "apps/api/src/vendor-bills/po-reconciliation.ts"
       - "apps/api/.squawk.toml"
       - "scripts/lint-migrations.mjs"
       - ".github/workflows/db-migrations.yml"
