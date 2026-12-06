@@ -178,4 +178,13 @@ describe("W-1762: a refused edit of a delivered line", () => {
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
     expect(screen.queryByTestId("delivered-line-refusal")).toBeNull();
   });
+
+  it("Cancel after the refusal brings the top Reopen order button back", async () => {
+    patch.mockRejectedValueOnce(refusal());
+    await lowerAndSave();
+    await screen.findByTestId("delivered-line-refusal");
+    fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    await waitFor(() => expect(screen.queryByTestId("delivered-line-refusal")).toBeNull());
+    expect(screen.getAllByRole("button", { name: "Reopen order" })).toHaveLength(1);
+  });
 });

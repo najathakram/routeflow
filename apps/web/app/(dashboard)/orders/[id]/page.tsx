@@ -554,6 +554,7 @@ export default function OrderDetailPage() {
   }
 
   function cancelEditMode() {
+    setDeliveredRefused(null);
     setIsEditing(false);
     setEditItems([]);
     setPendingDeletes([]);
@@ -655,6 +656,7 @@ export default function OrderDetailPage() {
     saveLatchRef.current = true;
     const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
+      setDeliveredRefused(null);
       setIsEditing(false);
       setEditItems([]);
       setEditCredits([]);
@@ -1326,7 +1328,10 @@ export default function OrderDetailPage() {
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier
-                locked={!!order.editItemsLocked || deliveredRefused?.reason === "REOPEN_FIRST"}
+                locked={
+                  !!order.editItemsLocked ||
+                  (isEditing && deliveredRefused?.reason === "REOPEN_FIRST")
+                }
                 onReopen={() => setDemoteTarget("CONFIRMED")}
               />
               <ActionTier tier="danger">

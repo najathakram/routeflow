@@ -2,14 +2,14 @@
 
 import { Button } from "@routeflow/ui/web";
 import { Lock, RotateCcw } from "lucide-react";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, type LineLockedReason } from "@routeflow/types";
 import { lockedLineHint } from "@/lib/order-line-lock";
 
 /** The refused delivered line, as the page keeps it until the edit ends or the order reopens. */
 export interface DeliveredRefusal {
   name: string;
   /** The server's `lockedReason` for the line (REOPEN_FIRST means reopening the order is the step). */
-  reason: string | null;
+  reason: LineLockedReason | null;
   /** The server's own sentence for this refusal. */
   message: string;
 }
@@ -17,7 +17,7 @@ export interface DeliveredRefusal {
 type RefusedLine = {
   id?: string;
   deliveredQty?: unknown;
-  lockedReason?: string | null;
+  lockedReason?: LineLockedReason | null;
   product?: { name?: string | null } | null;
   productName?: string | null;
 };
