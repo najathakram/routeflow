@@ -31,6 +31,17 @@ enum PaymentStatus {
   PENDING
 }
 
+// W-1469 H-4 (SA-1549 (b)): the surface a payment was recorded through. Null on every row written before the
+// columns existed (the history reads "Not recorded"). Mirrored as PAYMENT_RECORDED_VIA_VALUES (L-072).
+enum PaymentRecordedVia {
+  STAFF
+  DRIVER
+  COUNTER
+  BUYER_ONLINE
+  IMPORT
+  SYSTEM
+}
+
 // P5-12: lifecycle of a CHECK InvoicePayment. Always null on non-check payments.
 enum CheckStatus {
   RECORDED
@@ -523,6 +534,14 @@ model InvoicePayment {
   // SA-1208 M1-15: date this payment was voided (reader: voidedAt ?? bouncedAt). Nullable, never back-filled; no writer yet.
   voidedAt     DateTime?
   nsfFeeAmount Decimal?     @db.Decimal(10, 2)
+
+  // W-1469 H-4 (SA-1549 (b)): who recorded this payment and through which surface, and who voided it and why. Plain
+  // ids (no FK), nullable, never back-filled; the writers fill them from H-5. voidReason values live in one app
+  // constant (PAYMENT_VOID_REASON_VALUES, H-5), so a new reason needs no sitting.
+  recordedById String?
+  recordedVia  PaymentRecordedVia?
+  voidedById   String?
+  voidReason   String?
 
   // Payment image (receipt / slip / check photo). One image per payment EVENT:
   // grouped standalone rows share one object keyed by paymentGroupId, so these
@@ -1146,6 +1165,10 @@ model AdvancePayment {
   // PR). Plain id string, no FK relation, so it never blocks on the source
   // payment's own lifecycle. Null for every advance created the existing way.
   sourcePaymentId String?
+  // W-1469 H-4 (SA-1549 (b)): who recorded this advance and through which surface. Plain id (no FK), nullable,
+  // never back-filled; the writers fill them from H-5.
+  recordedById    String?
+  recordedVia     PaymentRecordedVia?
 
   customer     Customer         @relation(fields: [customerId], references: [id])
   tenant       Tenant?          @relation(fields: [tenantId], references: [id])

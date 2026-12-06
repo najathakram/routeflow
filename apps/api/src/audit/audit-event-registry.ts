@@ -5,6 +5,7 @@ import type {
   AuditReadAccess,
   AuditVia,
 } from "@routeflow/types";
+import { PaymentRecordedVia } from "@prisma/client";
 import { BRAND } from "../common/brand";
 
 /**
@@ -14,14 +15,8 @@ import { BRAND } from "../common/brand";
  */
 export type { AuditEventRule } from "@routeflow/types";
 
-export const AUDIT_VIA_VALUES = [
-  "STAFF",
-  "DRIVER",
-  "COUNTER",
-  "BUYER_ONLINE",
-  "IMPORT",
-  "SYSTEM",
-] as const satisfies readonly AuditVia[]; // compile-time half of the parity pin
+// Prisma's own enum, never a hand-typed copy (L-072); the registry spec pins it equal to the shared list.
+export const AUDIT_VIA_VALUES = Object.values(PaymentRecordedVia) satisfies readonly AuditVia[];
 
 export const AUDIT_AREA_VALUES = [
   "PAYMENTS",
