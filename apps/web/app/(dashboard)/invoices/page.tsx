@@ -933,6 +933,8 @@ export default function InvoicesPage() {
                       dueDate={inv.dueDate}
                       isOverdue={inv.isOverdue}
                       tenantDay={tenantDay}
+                      total={inv.total}
+                      balanceDue={inv.balanceDue}
                     />
                   )}
                   {!isCustomer && <ToCollectChip state={inv.toCollect} />}
@@ -1110,6 +1112,8 @@ export default function InvoicesPage() {
                               dueDate={inv.dueDate}
                               isOverdue={inv.isOverdue}
                               tenantDay={tenantDay}
+                              total={inv.total}
+                              balanceDue={inv.balanceDue}
                             />
                           )}
                           {!isCustomer && <ToCollectChip state={inv.toCollect} />}
