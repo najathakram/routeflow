@@ -52,6 +52,8 @@ interface StockMovementRowFields {
   reasonNote?: string | null;
   effectiveAt?: Date;
   createdAt?: Date;
+  /** W-1482: the receipt line a PO receive's movement belongs to. */
+  receiptLineId?: string | null;
 }
 
 export type StockMovementRow = StockMovementRowFields &
@@ -101,6 +103,7 @@ const OPTIONAL_KEYS = [
   "reasonNote",
   "effectiveAt",
   "createdAt",
+  "receiptLineId",
 ] as const;
 
 export async function applyStockMovements(
