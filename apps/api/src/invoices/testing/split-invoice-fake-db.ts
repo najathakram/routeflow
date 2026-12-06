@@ -28,6 +28,8 @@ function matches(row: Row, where: Row | undefined): boolean {
           if (!val.includes(cur)) return false;
         } else if (op === "notIn") {
           if (val.includes(cur)) return false;
+        } else if (op === "startsWith") {
+          if (typeof cur !== "string" || !cur.startsWith(val)) return false;
         } else {
           throw new Error(`split-invoice-fake-db: unsupported where operator "${op}" on "${key}"`);
         }

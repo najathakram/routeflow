@@ -4,7 +4,7 @@
  * new id (`rebuildKeptItems`, FN-4). The credit-note items and return items that cited the old id must follow it to the
  * invoice's live line, or the credit-note door forgets the old credit and lets a second one past the line (A4, A5).
  *
- * The switch (`invoices.editMovesStock`) reads "unset" for every tenant here, as a live tenant does today.
+ * The switch (`invoice_edit_moves_stock`) reads "unset" for every tenant here, as a live tenant does today.
  *
  * Collected only by jest.db.config.js. SAFETY: throwaway `qa-b1594-<run>-<n>` tenants approved by `assertTestTenant`;
  * `afterAll` deletes exactly the tenants this run created, in FK order.
@@ -462,6 +462,66 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
         message: expect.stringContaining("prior credits (20)"),
       }),
     });
+  }, 90_000);
+
+  it("REG-B1595 M1 (R-1412): the floor follows a re-created line: edit 1 hands A's credit to its successor (#4890); the invoice back to draft, a cut of the successor below that credit is 409 CREDIT (B1536), nothing written", async () => {
+    const s = await seed();
+    await cutA(s); // edit 1: A 10 to 8, the line re-created, the credit and the return re-cited (B1594)
+    const live = await liveLineA(s);
+    const lineB = await prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id, NOT: { id: live.id } },
+    });
+    const run = <T>(fn: () => Promise<T>) => tenantCtx.run(s.tenantId, fn);
+    // The order door cannot cut A again: A is delivered 8 on a DELIVERED order with a live return, so the delivered
+    // lock answers first. The draft door can: the SENT invoice (no payments) goes back to DRAFT.
+    await run(() => invoicesService.revertInvoiceToDraft(s.invoice.id));
+    // B1659 (#5111): a whole-sale draft with delivery evidence is refused first, LINE_ALREADY_DELIVERED, before the floor
+    // is read. This test is about the floor, so the order carries no delivery evidence (an office "mark delivered" writes
+    // none); the guard then stands aside and the floor answers.
+    await prisma.deliveryMutation.deleteMany({ where: { tenantId: s.tenantId } });
+    const before = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+
+    // edit 2: the successor cut 8 to 1, below the 2 the credit note and the 1 the return took from it (both now cite it)
+    const second = run(() =>
+      invoicesService.update(
+        s.invoice.id,
+        {
+          items: [
+            {
+              id: live.id,
+              productId: live.productId,
+              description: live.description,
+              qty: 1,
+              unitPrice: 10,
+            },
+            {
+              id: lineB.id,
+              productId: lineB.productId,
+              description: lineB.description,
+              qty: Number(lineB.qty),
+              unitPrice: Number(lineB.unitPrice),
+            },
+          ],
+        } as any,
+        s.principal,
+      ),
+    );
+    await expect(second).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({ code: "INVOICE_EDIT_REFUSED", reason: "CREDIT" }),
+    });
+
+    // nothing written: the successor row, its citations and the invoice total are as edit 1 left them
+    const after = await liveLineA(s);
+    expect({ id: after.id, qty: Number(after.qty) }).toEqual({ id: live.id, qty: 8 });
+    const cnItem = await prisma.creditNoteItem.findUniqueOrThrow({ where: { id: s.cnItemId } });
+    const retItem = await prisma.returnItem.findUniqueOrThrow({ where: { id: s.returnItemId } });
+    expect({ cn: cnItem.invoiceItemId, ret: retItem.sourceInvoiceItemId }).toEqual({
+      cn: live.id,
+      ret: live.id,
+    });
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+    expect(Number(inv.total)).toBe(Number(before.total));
   }, 90_000);
 
   it("REG-B1600 live order door: a deposit-collect order with a credited line A, edited on line B, keeps the credit citing A, and a second credit for A's full subtotal is refused CREDIT_NOTE_OVER_HEADROOM", async () => {

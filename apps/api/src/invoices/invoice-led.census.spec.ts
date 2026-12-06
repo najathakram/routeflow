@@ -16,6 +16,7 @@ const CALLERS = [
   "orders/delivered-line-facts.ts",
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
   "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
+  "invoices/invoice-edit-policy.ts", // B1593 (P2): the detail read asks `isSaleEdit`, the translator's own test (no stock)
 ];
 const NO_STOCK_WRITER = (rel: string) =>
   rel.startsWith("inventory/") || rel.startsWith("returns/") || rel === "orders/order-stock.ts";
@@ -59,6 +60,10 @@ describe("IF-1S invoice-led switch census", () => {
 });
 
 describe("isInvoiceLed", () => {
+  it("the key is the registered lower_snake_case one (T3 pin: unregistered row means off)", () => {
+    expect(INVOICE_EDIT_MOVES_STOCK_KEY).toBe("invoice_edit_moves_stock");
+  });
+
   const cfg = (mode: string | Error) => ({
     getEffectiveMode: jest.fn(async () => {
       if (mode instanceof Error) throw mode;
@@ -69,7 +74,7 @@ describe("isInvoiceLed", () => {
   it("is on only for the literal mode 'on', read under the one key", async () => {
     const on = cfg("on");
     expect(await isInvoiceLed(on, "t1")).toBe(true);
-    expect(on.getEffectiveMode).toHaveBeenCalledWith("t1", "invoices.editMovesStock");
+    expect(on.getEffectiveMode).toHaveBeenCalledWith("t1", "invoice_edit_moves_stock");
   });
 
   it("is off by default: unset (no registry row), off, any other value, a read error, no tenant, no service", async () => {

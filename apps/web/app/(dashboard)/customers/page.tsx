@@ -266,7 +266,7 @@ export default function CustomersPage() {
     id: string;
     name: string;
   } | null>(null);
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   // IF-9b: the person's rows per page, else the business default, else 20.
   const pageSize = useListPageSize("customers");
   const limit = pageSize.limit;

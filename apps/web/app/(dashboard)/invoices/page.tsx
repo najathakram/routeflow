@@ -533,7 +533,7 @@ export default function InvoicesPage() {
   const dueWindowActive = Boolean(dueFrom || dueTo);
   const composedStatuses = dueWindowActive && !statusFilter ? UNPAID_STATUSES : undefined;
   const [search, setSearch, debouncedSearch] = useUrlSearch();
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   // IF-9b: the person's rows per page, else the business default, else 20.
   const pageSize = useListPageSize("invoices");
   const limit = pageSize.limit;
@@ -933,6 +933,8 @@ export default function InvoicesPage() {
                       dueDate={inv.dueDate}
                       isOverdue={inv.isOverdue}
                       tenantDay={tenantDay}
+                      total={inv.total}
+                      balanceDue={inv.balanceDue}
                     />
                   )}
                   {!isCustomer && <ToCollectChip state={inv.toCollect} />}
@@ -1110,6 +1112,8 @@ export default function InvoicesPage() {
                               dueDate={inv.dueDate}
                               isOverdue={inv.isOverdue}
                               tenantDay={tenantDay}
+                              total={inv.total}
+                              balanceDue={inv.balanceDue}
                             />
                           )}
                           {!isCustomer && <ToCollectChip state={inv.toCollect} />}

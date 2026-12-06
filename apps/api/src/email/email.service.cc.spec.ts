@@ -187,6 +187,7 @@ describe("IF-8a: every cc address gets the checks To gets, before any transport"
     const { svc } = makeService({ tenantSmtp: true });
     const res = await svc.send({ ...mail, cc: ["acme_store@imported.local"] });
     expect(res.delivered).toBe(true);
+    expect(res.ccDelivered).toEqual([]); // IF-8b: a refused address is not reported as copied
     expect("cc" in sendMail.mock.calls[0][0]).toBe(false);
   });
 
@@ -219,6 +220,7 @@ describe("IF-8a: outcome per recipient", () => {
     const { svc, record } = makeService({ tenantSmtp: true });
     const res = await svc.send({ ...mail, delivery, cc: [A, B] });
     expect(res.delivered).toBe(true);
+    expect(res.ccDelivered).toEqual([A]); // IF-8b: only the address a server took
     const rows = record.mock.calls.map((c) => c[0]);
     expect(rows).toHaveLength(3);
     const [customer, ...cc] = rows;
@@ -296,6 +298,7 @@ describe("IF-8a: outcome per recipient", () => {
     const { svc, record } = makeService({ tenantSmtp: true });
     const res = await svc.send({ ...mail, delivery, cc: [A, B] });
     expect(res.delivered).toBe(true);
+    expect(res.ccDelivered).toEqual([]); // IF-8b: a retry without cc copied nobody
     expect(sendMail).toHaveBeenCalledTimes(2);
     expect(sendMail.mock.calls[0][0].cc).toEqual([A, B]);
     expect("cc" in sendMail.mock.calls[1][0]).toBe(false);

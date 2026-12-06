@@ -43,7 +43,12 @@ import {
   uploadPaymentImage,
   type PaymentImageDeps,
 } from "./payment-image";
-import { computeLineSubtotal, roundMoney, normalizeBoxesPieces } from "@routeflow/pricing";
+import {
+  computeLineSubtotal,
+  roundMoney,
+  normalizeBoxesPieces,
+  effectiveDepositPercent,
+} from "@routeflow/pricing";
 import {
   DISCOUNT_SOURCE_SELECT,
   discountModeOf,
@@ -68,6 +73,7 @@ import {
   assertEditAuthoredPrices,
   invoiceHeaderData,
 } from "./invoice-edit-plan";
+import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
 import { redactUpsellForCustomer } from "../common/upsell-redaction";
 import { invoiceDetailFor } from "../common/staff-only-fields";
@@ -101,6 +107,7 @@ import {
   type SendEmailArgs,
 } from "./invoice-send-state";
 import { sendInvoiceStaffCopy } from "./invoice-staff-copy";
+import { resolveInvoiceCc } from "./invoice-cc-send";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { fingerprintOfSnapshot, readSendSnapshot, runSendCredits } from "./invoice-send-snapshot";
 import { orderShipmentFields, writeInvoiceTracking } from "./order-shipment-fields";
@@ -173,6 +180,7 @@ import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { lockCreditsForSend, lockOrderRow } from "../credit-notes/credit-note-locks";
+import { nextSplitNumber } from "./split-number";
 import { judgeDraftOrderSale, rejudgeDraftOrderInTx } from "./draft-order-restrictions";
 import {
   inOrderBillingTx,
@@ -216,7 +224,13 @@ import { handFeeIds, loadResyncInputs } from "./resync-plan";
 import { bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
-import { newInvoiceText, resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
+import {
+  newInvoiceText,
+  orderDepositFields,
+  plainCreateDeposit,
+  resolveDefaultTermsFor,
+  type DefaultTerms,
+} from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
@@ -498,6 +512,16 @@ export class InvoicesService {
     assertInvoiceTotalsSane({ discount: invDiscount, subtotal, total });
 
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
+    // #2197: the literal calendar day the client named, never a raw instant.
+    const issueDate = issueDateInput ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
+    const deposit = await plainCreateDeposit(
+      this.systemConfig,
+      dto,
+      due,
+      customer,
+      issueDate,
+      opts?.source,
+    ); // C-3
     // B100/F16b: reserved BEFORE the transaction below opens (fix-round-2.md D1).
     // reserveNext runs its own short transaction and commits it, so this one never
     // holds the NumberingSequence row lock — the lock that inverted lock order against
@@ -522,13 +546,11 @@ export class InvoicesService {
             shippingFee: shipping,
             total,
             dueDate: due.dueDate,
-            // #2197: the literal calendar day the client named, never a raw instant.
-            issueDate: issueDateInput ?? startOfCalendarDay(new Date(), tenantDefaults.timezone),
+            issueDate, // #2197: the literal calendar day, resolved above
             notes: newInvoiceText(dto.notes, tenantDefaults.notes), // B1579: a blank is no note
             terms: newInvoiceText(dto.terms, tenantDefaults.terms),
             paymentTermsLabel: dto.paymentTermsLabel ?? null,
-            depositPercent: dto.depositPercent ?? null,
-            depositDueDate: due.depositDueDate,
+            ...deposit,
             referenceNumber: dto.referenceNumber ?? null,
             subject: dto.subject ?? null,
             shippingCarrier: dto.shippingCarrier?.trim() || null,
@@ -626,7 +648,7 @@ export class InvoicesService {
     const {
       terms: defaultTerms,
       dueDays,
-      effectiveDepositPercent,
+      effectiveDepositPercent: effectiveDeposit,
     } = await this.resolveDefaultTerms(order.customerId);
     // Customer-facing invoice Notes and T&C from tenant settings
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
@@ -659,17 +681,7 @@ export class InvoicesService {
     // the terms-label dueDate resolved above. computeDepositFields does all the read-time math —
     // nothing derived is stored here. No effective deposit leaves these keys OUT of
     // extraInvoiceData entirely, so the create payload is byte-identical to before this change.
-    const depositFields: Record<string, any> =
-      overrides?.depositPercent != null
-        ? {
-            depositPercent: overrides.depositPercent,
-            depositDueDate: overrides.depositDueDate
-              ? calendarFieldStamp(overrides.depositDueDate, "depositDueDate")
-              : issueDate,
-          }
-        : effectiveDepositPercent != null
-          ? { depositPercent: effectiveDepositPercent, depositDueDate: issueDate }
-          : {};
+    const depositFields = orderDepositFields(overrides, effectiveDeposit, issueDate);
 
     const extraInvoiceData: Record<string, any> = {
       dueDate,
@@ -1159,16 +1171,20 @@ export class InvoicesService {
       grouping.configReaderOf(this.prisma, tenantId),
     );
     const callerTx = db === this.prisma ? null : db;
-    const hoistedBaseNumber = callerTx
-      ? null
-      : await this.generateInvoiceNumber(tenantId ?? undefined);
+    // A later invoice of an order takes `<root>-<n>` and reserves nothing (split-number.ts): read first so a split never burns a base.
+    const hoistedBaseNumber =
+      callerTx || (await nextSplitNumber(this.prisma, tenantId, order.id))
+        ? null
+        : await this.generateInvoiceNumber(tenantId ?? undefined);
     const runCreation = async (tx: any): Promise<any[]> => {
       if (!callerTx) await lockOrderRow(tx, tenantId, order.id); // SA-706: before the first insert
       const ids = remainingItems.map(({ li }: any) => li.id); // F2b: re-judge before the first insert
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
       // Right before the first insert — never above the caller's transaction.
       const baseNumber =
-        hoistedBaseNumber ?? (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
+        (await nextSplitNumber(tx, tenantId, order.id)) ??
+        hoistedBaseNumber ??
+        (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const out: any[] = [];
       for (let i = 0; i < groupData.length; i++) {
         const gd = groupData[i];
@@ -1397,8 +1413,8 @@ export class InvoicesService {
     tx: any,
     orderId: string,
     scope: { resync: boolean; partials: boolean },
-  ): Promise<Array<{ invoiceId: string; projectedTotal: number }>> {
-    const out: Array<{ invoiceId: string; projectedTotal: number }> = [];
+  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
+    const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
       const loaded = await loadResyncInputs(tx, orderId);
@@ -1408,7 +1424,7 @@ export class InvoicesService {
           preserveStatus: true,
           planOnly: true,
         }))
-          out.push({ invoiceId: p.id, projectedTotal: p.total });
+          out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines }); // B1595: the floor's lines
       }
     }
     if (scope.partials && !rebuilt)
@@ -1975,7 +1991,8 @@ export class InvoicesService {
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
-    if (opts?.planOnly) return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total }));
+    if (opts?.planOnly)
+      return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
     const updated: any[] = [];
     for (const pd of perDraft) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
@@ -1998,6 +2015,7 @@ export class InvoicesService {
           "NOT_PAID",
         );
       }
+      await opts?.sale?.assertEditable(db, pd.draft, pd.total); // B1593 (R3): the sale profile, in-tx, before any row
       // B297 PR4: a line whose rebuilt data equals the stored row is KEPT as the same row (kept-invoice-lines.ts).
       const createLines = await rebuildKeptItems(db, pd.draft.id, pd.nsf.keepIds, pd.itemsData);
       await restampKeptTail(db, pd.nsf.keepIds, pd.itemsData.length); // W-1187: the kept NSF fee follows
@@ -2277,27 +2295,10 @@ export class InvoicesService {
       });
       tenantDepositPercent = depCfg?.value ? Number(depCfg.value) : null;
     }
-    const effectiveDepositPercent =
-      customerDepositPercent != null
-        ? customerDepositPercent > 0
-          ? customerDepositPercent
-          : null
-        : tenantDepositPercent && tenantDepositPercent > 0
-          ? tenantDepositPercent
-          : null;
+    const effectiveDeposit = effectiveDepositPercent(customerDepositPercent, tenantDepositPercent);
     // Explicit overrides.depositPercent wins; no effective deposit leaves these keys
     // out entirely (byte-identical to before).
-    const depositFields: Record<string, any> =
-      overrides?.depositPercent != null
-        ? {
-            depositPercent: overrides.depositPercent,
-            depositDueDate: overrides.depositDueDate
-              ? calendarFieldStamp(overrides.depositDueDate, "depositDueDate")
-              : issueDate,
-          }
-        : effectiveDepositPercent != null
-          ? { depositPercent: effectiveDepositPercent, depositDueDate: issueDate }
-          : {};
+    const depositFields = orderDepositFields(overrides, effectiveDeposit, issueDate);
     const extraInvoiceData: Record<string, any> = {
       dueDate,
       terms: overrideTerms ?? tenantTerms ?? defaultTerms,
@@ -2478,7 +2479,7 @@ export class InvoicesService {
     const {
       terms: defaultTerms,
       dueDays,
-      effectiveDepositPercent,
+      effectiveDepositPercent: effectiveDeposit,
     } = await this.resolveDefaultTerms(order.customerId);
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
@@ -2516,8 +2517,8 @@ export class InvoicesService {
             depositPercent: explicitDepositPercent,
             depositDueDate: dueStamp(explicitDepositDueDate, "depositDueDate") ?? issueDate,
           }
-        : effectiveDepositPercent != null
-          ? { depositPercent: effectiveDepositPercent, depositDueDate: issueDate }
+        : effectiveDeposit != null
+          ? { depositPercent: effectiveDeposit, depositDueDate: issueDate }
           : {};
     const tenantId = this.prisma.getTenantId();
 
@@ -2531,10 +2532,17 @@ export class InvoicesService {
     // a caller tx; if it ever does, it must reserve INSIDE it with `generateInvoiceNumber(tenantId,
     // tx)`, the createSplitInvoices rule (fix-round-2b.md D7) — a hoisted reservation under a
     // caller's tx is the pool-starving nested open.
-    const invoiceNumber = await this.generateInvoiceNumber(tenantId ?? undefined);
+    const hoistedNumber = (await nextSplitNumber(this.prisma, tenantId, order.id))
+      ? null
+      : await this.generateInvoiceNumber(tenantId ?? undefined);
     const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create
     const runCreation = async (tx: any) => {
       await lockOrderRow(tx, tenantId, order.id); // SA-706: before the insert's FK takes KEY SHARE
+      // Split numbering: under the order lock, a later invoice of this order is `<root>-<n>` (split-number.ts).
+      const invoiceNumber =
+        (await nextSplitNumber(tx, tenantId, order.id)) ??
+        hoistedNumber ??
+        (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
       let created: any;
@@ -2887,6 +2895,8 @@ export class InvoicesService {
             ); // #2656: 400
           },
         });
+        if (mode === "DRAFT" && inv.orderId)
+          await assertWholeSaleDraftNotBelowDelivered(tx, inv.orderId, editLines); // B1659 R2: 409 before any write
         const free = await writeIfFigureFree(tx, locked, editLines, edit); // SA-1508 A2-N1: a save that moves no money
         if (free) return { updated: free };
         await guardEditTax(tx, locked, edit, { items, matches, editLines }); // SA-814 R5-2; ISSUED: A3-H1 stamp
@@ -3287,6 +3297,14 @@ export class InvoicesService {
     const ids = [id, ...(opts?.withInvoiceIds ?? [])]; // B1372 K2/N1: changed since sent, content only
     const changedSinceSent = await changedSinceSentNumbers(this.prisma, ids);
     Object.assign(emailPayload, { changedSinceSent });
+    // IF-8b (PR 27): the business CC list on the INVOICE email only (never the reminder, the statement or the private copy).
+    const cc = await resolveInvoiceCc(this.systemConfig, {
+      staffSend: opts?.staffCc !== undefined,
+      remove: opts?.staffCc?.remove,
+      to: recipientEmail,
+      also: inv.customer?.email,
+    });
+    if (cc.length > 0) Object.assign(emailPayload, { cc });
     const sendResult = await this.emailService.sendInvoice(emailPayload);
 
     // R5: the email server was configured but the actual send did NOT succeed
@@ -3355,6 +3373,8 @@ export class InvoicesService {
       success: true,
       sentTo: recipientEmail,
       ...(copy.copiedTo ? { copiedTo: copy.copiedTo } : {}),
+      // R-1766 MF1: only the CC addresses a server took, never the list the send asked for
+      ...(sendResult.ccDelivered?.length ? { ccTo: sendResult.ccDelivered } : {}),
       ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
       ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
     };

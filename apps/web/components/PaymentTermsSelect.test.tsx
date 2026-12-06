@@ -146,7 +146,7 @@ describe("R-345 F6: a create or edit form holds submit while the custom box show
     ["invoices/new/page.tsx", "const saveBlocked = priceBlocked || termsInvalid;"],
     [
       "invoices/[id]/edit/page.tsx",
-      "disabled={updateInvoice.isPending || priceBlocked || termsInvalid}",
+      "updateInvoice.isPending || previewEdit.isPending || priceBlocked || termsInvalid", // IF-2.13: review step
     ],
     // W-1487: the Edit terms modal moved out of invoices/[id]/page.tsx into its own file (the page's line cap)
     ["invoices/[id]/EditTermsModal.tsx", "disabled={termsInvalid}"],

@@ -339,7 +339,23 @@ export type EmailSendResult = {
   fallbackReason?: EmailFallbackClass;
   /** W-1464: set only when the mail wall held the send (a Test business, recipient not on its list). The web maps the code to its own words. */
   holdCode?: typeof MAIL_WALL_HOLD_CODE | typeof MAIL_WALL_UNCHECKED_CODE;
+  /**
+   * IF-8b (R-1766 MF1): set only on a send that asked for CC. The CC addresses a server actually took, in the order
+   * asked: empty when every one was refused or dropped (screen, wall, or a retry without CC) or the message did not go.
+   * A caller names these as copied, never the list it asked for.
+   */
+  ccDelivered?: string[];
 };
+
+/** IF-8b: the result with the CC addresses that went (only when the send asked for CC; none when the message failed). */
+function withCcDelivered(
+  result: EmailSendResult,
+  asked: string[] | undefined,
+  sent: CcSent[],
+): EmailSendResult {
+  if (!asked || asked.length === 0) return result;
+  return { ...result, ccDelivered: result.delivered ? sent.map((s) => s.address) : [] };
+}
 
 /** IF-8a: what one send did with its CC list. `attempts` counts the customer's tries (2 after a retry without CC). */
 type CcSendOutcome = {
@@ -1235,6 +1251,11 @@ export class EmailService {
      * customer's email: `sentTo` is the customer address it went to. Same body and attachments as the customer got.
      */
     staffCopy?: { sentTo: string };
+    /**
+     * IF-8b (PR 27): the business CC list, on the customer's INVOICE email only. Handed to `send` as is; the transport
+     * screens each address (IF-8a). Never set on a reminder or the private copy.
+     */
+    cc?: string[];
   }) {
     const businessName = await this.getTenantBusinessName();
     const baseSubject = params.completion
@@ -1258,6 +1279,7 @@ export class EmailService {
     return this.send({
       tenantId: tenantId ?? null,
       to: params.to,
+      ...(params.cc?.length && !copyOf && !params.isReminder ? { cc: params.cc } : {}),
       subject,
       html,
       text,
@@ -1450,7 +1472,10 @@ export class EmailService {
     // IF-8a: every CC address gets the checks To got, before any transport; a refused one never blocks the customer.
     const ccScreen = await this.screenCcForSend(cc, params.to, params.senderClass, wallTenant);
     const ledger = newCcLedger(ccScreen.kept);
-    if (!delivery) return (await this.sendWithCc(rest, ledger)).result;
+    if (!delivery) {
+      const plain = await this.sendWithCc(rest, ledger);
+      return withCcDelivered(plain.result, cc, plain.ccSent);
+    }
 
     // W-1286 (SA-1202 C4'): a recorded send carries one random reference header, stored with its row.
     const refToken = newDeliveryRefToken();
@@ -1496,7 +1521,7 @@ export class EmailService {
     } catch {
       // audit failure must never change the send result
     }
-    return result;
+    return withCcDelivered(result, cc, out.ccSent);
   }
 
   /** IF-8a: the To checks, run for each CC address of a send (the pure ones in email-cc.ts, then the wall). */

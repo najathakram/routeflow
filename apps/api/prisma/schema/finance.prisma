@@ -262,6 +262,10 @@ model Invoice {
   createdAt              DateTime                 @default(now())
   updatedAt              DateTime                 @updatedAt
   tenantId               String?
+  // IF-3b PR1 (panel 2026-12-03 if3b-post-opening-items, ruling 1a): the opening marker, `${source}:${sourceKey}` of the
+  // staged item this invoice was posted from. Null on every other invoice. Only src/legacy-import/post/ sets it, once;
+  // unique per business (a marked row always has a business: CHECK "Invoice_tenantId_nn").
+  legacyDocumentId       String?
   // W-1485 / SA-1308: the line-grouping mode FROZEN at create (null = none, the order shown today; "category" = headings over the
   // stored order). Written only in an invoice.create literal, through seedLineGrouping; no edit, restatement or PATCH writes it.
   // DISPLAY ONLY: never money. Null for every invoice that exists before the switch.
@@ -287,6 +291,7 @@ model Invoice {
   writeOffEvents     InvoiceWriteOffEvent[]
 
   @@unique([tenantId, invoiceNumber])
+  @@unique([tenantId, legacyDocumentId])
   @@index([customerId])
   @@index([orderId])
   @@index([deliveryBatchId])
@@ -1271,6 +1276,9 @@ model AdvancePayment {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   tenantId        String?
+  // IF-3b PR1: the opening marker of the staged credit this advance was posted from (see Invoice.legacyDocumentId).
+  // Unique per business (a marked row always has a business: CHECK "AdvancePayment_tenantId_nn").
+  legacyDocumentId String?
   // Post-dated check payments PR-1 (additive-only): the InvoicePayment id this
   // advance was created FROM (e.g. a bounced-check replacement flow in a later
   // PR). Plain id string, no FK relation, so it never blocks on the source
@@ -1281,6 +1289,7 @@ model AdvancePayment {
   tenant       Tenant?          @relation(fields: [tenantId], references: [id])
   applications InvoicePayment[]
 
+  @@unique([tenantId, legacyDocumentId])
   @@index([customerId])
   @@index([tenantId])
   @@index([sourcePaymentId])

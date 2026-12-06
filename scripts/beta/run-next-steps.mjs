@@ -1,0 +1,28 @@
+// The tick's small pure helpers, split from run-next.mjs so their test reads only node built-ins and session-tree.mjs (W-1728).
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { wtRootFor } from "../fleet/session-tree.mjs";
+
+export const must = (r, what) => {
+  if (r.status !== 0) throw new Error(`${what}: ${r.stderr || r.stdout || r.error?.code}`);
+  return r.stdout;
+};
+/** runner.mjs exits 0 (ok) or 4 (a row failed); anything else died in setup: keep its output, throw its first stderr line. */
+export const runnerResult = (r, outDir) => {
+  writeFileSync(path.join(outDir, "runner.err"), `${r.stdout ?? ""}${r.stderr ?? ""}`);
+  if (r.status === 0 || r.status === 4) return { failed: r.status === 4 ? 1 : 0 };
+  const line = String(r.stderr ?? "")
+    .split("\n")
+    .find(Boolean);
+  throw new Error(`runner setup: ${line || r.error?.code || `exit ${r.status}`}`);
+};
+/** Plain `git worktree remove` (never --force): a dirty tree is kept and named, the tick goes on. */
+export const removeTree = (git, tree, log = console.error) => {
+  const r = git(["worktree", "remove", tree]);
+  if (r.status === 0) return true;
+  log(`beta: kept tree ${tree}: ${String(r.stderr || r.error?.code || `exit ${r.status}`).trim()}`);
+  return false;
+};
+/** Where session-tree.mjs puts a tree: wtRootFor, not a path guessed from ROOT (a linked worktree differs). */
+export const treePathFor = (root, treeName, env = process.env) =>
+  path.join(wtRootFor(root, env), treeName);
