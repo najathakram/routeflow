@@ -12,7 +12,6 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
-import { getStoredUser, isAccountAdmin } from "@/lib/auth";
 import { unitsLabel } from "@/lib/stock-label";
 import { PurchaseOrderScanBar } from "../../../inventory/_components/PurchaseOrderScanBar";
 import type { PurchaseOrder } from "../../../inventory/_components/purchase-orders-shared";
@@ -473,12 +472,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </div>
       </fieldset>
 
-      <ExpectedCharges
-        poId={po.id}
-        charges={po.charges ?? []}
-        canVoid={isAccountAdmin(getStoredUser())}
-        locked={unsure}
-      />
+      <ExpectedCharges charges={po.charges ?? []} />
 
       {unsure && (
         <p role="status" className="text-right text-xs text-navy/70">
