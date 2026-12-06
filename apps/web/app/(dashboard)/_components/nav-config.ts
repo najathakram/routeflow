@@ -172,7 +172,7 @@ function classicGroup(id: NavGroup["id"]): NavGroup {
 /**
  * W-1500 (item 35): the Sales / Purchasing / Finance grouping, chosen by the stored preset (`sales-purchasing-finance`
  * or `invoice-led`). The SAME pages as OPERATOR_NAV, regrouped: Customers joins Sales, Purchasing leaves Warehouse, and
- * Invoices leads Finance. Dispatch, Reports & analytics and Settings are unchanged. `build-operator-nav.preset.test.ts`
+ * Invoices leads Finance. (`invoice-led` is derived by `invoiceLedNav()` below: Invoices and Statements sit in Sales.) Dispatch, Reports & analytics and Settings are unchanged. `build-operator-nav.preset.test.ts`
  * pins the page set equal to classic for every viewer.
  */
 export const SALES_FIRST_NAV: NavEntry[] = [
@@ -225,8 +225,13 @@ export function invoiceLedNav(): NavEntry[] {
     if (e.id === "finance")
       return { ...e, children: e.children.filter((c) => !INVOICE_LED_LEAVES.includes(c.href)) };
     if (e.id !== "sales") return e;
-    const at = e.children.findIndex((c) => c.href === "/orders") + 1;
-    return { ...e, children: e.children.toSpliced(at, 0, ...INVOICE_LED_LEAVES.map(classicLeaf)) };
+    const anchor = e.children.findIndex((c) => c.href === "/orders");
+    if (anchor < 0) throw new Error("SALES_FIRST_NAV Sales group has no /orders");
+    const moved = INVOICE_LED_LEAVES.map(classicLeaf);
+    return {
+      ...e,
+      children: [...e.children.slice(0, anchor + 1), ...moved, ...e.children.slice(anchor + 1)],
+    };
   });
 }
 

@@ -200,7 +200,9 @@ describe("SidebarEditor", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /Invoices first/ }));
     // SA-C: plain words; the stored id stays invoice-led
     expect(
-      screen.getByText("Like Sales first, with Finance at the top and Invoices pinned."),
+      screen.getByText(
+        "Like Sales first, but Invoices and Statements sit under Sales after All Orders, with Invoices pinned.",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Invoice-led/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
