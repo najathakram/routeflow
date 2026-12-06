@@ -44,7 +44,13 @@ export interface ReconRow {
 export interface PoReconciliation {
   rows: ReconRow[];
   notOnPo: Array<{ productId: string | null } & ReconQtyValue>;
-  totals: { ordered: number; received: number; billed: number; variance: number };
+  totals: {
+    ordered: number;
+    received: number;
+    billed: number;
+    variance: number;
+    roundingCents: number;
+  };
 }
 
 const TOLERANCE_CENTS = 1;
@@ -96,7 +102,7 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
       notOnPo.push({ productId: b.productId, qty, value: roundMoney(amount) });
     }
   }
-  const t = { ordered: 0, received: 0 };
+  const t = { ordered: 0, received: 0, rows: 0 };
   const rows = [...groups.values()].map(({ rc, raw, ...row }) => {
     const diff = cents(raw) - rc;
     row.received.value = fromCents(rc);
@@ -106,14 +112,19 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
     row.variance = { qty, value: fromCents(diff), valueWithinCent, qtyMatched };
     t.ordered += cents(row.ordered.value);
     t.received += rc;
+    t.rows += diff;
     return row;
   });
-  // billed = billLinesTotal over every bill line (one rounding), so variance = billed - received exactly
+  // billed = billLinesTotal over every bill line (one rounding), so variance = billed - received exactly.
+  // roundingCents (signed integer) = total variance - rows - notOnPo lines: the cents lost to rounding the
+  // lines separately, so a panel footer (rows + notOnPo + rounding) visibly adds up to the total.
   const billed = cents(rawAll);
+  const variance = billed - t.received;
+  const roundingCents = variance - t.rows - notOnPo.reduce((a, x) => a + cents(x.value), 0);
   const totals = { ordered: fromCents(t.ordered), received: fromCents(t.received) };
   return {
     rows,
     notOnPo,
-    totals: { ...totals, billed: fromCents(billed), variance: fromCents(billed - t.received) },
+    totals: { ...totals, billed: fromCents(billed), variance: fromCents(variance), roundingCents },
   };
 }

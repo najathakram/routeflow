@@ -156,4 +156,21 @@ describe("reconcilePoLines", () => {
   it("a qty-0 bill line is counted like billLinesTotal does (as 1)", () => {
     expect(row([po()], [bill({ qty: 0, unitCost: 4 })]).billed).toEqual({ qty: 1, value: 4 });
   });
+  it("roundingCents = total variance - rows - notOnPo, and the footer adds up", () => {
+    const sum = (r: ReturnType<typeof rec>) =>
+      r.rows.reduce((a, x) => a + Math.round(x.variance.value * 100), 0) +
+      r.notOnPo.reduce((a, x) => a + Math.round(x.value * 100), 0);
+    const stray = (c: number) => bill({ productId: null, qty: 1, unitCost: c });
+    const sub = rec([po()], [bill(), stray(0.335), stray(0.335)]);
+    expect(sub.totals.roundingCents).toBe(-1);
+    expect(sum(sub) + sub.totals.roundingCents).toBe(Math.round(sub.totals.variance * 100));
+    const b = [
+      bill(),
+      bill({ productId: null, qty: 1, unitCost: -5 }),
+      bill({ qty: 1, unitCost: -3 }),
+    ];
+    const neg = rec([po()], b);
+    expect(neg.totals.roundingCents).toBe(0);
+    expect(sum(neg) + neg.totals.roundingCents).toBe(Math.round(neg.totals.variance * 100));
+  });
 });
