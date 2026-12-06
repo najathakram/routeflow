@@ -2776,8 +2776,8 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
     utimesSync(join(gd, "logs", "HEAD"), old, old);
     return gd;
   };
-  const plan = (paths, prs = [], openHeads = new Set()) =>
-    buildPlan(main, main, wtRoot, { paths, prs, openHeads });
+  const plan = (paths, prs = [], openHeads = new Set(), originShas = undefined) =>
+    buildPlan(main, main, wtRoot, { paths, prs, openHeads, originShas });
   const removalFor = (r, wt) =>
     r.actions.find((a) => a.kind === "worktree" && samePath(a.worktreePath, wt, true));
   try {
@@ -2862,6 +2862,26 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
         rmSync(join(kept, "notes.local"));
       }
     });
+    t("W-1398 detached: ls-remote failing (null) fails closed", () => {
+      assert.equal(removalFor(plan([kept], [], new Set(), null), kept), undefined);
+    });
+    t(
+      "W-1398 detached: a cached origin ref whose branch is gone from ls-remote is not kept",
+      () => {
+        const bare = join(origin);
+        git(bare, "update-ref", "-d", "refs/heads/feat/kept"); // deleted on the remote, cache stale
+        try {
+          assert.ok(
+            git(main, "rev-parse", "refs/remotes/origin/feat/kept"),
+            "cache still holds it",
+          );
+          assert.equal(removalFor(plan([kept]), kept), undefined);
+        } finally {
+          git(bare, "update-ref", "refs/heads/feat/kept", keptSha);
+        }
+        assert.ok(removalFor(plan([kept]), kept), "live branch present again: removable");
+      },
+    );
     t("detached: a listed tree whose HEAD is not merged anywhere is refused", () => {
       const r = plan([unmerged]);
       assert.equal(removalFor(r, unmerged), undefined);

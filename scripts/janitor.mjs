@@ -1363,7 +1363,13 @@ export function hasUnpushedCommits(worktreePath, branch) {
   const sameName = `refs/remotes/origin/${branch}`;
   // W-1398: every ref that could hold the tip is asked, and one that does settles it. A lane cut
   // from master keeps origin/master as its upstream, which a squash merge never makes contain it.
-  const upstream = trySh("git", ["-C", worktreePath, "rev-parse", "--abbrev-ref", `${branch}@{u}`]);
+  const upstream = trySh("git", [
+    "-C",
+    worktreePath,
+    "rev-parse",
+    "--symbolic-full-name",
+    `${branch}@{u}`,
+  ]);
   const hasSameName = trySh("git", [
     "-C",
     worktreePath,
@@ -1375,7 +1381,13 @@ export function hasUnpushedCommits(worktreePath, branch) {
   const holders = [upstream, hasSameName ? sameName : null].filter(Boolean);
   if (holders.length === 0) return true; // no upstream and no origin branch of that name — unsafe
   return holders.every((ref) => {
-    const ahead = trySh("git", ["-C", worktreePath, "rev-list", "--count", `${ref}..${branch}`]);
+    const ahead = trySh("git", [
+      "-C",
+      worktreePath,
+      "rev-list",
+      "--count",
+      `${ref}..refs/heads/${branch}`,
+    ]);
     return Number(ahead ?? "1") > 0;
   });
 }
@@ -1475,7 +1487,13 @@ export function prHeadTreeMap(repoRoot, prs) {
 export function detachedMergeProof(
   repoRoot,
   head,
-  { prs = null, prTrees = null, openHeads = null, masterRef = "origin/master" } = {},
+  {
+    prs = null,
+    prTrees = null,
+    openHeads = null,
+    originShas = null,
+    masterRef = "origin/master",
+  } = {},
 ) {
   if (!head) return null;
   if (isAncestorOrSelf(repoRoot, head, masterRef)) return "HEAD is in origin/master";
@@ -1492,7 +1510,7 @@ export function detachedMergeProof(
   }
   // W-1398: HEAD is reachable from a branch on origin (a closed PR, a pushed WIP): the commits are
   // kept there, so dropping the tree loses nothing. An open PR at HEAD vetoes it; no answer fails closed.
-  if (openHeads && !openHeads.has(head) && headOnOrigin(repoRoot, head)) {
+  if (openHeads && !openHeads.has(head) && headOnLiveOrigin(repoRoot, head, originShas)) {
     return "HEAD is on an origin branch (work kept there)";
   }
   return null;
@@ -1514,6 +1532,17 @@ function indexState(worktreePath, nowMs) {
   // Reads (and checksums) the whole index; prints nothing for a path that cannot exist.
   const read = trySh("git", ["-C", worktreePath, "ls-files", "-s", "--", ".janitor-no-such-path"]);
   return read == null ? "damaged" : "ok";
+}
+
+/**
+ * W-1398: is HEAD in the history of a ref origin holds RIGHT NOW (ls-remote shas)? The cached
+ * refs/remotes outlive a branch deleted on GitHub (--paths does not fetch, fetch.prune is off),
+ * so they prove nothing here. No live list: false (fail closed).
+ */
+export function headOnLiveOrigin(repoRoot, head, originShas) {
+  if (!head || !Array.isArray(originShas) || originShas.length === 0) return false;
+  if (originShas.includes(head)) return true;
+  return (commitsAbove(repoRoot, head, originShas)?.size ?? 0) > 0;
 }
 
 function headOnOrigin(repoRoot, head) {
@@ -1583,7 +1612,7 @@ function ignoredStateReason(ign) {
 }
 
 /** A LISTED detached tree: clean, no non-regenerable ignored files, idle, nothing links in, and proven merged. */
-function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees, openHeads }) {
+function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees, openHeads, originShas }) {
   const bad = ignoredStateReason(allowListIgnoredState(wt.path));
   if (bad) return { reason: bad };
   if (isRecentlyActive(lastActivityMs(wt.path), nowMs))
@@ -1591,7 +1620,7 @@ function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees, openHe
   const lr = linkReason(linkedFrom);
   if (lr) return { reason: lr };
   const head = trySh("git", ["-C", wt.path, "rev-parse", "--verify", "--quiet", "HEAD"]);
-  const proof = detachedMergeProof(repoRoot, head, { prs, prTrees, openHeads });
+  const proof = detachedMergeProof(repoRoot, head, { prs, prTrees, openHeads, originShas });
   if (!proof) {
     return {
       reason:
@@ -1617,11 +1646,13 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   let prs = opts.prs; // merged PRs, fetched once and only when a listed detached tree needs them
   let prTrees = null;
   let openHeads = opts.openHeads; // open PR heads (W-1398), same lazy rule as prs
+  let originShas = opts.originShas; // live ls-remote shas (W-1398); null = unlistable, fail closed
   const proofInputs = () => {
+    if (originShas === undefined) originShas = listOriginShas(repoRoot);
     if (openHeads === undefined) openHeads = ghOpenPrHeads(repoRoot);
     if (prs === undefined) prs = ghMergedPrs(repoRoot);
     if (prTrees === null) prTrees = prHeadTreeMap(repoRoot, prs);
-    return { prs, prTrees, openHeads };
+    return { prs, prTrees, openHeads, originShas };
   };
   if (paths) {
     for (const p of paths) {
