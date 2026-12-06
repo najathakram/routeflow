@@ -42,21 +42,17 @@ jest.mock("@/lib/api/products", () => ({
     isError: false,
   }),
 }));
-// the existing modals have their own tests; here they are markers
+// the edit modal has its own tests; here it is a marker
 jest.mock("../../inventory/_components/PurchaseOrdersEditModal", () => ({
   PurchaseOrdersEditModal: ({ po }: { po: { poNumber: string } }) => (
     <div data-testid="edit-modal">{po.poNumber}</div>
   ),
 }));
-jest.mock("../../inventory/_components/PurchaseOrdersReceiveModal", () => ({
-  ReceivePOModal: ({ po, onReceived }: { po: { poNumber: string }; onReceived?: () => void }) => (
-    <div data-testid="receive-modal">
-      {po.poNumber}
-      <button type="button" onClick={() => onReceived?.()}>
-        mock received
-      </button>
-    </div>
-  ),
+const push = jest.fn();
+let search = "";
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 
 const po = (over: Record<string, unknown> = {}) => ({
@@ -91,6 +87,7 @@ const show = (data: unknown) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  search = "";
   poState = { isLoading: false, isError: false };
   planFlag = { enabled: true, resolved: true, failed: false };
 });
@@ -316,12 +313,12 @@ describe("PurchaseOrderDetail", () => {
     });
   });
 
-  it("SENT offers Receive and Close, and Receive opens the existing modal for this PO", () => {
+  it("SENT offers Receive and Close, and Receive opens the receive page for this PO", () => {
     show(po({ status: "SENT" }));
     expect(screen.queryByRole("button", { name: "Send to supplier" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Mark as sent" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Receive" }));
-    expect(screen.getByTestId("receive-modal")).toHaveTextContent("PO-0007");
+    expect(push).toHaveBeenCalledWith("/purchase-orders/po1/receive");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(closeMutate).toHaveBeenCalledWith("po1", expect.anything());
   });
@@ -574,11 +571,9 @@ describe("PurchaseOrderDetail", () => {
       expect(screen.getByRole("link", { name: "Create supplier bill" })).toBeInTheDocument();
     });
 
-    it("a full receive offers the same button where the success lands", () => {
-      show(po({ status: "SENT" }));
-      fireEvent.click(screen.getByRole("button", { name: "Receive" }));
-      poState = { data: po({ status: "RECEIVED" }), isLoading: false, isError: false };
-      fireEvent.click(screen.getByRole("button", { name: "mock received" }));
+    it("a full receive offers the same button where the success lands (?received=1)", () => {
+      search = "received=1";
+      show(po({ status: "RECEIVED" }));
       const strip = screen.getByTestId("po-received-strip");
       expect(within(strip).getByRole("link", { name: "Create supplier bill" })).toBeInTheDocument();
     });

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send } from "lucide-react";
 import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
@@ -26,7 +27,6 @@ import {
 } from "@/lib/api/inventory";
 import { PurchaseOrderReadOnlyLines } from "../../inventory/_components/PurchaseOrderReadOnlyLines";
 import { PurchaseOrdersEditModal } from "../../inventory/_components/PurchaseOrdersEditModal";
-import { ReceivePOModal } from "../../inventory/_components/PurchaseOrdersReceiveModal";
 import { SendPurchaseOrderDialog } from "../../inventory/_components/SendPurchaseOrderDialog";
 import { poStatusBadge } from "../../inventory/_components/PurchaseOrdersTab";
 import {
@@ -67,8 +67,9 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const pdf = usePurchaseOrderPdf();
   const [editing, setEditing] = React.useState(false);
   const [sending, setSending] = React.useState(false);
-  const [receiving, setReceiving] = React.useState(false);
-  const [justReceived, setJustReceived] = React.useState(false);
+  // Receive is its own page (W-1482 D); it lands back here with ?received=1 to offer the supplier bill.
+  const router = useRouter();
+  const justReceived = useSearchParams()?.get("received") === "1";
 
   React.useEffect(() => {
     setTitle(po?.poNumber ?? "Purchase Order");
@@ -239,7 +240,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 size="sm"
                 variant="secondary"
                 leftIcon={<PackageCheck className="h-4 w-4" />}
-                onClick={() => setReceiving(true)}
+                onClick={() => router.push(`/purchase-orders/${po.id}/receive`)}
               >
                 Receive
               </Button>
@@ -449,14 +450,6 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
       )}
       {sending && (
         <SendPurchaseOrderDialog po={po} open={sending} onClose={() => setSending(false)} />
-      )}
-      {receiving && (
-        <ReceivePOModal
-          po={po}
-          products={products}
-          onReceived={() => setJustReceived(true)}
-          onClose={() => setReceiving(false)}
-        />
       )}
     </div>
   );
