@@ -8,7 +8,7 @@ import { OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
-import { isInvoiceLed } from "../invoices/invoice-led";
+import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-led";
 import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
 import type { OrdersService } from "./orders.service";
@@ -24,7 +24,7 @@ import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sal
  * Both run under ONE advisory lock, family `invoice-first-sale`, keyed `<tenantId>:<key>` (db-locks.ts), so two parallel first
  * submits of one key never both resume the sale. Send stays INSIDE it: markSent is once-only for the status, but the
  * INVOICE_SENT notice is decided from a pre-transaction read, so two parallel sends would tell the customer twice.
- * A business that is not invoice-led keeps the plain createSale (`asDraft` dropped); a route or counter sale never comes here.
+ * A business that is not invoice-led is refused (400 FEATURE_MODE) before anything is written; a route or counter sale never comes here.
  */
 export interface FinalizeAck {
   restrictionOverrides?: Array<{ lineKey: string; reason: string }>;
@@ -60,6 +60,16 @@ async function underKey<T>(
   });
 }
 
+/** 400 FEATURE_MODE `{ key, mode, allowed }` (the shape route-dispatch-mode.ts uses): the switch is off, so nothing is written. */
+const notInvoiceLed = () =>
+  new BadRequestException({
+    code: API_ERROR_CODES.FEATURE_MODE,
+    key: INVOICE_EDIT_MOVES_STOCK_KEY,
+    mode: "off",
+    allowed: ["on"],
+    message: "Saving a sale as a draft applies to invoice-led businesses only",
+  });
+
 const tenantOf = (orders: OrdersService, user: JwtPayload) =>
   user.tenantId ?? orders.prisma.getTenantId() ?? null;
 
@@ -70,8 +80,7 @@ export async function draftInvoiceFirstSale(
   user: JwtPayload,
 ) {
   const tenantId = tenantOf(orders, user);
-  if (!(await isInvoiceLed(orders.featureConfig, tenantId)))
-    return orders.createSale({ ...dto, asDraft: false }, user);
+  if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
   const draft = { ...dto, asDraft: true, deliveredNow: false, deliveredOn: undefined, send: false };
   return underKey(tenantId, dto.idempotencyKey, () => orders.createSale(draft, user));
 }
@@ -84,8 +93,7 @@ export async function finalizeInvoiceFirstSale(
   ack: FinalizeAck = {},
 ) {
   const tenantId = tenantOf(orders, user);
-  if (!(await isInvoiceLed(orders.featureConfig, tenantId)))
-    throw new BadRequestException("Finalizing a sale applies to invoice-led businesses only");
+  if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
   return underKey(tenantId, key, async () => {
     const db = orders.prisma.forTenant();
     const order = await db.order.findFirst({
