@@ -23,12 +23,16 @@ import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first
 const user = { sub: "u1", role: "OPERATOR", tenantId: "t1" } as never;
 const calls: string[] = [];
 
+/** What the stored rows say about how the order began: "marked" (default) = an invoice-first draft (create() wrote its marker row); "unmarked" = any other keyed order, even a DRAFT with an invoice. */
+type Origin = "marked" | "unmarked";
+
 function fake(
   opts: {
     led?: boolean;
     status?: string;
     invoiceStatus?: string;
     own?: Array<Record<string, unknown>>;
+    origin?: Origin;
   } = {},
 ) {
   const order = opts.status === "NONE" ? null : { id: "o1", status: opts.status ?? "DRAFT" };
@@ -43,6 +47,7 @@ function fake(
       forTenant: () => ({
         order: { findFirst: jest.fn(async () => order) },
         invoice: { findMany: jest.fn(async () => opts.own ?? []) },
+        auditLog: { count: jest.fn(async () => (opts.origin === "unmarked" ? 0 : 1)) },
       }),
     },
     createSale: jest.fn(async (dto: unknown, _user?: unknown, _sale?: unknown) => {
@@ -219,6 +224,35 @@ describe("finalizeInvoiceFirstSale", () => {
       const o = fake();
       await finalizeInvoiceFirstSale(o as never, user, "k1");
       expect(termsOf(o)).toBeUndefined();
+    });
+  });
+
+  it.each(["PENDING", "DELIVERED", "DRAFT"])(
+    "refuses a keyed %s order with no invoice-first-draft marker (a DRAFT with an invoice included): 409, and no promote, delivery, invoice or send",
+    async (status) => {
+      const o = fake({
+        status,
+        origin: "unmarked",
+        own: [{ status: "DRAFT", createdAt: new Date(1) }],
+      });
+      await expect(finalizeInvoiceFirstSale(o as never, user, "k1")).rejects.toMatchObject({
+        status: 409,
+        response: { code: "COUNTER_SALE_KEY_CONFLICT" },
+      });
+      expect(calls).toEqual([]);
+      expect(o.changeStatus).not.toHaveBeenCalled();
+      expect(o.invoicesService.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reads the marker for THIS order only (action order.invoice-first-draft, entity Order, its id)", async () => {
+    const find = jest.fn(async () => 1);
+    const o = fake();
+    const real = o.prisma.forTenant;
+    o.prisma.forTenant = () => ({ ...real(), auditLog: { count: find } }) as never;
+    await finalizeInvoiceFirstSale(o as never, user, "k1");
+    expect(find).toHaveBeenCalledWith({
+      where: { action: "order.invoice-first-draft", entityType: "Order", entityId: "o1" },
     });
   });
 
