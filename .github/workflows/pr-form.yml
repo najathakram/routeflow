@@ -2,6 +2,7 @@
 # A code PR needs the head-commit trailer `Bookkeeping-Follow-Up: pending` and a `## Design Gate`
 # section in its body; above 400 changed lines it gets a warning. The rules live in scripts/ci/pr-form.mjs
 # and mirror .claude/hooks/stop.mjs Gate 2 / Gate 3. Check name `pr-form` is stable on purpose.
+# Guard 2: the last step, scripts/ci/new-clones.mjs, annotates new clones of existing code (warning only, exit 0).
 # C4: a body Design Gate is run through .claude/skills/future-proof/scripts/check-gate.mjs (the check
 # reviewers run), so a missing block or an invalid line (e.g. G8 with no size) warns here first.
 # No `edited` trigger: `synchronize` re-runs it on every new commit, and the only body rule (Design
@@ -26,11 +27,12 @@ jobs:
   pr-form:
     name: pr-form
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # new-clones needs the merge base with origin/master
 
       - name: Check the PR form
         env:
@@ -38,3 +40,11 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node scripts/ci/pr-form.mjs
+
+      # Guard 2 (W-1741): new clones of existing code, warning only (annotations + job summary), never red.
+      # jscpd is a root devDependency; this job has no npm ci, so install just that one package at its pinned version.
+      - name: Reuse check (new clones, warning only)
+        continue-on-error: true
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund "jscpd@$(node -p "require('./package.json').devDependencies.jscpd")"
+          node scripts/ci/new-clones.mjs --base origin/master

@@ -58,8 +58,13 @@ machine keeps its own copy, and a fresh clone has none of them.
 
 14. **Inventory before design.** Several 12-05 items were rebuilt or estimated in days when an engine already
     did most of the work (the delivered-line correction path existed behind one guard). Industry data shows the
-    same pattern with AI agents: copy-paste is up and refactoring down (GitClear 2025/2026), and agents read less
-    of the existing code as a task goes on (arXiv 2609.35357). The fix that works is research, then plan, then
+    same pattern with AI agents. GitClear 2025 (211M changed lines, 2020-2024; vendor source): copy-pasted lines
+    rose from 8.3% to 12.3% while moved (refactored) lines fell from 25% to under 10%. "Do Coding Agents Reuse
+    Existing Code or Reinvent the Wheel?" (RepoReuse, arXiv 2609.35357): agents explore less of the repo as turns
+    go on, and by turn 5, 50.8% of task chains duplicated logic. arXiv 2601.21276 (Python only): agent PRs carry
+    1.87x the semantic redundancy of human PRs, and reviewers still rated them neutral or positive, so duplicates
+    pass review unless someone is asked. Guard 2 (`scripts/ci/new-clones.mjs`, jscpd in the `pr-form` job) warns on new
+    clones of existing code; the reviewer brief asks the reinvention question. The fix that works is research, then plan, then
     implement, with the reuse rule written down and checked. For every new action item, bug, feature or change:
     - **Step 0, before any spec, panel, brief or estimate:** a `## What we already have` block. Sources:
       `graph.mjs radius/explain` on the domain symbols, the code-map INDEX row, a grep for the domain words, the
