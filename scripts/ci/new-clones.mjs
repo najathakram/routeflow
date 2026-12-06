@@ -19,7 +19,9 @@ import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const JSCPD_JS = path.resolve(HERE, "..", "..", "node_modules", "jscpd", "run-jscpd.js");
+// JSCPD_JS points the job at a jscpd installed outside the workspace (new-clones job: --prefix $RUNNER_TEMP/jscpd).
+export const JSCPD_JS =
+  process.env.JSCPD_JS || path.resolve(HERE, "..", "..", "node_modules", "jscpd", "run-jscpd.js");
 
 export const MAX_ANNOTATIONS = 30;
 export const MAX_SUMMARY_ROWS = 200;
