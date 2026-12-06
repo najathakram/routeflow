@@ -7,7 +7,7 @@ import { CustomerRefundSourceKind, CustomerRefundStatus } from "@prisma/client";
  * One transaction creates the types, the table, its seven CHECKs (plain: the table is new and empty), the indexes and the FKs.
  * No existing table or type is altered. Pins the SQL text.
  */
-const FOLDER = "20261202000700_customer_refund";
+const FOLDER = "20261206000400_customer_refund";
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
 const sql = readFileSync(join(MIGRATIONS_DIR, FOLDER, "migration.sql"), "utf8");
 const executable = sql
@@ -35,7 +35,7 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
     // 20261202000100 this folder first collided with.
     expect(FOLDER > "20261201000900_counter_group_stamp").toBe(true);
     expect(FOLDER > "20261202000100_po_lifecycle_timestamps").toBe(true);
-    expect(all.filter((n) => n.startsWith("20261202000700"))).toEqual([FOLDER]);
+    expect(all.filter((n) => n.startsWith("20261206000400"))).toEqual([FOLDER]);
   });
 
   it("is one bounded transaction (SA-582 wrap)", () => {
