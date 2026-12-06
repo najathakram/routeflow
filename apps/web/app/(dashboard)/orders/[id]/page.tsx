@@ -113,7 +113,11 @@ import { EditClosedChip } from "./_components/EditClosedChip";
 import { EditItemsLockedNote, InvoicedEditNotice } from "./_components/InvoicedEditNotice";
 import { StickyEditBar } from "./_components/StickyEditBar";
 import { DemoteReasonModal } from "./_components/DemoteReasonModal";
-import { DeliveredLineRefusal } from "./_components/DeliveredLineRefusal";
+import {
+  DeliveredLineRefusal,
+  deliveredRefusalOf,
+  type DeliveredRefusal,
+} from "./_components/DeliveredLineRefusal";
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
 import { EditTaxLabel } from "./_components/EditTaxLabel";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
@@ -393,7 +397,7 @@ export default function OrderDetailPage() {
 
   // Demotion modal
   const [demoteTarget, setDemoteTarget] = React.useState<ApiOrderStatus | null>(null);
-  const [deliveredRefused, setDeliveredRefused] = React.useState(false); // W-1762: stays until the edit ends or the order reopens
+  const [deliveredRefused, setDeliveredRefused] = React.useState<DeliveredRefusal | null>(null); // W-1762: stays until the edit ends or the order reopens
 
   // Cancel confirmation
   const [showCancelConfirm, setShowCancelConfirm] = React.useState(false);
@@ -533,7 +537,7 @@ export default function OrderDetailPage() {
   // ── Edit mode ──────────────────────────────────────────────────────────────
 
   function enterEditMode() {
-    setDeliveredRefused(false);
+    setDeliveredRefused(null);
     setEditItems(
       order!.lineItems.filter((li) => li.status !== "CANCELLED").map(buildEditItemFromLine),
     );
@@ -674,8 +678,7 @@ export default function OrderDetailPage() {
         },
         onSuccess: onSaved,
         onError: (err) => {
-          if ((err as any)?.response?.data?.code === "LINE_ALREADY_DELIVERED")
-            setDeliveredRefused(true);
+          setDeliveredRefused(deliveredRefusalOf(err, order!.lineItems, updates));
           const fail = returnSave.chainError(
             inlineReturn,
             guardError(() => handleSaveItems()),
@@ -838,7 +841,7 @@ export default function OrderDetailPage() {
         onSuccess: () => {
           setLocalStatus(demoteTarget);
           setDemoteTarget(null);
-          setDeliveredRefused(false);
+          setDeliveredRefused(null);
         },
         onError: (err) => {
           const text = demoteErrorText(err);
@@ -1318,7 +1321,7 @@ export default function OrderDetailPage() {
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier
-                locked={!!order.editItemsLocked}
+                locked={!!order.editItemsLocked || deliveredRefused?.reason === "REOPEN_FIRST"}
                 onReopen={() => setDemoteTarget("CONFIRMED")}
               />
               <ActionTier tier="danger">
@@ -1419,8 +1422,7 @@ export default function OrderDetailPage() {
                 {stale.node}
                 {deliveredRefused && localStatus === "DELIVERED" && (
                   <DeliveredLineRefusal
-                    canReopen={access.staff}
-                    whyNot="Only the office can reopen a delivered order. Ask them to reopen it."
+                    refusal={deliveredRefused}
                     onReopen={() => setDemoteTarget("CONFIRMED")}
                   />
                 )}

@@ -2,22 +2,60 @@
 
 import { Button } from "@routeflow/ui/web";
 import { Lock, RotateCcw } from "lucide-react";
+import { lockedLineHint } from "@/lib/order-line-lock";
+
+/** The refused delivered line, as the page keeps it until the edit ends or the order reopens. */
+export interface DeliveredRefusal {
+  name: string;
+  /** The server's `lockedReason` for the line (REOPEN_FIRST means reopening the order is the step). */
+  reason: string | null;
+  /** The server's own sentence for this refusal. */
+  message: string;
+}
+
+type RefusedLine = {
+  id?: string;
+  deliveredQty?: unknown;
+  lockedReason?: string | null;
+  product?: { name?: string | null } | null;
+  productName?: string | null;
+};
 
 /**
- * W-1762: the save of an edit that touched a DELIVERED line was refused (409 LINE_ALREADY_DELIVERED). A toast fades, so the
- * refusal also stays here, above the lines, with the way out: "Reopen order" (the same reopen flow as the button at the
- * top of the page) or, when the order cannot be reopened, why. The server rule is unchanged.
+ * W-1762: reads a 409 LINE_ALREADY_DELIVERED against the lines the save sent. The line is the first one in the payload that
+ * has something delivered (the server refuses before any write); its reason and sentence are the server's, never re-derived.
+ */
+export function deliveredRefusalOf(
+  err: unknown,
+  lines: ReadonlyArray<RefusedLine>,
+  sent: ReadonlyArray<{ id?: string }>,
+): DeliveredRefusal | null {
+  const data = (err as { response?: { data?: { code?: string; message?: string } } })?.response
+    ?.data;
+  if (data?.code !== "LINE_ALREADY_DELIVERED") return null;
+  const delivered = lines.filter((l) => Number(l.deliveredQty ?? 0) > 0);
+  const line = delivered.find((l) => sent.some((u) => u.id === l.id)) ?? delivered[0];
+  const name = line?.product?.name ?? line?.productName ?? "This line";
+  return {
+    name,
+    reason: line?.lockedReason ?? null,
+    message: data.message || lockedLineHint((line ?? {}) as never, name),
+  };
+}
+
+/**
+ * W-1762: the save of an edit that touched a DELIVERED line was refused. A toast fades, so the refusal also stays here, above
+ * the lines, naming the line and saying the server's reason. "Reopen order" (the page's existing reopen flow) is offered only
+ * when the server's reason for that line is REOPEN_FIRST; any other reason shows its own sentence and no button.
  */
 export function DeliveredLineRefusal({
-  canReopen,
-  whyNot,
+  refusal,
   onReopen,
 }: {
-  canReopen: boolean;
-  /** Said instead of the action when the order cannot be reopened (a paid sale, a role that cannot reopen). */
-  whyNot: string;
+  refusal: DeliveredRefusal;
   onReopen: () => void;
 }) {
+  const reopen = refusal.reason === "REOPEN_FIRST";
   return (
     <div
       role="alert"
@@ -27,13 +65,11 @@ export function DeliveredLineRefusal({
       <p className="flex min-w-0 flex-1 items-start gap-1.5 text-sm text-navy">
         <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
-          A delivered line can&apos;t be changed or removed. Nothing was saved.{" "}
-          {canReopen
-            ? "To change it, reopen the order. Undelivered lines can still be edited."
-            : whyNot}
+          {refusal.name}: {refusal.message} Nothing was saved.
+          {reopen && " Then save again. Undelivered lines can still be edited."}
         </span>
       </p>
-      {canReopen && (
+      {reopen && (
         <Button
           size="sm"
           variant="secondary"

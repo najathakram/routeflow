@@ -56,18 +56,28 @@ const order = {
       deliveredQty: 5,
       unitPrice: 2,
       status: "DELIVERED",
+      lockedReason: "REOPEN_FIRST",
     },
   ],
 };
 
-const refusal = () =>
+const refusal = (message = "Reopen the order to correct delivered items.") =>
   Object.assign(new Error("Request failed with status code 409"), {
-    response: { status: 409, data: { code: "LINE_ALREADY_DELIVERED", message: "x" } },
+    response: { status: 409, data: { code: "LINE_ALREADY_DELIVERED", message } },
   });
 
-const lowerAndSave = async () => {
+const lowerAndSave = async (
+  reason?: string,
+  role: Parameters<typeof seedSession>[0] = "OPERATOR",
+) => {
+  seedSession(role);
   get.mockImplementation((url: string) => {
-    if (url === "/orders/o1") return Promise.resolve({ data: order });
+    if (url === "/orders/o1")
+      return Promise.resolve({
+        data: reason
+          ? { ...order, lineItems: [{ ...order.lineItems[0], lockedReason: reason }] }
+          : order,
+      });
     if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons: [] } });
     return Promise.resolve({ data: [] });
   });
@@ -95,7 +105,7 @@ describe("W-1762: a refused edit of a delivered line", () => {
     patch.mockRejectedValueOnce(refusal());
     await lowerAndSave();
     const note = await screen.findByTestId("delivered-line-refusal");
-    expect(note).toHaveTextContent(/delivered line can't be changed/i);
+    expect(note).toHaveTextContent(/Reopen the order to correct delivered items/);
     expect(note).toHaveTextContent(/Nothing was saved/i);
     expect(within(note).getByRole("button", { name: "Reopen order" })).toBeInTheDocument();
   });
@@ -126,5 +136,46 @@ describe("W-1762: a refused edit of a delivered line", () => {
     );
     expect(await screen.findByRole("heading", { name: "Reopen order" })).toBeInTheDocument();
     expect(screen.queryByText(/Return to Confirmed/)).toBeNull();
+  });
+
+  it.each([
+    ["ROLE", "Only an admin can correct a delivered line."],
+    ["ROUTE", "This line was delivered on a route run. Correct it from the run."],
+  ])("%s refusal shows the server's reason and no Reopen order button", async (reason, message) => {
+    patch.mockRejectedValueOnce(refusal(message));
+    await lowerAndSave(reason);
+    const note = await screen.findByTestId("delivered-line-refusal");
+    expect(note).toHaveTextContent(message);
+    expect(within(note).queryByRole("button", { name: "Reopen order" })).toBeNull();
+    expect(screen.queryByText(/To change it, reopen the order/)).toBeNull();
+  });
+
+  it("names the refused line and shows one Reopen order button while the note is up", async () => {
+    patch.mockRejectedValueOnce(refusal());
+    await lowerAndSave();
+    const note = await screen.findByTestId("delivered-line-refusal");
+    expect(note).toHaveTextContent(/^Widget:/);
+    expect(screen.getAllByRole("button", { name: "Reopen order" })).toHaveLength(1);
+  });
+
+  it("the note is gone after a reopen and a second save", async () => {
+    patch
+      .mockRejectedValueOnce(refusal())
+      .mockResolvedValueOnce({ data: { ...order, status: "CONFIRMED" } })
+      .mockResolvedValueOnce({ data: { ...order, status: "CONFIRMED" } });
+    await lowerAndSave();
+    fireEvent.click(
+      within(await screen.findByTestId("delivered-line-refusal")).getByRole("button", {
+        name: "Reopen order",
+      }),
+    );
+    fireEvent.change(await screen.findByPlaceholderText(/Customer called/), {
+      target: { value: "office correction" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(screen.queryByTestId("delivered-line-refusal")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
+    expect(screen.queryByTestId("delivered-line-refusal")).toBeNull();
   });
 });
