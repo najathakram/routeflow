@@ -123,7 +123,13 @@ describeDb("PO reconciliation read — tenant isolation — real Postgres", () =
     await addBill(a, a.poId, 10);
     const out = await as(a.tenantId, () => loadPoReconciliation(prisma, a.poId));
     expect(out.bill?.status).toBe("RECEIVED");
-    expect(out.totals).toEqual({ ordered: 25, received: 15, billed: 25, variance: 10 });
+    expect(out.totals).toEqual({
+      ordered: 25,
+      received: 15,
+      billed: 25,
+      variance: 10,
+      roundingCents: 0,
+    });
   });
 
   it("returns bill null for a PO whose only bill is VOID", async () => {

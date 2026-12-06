@@ -44,14 +44,14 @@ export interface PoReconciliationQtyValue {
   value: number;
 }
 
-/** W-1477: one product's ordered / received / billed figures. `variance` is billed minus received. */
+/** W-1477: one product's ordered / received / billed figures. `variance` is billed minus received (signed; never zeroed, `valueWithinCent` is display only). */
 export interface PoReconciliationRow {
   productId: string;
   poLineCount: number;
   ordered: PoReconciliationQtyValue;
   received: PoReconciliationQtyValue;
   billed: PoReconciliationQtyValue;
-  variance: PoReconciliationQtyValue & { within: boolean };
+  variance: PoReconciliationQtyValue & { valueWithinCent: boolean; qtyMatched: boolean };
 }
 
 /** W-1477: `GET /vendor-bills/po-reconciliation/:poId` (FINANCE). `bill` is null, with no rows, when the PO has no live bill. */
@@ -61,5 +61,12 @@ export interface PurchaseOrderReconciliation {
   bill: { id: string; billNumber: string; status: string; taxAmount: number | null } | null;
   rows: PoReconciliationRow[];
   notOnPo: Array<{ productId: string | null } & PoReconciliationQtyValue>;
-  totals: { ordered: number; received: number; billed: number; variance: number };
+  /** `roundingCents` is a signed integer: total variance minus rows and notOnPo lines. */
+  totals: {
+    ordered: number;
+    received: number;
+    billed: number;
+    variance: number;
+    roundingCents: number;
+  };
 }

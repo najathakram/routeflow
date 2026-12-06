@@ -95,7 +95,7 @@ describe("loadPoReconciliation (W-1477 PR2)", () => {
       bill: null,
       rows: [],
       notOnPo: [],
-      totals: { ordered: 0, received: 0, billed: 0, variance: 0 },
+      totals: { ordered: 0, received: 0, billed: 0, variance: 0, roundingCents: 0 },
     });
   });
 
