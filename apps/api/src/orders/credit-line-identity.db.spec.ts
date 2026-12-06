@@ -475,6 +475,10 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
     // The order door cannot cut A again: A is delivered 8 on a DELIVERED order with a live return, so the delivered
     // lock answers first. The draft door can: the SENT invoice (no payments) goes back to DRAFT.
     await run(() => invoicesService.revertInvoiceToDraft(s.invoice.id));
+    // B1659 (#5111): a whole-sale draft with delivery evidence is refused first, LINE_ALREADY_DELIVERED, before the floor
+    // is read. This test is about the floor, so the order carries no delivery evidence (an office "mark delivered" writes
+    // none); the guard then stands aside and the floor answers.
+    await prisma.deliveryMutation.deleteMany({ where: { tenantId: s.tenantId } });
     const before = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
 
     // edit 2: the successor cut 8 to 1, below the 2 the credit note and the 1 the return took from it (both now cite it)
