@@ -1,7 +1,7 @@
 import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
-import type { InvoiceRevisionSource, InvoiceSaleEditPreview } from "@routeflow/types";
+import type { InvoiceRevisionSource } from "@routeflow/types";
 import { orderStockReference } from "../../orders/order-stock";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import {
@@ -177,5 +177,5 @@ export interface SaleEditPort {
     inv: Record<string, any>,
     dto: object,
     actor?: object,
-  ): Promise<{ figures: SaleEditDryRunFigures | null; saleEdit: InvoiceSaleEditPreview } | null>;
+  ): Promise<import("./invoice-line-to-order-edit").SalePreview | null>;
 }

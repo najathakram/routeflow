@@ -527,17 +527,23 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       totalAfter: 40,
       subtotalAfter: 40,
     });
-    expect(out.saleEdit).toEqual({
+    expect(out.saleEdit?.shippedCuts).toEqual([
+      expect.objectContaining({
+        orderItemId: s.lineA.id,
+        delivered: 10,
+        qtyBefore: 10,
+        qtyAfter: 8,
+      }),
+    ]);
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject({
+      route: "in_place",
       wouldRefuse: null,
-      shippedCuts: [
-        expect.objectContaining({
-          orderItemId: s.lineA.id,
-          delivered: 10,
-          qtyBefore: 10,
-          qtyAfter: 8,
-        }),
-      ],
-      stockByAnswer: { KEPT: [], CAME_BACK: [{ productId: s.pA.id, pieces: 2 }] },
+      stock: [],
+    });
+    expect(out.saleEdit?.byAnswer.CAME_BACK).toMatchObject({
+      route: "in_place",
+      wouldRefuse: null,
+      stock: [{ productId: s.pA.id, pieces: 2 }],
     });
     expect(await newRows(s)).toEqual([]);
     const a = await lineOf(s.lineA.id);
@@ -552,7 +558,11 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     const s = await seed({ shipped: false, paid: 20 });
     const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 3 } }) });
     expect(out).toMatchObject({ route: "through_order", totalAfter: null });
-    expect(out.saleEdit).toMatchObject({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY" });
+    for (const a of ["KEPT", "CAME_BACK"] as const)
+      expect(out.saleEdit?.byAnswer[a]).toMatchObject({
+        route: "through_order",
+        wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
+      });
     await expectUntouched(s);
   }, 90_000);
 

@@ -6,7 +6,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceSaleEditPreview, ShippedCut } from "@routeflow/types";
+import type { ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
@@ -27,6 +27,7 @@ import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import { SaleEditDryRun, type SaleEditDryRunFigures, type SaleEditPort } from "./sale-revision";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
 
 /**
  * IF-1S PR 3 (decision 2026-12-01, "PR 3 — translator"): an admin's line edit of an invoice-led sale's one live invoice,
@@ -94,10 +95,21 @@ function added(it: EditItem): Entry {
   return { productId: it.productId, ...figures(it) };
 }
 
+/**
+ * The ONE rule for "this change to a shipped line needs the office's answer": a delivered figure is on record, the new
+ * quantity is not above what left (above it the delivered figure follows instead), and it is below the billed quantity.
+ * `changedLine`, `removed` and the preview's `shippedCutsOf` all ask this, so the preview can never list a cut the save
+ * does not ask about.
+ */
+function needsShippedAnswer(delivered: number, before: number, after: number): boolean {
+  return delivered > EPS && after <= delivered + EPS && after < before - EPS;
+}
+
 /** A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no mark (409). */
 function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>): Entry {
   const entry: Entry = { id: line.id, action: "CANCEL" };
-  if (num(line.deliveredQty) > EPS) {
+  const delivered = num(line.deliveredQty);
+  if (needsShippedAnswer(delivered, delivered, 0)) {
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.deliveredTo = 0;
@@ -123,7 +135,7 @@ function changedLine(
   if (delivered <= EPS) return entry;
   const next = num(it.qty);
   if (next > delivered + EPS) entry.correctDelivered = true;
-  else if (next < num(row.qty) - EPS) {
+  else if (needsShippedAnswer(delivered, num(row.qty), next)) {
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.correctDelivered = true;
@@ -324,7 +336,7 @@ export function shippedCutsOf(
     const it = itemById.get(row.id);
     const gone = !it || (!!it.productId && it.productId !== row.productId);
     const qtyAfter = gone ? 0 : num(it.qty);
-    if (qtyAfter >= num(row.qty) - EPS) continue;
+    if (!needsShippedAnswer(delivered, num(row.qty), qtyAfter)) continue;
     cuts.push({
       orderItemId: line.id,
       description: (row.description ?? "").trim(),
@@ -336,10 +348,23 @@ export function shippedCutsOf(
   return cuts;
 }
 
-export interface SalePreview {
+/** One answer's dry run: the engine's figures, or the refusal the save would give, or "ask again" (a transient error). */
+export interface SaleAnswerRun {
   figures: SaleEditDryRunFigures | null;
-  saleEdit: InvoiceSaleEditPreview;
+  wouldRefuse: string | null;
+  retryable: boolean;
 }
+export interface SalePreview {
+  shippedCuts: ShippedCut[];
+  byAnswer: Record<ShippedLineAnswer, SaleAnswerRun>;
+}
+
+/** A busy lock, a timeout or a save that landed in between: the same edit may pass on a second ask, so it is no refusal. */
+const TRANSIENT_CODES: ReadonlySet<string> = new Set([
+  API_ERROR_CODES.LOCK_UNAVAILABLE,
+  API_ERROR_CODES.INVOICE_STALE,
+  "INVOICE_BUSY",
+]);
 
 /**
  * IF-1S.4 PR 4a: the read-only "What changes" answer of an invoice-led sale edit. It runs the order edit the save would
@@ -378,25 +403,20 @@ export async function previewSaleEdit(
         },
       );
     } catch (e) {
-      if (e instanceof SaleEditDryRun) return { figures: e.figures, wouldRefuse: null };
+      if (e instanceof SaleEditDryRun)
+        return { figures: e.figures, wouldRefuse: null, retryable: false };
       const code = e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
       if (!code) throw e;
-      return { figures: null, wouldRefuse: code };
+      if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
+        return { figures: null, wouldRefuse: null, retryable: true };
+      return { figures: null, wouldRefuse: code, retryable: false };
     }
     throw new Error("sale edit preview was not rolled back"); // never reached: the engine stops every dry run
   };
   const kept = await run("KEPT");
   if (!kept) return null; // nothing on the lines changed
-  const came = shippedCuts.length > 0 ? await run("CAME_BACK") : kept;
-  const stock = (r: typeof kept | null) => r?.figures?.stock ?? [];
-  return {
-    figures: kept.figures ?? came?.figures ?? null,
-    saleEdit: {
-      wouldRefuse: kept.wouldRefuse ?? came?.wouldRefuse ?? null,
-      shippedCuts,
-      stockByAnswer: { KEPT: stock(kept), CAME_BACK: stock(came) },
-    },
-  };
+  const came = shippedCuts.length > 0 ? ((await run("CAME_BACK")) ?? kept) : kept;
+  return { shippedCuts, byAnswer: { KEPT: kept, CAME_BACK: came } };
 }
 
 /** The OrdersModule provider: it attaches itself to InvoicesService (which cannot import OrdersService: no module cycle). */
