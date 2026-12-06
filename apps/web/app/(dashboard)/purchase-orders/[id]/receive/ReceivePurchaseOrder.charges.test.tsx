@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReceivePurchaseOrder } from "./ReceivePurchaseOrder";
 
@@ -13,6 +13,10 @@ jest.mock("@/components/record-kit/record-leave-guard", () => ({
     dialog: null,
     leaveWithoutAsking: (go: () => void) => go(),
   }),
+}));
+jest.mock("@/lib/auth", () => ({
+  ...jest.requireActual("@/lib/auth"),
+  getStoredUser: () => ({ role: "TENANT_ADMIN" }),
 }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -63,7 +67,7 @@ const show = () =>
 
 beforeEach(() => post.mockReset().mockResolvedValue({ data: {} }));
 
-describe("ReceivePurchaseOrder: expected extra costs (W-1482 E1a)", () => {
+describe("ReceivePurchaseOrder: expected extra costs (W-1482 E1)", () => {
   it("shows the order's charges as Expected, between the lines and Confirm", () => {
     show();
     const section = screen.getByRole("heading", { name: "Expected extra costs" });
@@ -76,5 +80,16 @@ describe("ReceivePurchaseOrder: expected extra costs (W-1482 E1a)", () => {
     expect(screen.getByLabelText("Damaged Widget").compareDocumentPosition(section)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+  });
+
+  it("adding a cost posts to the charges route and never posts a receipt", async () => {
+    show();
+    fireEvent.change(screen.getByLabelText("Cost amount"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add expected cost" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    const [url, body, cfg] = post.mock.calls[0];
+    expect(url).toBe("/inventory/purchase-orders/po1/charges");
+    expect(body).toEqual({ amount: 5, basis: "VALUE" });
+    expect(cfg.headers["Idempotency-Key"]).toEqual(expect.any(String));
   });
 });
