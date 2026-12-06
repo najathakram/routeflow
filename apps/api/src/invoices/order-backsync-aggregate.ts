@@ -1,4 +1,4 @@
-import { finiteStoredMoney } from "../common/money-invariants.util";
+import { finiteStoredMoney } from "../common/money-invariants.util"; // discount-source: exempt (line aggregation for the order back-sync; reads no mode)
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { resolveProductMatches } from "./finalize-order-recompute";
 

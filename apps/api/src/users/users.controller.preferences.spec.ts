@@ -18,6 +18,9 @@ import {
   PRODUCT_LIST_PAGE_SIZES as SHARED_PRODUCT_LIST_PAGE_SIZES,
   PREF,
   PREFERENCE_KEYS as SHARED_KEYS,
+  LIST_SCREEN_IDS as SHARED_LIST_SCREEN_IDS,
+  LIST_PREF_MAX_BYTES as SHARED_LIST_PREF_MAX_BYTES,
+  checkListPrefWrite as sharedCheckListPrefWrite,
   type PreferenceKey,
 } from "@routeflow/types";
 import { getMetadataStorage } from "class-validator";
@@ -26,6 +29,11 @@ import {
   LIST_PAGE_SIZES as API_LIST_PAGE_SIZES,
   PRODUCT_LIST_PAGE_SIZES as API_PRODUCT_LIST_PAGE_SIZES,
 } from "../system-config/list-page-size";
+import {
+  LIST_SCREEN_IDS as API_LIST_SCREEN_IDS,
+  LIST_PREF_MAX_BYTES as API_LIST_PREF_MAX_BYTES,
+  checkListPrefValue,
+} from "./list-pref";
 import { LOW_STOCK_DIGEST_PREF_KEY } from "../inventory/low-stock-digest.service";
 
 describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () => {
@@ -120,12 +128,92 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     "list.invoices.pageSize": "10",
     "list.products.pageSize": "200", // IF-9b PR 2: Products alone offers 200
     "list.customerInvoices.pageSize": "50",
+    "list.creditNotes": '{"v":1,"hidden":["email"],"views":[]}', // W-1374 P-61c
+    "list.invoices": '{"v":1,"hidden":[],"views":[]}',
+    "list.customers": '{"v":1,"hidden":["phone","city"],"views":[]}',
   };
 
   it("the api allow-list is the shared client key list", () => {
     expect([...PREFERENCE_KEYS].sort()).toEqual([...SHARED_KEYS].sort());
     expect([...PREFERENCE_KEYS].sort()).toEqual(Object.keys(CLIENT_KEYS).sort());
-    expect([...PREFERENCE_KEYS].sort()).toEqual(Object.values(PREF).sort());
+    expect([...PREFERENCE_KEYS].sort()).toEqual(
+      [...Object.values(PREF), ...SHARED_LIST_SCREEN_IDS.map((id) => `list.${id}`)].sort(),
+    );
+  });
+
+  // W-1374 P-61c: the api's runtime copy of the stored-shape rule is pinned to the shared one.
+  it("the api's list-pref copy has the shared screen ids, byte cap and verdicts", () => {
+    expect([...API_LIST_SCREEN_IDS]).toEqual([...SHARED_LIST_SCREEN_IDS]);
+    expect(API_LIST_PREF_MAX_BYTES).toBe(SHARED_LIST_PREF_MAX_BYTES);
+    const samples: unknown[] = [
+      { v: 1, hidden: [], views: [] },
+      { v: 1, hidden: ["a", "b"], views: [] },
+      { v: 2, hidden: [], views: [] },
+      { v: 1, hidden: "a", views: [] },
+      { v: 1, hidden: [""], views: [] },
+      { v: 1, hidden: ["x".repeat(65)], views: [] },
+      { v: 1, hidden: Array.from({ length: 41 }, (_, i) => `c${i}`), views: [] },
+      { v: 1, hidden: [], views: [{}] },
+      { v: 1, hidden: [], views: [], extra: 1 },
+      { v: 1, hidden: ["é".repeat(60)], views: [], pad: "x".repeat(9000) },
+      [],
+      null,
+    ];
+    // Boundary: a value of exactly the cap in bytes is kept, one more byte is refused.
+    const atCap = (n: number) =>
+      JSON.stringify({ v: 1, hidden: [], views: [] }).slice(0, -1) + " ".repeat(n) + "}";
+    const base = JSON.stringify({ v: 1, hidden: [], views: [] }).length;
+    for (const raw of [
+      atCap(SHARED_LIST_PREF_MAX_BYTES - base),
+      atCap(SHARED_LIST_PREF_MAX_BYTES - base + 1),
+    ]) {
+      const shared = sharedCheckListPrefWrite("invoices", JSON.parse(raw));
+      expect(shared).toBeNull(); // the shared rule sees the parsed object only
+      expect(checkListPrefValue("invoices", raw)).toBe(
+        Buffer.byteLength(raw) > SHARED_LIST_PREF_MAX_BYTES ? "too-large" : null,
+      );
+    }
+    for (const s of samples) {
+      expect(checkListPrefValue("invoices", JSON.stringify(s))).toBe(
+        sharedCheckListPrefWrite("invoices", s),
+      );
+    }
+    expect(checkListPrefValue("invoices", "not json")).toBe("not-object");
+    expect(checkListPrefValue("nope", '{"v":1,"hidden":[],"views":[]}')).toBe("unknown-screen");
+  });
+
+  it("list.<screen>: whitespace padding past the byte cap is refused with no write", async () => {
+    const padded = '{"v":1,"hidden":[],"views":[]}' + " ".repeat(9000);
+    await request(app.getHttpServer())
+      .patch("/users/me/preferences")
+      .send({ "list.invoices": padded })
+      .expect(400);
+    expect(store.size).toBe(0);
+  });
+
+  it("list.<screen>: stores the JSON string per user, reads it back, refuses a bad shape", async () => {
+    const good = '{"v":1,"hidden":["email"],"views":[]}';
+    const res = await request(app.getHttpServer())
+      .patch("/users/me/preferences")
+      .send({ "list.creditNotes": good })
+      .expect(200);
+    expect(res.body["list.creditNotes"]).toBe(good);
+    expect(store.get("caller-1|list.creditNotes")).toBe(good);
+    for (const bad of [
+      "not json",
+      '{"v":2,"hidden":[],"views":[]}',
+      '{"v":1,"hidden":[],"views":[{"name":"x"}]}',
+      '{"v":1,"hidden":[],"views":[],"x":1}',
+      JSON.stringify({ v: 1, hidden: [], views: [], pad: "x".repeat(9000) }),
+      5,
+      null,
+    ]) {
+      await request(app.getHttpServer())
+        .patch("/users/me/preferences")
+        .send({ "list.invoices": bad })
+        .expect(400);
+    }
+    expect(store.has("caller-1|list.invoices")).toBe(false);
   });
 
   it("IF-9b: the api's page sizes are the shared LIST_PAGE_SIZES", () => {
