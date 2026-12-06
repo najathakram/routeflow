@@ -193,6 +193,11 @@ export interface InvoiceEditPreview {
     applied: false;
   }>;
   /**
+   * W-1722 (IF-2f): set only on route `credit_note`. The quantity each line loses (cut or removed), from `stockEffect`'s
+   * own rows, to preset a credit memo's lines; quantities only, the memo prices them.
+   */
+  reductionLines?: Array<{ productId: string | null; description: string; qty: number }>;
+  /**
    * IF-1S.4 PR 4a: set only for an invoice-led sale edit (the order-linked route). The dry run of the order edit is rolled
    * back, once per answer to a shipped cut. The figures and `route` above are the KEPT answer's (the preselected one);
    * `saleEdit.byAnswer` holds each answer's own result, and `route` is `in_place` for an answer only when it passes.

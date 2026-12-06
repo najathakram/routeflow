@@ -81,3 +81,16 @@ export function stockEffectOf(
     if (!kept.has(r.id)) push(r.productId ?? null, String(r.description ?? ""), Number(r.qty), 0);
   return out;
 }
+
+/**
+ * W-1722 (IF-2f PR A): the quantities a below-paid cut removes, for the credit memo's lines. Derived from the SAME
+ * `stockEffectOf` rows the preview already states (a cut or dropped line has a negative change); never a second planner.
+ * Quantities only: money stays with the credit memo, so no discount mode can move a line here.
+ */
+export function reductionLinesOf(
+  stockEffect: InvoiceEditPreview["stockEffect"],
+): NonNullable<InvoiceEditPreview["reductionLines"]> {
+  return stockEffect
+    .filter((r) => r.change < 0)
+    .map((r) => ({ productId: r.productId, description: r.description, qty: -r.change }));
+}

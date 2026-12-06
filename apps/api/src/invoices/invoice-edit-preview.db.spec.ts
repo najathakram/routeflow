@@ -197,6 +197,37 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
     expect(p).toMatchObject({ route: "credit_note", totalAfter: 80, paid: 100, excess: 20 });
   });
 
+  it("W-1722: a cut below the paid amount lists the quantity cut as reductionLines, from the stock rows", async () => {
+    const s = await paidInvoice("redlines");
+    const p = await preview(s, { items: screen(s, { qty: 8 }) });
+    expect(p.route).toBe("credit_note");
+    expect(p.reductionLines).toEqual([
+      { productId: s.product.id, description: "widget 0", qty: 2 },
+    ]);
+    expect(p.reductionLines).toEqual(
+      p.stockEffect.map((r: any) => ({
+        productId: r.productId,
+        description: r.description,
+        qty: -r.change,
+      })),
+    );
+  });
+
+  it("W-1722: an invoice discount (LEGACY mode today) does not change the quantities listed", async () => {
+    const s = await paidInvoice("redlines-disc");
+    const plain = await preview(s, { items: screen(s, { qty: 8 }) });
+    const disc = await preview(s, { items: screen(s, { qty: 8 }), discount: 5 });
+    expect(disc.route).toBe("credit_note");
+    expect(disc.reductionLines).toEqual(plain.reductionLines);
+  });
+
+  it("W-1722: no reductionLines on an in-place edit", async () => {
+    const s = await paidInvoice("redlines-none");
+    const p = await preview(s, { items: screen(s, { qty: 13 }) });
+    expect(p.route).toBe("in_place");
+    expect(p.reductionLines).toBeUndefined();
+  });
+
   it("a payment of 30.00 lands between preview and save: the save recomputes, PAID with balance 0.00", async () => {
     const s = await paidInvoice("race");
     const body = { items: screen(s, { qty: 13 }) };
