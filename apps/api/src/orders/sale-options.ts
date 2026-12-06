@@ -8,6 +8,7 @@ import type {
 } from "./order-create-options";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolveOrderDate, type OrderDatePolicy } from "./order-date";
 import { calendarDateFromIso, startOfCalendarDay, tenantTodayDay } from "../common/calendar-date";
 
@@ -73,7 +74,18 @@ export function resolveSaleDelivery(
       deliveredAt = resolved(dto.deliveredOn, "OFFICE"); // past or today by construction
     }
   }
+  assertDraftNotDelivered(dto.asDraft, deliveredNow); // 7b: refused before the order is created
   return { deliveredNow, deliveredAt, requestedDeliveryDate };
+}
+
+/** IF-1S.7 7b: a draft sale (`asDraft`) is never delivered on the spot: 400, the code POST /orders gives a DRAFT with immediateDelivery. */
+function assertDraftNotDelivered(asDraft: boolean | undefined, deliveredNow: boolean): void {
+  if (asDraft && deliveredNow)
+    throw new BadRequestException({
+      code: API_ERROR_CODES.ORDER_DRAFT_CANNOT_DELIVER_NOW,
+      message:
+        "A draft sale can't be delivered on the spot. Finalize it, or ring it as a normal sale.",
+    });
 }
 
 /** The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first). */
