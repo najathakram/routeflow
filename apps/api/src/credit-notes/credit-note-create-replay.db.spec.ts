@@ -245,6 +245,30 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     expect(Number(note!.amountUsed)).toBe(30);
   });
 
+  it("W-1504 PR-3b: a keyed replay or a raced twin writes no second audit row (one created, one applied)", async () => {
+    const s = await seed("audit-rows");
+    const key = createKey(s.tenantId);
+    const dto = { customerId: s.customerId, amount: 25 };
+    const [a, b] = await Promise.all(
+      [0, 1].map(() => s.as(() => svc().create({ ...dto }, {}, { idempotencyKey: key }))),
+    );
+    await s.as(() => svc().create({ ...dto }, {}, { idempotencyKey: key }));
+    const aKey = applyKey(s.tenantId, a.id);
+    for (let i = 0; i < 2; i++)
+      await s.as(() =>
+        svc().applyToInvoice(a.id, s.invoice.id, undefined, { idempotencyKey: aKey }),
+      );
+
+    expect(b.id).toBe(a.id);
+    const actions = (
+      await prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, entityType: "CreditNote", entityId: a.id },
+        orderBy: { createdAt: "asc" },
+      })
+    ).map((r: any) => r.action);
+    expect(actions).toEqual(["credit-note.created", "credit-note.applied"]);
+  });
+
   it("apply, same key with a different amount: 409 IDEMPOTENCY_KEY_CONFLICT, nothing more applied", async () => {
     const s = await seed("apply-conflict");
     const cn = await s.as(() => svc().create({ customerId: s.customerId, amount: 30 }));

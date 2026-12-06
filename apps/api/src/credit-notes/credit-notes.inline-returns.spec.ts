@@ -62,6 +62,7 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
           { customerId: "cust-1", amount: 30 },
           "CN-2026-0001",
           null,
+          [],
         ),
       ).rejects.toThrow(BadRequestException);
       expect(prisma.creditNote.create).not.toHaveBeenCalled();
@@ -75,6 +76,7 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
           { customerId: "cust-foreign", amount: 30 },
           "CN-2026-0001",
           "t1",
+          [],
         ),
       ).rejects.toThrow(NotFoundException);
       expect(prisma.creditNote.create).not.toHaveBeenCalled();
@@ -88,6 +90,7 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
         { customerId: "cust-1", amount: 30.005, reason: "Inline return RET-1" },
         "CN-2026-0001",
         "t1",
+        [],
       );
 
       expect(prisma.creditNote.create).toHaveBeenCalledWith(
@@ -107,7 +110,7 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
     it("refuses a non-positive amount", async () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1" });
       await expect(
-        service.mintStandaloneInTx(prisma, { customerId: "cust-1", amount: 0 }, "CN-1", "t1"),
+        service.mintStandaloneInTx(prisma, { customerId: "cust-1", amount: 0 }, "CN-1", "t1", []),
       ).rejects.toThrow(BadRequestException);
     });
   });

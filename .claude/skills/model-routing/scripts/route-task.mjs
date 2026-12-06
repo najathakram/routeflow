@@ -452,16 +452,70 @@ function checkVerifiability(projectDir) {
 // scoring
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// peer / lead / sweep messages (owner 2026-12-05): bare words are not escalation
+// ---------------------------------------------------------------------------
+// A message another session sent ("<cross-session-message ...>") or one of the lead's standing sweep prompts uses
+// words like "migration", "all", "every", "audit" as ordinary prose. For those prompts only an explicit "ultracode"
+// adds breadth, and HIGH risk needs a risky path (named in the text or in --files) or a HIGH/critical registry id.
+const PEER_MESSAGE_RE =
+  /<cross-session-message\b|^\s*(?:Lead overnight sweep|Lean lead sweep|Lead usage check)\b/i;
+const PEER_BREADTH_WORDS = ["ultracode"];
+const PATH_TOKEN_RE = /[\w.@-]+(?:[/\\][\w.@()-]+)+/g;
+
+export function isPeerMessage(text) {
+  return PEER_MESSAGE_RE.test(String(text ?? ""));
+}
+
+// Ids named in the text whose registry severity is high or critical. Fail open to [] on any read problem.
+// The register path comes from scripts/lib/registry-root.mjs, the one module that knows where it lives. A copy of this
+// skill without the repo's scripts/ (the user-level copy) fails open to "no registry": risk then needs a path.
+let registryRootFn = null;
+try {
+  ({ registryRoot: registryRootFn } = await import(
+    new URL("../../../../scripts/lib/registry-root.mjs", import.meta.url).href
+  ));
+} catch {
+  /* fail open */
+}
+
+function highRegistryIds(taskText) {
+  const ids = [...new Set((taskText.match(/\b(?:b|bug-)\d{2,5}\b/gi) || []).map((x) => x.toUpperCase().replace(/^BUG-/, "B")))];
+  if (!ids.length) return [];
+  let raw = null;
+  try {
+    raw = registryRootFn ? safeReadFile(path.join(registryRootFn(), "bugs.jsonl")) : null;
+  } catch {
+    return []; // a missing register is "unknown", never an escalation
+  }
+  if (!raw) return [];
+  const want = new Set(ids);
+  const hits = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      if (want.has(String(row.id).toUpperCase()) && ["high", "critical"].includes(row.severity)) hits.push(row.id);
+    } catch {
+      /* skip a bad row */
+    }
+  }
+  return hits;
+}
+
 function computeScores(taskText, files, projectDir) {
   const lower = taskText.toLowerCase();
   const wordCount = taskText.trim().split(/\s+/).filter(Boolean).length;
 
-  const breadth = countMatches(lower, BREADTH_WORDS);
+  const peer = isPeerMessage(taskText);
+  const breadth = countMatches(lower, peer ? PEER_BREADTH_WORDS : BREADTH_WORDS);
   const breadthLevel = breadth.count >= 2 ? "HIGH" : breadth.count === 1 ? "MED" : "LOW";
 
-  const riskWords = countMatches(lower, RISK_WORDS);
-  const riskPathHits = files.filter((f) => RISK_PATH_PATTERNS.some((re) => re.test(f)));
-  const riskLevel = riskWords.count > 0 || riskPathHits.length > 0 ? "HIGH" : "LOW";
+  const riskWords = peer ? { count: 0, hits: [] } : countMatches(lower, RISK_WORDS);
+  const namedPaths = peer ? (taskText.match(PATH_TOKEN_RE) || []) : [];
+  const riskPathHits = [...files, ...namedPaths].filter((f) => RISK_PATH_PATTERNS.some((re) => re.test(f)));
+  const riskIds = peer ? highRegistryIds(taskText) : [];
+  const riskLevel = riskWords.count > 0 || riskPathHits.length > 0 || riskIds.length > 0 ? "HIGH" : "LOW";
 
   const boundedWords = countMatches(lower, BOUNDED_WORDS);
   const bounded = boundedWords.count > 0 || files.length === 1;
@@ -518,7 +572,7 @@ function computeScores(taskText, files, projectDir) {
   const novelty = checkNovelty(taskText, projectDir);
   const verifiability = checkVerifiability(projectDir);
 
-  const wideOrchestration = /\bworkflow\b|\borchestrat\w*|\bmulti-agent\b/i.test(taskText);
+  const wideOrchestration = peer ? /\bultracode\b/i.test(taskText) : /\bworkflow\b|\borchestrat\w*|\bmulti-agent\b/i.test(taskText);
   const uiHits = countMatches(lower, UI_WORDS);
   const isUi = uiHits.count > 0;
 
@@ -1796,6 +1850,40 @@ function runSelftest() {
     assert(q.approach === null, "52c: a conversational prompt has no approach decision at all", failures);
   }
 
+  // 53. Peer / lead / sweep messages (owner 2026-12-05): bare words never escalate; a risky path or a HIGH id does.
+  {
+    const peerDir = path.join(tmpBase, "peer-project");
+    const peerRegister = path.join(tmpBase, "peer-register");
+    fs.mkdirSync(peerRegister, { recursive: true });
+    const savedBugsRoot = process.env.BUGS_ROOT;
+    process.env.BUGS_ROOT = peerRegister;
+    fs.writeFileSync(
+      path.join(peerRegister, "bugs.jsonl"),
+      '{"id":"B9999","severity":"high"}\n{"id":"B9998","severity":"low"}\n',
+    );
+    const wrap = (t) => '<cross-session-message from="x" from-name="Lead">' + t + "</cross-session-message>";
+    const bare = "Audit every note and do the migration of all the docs thoroughly";
+    const plain = computeScores(bare, [], peerDir);
+    assert(plain.risk.level === "HIGH" && plain.breadth.level !== "LOW", "53a: the bare words escalate in an ordinary prompt (the baseline false trigger)", failures);
+    const peer = computeScores(wrap(bare), [], peerDir);
+    assert(peer.risk.level === "LOW" && peer.breadth.level === "LOW", "53b: the same words in a peer message do not escalate", failures);
+    assert(decideUltracode(peer).on === false, "53c: a peer message with bare breadth words leaves ultracode OFF", failures);
+    const sweep = computeScores("Lean lead sweep (owner out). Audit every migration and all lanes.", [], peerDir);
+    assert(sweep.risk.level === "LOW" && sweep.breadth.level === "LOW", "53d: a lead sweep prompt does not escalate on bare words", failures);
+    const pathHit = computeScores(wrap("fix the typo in apps/api/prisma/migrations/2026_x/migration.sql"), [], peerDir);
+    assert(pathHit.risk.level === "HIGH", "53e: a risky path named in a peer message escalates", failures);
+    const idHigh = computeScores(wrap("please take B9999 next"), [], peerDir);
+    assert(idHigh.risk.level === "HIGH", "53f: a HIGH registry id in a peer message escalates", failures);
+    const idLow = computeScores(wrap("please take B9998 next"), [], peerDir);
+    assert(idLow.risk.level === "LOW", "53g: a low registry id in a peer message does not escalate", failures);
+    const explicit = computeScores(wrap("run ultracode on this"), [], peerDir);
+    assert(explicit.breadth.level !== "LOW", "53h: an explicit ultracode in a peer message still counts", failures);
+    const small = routeTask(wrap("rename the label in one file, all done after that"), [], peerDir, "sess-peer-1");
+    if (savedBugsRoot === undefined) delete process.env.BUGS_ROOT;
+    else process.env.BUGS_ROOT = savedBugsRoot;
+    assert(small.route && small.route.route === "light-loop", "53i: a small peer edit routes to light-loop with Sonnet building, not dev-/bug-pipeline", failures);
+  }
+
   fs.rmSync(tmpBase, { recursive: true, force: true });
 
   if (failures.length) {
@@ -1803,7 +1891,7 @@ function runSelftest() {
     for (const f of failures) console.error(`  - ${f}`);
     return 1;
   }
-  console.log("route-task.mjs selftest: all checks passed (52 scenarios, including G2 ultracode-breadth, G3 ack-silence, P3 question-routing, P5 breadth-dominates-question, lead-ruling 2026-09-12 first-person-plural request coverage, and Part C 2026-09-12 decideApproach: pin precedence, bug/HIGH-risk/major/UI/trivial never rotating, once-per-session rotation across all three arms with the superpowers defer note, and routeTask's on-disk pin + rotation-file integration).");
+  console.log("route-task.mjs selftest: all checks passed (53 scenarios, including G2 ultracode-breadth, G3 ack-silence, P3 question-routing, P5 breadth-dominates-question, lead-ruling 2026-09-12 first-person-plural request coverage, and Part C 2026-09-12 decideApproach: pin precedence, bug/HIGH-risk/major/UI/trivial never rotating, once-per-session rotation across all three arms with the superpowers defer note, and routeTask's on-disk pin + rotation-file integration).");
   return 0;
 }
 

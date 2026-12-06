@@ -135,14 +135,15 @@ describe("audit registry rules (T4)", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("pins the row set: 46 live (32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed) and 9 reserved for H-5, SA-1552 and W-1496", () => {
+  it("pins the row set: 47 live (32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed + W-1504 PR-3b's capped row) and 9 reserved for H-5, SA-1552 and W-1496", () => {
     const by = (s: string) =>
       rows
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    expect(by("live")).toHaveLength(46);
+    expect(by("live")).toHaveLength(47);
     expect(by("live")).toContain("invoice.terms-changed");
+    expect(by("live")).toContain("credit-note.capped");
     expect(by("reserved")).toEqual([
       "payment.recorded-by-support",
       "refund.decided",
@@ -154,7 +155,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(55);
+    expect(rows).toHaveLength(56);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {

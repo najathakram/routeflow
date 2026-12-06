@@ -4,6 +4,8 @@ import * as React from "react";
 import { Send } from "lucide-react";
 import { Button } from "@routeflow/ui/web";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SendInvoiceDialog } from "./SendInvoiceDialog";
+import { ccShownFor } from "./InvoiceCcLine";
 import {
   invoiceResendCopy,
   type InvoiceSendLock,
@@ -15,6 +17,8 @@ import {
  * fingerprint compare) and the lock (`sendLocked`, the pre-delivery mirror); this only words them. A first send goes
  * straight out; an invoice emailed before asks first, saying whether it changed since. A locked invoice shows WHY
  * (a disabled action with the reason), not a missing button.
+ * IF-8b: when the business copies someone on its invoices (`ccRecipients`), every send asks first and shows who is copied;
+ * staff may drop an address for this send only (`onSend` gets them). No CC list = nothing changes.
  */
 export function EmailInvoiceAction({
   sendState,
@@ -22,16 +26,32 @@ export function EmailInvoiceAction({
   lockedLabel,
   loading,
   onSend,
+  ccRecipients,
+  ccPending,
+  ccFailed,
+  onCcRetry,
+  to,
 }: {
   sendState?: InvoiceSendState | null;
   sendLocked?: InvoiceSendLock | null;
   /** The locked reason in the business's own words ("Sends after pickup" for a store-only business). */
   lockedLabel: string;
   loading?: boolean;
-  onSend: () => void;
+  onSend: (ccRemove?: string[]) => void;
+  /** IF-8b: the business CC list (the api drops the customer's own address too, so `to` is left out here as well). */
+  ccRecipients?: readonly string[];
+  /** R-1766: the CC line is still being read; the send waits so it never carries a list staff did not see. */
+  ccPending?: boolean;
+  /** R-1766: the CC read failed; the send stays blocked (it would carry a list staff never saw) until a retry reads it. */
+  ccFailed?: boolean;
+  onCcRetry?: () => void;
+  /** The customer's address this send goes to. */
+  to?: string | null;
 }) {
   const [asking, setAsking] = React.useState(false);
   const copy = invoiceResendCopy(sendState);
+  const cc = ccShownFor(ccRecipients, to);
+  const asksFirst = Boolean(copy.confirm) || cc.length > 0;
 
   if (sendLocked) {
     return (
@@ -59,12 +79,36 @@ export function EmailInvoiceAction({
         size="sm"
         variant={copy.confirm ? "secondary" : "primary"}
         leftIcon={<Send className="h-3.5 w-3.5" />}
-        onClick={() => (copy.confirm ? setAsking(true) : onSend())}
+        onClick={() => (asksFirst ? setAsking(true) : onSend())}
         loading={loading}
+        disabled={ccPending || ccFailed}
       >
         {copy.action}
       </Button>
-      {copy.confirm && (
+      {ccFailed && (
+        <span className="inline-flex items-center gap-2 text-xs text-navy/70" role="alert">
+          Couldn&apos;t check who is copied on invoices.
+          <Button size="sm" variant="secondary" onClick={() => onCcRetry?.()}>
+            Try again
+          </Button>
+        </span>
+      )}
+      {cc.length > 0 && (
+        <SendInvoiceDialog
+          open={asking}
+          onClose={() => setAsking(false)}
+          onSend={(ccRemove) => {
+            setAsking(false);
+            onSend(ccRemove);
+          }}
+          title={copy.action}
+          intro={copy.confirm ?? (to ? `Email the invoice to ${to}.` : "Email the invoice.")}
+          confirmLabel={copy.confirm ? copy.confirmButton : copy.action}
+          recipients={cc}
+          loading={loading}
+        />
+      )}
+      {copy.confirm && cc.length === 0 && (
         <ConfirmDialog
           open={asking}
           onClose={() => setAsking(false)}

@@ -140,6 +140,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["credit-note.applied", "optional", "Credit note applied"],
     ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
     ["credit-note.cancelled", "optional", "Credit note cancelled"],
+    ["credit-note.capped", "none", "Credit note reduced to what was used"], // W-1504 PR-3b: invoice void, used note
     ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
     ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
     ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],

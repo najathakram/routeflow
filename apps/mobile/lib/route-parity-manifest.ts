@@ -73,6 +73,10 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   "(dashboard)/customers/[id]": { mobile: ["(operator)/customers/[id]"] },
   "(dashboard)/customers/create": { mobile: ["(operator)/customers/create"] },
   "(dashboard)/customers": { mobile: ["(operator)/customers/index"] },
+  "(dashboard)/statements": {
+    missing:
+      "IF-5b customer statements page: web only for now (owner pause on mobile work 2026-12-05); the mobile customer detail opens a statement already",
+  },
   "(dashboard)/inventory/movements": { mobile: ["(operator)/movements"] },
   "(dashboard)/inventory/stock-counts/[id]": {
     mobile: ["(operator)/products/stock-count/[id]"],

@@ -289,12 +289,13 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
       } as any,
     });
     const lineId: Record<string, string> = {};
-    for (const [key, l] of Object.entries(spec.lines))
+    for (const [at, [key, l]] of Object.entries(spec.lines).entries())
       lineId[key] = (
         await prisma.orderItem.create({
           data: {
             tenantId,
             orderId: order.id,
+            position: at, // a release walks position, createdAt, id: without it a same-ms tie leaves the id (random) to pick the "first" line
             productId: l.product ? product.id : null,
             name: l.product ? product.name : (l.name ?? key),
             qty: l.qty,

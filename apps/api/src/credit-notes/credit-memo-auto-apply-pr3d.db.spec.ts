@@ -333,6 +333,37 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
     expect(pays.every((p: any) => p.autoApplied === true)).toBe(true);
   }, 30_000);
 
+  it("T1a (W-1504 PR-3b, B1660 door): the auto-apply leaves one credit-note.applied row per invoice it pays, on the memo, with the invoice and payment refs and the before/after figures", async () => {
+    const { tenantId, customerId } = await seedTenant("t1a", true);
+    const old = await seedInvoice(tenantId, customerId, 30, { ageDays: 10 });
+    const invN = await seedInvoice(tenantId, customerId, 100, { ageDays: 1 });
+    const memo = await giveMemo(tenantId, customerId, 40, invN);
+    expect(memo.applied.applications.map((a: any) => a.applied)).toEqual([30, 10]);
+
+    const stored = await prisma.auditLog.findMany({
+      where: { entityType: "CreditNote", entityId: memo.id },
+    });
+    const fig = (status: string, amountUsed: number) => ({
+      status,
+      amount: 40,
+      amountUsed,
+      remaining: 40 - amountUsed,
+    });
+    const refsOf = (r: any) => (r.meta?.refs ?? []).map((x: any) => `${x.type}:${x.id}`);
+    const applied = stored.filter((r: any) => r.action === "credit-note.applied");
+    // wrong value on a base without the writer: no credit-note.applied row at all (0 rows, not 2)
+    expect(applied).toHaveLength(2);
+    const payOld = (await activePaymentsFor(memo.id, old))[0];
+    const payN = (await activePaymentsFor(memo.id, invN))[0];
+    const byInvoice = (id: string) => applied.find((r: any) => refsOf(r)[0] === `Invoice:${id}`);
+    expect(refsOf(byInvoice(old))).toEqual([`Invoice:${old}`, `InvoicePayment:${payOld.id}`]);
+    expect((byInvoice(old) as any).meta.before).toEqual(fig("ISSUED", 0));
+    expect((byInvoice(old) as any).meta.after).toEqual(fig("ISSUED", 30));
+    expect(refsOf(byInvoice(invN))).toEqual([`Invoice:${invN}`, `InvoicePayment:${payN.id}`]);
+    expect((byInvoice(invN) as any).meta.before).toEqual(fig("ISSUED", 30));
+    expect((byInvoice(invN) as any).meta.after).toEqual(fig("APPLIED", 40));
+  }, 30_000);
+
   it("T6: the credit is counted once everywhere - memo $40 applied to INV-n $100: invoice 60, credit 0, owed after credit 60, commission base 60", async () => {
     const { tenantId, customerId } = await seedTenant("t6", true);
     const invN = await seedInvoice(tenantId, customerId, 100, { ageDays: 1 });

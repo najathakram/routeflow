@@ -5499,6 +5499,7 @@ describe("InvoicesService", () => {
             customer: {},
           })),
           findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue([]), // split numbering probe: no sibling yet
         },
         order: { findFirst: jest.fn().mockResolvedValue({ status: "PENDING" }) }, // F2b re-judge
         orderItem: {

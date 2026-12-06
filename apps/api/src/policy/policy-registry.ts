@@ -96,6 +96,10 @@ export type DefaultPaymentMethod = (typeof DEFAULT_PAYMENT_METHOD_VALUES)[number
 export const ISSUED_EDIT_BY_VALUES = ["admins", "admins-and-finance"] as const;
 export type IssuedEditBy = (typeof ISSUED_EDIT_BY_VALUES)[number];
 
+/** W-1490: the sizes of the daily Follow up batch a business may choose; `invoicing.followUpDailyBatch` defaults to 10. */
+export const FOLLOW_UP_DAILY_BATCH_VALUES = [5, 10, 20, 50] as const;
+export type FollowUpDailyBatch = (typeof FOLLOW_UP_DAILY_BATCH_VALUES)[number];
+
 export const BUYER_OVERSELL_MODES = ["off", "backorder"] as const;
 export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
 
@@ -276,6 +280,22 @@ export const POLICY_REGISTRY = [
       "Who may edit an invoice that was already sent: 'admins' = account admins only (today); " +
       "'admins-and-finance' = account admins and staff who hold the Finance permission group.",
     added: "2026-12-02",
+  }),
+  entry<FollowUpDailyBatch>({
+    key: "invoicing.followUpDailyBatch",
+    // W-1490: the day's Follow up list is one business-wide size, so every staff member works the same list.
+    group: "FINANCE",
+    area: "invoicing",
+    kind: "enum",
+    schema: z.union([z.literal(5), z.literal(10), z.literal(20), z.literal(50)]),
+    default: 10,
+    scopes: ["TENANT"],
+    // The office's own rule; a buyer or driver client never renders it.
+    clientVisible: false,
+    description:
+      "How many overdue invoices the Follow up list shows each day: 5, 10, 20 or 50. Every staff " +
+      "member sees the same day's list.",
+    added: "2026-12-05",
   }),
 ] as const;
 
