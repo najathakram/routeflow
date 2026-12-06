@@ -461,6 +461,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: true,
         statusBadge: true,
         paidDate: true,
+        paymentFact: true,
       },
       {
         amountPaidRow: false,
@@ -468,6 +469,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: false,
         statusBadge: true,
         paidDate: false,
+        paymentFact: false,
       },
       {
         amountPaidRow: true,
@@ -475,6 +477,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: true,
         statusBadge: true,
         paidDate: true,
+        paymentFact: true,
       },
       {
         amountPaidRow: false,
@@ -482,6 +485,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: false,
         statusBadge: true,
         paidDate: false,
+        paymentFact: false,
       },
     ]);
   });

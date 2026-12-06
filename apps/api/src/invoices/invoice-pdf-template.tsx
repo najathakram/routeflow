@@ -22,7 +22,7 @@ import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicate
 import { pdfTermsView } from "./invoice-pdf-terms";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { planPdfSections } from "./invoice-pdf-sections";
-import { pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
+import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -519,24 +519,22 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   // settled by a mix of cash/credit/advance can leave a sub-cent float
   // remnant that would otherwise render a red "Balance Due $0.00".
   const balance = roundMoney(total - totalPaid - creditApplied - advanceApplied);
-  // W-1470 PR-B: the badge's words and tone (invoice-pdf-status.ts); with Amount Paid hidden it drops the payment fact.
-  const badge = pdfStatusBadge(
-    {
-      status: invoice.status,
-      total: toNum(invoice.total),
-      balanceDue: invoice.balanceDue,
-      isOverdue: invoice.isOverdue,
-      dueDate: invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null,
-      tenantDay: invoice.tenantDay,
-    },
-    !!invoice.hideAmountPaid,
-  );
+  // W-1470 PR-B: the stamp is decided on the server's payment state; the Amount Paid switch is read only in pdfTotalsVisibility.
+  const badgeInput = {
+    status: invoice.status,
+    total: toNum(invoice.total),
+    balanceDue: invoice.balanceDue,
+    isOverdue: invoice.isOverdue,
+    dueDate: invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null,
+    tenantDay: invoice.tenantDay,
+  };
   const show = pdfTotalsVisibility({
     ...invoice,
-    paymentState: badge.paymentState,
+    paymentState: pdfPaymentState(badgeInput),
     totalPaid,
     paymentCount: invoice.payments.length,
   });
+  const badge = pdfStatusBadge(badgeInput, !show.paymentFact);
   // B421: customer-facing wording is "Credit issued — CN-…" (brief ruling #3),
   // never folded into Amount Paid. Dedup + list every confirmed credit note
   // number applied to this invoice; falls back to the plain label if the

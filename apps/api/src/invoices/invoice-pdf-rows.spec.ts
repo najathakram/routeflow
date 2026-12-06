@@ -302,7 +302,7 @@ describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a
     };
   };
 
-  it.each(["PAID", "PARTIAL"])("%s: stamp shown with Paid on, gone with Paid off", (status) => {
+  it.each(["PAID"])("%s: stamp shown with Paid on, gone with Paid off", (status) => {
     expect(view(status, false).stamp).toEqual([status]);
     expect(view(status, true).stamp).toEqual([]);
   });
@@ -312,7 +312,7 @@ describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a
     expect(view("PAID", true).paidDate).toBe(false);
   });
 
-  it.each(["SENT", "OVERDUE", "VOID"])(
+  it.each(["SENT", "OVERDUE", "VOID", "PARTIAL"])(
     "%s: the stamp stays with Paid off (it says nothing about payment)",
     (status) => {
       expect(view(status, true).stamp).toEqual([status]);

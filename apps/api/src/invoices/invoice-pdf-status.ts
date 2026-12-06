@@ -1,13 +1,14 @@
+import type { InvoiceStatusTone } from "@routeflow/types";
 import {
   INVOICE_STATUS_LABEL,
+  OPEN_INVOICE_STATUS_VALUES,
   invoiceStatusTone,
   invoiceTwoFactView,
-  type InvoiceStatusTone,
-} from "@routeflow/types";
+} from "./invoice-two-fact-status";
 
 /**
  * W-1470 PR-B: the invoice PDF's status badge. The WORDS and the TONE are the staff screens' own
- * (`invoiceTwoFactView`, `invoiceStatusTone` in `@routeflow/types`); the overdue fact and the balance are the
+ * (`invoiceTwoFactView`, `invoiceStatusTone`, API literal copy `invoice-two-fact-status.ts`, pinned to `@routeflow/types` by its parity spec); the overdue fact and the balance are the
  * server's (`classifyInvoiceBalance`, fed in by invoice-pdf.service). This file only turns a tone into the two
  * hex colours react-pdf needs (it has no CSS classes); `Record<InvoiceStatusTone, ...>` fails type-check when a
  * tone is added. Pure, so it is tested without the (jest-mocked) template.
@@ -36,35 +37,45 @@ export interface PdfStatusBadge {
   label: string;
   bg: string;
   color: string;
-  /** The payment state the server's figures give (before any hiding): what pdfTotalsVisibility decides the stamp on. */
-  paymentState: string;
+}
+
+const view = (input: PdfStatusInput, balance: number | string) =>
+  invoiceTwoFactView({
+    ...input,
+    balanceDue: balance,
+    isOverdue: input.isOverdue ?? false,
+    dueDate: input.dueDate,
+    tenantDay: input.tenantDay,
+  });
+
+const hasFigures = (i: PdfStatusInput) => i.balanceDue != null && i.isOverdue != null;
+
+/**
+ * The payment state the stamp is decided on (pdfTotalsVisibility reads it): "PAID" when the server says nothing is owed
+ * (its `balanceDue` is 0 on an issued invoice, or the status is PAID), else the two-fact payment state. The stored status
+ * never decides; a read without the server's two figures can only say PAID for a stored PAID.
+ */
+export function pdfPaymentState(input: PdfStatusInput): string {
+  if (input.status === "PAID") return "PAID";
+  if (!hasFigures(input)) return input.status;
+  const state = view(input, input.balanceDue as number | string).state;
+  const open = (OPEN_INVOICE_STATUS_VALUES as readonly string[]).includes(state);
+  return open && Number(input.balanceDue) <= 0 ? "PAID" : state;
 }
 
 /**
- * `hidePayment` (the tenant's Amount Paid switch, read from pdfTotalsVisibility's own inputs): the badge says no more
+ * `hidePayment` is pdfTotalsVisibility's `!paymentFact` (the one owner of the Amount Paid switch): the badge says no more
  * about payment than the totals block does, so it reads the view with the whole total owed. A part balance then no
- * longer reads Partial; the non-payment part (Sent, Due in N, Overdue by N days) still prints.
+ * longer reads Partial, whatever the stored status; the non-payment words (Sent, Due in N, Overdue by N days) print.
  */
 export function pdfStatusBadge(input: PdfStatusInput, hidePayment = false): PdfStatusBadge {
-  const { balanceDue, isOverdue } = input;
-  // Without the server's two figures the stored status speaks, as the screens do (invoice-status-display.tsx).
-  if (balanceDue == null || isOverdue == null) {
-    const label = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[input.status];
-    return {
-      label: label ?? input.status,
-      ...TONE_COLORS[invoiceStatusTone(input.status)],
-      paymentState: input.status,
-    };
+  // Without the server's two figures the stored status speaks, as the screens do (invoice-status-display.tsx);
+  // with the payment fact hidden a stored PARTIAL speaks as Sent.
+  if (!hasFigures(input)) {
+    const status = hidePayment && input.status === "PARTIAL" ? "SENT" : input.status;
+    const label = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
+    return { label: label ?? status, ...TONE_COLORS[invoiceStatusTone(status)] };
   }
-  const two = (balance: number | string) =>
-    invoiceTwoFactView({
-      ...input,
-      balanceDue: balance,
-      isOverdue,
-      dueDate: input.dueDate,
-      tenantDay: input.tenantDay,
-    });
-  const full = two(balanceDue);
-  const view = hidePayment ? two(input.total) : full;
-  return { label: view.label, ...TONE_COLORS[view.tone], paymentState: full.state };
+  const v = view(input, hidePayment ? input.total : (input.balanceDue as number | string));
+  return { label: v.label, ...TONE_COLORS[v.tone] };
 }

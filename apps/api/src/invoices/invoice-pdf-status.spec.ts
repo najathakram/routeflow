@@ -1,7 +1,7 @@
 /** W-1470 PR-B: the invoice PDF badge prints the staff screens' two-fact words (real template, walked as a tree). */
 import { INVOICE_STATUS_VALUES } from "@routeflow/types";
 import { pdfTexts, renderInvoicePdfTree } from "./testing/invoice-pdf-template-tree";
-import { pdfStatusBadge, TONE_COLORS } from "./invoice-pdf-status";
+import { pdfPaymentState, pdfStatusBadge, TONE_COLORS } from "./invoice-pdf-status";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 
 const base = (over: Record<string, unknown> = {}) => ({
@@ -106,32 +106,37 @@ describe("invoice PDF status badge (W-1470 PR-B)", () => {
     expect(t).toContain("Sent · Overdue by 5 days");
   });
 
-  it("the stamp decision reads the server's balance: a stored SENT part-paid keeps its stamp with paid hidden, a stored PARTIAL goes", () => {
-    const hide = { hideAmountPaid: true, totalPaid: 40, paymentCount: 1 };
-    const sent = pdfStatusBadge({ status: "SENT", total: 100, balanceDue: 60, isOverdue: false });
+  it("a stored PARTIAL, part-paid and past due, with Amount Paid hidden prints Overdue by N days", () => {
+    const t = texts({ status: "PARTIAL", balanceDue: 40, isOverdue: true, hideAmountPaid: true });
+    expect(t).toContain("Sent · Overdue by 5 days");
+    expect(t.some((x) => x.startsWith("Partial"))).toBe(false);
+  });
+
+  it("a stored SENT with nothing owed and Amount Paid hidden prints no stamp, never Due in N days", () => {
+    const t = texts({ balanceDue: 0, dueDate: later, hideAmountPaid: true });
     expect(
-      pdfTotalsVisibility({ ...hide, status: "SENT", paymentState: sent.paymentState }).statusBadge,
-    ).toBe(true);
-    const part = pdfStatusBadge({
-      status: "PARTIAL",
-      total: 100,
-      balanceDue: 60,
-      isOverdue: false,
-    });
-    expect(
-      pdfTotalsVisibility({ ...hide, status: "PARTIAL", paymentState: part.paymentState })
-        .statusBadge,
+      t.some((x) => x.startsWith("Sent") || x.startsWith("Partial") || x.includes("Due in")),
     ).toBe(false);
-    const voided = pdfStatusBadge({
-      status: "PARTIAL",
-      total: 100,
-      balanceDue: 100,
-      isOverdue: false,
-    });
+    expect(texts({ balanceDue: 0, dueDate: later, hideAmountPaid: false })).toContain("Sent");
+  });
+
+  it("the stamp is decided on the server's payment state, whatever the stored status", () => {
+    const hide = { hideAmountPaid: true, totalPaid: 40, paymentCount: 1 };
+    const stamp = (status: string, balanceDue: number) =>
+      pdfTotalsVisibility({
+        ...hide,
+        status,
+        paymentState: pdfPaymentState({ status, total: 100, balanceDue, isOverdue: false }),
+      }).statusBadge;
+    expect(stamp("SENT", 60)).toBe(true);
+    expect(stamp("PARTIAL", 60)).toBe(true);
+    expect(stamp("PARTIAL", 100)).toBe(true);
+    expect(stamp("SENT", 0)).toBe(false);
+    expect(stamp("PARTIAL", 0)).toBe(false);
+    expect(stamp("PAID", 0)).toBe(false);
     expect(
-      pdfTotalsVisibility({ ...hide, status: "PARTIAL", paymentState: voided.paymentState })
-        .statusBadge,
-    ).toBe(true);
+      pdfTotalsVisibility({ ...hide, status: "PARTIAL", paymentState: "PARTIAL" }).paymentFact,
+    ).toBe(false);
   });
 });
 
