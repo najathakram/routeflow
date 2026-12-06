@@ -1,4 +1,4 @@
-import { buildPOLine, derivedCaseCost } from "./po-line";
+import { buildPOLine, derivedCaseCost, keepsStoredCost, keptCaseCost } from "./po-line";
 
 describe("buildPOLine: a case line's total comes from the ENTERED case cost", () => {
   it("1,000 cases of 12 at $11.00 total exactly $11,000.00 (the per-piece route gave $11,000.40)", () => {
@@ -117,5 +117,109 @@ describe("derivedCaseCost from the exact total (a NEW row reads back what was ty
     expect(derivedCaseCost(0.9167, 12)).toBe(11.0004);
     expect(derivedCaseCost(0.9167, 12, { totalCost: null, qtyOrdered: 12000 })).toBe(11.0004);
     expect(derivedCaseCost(0.9167, 12, { totalCost: 0, qtyOrdered: 12000 })).toBe(11.0004);
+  });
+});
+
+/**
+ * W-1756 (SA-1556): a form shows a stored case line at the case cost derived from its 2 dp total and sends
+ * that figure back. With a loose piece the derived figure is not the one typed (13.33 x 3 / 4 = 9.9975, not 10), so
+ * rebuilding the line from it moved the stored per-piece cost on a save that changed nothing. `keepsStoredCost` says
+ * when the sent case cost is just the stored row read back; the server then keeps the stored cost.
+ */
+describe("keepsStoredCost: a case cost read back from the stored row is not an edit (W-1756)", () => {
+  // a row as buildPOLine stored it
+  const stored = (caseCost: number, packSize: number, cases: number, loosePieces = 0) =>
+    buildPOLine({ packSize, caseCost, cases, loosePieces });
+
+  it("keepsStoredCost: case cost 10, pack 3, 1 box + 1 loose, form case cost 9.9975, pack unchanged", () => {
+    const row = stored(10, 3, 1, 1);
+    expect([row.unitCost, row.totalCost, row.qtyOrdered]).toEqual([3.3333, 13.33, 4]);
+    const shown = derivedCaseCost(row.unitCost, 3, row);
+    expect(shown).toBe(9.9975);
+    expect(keepsStoredCost(row, { packSize: 3, caseCost: shown })).toBe(true);
+    // the drift it stops: rebuilding from the shown figure stores 3.3325
+    expect(buildPOLine({ packSize: 3, caseCost: shown, cases: 1, loosePieces: 1 }).unitCost).toBe(
+      3.3325,
+    );
+  });
+
+  it("keepsStoredCost: case cost 11, pack 12, 2 boxes + 1 loose, form case cost 11.0016", () => {
+    const row = stored(11, 12, 2, 1);
+    expect([row.unitCost, row.totalCost, row.qtyOrdered]).toEqual([0.9167, 22.92, 25]);
+    expect(derivedCaseCost(row.unitCost, 12, row)).toBe(11.0016);
+    expect(keepsStoredCost(row, { packSize: 12, caseCost: 11.0016 })).toBe(true);
+    expect(
+      buildPOLine({ packSize: 12, caseCost: 11.0016, cases: 2, loosePieces: 1 }).unitCost,
+    ).toBe(0.9168);
+  });
+
+  it("case cost 11, pack 12, 2 boxes, no loose piece still round-trips", () => {
+    const row = stored(11, 12, 2);
+    expect(derivedCaseCost(row.unitCost, 12, row)).toBe(11);
+    expect(keepsStoredCost(row, { packSize: 12, caseCost: 11 })).toBe(true);
+    expect(buildPOLine({ packSize: 12, caseCost: 11, cases: 2 }).unitCost).toBe(0.9167);
+  });
+
+  it("a typed case cost, a changed pack or a row with no total is never kept", () => {
+    const row = stored(10, 3, 1, 1);
+    expect(keepsStoredCost(row, { packSize: 3, caseCost: 10 })).toBe(false); // typed: 10 is not 9.9975
+    expect(keepsStoredCost(row, { packSize: 4, caseCost: 9.9975 })).toBe(false);
+    // no stored total: the read-back is unitCost x pack (9.9999), and only that figure is kept
+    expect(keepsStoredCost({ ...row, totalCost: null }, { packSize: 3, caseCost: 9.9999 })).toBe(
+      true,
+    );
+    expect(keepsStoredCost({ ...row, totalCost: null }, { packSize: 3, caseCost: 9.9975 })).toBe(
+      false,
+    );
+  });
+
+  it("REG-W-1756-NULL-PACK: a row with no stored pack is read back at the sent pack", () => {
+    const row = { ...stored(10, 3, 1, 1), packSize: null };
+    expect(keepsStoredCost(row, { packSize: 3, caseCost: 9.9975 })).toBe(true);
+    expect(keepsStoredCost(row, { packSize: 3, caseCost: 9.9976 })).toBe(false);
+    expect(keepsStoredCost(row, { packSize: 1, caseCost: 9.9975 })).toBe(false);
+    expect(keepsStoredCost(row, { packSize: 3.5, caseCost: 9.9975 })).toBe(false);
+  });
+
+  it("exact at 4 dp: a sent figure that rounds to the read-back is the read-back", () => {
+    const row = stored(10, 3, 1, 1);
+    expect(keepsStoredCost(row, { packSize: 3, caseCost: 9.99750000001 })).toBe(true);
+    expect(keepsStoredCost(row, { packSize: 3, caseCost: 9.9976 })).toBe(false);
+  });
+});
+
+/**
+ * W-1756 (SA-1556 c1, SA-B 7296901810): when a kept-cost line's quantity changes, its new total is built at case cost
+ * K: the total-derived case cost when it reproduces the stored per-piece cost (exact for every whole-box row), else
+ * the per-piece cost x pack. Never per-piece x pieces.
+ */
+describe("keptCaseCost: the case cost a kept line's new quantity is built at (SA-1556 c1)", () => {
+  const row = (unitCost: number, packSize: number, totalCost: number, qtyOrdered: number) => ({
+    unitCost,
+    packSize,
+    totalCost,
+    qtyOrdered,
+  });
+  const totalsAt = (k: number, pack: number) =>
+    [2, 10, 1001].map((cases) => buildPOLine({ packSize: pack, caseCost: k, cases }).totalCost);
+
+  it.each([
+    ["1 box + 1 loose of 3", row(3.3333, 3, 13.33, 4), 9.9999, [20, 100, 10009.9]],
+    ["2 boxes of 3", row(3.3333, 3, 20, 6), 10, [20, 100, 10010]],
+    ["1,000 cases of 12", row(0.9167, 12, 11000, 12000), 11, [22, 110, 11011]],
+    ["2 + 1 loose of 12", row(0.9167, 12, 22.92, 25), 11.0004, [22, 110, 11011.4]],
+    ["an older drifted row", row(0.9167, 12, 11000.4, 12000), 11.0004, [22, 110, 11011.4]],
+  ])(
+    "%s: K and the totals at 2 / 10 / 1,001 boxes match SA-B's executed table",
+    (_n, r, k, totals) => {
+      expect(keptCaseCost(r)).toBe(k);
+      expect(totalsAt(keptCaseCost(r), r.packSize)).toEqual(totals);
+    },
+  );
+
+  it("with no stored total, K is the per-piece cost x pack at 4 dp", () => {
+    expect(keptCaseCost({ unitCost: 3.3333, packSize: 3, totalCost: null, qtyOrdered: 4 })).toBe(
+      9.9999,
+    );
   });
 });

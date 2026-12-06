@@ -1654,7 +1654,7 @@ export class InventoryService {
       if (!prod) throw new NotFoundException(`Product ${item.productId} not found`);
       // Server-side line money through the one pricing builder: a line entered per case (caseCost) totals
       // roundMoney(caseCost x cases) from the ENTERED figures; a per-piece line totals roundMoney(qty x unitCost).
-      const line = poLineFromInput(item);
+      const line = poLineFromInput(item, null);
       if (!(line.qtyOrdered > 0)) throw new BadRequestException("Item quantity must be positive");
       totalAmount = roundMoney(totalAmount + line.totalCost);
       return {
@@ -2633,7 +2633,7 @@ export class InventoryService {
       // Every line through the one pricing builder: a case line (caseCost) totals from the ENTERED figures and
       // stores its pack; a per-piece line keeps qtyOrdered/unitCost (and whatever packSize it sent, as before).
       const items = dto.items!.map((l) => {
-        const amounts = poLineFromInput(l);
+        const amounts = poLineFromInput(l, po.items.find((i) => i.id === l.id) ?? null);
         // A case line's `cases` may be 0 (@Min(0)) with no loose pieces, so the DTO's per-piece @Min(0.001) no
         // longer covers it: the same positive-quantity gate createPurchaseOrder has.
         if (!(amounts.qtyOrdered > 0))

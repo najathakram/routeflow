@@ -119,3 +119,51 @@ export function derivedCaseCost(
   }
   return roundUnitCost((Number(unitCost) || 0) * pack);
 }
+
+/**
+ * W-1756 (SA-1556): is a sent case cost just the STORED row read back? A form shows a stored case line at
+ * `derivedCaseCost` (from the 2 dp total) and sends that figure back unchanged. With a loose piece it is not the
+ * figure typed (13.33 x 3 / 4 = 9.9975, not 10), so rebuilding the line from it would move the stored per-piece
+ * cost (3.3333 to 3.3325) on a save that changed nothing. True only when the pack is unchanged and the sent case
+ * cost equals the read-back exactly at 4 dp; then the caller keeps the stored per-piece cost. The server judges it
+ * against the row it read under the PO lock, never a figure from the client (a case cost derived from an older copy
+ * does not match the fresh row, so it is treated as entered).
+ */
+export function keepsStoredCost(
+  stored: {
+    unitCost: number;
+    packSize: number | null;
+    totalCost?: number | null;
+    qtyOrdered?: number | null;
+  },
+  sent: { packSize: number; caseCost: number },
+): boolean {
+  // a row with no stored pack is read back at the pack the form used (the product's live pack, B699): the sent one
+  const pack = stored.packSize == null ? Number(sent.packSize) : Number(stored.packSize);
+  if (!Number.isInteger(pack) || pack <= 1) return false;
+  if (Number(sent.packSize) !== pack) return false;
+  const caseCost = Number(sent.caseCost);
+  if (!Number.isFinite(caseCost)) return false;
+  return roundUnitCost(caseCost) === derivedCaseCost(Number(stored.unitCost), pack, stored);
+}
+
+/**
+ * W-1756 (SA-1556 c1, SA-B 7296901810): the case cost K that a KEPT line (`keepsStoredCost`) is totalled at when its
+ * quantity changes; its stored per-piece cost stays. First the total-derived case cost (`derivedCaseCost`), kept
+ * when it reproduces the stored per-piece cost: exact for every whole-box row (1,000 cases of 12 at $11,000.00 reads
+ * 11). Otherwise the per-piece cost x pack at 4 dp: a loose-piece row's 2 dp total bent its read-back (13.33 x 3 / 4
+ * = 9.9975), so 3.3333 x 3 = 9.9999. Never per-piece x pieces. The stated limit: the typed case cost is not stored,
+ * so a loose-piece row grown to 1,001 boxes reads 10,009.90 against 10,010.00 typed; storing it is its own item.
+ */
+export function keptCaseCost(stored: {
+  unitCost: number;
+  packSize: number | null;
+  totalCost?: number | null;
+  qtyOrdered?: number | null;
+}): number {
+  const unitCost = Number(stored.unitCost) || 0;
+  const pack = Number(stored.packSize);
+  const fromTotal = derivedCaseCost(unitCost, pack, stored);
+  if (roundUnitCost(fromTotal / pack) === roundUnitCost(unitCost)) return fromTotal;
+  return roundUnitCost(unitCost * pack);
+}
