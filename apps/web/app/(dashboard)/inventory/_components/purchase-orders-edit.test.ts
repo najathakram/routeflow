@@ -8,7 +8,7 @@ import {
   toEditLine,
   validateEditLines,
 } from "./purchase-orders-edit";
-import type { POItem } from "./purchase-orders-shared";
+import { resolvePOLineAmounts, type POItem } from "./purchase-orders-shared";
 
 const item = (o: Partial<POItem> = {}): POItem => ({
   id: "i1",
@@ -298,5 +298,27 @@ describe("DTO bounds mirrored client-side", () => {
   it("buildUpdateItems rounds to the stored precision (3dp qty, 4dp cost)", () => {
     const out = buildUpdateItems([line({ qty: "1.23456", unitCost: "2.999999" })], p);
     expect(out[0]).toMatchObject({ qtyOrdered: 1.235, unitCost: 3 });
+  });
+});
+
+// W-1756 (R-2388): the web uses the SAME kept-line rule as the server (@routeflow/pricing buildEditedPOLine), never a
+// second one. 1 box + 1 loose of 3 at $10.00 a case: stored 3.3333 a piece, total 13.33; the form reads back 9.9975.
+describe("W-1756: an untouched loose-piece case line is the stored row, in the save check and the preview", () => {
+  const stored = item({ qtyOrdered: "4", unitCost: "3.3333", totalCost: "13.33", packSize: 3 });
+  const p3 = () => 3;
+
+  it("a notes-only save of the untouched line sends no line change", () => {
+    const built = buildUpdateItems([toEditLine(stored, 3)], p3);
+    expect(linesChanged({ items: [stored] }, built)).toBe(false);
+  });
+
+  it("the preview of a kept line grown to 1,001 boxes is the saved total (10,009.90, not 10,007.50)", () => {
+    const line = { ...toEditLine(stored, 3), boxes: "1001", pieces: "0" };
+    expect(resolvePOLineAmounts(line, 3).totalCost).toBe(10009.9);
+  });
+
+  it("a different product on the same line id is not the stored row: built from the shown figure", () => {
+    const line = { ...toEditLine(stored, 3), productId: "p2", boxes: "1001", pieces: "0" };
+    expect(resolvePOLineAmounts(line, 3).totalCost).toBe(10007.5);
   });
 });
