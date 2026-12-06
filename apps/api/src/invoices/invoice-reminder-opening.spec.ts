@@ -11,6 +11,16 @@ describe("IF-3c reminders skip opening-balance invoices", () => {
     expect(() => assertReminderNotOpening({ legacyDocumentId: null })).not.toThrow();
   });
 
+  it("the refusal has its own wire code, not the not-issued one (the web shows fixed copy per code)", () => {
+    let err: any;
+    try {
+      assertReminderNotOpening({ legacyDocumentId: "CSV:acme-open-1" });
+    } catch (e) {
+      err = e;
+    }
+    expect(err.getResponse()).toMatchObject({ code: "REMINDER_OPENING_INVOICE" });
+  });
+
   it("sendReminder stops before any email or PDF work for a marked, issued, unpaid invoice", async () => {
     const deps: any = {
       prisma: {

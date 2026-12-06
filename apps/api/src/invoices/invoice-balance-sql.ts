@@ -270,7 +270,7 @@ export function assertReminderIssued(status: string): void {
 export function assertReminderNotOpening(inv: { legacyDocumentId?: string | null }): void {
   if (!isOpeningInvoice(inv)) return;
   throw new BadRequestException({
-    code: API_ERROR_CODES.REMINDER_NOT_ISSUED,
+    code: API_ERROR_CODES.REMINDER_OPENING_INVOICE,
     message:
       "This invoice is an opening balance carried over from before RouteFlow, so no reminder is sent for it. It still appears on the customer's statement.",
   });
