@@ -21,18 +21,22 @@ const HELPERS = [
 ];
 /** file -> create sites, and the helper calls that stamp them (one call can cover a payload used by one site). */
 const WRITERS: Record<string, { creates: number; stamps: Record<string, number> }> = {
-  // manual, order bills (create and update shapes), duplicate, edit, append-last (invoiceItem.create)
+  // manual, order bills (create and update shapes), duplicate, edit
   "invoices/invoices.service.ts": {
-    creates: 8,
+    creates: 7,
     stamps: {
       stampInvoicePositions: 1,
       stampFromOrder: 4,
       stampEditedPositions: 1,
       copyInvoicePositions: 1,
-      nextTailPosition: 1,
     },
   },
+  // hygiene C1b: moved to invoice-payments.ts: setCheckStatus's append-last NSF fee line (invoiceItem.create, nextTailPosition);
+  // was counted in invoices.service.ts (8 creates there before; 7 + 1 conserves the total)
+  "invoices/invoice-payments.ts": { creates: 1, stamps: { nextTailPosition: 1 } },
   "import/import.service.ts": { creates: 1, stamps: { stampInvoicePositions: 1 } },
+  // B1659 C1: Update from order, the nested items create of its one invoice update; stampFromOrder ranks kept and new rows
+  "invoices/update-from-order.ts": { creates: 1, stamps: { stampFromOrder: 1 } },
   // the estimate convert's invoice create
   "estimates/estimates.service.ts": { creates: 1, stamps: { stampInvoicePositions: 1 } },
 };

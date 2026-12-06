@@ -124,6 +124,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.reopened", "optional", "Invoice reopened"],
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
+    ["invoice.terms-changed", "none", "Payment terms changed"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [
@@ -131,6 +132,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["credit-note.applied", "optional", "Credit note applied"],
     ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
     ["credit-note.cancelled", "optional", "Credit note cancelled"],
+    ["credit-note.capped", "none", "Credit note reduced to what was used"], // W-1504 PR-3b: invoice void, used note
     ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
     ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
     ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],

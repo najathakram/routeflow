@@ -38,6 +38,7 @@ function Harness({ stored = ON }: { stored?: typeof ON }) {
   );
 }
 
+const save = () => userEvent.click(screen.getByRole("button", { name: "Save layout" }));
 const preview = () => screen.getByLabelText("Invoice preview");
 
 beforeEach(() => {
@@ -62,11 +63,13 @@ describe("InvoiceLayoutCard", () => {
       expect(screen.getByRole("checkbox", { name })).toBeChecked();
     }
     await userEvent.click(screen.getByRole("checkbox", { name: "Show barcodes on invoices" }));
+    expect(mockPatch).not.toHaveBeenCalled();
+    await save();
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { hideBarcodes: true });
   });
 
-  it("T7: the preview follows a flip before the PATCH resolves", async () => {
+  it("T7: the preview follows a flip before Save", async () => {
     mockPatch.mockImplementation(() => new Promise(() => {}));
     renderWithProviders(<Harness />);
     expect(within(preview()).getByText("0123456789")).toBeInTheDocument();
@@ -94,12 +97,14 @@ describe("InvoiceLayoutCard", () => {
     await waitFor(() => expect(within(preview()).queryByText("Per piece")).toBeNull());
   });
 
-  it("T7: a rejected PATCH returns the preview to the stored value", async () => {
+  it("T7: a rejected PATCH keeps the draft, so Save can retry", async () => {
     mockPatch.mockRejectedValue(new Error("nope"));
     renderWithProviders(<Harness />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Show barcodes on invoices" }));
+    await save();
     await waitFor(() => expect(mockPatch).toHaveBeenCalled());
-    await waitFor(() => expect(within(preview()).getByText("0123456789")).toBeInTheDocument());
+    expect(within(preview()).queryByText("0123456789")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save layout" })).toBeEnabled());
   });
 
   it("T8: the preview totals read Total, Amount Paid, Balance Due in that order", () => {
@@ -139,15 +144,19 @@ describe("InvoiceLayoutCard", () => {
   it.each([
     ["Show amount paid", "hideAmountPaid", "Amount Paid"],
     ["Show balance due", "hideBalanceDue", "Balance Due"],
-  ])("T10d: flipping %s drops its preview line at once and PATCHes", async (name, key, line) => {
-    mockPatch.mockImplementation(() => new Promise(() => {}));
-    renderWithProviders(<Harness />);
-    expect(within(preview()).getByText(line)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("checkbox", { name }));
-    await waitFor(() => expect(within(preview()).queryByText(line)).toBeNull());
-    expect(within(preview()).getByText("Total")).toBeInTheDocument();
-    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { [key]: true });
-  });
+  ])(
+    "T10d: flipping %s drops its preview line at once and PATCHes on Save",
+    async (name, key, line) => {
+      mockPatch.mockImplementation(() => new Promise(() => {}));
+      renderWithProviders(<Harness />);
+      expect(within(preview()).getByText(line)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("checkbox", { name }));
+      await waitFor(() => expect(within(preview()).queryByText(line)).toBeNull());
+      expect(within(preview()).getByText("Total")).toBeInTheDocument();
+      await save();
+      expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { [key]: true });
+    },
+  );
 
   // #3686 read 1 NIT: the checkbox reads the in-flight value like the preview, not the stored one.
   it("T10d: while the save runs the checkbox already shows the new state, with the preview", async () => {
@@ -159,12 +168,15 @@ describe("InvoiceLayoutCard", () => {
     expect(box).not.toBeChecked();
   });
 
-  it("T10d: a rejected PATCH on a new row returns its line to the preview", async () => {
+  it("T10d: a rejected PATCH on a new row keeps its line out of the preview until Discard", async () => {
     mockPatch.mockRejectedValue(new Error("nope"));
     renderWithProviders(<Harness />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Show amount paid" }));
+    await save();
     await waitFor(() => expect(mockPatch).toHaveBeenCalled());
-    await waitFor(() => expect(within(preview()).getByText("Amount Paid")).toBeInTheDocument());
+    expect(within(preview()).queryByText("Amount Paid")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(within(preview()).getByText("Amount Paid")).toBeInTheDocument();
   });
 });
 
@@ -180,6 +192,7 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
     expect(box).not.toBeChecked();
     expect(within(preview()).queryByText("Other unpaid invoices")).toBeNull();
     await userEvent.click(box);
+    await save();
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showAccountBalance: true });
     await waitFor(() =>
       expect(within(preview()).getByText("Other unpaid invoices")).toBeInTheDocument(),
@@ -193,6 +206,7 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
     const box = screen.getByRole("checkbox", { name: NAME });
     expect(box).toBeChecked();
     await userEvent.click(box);
+    await save();
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showAccountBalance: false });
   });
 
@@ -200,8 +214,91 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
     renderWithProviders(
       <Harness stored={{ ...ON, hideBalanceDue: true, showAccountBalance: true } as typeof ON} />,
     );
-    expect(within(preview()).getByText(/^Open balance on /)).toBeInTheDocument();
+    expect(
+      within(preview()).getByText("Open balance on Nov 21, 2026, 4:46 PM CST"),
+    ).toBeInTheDocument();
     expect(within(preview()).queryByText("Other unpaid invoices")).toBeNull();
     expect(within(preview()).queryByText("This invoice")).toBeNull();
+  });
+
+  it("D3-12 preview: the heading carries a sample time and zone (America/Chicago until /settings names one)", () => {
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    expect(
+      within(preview()).getByText("Customer account balance as of Nov 21, 2026, 4:46 PM CST"),
+    ).toBeInTheDocument();
+  });
+});
+
+// IF-4b: the account block's second form. The checkbox exists only while the block is on; checking it sends
+// `accountBalanceMode: "account"` (unchecking: "owed"), and the preview adds the two credit rows.
+describe("InvoiceLayoutCard: statement figures on the open balance block (IF-4b)", () => {
+  const NAME = "Show credit available and balance after credit";
+
+  it("is absent while the open balance block is off", () => {
+    renderWithProviders(<Harness />);
+    expect(screen.queryByRole("checkbox", { name: NAME })).toBeNull();
+  });
+
+  it("starts unchecked (absent = owed) and checking it PATCHes account; the preview shows the credit rows", async () => {
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    const box = screen.getByRole("checkbox", { name: NAME });
+    expect(box).not.toBeChecked();
+    expect(within(preview()).queryByText("Credit available")).toBeNull();
+    await userEvent.click(box);
+    await save();
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { accountBalanceMode: "account" });
+    await waitFor(() =>
+      expect(within(preview()).getByText("Credit available")).toBeInTheDocument(),
+    );
+    expect(within(preview()).getByText("Balance after credit")).toBeInTheDocument();
+  });
+
+  it("stored account reads checked, and unchecking PATCHes owed", async () => {
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(
+      <Harness
+        stored={{ ...ON, showAccountBalance: true, accountBalanceMode: "account" } as typeof ON}
+      />,
+    );
+    const box = screen.getByRole("checkbox", { name: NAME });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    await save();
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { accountBalanceMode: "owed" });
+  });
+
+  it("no preview label says Previous balance", () => {
+    renderWithProviders(
+      <Harness
+        stored={{ ...ON, showAccountBalance: true, accountBalanceMode: "account" } as typeof ON}
+      />,
+    );
+    expect(within(preview()).queryByText(/previous balance/i)).toBeNull();
+  });
+});
+
+// R-32 L5 / R-33 L4: the preview prints the zone the real block would print. /settings answering with no zone, or with a
+// zone the browser does not know, means UTC (as the API reads it), never America/Chicago and never a RangeError.
+describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", () => {
+  const { apiClient } = jest.requireMock("@/lib/api-client") as { apiClient: { get: jest.Mock } };
+  afterEach(() => apiClient.get.mockReset());
+
+  it.each([
+    ["no zone set", null, "Customer account balance as of Nov 21, 2026, 10:46 PM UTC"],
+    [
+      "a zone Intl does not know",
+      "Not/AZone",
+      "Customer account balance as of Nov 21, 2026, 10:46 PM UTC",
+    ],
+    [
+      "the business's own zone",
+      "America/New_York",
+      "Customer account balance as of Nov 21, 2026, 5:46 PM EST",
+    ],
+  ])("%s", async (_name, timezone, heading) => {
+    apiClient.get.mockResolvedValue({ data: { timezone } });
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    expect(await within(preview()).findByText(heading)).toBeInTheDocument();
   });
 });

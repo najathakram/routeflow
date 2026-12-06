@@ -143,7 +143,9 @@ const EXPECTED: Record<string, number> = {
   "billing/tenant-addon-writer.ts :: tenantAddon :: compound-with-tenantId": 1,
   "billing/tenant-config-snapshot.service.ts :: tenantFeatureConfig :: compound-with-tenantId": 1,
   "drivers/drivers.service.ts :: driver :: tenantId": 1,
-  "invoices/invoices.service.ts :: paymentCounter :: id-is-tenantId": 2,
+  // hygiene C1b: moved to invoice-payments.ts: writeInvoicePayment's counter upsert (was 2 in the service; 1 + 1)
+  "invoices/invoice-payments.ts :: paymentCounter :: id-is-tenantId": 1,
+  "invoices/invoices.service.ts :: paymentCounter :: id-is-tenantId": 1,
   "platform-admin/platform-admin.service.ts :: tenantSubscription :: tenantId": 3,
   "system-config/tenant-timezone.writer.ts :: tenantConfig :: tenantId": 1,
 };

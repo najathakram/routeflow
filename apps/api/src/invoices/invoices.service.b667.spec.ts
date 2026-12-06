@@ -245,6 +245,19 @@ describe("InvoicesService — B667 round 5", () => {
     expect(warned).toBe(true);
   });
 
+  /**
+   * B1659 PR-B: the back-sync stamps the link of the line it matched or made, so the mocked client must answer the
+   * stamp's reads (the invoice's order, the order lines it names) and its updateMany.
+   */
+  const answerLinkStamps = () => {
+    prisma.invoice.findUnique.mockResolvedValue({ orderId: "order1" });
+    prisma.orderItem.findMany.mockImplementation(
+      async (args: { where?: { id?: { in?: string[] } } }) =>
+        (args?.where?.id?.in ?? []).map((id) => ({ id })),
+    );
+    prisma.invoiceItem.updateMany.mockResolvedValue({ count: 1 });
+  };
+
   // B297 row 373 (review fold): the invoice -> order copier (C17) carries the invoice line's category, subcategory
   // and rate trio onto the order line it CREATES, like every other order <-> invoice copier. Without it the new
   // order line is uncategorised (373a removed the live-product fallback), and the next reconcile bills it
@@ -295,7 +308,8 @@ describe("InvoicesService — B667 round 5", () => {
     ]);
     prisma.deliveryMutation.findMany.mockResolvedValue([]);
     prisma.orderItem.update.mockResolvedValue({});
-    prisma.orderItem.create.mockResolvedValue({});
+    prisma.orderItem.create.mockResolvedValue({ id: "made1" });
+    answerLinkStamps();
     prisma.order.update.mockResolvedValue({});
 
     await service.recomputeOrderFromInvoices("order1", prisma);
@@ -372,7 +386,8 @@ describe("InvoicesService — B667 round 5", () => {
     ]);
     prisma.deliveryMutation.findMany.mockResolvedValue([]);
     prisma.orderItem.update.mockResolvedValue({});
-    prisma.orderItem.create.mockResolvedValue({});
+    prisma.orderItem.create.mockResolvedValue({ id: "made1" });
+    answerLinkStamps();
     prisma.order.update.mockResolvedValue({});
 
     await service.recomputeOrderFromInvoices("order1", prisma);
@@ -464,7 +479,8 @@ describe("InvoicesService — B667 round 5", () => {
     ]);
     prisma.deliveryMutation.findMany.mockResolvedValue([]);
     prisma.orderItem.update.mockResolvedValue({});
-    prisma.orderItem.create.mockResolvedValue({});
+    prisma.orderItem.create.mockResolvedValue({ id: "made1" });
+    answerLinkStamps();
     prisma.orderItem.updateMany.mockResolvedValue({ count: 0 });
     prisma.order.update.mockResolvedValue({});
 

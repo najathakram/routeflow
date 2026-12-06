@@ -1,16 +1,15 @@
 import { BadRequestException, Injectable, OnModuleInit, Optional } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
-import { isAdminInTenant } from "../../common/admin-in-tenant";
+import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.dto";
 import { invoiceEditDecision } from "../invoice-edit-policy";
-import { isInvoiceLed, type InvoiceLedConfig } from "../invoice-led";
+import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import {
   assertInvoiceCurrent,
@@ -19,6 +18,7 @@ import {
 } from "../locked-invoice-edit";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
+import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import type { SaleEditPort } from "./sale-revision";
 
 /**
@@ -206,18 +206,23 @@ export async function translateInvoiceEdit(
   dto: UpdateInvoiceDto,
   actor: JwtPayload | undefined,
 ): Promise<unknown> {
-  if (!inv.orderId || !dto.items || inv.status === InvoiceStatus.DRAFT) return null; // order-less, header-only, a draft
+  if (!dto.items) return null; // header-only
   const tenantId = deps.prisma.getTenantId();
-  if (!(await isInvoiceLed(deps.featureConfig, tenantId))) return null; // switch off: today's 409 ORDER_LINKED
+  // order-less, a draft, or the switch off: today's answer (409 ORDER_LINKED for an issued sale invoice)
+  if (!(await isSaleEdit(deps.featureConfig, tenantId, inv))) return null;
   const orderId: string = inv.orderId;
-  // VOID, WRITTEN_OFF and NOT_ADMIN refuse as today; ORDER_LINKED does not (the engine judges the rest under its locks).
-  const decision = invoiceEditDecision({
-    admin: isAdminInTenant(actor, tenantId),
-    status: String(inv.status),
-    orderId,
-    orderNumber: inv.order?.orderNumber ?? null,
-    saleEdit: true,
-  });
+  // VOID, WRITTEN_OFF and NOT_ADMIN refuse as today; ORDER_LINKED does not. B1593 (R3): status, PAID, FILED and
+  // ZERO_TOTAL are judged at the write seam under the lock (`SaleRevision.assertEditable`), never on this read.
+  const decision = invoiceEditDecision(
+    {
+      admin: await mayEditIssuedInvoice(deps.prisma, actor, tenantId), // IF-2c: the one who-may-edit answer
+      status: String(inv.status),
+      orderId,
+      orderNumber: inv.order?.orderNumber ?? null,
+      saleEdit: true,
+    },
+    { money: false },
+  );
   if (decision.blocked) throw invoiceEditRefusal(decision.blocked);
   assertModeUnderLock(inv, "ISSUED", dto.expectedUpdatedAt); // no token: 409 INVOICE_STALE before any write
   assertInvoiceCurrent(inv, dto.expectedUpdatedAt); // early answer; the engine re-checks it under the invoice lock
@@ -228,7 +233,9 @@ export async function translateInvoiceEdit(
     );
 
   const db = deps.prisma.forTenant();
-  if ((await liveInvoicesOfSale(db, orderId)).length > 1) throw saleHasSiblings(orderId); // until PR 8
+  const live = await liveInvoicesOfSale(db, orderId);
+  if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
+  assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor.
   const plan = await loadResyncInputs(db, orderId);
   if (!plan || shouldSkipInPlaceResync(plan.order.lineItems))
@@ -255,6 +262,7 @@ export async function translateInvoiceEdit(
         invoiceId: inv.id,
         expectedUpdatedAt: dto.expectedUpdatedAt!,
         reason: dto.revisionReason?.trim() || null,
+        siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
       },
     },
   );

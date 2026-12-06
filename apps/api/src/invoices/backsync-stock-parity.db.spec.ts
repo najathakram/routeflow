@@ -450,9 +450,14 @@ describeDb("B1530: an invoice back-sync settles the order's stock, real Postgres
     expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -10, onHand: 90 });
   });
 
-  it("pin: a cut below what was delivered credits nothing (delivered goods are gone, the order edit's booked floor)", async () => {
+  it("pin: a cut below what was delivered is refused 409 LINE_ALREADY_DELIVERED and credits nothing (B1659 R2: the whole sale's one DRAFT; delivered goods go through a return)", async () => {
     const s = await seedDeliveredWithDraft("c");
-    await edit(s, [{ id: s.item.id, productId: s.pA.id, description: "A", qty: 8, unitPrice: 5 }]);
+    const err: any = await edit(s, [
+      { id: s.item.id, productId: s.pA.id, description: "A", qty: 8, unitPrice: 5 },
+    ]).catch((e) => e);
+    expect(err?.getResponse?.()).toMatchObject({ code: "LINE_ALREADY_DELIVERED" });
+    const inv = await prisma.invoiceItem.findUnique({ where: { id: s.item.id } });
+    expect(Number(inv!.qty)).toBe(10); // nothing written
     expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -10, onHand: 90 });
   });
 

@@ -116,6 +116,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import { entryProblem, machineName } from "./fleet/prune-queue.mjs";
+import { censusLine, installCensus } from "./lib/wt-install-census.mjs";
+import { wtRootFor } from "./lib/wt-root.mjs";
 
 export const PROTECTED_WORKTREE_NAMES = new Set(["rf-migrate", "rf-crm-cloud"]);
 export const PROTECTED_BRANCHES = new Set(["master", "main"]);
@@ -187,11 +189,32 @@ export function isMergedEvidence({
   prMergedAtTip,
   squashPatchId,
   cherryMatched,
+  keptOnOrigin,
 }) {
   if (prMergedAtTip) return true;
+  if (keptOnOrigin) return true; // W-1398: a --paths tree whose unmerged work is the origin branch tip
   if (squashPatchId) return true; // B748: squash proof that needs no `gh`
   if (cherryMatched) return true; // #1732: every commit already on master, by patch-id
   return !!tipIsAncestor && !tipOnMainline;
+}
+
+/**
+ * W-1398: a merged PR at the tip means every commit of the tip is on master, so none is unpushed,
+ * even when the branch's own origin ref was deleted at merge. Only that direct proof counts; the
+ * patch-id and cherry proofs are inference and keep the unpushed check.
+ */
+export function unpushedAfterEvidence(hasUnpushed, evidence) {
+  return !!hasUnpushed && !evidence?.prMergedAtTip;
+}
+
+/**
+ * W-1398: a CLOSED (never merged) PR whose head is exactly the local tip AND exactly the same-named
+ * origin branch tip: the work is kept on origin, so removing the tree loses nothing. Any other
+ * relation (tip ahead of or behind origin, an open PR at the tip, no answer) is not proof.
+ */
+export function keptOnOriginEvidence({ tip, originTip, closedHeadOids, openAtTip }) {
+  if (!tip || !originTip || openAtTip || !Array.isArray(closedHeadOids)) return false;
+  return tip === originTip && closedHeadOids.includes(tip);
 }
 
 /**
@@ -936,6 +959,21 @@ function ghPrMergedAtTip(repoRoot, branch, tip, masterRef = "origin/master") {
   }
 }
 
+/** W-1398: head shas of this branch's CLOSED (unmerged) PRs; null when gh cannot answer. */
+function ghClosedPrHeads(repoRoot, branch) {
+  const out = trySh(
+    "gh",
+    ["pr", "list", "--head", branch, "--state", "closed", "--json", "headRefOid", "--limit", "5"],
+    { cwd: repoRoot, timeout: 15_000 },
+  );
+  if (!out) return null;
+  try {
+    return JSON.parse(out).map((p) => p.headRefOid);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Is there an OPEN PR whose head is exactly this tip?
  *
@@ -1100,7 +1138,13 @@ export function cherryAllMatched(repoRoot, tip, { masterRef = "origin/master" } 
 export function mergeEvidence(
   repoRoot,
   branch,
-  { masterRef = "origin/master", ghLookup = ghPrMergedAtTip, ghOpenLookup = ghOpenPrAtTip } = {},
+  {
+    masterRef = "origin/master",
+    ghLookup = ghPrMergedAtTip,
+    ghOpenLookup = ghOpenPrAtTip,
+    ghClosedLookup = ghClosedPrHeads,
+    allowKeptOnOrigin = false, // W-1398: only for a tree the owner listed in --paths
+  } = {},
 ) {
   const none = {
     tipIsAncestor: false,
@@ -1108,6 +1152,7 @@ export function mergeEvidence(
     prMergedAtTip: false,
     squashPatchId: false,
     cherryMatched: false,
+    keptOnOrigin: false,
   };
   if (!branch) return none; // detached HEAD — cannot prove merged
   const tip = branchTip(repoRoot, branch);
@@ -1130,13 +1175,37 @@ export function mergeEvidence(
   // base, so it must never run on the common already-proven paths. An OPEN PR at this tip vetoes
   // it outright — and the veto is checked FIRST, so a live branch never pays for the scan either.
   // #1732: the same veto and ordering gate the `git cherry` proof, which runs last.
-  const inferenceAllowed = !proven && !prMergedAtTip && !ghOpenLookup(repoRoot, branch, tip);
+  const openAtTip = !proven && !prMergedAtTip && !!ghOpenLookup(repoRoot, branch, tip);
+  const inferenceAllowed = !proven && !prMergedAtTip && !openAtTip;
   const squashPatchId = inferenceAllowed
     ? squashMergedByPatchId(repoRoot, tip, { masterRef })
     : false;
   const cherryMatched =
     inferenceAllowed && !squashPatchId ? cherryAllMatched(repoRoot, tip, { masterRef }) : false;
-  return { tipIsAncestor, tipOnMainline, prMergedAtTip, squashPatchId, cherryMatched };
+  const keptOnOrigin =
+    allowKeptOnOrigin && !proven && !prMergedAtTip && !squashPatchId && !cherryMatched
+      ? keptOnOriginEvidence({
+          tip,
+          originTip: trySh("git", [
+            "-C",
+            repoRoot,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `refs/remotes/origin/${branch}^{commit}`,
+          ]),
+          closedHeadOids: ghClosedLookup(repoRoot, branch),
+          openAtTip,
+        })
+      : false;
+  return {
+    tipIsAncestor,
+    tipOnMainline,
+    prMergedAtTip,
+    squashPatchId,
+    cherryMatched,
+    keptOnOrigin,
+  };
 }
 
 export function isMergedIntoMaster(repoRoot, branch, opts) {
@@ -1169,6 +1238,8 @@ const REGENERABLE_IGNORED = [
   /(^|\/)next-env\.d\.ts$/, // Next regenerates it
   /^\.husky\/_(\/.*)?$/, // husky regenerates it (git lists its files one by one)
   /^\.claude\/settings\.local\.json$/, // per-machine settings copy of a worktree being removed
+  // scripts/lib/mailpit-tls.mjs ensureMailpitTls writes both; scripts/local-env.mjs calls it on every local:up.
+  /^docker\/mailpit-tls\/(cert|key)\.pem$/,
   /(^|\/)\.jest-cache\/?$/, // #2671's per-workspace Jest cache; step 7 already deletes its entries
 ];
 
@@ -1290,14 +1361,35 @@ export function hasUnpushedCommits(worktreePath, branch) {
   // A branch pushed with a bare `git push origin <branch>` records no upstream: compare it with the
   // same-named origin branch instead. Neither one is unknown, treated as unsafe.
   const sameName = `refs/remotes/origin/${branch}`;
-  const upstream =
-    trySh("git", ["-C", worktreePath, "rev-parse", "--abbrev-ref", `${branch}@{u}`]) ||
-    (trySh("git", ["-C", worktreePath, "rev-parse", "--verify", "--quiet", sameName])
-      ? sameName
-      : null);
-  if (!upstream) return true; // no upstream and no origin branch of that name — unsafe
-  const ahead = trySh("git", ["-C", worktreePath, "rev-list", "--count", `${upstream}..${branch}`]);
-  return Number(ahead ?? "1") > 0;
+  // W-1398: every ref that could hold the tip is asked, and one that does settles it. A lane cut
+  // from master keeps origin/master as its upstream, which a squash merge never makes contain it.
+  const upstream = trySh("git", [
+    "-C",
+    worktreePath,
+    "rev-parse",
+    "--symbolic-full-name",
+    `${branch}@{u}`,
+  ]);
+  const hasSameName = trySh("git", [
+    "-C",
+    worktreePath,
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    sameName,
+  ]);
+  const holders = [upstream, hasSameName ? sameName : null].filter(Boolean);
+  if (holders.length === 0) return true; // no upstream and no origin branch of that name — unsafe
+  return holders.every((ref) => {
+    const ahead = trySh("git", [
+      "-C",
+      worktreePath,
+      "rev-list",
+      "--count",
+      `${ref}..refs/heads/${branch}`,
+    ]);
+    return Number(ahead ?? "1") > 0;
+  });
 }
 
 function findNodeModulesDirs(worktreePath) {
@@ -1349,6 +1441,23 @@ export function ghMergedPrs(repoRoot, run = trySh) {
   }
 }
 
+/**
+ * W-1398: the head shas of every OPEN PR, in ONE gh call; null when gh can't answer (the caller
+ * then fails closed). A detached tree whose HEAD is an open PR's head is somebody's live work.
+ */
+export function ghOpenPrHeads(repoRoot, run = trySh) {
+  const out = run(
+    "gh",
+    ["pr", "list", "--state", "open", "--limit", "1000", "--json", "headRefOid"],
+    { cwd: repoRoot, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  try {
+    return out ? new Set(JSON.parse(out).map((p) => p.headRefOid)) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** tree id -> PR, for every merged PR head present locally (ONE `cat-file --batch-check`). */
 export function prHeadTreeMap(repoRoot, prs) {
   const map = new Map();
@@ -1378,7 +1487,13 @@ export function prHeadTreeMap(repoRoot, prs) {
 export function detachedMergeProof(
   repoRoot,
   head,
-  { prs = null, prTrees = null, masterRef = "origin/master" } = {},
+  {
+    prs = null,
+    prTrees = null,
+    openHeads = null,
+    originShas = null,
+    masterRef = "origin/master",
+  } = {},
 ) {
   if (!head) return null;
   if (isAncestorOrSelf(repoRoot, head, masterRef)) return "HEAD is in origin/master";
@@ -1392,6 +1507,11 @@ export function detachedMergeProof(
   }
   if (squashMergedByPatchId(repoRoot, head, { masterRef })) {
     return "patch-id equals a squash on origin/master";
+  }
+  // W-1398: HEAD is reachable from a branch on origin (a closed PR, a pushed WIP): the commits are
+  // kept there, so dropping the tree loses nothing. An open PR at HEAD vetoes it; no answer fails closed.
+  if (openHeads && !openHeads.has(head) && headOnLiveOrigin(repoRoot, head, originShas)) {
+    return "HEAD is on an origin branch (work kept there)";
   }
   return null;
 }
@@ -1414,10 +1534,19 @@ function indexState(worktreePath, nowMs) {
   return read == null ? "damaged" : "ok";
 }
 
-function headAndPlace(repoRoot, worktreePath) {
-  const head = trySh("git", ["-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD"]);
-  const inMaster = isAncestorOrSelf(repoRoot, head, "origin/master");
-  const onOrigin =
+/**
+ * W-1398: is HEAD in the history of a ref origin holds RIGHT NOW (ls-remote shas)? The cached
+ * refs/remotes outlive a branch deleted on GitHub (--paths does not fetch, fetch.prune is off),
+ * so they prove nothing here. No live list: false (fail closed).
+ */
+export function headOnLiveOrigin(repoRoot, head, originShas) {
+  if (!head || !Array.isArray(originShas) || originShas.length === 0) return false;
+  if (originShas.includes(head)) return true;
+  return (commitsAbove(repoRoot, head, originShas)?.size ?? 0) > 0;
+}
+
+function headOnOrigin(repoRoot, head) {
+  return (
     !!head &&
     !!trySh("git", [
       "-C",
@@ -1428,8 +1557,14 @@ function headAndPlace(repoRoot, worktreePath) {
       "--count=1",
       "--format=%(refname)",
       "refs/remotes/origin",
-    ])?.trim();
-  return { head, inMaster, onOrigin };
+    ])?.trim()
+  );
+}
+
+function headAndPlace(repoRoot, worktreePath) {
+  const head = trySh("git", ["-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD"]);
+  const inMaster = isAncestorOrSelf(repoRoot, head, "origin/master");
+  return { head, inMaster, onOrigin: headOnOrigin(repoRoot, head) };
 }
 
 function linkReason(linkedFrom) {
@@ -1477,7 +1612,7 @@ function ignoredStateReason(ign) {
 }
 
 /** A LISTED detached tree: clean, no non-regenerable ignored files, idle, nothing links in, and proven merged. */
-function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees }) {
+function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees, openHeads, originShas }) {
   const bad = ignoredStateReason(allowListIgnoredState(wt.path));
   if (bad) return { reason: bad };
   if (isRecentlyActive(lastActivityMs(wt.path), nowMs))
@@ -1485,7 +1620,7 @@ function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees }) {
   const lr = linkReason(linkedFrom);
   if (lr) return { reason: lr };
   const head = trySh("git", ["-C", wt.path, "rev-parse", "--verify", "--quiet", "HEAD"]);
-  const proof = detachedMergeProof(repoRoot, head, { prs, prTrees });
+  const proof = detachedMergeProof(repoRoot, head, { prs, prTrees, openHeads, originShas });
   if (!proof) {
     return {
       reason:
@@ -1510,10 +1645,14 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   const isListed = (p) => !!paths && paths.some((x) => samePath(p, x, isWindows()));
   let prs = opts.prs; // merged PRs, fetched once and only when a listed detached tree needs them
   let prTrees = null;
+  let openHeads = opts.openHeads; // open PR heads (W-1398), same lazy rule as prs
+  let originShas = opts.originShas; // live ls-remote shas (W-1398); null = unlistable, fail closed
   const proofInputs = () => {
+    if (originShas === undefined) originShas = listOriginShas(repoRoot);
+    if (openHeads === undefined) openHeads = ghOpenPrHeads(repoRoot);
     if (prs === undefined) prs = ghMergedPrs(repoRoot);
     if (prTrees === null) prTrees = prHeadTreeMap(repoRoot, prs);
-    return { prs, prTrees };
+    return { prs, prTrees, openHeads, originShas };
   };
   if (paths) {
     for (const p of paths) {
@@ -1589,11 +1728,11 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
     // the `!isMerged` branch those cases never reach.
     const skippedBeforeMerge =
       !!wt.locked || isProtectedWorktreeName(name) || isProtectedBranch(wt.branch);
-    const isMerged = isMainCheckout
-      ? true
-      : skippedBeforeMerge
+    const evidence =
+      isMainCheckout || skippedBeforeMerge
         ? null
-        : isMergedIntoMaster(repoRoot, wt.branch);
+        : mergeEvidence(repoRoot, wt.branch, { allowKeptOnOrigin: isListed(wt.path) });
+    const isMerged = isMainCheckout ? true : evidence ? isMergedEvidence(evidence) : null;
     const info = {
       name,
       branch: wt.branch,
@@ -1602,7 +1741,9 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
       isLocked: !!wt.locked,
       isDirty: isMainCheckout ? false : isDirty(wt.path),
       isRecent: isMainCheckout ? false : isRecentlyActive(lastActivityMs(wt.path), nowMs),
-      hasUnpushed: isMainCheckout ? false : hasUnpushedCommits(wt.path, wt.branch),
+      hasUnpushed: isMainCheckout
+        ? false
+        : unpushedAfterEvidence(hasUnpushedCommits(wt.path, wt.branch), evidence),
       // Row 719: only worth scanning for a tree that would otherwise be cleared.
       linkedFrom:
         isMainCheckout || !isMerged
@@ -3206,6 +3347,12 @@ function main() {
 
   const before = getFreeSpaceGb();
   console.log(`free space before: ${before.toFixed(1)} GB (target ${target} GB)`);
+  // 12-02: half the session trees were plain npm ci installs (~2 GB each) instead of store links. Say how many.
+  const census = installCensus(wtRootFor({ repoRoot }));
+  const named = census.plainTrees.slice(0, 10).join(", ");
+  console.log(
+    `${censusLine(census)}${named ? ` (plain: ${named}${census.plain > 10 ? ", ..." : ""})` : ""}`,
+  );
 
   // A probe name left by a run that died mid-rename: reported at the start in every mode, and an
   // --apply run changes nothing while one exists (never guess where the tree is).

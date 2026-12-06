@@ -20,12 +20,16 @@ import {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+/** Where the sellers list stands: not fetched yet, fetched, or the fetch failed. */
+export type BuyerSellersStatus = "loading" | "ready" | "error";
+
 interface BuyerAuthContextValue {
   buyer: BuyerUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   activeSeller: BuyerSeller | null;
   sellers: BuyerSeller[];
+  sellersStatus: BuyerSellersStatus;
   login: (email: string, password: string) => Promise<BuyerUser>;
   register: (email: string, password: string, name: string) => Promise<BuyerUser>;
   logout: () => Promise<void>;
@@ -42,6 +46,7 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = React.useState(true);
   const [activeSeller, setActiveSellerState] = React.useState<BuyerSeller | null>(null);
   const [sellers, setSellers] = React.useState<BuyerSeller[]>([]);
+  const [sellersStatus, setSellersStatus] = React.useState<BuyerSellersStatus>("loading");
   const queryClient = useQueryClient();
 
   // Reconcile a restored activeSeller against the sellers list the server just
@@ -53,6 +58,7 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
   const applySellers = React.useCallback(
     (list: BuyerSeller[], restored: BuyerSeller | null) => {
       setSellers(list);
+      setSellersStatus("ready");
       if (restored && !list.some((seller) => seller.linkId === restored.linkId)) {
         clearActiveSeller();
         setActiveSellerState(null);
@@ -85,10 +91,16 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
       if (token) {
         getBuyerSellers(token)
           .then((list) => applySellers(list, storedSeller))
-          .catch((err) => console.warn("[BuyerAuth] Failed to load sellers:", err?.message));
+          .catch((err) => {
+            setSellersStatus("error");
+            console.warn("[BuyerAuth] Failed to load sellers:", err?.message);
+          });
+      } else {
+        setSellersStatus("ready");
       }
       setIsLoading(false);
     } else {
+      let fetchStarted = false;
       buyerRefreshTokens()
         .then((data) => {
           if (data) {
@@ -97,9 +109,13 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
             setActiveSellerState(refreshedSeller);
             const token = getBuyerAccessToken();
             if (token) {
+              fetchStarted = true;
               getBuyerSellers(token)
                 .then((list) => applySellers(list, refreshedSeller))
-                .catch((err) => console.warn("[BuyerAuth] Failed to load sellers:", err?.message));
+                .catch((err) => {
+                  setSellersStatus("error");
+                  console.warn("[BuyerAuth] Failed to load sellers:", err?.message);
+                });
             }
           } else {
             // No restorable buyer session → drop the stale presence cookie so
@@ -107,7 +123,11 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
             clearBuyerPresenceCookie();
           }
         })
-        .finally(() => setIsLoading(false));
+        .finally(() => {
+          // No fetch was started (no session to restore): the empty list is final.
+          if (!fetchStarted) setSellersStatus("ready");
+          setIsLoading(false);
+        });
     }
   }, [applySellers]);
 
@@ -117,8 +137,16 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
       setBuyer(data.buyer);
       const token = getBuyerAccessToken();
       if (token) {
-        const list = await getBuyerSellers(token);
-        applySellers(list, activeSellerRef.current);
+        setSellersStatus("loading");
+        try {
+          const list = await getBuyerSellers(token);
+          applySellers(list, activeSellerRef.current);
+        } catch (err) {
+          setSellersStatus("error");
+          throw err;
+        }
+      } else {
+        setSellersStatus("ready");
       }
       return data.buyer;
     },
@@ -157,8 +185,17 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSellers = React.useCallback(async () => {
     const token = getBuyerAccessToken();
-    if (!token) return;
-    const list = await getBuyerSellers(token);
+    if (!token) {
+      setSellersStatus("ready");
+      return;
+    }
+    let list: BuyerSeller[];
+    try {
+      list = await getBuyerSellers(token);
+    } catch (err) {
+      setSellersStatus("error");
+      throw err;
+    }
     // Same reconcile as the mount paths: a seller removed while the tab was open
     // must not stay active, or a Back into its pages 403s with no redirect.
     applySellers(list, activeSellerRef.current);
@@ -172,6 +209,7 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
         isAuthenticated: buyer !== null,
         activeSeller,
         sellers,
+        sellersStatus,
         login,
         register,
         logout,

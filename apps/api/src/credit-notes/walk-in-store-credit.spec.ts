@@ -61,7 +61,7 @@ describe("credit-note writers refuse the walk-in customer (W-913 §B)", () => {
   it("mintStandaloneInTx (the inline capture's mint) refuses a walk-in; no row is written", async () => {
     customerIs(true);
     const body = await refusalOf(
-      service.mintStandaloneInTx(prisma, { customerId: "cust-1", amount: 30 }, "CN-1", "t1"),
+      service.mintStandaloneInTx(prisma, { customerId: "cust-1", amount: 30 }, "CN-1", "t1", []),
     );
     expect(body).toMatchObject(REFUSED);
     expect(prisma.creditNote.create).not.toHaveBeenCalled();
@@ -82,6 +82,7 @@ describe("credit-note writers refuse the walk-in customer (W-913 §B)", () => {
         [],
         "t1",
         { id: "cust-1", businessName: "Acme" },
+        [],
       ),
     );
     expect(body).toMatchObject(REFUSED);
@@ -107,6 +108,7 @@ describe("credit-note writers refuse the walk-in customer (W-913 §B)", () => {
       { customerId: "cust-1", amount: 30 },
       "CN-1",
       "t1",
+      [],
     );
     expect(cn).toMatchObject({ id: "cn-new", customerId: "cust-1", amount: 30 });
     expect(prisma.creditNote.create).toHaveBeenCalledTimes(1);
@@ -115,7 +117,7 @@ describe("credit-note writers refuse the walk-in customer (W-913 §B)", () => {
   it("a customer the tenant cannot see is still the existing 404, not a walk-in refusal", async () => {
     prisma.customer.findFirst.mockResolvedValue(null);
     const body = await refusalOf(
-      service.mintStandaloneInTx(prisma, { customerId: "cust-x", amount: 30 }, "CN-1", "t1"),
+      service.mintStandaloneInTx(prisma, { customerId: "cust-x", amount: 30 }, "CN-1", "t1", []),
     );
     expect(body).toMatchObject({ status: 404 });
     expect(prisma.creditNote.create).not.toHaveBeenCalled();

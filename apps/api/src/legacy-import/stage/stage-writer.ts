@@ -4,6 +4,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
 import { describeChange, documentLinesTotal } from "./document-hash";
 import { normalizeCustomerName } from "../bind/customer-score";
+import { docNumberProbe, normaliseDocNumber } from "../adapters/sign-class";
 import {
   DEAD_BATCH_STATUSES,
   LEGACY_SOURCE,
@@ -327,7 +328,7 @@ export class StageWriter {
 
       // IF-3a never-twice rule 1: an open item already brought in (this key, or another source's same customer and
       // number) is the one staged row for this document; history never adds a second one.
-      const key = `${d.docNumber.trim().toLowerCase()}|${normalizeCustomerName(d.customerKey ?? "")}`;
+      const key = `${normaliseDocNumber(d.docNumber)}|${normalizeCustomerName(d.customerKey ?? "")}`;
       if (
         (staged?.file?.kind === "OPEN_ITEMS" && staged.batchId !== at.batchId) ||
         opening.has(key)
@@ -424,29 +425,32 @@ export class StageWriter {
 
   /**
    * IF-3a: the open items a live opening batch staged under ANOTHER source with one of this chunk's document numbers
-   * (case-insensitive), as `number|normalised customer` keys. The same source meets the row on the key unique instead.
+   * (PR 2's normalised number, R-1442), as `number|normalised customer` keys. The same source meets the row on the key
+   * unique instead. The query is a superset (`docNumberProbe`); the caller's key compare is the exact match.
    */
   private async openingItemsOfOtherSources(
     tx: any,
     at: Placement,
     chunk: readonly StageDocument[],
   ): Promise<Set<string>> {
-    const numbers = [...new Set(chunk.map((d) => d.docNumber.trim()).filter((n) => n !== ""))];
-    if (numbers.length === 0) return new Set();
+    const probes = [...new Set(chunk.map((d) => docNumberProbe(d.docNumber)))].filter(
+      (p) => p !== "",
+    );
+    if (probes.length === 0) return new Set();
     const rows = await tx.legacySalesDocument.findMany({
       where: {
         tenantId: at.tenantId,
         source: { not: LEGACY_SOURCE },
         file: { kind: "OPEN_ITEMS" },
         batch: { status: { notIn: [...DEAD_BATCH_STATUSES] } },
-        OR: numbers.map((n) => ({ sourceNumber: { equals: n, mode: "insensitive" } })),
+        OR: probes.map((p) => ({ sourceNumber: { contains: p, mode: "insensitive" } })),
       },
       select: { sourceNumber: true, sourceCustomerKey: true },
     });
     return new Set(
       rows.map(
         (r: { sourceNumber: string | null; sourceCustomerKey: string }) =>
-          `${(r.sourceNumber ?? "").trim().toLowerCase()}|${normalizeCustomerName(r.sourceCustomerKey)}`,
+          `${normaliseDocNumber(r.sourceNumber ?? "")}|${normalizeCustomerName(r.sourceCustomerKey)}`,
       ),
     );
   }

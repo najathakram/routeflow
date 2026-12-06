@@ -18,7 +18,7 @@ const SEP = String.raw`\s*[·|]\s*`;
 export const VERDICT_RE = new RegExp(
   String.raw`^\**\s*VERDICT\s+(${R_ID})(?![\w-])(?:\s*\([^)\n]*\))?` +
     SEP +
-    String.raw`([\w.-]+)` +
+    String.raw`([\w.-]+(?:\s*\([^)\n]*\))?)` +
     SEP +
     String.raw`#(\d+)\s+at\s+([0-9a-f]{40})` +
     SEP +
@@ -112,7 +112,21 @@ export function capturesOk(body, n, sha, widths = [1440, 768, 390]) {
   return { ok: true, why: "" };
 }
 
-/** { verdicts, malformed: [{ line, at, id }], captures: [{ body, at, id }] } from the trusted comments on PR n, oldest first. */
+/**
+ * Ids of comments whose body holds more than one VERDICT line. The gate parses only the FIRST line of a comment, so
+ * the second verdict never counts (lead-digest flags these; carry.mjs posts one comment per verdict).
+ */
+export const multiVerdictComments = (comments) =>
+  comments
+    .filter(
+      (c) =>
+        String(c.body)
+          .split(/\r?\n/)
+          .filter((l) => /^\**\s*VERDICT\b/i.test(l.trim())).length > 1,
+    )
+    .map((c) => c.id);
+
+/** { verdicts, malformed: [{ line, at, id }], captures: [{ body, at, id }], multi: [id] } from the trusted comments on PR n, oldest first. */
 export function readVerdictComments(gh, repo, n) {
   const out = gh([
     "api",
@@ -124,17 +138,19 @@ export function readVerdictComments(gh, repo, n) {
   const verdicts = [];
   const malformed = [];
   const captures = [];
+  const multi = [];
   for (const l of String(out).split("\n")) {
     if (!l.trim()) continue;
     const [id, at, assoc, body] = JSON.parse(l);
     if (!TRUSTED_AUTHORS.has(assoc)) continue;
+    if (multiVerdictComments([{ id, body }]).length) multi.push(id);
     const v = parseVerdict(body);
     if (v && v.pr === Number(n)) verdicts.push({ ...v, at, id });
     const bad = malformedVerdict(body, n);
     if (bad) malformed.push({ line: bad.slice(0, 160), at, id });
     if (isCapturesLine(String(body).split(/\r?\n/, 1)[0])) captures.push({ body, at, id });
   }
-  return { verdicts, malformed, captures };
+  return { verdicts, malformed, captures, multi };
 }
 
 /**

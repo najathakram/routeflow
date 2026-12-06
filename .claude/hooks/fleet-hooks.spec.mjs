@@ -50,6 +50,28 @@ test("verdict: warn by default, deny in enforce, override passes and is logged, 
   }
 });
 
+test("ask-record: the lead's own sweep and usage-check cron prompts are not owner asks", () => {
+  const c = mk();
+  for (const p of [
+    "Lead overnight sweep (owner asleep since 05:39Z 12-04; owner words: do it all). Use the panel?",
+    "Lean lead sweep (owner out; finishing AZ items; questions held). Do these steps: 1. Run date -u.",
+    "Lead usage check (owner standing rule): call get_usage. At >=90% weekly, refresh the state.",
+    "USAGE CHECK (lead, hourly): call get_usage and refresh the handoff.",
+    "LEAD SWEEP (owner away): audit all lanes and report.",
+  ])
+    ask.run({ hook_event_name: "UserPromptSubmit", prompt: p, session_id: "s1" }, c);
+  assert.equal(ask.openAsks(c.home).length, 0);
+  ask.run(
+    {
+      hook_event_name: "UserPromptSubmit",
+      prompt: "can you sweep the lanes now?",
+      session_id: "s1",
+    },
+    c,
+  );
+  assert.equal(ask.openAsks(c.home).length, 1);
+});
+
 test("ask-record: records lead asks, skips scheduled, other sessions and non-lead; prints open asks at start", () => {
   const c = mk();
   const submit = (prompt, ctx = c) =>
@@ -180,6 +202,7 @@ test("stale-checkout: loud line with the safe command past the threshold; silent
   ).additionalContext;
   assert.match(out, /495 commits behind/);
   assert.match(out, /git show origin\/master:<path>/);
+  assert.match(out, /node scripts\/fleet\/session-tree\.mjs <name>/); // A2: the one command for a fresh tree
   assert.equal(
     stale.run({ hook_event_name: "SessionStart" }, c, () => "5\n"),
     "",

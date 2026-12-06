@@ -423,14 +423,21 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       // construction, not waived.
       state: "enforced",
       added: "2026-09-16",
+      // B1660: exactly the handlers carrying the key, pinned to the source scan (addon-gate-registry.spec.ts P1i).
       routes: [
+        "POST /returns/inline/:id/approve",
+        "POST /returns/inline/:id/cancel",
+        "POST /returns/inline/:id/refund",
+        "POST /returns/inline/:id/reject",
+        "POST /returns/inline/:id/store-credit",
+        "POST /returns/inline/capture",
         "POST /returns/inline/quote",
-        "POST /orders/:id/inline-returns (PR-1d)",
-        "POST /returns/inline/:id/* (PR-1c/1d)",
       ],
       grantPath:
         "Default-granted to every tenant whose plan carries flag.returns (owner ruling " +
-        '2026-09-28); remove per tenant with a DENY override (addonKey "orders_inline_returns")',
+        '2026-09-28); remove per tenant with a DENY override (addonKey "orders_inline_returns"). ' +
+        'Owner ruling 2026-12-04 ("All plans"; "Undo is never gated"): the Credit memo routes and the staff undo run on ' +
+        "the same engine and do not carry this key; see UNGATED_INLINE_RETURN_DOORS.",
       backfill:
         'New feature 2026-09-16; zero existing users. Owner ruling 2026-09-28 ("On for ' +
         'everyone"): defaultGranted, so no TenantAddon row is needed and none is backfilled — ' +
@@ -1256,6 +1263,38 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     defaultGranted: false,
     // #2717 M2 (SA-574 Q5): the mode is read only, never a setting. `on` turns family price
     // write-through and the recipe routes on for the tenant; the owner flips it per tenant.
+    config: {
+      fallbackMode: "off",
+      modes: {
+        off: { label: "Off (today's behavior)", available: true, settings: [] },
+        on: { label: "On", available: true, settings: [] },
+      },
+    },
+  },
+  {
+    key: "invoice_edit_moves_stock",
+    grant: { override: false, plan: false, mode: true },
+    nature: { purpose: "business", category: "hand_over" },
+    keywords: ["invoice edit", "stock", "invoice-led", "sent invoice"],
+    incomplete: {
+      missing:
+        "Turn on only after IF-1S PRs 0-5 and PR 8 are on master; the owner decides per business.",
+    },
+    kind: "boolean",
+    area: "sales",
+    label: "Invoice edits move stock",
+    description: "Editing a sent invoice's lines changes the order and moves stock to match.",
+    gate: {
+      via: "none",
+      state: "none",
+      added: "2026-12-05",
+      routes: [],
+      grantPath: NEW_ROW_GRANT_PATH,
+      backfill: NEW_ROW_BACKFILL,
+    },
+    billing: { skus: [], selfService: false },
+    defaultGranted: false,
+    // IF-1S switch: read only by isInvoiceLed (invoices/invoice-led.ts); the mode is never a tenant setting.
     config: {
       fallbackMode: "off",
       modes: {

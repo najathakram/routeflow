@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { effectiveUnitCost } from "./effective-unit-cost";
 import { numberYear } from "../common/number-year";
 import {
   STOCK_TX_OPTIONS,
@@ -57,6 +58,18 @@ import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@route
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
+import {
+  createEstimateCharge,
+  voidEstimateCharge,
+  type ChargeRow,
+  type CreateChargeInput,
+} from "./po-charge-writer";
+import {
+  poChargeBodyHash,
+  poChargeKeyScope,
+  warnNoChargeKey,
+  type StoredCharge,
+} from "./po-charge-replay";
 import { resolveReceiveLines, type ReceiveResolveFault } from "./po-receive-resolve";
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
@@ -233,13 +246,7 @@ export class InventoryService {
     standardCost: Prisma.Decimal | null;
   }): { unitCost: number | null; value: number | null } {
     const stock = Number(p.currentStock);
-    const avg = p.averageCost != null ? Number(p.averageCost) : null;
-    const eff =
-      p.costingMethod === CostingMethod.STANDARD
-        ? p.standardCost != null
-          ? Number(p.standardCost)
-          : avg
-        : avg;
+    const eff = effectiveUnitCost(p);
     return eff != null
       ? { unitCost: eff, value: +(stock * eff).toFixed(4) }
       : { unitCost: null, value: null };
@@ -2812,6 +2819,52 @@ export class InventoryService {
    * A DRAFT close and a repeat close are a 400 and write nothing. The status is read under the PO row
    * lock, so a close cannot interleave with a receive that is moving the same PO.
    */
+  /**
+   * W-1482 PR C (SA-1540 P4a-1): add an ESTIMATE charge (freight, duty) to a PO. Its own request and transaction: the PO row
+   * lock first (C3), then the key check, the gates and the write. A repeat with the same Idempotency-Key returns the first
+   * response (C5, amendment 1). A charge writes no stock movement.
+   */
+  async createPoCharge(
+    poId: string,
+    input: CreateChargeInput,
+    userId: string | null,
+    key?: string,
+  ): Promise<ChargeRow> {
+    const tenantId = this.stockTenantId();
+    if (!key) warnNoChargeKey(poId);
+    return retryStockTx("inventory.createPoCharge", () =>
+      this.stockTx(async (tx) => {
+        await this.lockPurchaseOrder(tx, poId);
+        const idem = this.idempotency;
+        const scope = poChargeKeyScope(poId);
+        const replay =
+          key && idem
+            ? {
+                check: async () => {
+                  await idem.acquireLock(idem.hashFor(key, tenantId, scope), tx);
+                  return idem.check<StoredCharge>(key, tenantId, scope, tx);
+                },
+                save: async (stored: StoredCharge) => {
+                  // Fails closed (C5 amendment): a store error aborts the create, so no charge commits without its key.
+                  await idem.saveOrThrow(key, tenantId, scope, stored, tx);
+                },
+              }
+            : undefined;
+        return createEstimateCharge(tx as never, { tenantId, poId, userId, input, replay });
+      }),
+    );
+  }
+
+  /** W-1482 PR C: void an ESTIMATE charge (the route is admin-only, C2). */
+  async voidPoCharge(poId: string, chargeId: string, userId: string | null): Promise<ChargeRow> {
+    return retryStockTx("inventory.voidPoCharge", () =>
+      this.stockTx(async (tx) => {
+        await this.lockPurchaseOrder(tx, poId);
+        return voidEstimateCharge(tx as never, { poId, chargeId, userId });
+      }),
+    );
+  }
+
   async closePurchaseOrder(id: string) {
     return this.stockTx(async (tx) => {
       await this.lockPurchaseOrder(tx, id);

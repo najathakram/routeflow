@@ -3,6 +3,7 @@ import { SellingRestrictionsModule } from "../selling-restrictions/selling-restr
 import { InvoicesController } from "./invoices.controller";
 import { InvoicesService } from "./invoices.service";
 import { OverdueSweepService } from "./overdue-sweep.service";
+import { OutOfStepReportJob } from "./out-of-step-report.job";
 import { PaymentKeyStatusController } from "./payment-key-status.controller";
 import { PaymentKeyStatusService } from "./payment-key-status.service";
 import { PaymentAllocationController } from "./payment-allocation.controller";
@@ -20,7 +21,9 @@ import { MessagingModule } from "../messaging/messaging.module";
 import { EntitlementsModule } from "../billing/entitlements.module";
 import { CommissionsModule } from "../sales-agents/commissions.module";
 import { NumberingModule } from "../import/numbering.module";
+import { PolicyModule } from "../policy/policy.module";
 
+import { UpdateFromOrderService } from "./update-from-order";
 @Module({
   imports: [
     // F-05 (#2093): the choke point every line-writing service calls before it writes.
@@ -39,15 +42,18 @@ import { NumberingModule } from "../import/numbering.module";
     // B100/F16b: reserveNext("INVOICE", …) mints invoice numbers through the
     // shared NumberingService.
     NumberingModule,
+    PolicyModule, // W-1474 R3: the payment-method list for the staff forms
   ],
   controllers: [InvoicesController, PaymentKeyStatusController, PaymentAllocationController],
   providers: [
     InvoicesService,
     InvoicePdfService,
     OverdueSweepService,
+    OutOfStepReportJob,
     PaymentKeyStatusService,
     PaymentAllocationService,
+    UpdateFromOrderService,
   ],
-  exports: [InvoicesService, InvoicePdfService],
+  exports: [InvoicesService, InvoicePdfService, UpdateFromOrderService],
 })
 export class InvoicesModule {}

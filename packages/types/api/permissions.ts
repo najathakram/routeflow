@@ -187,6 +187,8 @@ export const PERMISSION_ROUTE_MAP: readonly PermissionRouteEntry[] = [
   { prefix: "/routes", anyOf: ["DISPATCH"] },
   { prefix: "/drivers", anyOf: ["DISPATCH"] },
   { prefix: "/customers", anyOf: ["CUSTOMERS"] },
+  // IF-5b: Customer statements lists customers (CustomersController.findAll), so it carries /customers' group.
+  { prefix: "/statements", anyOf: ["CUSTOMERS"] },
   { prefix: "/products", anyOf: ["CATALOG"] },
   { prefix: "/inventory", anyOf: ["CATALOG"] },
   { prefix: "/suppliers", anyOf: ["CATALOG"] },

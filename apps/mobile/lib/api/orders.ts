@@ -10,6 +10,7 @@ import type {
   ActiveOrderSummary,
   BatchShipRequest,
   BatchShipResult,
+  MyPermissions,
   PackingSlipsRequest,
   PackingSlipsResult,
   CancelImpact,
@@ -751,10 +752,23 @@ export function useBatchShipOrders() {
 
 /** One PDF, a packing slip page per carrier order; `url` is null when nothing was includable. */
 export function usePackingSlips() {
-  return useMutation<PackingSlipsResult, Error, string[]>({
-    mutationFn: (orderIds) =>
+  // IF-6a: an id list is orders (the batch bar); `{ invoiceIds }` prints from invoices.
+  return useMutation<PackingSlipsResult, Error, string[] | PackingSlipsRequest>({
+    mutationFn: (input) =>
       apiClient
-        .post("/orders/packing-slips", { orderIds } satisfies PackingSlipsRequest)
+        .post(
+          "/orders/packing-slips",
+          (Array.isArray(input) ? { orderIds: input } : input) satisfies PackingSlipsRequest,
+        )
         .then((r) => r.data),
+  });
+}
+
+/** IF-6a: `GET /users/me/permissions`, for showing the packing-slip action (the server still decides). */
+export function useMyPermissionsForSlip() {
+  return useQuery<MyPermissions>({
+    queryKey: ["me", "permissions"],
+    queryFn: () => apiClient.get<MyPermissions>("/users/me/permissions").then((r) => r.data),
+    staleTime: 60_000,
   });
 }

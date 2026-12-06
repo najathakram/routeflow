@@ -271,6 +271,16 @@ describe("TenantsService", () => {
       });
     });
 
+    // B1660 PR-3d (R-1617, owner ~15:35Z "New ON, existing OFF"): a new business starts with "Automatically apply credits" ON.
+    describe("automatic credit apply default (R-1617)", () => {
+      it("T7: a public sign-up creates its TenantConfig with creditAutoApplyOnSend true", async () => {
+        email.send.mockResolvedValue({ delivered: true, transport: "resend" });
+        await service.register(REGISTER_DTO);
+        const data = ((prisma as any).tenantConfig.create as jest.Mock).mock.calls[0][0].data;
+        expect(data.creditAutoApplyOnSend).toBe(true);
+      });
+    });
+
     // SA-738: signup never relies on the column default; the zone is always written explicitly.
     describe("timezone (SA-738)", () => {
       const configCreate = () => (prisma as any).tenantConfig.create as jest.Mock;

@@ -1,3 +1,4 @@
+import { normaliseDocNumber } from "../adapters/sign-class";
 import { parseLegacyCsv } from "../parse/parse-legacy-csv";
 import { LegacyParseError } from "../parse/legacy-issue";
 import { parseMoney } from "../parse/parse-money";
@@ -225,7 +226,7 @@ export async function readOpenItems(
 
   const seen = new Map<string, OpenItem[]>();
   for (const i of read) {
-    const k = i.number.toLowerCase();
+    const k = normaliseDocNumber(i.number);
     seen.set(k, [...(seen.get(k) ?? []), i]);
   }
   for (const group of seen.values()) {

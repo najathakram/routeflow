@@ -63,15 +63,18 @@ itself.** When you catch one, write the guard, not the apology.
 - **A money fixture must be shaped by the writer** (#2274, #2245, #2305). Pins drive the real
   writer with the real callers' payload shapes (amount-only credits, tier-priced catalogs), never a
   hand-built argument; a review brief names each caller shape it must cover.
-- **Never brief from an issue title or a PR title; read the body, the last comments and the code at a pinned sha first** (#2474, #2647, #2075, #2665, #2693).
+- Spend must turn into landed items: batch, script the mechanical, read deltas, never build what cannot land (owner 2026-12-06 cost; LEAD-METHODS 15-20).
 
 ## 3. Gates (the merge contract)
 
-| Tier | Applies to                                                 | Gate                                                                                                                                           |
-| ---- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | pricing, regulated ledger, invoice/order money, migrations | **two independent PASSes posted on the board (#3686; #2554 until 2026-10-23; #938 until 2026-09-27) at the exact merging sha** + real green CI |
-| 2    | UI, docs, tests, tooling                                   | real green CI + one posted PASS at the sha (+ Playwright 1440/768/390 for any UI, from one host, OS/Chromium recorded)                         |
-
+- **Tier 1 = money logic or any screen.** Money logic is code that computes, writes or moves money, billing
+  quantities, stock or ledgers, incl. migrations and scripts that write them. A screen is any web or mobile UI
+  change. Gate: **two independent Opus PASSes posted on the board (#3686) at the exact merging sha** + real green
+  CI + a BETA for anything user-visible (Playwright 1440/768/390 for UI, one host, OS/Chromium recorded).
+- **Tier 2 = everything else:** behaviour-neutral refactors and verbatim moves, read-only scripts, tests,
+  tooling, docs. Gate: real green CI + one posted PASS at the sha.
+- Owner decision 2026-12-05: "switch to two reviews only for money logic and screens, and one review for
+  everything else". It replaces the earlier tier table.
 - **DARK until the flip (R5):** also record `node scripts/review-tier.mjs` (computed tier) beside
   the hand tier on the board head: `tier (computed): N`. The hand tier still decides.
 - The coordinator resolves every sha against origin before merging (`merge-base --is-ancestor`);
@@ -87,7 +90,8 @@ itself.** When you catch one, write the guard, not the apology.
 - A reviewer who says "I cannot give this a real read tonight" gets a morning item, not a nudge.
   One reviewer carrying four money reviews in a night is the fatigue shape you refuse from
   builders; cut the load, sequence the rest.
-- A PASS conditioned on CI is a PASS at that sha only; any sha movement re-pins every verdict.
+- A PASS conditioned on CI is a PASS at that sha only. Re-pin per lean rules 1-2 (`references/LEAN-RULES.md`): a
+  merge-only delta that merge-delta-check calls CLEAN needs no re-read; a hand resolution gets one hunk read.
 
 ## 4. Landings (windows)
 

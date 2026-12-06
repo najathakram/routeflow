@@ -7,8 +7,10 @@ import {
   SHIPPED_ORDER_MESSAGE,
   STOCK_COUNT_SEEDING_COPY,
   productInOpenCountCopy,
+  type OrderEditNextStep,
 } from "@routeflow/types";
 import { BUYER_QTY_SPLIT_MISMATCH_COPY } from "./buyer-cart-line";
+import { LIVE_RETURN_VOID_COPY } from "./live-return-credit-copy";
 import { READ_ONLY_SENTENCE } from "@routeflow/types/read-only-copy";
 import { LIVE_PAYMENTS_OFF_SENTENCE } from "@routeflow/types/live-payments-off-copy";
 import {
@@ -37,6 +39,7 @@ import { COUNTER_VOID_ERROR_COPY } from "./counter-void-copy";
 import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
 import { COUNTER_SALE_DAY_CLOSED_COPY, DAY_CLOSED_FOR_PAYMENT_DATE_COPY } from "./day-closed-copy";
 import { CUSTOMER_CODE_COPY, KNOWN_SERVER_SENTENCES } from "./customer-form-error-copy";
+import { updateFromOrderCopy } from "./update-from-order-copy";
 import { ORDER_OVERPAY_GENERIC_COPY } from "./order-overpay";
 import { parsePlanGate } from "./plan-gate";
 import { safeTextErrorCopy } from "./safe-text-error-copy";
@@ -73,6 +76,9 @@ const CODE_COPY: Record<string, string> = {
   ...RULE_ERROR_COPY,
   // SA-1034 rule 10: a price typed without price rights (a custom or typed-price line on any save).
   [API_ERROR_CODES.PRICE_EDIT_NOT_PERMITTED]: PRICE_RIGHTS_COPY,
+  // W-1503 H-3 (R-1311): a void whose route stop's over-collection credit was already used elsewhere (Q4a).
+  [API_ERROR_CODES.RUN_ADVANCE_ALREADY_APPLIED]:
+    "This payment can't be voided yet. The extra money collected at this stop has already been used on other invoices. Take it off those invoices first, then try again.",
   // a buyer write toward a paused seller: the seller-unavailable sentence, never "You don't have permission"
   [API_ERROR_CODES.SELLER_UNAVAILABLE]: sellerUnavailableCopy(null),
   [API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM]: RETURN_REFUND_OVER_LINE_HEADROOM_COPY,
@@ -175,7 +181,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.ORDER_LINE_CHANGED]:
     "A line on this order changed while it was being billed. Nothing was billed. Try again.",
   [API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW]:
-    "This order's invoices don't match its lines. Add the remaining items to the draft, or void and re-split, before billing more.",
+    "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
   CONCURRENT_UPDATE: "Someone else is updating this record. Try again in a moment.",
   MERGE_IN_PROGRESS: "Another change for this customer is in progress. Try again in a moment.",
   LOCK_UNAVAILABLE: "This is busy right now. Try again in a moment.",
@@ -291,6 +297,8 @@ const CODE_COPY: Record<string, string> = {
     "Part of this invoice was refunded in cash. Issue a credit note for the rest instead of voiding.",
   [API_ERROR_CODES.ORDER_HAS_CASH_REFUND]:
     "Part of this order was refunded in cash. Issue a credit note instead of cancelling.",
+  // B1664: the invoice void's wording; the order cancel shows its own (live-return-credit-copy.ts).
+  [API_ERROR_CODES.INVOICE_HAS_LIVE_RETURN_CREDIT]: LIVE_RETURN_VOID_COPY,
   // SA-762r: the counter-sale void's own refusals (the same sentences the void dialog shows).
   [API_ERROR_CODES.COUNTER_SALE_VOID_HAS_RETURN]:
     COUNTER_VOID_ERROR_COPY[API_ERROR_CODES.COUNTER_SALE_VOID_HAS_RETURN],
@@ -306,6 +314,9 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
   // P-4: the one overpay copy (order-overpay.ts); a surface with the structured numbers uses orderOverpayCopy.
   [API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY]: ORDER_OVERPAY_GENERIC_COPY,
+  // B1595: a surface with the fields uses parseOrderEditBelowCredit
+  [API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT]:
+    "A credit note or return already covers that line, so it can't go that low. Change it back, or void the credit note first.",
   // SA-1506 AD-3 placeholder until SA-C words it.
   [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]:
     "This would leave the invoice with nothing on it. To bill nothing for this order, void the invoice.",
@@ -588,6 +599,12 @@ export function codedToastCopy(err: unknown): string | null {
   const paymentRefusal = paymentRefusalCopy(err);
   if (paymentRefusal) return paymentRefusal;
   if (code === API_ERROR_CODES.INSUFFICIENT_STOCK) return STOCK_COPY;
+  // lens-1636: a refusal whose only way out is the invoice itself never says "update it from the order" (fixed words, B980).
+  const changeInvoice: OrderEditNextStep = "CHANGE_INVOICE";
+  if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && data.nextStep === changeInvoice)
+    return "This order's invoices can't be updated from the order. Make the change on the invoice itself.";
+  const ufo = updateFromOrderCopy(code, data.reason); // B1659 C2-8: the three Update from order codes
+  if (ufo) return ufo;
   // UXG B14: optimize refused because stops have no map position; count and names come from STRUCTURED fields.
   const unplaced = routeStopsNotPlacedFromBody(data, API_ERROR_CODES.ROUTE_STOPS_NOT_PLACED);
   if (unplaced) return routeStopsNotPlacedSentence(unplaced.count, unplaced.names);

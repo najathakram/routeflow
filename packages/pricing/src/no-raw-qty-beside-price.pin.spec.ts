@@ -40,7 +40,7 @@ const RAW_QTY_PIN: Record<string, number> = {
   "apps/mobile/app/(operator)/returns/index.tsx": 1,
   "apps/mobile/app/(operator)/vendor-bills/[id].tsx": 1,
   "apps/mobile/app/(operator)/vendor-bills/scan.tsx": 1,
-  "apps/web/app/(dashboard)/credit-notes/page.tsx": 1,
+  "apps/web/app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx": 1,
   "apps/web/app/(dashboard)/vendor-bills/[id]/page.tsx": 1,
   "apps/web/components/BatchItemReviewModal.tsx": 2,
   "apps/web/components/PackSizeUnknownModal.tsx": 1,

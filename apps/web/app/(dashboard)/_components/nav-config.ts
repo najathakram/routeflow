@@ -17,6 +17,7 @@ import {
   Receipt,
   RotateCcw,
   ScanSearch,
+  ScrollText,
   Settings,
   ShoppingCart,
   Truck,
@@ -114,6 +115,8 @@ export const OPERATOR_NAV: NavEntry[] = [
         icon: LayoutDashboard,
       },
       { kind: "leaf", label: "Invoices", href: "/invoices", icon: FileText },
+      // IF-5b (AZ-005): one click from the menu to a customer's statement.
+      { kind: "leaf", label: "Customer statements", href: "/statements", icon: ScrollText },
       { kind: "leaf", label: "Payments", href: "/finance/payments", icon: CreditCard },
       {
         kind: "leaf",
@@ -149,6 +152,67 @@ export const INSIGHTS_LEAF: NavLeaf = {
   icon: ScanSearch,
 };
 
+/** An OPERATOR_NAV leaf by href: the other grouping reuses the same entries, so a label or icon is never forked. */
+function classicLeaf(href: string): NavLeaf {
+  for (const e of OPERATOR_NAV) {
+    if (e.kind === "leaf" && e.href === href) return e;
+    if (e.kind === "group") {
+      const c = e.children.find((l) => l.href === href);
+      if (c) return c;
+    }
+  }
+  throw new Error(`OPERATOR_NAV has no ${href}`);
+}
+function classicGroup(id: NavGroup["id"]): NavGroup {
+  const g = OPERATOR_NAV.find((e): e is NavGroup => e.kind === "group" && e.id === id);
+  if (!g) throw new Error(`OPERATOR_NAV has no group ${id}`);
+  return g;
+}
+
+/**
+ * W-1500 (item 35): the Sales / Purchasing / Finance grouping, chosen by the stored preset (`sales-purchasing-finance`
+ * or `invoice-led`). The SAME pages as OPERATOR_NAV, regrouped: Customers joins Sales, Purchasing leaves Warehouse, and
+ * Invoices leads Finance. Dispatch, Reports & analytics and Settings are unchanged. `build-operator-nav.preset.test.ts`
+ * pins the page set equal to classic for every viewer.
+ */
+export const SALES_FIRST_NAV: NavEntry[] = [
+  classicLeaf("/dashboard"),
+  {
+    kind: "group",
+    id: "sales",
+    label: "Sales",
+    icon: classicGroup("orders").icon,
+    children: [...classicGroup("orders").children, classicLeaf("/customers")],
+  },
+  classicGroup("dispatch"),
+  {
+    kind: "group",
+    id: "purchasing",
+    label: "Purchasing",
+    icon: PackageCheck,
+    children: ["/purchase-orders", "/suppliers", "/vendor-bills", "/finance/statements"].map(
+      classicLeaf,
+    ),
+  },
+  {
+    ...classicGroup("warehouse"),
+    children: ["/inventory", "/products", "/promotions"].map(classicLeaf),
+  },
+  {
+    ...classicGroup("finance"),
+    children: [
+      "/invoices",
+      "/statements",
+      "/finance/payments",
+      "/finance/payment-requests",
+      "/credit-notes",
+      "/finance/dashboard",
+    ].map(classicLeaf),
+  },
+  classicGroup("reports"),
+  classicLeaf("/settings"),
+];
+
 /** Customer nav — orders, invoices, returns and their own account only */
 export const CUSTOMER_NAV: NavEntry[] = [
   { kind: "leaf", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -181,13 +245,22 @@ export const DRIVER_NAV: NavEntry[] = [
 
 /**
  * Which sidebar group starts expanded. The group holding the active route wins; on a first
- * load with no active group the Warehouse group opens so Purchase Orders is visible without
+ * load with no active group the group holding Purchase Orders opens so it is visible without
  * hunting (UX guide improvement 1 keeps it as the first-load default; groups the person opened are
  * remembered per user by useOpenNavGroups).
  */
 export function defaultOpenGroup(nav: NavEntry[], pathname: string): string | null {
   const active = activeNavGroup(nav, pathname);
   if (active) return active.label;
+  // The group holding Purchase orders: Warehouse in the classic grouping, Purchasing in Sales first (W-1500) when the
+  // grouping is already known at first mount (useOpenNavGroups reads this once; a later regroup keeps that choice).
+  const po = nav.find(
+    (e): e is NavGroup =>
+      e.kind === "group" &&
+      e.id !== "pinned" &&
+      e.children.some((c) => c.href === "/purchase-orders"),
+  );
+  if (po) return po.label;
   return nav.some((e) => e.kind === "group" && e.label === "Warehouse") ? "Warehouse" : null;
 }
 

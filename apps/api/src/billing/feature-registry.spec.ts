@@ -144,15 +144,22 @@ const EXPECTED_LEGACY_REGISTRY = {
   orders_inline_returns: {
     state: "enforced",
     added: "2026-09-16",
+    // B1660 PR-3a: exactly the seven gated handlers (P1i), and the un-gated doors named in the grant path.
     routes: [
+      "POST /returns/inline/:id/approve",
+      "POST /returns/inline/:id/cancel",
+      "POST /returns/inline/:id/refund",
+      "POST /returns/inline/:id/reject",
+      "POST /returns/inline/:id/store-credit",
+      "POST /returns/inline/capture",
       "POST /returns/inline/quote",
-      "POST /orders/:id/inline-returns (PR-1d)",
-      "POST /returns/inline/:id/* (PR-1c/1d)",
     ],
     // Owner ruling 2026-09-28 ("On for everyone"): default-granted; text re-pinned with it.
     grantPath:
       "Default-granted to every tenant whose plan carries flag.returns (owner ruling " +
-      '2026-09-28); remove per tenant with a DENY override (addonKey "orders_inline_returns")',
+      '2026-09-28); remove per tenant with a DENY override (addonKey "orders_inline_returns"). ' +
+      'Owner ruling 2026-12-04 ("All plans"; "Undo is never gated"): the Credit memo routes and the staff undo run on ' +
+      "the same engine and do not carry this key; see UNGATED_INLINE_RETURN_DOORS.",
     backfill:
       'New feature 2026-09-16; zero existing users. Owner ruling 2026-09-28 ("On for ' +
       'everyone"): defaultGranted, so no TenantAddon row is needed and none is backfilled — ' +
@@ -386,6 +393,15 @@ describe("FEATURE_REGISTRY (feature grants PR-1)", () => {
       .filter((f) => !/^[a-z][a-z0-9_]*$/.test(f.key) || f.key.length > 50)
       .map((f) => f.key);
     expect(bad).toEqual([]);
+  });
+
+  it("invoice_edit_moves_stock: a mode-only off/on row, no override, no plan grant (IF-1S switch)", () => {
+    const f = featureDefByKey("invoice_edit_moves_stock");
+    expect(f).toBeDefined();
+    expect(f!.grant).toMatchObject({ override: false, plan: false, mode: true });
+    expect(f!.config?.fallbackMode).toBe("off");
+    expect(Object.keys(f!.config!.modes).sort()).toEqual(["off", "on"]);
+    expect(f!.defaultGranted).toBe(false);
   });
 
   it("requires/conflicts reference real keys and requires.allOf/anyOf never cycles back", () => {

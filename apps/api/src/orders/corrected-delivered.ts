@@ -10,17 +10,22 @@ import { billableQtyFromBasis, type DeliveredBasis } from "../invoices/delivered
  *  0. a take-off (the line struck) delivers 0.
  *  1. the entry's `deliveredTo`, when sent (SA-1533 (s): PR-1a's DTO accepts 0 only, on a take-off only; PR-1c-server
  *     widens it, and this function already honours any figure). In the line's own unit; above the final quantity it is a 400.
- *  2. a line that was fully delivered (held delivered >= held qty) stays fully delivered: D' = final qty, for a raise or a cut.
+ *  2. a line that was fully delivered (held delivered >= held qty) stays fully delivered. B1590: its kept pieces (the
+ *     stored column above the held qty, `bookedDelivered`) stay delivered too: a cut is D' = final qty + surplus, a raise
+ *     or the same qty is D' = max(final qty, held qty + surplus). With no surplus that is D' = final qty, as before.
  *  3. otherwise D' = min(final qty, held delivered) (A2's rule): a short line is not raised to the quantity.
  *
- * "Held delivered" is `heldDeliveredFor`: the BILLING helper's figure (`billableQtyFromBasis`), never the stored column, so
- * the column can never disagree with what the invoice bills (a legacy row-less line reads fully delivered).
+ * "Held delivered" is `heldDeliveredFor`: the BILLING helper's figure (`billableQtyFromBasis`), so the rule chosen never
+ * disagrees with what the invoice bills (a legacy row-less line reads fully delivered). B1590: only the surplus above the
+ * held quantity is measured on the stored column, the figure `bookedTerms` books, so the stock settle moves by the cut only.
  */
 export interface CorrectedDeliveredHeld {
   /** The held line's delivered figure as billing reads it (`heldDeliveredFor`). */
   deliveredQty?: unknown;
   /** The held line's quantity; absent reads as "not known": rule 2 does not apply. */
   qty?: unknown;
+  /** B1590: the held line's STORED delivered column (what `bookedTerms` books); absent or null reads as the held qty. */
+  bookedDelivered?: unknown;
 }
 
 export interface CorrectedDeliveredEntry {
@@ -55,6 +60,12 @@ export function correctedDeliveredFor(
     return Math.max(0, entry.deliveredTo);
   }
   const heldD = Number(held.deliveredQty ?? 0);
-  if (held.qty != null && heldD >= Number(held.qty) - EPS) return entry.finalQty;
+  if (held.qty != null && heldD >= Number(held.qty) - EPS) {
+    const q = Number(held.qty);
+    const surplus = Math.max(0, Number(held.bookedDelivered ?? q) - q);
+    return entry.finalQty < q - EPS
+      ? entry.finalQty + surplus
+      : Math.max(entry.finalQty, q + surplus);
+  }
   return Math.min(heldD, entry.finalQty);
 }

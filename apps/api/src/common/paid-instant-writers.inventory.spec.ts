@@ -43,7 +43,7 @@ const ALLOW_LIST: Record<string, { count: number; reason: string }> = {
 
 /** Every writer SA-943 PR-A moved onto the helper: each must keep importing it. */
 const WRITERS = [
-  "invoices/invoices.service.ts",
+  "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts (the payment write bodies left invoices.service.ts)
   "invoices/standalone-payment-writer.ts",
   "vendor-bills/vendor-bills.service.ts",
   "bookkeeping/bookkeeping.service.ts",
