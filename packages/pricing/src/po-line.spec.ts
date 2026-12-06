@@ -1,4 +1,5 @@
 import {
+  buildEditedPOLine,
   buildPOLine,
   derivedCaseCost,
   keepsStoredCost,
@@ -246,5 +247,34 @@ describe("poLineValueOf: the value of part of a received line (W-1482 B)", () =>
   });
   it("zero or negative quantity is 0", () => {
     expect(poLineValueOf({ totalCost: 36, qtyOrdered: 6, unitCost: 6, packSize: null }, 0)).toBe(0);
+  });
+});
+
+describe("buildEditedPOLine: the one kept-line rule for the server save and the web check and preview (W-1756)", () => {
+  // 1 box + 1 loose of 3 at $10.00 a case: stored 3.3333 a piece, total 13.33; read back as 9.9975
+  const row = { unitCost: 3.3333, packSize: 3, totalCost: 13.33, qtyOrdered: 4 };
+  const sent = (cases: number, loosePieces: number, caseCost = 9.9975) => ({
+    packSize: 3,
+    caseCost,
+    cases,
+    loosePieces,
+  });
+
+  it("an untouched line is the stored row", () => {
+    expect(buildEditedPOLine(sent(1, 1), row)).toMatchObject({
+      unitCost: 3.3333,
+      totalCost: 13.33,
+    });
+  });
+  it("a kept line grown to 1,001 boxes totals 10,009.90 and keeps the entered case cost to send back", () => {
+    expect(buildEditedPOLine(sent(1001, 0), row)).toMatchObject({
+      unitCost: 3.3333,
+      totalCost: 10009.9,
+      caseCost: 9.9975,
+    });
+  });
+  it("no stored row, or a typed case cost, is built as entered", () => {
+    expect(buildEditedPOLine(sent(1001, 0), null).totalCost).toBe(10007.5);
+    expect(buildEditedPOLine(sent(1, 1, 12), row)).toMatchObject({ unitCost: 4, totalCost: 16 });
   });
 });

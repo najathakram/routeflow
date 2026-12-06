@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { buildPOLine, keepsStoredCost, keptCaseCost, type POLineAmounts } from "@routeflow/pricing";
+import { buildEditedPOLine, buildPOLine, type POLineAmounts } from "@routeflow/pricing";
 
 /** A PO line's stored row as an edit reads it under the PO lock (Prisma Decimals or numbers). */
 export interface StoredPOLine {
@@ -37,30 +37,21 @@ export function poLineFromInput(
 ): POLineAmounts {
   try {
     if (raw.caseCost != null) {
-      const built = buildPOLine({
-        packSize: Number(raw.packSize),
-        caseCost: Number(raw.caseCost),
-        cases: Number(raw.cases ?? 0),
-        loosePieces: Number(raw.loosePieces ?? 0),
-      });
-      if (!stored) return built;
-      const row = {
-        unitCost: Number(stored.unitCost),
-        packSize: stored.packSize,
-        totalCost: stored.totalCost == null ? null : Number(stored.totalCost),
-        qtyOrdered: Number(stored.qtyOrdered),
-      };
-      if (!keepsStoredCost(row, { packSize: built.packSize!, caseCost: built.caseCost! }))
-        return built;
-      if (built.qtyOrdered === row.qtyOrdered)
-        return { ...built, unitCost: row.unitCost, totalCost: row.totalCost ?? built.totalCost };
-      const atK = buildPOLine({
-        packSize: built.packSize!,
-        caseCost: keptCaseCost({ ...row, packSize: built.packSize }),
-        cases: Number(raw.cases ?? 0),
-        loosePieces: Number(raw.loosePieces ?? 0),
-      });
-      return { ...atK, unitCost: row.unitCost };
+      // the one kept-line rule (W-1756), shared with the web save check and preview
+      return buildEditedPOLine(
+        {
+          packSize: Number(raw.packSize),
+          caseCost: Number(raw.caseCost),
+          cases: Number(raw.cases ?? 0),
+          loosePieces: Number(raw.loosePieces ?? 0),
+        },
+        stored && {
+          unitCost: Number(stored.unitCost),
+          packSize: stored.packSize,
+          totalCost: stored.totalCost == null ? null : Number(stored.totalCost),
+          qtyOrdered: Number(stored.qtyOrdered),
+        },
+      );
     }
     return buildPOLine({
       qtyOrdered: Number(raw.qtyOrdered ?? raw.qty),

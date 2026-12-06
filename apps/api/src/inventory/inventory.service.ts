@@ -2662,7 +2662,11 @@ export class InventoryService {
       // Every line through the one pricing builder: a case line (caseCost) totals from the ENTERED figures and
       // stores its pack; a per-piece line keeps qtyOrdered/unitCost (and whatever packSize it sent, as before).
       const items = dto.items!.map((l) => {
-        const amounts = poLineFromInput(l, po.items.find((i) => i.id === l.id) ?? null);
+        // R-2388: the stored row is the same line id AND the same product; a swapped product is a new line's figures
+        const amounts = poLineFromInput(
+          l,
+          po.items.find((i) => i.id === l.id && i.productId === l.productId) ?? null,
+        );
         // A case line's `cases` may be 0 (@Min(0)) with no loose pieces, so the DTO's per-piece @Min(0.001) no
         // longer covers it: the same positive-quantity gate createPurchaseOrder has.
         if (!(amounts.qtyOrdered > 0))

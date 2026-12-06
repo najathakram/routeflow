@@ -168,6 +168,39 @@ export function keptCaseCost(stored: {
   return roundUnitCost(unitCost * pack);
 }
 
+/** A PO line's stored row as an edit reads it (numbers). */
+export interface StoredPOLineRow {
+  unitCost: number;
+  packSize: number | null;
+  totalCost: number | null;
+  qtyOrdered: number;
+}
+
+/**
+ * W-1756 (R-2388): an EDITED case line's stored amounts, the ONE rule the server save, the web save check and the web
+ * preview all use. `stored` is the line's stored row, or null for a new line (or a line whose product changed: the
+ * caller passes null then). When the sent case cost is just that row read back (`keepsStoredCost`), its stored
+ * per-piece cost is kept: with the quantity unchanged the stored total too; with a changed quantity the total is built at
+ * `keptCaseCost`, never from the read-back figure. Otherwise the line is built as entered. `caseCost` is always the
+ * figure entered, so a client sends it back unchanged.
+ */
+export function buildEditedPOLine(
+  input: POCaseLineInput,
+  stored: StoredPOLineRow | null,
+): POLineAmounts {
+  const built = buildPOLine(input);
+  if (!stored) return built;
+  if (!keepsStoredCost(stored, { packSize: built.packSize!, caseCost: built.caseCost! }))
+    return built;
+  if (built.qtyOrdered === stored.qtyOrdered)
+    return { ...built, unitCost: stored.unitCost, totalCost: stored.totalCost ?? built.totalCost };
+  const atK = buildPOLine({
+    ...input,
+    caseCost: keptCaseCost({ ...stored, packSize: built.packSize }),
+  });
+  return { ...atK, unitCost: stored.unitCost, caseCost: built.caseCost };
+}
+
 export interface POLineValueInput {
   /** The line's stored document total (2 dp). */
   totalCost: number;

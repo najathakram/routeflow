@@ -1162,6 +1162,17 @@ describe("InventoryService.updatePurchaseOrder (LANE-U step 6)", () => {
       expect([savedLine().unitCost, savedLine().totalCost]).toEqual([0.9168, 22.92]);
     });
 
+    it("R-2388: a different product on the same line id is not the stored row (built from the sent figure)", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [boxed()] }));
+      await service.updatePurchaseOrder(
+        "po-1",
+        { items: [sentCase({ productId: "prod-2" })] },
+        "u",
+      );
+      // [3.3333 kept before: the row was matched by line id alone]
+      expect([savedLine().unitCost, savedLine().totalCost]).toEqual([3.3325, 13.33]);
+    });
+
     it("a typed case cost on the same line is an edit, built from the typed figure", async () => {
       prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [boxed()] }));
       await service.updatePurchaseOrder("po-1", { items: [sentCase({ caseCost: 10 })] }, "u");
