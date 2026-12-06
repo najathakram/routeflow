@@ -379,6 +379,23 @@ describeDb(
           expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
         }, 60_000);
 
+        it("K-7g KNOWN GAP (W-989, owner policy pending): fee 10 at 2% + goods 120 at 8% + discount 10: the restate pins today's figure", async () => {
+          // PRE_TAX: the restate writes order tax 8.80 (discount on the order lines) + fee tax 0.20 = 9.00, while the editor's
+          // own save spreads the discount over the fee line too and writes 9.05. Whether a discount reduces a hand-added
+          // fee's base is an owner policy question; if it is ruled, THIS figure changes deliberately. LEGACY agrees (9.80).
+          const s = await seed("k7g", { discount: 10 });
+          await prisma.invoiceItem.update({ where: { id: s.fee.id }, data: { taxRate: 0.02 } });
+          await editQtyTo12(s);
+          const updated: any = await resync(s);
+          expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]);
+          const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+          const editor = sumInvoiceTotals(rows, { discount: 10, shipping: 0, discountBase: mode });
+          expect(await figures(s.invoiceId)).toEqual(
+            mode === "PRE_TAX" ? ["130.00", "9.00", "129.00"] : ["130.00", "9.80", "129.80"],
+          );
+          expect(editor.tax).toBe(mode === "PRE_TAX" ? 9.05 : 9.8);
+        }, 60_000);
+
         it("K-9 a PAID sibling with a fee, order unchanged: no restate of the fee, the total unchanged, no credit created", async () => {
           const s = await seed("k9", { status: "PAID" });
           const updated = await resync(s);
