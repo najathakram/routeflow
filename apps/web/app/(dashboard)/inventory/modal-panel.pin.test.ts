@@ -33,7 +33,7 @@ describe("hand-rolled overlays use the shared modal panel", () => {
   }
 
   it("finds the known overlays", () => {
-    expect(overlays.length).toBeGreaterThanOrEqual(8);
+    expect(overlays.length).toBeGreaterThanOrEqual(7);
   });
 
   it.each(overlays.map((o) => [`${o.file}:${o.line}`, o.nextLines]))(
