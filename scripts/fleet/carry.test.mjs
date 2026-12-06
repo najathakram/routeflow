@@ -1,0 +1,263 @@
+// carry.mjs / lead-digest.mjs: eligibility and escalation rules. Pure functions, fake gh and git, no network, no post.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { carryBodies, checkCarry, evaluateCarry } from "./carry.mjs";
+import {
+  escalations,
+  landedCounts,
+  needFor,
+  parseTrainList,
+  rollup,
+  rowFor,
+} from "./lead-digest.mjs";
+
+const FROM = "a".repeat(40);
+const HEAD = "b".repeat(40);
+const v = (reviewer, seat, verdict, sha = FROM) => ({ reviewer, seat, verdict, sha, pr: 9000 });
+const base = () => ({
+  from: FROM,
+  head: HEAD,
+  verdicts: [v("R-1", "reader-1", "PASS"), v("R-2", "reader-2", "PASS")],
+  diffEmpty: true,
+  message: "feat(x): y\n\nBookkeeping-Follow-Up: pending\n",
+});
+
+test("evaluateCarry: eligible when head moved, diff empty, trailer, PASS at from", () => {
+  const r = evaluateCarry(base());
+  assert.equal(r.ok, true);
+  assert.deepEqual(
+    r.passes.map((p) => p.reviewer),
+    ["R-1", "R-2"],
+  );
+});
+
+test("evaluateCarry: head equal to from is not eligible", () => {
+  const r = evaluateCarry({ ...base(), head: FROM });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /head/);
+});
+
+test("evaluateCarry: a non-empty diff of the PR's own files is not eligible", () => {
+  const r = evaluateCarry({ ...base(), diffEmpty: false });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /diff/);
+});
+
+test("evaluateCarry: no trailer is not eligible", () => {
+  const r = evaluateCarry({ ...base(), message: "feat(x): y\n" });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /Bookkeeping-Follow-Up/);
+});
+
+test("evaluateCarry: a FAIL at from is not eligible, even beside a PASS", () => {
+  const r = evaluateCarry({
+    ...base(),
+    verdicts: [v("R-1", "reader-1", "PASS"), v("R-2", "reader-2", "FAIL")],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /FAIL/);
+});
+
+test("evaluateCarry: a verdict already at the head is not eligible", () => {
+  const r = evaluateCarry({
+    ...base(),
+    verdicts: [...base().verdicts, v("R-3", "reader-3", "PASS", HEAD)],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /already/);
+});
+
+test("evaluateCarry: no PASS at from is not eligible", () => {
+  const r = evaluateCarry({ ...base(), verdicts: [v("R-1", "reader-1", "PASS", "c".repeat(40))] });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /PASS/);
+});
+
+test("carryBodies: one comment per reader, each with its own R id, CI line, then Carry line", () => {
+  const { passes } = evaluateCarry(base());
+  const bodies = carryBodies({ pr: 9000, passes, head: HEAD, from: FROM });
+  assert.equal(bodies.length, 2);
+  const [first, second] = bodies.map((b) => b.split("\n"));
+  assert.equal(first[0], `VERDICT R-1 · reader-1 · #9000 at ${HEAD} · PASS`);
+  assert.equal(second[0], `VERDICT R-2 · reader-2 · #9000 at ${HEAD} · PASS`);
+  assert.equal(first[1], "CI pending at this head");
+  assert.ok(first[2].startsWith(`Carry (lead, method 3) from ${FROM.slice(0, 10)}`));
+});
+
+test("carryBodies: the first line of every comment parses as a verdict at the new head", async () => {
+  const { parseVerdict } = await import("./verdicts.mjs");
+  const { passes } = evaluateCarry(base());
+  for (const b of carryBodies({ pr: 9000, passes, head: HEAD, from: FROM })) {
+    const p = parseVerdict(b);
+    assert.equal(p.sha, HEAD);
+    assert.equal(p.verdict, "PASS");
+  }
+});
+
+test("checkCarry: gathers facts from fake gh and git, never posts", () => {
+  const calls = [];
+  const gh = (args) => {
+    calls.push(args.join(" "));
+    const a = args.join(" ");
+    if (a.includes("/pulls/9000/files"))
+      return JSON.stringify(["x.mjs", "", "modified", 1, 0]) + "\n";
+    if (a.includes("pulls/9000") && a.includes("head.sha")) return HEAD + "\n";
+    if (a.includes("/comments"))
+      return (
+        [[1, "2026-12-06T00:00:00Z", "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`]]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n"
+      );
+    return "";
+  };
+  const git = (args) => (args[0] === "log" ? base().message : "");
+  const r = checkCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM });
+  assert.equal(r.ok, true, r.why);
+  assert.ok(!calls.some((c) => /POST|--method|-f body/.test(c)));
+});
+
+test("checkCarry: a non-empty git diff of the PR files is not eligible", () => {
+  const gh = (args) => {
+    const a = args.join(" ");
+    if (a.includes("/files")) return JSON.stringify(["x.mjs", "", "modified", 1, 0]) + "\n";
+    if (a.includes("head.sha")) return HEAD + "\n";
+    return (
+      JSON.stringify([
+        1,
+        "2026-12-06T00:00:00Z",
+        "MEMBER",
+        `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`,
+      ]) + "\n"
+    );
+  };
+  const git = (args) =>
+    args[0] === "log" ? base().message : args[0] === "diff" ? "diff --git a/x" : "";
+  const r = checkCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /diff/);
+});
+
+// ---- lead-digest ----
+
+test("parseTrainList: PR tier beta [after=PR]; # lines are notes", () => {
+  const rows = parseTrainList("# note\n5096 1 1\n#   (x)\n5141 1 0 after=5140\n\n");
+  assert.deepEqual(rows, [
+    { pr: 5096, tier: 1, beta: 1, after: null },
+    { pr: 5141, tier: 1, beta: 0, after: 5140 },
+  ]);
+});
+
+test("needFor: tier 2 needs one read, anything else two", () => {
+  assert.equal(needFor(2), 1);
+  assert.equal(needFor(1), 2);
+});
+
+test("rollup: counts pass, fail, pending across check runs and status contexts", () => {
+  const r = rollup([
+    { conclusion: "SUCCESS", status: "COMPLETED" },
+    { conclusion: "SKIPPED", status: "COMPLETED" },
+    { conclusion: "FAILURE", status: "COMPLETED" },
+    { status: "IN_PROGRESS" },
+    { state: "SUCCESS" },
+    { state: "PENDING" },
+    { state: "ERROR" },
+  ]);
+  assert.deepEqual(r, { pass: 3, fail: 2, pending: 2 });
+});
+
+test("landedCounts: since and UTC today", () => {
+  const now = Date.parse("2026-12-06T10:00:00Z");
+  const r = landedCounts(
+    [
+      { mergedAt: "2026-12-06T09:00:00Z" },
+      { mergedAt: "2026-12-06T01:00:00Z" },
+      { mergedAt: "2026-12-05T23:00:00Z" },
+    ],
+    "2026-12-06T05:00:00Z",
+    now,
+  );
+  assert.deepEqual(r, { since: 1, today: 2 });
+});
+
+const row = (o = {}) => ({
+  pr: 1,
+  state: "OPEN",
+  head: HEAD,
+  ci: { pass: 5, fail: 0, pending: 0 },
+  mergeState: "CLEAN",
+  verdictsAtHead: 2,
+  need: 2,
+  fails: 0,
+  carry: { ok: false, why: "no earlier PASS" },
+  from: null,
+  ...o,
+});
+
+test("escalations: a clean PR needs nothing", () => {
+  assert.deepEqual(escalations([row()]), []);
+});
+
+test("escalations: FAIL verdict, red CI, conflict each escalate", () => {
+  const out = escalations([
+    row({ pr: 1, fails: 1 }),
+    row({ pr: 2, ci: { pass: 1, fail: 1, pending: 0 } }),
+    row({ pr: 3, mergeState: "DIRTY" }),
+  ]);
+  assert.equal(out.length, 3);
+  assert.match(out[0], /#1.*FAIL/);
+  assert.match(out[1], /#2.*CI/);
+  assert.match(out[2], /#3.*conflict/i);
+});
+
+test("escalations: carry-eligible does not escalate; missing reads with a moved diff do", () => {
+  assert.deepEqual(
+    escalations([row({ verdictsAtHead: 0, from: FROM, carry: { ok: true, why: "" } })]),
+    [],
+  );
+  const out = escalations([
+    row({
+      verdictsAtHead: 0,
+      from: FROM,
+      carry: { ok: false, why: "diff of the PR's own files is not empty" },
+    }),
+  ]);
+  assert.equal(out.length, 1);
+  assert.match(out[0], /fresh read/);
+});
+
+test("escalations: a PR the script cannot decide escalates; merged PRs and PRs awaiting reads do not", () => {
+  const out = escalations([
+    row({ pr: 7, error: "gh pr view failed" }),
+    row({ pr: 8, state: "MERGED" }),
+    row({ pr: 9, verdictsAtHead: 0, from: null }),
+  ]);
+  assert.equal(out.length, 1);
+  assert.match(out[0], /#7/);
+});
+
+test("rowFor: builds a row from fake gh data and calls the carry check without posting", () => {
+  const gh = (args) => {
+    const a = args.join(" ");
+    if (a.startsWith("pr view"))
+      return JSON.stringify({
+        state: "OPEN",
+        headRefOid: HEAD,
+        mergeStateStatus: "CLEAN",
+        statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+      });
+    if (a.includes("/comments"))
+      return (
+        [[1, "2026-12-06T00:00:00Z", "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`]]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n"
+      );
+    return "";
+  };
+  const carryCheck = ({ from }) => ({ ok: from === FROM, why: "" });
+  const r = rowFor({ gh, repo: "o/r", entry: { pr: 9000, tier: 1 }, carryCheck });
+  assert.equal(r.verdictsAtHead, 0);
+  assert.equal(r.need, 2);
+  assert.equal(r.from, FROM);
+  assert.equal(r.carry.ok, true);
+  assert.deepEqual(r.ci, { pass: 1, fail: 0, pending: 0 });
+});
