@@ -7,6 +7,7 @@ import {
   landedCounts,
   multiVerdictComments,
   needFor,
+  readCount,
   parseTrainList,
   rollup,
   rowFor,
@@ -15,6 +16,21 @@ import {
 const FROM = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const v = (reviewer, seat, verdict, sha = FROM) => ({ reviewer, seat, verdict, sha, pr: 9000 });
+// A fake git: merge-base answers "mb", --name-only lists x.mjs (the reviewed file), a quiet diff exits 0 (clean) unless
+// dirty, when it throws as git does (status 1). log answers the head message.
+const fakeGit =
+  ({ dirty = false, names = "x.mjs\n", calls } = {}) =>
+  (args) => {
+    calls?.push(args.join(" "));
+    if (args[0] === "log") return base().message;
+    if (args[0] === "merge-base") return "mb\n";
+    if (args[0] === "diff" && args.includes("--name-only")) return names;
+    if (args[0] === "diff") {
+      if (dirty) throw Object.assign(new Error("differs"), { status: 1 });
+      return "";
+    }
+    return "";
+  };
 const base = () => ({
   from: FROM,
   head: HEAD,
@@ -111,7 +127,7 @@ test("checkCarry: gathers facts from fake gh and git, never posts", () => {
       );
     return "";
   };
-  const git = (args) => (args[0] === "log" ? base().message : "");
+  const git = fakeGit();
   const r = checkCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM });
   assert.equal(r.ok, true, r.why);
   assert.ok(!calls.some((c) => /POST|--method|-f body/.test(c)));
@@ -131,8 +147,7 @@ test("checkCarry: a non-empty git diff of the PR files is not eligible", () => {
       ]) + "\n"
     );
   };
-  const git = (args) =>
-    args[0] === "log" ? base().message : args[0] === "diff" ? "diff --git a/x" : "";
+  const git = fakeGit({ dirty: true });
   const r = checkCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM });
   assert.equal(r.ok, false);
   assert.match(r.why, /diff/);
@@ -284,7 +299,7 @@ test("runCarry --post: posts exactly one comment per carried verdict, each with 
         .join("\n") + "\n"
     );
   };
-  const git = (args) => (args[0] === "log" ? base().message : "");
+  const git = fakeGit();
   const r = runCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM, post: true });
   assert.equal(r.ok, true, r.why);
   assert.equal(posts.length, 2);
@@ -314,7 +329,7 @@ test("runCarry without --post: dry run, no post call", () => {
       ]) + "\n"
     );
   };
-  const git = (args) => (args[0] === "log" ? base().message : "");
+  const git = fakeGit();
   const r = runCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM, post: false });
   assert.equal(r.ok, true);
   assert.equal(r.bodies.length, 1);
@@ -396,4 +411,155 @@ test("escalations: no 'fresh read' escalation when a verdict already exists at t
     }),
   ]);
   assert.deepEqual(out, []);
+});
+
+// ---- R-2248 ----
+
+test("evaluateCarry: a FAIL at another sha newer than the PASS at from refuses the carry", () => {
+  const mid = "c".repeat(40);
+  const r = evaluateCarry({
+    ...base(),
+    verdicts: [v("R-1", "reader-1", "PASS"), v("R-2", "reader-2", "FAIL", mid)],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /FAIL/);
+  assert.equal(
+    evaluateCarry({
+      ...base(),
+      verdicts: [v("R-2", "reader-2", "FAIL", mid), v("R-1", "reader-1", "PASS")],
+    }).ok,
+    true,
+  );
+});
+
+test("checkCarry: probe 1, PASS at A then a later FAIL at B, head C: refuses", () => {
+  const B = "c".repeat(40);
+  const gh = (args) => {
+    const a = args.join(" ");
+    if (a.includes("/files")) return JSON.stringify(["x.mjs", "", "modified", 1, 0]) + "\n";
+    if (a.includes("head.sha")) return HEAD + "\n";
+    return (
+      [
+        [1, "2026-12-06T00:00:00Z", "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`],
+        [2, "2026-12-06T01:00:00Z", "MEMBER", `VERDICT R-2 · reader-2 · #9000 at ${B} · FAIL`],
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n"
+    );
+  };
+  assert.equal(checkCarry({ gh, git: fakeGit(), repo: "o/r", pr: 9000, from: FROM }).ok, false);
+});
+
+test("rowFor: a newer FAIL at another sha is never carried from the older PASS, and escalates", () => {
+  const B = "c".repeat(40);
+  const gh = (args) => {
+    if (args[0] === "pr")
+      return JSON.stringify({
+        state: "OPEN",
+        headRefOid: HEAD,
+        mergeStateStatus: "CLEAN",
+        statusCheckRollup: [],
+      });
+    return (
+      [
+        [1, "2026-12-06T00:00:00Z", "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`],
+        [2, "2026-12-06T01:00:00Z", "MEMBER", `VERDICT R-2 · reader-2 · #9000 at ${B} · FAIL`],
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n"
+    );
+  };
+  const r = rowFor({
+    gh,
+    repo: "o/r",
+    entry: { pr: 9000, tier: 1 },
+    carryCheck: () => ({ ok: true, why: "" }),
+  });
+  assert.equal(r.carry.ok, false);
+  assert.equal(escalations([r]).length, 1);
+});
+
+test("checkCarry: own files include the files changed up to from, so a partial revert is caught", () => {
+  const gh = (args) => {
+    const a = args.join(" ");
+    if (a.includes("/files")) return JSON.stringify(["y.mjs", "", "modified", 1, 0]) + "\n";
+    if (a.includes("head.sha")) return HEAD + "\n";
+    return (
+      JSON.stringify([1, "t", "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`]) + "\n"
+    );
+  };
+  const calls = [];
+  const git = (args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "diff" && args.includes("--name-only")) return "x.mjs\n";
+    if (args[0] === "diff" && args.includes("x.mjs"))
+      throw Object.assign(new Error("differs"), { status: 1 });
+    return fakeGit()(args);
+  };
+  const r = checkCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM });
+  assert.equal(r.ok, false);
+  assert.ok(calls.some((c) => /^diff .*--quiet.*--no-ext-diff.*--no-textconv/.test(c)));
+});
+
+test("checkCarry: probe 2, nothing listed for the reviewed head fails closed", () => {
+  const gh = (args) => {
+    const a = args.join(" ");
+    if (a.includes("/files")) return JSON.stringify(["y.mjs", "", "modified", 1, 0]) + "\n";
+    if (a.includes("head.sha")) return HEAD + "\n";
+    return (
+      JSON.stringify([1, "t", "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`]) + "\n"
+    );
+  };
+  const git = (args) => (args[0] === "log" ? base().message : "");
+  assert.equal(checkCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM }).ok, false);
+});
+
+test("parity: more than two seats, and a newer FAIL by a seat that also has a PASS", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const { readVerdictComments, readsAt } = await import("./verdicts.mjs");
+  const { readCount } = await import("./lead-digest.mjs");
+  const signedIn =
+    spawnSync("gh", ["api", "rate_limit", "--jq", "."], { stdio: "ignore" }).status === 0;
+  if (!signedIn) return t.skip("gh is not signed in here");
+  const H = "c".repeat(40);
+  const L = (r, seat, res) => `VERDICT R-${r} · ${seat} · #5161 at ${H} · ${res}`;
+  const fixtures = [
+    {
+      lines: [
+        L(1, "reader-1 (Opus)", "PASS"),
+        L(2, "reader-2", "PASS"),
+        L(3, "reader-3 (Sonnet)", "PASS"),
+      ],
+      failSeat: false,
+    },
+    {
+      lines: [L(1, "reader-1", "PASS"), L(2, "reader-2", "PASS"), L(3, "reader-1", "FAIL")],
+      failSeat: true,
+    },
+  ];
+  const src = fs
+    .readFileSync(new URL("gate-delta.jq", import.meta.url), "utf8")
+    .trimEnd()
+    .split("\n")
+    .slice(0, -1)
+    .join("\n");
+  for (const { lines, failSeat } of fixtures) {
+    const comments = lines.map((body, i) => ({ createdAt: `2026-12-06T00:0${i}:00Z`, body }));
+    const prog = `${src}
+{number: 5161, headRefOid: "${H}", statusCheckRollup: [], comments: ${JSON.stringify(comments)}} | gate`;
+    const r = spawnSync("gh", ["api", "rate_limit", "--jq", prog], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const jqV = Number(/ v=(d+)/.exec(r.stdout)[1]);
+    const gh = () =>
+      lines
+        .map((body, i) => JSON.stringify([i + 1, `2026-12-06T00:0${i}:00Z`, "MEMBER", body]))
+        .join("\n");
+    const at = readsAt(readVerdictComments(gh, "o/r", 5161).verdicts, H);
+    // Where the two rules can differ (a seat's later FAIL), the digest counts fewer and escalates the FAIL; never more.
+    if (failSeat) {
+      assert.ok(readCount(at.passes) <= jqV);
+      assert.ok(at.fails.length > 0);
+    } else assert.equal(readCount(at.passes), jqV);
+  }
 });
