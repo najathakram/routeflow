@@ -95,6 +95,8 @@ export interface InvoicePdfData {
   hideOriginalPrice?: boolean | null;
   /** Tenant's `invoice.hidePerPiece` (owner ruling 2026-11-04): true leaves the Per piece column off. */
   hidePerPiece?: boolean | null;
+  /** W-1485 PR2b: true leaves the per-section subtotal rows off a grouped invoice (headings and lines still print). Absent = shown. */
+  hideSectionSubtotals?: boolean | null;
   notes?: string | null;
   terms?: string | null;
   shippingCarrier?: string | null;
@@ -494,11 +496,8 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
           <Text style={[styles.cellText, bold, { flex: 1 }]}>{section.title}</Text>
         </View>
         {section.lines.map((item) => render(item, idx++))}
-        {section.total != null ? (
-          <View
-            wrap={false}
-            style={[styles.tableRow, { borderTopWidth: 1, borderTopColor: BORDER }]}
-          >
+        {section.total != null && !invoice.hideSectionSubtotals ? (
+          <View wrap={false} style={[styles.tableRow, { borderTopWidth: 1, borderTopColor: GRAY }]}>
             <View style={styles.colDescription}>
               <Text style={[styles.cellText, bold]}>{section.title} subtotal</Text>
             </View>

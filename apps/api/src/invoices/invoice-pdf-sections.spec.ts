@@ -167,13 +167,30 @@ describe("section row layout", () => {
     const row = rowOf("Snacks subtotal");
     expect(flat(row.props?.style).borderTopWidth).toBe(1);
     expect((row.props?.children as unknown[]).filter(Boolean)).toHaveLength(4); // description, qty, unit, amount
-    expect(
-      (
-        rowOf("Snacks subtotal", {
-          items: ITEMS.map((i) => ({ ...i, perBaseUnit: { price: 1, unit: "pc" } })),
-        }).props?.children as unknown[]
-      ).filter(Boolean).length,
-    ).toBeGreaterThanOrEqual(4);
+    const perPiece = rowOf("Snacks subtotal", {
+      items: ITEMS.map((i) => ({ ...i, perBaseUnit: { price: 1, unit: "pc" } })),
+    });
+    // description, qty, unit, per-piece spacer, amount: the item table's five columns (#5141 R-2214 MINOR 5)
+    expect((perPiece.props?.children as unknown[]).filter(Boolean)).toHaveLength(5);
+  });
+
+  it("the subtotal rule is darker than the line borders above it (#5141 R-2214 MINOR 4)", () => {
+    const rule = flat(rowOf("Snacks subtotal").props?.style).borderTopColor;
+    expect(rule).toBe("#64748b");
+    expect(rule).not.toBe("#e2e8f0");
+  });
+
+  it("hideSectionSubtotals omits the subtotal rows, keeps headings and lines; default prints them", () => {
+    const on = texts({ hideSectionSubtotals: true });
+    expect(on.some((x) => x.endsWith(" subtotal"))).toBe(false);
+    expect(on).toEqual(expect.arrayContaining(["Snacks", "Drinks", "Other items", "Item a"]));
+    expect(on).not.toContain("$15.00");
+    for (const off of [
+      texts(),
+      texts({ hideSectionSubtotals: false }),
+      texts({ hideSectionSubtotals: null }),
+    ])
+      expect(off).toEqual(expect.arrayContaining(["Snacks subtotal", "$15.00"]));
   });
 
   it("a heading row asks for room ahead (never alone at a page bottom) and its text fills the row", () => {
