@@ -545,6 +545,8 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
   const [splitOrder, setSplitOrder] = React.useState<{
     id: string;
     orderNumber: string | null;
+    customerId: string;
+    orderDate: string | null;
     items: SplitInvoiceLine[];
   } | null>(null);
 
@@ -606,6 +608,8 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
                         setSplitOrder({
                           id: o.id,
                           orderNumber: o.orderNumber,
+                          customerId: o.customerId,
+                          orderDate: o.orderDate ?? null,
                           items: (o.lineItems ?? []).map((li) =>
                             toSplitInvoiceLine(li, li.product?.name ?? "Item"),
                           ),
@@ -633,6 +637,8 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
           isOpen={!!splitOrder}
           orderId={splitOrder.id}
           orderNumber={splitOrder.orderNumber}
+          customerId={splitOrder.customerId}
+          orderDate={splitOrder.orderDate}
           items={splitOrder.items}
           onClose={() => setSplitOrder(null)}
           onCreated={(invoiceId: string) => {

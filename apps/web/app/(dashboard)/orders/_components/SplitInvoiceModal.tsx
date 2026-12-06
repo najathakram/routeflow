@@ -4,13 +4,15 @@ import * as React from "react";
 import { plural, roundMoney, unitWords } from "@routeflow/pricing";
 import { Modal, Button, useToast } from "@routeflow/ui/web";
 import { previewSplitLineTotal, type SplitInvoiceLine } from "@/lib/split-invoice-line";
-import { useCreatePartialInvoiceFromOrder } from "@/lib/api/invoices";
+import { useCreatePartialInvoiceFromOrder, useInvoiceSettings } from "@/lib/api/invoices";
+import { useCustomer } from "@/lib/api/customers";
+import { calendarDateFromIso } from "@/lib/calendar-date";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
 import { KEPT_DRAFT_TOAST, keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { WriteButton } from "@/lib/read-only-gate";
-import { dueDateFromToday, getDaysForTerms } from "@/lib/invoice-terms";
-import { useTenantTimeZone } from "@/lib/tenant-timezone";
+import { addDaysIso, getDaysForTerms } from "@/lib/invoice-terms";
+import { tenantTodayIso, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 
 interface SplitInvoiceModalProps {
@@ -19,8 +21,10 @@ interface SplitInvoiceModalProps {
   orderId: string;
   orderNumber: string | null;
   items: SplitInvoiceLine[];
-  /** Default tenant terms (e.g. "Net 30"). Used to compute the initial due date. */
-  defaultTerms?: string;
+  /** The order's customer: its default terms are the ones the server applies when none is posted. */
+  customerId?: string | null;
+  /** The order's business date; the server counts the terms from it (else from the business's today). */
+  orderDate?: string | null;
   onCreated?: (invoiceId: string) => void;
 }
 
@@ -32,7 +36,8 @@ export function SplitInvoiceModal({
   orderId,
   orderNumber,
   items,
-  defaultTerms = "Net 30",
+  customerId,
+  orderDate,
   onCreated,
 }: SplitInvoiceModalProps) {
   const { toast } = useToast();
@@ -42,14 +47,23 @@ export function SplitInvoiceModal({
   const [qtyById, setQtyById] = React.useState<Record<string, number>>({});
   // F04: rows whose typed quantity went past what is left (the box still clamps; the row says how much is left).
   const [overById, setOverById] = React.useState<Record<string, boolean>>({});
-  const [terms, setTerms] = React.useState(defaultTerms);
   // R-345 F6: the custom days box shows an error, so create waits (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-  // B1668: the due date is today plus the terms in the BUSINESS's day. It is derived at render (so it follows the zone when
-  // /settings answers and the day when it rolls over); only a hand-typed date is state, and it wins until the terms change.
+  // W-1790: the server (createPartialFromOrder) applies the customer's default terms, else the business default
+  // (resolveDefaultTermsFor), counted from the order's business date, else the business's today. The modal only DISPLAYS
+  // that default and posts neither field unless the operator picks terms or types a date. Display only: no second rule.
   const zone = useTenantTimeZone(isOpen);
+  const { data: customer } = useCustomer(isOpen && customerId ? customerId : "");
+  const { data: invoiceSettings } = useInvoiceSettings();
+  const serverTerms: string =
+    customer?.defaultPaymentTerms || invoiceSettings?.defaultTerms || "Net 30";
+  const anchor = orderDate ? calendarDateFromIso(orderDate) : tenantTodayIso(zone);
+  const [pickedTerms, setPickedTerms] = React.useState<string | null>(null); // null = not changed
   const [typedDueDate, setTypedDueDate] = React.useState<string | null>(null);
-  const dueDate = typedDueDate ?? dueDateFromToday(daysForTerms(terms), zone);
+  const terms = pickedTerms ?? serverTerms;
+  const dueDate = typedDueDate ?? addDaysIso(anchor, daysForTerms(terms));
+  const termsId = React.useId();
+  const dueDateId = React.useId();
   const [send, setSend] = React.useState(false);
 
   // When items change (e.g. modal reopens after a previous split), reset defaults to remaining.
@@ -62,10 +76,10 @@ export function SplitInvoiceModal({
     });
     setQtyById(next);
     setOverById({});
-    setTerms(defaultTerms);
+    setPickedTerms(null);
     setTypedDueDate(null);
     setSend(false);
-  }, [isOpen, items, defaultTerms]);
+  }, [isOpen, items]);
 
   const billable = items.filter((it) => it.qty - it.invoicedQty > 0.001);
   const selectedTotal = roundMoney(
@@ -73,7 +87,7 @@ export function SplitInvoiceModal({
   );
 
   const onTermsChange = (newTerms: string) => {
-    setTerms(newTerms);
+    setPickedTerms(newTerms);
     setTypedDueDate(null);
   };
 
@@ -93,8 +107,11 @@ export function SplitInvoiceModal({
         // The Net-N pick is the structured label, NOT the long-form T&C text
         // (`terms`) — posting it there would overwrite the tenant's configured
         // Terms & Conditions block on this invoice.
-        paymentTermsLabel: terms || undefined,
-        dueDate,
+        // Untouched: neither field, so the server's resolver decides. Changed: the label (none after a typed date) and
+        // the date it shows, counted from the server's own anchor.
+        ...(pickedTerms !== null || typedDueDate !== null
+          ? { paymentTermsLabel: terms || undefined, dueDate }
+          : {}),
         send,
       },
       {
@@ -222,8 +239,11 @@ export function SplitInvoiceModal({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-navy">Terms</label>
+            <label htmlFor={termsId} className="mb-1 block text-xs font-medium text-navy">
+              Terms
+            </label>
             <PaymentTermsSelect
+              id={termsId}
               value={terms}
               onChange={onTermsChange}
               onInvalidChange={setTermsInvalid}
@@ -231,15 +251,18 @@ export function SplitInvoiceModal({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-navy">Due date</label>
+            <label htmlFor={dueDateId} className="mb-1 block text-xs font-medium text-navy">
+              Due date
+            </label>
             <input
+              id={dueDateId}
               type="date"
               value={dueDate}
               onChange={(e) => {
                 // A hand-typed due date supersedes the term that derived it —
                 // posting "Net 30" beside a date that is not issue+30 is the
                 // exact label/due-date disagreement this model eliminates.
-                setTerms("");
+                setPickedTerms("");
                 setTypedDueDate(e.target.value);
               }}
               className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"

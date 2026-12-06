@@ -21,6 +21,7 @@ const mockToast = jest.fn();
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: mockCustomers } }),
   useCustomerPrices: () => ({ data: [] }),
+  useCustomer: () => ({ data: undefined }), // W-1790: the split modal reads the customer's terms
 }));
 
 // Keyed by URL so the page's own /settings fetch (tax rate, on mount) doesn't consume the
