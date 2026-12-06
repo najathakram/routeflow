@@ -1,5 +1,5 @@
 /**
- * W-1496 T3a-2, real Postgres: the data stamp of migration 20261202000200_counter_group_stamp, applied to fixtures. The UPDATE is
+ * W-1496 T3a-2, real Postgres: the data stamp of migration 20261206000300_counter_group_stamp, applied to fixtures. The UPDATE is
  * read out of the migration file itself, so this proves the shipped SQL, not a copy.
  *
  * Runs only under `npm run local:test:db` (a fresh database, every migration applied). Throwaway `qa-*` tenant, acme names.
@@ -23,7 +23,7 @@ const STAMP_SQL = readFileSync(
     "..",
     "prisma",
     "migrations",
-    "20261202000200_counter_group_stamp",
+    "20261206000300_counter_group_stamp",
     "migration.sql",
   ),
   "utf8",
@@ -33,7 +33,7 @@ const STAMP_SQL = readFileSync(
   .join("\n")
   .match(/UPDATE "User"[\s\S]*?;/)![0];
 
-describeDb("COUNTER stamp (20261202000200) — real Postgres (W-1496 T3a-2)", () => {
+describeDb("COUNTER stamp (20261206000300) — real Postgres (W-1496 T3a-2)", () => {
   let prisma: PrismaService;
   let tenantId: string;
 

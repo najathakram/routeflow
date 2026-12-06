@@ -1,5 +1,5 @@
 /**
- * READ-ONLY census for W-1496 T3a (SA-1550 #8): what the COUNTER stamp (folder 20261202000200) and the role tables will meet. The
+ * READ-ONLY census for W-1496 T3a (SA-1550 #8): what the COUNTER stamp (folder 20261206000300) and the role tables will meet. The
  * lead runs it under the standing read-only yes for number-only reads, and records the result in Ops. Five queries, run one at a time,
  * every one split by tenant class (`test` = an approved test tenant, `live` = any other tenant, `no_tenant` = a user with no tenant;
  * the classification is `scripts/lib/test-tenants.cjs`, passed in as parameters) and, where it makes sense, by role:

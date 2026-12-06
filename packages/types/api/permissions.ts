@@ -114,7 +114,7 @@ export const GROUP_INTRODUCED: Record<
   // W-1496 T3a (SA-930 Q3, SA-1550 #5): ships ON for everyone (not in OPERATOR_DEFAULT_DENIED_GROUPS) and is NEVER a live switch
   // before T3b: `granted` is the full set of groups that are ON, so a client that omitted COUNTER would deny it on save. T0/T0m
   // carry the derive rule (COUNTER follows ORDERS, SA-1550 #5); nothing derives it yet. The stamp folder
-  // 20261202000200_counter_group_stamp copies existing ORDERS denies onto it. T3b flips `editable` to true and deletes the
+  // 20261206000300_counter_group_stamp copies existing ORDERS denies onto it. T3b flips `editable` to true and deletes the
   // derive rule with the ORDERS lock.
   COUNTER: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
 };

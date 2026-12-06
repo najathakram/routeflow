@@ -6,7 +6,7 @@ import { join } from "path";
  * (20261201000100_staff_roles_surface_layouts) added the COUNTER value; this is its first use, so it is a later transaction.
  * One idempotent UPDATE, no role filter, the column default untouched.
  */
-const FOLDER = "20261202000200_counter_group_stamp";
+const FOLDER = "20261206000300_counter_group_stamp";
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
 
 const raw = () => readFileSync(join(MIGRATIONS_DIR, FOLDER, "migration.sql"), "utf8");
@@ -40,7 +40,7 @@ describe("W-1496 T3a-2 migration folder (COUNTER stamp)", () => {
       "20261201000500",
     ])
       expect(FOLDER > before).toBe(true);
-    expect(all.filter((n) => n.startsWith("20261202000200"))).toEqual([FOLDER]);
+    expect(all.filter((n) => n.startsWith("20261206000300"))).toEqual([FOLDER]);
   });
 
   it("is one bounded transaction holding exactly one UPDATE", () => {
