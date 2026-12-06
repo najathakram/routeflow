@@ -12,6 +12,7 @@ jest.mock("./invoice-first-sale", () => ({
 import { Test, TestingModule } from "@nestjs/testing";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { PERMISSION_KEY } from "../auth/permissions/permission.decorators";
+import { PERMISSION_MAP } from "../auth/permissions/permission-map.pinned";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { ChangeRequestsService } from "./change-requests.service";
 import { OrderBatchShipService } from "./order-batch-ship";
@@ -92,6 +93,57 @@ describe("OrdersController: the invoice-first door (7b)", () => {
     await expect(controller.sell(dto(), billing, "k1")).rejects.toMatchObject({ status: 403 });
     expect(draftInvoiceFirstSale).not.toHaveBeenCalled();
     expect(createSale).not.toHaveBeenCalled();
+  });
+
+  // R-2409 B1, lead ruling: INTENDED (owner 12-01: billing may create stock-moving sale invoices when invoice-first is on;
+  // 7c's "Create invoice" is this non-draft path). The stock move is createSale's own (orders.create-sale-counter.spec.ts:
+  // create()'s decrement is the only one), so the pin is that the door hands billing's plain sale to it unchanged.
+  it("(a) a billing operator, invoice-first ON: a plain sale delivered now, backdated, rings through createSale (stock moves)", async () => {
+    const sale = dto({ deliveredNow: true, orderDate: "2026-11-20" });
+    const res = await controller.sell(sale, billing, "k1");
+    expect(res).toMatchObject({ id: "inv-plain" });
+    expect(createSale).toHaveBeenCalledTimes(1);
+    const passed = (createSale.mock.calls[0] as unknown[])[0];
+    expect(passed).toMatchObject({ deliveredNow: true, orderDate: "2026-11-20" });
+    expect(passed).not.toHaveProperty("asDraft");
+    expect(draftInvoiceFirstSale).not.toHaveBeenCalled();
+    // 201: no @HttpCode override on the route (Nest's POST default)
+    expect(Reflect.getMetadata("__httpCode__", OrdersController.prototype.sell)).toBeUndefined();
+  });
+
+  it("(b) the same billing operator, invoice-first OFF: that plain sale delivered now is refused 403, naming both doors", async () => {
+    led = false;
+    await expect(
+      controller.sell(dto({ deliveredNow: true, orderDate: "2026-11-20" }), billing, "k1"),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: {
+        code: "PERMISSION_DENIED",
+        groups: ["ORDERS"],
+        message: expect.stringMatching(/Orders access, or Billing access/),
+      },
+    });
+    expect(createSale).not.toHaveBeenCalled();
+  });
+
+  it("(c) billing (FINANCE alone) reaches exactly these orders routes; every other orders route refuses it", () => {
+    // The pinned map is the guard's truth (permission-coverage.spec.ts pins it to the decorators, both directions).
+    const opensToFinanceAlone = (v: string) =>
+      v.includes("&") ? v === "FINANCE" : v.split("|").includes("FINANCE");
+    const reachable = Object.entries(PERMISSION_MAP)
+      .filter(
+        ([route, groups]) => route.startsWith("OrdersController.") && opensToFinanceAlone(groups),
+      )
+      .map(([route]) => route)
+      .sort();
+    // packingSlips: an invoice's slip only (an order's keeps ORDERS|DISPATCH, checked per document); setCommissionRate
+    // predates 7b. sell / finalizeSell: the invoice-first door above.
+    expect(reachable).toEqual([
+      "OrdersController.finalizeSell",
+      "OrdersController.packingSlips",
+      "OrdersController.sell",
+      "OrdersController.setCommissionRate",
+    ]);
   });
 
   it("an ORDERS operator is unchanged with invoice-first off: a plain sale rings,", async () => {

@@ -1,4 +1,4 @@
-import { Logger } from "@nestjs/common";
+import { ForbiddenException, Logger } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
@@ -6,6 +6,10 @@ import { permissionDeniedException } from "../auth/permissions/permission-errors
 import { isInvoiceLed, type InvoiceLedConfig } from "../invoices/invoice-led";
 
 const logger = new Logger("InvoiceFirstSaleGate");
+
+/** R-2409: this door's 403 names both ways in (same PERMISSION_DENIED code and `groups`; only the words differ). */
+export const SALE_DOOR_DENIED_MESSAGE =
+  "Selling here needs Orders access, or Billing access while invoices come first. Ask your account admin.";
 
 /**
  * IF-1S.7 7b: the permission door of the invoice-first sale (`POST /orders/sell`, `POST /orders/sell/finalize`). Both routes
@@ -48,5 +52,9 @@ export async function assertInvoiceFirstSaleDoor(
     logger.warn(`would-deny invoice-first sale door tenant=${user.tenantId ?? "-"} led=${led}`);
     return;
   }
-  throw permissionDeniedException(led ? ["ORDERS", "FINANCE"] : ["ORDERS"]);
+  const denied = permissionDeniedException(led ? ["ORDERS", "FINANCE"] : ["ORDERS"]);
+  throw new ForbiddenException({
+    ...(denied.getResponse() as object),
+    message: SALE_DOOR_DENIED_MESSAGE,
+  });
 }
