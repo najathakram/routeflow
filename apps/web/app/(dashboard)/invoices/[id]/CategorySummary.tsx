@@ -1,11 +1,17 @@
 import { fmt } from "@/lib/formatting";
+import { invoiceCategorySummary } from "@/lib/invoice-line-sections";
 
-/** W-1367 PR-2: per-category totals above the invoice totals. Rows come from `invoiceCategorySummary`; null prints nothing. */
+/** W-1367 PR-2: per-category totals above the invoice totals; prints nothing unless `invoiceCategorySummary` has rows. */
 export function CategorySummary({
-  rows,
+  items,
+  lineGrouping,
+  subtotal,
 }: {
-  rows: ReadonlyArray<{ title: string; total: number }> | null;
+  items: Parameters<typeof invoiceCategorySummary>[0];
+  lineGrouping: string | null | undefined;
+  subtotal: unknown;
 }) {
+  const rows = invoiceCategorySummary(items, lineGrouping, subtotal);
   if (!rows) return null;
   return (
     <div className="mt-4 flex justify-end" data-testid="category-summary">
