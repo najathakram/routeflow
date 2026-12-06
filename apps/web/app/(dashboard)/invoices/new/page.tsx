@@ -110,6 +110,7 @@ import {
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
 import { adjustmentWire, buildSaleDto } from "@/lib/sale-dto";
+import { saleLinesOf } from "@/lib/sale-lines";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
@@ -1351,13 +1352,16 @@ export default function NewInvoicePage() {
   const footerWire = adjustmentWire(adjustment);
   const { subtotal, tax, total } = saleBody
     ? saleTotals(
-        soldLinesOf(items).map((it) => ({
-          unitPrice: Number(it.unitPrice),
-          qty: Number(it.qty),
-          boxes: it.boxes ?? null,
-          pieces: it.pieces ?? null,
-          unitsPerBox: it.unitsPerBox ?? null,
-        })),
+        // W-858: the one cart-line mapping; no categories, so no levy preview (regulated category tax is out of scope).
+        saleLinesOf(
+          soldLinesOf(items).map((it) => ({
+            unitPrice: Number(it.unitPrice),
+            qty: Number(it.qty),
+            boxes: it.boxes ?? null,
+            pieces: it.pieces ?? null,
+            unitsPerBox: it.unitsPerBox ?? null,
+          })),
+        ),
         {
           taxRate,
           isTaxExempt: customer?.isTaxExempt === true,
