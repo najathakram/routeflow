@@ -19,6 +19,7 @@ import { StaffHandoffService } from "./handoff/staff-handoff.service";
 import { UsersController } from "../users/users.controller";
 import { UsersService } from "../users/users.service";
 import { OperatorPermissionsService } from "./permissions/operator-permissions.service";
+import { OperatorPermissionsWriter } from "./permissions/operator-permissions-write";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const request = require("supertest");
@@ -87,6 +88,7 @@ describe("account routes in a support session (SA-778)", () => {
         { provide: StaffHandoffService, useValue: {} },
         { provide: UsersService, useValue: users },
         { provide: OperatorPermissionsService, useValue: {} },
+        { provide: OperatorPermissionsWriter, useValue: {} },
         { provide: AuditService, useValue: audit },
       ],
     })

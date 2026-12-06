@@ -104,7 +104,7 @@ export interface ScanCodeHandlerDeps {
     product: any,
     level: SellLevel,
     opts?: { startOnDefaultUnit?: boolean },
-  ) => { created: boolean; refused?: boolean } | void;
+  ) => { created: boolean; refused?: boolean; missed?: boolean } | void;
   /** Nothing in the catalog matched — the caller opens create-product with `code` as the SKU. */
   onUnknownCode: (code: string) => void;
   /**
@@ -226,7 +226,8 @@ export function useScanCodeHandler(deps: ScanCodeHandlerDeps) {
       const added = scanCodeIsShared(code, result.product)
         ? deps.addLineItem(result.product, level, { startOnDefaultUnit: true })
         : deps.addLineItem(result.product, level);
-      if (added?.refused) return { kind: "refused" };
+      // `missed`: a code the caller does not take (PO receive: not on this order). Same miss cue as a refusal.
+      if (added?.refused || added?.missed) return { kind: "refused" };
       return { kind: "added", product: result.product, created: added?.created ?? true };
     }
     // Nothing found — let the caller open create-product with the scanned barcode as SKU. Not for a

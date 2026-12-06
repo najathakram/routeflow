@@ -274,6 +274,10 @@ export const API_ERROR_CODES = {
   // sale editor `path` ride the body). The sibling-group edit lands with IF-1S PR 8.
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  // IF-1S.5: POST /invoices/:id/void-sale. NOT_A_SALE: not an invoice-led sale the void can take (use Void invoice);
+  // ANSWER_MISSING: a shipped line has no KEPT / CAME_BACK answer (the body lists `orderItemIds`).
+  INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
+  INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
@@ -1138,6 +1142,10 @@ export const API_ERROR_CODES = {
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
+  /** 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders). */
+  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
+  /** 400 from GET and PUT /users/:id/permissions: the person is not an operator. */
+  PERMISSIONS_TARGET_NOT_OPERATOR: "PERMISSIONS_TARGET_NOT_OPERATOR",
   /** A product's parent cannot be used (400); `reason` names the rule. See the header list. */
   PRODUCT_PARENT_INVALID: "PRODUCT_PARENT_INVALID",
   /** A tenant time zone write named something that is not an IANA zone (400, SA-738). Nothing was written. */
@@ -1153,6 +1161,11 @@ export const API_ERROR_CODES = {
    * credited but not marked PAID), so there is nothing to remind about. Nothing was sent (SA-770).
    */
   REMINDER_NO_BALANCE_DUE: "REMINDER_NO_BALANCE_DUE",
+  /**
+   * 400 from POST /invoices/:id/send-reminder: the invoice is an opening balance imported from the old system, and a
+   * reminder is refused for it by default (IF-3c). Nothing was sent. The tenant key to allow it is LATER.
+   */
+  REMINDER_OPENING_INVOICE: "REMINDER_OPENING_INVOICE",
   /**
    * 400 from POST /invoices/:id/send-reminder: the invoice is not an issued, unpaid one (a DRAFT that was never
    * sent, or a PAID, VOID or WRITTEN_OFF invoice), so a payment reminder makes no sense. Nothing was sent (row 318).

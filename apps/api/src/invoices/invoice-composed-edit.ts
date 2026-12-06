@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException } from "@nestjs/common"; // discount-source: exempt (component edit on loaded rows; reads no mode)
 import { assertStillDraft } from "./locked-invoice-edit";
 import { componentUnitPrice4, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";

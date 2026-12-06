@@ -52,7 +52,7 @@ import {
 import {
   DISCOUNT_SOURCE_SELECT,
   discountModeOf,
-  newDocumentDiscountMode,
+  stampDiscountMode,
 } from "../common/discount-tax-mode";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { readInvoiceRevisions, revisionFieldsOf, revisionSides } from "./invoice-revisions";
@@ -209,7 +209,7 @@ import { MessagingService } from "../messaging/messaging.service";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
-import { keptLines } from "./nsf-preserve";
+import { keptLines, NO_KEPT, restatedTaxOf, type KeptLines } from "./nsf-preserve";
 import { rederiveInvoicedQty } from "./invoiced-qty-derive";
 import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
@@ -497,6 +497,7 @@ export class InvoicesService {
     // RF-4: exempt → $0 of BOTH taxes (the per-line category snapshots are zeroed so the ledger records 0).
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     // One source: the stored subtotal and the total come from the SAME builder result (N2).
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -505,7 +506,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R3: a new invoice is stamped 'now'
+      discountBase: discountStamp.discountMode, // SA-1141 R3: a new invoice is stamped 'now'
     });
 
     // Validate invoice-level discount doesn't exceed subtotal and total is non-negative — B1030:
@@ -539,6 +540,7 @@ export class InvoicesService {
         const created = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: dto.customerId,
             status: InvoiceStatus.DRAFT,
             subtotal,
@@ -1461,7 +1463,7 @@ export class InvoicesService {
     let isDepositMirror = false;
     if (!draft) {
       const orderGate = await db.order.findFirst({
-        where: { id: orderId },
+        where: { id: orderId }, // discount-source: exempt (an order status gate; no mode read)
         select: { status: true },
       });
       if (orderGate && !isTerminalOrderStatus(orderGate.status)) {
@@ -1565,7 +1567,9 @@ export class InvoicesService {
     );
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
-    const taxAmount = roundMoney(baseTax + nsf.keptTax);
+    const taxAmount =
+      restatedTaxOf(itemsData, nsf, { discount: draft.discount, isTaxExempt, discountBase }) ??
+      roundMoney(baseTax + nsf.keptTax);
     const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
 
@@ -1700,7 +1704,7 @@ export class InvoicesService {
     // (status DRAFT, deliveryBatchId null) apart from finalized or delivery-batch
     // invoices that already bill some of the lines.
     const invoices = await db.invoice.findMany({
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
+      where: { orderId, status: { not: InvoiceStatus.VOID } }, // discount-source: exempt (the ORDER mode is read from the order; this loader only lists drafts and items)
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
@@ -1779,7 +1783,7 @@ export class InvoicesService {
   ): Promise<any[] | null> {
     await withOrderBillingLock(db, this.prisma.getTenantId(), orderId); // SA-760 R-1: caller's tx
     const nonVoid = await db.invoice.findMany({
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
+      where: { orderId, status: { not: InvoiceStatus.VOID } }, // discount-source: exempt (the ORDER mode is read from the order; this loader only reads the mirror rows)
       select: {
         id: true,
         status: true,
@@ -1943,7 +1947,7 @@ export class InvoicesService {
         shippingFee: 0,
         total: 0,
         feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
-        nsf: { keepIds: [] as string[], keptSubtotal: 0, keptTax: 0 }, // #2242: set per draft below
+        nsf: NO_KEPT as KeptLines, // #2242: set per draft below
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
@@ -1984,7 +1988,12 @@ export class InvoicesService {
     for (const pd of perDraft) {
       // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
       pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
-      pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax
+      pd.taxAmount =
+        restatedTaxOf(pd.itemsData, pd.nsf, {
+          discount: pd.draft.discount,
+          isTaxExempt,
+          discountBase,
+        }) ?? roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax, one sum under PRE_TAX (W-989)
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(
         pd.subtotal - Number(pd.draft.discount ?? 0) + pd.shippingFee + pd.taxAmount,
@@ -2648,7 +2657,7 @@ export class InvoicesService {
 
   async findOne(id: string, user?: JwtPayload) {
     const inv = await this.prisma.forTenant().invoice.findUnique({
-      where: { id },
+      where: { id }, // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
       include: {
         customer: {
           select: {
@@ -2755,7 +2764,7 @@ export class InvoicesService {
   /** IF-2p: the read-only "What changes" step of `update()` (no lock, no write; invoice-edit-preview.ts). */
   previewEdit(id: string, dto: UpdateInvoiceDto, actor?: JwtPayload) {
     return previewInvoiceEdit(
-      { prisma: this.prisma, entitlements: this.entitlements },
+      { prisma: this.prisma, entitlements: this.entitlements, saleEditor: this.saleEditor },
       id,
       dto,
       actor,
@@ -3095,7 +3104,7 @@ export class InvoicesService {
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
     // Idempotent on re-send. If the tx throws, the send fails — money first.
-    const { updated, auto } = await this.markSent(id, inv.orderId);
+    const { updated, auto, issuing } = await this.markSent(id, inv.orderId);
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,
@@ -3106,7 +3115,7 @@ export class InvoicesService {
     // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
     // Once, on the DRAFT→SENT flip; a re-send doesn't re-notify. System sender.
     // SA-655: `suppressNotify` = the counter sale's walk-in customer, who has no mailbox to tell.
-    if (inv.status === InvoiceStatus.DRAFT && !opts?.suppressNotify) {
+    if (issuing && !opts?.suppressNotify) {
       this.messaging
         .notifyEvent(NotificationEvent.INVOICE_SENT, {
           customerId: updated.customerId,
@@ -3193,7 +3202,7 @@ export class InvoicesService {
           // Sales agents & commissions (flag-gated, no-op when off): the invoice
           // just flipped DRAFT→SENT (or was re-sent) — accrue/re-sync commission.
           await this.commissionEngine.syncInvoiceCommissionSafe(id, tx);
-          return { updated, auto };
+          return { updated, auto, issuing }; // issuing: THIS call flipped DRAFT -> SENT, read under the lock
         },
         { isolationLevel: "Serializable" },
       ),
@@ -3660,6 +3669,7 @@ export class InvoicesService {
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     const invDiscount = Number(inv.discount ?? 0);
     const shipping = Number(inv.shippingFee ?? 0);
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -3668,7 +3678,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
+      discountBase: discountStamp.discountMode, // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
     });
     // B89/L-047: stamp issueDate explicitly as UTC-midnight of today (tenant
     // calendar day) — every other issueDate write in this file holds this
@@ -3696,6 +3706,7 @@ export class InvoicesService {
         const copy = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: inv.customerId,
             status: InvoiceStatus.DRAFT,
             issueDate,
@@ -4282,7 +4293,7 @@ export class InvoicesService {
     }
 
     return this.prisma.forTenant().invoice.findUnique({
-      where: { id },
+      where: { id }, // discount-source: exempt (a response read; no mode is derived from it)
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
   }
