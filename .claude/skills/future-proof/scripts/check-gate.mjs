@@ -12,9 +12,9 @@
 // The self-test reads references/GATE-TEMPLATE.md at run time, so the template and this checker cannot
 // drift apart (lesson L-206). It uses no dependencies, only Node built-ins.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const TEMPLATE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -39,18 +39,19 @@ const PATH_LINE = /\S+\.\w+:\d+/;
 const rowValues = (text, label) =>
   [
     ...text.matchAll(
-      new RegExp(`(?:^[ \\t]*[-*][ \\t]+|;[ \\t]*)\\**${label}:\\**[ \\t]*([^;\\n]*)`, "gim"),
+      new RegExp(`(?:^[ \\t]*[-*][ \\t]+|;[ \\t]*)\\**${label}\\**:\\**[ \\t]*([^;\\n]*)`, "gim"),
     ),
   ].map((m) => m[1].trim());
 const NONE_VALUE =
   /^(?:grep|rg|git\s+grep|node\s+scripts\/graph\.mjs|graph\.mjs|mcp__graphify__\w+)\s+(?!->|→|=>)\S.*?\s(?:->|→|=>)\s*0\s+hits?\b/i;
-const NOT_A_SOURCE = new Set(["none", "na", "tbd", "todo", "x"]);
+// A value is not a source when its first word is one of these ("none found", "not applicable").
+const NOT_A_SOURCE = new Set(["none", "na", "not", "tbd", "todo", "x"]);
 const namesSource = (v) => {
   const bare = v
     .replace(/[^A-Za-z0-9 ]/g, "")
     .trim()
     .toLowerCase();
-  return !NOT_A_SOURCE.has(bare) && (bare.match(/[a-z]/g) ?? []).length >= 4;
+  return !NOT_A_SOURCE.has(bare.split(/\s+/)[0]) && (bare.match(/[a-z]/g) ?? []).length >= 4;
 };
 
 const AXES = [
@@ -252,7 +253,7 @@ function checkReuse(where, lines, problems) {
   if (hasPlaceholder(text)) return; // an unfilled stub already fails on placeholders
   const exists = rowValues(text, "Exists");
   const existsOk = exists.length
-    ? exists.some((v) => PATH_LINE.test(v))
+    ? exists.some((v) => PATH_LINE.test(v.replace(/\w+:\/\/\S*/g, "")))
     : rowValues(text, "none").some((v) => NONE_VALUE.test(v));
   if (!existsOk)
     problems.push(
@@ -467,7 +468,18 @@ function main(argv) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Compare real paths: a run through a junction or symlink must still run main, or it exits 0 unchecked.
+const isEntry = () => {
+  try {
+    return (
+      Boolean(process.argv[1]) &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+if (isEntry()) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (e) {
