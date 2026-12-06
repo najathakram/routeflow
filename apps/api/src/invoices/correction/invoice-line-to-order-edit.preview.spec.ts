@@ -15,7 +15,10 @@ import { isSaleEdit } from "../invoice-led";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import { loadResyncInputs } from "../resync-plan";
 import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
-import { previewSaleEdit, shippedCutsOf } from "./invoice-line-to-order-edit";
+import * as fs from "fs";
+import * as path from "path";
+import { SHIPPED_LINE_ANSWERS } from "../dto/update-invoice.dto";
+import { previewSaleEdit, shippedCutsOf, toOrderEdit } from "./invoice-line-to-order-edit";
 import { SaleEditDryRun } from "./sale-revision";
 
 const TOKEN = new Date("2026-12-01T10:00:00.000Z");
@@ -74,6 +77,42 @@ describe("shippedCutsOf", () => {
   });
 });
 
+describe("one rule for a cut that needs an answer (preview == save)", () => {
+  // ordered 10, delivered 5: a cut to 8 stays above what left, so the save corrects the delivered figure and asks nothing
+  const partial = [{ id: "l1", productId: "pA", qty: 10, deliveredQty: 5 }];
+  const row = [stored[0]];
+  it("10 ordered, 5 delivered, invoice cut to 8: no shipped cut, and the save needs no answer", () => {
+    const items = [item("r1", 8, "pA", 5, "Acme crate")];
+    expect(shippedCutsOf(row, partial, items)).toEqual([]);
+    const [entry] = toOrderEdit(row, partial, items, new Map());
+    expect(entry).toMatchObject({ id: "l1", correctDelivered: true });
+    expect(entry.billOnly).toBeUndefined();
+  });
+  it("cut to 5 (not above what left): a shipped cut, and the save marks nothing without an answer", () => {
+    const items = [item("r1", 5, "pA", 5, "Acme crate")];
+    expect(shippedCutsOf(row, partial, items)).toHaveLength(1);
+    const [entry] = toOrderEdit(row, partial, items, new Map());
+    expect(entry.billOnly).toBeUndefined();
+    expect(entry.correctDelivered).toBeUndefined();
+  });
+});
+
+describe("SHIPPED_LINE_ANSWER_VALUES parity (the API never value-imports @routeflow/types)", () => {
+  it("equals the DTO's answers", () => {
+    const shared = fs.readFileSync(
+      path.resolve(__dirname, "../../../../../packages/types/api/invoices.ts"),
+      "utf8",
+    );
+    const m = new RegExp("SHIPPED_LINE_ANSWER_VALUES = " + "\\[([^\\]]*)\\]" + " as const").exec(
+      shared,
+    );
+    expect(m).not.toBeNull();
+    expect([...SHIPPED_LINE_ANSWERS]).toEqual(
+      m![1].split(",").map((v) => v.trim().replace(/"/g, "")),
+    );
+  });
+});
+
 describe("previewSaleEdit", () => {
   const figures = (stock: Array<{ productId: string; pieces: number }>) =>
     new SaleEditDryRun({ status: "SENT", subtotal: 52, tax: 0, total: 52, stock });
@@ -125,13 +164,10 @@ describe("previewSaleEdit", () => {
     expect(update).toHaveBeenCalledTimes(2);
     for (const call of update.mock.calls) expect(call[3].sale.dryRun).toBe(true);
     expect(call0Token(update)).toBe(TOKEN.toISOString());
-    expect(out?.figures).toMatchObject({ total: 52, status: "SENT" });
-    expect(out?.saleEdit.wouldRefuse).toBeNull();
-    expect(out?.saleEdit.shippedCuts).toHaveLength(1);
-    expect(out?.saleEdit.stockByAnswer).toEqual({
-      KEPT: [],
-      CAME_BACK: [{ productId: "pA", pieces: 2 }],
-    });
+    expect(out?.byAnswer.KEPT.figures).toMatchObject({ total: 52, status: "SENT", stock: [] });
+    expect(out?.byAnswer.CAME_BACK.figures?.stock).toEqual([{ productId: "pA", pieces: 2 }]);
+    expect(out?.byAnswer.KEPT.wouldRefuse).toBeNull();
+    expect(out?.shippedCuts).toHaveLength(1);
   });
 
   it("runs once when no shipped line is cut", async () => {
@@ -144,7 +180,7 @@ describe("previewSaleEdit", () => {
       {} as any,
     );
     expect(update).toHaveBeenCalledTimes(1);
-    expect(out?.saleEdit.shippedCuts).toEqual([]);
+    expect(out?.shippedCuts).toEqual([]);
   });
 
   it("names the code the save would answer instead of throwing", async () => {
@@ -153,8 +189,51 @@ describe("previewSaleEdit", () => {
       .mockRejectedValue(new ConflictException({ code: "ORDER_EDIT_WOULD_OVERPAY", message: "x" }));
     const { deps, inv } = setup(update);
     const out = await previewSaleEdit(deps, inv, cut, {} as any);
-    expect(out?.figures).toBeNull();
-    expect(out?.saleEdit.wouldRefuse).toBe("ORDER_EDIT_WOULD_OVERPAY");
+    for (const a of ["KEPT", "CAME_BACK"] as const) {
+      expect(out?.byAnswer[a].figures).toBeNull();
+      expect(out?.byAnswer[a].wouldRefuse).toBe("ORDER_EDIT_WOULD_OVERPAY");
+    }
+  });
+
+  const refusing = (answer: "KEPT" | "CAME_BACK") =>
+    jest.fn().mockImplementation(async (_o, dto) => {
+      const kept = dto.items[0].billOnly === true;
+      if ((answer === "KEPT") === kept)
+        throw new ConflictException({ code: "ORDER_EDIT_WOULD_OVERPAY", message: "x" });
+      throw figures([]);
+    });
+
+  it("mixed: KEPT passes and CAME_BACK is refused, each answer on its own", async () => {
+    const { deps, inv } = setup(refusing("CAME_BACK"));
+    const out = await previewSaleEdit(deps, inv, cut, {} as any);
+    expect(out?.byAnswer.KEPT).toMatchObject({ wouldRefuse: null, figures: { total: 52 } });
+    expect(out?.byAnswer.CAME_BACK).toMatchObject({
+      wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
+      figures: null,
+    });
+  });
+
+  it("mixed: CAME_BACK passes and KEPT is refused, each answer on its own", async () => {
+    const { deps, inv } = setup(refusing("KEPT"));
+    const out = await previewSaleEdit(deps, inv, cut, {} as any);
+    expect(out?.byAnswer.KEPT).toMatchObject({
+      wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
+      figures: null,
+    });
+    expect(out?.byAnswer.CAME_BACK).toMatchObject({ wouldRefuse: null, figures: { total: 52 } });
+  });
+
+  it("a lock or busy error is retryable, never a refusal", async () => {
+    for (const code of ["LOCK_UNAVAILABLE", "INVOICE_BUSY", "INVOICE_STALE"]) {
+      const update = jest.fn().mockRejectedValue(new ConflictException({ code, message: "x" }));
+      const { deps, inv } = setup(update);
+      const out = await previewSaleEdit(deps, inv, cut, {} as any);
+      expect(out?.byAnswer.KEPT).toMatchObject({
+        wouldRefuse: null,
+        retryable: true,
+        figures: null,
+      });
+    }
   });
 
   it("an edit the engine did not roll back is a bug, never a quiet success", async () => {
