@@ -365,7 +365,7 @@ describe("ReceivePurchaseOrder", () => {
       show();
       await confirm(1);
       expect(await screen.findByText(LOCKED)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
       expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
       release({ data: landed() });
       await waitFor(() => expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
@@ -503,5 +503,51 @@ describe("ReceivePurchaseOrder", () => {
     refetch.mockClear();
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "n" } }); // re-render with the new order
     expect(await screen.findByText("This order is already fully received.")).toBeInTheDocument();
+  });
+
+  describe("D2 minors", () => {
+    const LOCKED =
+      "We couldn't confirm this receipt. Retry sends the same receipt and never posts it twice.";
+    const keyOf = (n: number) => post.mock.calls[n][2].headers["Idempotency-Key"];
+
+    it.each([401, 429])(
+      "a %i keeps the lock and the key (only 400/409 rotate it)",
+      async (status) => {
+        post.mockRejectedValueOnce({ response: { status } }).mockResolvedValueOnce({ data: {} });
+        show();
+        fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+        expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+        await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+        expect(keyOf(1)).toBe(keyOf(0));
+        expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1]);
+      },
+    );
+
+    it("while locked the leave guard warns the receipt may already be saved (fixed copy)", async () => {
+      leaveArgs.length = 0;
+      post.mockRejectedValueOnce(new Error("timeout"));
+      show();
+      expect(leaveArgs.at(-1).warning).toBeUndefined();
+      fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+      await screen.findByText(LOCKED);
+      const last = leaveArgs.at(-1);
+      expect(last.warning.description).toMatch(/may already be saved/i);
+      // held even if nothing was typed: the guard value changes when the lock starts
+      expect(JSON.stringify(last.value)).not.toBe(JSON.stringify(leaveArgs[0].value));
+    });
+
+    it("while the post-failure refetch runs, Retry reads Checking…", async () => {
+      post.mockRejectedValueOnce(new Error("timeout"));
+      let release: (v: unknown) => void = () => {};
+      refetch.mockImplementationOnce(() => new Promise((r) => (release = r)));
+      show();
+      fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+      const busy = await screen.findByRole("button", { name: "Checking…" });
+      expect(busy).toBeDisabled();
+      release({ data: po });
+      expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    });
   });
 });
