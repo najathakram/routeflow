@@ -256,7 +256,10 @@ const LOCKED_CHECKS: Record<string, Check[]> = {
     ["the INVOICE title", (t) => has(t, "INVOICE")],
     ["the invoice number", (t) => has(t, "INV-9001")],
     ["the invoice date", (t) => startsWith(t, "Invoice Date: ")],
-    ["the status stamp", (t) => has(t, "SENT")],
+    [
+      "the status stamp (W-1470: the staff words)",
+      (t) => pdfTexts(t).some((x) => /^(Sent|Partial)( · |$)/.test(x)),
+    ],
   ],
   lineItems: [
     [

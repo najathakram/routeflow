@@ -22,6 +22,7 @@ import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicate
 import { pdfTermsView } from "./invoice-pdf-terms";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { planPdfSections } from "./invoice-pdf-sections";
+import { pdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -30,6 +31,10 @@ export interface InvoicePdfData {
   id: string;
   invoiceNumber: string;
   status: string;
+  /** W-1470 PR-B: the server's balance and overdue rule (`classifyInvoiceBalance`) and the tenant's day; the badge reads them, never works out lateness. Absent = the stored status's own word. */
+  balanceDue?: number | null;
+  isOverdue?: boolean | null;
+  tenantDay?: string | null;
   /** Row 401: the paid-at-sale rule reads the invoice's creation instant, the order's `counterSale` and each payment's. */
   createdAt?: Date | string | null;
   order?: { counterSale?: boolean | null } | null;
@@ -436,34 +441,30 @@ function buildStyles(primary: string, navy: string) {
 
 function StatusBadge({
   status,
+  total,
+  balanceDue,
+  isOverdue,
+  dueDate,
+  tenantDay,
   styles,
 }: {
   status: string;
+  total: number;
+  balanceDue?: number | null;
+  isOverdue?: boolean | null;
+  dueDate?: string | null;
+  tenantDay?: string | null;
   styles: ReturnType<typeof buildStyles>;
 }) {
-  let bg = LIGHT_GRAY;
-  let color = GRAY;
-  const label = status;
-  if (status === "PAID") {
-    bg = "#dcfce7";
-    color = SUCCESS;
-  }
-  if (status === "PARTIAL") {
-    bg = "#fef3c7";
-    color = WARNING;
-  }
-  if (status === "OVERDUE") {
-    bg = "#fee2e2";
-    color = DANGER;
-  }
-  if (status === "VOID") {
-    bg = "#f1f5f9";
-    color = GRAY;
-  }
-  if (status === "WRITTEN_OFF") {
-    bg = "#f5f5f4";
-    color = "#78716c";
-  }
+  // W-1470 PR-B: the staff screens' words and tone (invoice-pdf-status.ts), never the raw enum.
+  const { label, bg, color } = pdfStatusBadge({
+    status,
+    total,
+    balanceDue,
+    isOverdue,
+    dueDate,
+    tenantDay,
+  });
   return (
     <View style={[styles.badge, { backgroundColor: bg }]}>
       <Text style={{ color, fontSize: 8, fontFamily: "Helvetica-Bold" }}>{label}</Text>
@@ -649,7 +650,17 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                   <Text style={[styles.docBadgeText, { color: SUCCESS }]}>FINAL</Text>
                 </View>
               ) : null}
-              {show.statusBadge ? <StatusBadge status={invoice.status} styles={styles} /> : null}
+              {show.statusBadge ? (
+                <StatusBadge
+                  status={invoice.status}
+                  total={toNum(invoice.total)}
+                  balanceDue={invoice.balanceDue}
+                  isOverdue={invoice.isOverdue}
+                  dueDate={invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null}
+                  tenantDay={invoice.tenantDay}
+                  styles={styles}
+                />
+              ) : null}
             </View>
           </View>
 
