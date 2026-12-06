@@ -55,7 +55,7 @@ const html = (over: Record<string, unknown>) =>
 
 describe("W-1485 PR-2c: category sections in the invoice email", () => {
   it("prints a heading per category, in first-seen order, with a subtotal that reconciles", () => {
-    const { html: h, text } = html({ lineGrouping: "category", storedSubtotal: 21.5 });
+    const { html: h, text } = html({ sectionGrouping: "category", storedSubtotal: 21.5 });
     expect(h.indexOf("Beverages")).toBeLessThan(h.indexOf("Sample Cola"));
     expect(h.indexOf("Sample Juice")).toBeLessThan(h.indexOf("Snacks"));
     expect(h).toContain("Beverages subtotal");
@@ -66,7 +66,7 @@ describe("W-1485 PR-2c: category sections in the invoice email", () => {
   });
 
   it("prints headings but no section totals when they do not sum to the stored subtotal", () => {
-    const { html: h, text } = html({ lineGrouping: "category", storedSubtotal: 99 });
+    const { html: h, text } = html({ sectionGrouping: "category", storedSubtotal: 99 });
     expect(h).toContain("Beverages");
     expect(h).not.toContain("subtotal");
     expect(text).not.toContain("subtotal");
@@ -75,14 +75,14 @@ describe("W-1485 PR-2c: category sections in the invoice email", () => {
   it.each([null, undefined, -21.5])(
     "a stored subtotal of %s prints no section totals",
     (stored) => {
-      const { html: h } = html({ lineGrouping: "category", storedSubtotal: stored });
+      const { html: h } = html({ sectionGrouping: "category", storedSubtotal: stored });
       expect(h).toContain("Beverages");
       expect(h).not.toContain("subtotal");
     },
   );
 
   it("an ungrouped invoice renders exactly as before (no headings, no subtotals)", () => {
-    const { html: h, text } = html({ lineGrouping: null, storedSubtotal: 21.5 });
+    const { html: h, text } = html({ sectionGrouping: null, storedSubtotal: 21.5 });
     expect(h).not.toContain("Beverages subtotal");
     expect(h).not.toContain("Snacks");
     expect(text).not.toContain("subtotal");
@@ -90,7 +90,7 @@ describe("W-1485 PR-2c: category sections in the invoice email", () => {
 
   it("a blank label lands in a trailing 'Other items' section; titles are HTML-escaped", () => {
     const { html: h } = html({
-      lineGrouping: "category",
+      sectionGrouping: "category",
       storedSubtotal: 3,
       items: [line("Sample Fee", 1, null), line("Sample Tea", 2, "<b>Hot</b>")],
     });
@@ -100,7 +100,11 @@ describe("W-1485 PR-2c: category sections in the invoice email", () => {
   });
 
   it("a reminder renders the same sections", () => {
-    const { html: h } = html({ lineGrouping: "category", storedSubtotal: 21.5, isReminder: true });
+    const { html: h } = html({
+      sectionGrouping: "category",
+      storedSubtotal: 21.5,
+      isReminder: true,
+    });
     expect(h).toContain("Payment Reminder");
     expect(h).toContain("Beverages subtotal");
   });
@@ -139,9 +143,9 @@ describe("W-1485 PR-2c: the invoice and reminder payloads carry the grouping fac
   it.each([
     ["invoice", () => buildInvoiceEmailPayload(inv, ctx)],
     ["reminder", () => buildReminderEmailPayload(inv, ctx)],
-  ])("%s payload: lineGrouping, storedSubtotal and each line's label", (_n, build) => {
+  ])("%s payload: sectionGrouping, storedSubtotal and each line's label", (_n, build) => {
     const p: any = build();
-    expect(p.lineGrouping).toBe("category");
+    expect(p.sectionGrouping).toBe("category");
     expect(p.storedSubtotal).toBe(21.5);
     expect(p.items[0].productCategoryLabel).toBe("Beverages");
   });
@@ -155,13 +159,17 @@ describe("W-1485 PR-2c: the invoice and reminder payloads carry the grouping fac
 
 describe("W-1485 PR-2c review fixes", () => {
   it("hideSectionSubtotals drops the subtotal rows (html and text) but keeps headings and lines, like the PDF", () => {
-    const on = html({ lineGrouping: "category", storedSubtotal: 21.5, hideSectionSubtotals: true });
+    const on = html({
+      sectionGrouping: "category",
+      storedSubtotal: 21.5,
+      hideSectionSubtotals: true,
+    });
     expect(on.html).toContain("Beverages");
     expect(on.html).toContain("Sample Cola");
     expect(on.html).not.toContain("subtotal");
     expect(on.text).not.toContain("subtotal");
     const rem = html({
-      lineGrouping: "category",
+      sectionGrouping: "category",
       storedSubtotal: 21.5,
       hideSectionSubtotals: true,
       isReminder: true,
@@ -169,7 +177,7 @@ describe("W-1485 PR-2c review fixes", () => {
     expect(rem.html).not.toContain("subtotal");
     expect(rem.text).not.toContain("subtotal");
     expect(
-      html({ lineGrouping: "category", storedSubtotal: 21.5, hideSectionSubtotals: false }).html,
+      html({ sectionGrouping: "category", storedSubtotal: 21.5, hideSectionSubtotals: false }).html,
     ).toContain("Beverages subtotal");
   });
 
@@ -210,7 +218,7 @@ describe("W-1485 PR-2c review fixes", () => {
       line("Sample Manual", 2, null),
       line("Sample Cola", 12, "Beverages"),
     ];
-    const { html: h, text } = html({ lineGrouping: "category", storedSubtotal: 17, items });
+    const { html: h, text } = html({ sectionGrouping: "category", storedSubtotal: 17, items });
     expect(h.indexOf("Sample Manual")).toBeLessThan(h.indexOf("Sample Fee"));
     expect(text.indexOf("Sample Manual")).toBeLessThan(text.indexOf("Sample Fee"));
     const inv = {
@@ -287,7 +295,7 @@ describe("W-1485 PR-2c review fixes", () => {
     // with the new fields absent, and with them present but grouping off and labels set
     for (const extra of [
       {},
-      { lineGrouping: null, storedSubtotal: 31.5, hideSectionSubtotals: true },
+      { sectionGrouping: null, storedSubtotal: 31.5, hideSectionSubtotals: true },
     ]) {
       const withLabels = {
         ...params,

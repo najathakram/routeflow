@@ -52,7 +52,7 @@ function emailGroupingFields(inv: any) {
   const raw = inv.subtotal;
   const stored = raw == null || String(raw).trim() === "" ? null : Number(raw);
   return {
-    lineGrouping: (inv.lineGrouping ?? null) as string | null,
+    sectionGrouping: (inv.lineGrouping ?? null) as string | null,
     storedSubtotal: stored != null && Number.isFinite(stored) ? stored : null,
   };
 }

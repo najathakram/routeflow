@@ -1203,7 +1203,7 @@ export class EmailService {
       productCategoryLabel?: string | null;
     }[];
     /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
-    lineGrouping?: string | null;
+    sectionGrouping?: string | null;
     storedSubtotal?: number | null;
     /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
     hideSectionSubtotals?: boolean;
@@ -2143,7 +2143,7 @@ export class EmailService {
         productCategoryLabel?: string | null;
       }[];
       /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
-      lineGrouping?: string | null;
+      sectionGrouping?: string | null;
       storedSubtotal?: number | null;
       /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
       hideSectionSubtotals?: boolean;
@@ -2190,7 +2190,7 @@ export class EmailService {
       "padding:8px 12px;border-bottom:1px solid #f0f0f0;font-size:14px;color:#1D2A3D;font-weight:600;";
     const itemRows = emailSectionParts(
       params.items,
-      params.lineGrouping,
+      params.sectionGrouping,
       params.storedSubtotal,
       !!params.hideSectionSubtotals,
     )
@@ -2440,7 +2440,7 @@ export class EmailService {
     bodyText.push(
       emailSectionParts(
         params.items,
-        params.lineGrouping,
+        params.sectionGrouping,
         params.storedSubtotal,
         !!params.hideSectionSubtotals,
       )

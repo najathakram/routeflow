@@ -20,13 +20,13 @@ export type EmailSectionPart<T> =
 /** The rows to print, in order. An ungrouped invoice is just its lines (rendered exactly as before). */
 export function emailSectionParts<T extends SectionLine>(
   items: readonly T[],
-  lineGrouping: string | null | undefined,
+  sectionGrouping: string | null | undefined,
   storedSubtotal: number | null | undefined,
   hideSubtotals = false,
 ): EmailSectionPart<T>[] {
   // null or negative stored subtotal: no totals (the #5169 rule; the PDF follows once #5169 lands): NaN makes `planPdfSections` print headings only
   const stored = storedSubtotal == null || !(storedSubtotal >= 0) ? Number.NaN : storedSubtotal;
-  const plan = planPdfSections(items, lineGrouping, stored);
+  const plan = planPdfSections(items, sectionGrouping, stored);
   if (!plan) return items.map((item) => ({ kind: "line", item }));
   return plan.sections.flatMap((s) => [
     { kind: "heading" as const, title: s.title },
