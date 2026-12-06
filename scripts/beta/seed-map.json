@@ -1,5 +1,20 @@
 {
   "invoice.fixture": { "path": "/invoices", "search": "E2E-FIX-INV-001", "field": "invoiceNumber" },
+  "invoice.grouped": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-GROUPED",
+    "field": "invoiceNumber"
+  },
+  "invoice.creditOnly": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-CREDIT",
+    "field": "invoiceNumber"
+  },
+  "invoice.singleCategory": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-ONECAT",
+    "field": "invoiceNumber"
+  },
   "customer.fixture": {
     "path": "/customers",
     "search": "E2E Fixture Cafe One",

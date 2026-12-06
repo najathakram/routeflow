@@ -39,4 +39,33 @@ describe("invoiceLineSections", () => {
     invoiceLineSections(items, "category");
     expect(items).toEqual(copy);
   });
+
+  it("adds a subtotal row after each section when the stored subtotal reconciles", () => {
+    const items = [
+      { ...line("i0", "Beverages"), subtotal: 10.1 },
+      { ...line("i1", "Snacks"), subtotal: 5 },
+      { ...line("i2", "Beverages"), subtotal: -2.1 },
+    ];
+    const rows = invoiceLineSections(items, "category", "13.00");
+    expect(rows?.filter((r) => r.kind === "subtotal")).toEqual([
+      { kind: "subtotal", label: "Beverages", total: 8 },
+      { kind: "subtotal", label: "Snacks", total: 5 },
+    ]);
+    expect(rows?.map((r) => r.kind)).toEqual([
+      "heading",
+      "item",
+      "item",
+      "subtotal",
+      "heading",
+      "item",
+      "subtotal",
+    ]);
+  });
+
+  it("prints no subtotal rows when the totals do not sum to the stored subtotal", () => {
+    const items = [{ ...line("i0", "Beverages"), subtotal: 10 }];
+    const rows = invoiceLineSections(items, "category", "10.50");
+    expect(rows?.some((r) => r.kind === "subtotal")).toBe(false);
+    expect(rows?.[0]).toEqual({ kind: "heading", label: "Beverages" });
+  });
 });
