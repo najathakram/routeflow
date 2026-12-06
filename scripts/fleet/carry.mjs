@@ -18,16 +18,18 @@ import { readsAt, readVerdictComments } from "./verdicts.mjs";
 export const TRAILER = /^Bookkeeping-Follow-Up:\s*pending\s*$/im;
 
 /**
- * A FAIL at ANY sha that comes after the newest PASS at `from` (verdicts oldest first). Such a FAIL means the code
- * reviewed at `from` was later rejected somewhere, so the PASS must not be repeated. Returns the FAIL or null.
+ * The FAIL verdicts that are still standing: for every seat that ever posted on the PR, its LATEST verdict by
+ * comment time (any sha; list order breaks ties and stands in when there is no time). A seat that FAILed and later
+ * PASSed is fine; any seat whose latest is a FAIL refuses a carry.
  */
-export function newerFail(verdicts, from) {
-  let lastPass = -1;
+export function standingFails(verdicts) {
+  const t = (v) => Date.parse(v.at) || 0;
+  const latest = new Map();
   verdicts.forEach((v, i) => {
-    if (v.sha === from && v.verdict === "PASS") lastPass = i;
+    const cur = latest.get(v.seat);
+    if (!cur || t(v) > t(cur.v) || (t(v) === t(cur.v) && i > cur.i)) latest.set(v.seat, { v, i });
   });
-  if (lastPass < 0) return null;
-  return verdicts.slice(lastPass + 1).find((v) => v.verdict === "FAIL") ?? null;
+  return [...latest.values()].map((x) => x.v).filter((v) => v.verdict === "FAIL");
 }
 
 /** Pure rules. Returns { ok, why, passes }. verdicts: parsed comments for the PR, oldest first. */
@@ -40,11 +42,8 @@ export function evaluateCarry({ from, head, verdicts, diffEmpty, message }) {
   if (at.fails.length)
     return no(`FAIL at ${from.slice(0, 10)} by ${at.fails.map((v) => v.seat).join(", ")}`);
   if (!at.passes.length) return no(`no PASS verdict at ${from.slice(0, 10)}`);
-  const nf = newerFail(verdicts, from);
-  if (nf)
-    return no(
-      `FAIL at ${nf.sha.slice(0, 10)} by ${nf.seat} is newer than the PASS at ${from.slice(0, 10)}`,
-    );
+  const nf = standingFails(verdicts)[0];
+  if (nf) return no(`seat ${nf.seat} has a standing FAIL at ${nf.sha.slice(0, 10)}`);
   if (!diffEmpty) return no("diff of the PR's own files between --from and head is not empty");
   if (!TRAILER.test(String(message ?? "")))
     return no("head commit has no Bookkeeping-Follow-Up: pending trailer");

@@ -8,7 +8,7 @@
 // Need: tier 2 (tooling, trusted classifier) one read, any other tier two (read-rule.mjs marksNeeded upper bound).
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { checkCarry, newerFail } from "./carry.mjs";
+import { checkCarry, standingFails } from "./carry.mjs";
 import { ghRun, loadConfig } from "./lib.mjs";
 import { multiVerdictComments, readsAt, readVerdictComments } from "./verdicts.mjs";
 
@@ -111,11 +111,11 @@ export function rowFor({ gh, repo, entry, carryCheck }) {
             !readsAt(verdicts, x.sha).fails.length,
         );
       row.from = old ? old.sha : null;
-      const nf = row.from ? newerFail(verdicts, row.from) : null;
+      const nf = row.from ? standingFails(verdicts)[0] : null;
       row.carry = nf
         ? {
             ok: false,
-            why: `FAIL at ${nf.sha.slice(0, 10)} is newer than the PASS at ${row.from.slice(0, 10)}`,
+            why: `seat ${nf.seat} has a standing FAIL at ${nf.sha.slice(0, 10)}`,
           }
         : row.from
           ? carryCheck({ pr: entry.pr, from: row.from })
