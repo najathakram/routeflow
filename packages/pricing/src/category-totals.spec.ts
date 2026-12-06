@@ -1,6 +1,7 @@
 import { categoryTotals, type TotalableLine } from "./category-totals";
 import { groupInvoiceLines, OTHER_ITEMS_TITLE } from "./invoice-line-groups";
 import { sumInvoiceTotals } from "./invoice-totals";
+import { roundMoney } from "./pricing";
 
 /**
  * B3: `categoryTotals` sums each `groupInvoiceLines` section's STORED line subtotals in integer cents (pre tax, pre levy).
@@ -14,7 +15,7 @@ const l = (
   systemKind?: string | null,
 ): L => ({ id, productCategoryLabel: label, subtotal, systemKind });
 const sumOf = (rows: Array<{ subtotal: number }> | null) =>
-  Math.round((rows ?? []).reduce((s, r) => s + r.subtotal * 100, 0)) / 100;
+  roundMoney((rows ?? []).reduce((s, r) => s + r.subtotal, 0));
 
 describe("categoryTotals", () => {
   it("returns null for null/undefined/non-category grouping", () => {
@@ -64,6 +65,18 @@ describe("categoryTotals", () => {
       "category",
     );
     expect(out?.map((t) => t.subtotal)).toEqual([5.75, -2.5]);
+  });
+
+  it("a negative line in Other items reduces that section; sub-cent float drift rounds to the cent", () => {
+    const out = categoryTotals(
+      [l("a", "Snacks", 0.1), l("b", "Snacks", 0.2), l("c", null, 3), l("d", undefined, -4.5)],
+      "category",
+    );
+    expect(out?.map((t) => [t.title, t.subtotal])).toEqual([
+      ["Snacks", 0.3],
+      [OTHER_ITEMS_TITLE, -1.5],
+    ]);
+    expect(sumOf(out)).toBe(-1.2);
   });
 
   it("sum of section totals equals sumInvoiceTotals subtotal", () => {
