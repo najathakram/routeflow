@@ -204,6 +204,26 @@ describe("DueAlertService", () => {
     ]);
   });
 
+  it("an operator denied FINANCE gets no digest; an admin and a finance operator do", async () => {
+    const { svc, email } = make({
+      users: [
+        { id: "u1", email: "boss@acme.test", role: "TENANT_ADMIN", deniedPermissionGroups: [] },
+        { id: "u2", email: "ops@acme.test", role: "OPERATOR", deniedPermissionGroups: ["FINANCE"] },
+        {
+          id: "u3",
+          email: "fin@acme.test",
+          role: "OPERATOR",
+          deniedPermissionGroups: ["BAD_DEBT"],
+        },
+      ],
+    });
+    await svc.sendDueAlerts(AT_SEVEN_LOCAL);
+    expect(email.sendInvoiceDueDigest.mock.calls.map((c: any[]) => c[0].to)).toEqual([
+      "boss@acme.test",
+      "fin@acme.test",
+    ]);
+  });
+
   it("one tenant failing never stops the next tenant", async () => {
     const { svc, email, policies } = make({
       tenants: [

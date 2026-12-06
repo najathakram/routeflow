@@ -11,6 +11,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { readReceivables } from "../receivables/receivables-reader";
 import { RECORD_KEEPING_EXCLUDED_STATUSES } from "../tenant/tenant-automation";
 import { TenantContextService } from "../tenant/tenant-context.service";
+import { groupsFromDenied } from "../auth/permissions/operator-permissions.service";
 import { dedupeMailboxes, digestRecipientWhere } from "../inventory/low-stock-digest-rules";
 import {
   DUE_ALERT_OFFSETS,
@@ -133,14 +134,19 @@ export class DueAlertService {
     }
   }
 
-  /** Active admins and operators with an email, minus an explicit opt-out; one mailbox once (the low-stock rule). */
+  /** Active admins and operators with an email (an operator needs the FINANCE group), minus an explicit opt-out; one mailbox once (the low-stock rule). */
   private async recipients(tenantId: string): Promise<{ email: string }[]> {
     const db = this.prisma.forTenant();
     const users = await db.user.findMany({
       where: digestRecipientWhere(tenantId),
-      select: { id: true, email: true },
+      select: { id: true, email: true, role: true, deniedPermissionGroups: true },
     });
-    const withEmail = users.filter((u) => u.email);
+    // The digest carries balances: an operator denied FINANCE gets none (admins hold every group).
+    const withEmail = users.filter(
+      (u) =>
+        u.email &&
+        (u.role !== "OPERATOR" || groupsFromDenied(u.deniedPermissionGroups).includes("FINANCE")),
+    );
     if (!withEmail.length) return [];
     const optOuts = await db.userPreference.findMany({
       where: {

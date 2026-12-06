@@ -1,4 +1,4 @@
-import { calendarDateFromIso } from "../common/calendar-date";
+import { signedDaysAfter } from "../common/calendar-date";
 import type { ReceivableRow } from "../receivables/receivables-reader";
 
 /**
@@ -25,10 +25,7 @@ export const DUE_DIGEST_ENTITY_TYPE = "DUE_DIGEST_DAY";
 
 /** Signed whole calendar days from the due day to the tenant's today (3 days before due = -3, 7 late = 7). */
 export function daysFromDue(todayDay: string, dueDate: Date | string): number {
-  const due = calendarDateFromIso(dueDate);
-  return Math.round(
-    (Date.parse(`${todayDay}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000,
-  );
+  return signedDaysAfter(todayDay, dueDate) ?? 0;
 }
 
 export function isDueAlertPreset(v: unknown): v is DueAlertPreset {
