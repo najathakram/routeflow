@@ -51,53 +51,72 @@ describe("record kit pins", () => {
   });
   /**
    * Class pin (W-1502 PR1): a screen with dirty state must ask before leaving. The scan reads every non-test .tsx under
-   * app/ and components/, strips line and block comments (so a word in a comment never counts),
-   * and treats any remaining identifier containing "dirty" (isDirty, dirty, setDirty, formDirty) as dirty state.
-   * Such a file must use useRecordLeaveGuard, unless it is on the allow-list below (not migrated yet).
+   * app/ and components/, strips comments AND string/template text (only identifiers in code count; a `${...}` inside a
+   * template stays, it is code), and treats any remaining identifier containing "dirty" (isDirty, dirty, setDirty,
+   * formDirty) as dirty state. Such a file must use useRecordLeaveGuard or useDraftEditLeaveGuard (the product Details
+   * form's guard), unless it is on the allow-list below. Every allow-list reason must be true: "unguarded: ..., tracked
+   * W-1502 PR3" is a real gap; the others say why the file holds no unsaved screen state or already has its own guard.
    */
-  const OWN_GUARD =
-    "has its own leave guard (useDraftEditLeaveGuard / edit-leave-guard); migrate when touched";
-  const DRAFT_HOST =
-    "a draft-host child of the product price window, which owns the ask; migrate when touched";
-  const NOT_A_SCREEN =
-    "dirty is a prop, mask or helper here, not unsaved screen state; migrate when touched";
+  const GUARD = /\b(useRecordLeaveGuard|useDraftEditLeaveGuard)\b/;
+  const stripNonCode = (src: string) =>
+    src.replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g,
+      (m) => {
+        if (m.startsWith("/")) return "";
+        if (m.startsWith("`")) return (m.match(/\$\{[^}]*\}/g) ?? []).join(" ");
+        return '""';
+      },
+    );
+  const hasDirtyState = (src: string) => /dirty/i.test(stripNonCode(src));
+  const isGuarded = (src: string) => GUARD.test(stripNonCode(src));
+
+  const UNGUARDED = (why: string) => `unguarded: ${why}, tracked W-1502 PR3`;
+  const PRICE_DRAFT_READER =
+    "reads the price draft's dirty flag to disable or label a control; the edit is held elsewhere, so nothing to guard here";
   const UNGUARDED_ALLOW: Record<string, string> = {
-    // named in the W-1502 brief
-    "app/(dashboard)/orders/[id]/edit-leave-guard.tsx":
-      "the older per-page guard itself; it keeps its own",
-    "app/(dashboard)/settings/_components/InvoiceCcCard.tsx":
-      "not migrated yet; migrate when touched",
-    "app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx":
-      "not migrated yet; migrate when touched",
-    // found by the scan; each says why it is not guarded yet
-    "app/(dashboard)/orders/[id]/page.tsx": OWN_GUARD,
-    "app/(dashboard)/orders/_components/CounterDayClose.tsx":
-      "asks Keep or Discard itself on dismissal; migrate when touched",
+    "app/(dashboard)/orders/[id]/page.tsx":
+      "guarded by its own useOrderEditLeaveGuard (edit-leave-guard.tsx), not the kit",
+    "app/(dashboard)/settings/_components/InvoiceCcCard.tsx": UNGUARDED(
+      "draft CC rows and the automatic-sends choice are lost to a link or tab close",
+    ),
+    "app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx": UNGUARDED(
+      "edited notification settings are lost to a link or tab close",
+    ),
+    "app/(dashboard)/orders/_components/CounterDayClose.tsx": UNGUARDED(
+      "asks Keep or Discard when the modal is dismissed, but not for a link, Back or a tab close",
+    ),
     "app/(dashboard)/customers/_components/CustomerFormModal.tsx":
-      "a modal (react-hook-form shouldDirty); migrate when touched",
-    "app/(dashboard)/products/[id]/ProductPricingV2.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/ProductUnitsCard.tsx":
-      "the product page's own guard covers it; migrate when touched",
-    "app/(dashboard)/products/[id]/units-v2/confirm/SaveStatusLine.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/units-v2/edit/PriceEditBar.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/units-v2/structure/UnitStructure.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/units-v2/structure/UnitsBesideGrid.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/units-v2/units/AddUnitPanel.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/units-v2/units/RemoveUnitConfirm.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/units-v2/units/ResetToAutoPanel.tsx": DRAFT_HOST,
-    "app/(dashboard)/products/[id]/units-v2/window/PriceEditWindow.tsx":
-      "a window that asks before a dirty close itself; migrate when touched",
-    "app/(dashboard)/settings/import/page.tsx": NOT_A_SCREEN,
-    "app/(dashboard)/settings/page.tsx":
-      "company settings form (dirtyFields mask); migrate when touched",
-    "app/(platform-admin)/admin/buyers/[id]/page.tsx":
-      "platform-admin buyer profile edit; migrate when touched",
-    "app/(platform-admin)/admin/plans/page.tsx":
-      "platform-admin plan price rows; migrate when touched",
-    "components/BatchItemReviewModal.tsx": "a modal with its own Save; migrate when touched",
+      "passes shouldDirty to setValue but never reads dirty state; no guard decision lives here",
+    "app/(dashboard)/products/[id]/ProductPricingV2.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/ProductUnitsCard.tsx": UNGUARDED(
+      "each unit row keeps its own Draft state, which the products page guard (editDraft only) does not watch",
+    ),
+    "app/(dashboard)/products/[id]/units-v2/confirm/SaveStatusLine.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/edit/PriceEditBar.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/structure/UnitStructure.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/structure/UnitsBesideGrid.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/units/AddUnitPanel.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/units/RemoveUnitConfirm.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/units/ResetToAutoPanel.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/window/PriceEditWindow.tsx": UNGUARDED(
+      "asks before a dirty close of the window, but not for a link, Back or a tab close",
+    ),
+    "app/(dashboard)/settings/import/page.tsx": UNGUARDED(
+      "per-row numbering drafts (prefix, next number, padding) are lost to a link or tab close",
+    ),
+    "app/(dashboard)/settings/page.tsx": UNGUARDED(
+      "the company settings form (react-hook-form dirtyFields) is lost to a link or tab close",
+    ),
+    "app/(platform-admin)/admin/buyers/[id]/page.tsx": UNGUARDED(
+      "the buyer profile edit is lost to a link or tab close",
+    ),
+    "app/(platform-admin)/admin/plans/page.tsx": UNGUARDED(
+      "edited plan price rows are lost to a link or tab close",
+    ),
+    "components/BatchItemReviewModal.tsx": UNGUARDED(
+      "edited batch lines and supplier in the modal are lost to a link or tab close",
+    ),
   };
-  const stripComments = (src: string) =>
-    src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
   const listTsx = (dir: string, out: string[] = []) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === ".next") continue;
@@ -110,11 +129,11 @@ describe("record kit pins", () => {
     return out;
   };
 
-  it("every screen with dirty state uses useRecordLeaveGuard, or is on the commented allow-list", () => {
+  it("every screen with dirty state is guarded (useRecordLeaveGuard or useDraftEditLeaveGuard), or on the allow-list", () => {
     const files = [...listTsx(path.join(web, "app")), ...listTsx(path.join(web, "components"))];
     const unguarded = files.filter((rel) => {
-      const code = stripComments(read(rel));
-      return /dirty/i.test(code) && !/\buseRecordLeaveGuard\b/.test(code);
+      const src = read(rel);
+      return hasDirtyState(src) && !isGuarded(src);
     });
     const unlisted = unguarded.filter((rel) => !(rel in UNGUARDED_ALLOW));
     expect(unlisted).toEqual([]);
@@ -122,7 +141,31 @@ describe("record kit pins", () => {
     expect(Object.keys(UNGUARDED_ALLOW).filter((rel) => !unguarded.includes(rel))).toEqual([]);
   });
 
-  it("the three W-1502 PR1 screens are wired to the guard", () => {
+  it("every allow-list reason is specific: a named gap tracked at W-1502 PR3, or why no guard is needed", () => {
+    for (const [rel, why] of Object.entries(UNGUARDED_ALLOW)) {
+      expect({ rel, vague: /migrate when touched/i.test(why) || why.length < 40 }).toEqual({
+        rel,
+        vague: false,
+      });
+      if (why.startsWith("unguarded:")) expect(why).toMatch(/, tracked W-1502 PR3$/);
+    }
+  });
+
+  it("the scan counts identifiers only, and either guard hook", () => {
+    // a word in a comment or in string and template text is not dirty state
+    expect(hasDirtyState("// dirty\n/* isDirty */ const a = \"dirty\"; const b = 'dirty';")).toBe(
+      false,
+    );
+    expect(hasDirtyState("const t = `the form is dirty`;")).toBe(false);
+    expect(hasDirtyState('const u = "http://x"; const dirty = true;')).toBe(true);
+    expect(hasDirtyState("const t = `${isDirty ? 1 : 2}`;")).toBe(true);
+    // either hook is a guard; one named only in a comment or a string is not
+    expect(isGuarded("const l = useDraftEditLeaveGuard('product', d, e, r, '/p');")).toBe(true);
+    expect(isGuarded("const l = useRecordLeaveGuard({ what: 'x' });")).toBe(true);
+    expect(isGuarded('// useRecordLeaveGuard\nconst s = "useDraftEditLeaveGuard";')).toBe(false);
+  });
+
+  it("the two W-1502 PR1 screens are wired to the guard", () => {
     for (const rel of [
       "app/(dashboard)/sales-agents/[id]/page.tsx",
       "app/(dashboard)/settings/_components/SidebarEditor.tsx",
@@ -131,5 +174,11 @@ describe("record kit pins", () => {
       expect(src).toMatch(/useRecordLeaveGuard\(\{/);
       expect(src).toMatch(/\{leave\.dialog\}/);
     }
+  });
+
+  it("the product Details form is guarded through useDraftEditLeaveGuard", () => {
+    const src = read("app/(dashboard)/products/[id]/page.tsx");
+    expect(isGuarded(src)).toBe(true);
+    expect(src).toMatch(/\{leaveGuard\.dialog\}/);
   });
 });
