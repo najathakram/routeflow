@@ -47,4 +47,5 @@ jobs:
         continue-on-error: true
         run: |
           npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund "jscpd@$(node -p "require('./package.json').devDependencies.jscpd")"
+          node --test scripts/ci/new-clones.integration.mjs # real jscpd; missing jscpd fails here
           node scripts/ci/new-clones.mjs --base origin/master

@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const JSCPD_JS = path.resolve(HERE, "..", "..", "node_modules", "jscpd", "run-jscpd.js");
+export const JSCPD_JS = path.resolve(HERE, "..", "..", "node_modules", "jscpd", "run-jscpd.js");
 
 export const MAX_ANNOTATIONS = 30;
 export const MAX_SUMMARY_ROWS = 200;
@@ -230,7 +230,7 @@ export function check({
       log(`::notice::${warnings.length - MAX_ANNOTATIONS} more new clones in the job summary`);
     return { warnings, note: "" };
   } catch (e) {
-    log(`::notice title=new-clones skipped::${esc(String(e?.message ?? e).slice(0, 400))}`);
+    log(`::warning title=new-clones did not run::${esc(String(e?.message ?? e).slice(0, 400))}`);
     return { warnings: [], note: `skipped: ${e?.message ?? e}` };
   }
 }
