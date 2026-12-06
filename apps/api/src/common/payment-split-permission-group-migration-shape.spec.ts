@@ -6,7 +6,7 @@ import { OperatorPermissionGroup } from "@prisma/client";
  * W-1469 H-4a (lead ruling 11-30 09:23Z), DB Sitting 2: the folder adds PAYMENT_SPLIT to "OperatorPermissionGroup" and nothing else.
  * Pins the SQL text, so a later edit cannot slip a use of the value (unsafe in the adding transaction) or a stamp into it.
  */
-const FOLDER = "20261201000400_payment_split_permission_group";
+const FOLDER = "20261202000150_payment_split_permission_group";
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
 const sql = readFileSync(join(MIGRATIONS_DIR, FOLDER, "migration.sql"), "utf8");
 const executable = sql
@@ -19,11 +19,11 @@ const statements = executable
   .filter(Boolean);
 
 describe("W-1469 H-4a PAYMENT_SPLIT migration folder", () => {
-  it("sorts after T3a-1 and H-4 (000100, 000300) and owns its timestamp", () => {
+  it("sorts after master's newest folder (20261202000100) and owns its timestamp", () => {
     const all = readdirSync(MIGRATIONS_DIR).filter((n) => n !== "migration_lock.toml");
     expect(FOLDER > "20261201000100_staff_roles_surface_layouts").toBe(true);
-    expect(FOLDER > "20261201000300").toBe(true);
-    expect(all.filter((n) => n.startsWith("20261201000400"))).toEqual([FOLDER]);
+    expect(FOLDER > "20261202000100").toBe(true);
+    expect(all.filter((n) => n.startsWith("20261202000150"))).toEqual([FOLDER]);
   });
 
   it("is exactly one bounded transaction holding the one ADD VALUE", () => {

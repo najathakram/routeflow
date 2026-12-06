@@ -11,7 +11,7 @@
 -- DEPLOY ORDER (L-184): Sitting 2, after 20261201000100 (it adds COUNTER, which this value follows) and 20261201000300. Fresh backup,
 -- `prod-migrate.mjs`, merge, then `schema-drift.mjs` exit 0.
 --
--- RECOVERY: `prisma migrate resolve --rolled-back 20261201000400_payment_split_permission_group` from apps/api (only for a FAILED
+-- RECOVERY: `prisma migrate resolve --rolled-back 20261202000150_payment_split_permission_group` from apps/api (only for a FAILED
 --   apply), then re-run. NEVER `--applied`. One retry.
 --
 -- ROLLBACK: none. An enum value cannot be dropped; it stays, unused and harmless.
