@@ -86,6 +86,7 @@ describeDb("PO detail read: expected charges, real Postgres", () => {
         tenantId: a.tenantId,
         supplierId: a.supplierId,
         status: "SENT",
+        totalAmount: "0",
       },
     });
     const mk = (over: Record<string, unknown>) =>
