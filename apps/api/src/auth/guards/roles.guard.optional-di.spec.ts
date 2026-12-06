@@ -3,6 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
 import { AppModule } from "../../app.module";
 import { OperatorPermissionsModule } from "../permissions/operator-permissions.module";
+import { OperatorPermissionsWriter } from "../permissions/operator-permissions-write";
 import { OperatorPermissionsService } from "../permissions/operator-permissions.service";
 import { RolesGuard } from "./roles.guard";
 
@@ -36,6 +37,8 @@ describe("RolesGuard permission service wiring", () => {
     })
       .overrideProvider(OperatorPermissionsService)
       .useValue(stub)
+      .overrideProvider(OperatorPermissionsWriter)
+      .useValue({})
       .compile();
     const guard = mod.select(UnrelatedFeatureModule).get(RolesGuard) as unknown as {
       permissions?: unknown;

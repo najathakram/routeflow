@@ -17,6 +17,7 @@
  *   railway run --service postgres node scripts/data-integrity-report.mjs
  *   node scripts/data-integrity-report.mjs                       # uses $DATABASE_URL
  *   node scripts/data-integrity-report.mjs --tenant <slug>      # single tenant
+ *   node scripts/data-integrity-report.mjs --tenant test --assert-test-tenant  # local:validate gate
  *   node scripts/data-integrity-report.mjs --verbose            # list offending IDs
  *
  * Connection: DATABASE_URL from the environment; when run via `railway run
@@ -43,6 +44,7 @@
  *     order-list-price-vs-tier-any (positive control) and f13-gate-state (rows = closed gates).
  *
  */
+import { createRequire } from "node:module";
 import pg from "pg";
 
 // W-1505: invoice payment sums count CONFIRMED payments only (F03: status PAID). A PENDING cheque
@@ -73,6 +75,21 @@ const TENANT_SLUG = tenantIdx >= 0 ? argv[tenantIdx + 1] : null;
 if (tenantIdx >= 0 && !TENANT_SLUG) {
   console.error("--tenant requires a slug argument");
   process.exit(2);
+}
+// W-1505: the local:validate gate pins the report to an approved test tenant. Refuses (exit 2) a run
+// with no --tenant or a non-test slug BEFORE any connection, so the gate can never read a live tenant.
+if (argv.includes("--assert-test-tenant")) {
+  if (!TENANT_SLUG) {
+    console.error("--assert-test-tenant requires --tenant <slug>");
+    process.exit(2);
+  }
+  try {
+    const { assertTestTenant } = createRequire(import.meta.url)("./lib/test-tenants.cjs");
+    assertTestTenant(TENANT_SLUG, "data-integrity-report --assert-test-tenant");
+  } catch (err) {
+    console.error(String(err?.message ?? err));
+    process.exit(2);
+  }
 }
 const VERBOSE_ID_LIMIT = 50;
 
@@ -131,7 +148,7 @@ const CHECKS = [
         SELECT "invoiceId", SUM(amount) AS paid
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
-      WHERE i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status <> 'VOID' ${t.replace(/x./g, "i.")}
         AND p.paid > i.total + 0.01`,
   },
   {
@@ -146,7 +163,7 @@ const CHECKS = [
         SELECT "invoiceId", SUM(amount) AS paid
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
-      WHERE i.status = 'PAID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status = 'PAID' ${t.replace(/x./g, "i.")}
         AND COALESCE(p.paid, 0) < i.total - 0.01`,
   },
   {
@@ -161,7 +178,7 @@ const CHECKS = [
         SELECT "invoiceId", SUM(amount) AS paid
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
-      WHERE i.status IN ('SENT','VIEWED','OVERDUE') ${t.replace(/x\./g, "i.")}
+      WHERE i.status IN ('SENT','VIEWED','OVERDUE') ${t.replace(/x./g, "i.")}
         AND p.paid > 0.01`,
   },
   {
@@ -224,7 +241,7 @@ const CHECKS = [
       SELECT i.id, i.total::float8 AS total,
              (i.subtotal - i.discount + i."taxAmount" + i."shippingFee")::float8 AS computed
       FROM "Invoice" i
-      WHERE i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status <> 'VOID' ${t.replace(/x./g, "i.")}
         AND abs(i.total - (i.subtotal - i.discount + i."taxAmount" + i."shippingFee")) > 0.02`,
   },
   {
@@ -237,7 +254,7 @@ const CHECKS = [
       JOIN (
         SELECT "invoiceId", SUM(subtotal) AS line_sum FROM "InvoiceItem" GROUP BY 1
       ) s ON s."invoiceId" = i.id
-      WHERE i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+      WHERE i.status <> 'VOID' ${t.replace(/x./g, "i.")}
         AND abs(i.subtotal - s.line_sum) > 0.02`,
   },
   {
@@ -479,6 +496,52 @@ const CHECKS = [
       ) p ON p."advancePaymentId" = x.id
       WHERE abs(x.balance - (x.amount - COALESCE(p.applied, 0))) > 0.01 ${t}`,
   },
+  // ── W-1505 PR1: balance and payment-group conservation ─────────────────────
+  {
+    name: "invoice-partial-status-drift",
+    severity: "high",
+    explain:
+      "status PARTIAL but confirmed payments are zero or already cover the total (status never recomputed)",
+    sql: (t) => `
+      SELECT i.id, i.total::float8 AS total, COALESCE(p.paid, 0)::float8 AS paid
+      FROM "Invoice" i
+      LEFT JOIN (
+        SELECT "invoiceId", SUM(amount) AS paid
+        FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
+      ) p ON p."invoiceId" = i.id
+      WHERE i.status = 'PARTIAL' ${t.replace(/x\./g, "i.")}
+        AND (COALESCE(p.paid, 0) <= 0 OR COALESCE(p.paid, 0) >= i.total - 0.001)`,
+  },
+  {
+    name: "payment-group-mixed-tenant",
+    severity: "critical",
+    explain:
+      "one paymentGroupId spans rows of more than one tenant (or a NULL tenant): a payment event leaked across tenants",
+    sql: (t) => `
+      SELECT g."paymentGroupId" AS id, COUNT(DISTINCT COALESCE(g."tenantId", '-'))::int AS tenants
+      FROM "InvoicePayment" g
+      WHERE g."paymentGroupId" IN (
+        SELECT x."paymentGroupId" FROM "InvoicePayment" x
+        WHERE x."paymentGroupId" IS NOT NULL ${t})
+      GROUP BY 1
+      HAVING COUNT(DISTINCT COALESCE(g."tenantId", '-')) > 1`,
+  },
+  {
+    name: "buyer-request-group-overapplied",
+    severity: "high",
+    explain:
+      "an APPROVED (cash) buyer payment request whose payment group applied more than the request amount (excess belongs on the wallet; a SETTLED card request records the charged amount, so it is not compared)",
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, s.applied::float8 AS applied
+      FROM "BuyerPaymentRequest" x
+      JOIN (
+        SELECT "paymentGroupId", SUM(amount) AS applied
+        FROM "InvoicePayment"
+        WHERE status <> 'VOID' AND "paymentGroupId" IS NOT NULL
+        GROUP BY 1
+      ) s ON s."paymentGroupId" = x."paymentGroupId"
+      WHERE x.status = 'APPROVED' AND s.applied > x.amount + 0.01 ${t}`,
+  },
   // ── Inventory ──────────────────────────────────────────────────────────────
   {
     name: "product-negative-stock",
@@ -521,7 +584,7 @@ const CHECKS = [
                ) AS prev
         FROM "Invoice" i
         JOIN "RecurringInvoice" r ON r.id = i."recurringInvoiceId"
-        WHERE i."recurringInvoiceId" IS NOT NULL AND i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
+        WHERE i."recurringInvoiceId" IS NOT NULL AND i.status <> 'VOID' ${t.replace(/x./g, "i.")}
       )
       SELECT id, extract(epoch FROM ("createdAt" - prev)) / 3600.0 AS hours_since_prev
       FROM inv
