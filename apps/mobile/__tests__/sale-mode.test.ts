@@ -9,6 +9,15 @@
  * by default while orders.create taxes the whole subtotal, so an
  * all-untaxed invoice under a non-zero tenant rate must be ineligible.
  */
+// W-989: this file pins the GATE's rules on LEGACY totals (case (e) leans on tax-on-gross), so the cutover is held dark here and
+// the result does not move with the clock. The PRE_TAX preview is pinned in discount-tax-base.test.ts and the pricing spec.
+jest.mock("@routeflow/pricing", () => ({
+  ...jest.requireActual("@routeflow/pricing"),
+  get DISCOUNT_PRE_TAX_FROM() {
+    return null;
+  },
+}));
+
 import { predictSaleInvoiceTotals, saleModeGate, type SaleGateInput } from "../lib/sale-mode";
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 

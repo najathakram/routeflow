@@ -2656,6 +2656,7 @@ export class InvoicesService {
 
   async findOne(id: string, user?: JwtPayload) {
     const inv = await this.prisma.forTenant().invoice.findUnique({
+      // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
       where: { id },
       include: {
         customer: {
@@ -4290,6 +4291,7 @@ export class InvoicesService {
     }
 
     return this.prisma.forTenant().invoice.findUnique({
+      // discount-source: exempt (a response read; no mode is derived from it)
       where: { id },
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });

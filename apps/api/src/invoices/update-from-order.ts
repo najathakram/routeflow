@@ -11,7 +11,7 @@ import type {
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { discountModeOf } from "../common/discount-tax-mode";
+import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { InvoicesService } from "./invoices.service";
 import { inOrderBillingTx } from "./order-billing-lock";
 import { findOutOfStepOrders } from "./out-of-step-finder";
@@ -169,7 +169,7 @@ export class UpdateFromOrderService {
     const deps = this.invoices.fromOrderDeps();
     const invoice = await tx.invoice.findUnique({
       where: { id },
-      include: { items: true, payments: true },
+      include: { items: true, payments: true, ...DISCOUNT_SOURCE_SELECT }, // W-989: editedItemsTotals reads the SOURCE mode
     });
     if (!invoice) throw new NotFoundException("Invoice not found");
     const orderId: string | null = invoice.orderId;
