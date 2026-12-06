@@ -1,4 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException } from "@nestjs/common"; // discount-source: exempt (takes discountBase from its caller; loads no document)
 import {
   assertMoneyInvariants,
   MoneyInvariantError,

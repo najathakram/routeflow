@@ -77,6 +77,12 @@ export class CreateSaleDto extends RestrictionAckDto {
   /** Only used when deliveredNow=false: issue (send) the draft invoice now instead of leaving it DRAFT. */
   @IsOptional() @IsBoolean() send?: boolean;
 
+  /**
+   * IF-1S.7 7a: an invoice-led business saves the sale as a DRAFT order + DRAFT invoice with NO stock moved; the finalize
+   * (invoice-first-sale.ts) takes the stock, delivers and sends. Ignored for any other business (the sale rings as before).
+   */
+  @IsOptional() @IsBoolean() asDraft?: boolean;
+
   /** Explicit invoice due date (ISO). Omitted → tenant default term (e.g. Net 30) applies. */
   @IsOptional() @IsDateString() dueDate?: string;
   /** Long-form Terms & Conditions text for the invoice. Omitted → tenant default applies. */
