@@ -65,9 +65,9 @@ describe("reconcilePoLines", () => {
     expect(r.rows[0].variance).toEqual({ qty: -10, value: -10, within: false });
     expect(r.totals.variance).toBe(-10);
   });
-  it("a variance within one cent is reported as zero", () => {
+  it("a variance within one cent keeps its exact cents, flagged within", () => {
     const r = row([po({ qtyReceived: 1, totalCost: null })], [bill({ qty: 1, unitCost: 1.01 })]);
-    expect([r.variance.value, r.variance.within, r.billed.value]).toEqual([0, true, 1.01]);
+    expect([r.variance.value, r.variance.within, r.billed.value]).toEqual([0.01, true, 1.01]);
   });
   it("a null or unknown product lands in notOnPo", () => {
     const r = rec(
@@ -83,5 +83,14 @@ describe("reconcilePoLines", () => {
       { productId: "zz", qty: 2, value: 6 },
     ]);
     expect(r.totals.billed).toBe(113);
+  });
+  it("totals.variance equals billed total - received total, notOnPo included", () => {
+    const p = [po({ productId: "a", qtyReceived: 3 }), po({ productId: "b", qtyReceived: 1 })];
+    const r = rec(p, [
+      bill({ productId: "a", qty: 2.5 }),
+      bill({ productId: "x", qty: 1, unitCost: 0.4 }),
+    ]);
+    expect(r.totals.variance).toBe(r.totals.billed - r.totals.received);
+    expect(r.totals.variance).toBe(-1.1);
   });
 });

@@ -8,8 +8,8 @@ import { computeLineSubtotal, roundMoney } from "./pricing";
  * W-1477 three-way match (PO vs received vs billed) per product. Pure: numbers or numeric strings in.
  * Groups by productId like the API gate (`po-bill-match.ts`); a product on 2+ PO lines is ONE row
  * (`poLineCount`). Null or unknown product bill lines go to `notOnPo`. Variance = billed - received in
- * INTEGER cents from two non-negative `toCents` values. One cent or less (PO_LINE_TOLERANCE) reports
- * value 0 with `within: true` (qty kept). Totals sum rounded line values; billed/variance add `notOnPo`.
+ * INTEGER cents from two non-negative `toCents` values and is never zeroed: `within: true` (one cent or
+ * less, PO_LINE_TOLERANCE) is a display flag only. Totals sum rounded line values; billed/variance add `notOnPo`.
  */
 type N = number | string;
 export interface ReconPoLine {
@@ -60,6 +60,7 @@ function receivedValue(l: ReconPoLine): number {
     qtyOrdered: num(l.qtyOrdered),
   });
   const [boxes, pieces] = [Math.floor(rcv / pack), rcv % pack];
+  // qty is required by the type and ignored when boxes/pieces are given
   return computeLineSubtotal({ unitPrice, qty: boxes, boxes, pieces, unitsPerBox: pack });
 }
 
@@ -99,8 +100,8 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
     const within = Math.abs(diff) <= TOLERANCE_CENTS;
     row.received.value = fromCents(rc);
     row.billed.value = fromCents(bc);
-    const value = within ? 0 : fromCents(diff);
-    row.variance = { qty: round3(row.billed.qty - row.received.qty), value, within };
+    const qty = round3(row.billed.qty - row.received.qty);
+    row.variance = { qty, value: fromCents(diff), within };
     t.ordered += toCents(row.ordered.value);
     t.received += rc;
     t.billed += bc;
