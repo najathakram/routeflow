@@ -121,7 +121,7 @@
 - `apps/api/src/orders/dto/update-fulfill-path.dto.ts`: `UpdateFulfillPathDto`
 - `apps/api/src/orders/dto/update-order-items.dto.ts`: `UpdateOrderItemsDto`
 - `apps/api/src/orders/dto/update-shipment.dto.ts`: `UpdateShipmentDto`
-- `apps/api/src/orders/edit-overpay-judge.ts`: `interface OverpayJudgeScope`, `assertEditCannotOverpay(deps, tx, orderId, scope)`, `assertNoWrittenOffInvoice(tx, orderId, namesLockedLine)`, `judgeEditTail(deps, tx, orderId, edit)`, `EditDryRun`, `interface EditInvoiceUpdate`, `invoiceUpdateOf(dto, svc, user?)`, `type EditTailInput`
+- `apps/api/src/orders/edit-overpay-judge.ts`: `interface OverpayJudgeScope`, `assertEditCannotOverpay(deps, tx, orderId, scope)`, `assertNoWrittenOffInvoice(tx, orderId, namesLockedLine)`, `judgeEditTail(deps, tx, orderId, edit)`, `EditDryRun`, `interface EditInvoiceUpdate`, `invoiceUpdateOf(dto, svc, user?)`, `type EditTailInput`, `assertNoCutBelowCredit(tx, tenantId, orderId, at)`
 - `apps/api/src/orders/edit-window.ts`: `BUYER_EDIT_CLOSED_STATUSES`, `buyerEditClosed(order, lines)`, `computeEditWindow(order, role, lines)`
 - `apps/api/src/orders/edited-line-qty.ts`: `resolveEditedLineQty(tx, li, item, warnSplit)`
 - `apps/api/src/orders/fold-target.ts`: `interface FoldTrio`, `type FoldTargetVerdict`, `foldTarget(existing, incoming)`, `loadLiveTrioByProduct(db, productIds)`, `liveTrioFor(product, category)`
