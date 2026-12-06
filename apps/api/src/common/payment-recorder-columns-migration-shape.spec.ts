@@ -7,7 +7,7 @@ import { PaymentRecordedVia } from "@prisma/client";
  * folder. No default, no back-fill, no index, no CHECK, and no second void-date column ("voidedAt" exists since
  * 20261122000100_void_date). Pins the SQL text.
  */
-const FOLDER = "20261201000300_payment_recorder_void_columns";
+const FOLDER = "20261206000200_payment_recorder_void_columns";
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
 const sql = readFileSync(join(MIGRATIONS_DIR, FOLDER, "migration.sql"), "utf8");
 const executable = sql
@@ -20,7 +20,7 @@ describe("W-1469 H-4 payment recorder and void columns migration folder", () => 
   it("sorts after the newest earlier migration and owns its timestamp", () => {
     const all = readdirSync(MIGRATIONS_DIR).filter((n) => n !== "migration_lock.toml");
     expect(FOLDER > "20261129000400_invoice_line_grouping").toBe(true);
-    expect(all.filter((n) => n.startsWith("20261201000300"))).toEqual([FOLDER]);
+    expect(all.filter((n) => n.startsWith("20261206000200"))).toEqual([FOLDER]);
   });
 
   it("is one bounded transaction", () => {

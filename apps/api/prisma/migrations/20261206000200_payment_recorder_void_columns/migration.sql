@@ -14,7 +14,7 @@
 -- Additive only. LOCK PROFILE: ONE transaction; a brief ACCESS EXCLUSIVE on "InvoicePayment" and "AdvancePayment" for
 -- metadata-only ADD COLUMNs (no rewrite, no scan). `SET LOCAL lock_timeout = '5s'` bounds each wait; a timeout rolls the
 -- whole file back (recorded FAILED; recover with `prisma migrate resolve --rolled-back
--- 20261201000300_payment_recorder_void_columns` from apps/api, then re-run; NEVER `--applied`).
+-- 20261206000200_payment_recorder_void_columns` from apps/api, then re-run; NEVER `--applied`).
 -- DEPLOY ORDER (L-184): the generated client selects every column, so merge only inside the sitting: fresh backup,
 -- `prod-migrate.mjs`, `schema-drift.mjs` exit 0, THEN merge.
 -- Rollback (nothing references the objects yet):
