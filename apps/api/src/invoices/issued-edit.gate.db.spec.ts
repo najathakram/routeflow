@@ -76,6 +76,10 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
     );
 
     const confirmed = await seed("confirmed", { status: "PARTIAL" });
+    // IF-2a: no row now means on, so this case (a confirmed payment refuses PAID) stores the opt-out.
+    await prisma.systemConfig.create({
+      data: { tenantId: confirmed.tenantId, key: "invoices.correctIssued", value: "false" },
+    });
     await prisma.invoicePayment.create({
       data: {
         invoiceId: confirmed.inv.id,
