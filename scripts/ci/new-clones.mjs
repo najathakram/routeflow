@@ -8,9 +8,11 @@
 // fingerprints by clone content, so a clone of code that is already cloned on the base can come back as old
 // (seen on 5.4.3), and it scans a second tree (2 min here against 2 s for one scan). A reported side must be a
 // TS/TSX file that is not ignored (migrations, specs, tests, e2e, code-map, generated).
-// Output: `::warning file=,line=::` annotations plus a job-summary table ($GITHUB_STEP_SUMMARY). WARNING ONLY: the
-// exit code is always 0, even when jscpd or git fails (then a `::notice::` says so). The owner flips it to
-// blocking later, with DESIGN_GATE_MODE.
+// Output: `::error file=,line=::` annotations plus a job-summary table ($GITHUB_STEP_SUMMARY). BLOCKING (owner
+// 2026-12-06, "Yes, make it block"): a new clone with no valid waiver exits 1. Waiver: a `Reuse-Waiver: <reason>`
+// trailer (reason of at least 15 characters) on any commit in the PR range, or a `Reuse-Waiver:` line in the PR body.
+// Every honoured waiver is appended to the audit log (<git dir>/skip-verify.log, or RF_AUDIT_LOG). When jscpd or git
+// itself fails the check fails OPEN (exit 0, a `::warning title=new-clones did not run::`): a broken tool is not a clone.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -107,21 +109,65 @@ export function newCloneWarnings(report, added) {
 
 const esc = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 
+export const WAIVER_MIN_CHARS = 15;
+export const WAIVER_HELP =
+  "To waive: add a `Reuse-Waiver: <why this copy is right, 15+ characters>` trailer to a commit in this PR, " +
+  "or a `Reuse-Waiver:` line to the PR body, then re-run the job.";
+
 export function annotation(w) {
   const msg =
     `${w.kind} clone (${w.tokens} tokens) of ${w.otherFile}:${w.otherLine}. ` +
-    `Reuse or extend the existing code, or say in the PR why not.`;
-  return `::warning file=${esc(w.file)},line=${w.line},endLine=${w.endLine},title=Possible reinvention::${esc(msg)}`;
+    `Reuse or extend the existing code. ${WAIVER_HELP}`;
+  return `::error file=${esc(w.file)},line=${w.line},endLine=${w.endLine},title=Reinvention blocked::${esc(msg)}`;
+}
+
+/** Valid `Reuse-Waiver:` reasons in a commit-message or PR-body text (one per line; 15+ characters after trim). */
+export function parseWaivers(text) {
+  const valid = [];
+  const rejected = [];
+  for (const m of String(text ?? "").matchAll(/^[ \t>*-]*Reuse-Waiver:[ \t]*(.*)$/gim)) {
+    const reason = m[1].trim();
+    (reason.length >= WAIVER_MIN_CHARS ? valid : rejected).push(reason);
+  }
+  return { valid, rejected };
+}
+
+/** Waivers from the commits in merge-base..HEAD plus an optional PR body. */
+export function collectWaivers({ cwd, base, prBody = "" }) {
+  const mb = git(cwd, ["merge-base", base, "HEAD"]);
+  const msgs = git(cwd, ["log", "--format=%B%x00", `${mb}..HEAD`]);
+  const a = parseWaivers(msgs);
+  const b = parseWaivers(prBody);
+  return { valid: [...a.valid, ...b.valid], rejected: [...a.rejected, ...b.rejected] };
+}
+
+/** Append one audit line per honoured waiver. Returns the log path, or "" when it could not be written. */
+export function logWaiver({ cwd, reasons, clones, logPath }) {
+  try {
+    const file =
+      logPath ||
+      process.env.RF_AUDIT_LOG ||
+      path.resolve(cwd, git(cwd, ["rev-parse", "--git-dir"]), "skip-verify.log");
+    const head = git(cwd, ["rev-parse", "--short", "HEAD"]);
+    const lines = reasons.map(
+      (r) =>
+        `${new Date().toISOString()} REUSE-WAIVER head=${head} clones=${clones} reason=${JSON.stringify(r)}`,
+    );
+    fs.appendFileSync(file, lines.join("\n") + "\n");
+    return file;
+  } catch {
+    return "";
+  }
 }
 
 export function summaryMarkdown(warnings) {
-  const lines = ["### Reuse check: new clones in this PR (warning only)", ""];
+  const lines = ["### Reuse check: new clones in this PR (blocking unless waived)", ""];
   if (warnings.length === 0) {
     lines.push("No new clones of existing code.");
     return lines.join("\n") + "\n";
   }
   lines.push(
-    `${warnings.length} new clone${warnings.length === 1 ? "" : "s"}. A clone is a copy of existing code, even with renamed names.`,
+    `${warnings.length} new clone${warnings.length === 1 ? "" : "s"}. A clone is a copy of existing code, even with renamed names. ${WAIVER_HELP}`,
     "",
     "| Where | Lines | Copy of | Kind | Tokens |",
     "| --- | --- | --- | --- | --- |",
@@ -136,7 +182,7 @@ export function summaryMarkdown(warnings) {
   return lines.join("\n") + "\n";
 }
 
-const git = (cwd, args) => {
+function git(cwd, args) {
   const r = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
@@ -146,7 +192,7 @@ const git = (cwd, args) => {
   if (r.error || r.status !== 0)
     throw new Error(`git ${args.join(" ")}: ${r.error?.message ?? r.stderr}`);
   return r.stdout.trim();
-};
+}
 
 /** Parse `git diff -U0` output into Map<file, Set<added line number>> for scannable files. */
 export function parseAddedLines(diff) {
@@ -237,12 +283,77 @@ export function check({
   }
 }
 
+/** The PR body: from the API when the job has a token (a re-run sees a body edited after the event), else PR_BODY. */
+function prBodyText() {
+  const { GH_TOKEN, GITHUB_REPOSITORY, PR_NUMBER } = process.env;
+  if (GH_TOKEN && GITHUB_REPOSITORY && PR_NUMBER) {
+    const r = spawnSync(
+      "gh",
+      ["api", `repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}`, "--jq", ".body"],
+      {
+        encoding: "utf8",
+      },
+    );
+    if (!r.error && r.status === 0) return r.stdout;
+  }
+  return process.env.PR_BODY ?? "";
+}
+
+/**
+ * Decide the exit code: 0 clean, 0 with a valid waiver (logged), 1 for a clone with no valid waiver.
+ * Returns { code, markdown }.
+ */
+export function decide({ warnings, note, cwd, base, prBody, logPath, log = console.log }) {
+  if (warnings.length === 0)
+    return {
+      code: 0,
+      markdown: note ? `### Reuse check\n\n${note}\n` : summaryMarkdown(warnings),
+    };
+  let waivers = { valid: [], rejected: [] };
+  try {
+    waivers = collectWaivers({ cwd, base, prBody });
+  } catch (e) {
+    log(
+      `::warning title=new-clones waiver lookup failed::${esc(String(e?.message ?? e).slice(0, 300))}`,
+    );
+  }
+  if (waivers.valid.length > 0) {
+    const file = logWaiver({ cwd, reasons: waivers.valid, clones: warnings.length, logPath });
+    log(
+      `::notice title=Reuse-Waiver honoured::${warnings.length} new clone(s) waived: ${esc(waivers.valid.join(" | "))}` +
+        (file ? ` (logged to ${esc(file)})` : ""),
+    );
+    return {
+      code: 0,
+      markdown:
+        summaryMarkdown(warnings) +
+        `\nWAIVED by Reuse-Waiver: ${waivers.valid.map((r) => `"${r}"`).join("; ")}\n`,
+    };
+  }
+  for (const w of warnings.slice(0, MAX_ANNOTATIONS)) log(annotation(w));
+  if (waivers.rejected.length > 0)
+    log(
+      `::error title=Reuse-Waiver too short::a waiver needs a reason of at least ${WAIVER_MIN_CHARS} characters; got ${waivers.rejected.map((r) => JSON.stringify(r)).join(", ")}`,
+    );
+  return { code: 1, markdown: summaryMarkdown(warnings) };
+}
+
 function main(argv) {
   const i = argv.indexOf("--base");
   const base = i >= 0 ? argv[i + 1] : "origin/master";
-  const { warnings, note } = check({ base });
-  const md =
-    note && warnings.length === 0 ? `### Reuse check\n\n${note}\n` : summaryMarkdown(warnings);
+  const cwd = process.cwd();
+  const { warnings, note } = check({ cwd, base, log: () => {} });
+  // check() logs ::warning annotations itself; re-run quietly above so decide() owns the output. A tool failure
+  // (note starts with "skipped") still prints its own did-not-run warning and exits 0.
+  if (note.startsWith("skipped")) {
+    console.log(`::warning title=new-clones did not run::${esc(note.slice(0, 400))}`);
+    return finish(`### Reuse check\n\n${note}\n`, 0);
+  }
+  const { code, markdown } = decide({ warnings, note, cwd, base, prBody: prBodyText() });
+  finish(markdown, code);
+}
+
+function finish(md, code) {
   if (process.env.GITHUB_STEP_SUMMARY) {
     try {
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
@@ -252,7 +363,7 @@ function main(argv) {
   } else {
     console.log(md);
   }
-  process.exit(0); // warning only, never red
+  process.exit(code);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))

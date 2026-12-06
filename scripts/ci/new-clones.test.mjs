@@ -48,7 +48,7 @@ test("newCloneWarnings keeps only clones whose side is mostly lines the PR added
   );
   assert.match(
     annotation(w[0]),
-    /^::warning file=src\/c\.ts,line=5,endLine=25,title=Possible reinvention::/,
+    /^::error file=src\/c\.ts,line=5,endLine=25,title=Reinvention blocked::.*src\/a\.ts:1.*Reuse-Waiver/,
   );
   assert.match(summaryMarkdown(w), /\| `src\/c\.ts` \| 5-25 \| `src\/a\.ts:1` \| renamed \| 90 \|/);
   assert.match(summaryMarkdown([]), /No new clones/);

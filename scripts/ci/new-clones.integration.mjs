@@ -77,7 +77,7 @@ test("the pinned jscpd is installed (missing means fail, not skip)", () => {
   );
 });
 
-test("a new clone (renamed identifiers) added by the PR is reported with a warning annotation", () => {
+test("a new clone (renamed identifiers) added by the PR is reported with an error annotation", () => {
   const dir = fixture({ "src/c.ts": body("Z") });
   try {
     const { warnings, lines } = run(dir);
@@ -85,7 +85,7 @@ test("a new clone (renamed identifiers) added by the PR is reported with a warni
     assert.ok(c.length >= 1, JSON.stringify([warnings, lines]));
     assert.match(c[0].otherFile, /^src\/[ab]\.ts$/);
     assert.ok(
-      lines.some((l) => l.startsWith("::warning file=src/c.ts,line=")),
+      lines.some((l) => l.startsWith("::error file=src/c.ts,line=")),
       lines.join("\n"),
     );
   } finally {
@@ -116,18 +116,39 @@ test("clones in test, spec and e2e files are ignored", () => {
   }
 });
 
-test("the CLI exits 0 with a new clone, with no clone, and with a bad base ref", () => {
+test("the CLI blocks (exit 1) a new clone, passes it with a valid Reuse-Waiver trailer, and fails open on a bad base ref", () => {
   const dir = fixture({ "src/c.ts": body("Z") });
   try {
     const go = (base) =>
       spawnSync(process.execPath, [SCRIPT, "--base", base], {
         cwd: dir,
         encoding: "utf8",
-        env: { ...scrubbedGitEnv(), GITHUB_STEP_SUMMARY: "" },
+        env: {
+          ...scrubbedGitEnv(),
+          GITHUB_STEP_SUMMARY: "",
+          RF_AUDIT_LOG: path.join(dir, "audit.log"),
+        },
       });
-    const withClone = go("base");
-    assert.equal(withClone.status, 0);
-    assert.match(withClone.stdout, /Reuse check/);
+    const blocked = go("base");
+    assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+    assert.match(blocked.stdout, /::error file=src\/c\.ts/);
+    assert.match(blocked.stdout, /Reuse-Waiver/);
+    git(
+      dir,
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "chore: waive",
+      "-m",
+      "Reuse-Waiver: second copy is deliberate, the first will be removed",
+    );
+    const waived = go("base");
+    assert.equal(waived.status, 0, waived.stdout + waived.stderr);
+    assert.match(
+      fs.readFileSync(path.join(dir, "audit.log"), "utf8"),
+      /REUSE-WAIVER .*second copy is deliberate/,
+    );
     assert.equal(go("no-such-ref").status, 0);
     assert.match(go("no-such-ref").stdout, /skipped/);
   } finally {
