@@ -94,7 +94,9 @@ describe("record kit pins", () => {
     "app/(dashboard)/products/[id]/units-v2/confirm/SaveStatusLine.tsx": PRICE_DRAFT_READER,
     "app/(dashboard)/products/[id]/units-v2/edit/PriceEditBar.tsx": PRICE_DRAFT_READER,
     "app/(dashboard)/products/[id]/units-v2/structure/UnitStructure.tsx": PRICE_DRAFT_READER,
-    "app/(dashboard)/products/[id]/units-v2/structure/UnitsBesideGrid.tsx": PRICE_DRAFT_READER,
+    "app/(dashboard)/products/[id]/units-v2/structure/UnitsBesideGrid.tsx": UNGUARDED(
+      "per-row unit Name/Contains draft in UnitNameRow",
+    ),
     "app/(dashboard)/products/[id]/units-v2/units/AddUnitPanel.tsx": PRICE_DRAFT_READER,
     "app/(dashboard)/products/[id]/units-v2/units/RemoveUnitConfirm.tsx": PRICE_DRAFT_READER,
     "app/(dashboard)/products/[id]/units-v2/units/ResetToAutoPanel.tsx": PRICE_DRAFT_READER,
