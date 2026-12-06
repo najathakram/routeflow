@@ -677,7 +677,13 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
   const KNOWN_INVERSE: Record<string, string> = {};
 
   it("the order is the one constant: Return -> Order -> Invoice -> CreditNote", () => {
-    expect([...ROW_LOCK_ORDER]).toEqual(["Return", "Order", "Invoice", "CreditNote"]);
+    expect([...ROW_LOCK_ORDER]).toEqual([
+      "Return",
+      "Order",
+      "Invoice",
+      "CreditNote",
+      "PurchaseOrder",
+    ]);
   });
 
   it("every transaction that touches two of the tables is classified, and no classification is stale", () => {

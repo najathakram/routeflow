@@ -5,7 +5,7 @@
  * carries the before / after lines and the stock lines.
  *
  * Today every case below is 409 INVOICE_EDIT_REFUSED (reason ORDER_LINKED): an issued order-linked invoice edits only on
- * its order. The switch (`invoices.editMovesStock`) reads "on" only for the tenants a case seeds with it.
+ * its order. The switch (`invoice_edit_moves_stock`) reads "on" only for the tenants a case seeds with it.
  *
  * Every write case ends with the per-order parity: Σ the order's SALE rows (`ORDER:<orderId>`) per product = -Σ pieces of
  * max(qty, deliveredQty) over its lines.

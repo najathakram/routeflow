@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { REVIEW_TIER_MODE, main, tierOf } from "./review-tier.mjs";
+import { REVIEW_TIER_MODE, fastLane, main, tierOf } from "./review-tier.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let passed = 0;
@@ -46,7 +46,7 @@ const tierFor = async (rows, extra = []) => {
 
 check("dark mode", REVIEW_TIER_MODE, "dark");
 
-const t1 = await tierFor([src(120, "apps/web/components/x.tsx")]);
+const t1 = await tierFor([src(120, "apps/api/src/widgets/x.service.ts")]);
 check("T1 120 amber lines is tier 2", [t1.tier, t1.code], [2, 0]);
 
 const t2 = await run([], { git: fakeGit([src(30, "apps/api/src/invoices/a.ts")]) });
@@ -153,6 +153,91 @@ check(
   "P1 imports classifyMax and countLines, no second tier rule",
   [/\bclassifyMax\b/.test(own), /\bcountLines\b/.test(own), /\bWARN_AT\b/.test(own), definers],
   [true, true, true, ["review-tier.mjs"]],
+);
+
+// R-2012: a screen or a money root is tier 1 at any size; a test or markdown file on those roots is not.
+for (const [n, p_] of [
+  ["screen", "apps/web/components/x.tsx"],
+  ["web lib", "apps/web/lib/x.ts"],
+  ["mobile", "apps/mobile/app/x.tsx"],
+  ["money root", "apps/api/src/receivables/receivables-reader.ts"],
+]) {
+  const r = await tierFor([src(30, p_)]);
+  check("R2012 30 lines on a " + n + " is tier 1, not FAST", [r.tier, r.fast], [1, false]);
+}
+const r2 = await tierFor([src(30, "apps/web/components/x.test.tsx")]);
+check("R2012 a test file on a screen root is not made tier 1 by the root", r2.tier, 2);
+
+// FAST lane (R-2011): an allow-list. Safe roots only, <= 40 lines, no money, screen or guard root.
+const fastOf = async (rows) => {
+  const r = await run(["--json"], { git: fakeGit(rows) });
+  return JSON.parse(r.out || "{}");
+};
+const f1 = await fastOf([src(30, "docs/runbooks/x.md")]);
+check("F1 30 lines of docs is FAST (tier 2)", [f1.fast, f1.tier], [true, 2]);
+const f1b = await fastOf([src(20, "apps/api/src/x/x.service.spec.ts")]);
+check("F1b a tests-only change is FAST", f1b.fast, true);
+const f2 = await fastOf([src(41, "docs/runbooks/x.md")]);
+check("F2 41 lines is not FAST", f2.fast, false);
+check(
+  "F3 lockfile lines are not counted",
+  fastLane([src(40, "docs/x.md"), src(900, "package-lock.json")]).counted,
+  40,
+);
+const notFast = [
+  // R-2011 probes: 5-line edits that the first version called FAST.
+  ["probe receivables-reader", "apps/api/src/receivables/receivables-reader.ts"],
+  ["probe account-statement", "apps/api/src/customers/account-statement.service.ts"],
+  ["probe open-balances", "apps/api/src/receivables/open-balances.ts"],
+  ["probe counter.service", "apps/api/src/counter/counter.service.ts"],
+  ["probe follow-up worklist", "apps/api/src/follow-up/worklist.service.ts"],
+  ["probe demo-seed", "apps/api/scripts/demo-seed.js"],
+  ["probe review-tier.mjs itself", "scripts/review-tier.mjs"],
+  // money roots
+  ["packages", "packages/pricing/src/a.ts"],
+  ["invoices", "apps/api/src/invoices/a.ts"],
+  ["credit-notes", "apps/api/src/credit-notes/a.ts"],
+  ["vendor-bills", "apps/api/src/vendor-bills/a.ts"],
+  ["estimates", "apps/api/src/estimates/a.ts"],
+  ["billing", "apps/api/src/billing/a.ts"],
+  ["payments", "apps/api/src/payments/a.ts"],
+  ["ledger", "apps/api/src/ledger/a.ts"],
+  ["orders", "apps/api/src/orders/order-totals.ts"],
+  ["a test inside a money root", "apps/api/src/invoices/a.spec.ts"],
+  ["auth", "apps/api/src/auth/a.ts"],
+  ["permissions", "apps/api/src/permissions/a.ts"],
+  ["tenancy", "apps/api/src/tenancy/a.ts"],
+  ["prisma schema", "apps/api/prisma/schema/finance.prisma"],
+  ["migration", "apps/api/prisma/migrations/2026_x/migration.sql"],
+  // screen roots
+  ["web app", "apps/web/app/(x)/page.tsx"],
+  ["web components", "apps/web/components/x.tsx"],
+  ["web lib", "apps/web/lib/x.ts"],
+  ["packages/ui", "packages/ui/src/x.tsx"],
+  ["mobile", "apps/mobile/app/x.tsx"],
+  // guard and gate scripts, CI
+  ["workflow", ".github/workflows/ci.yml"],
+  ["prod guard hook", ".claude/hooks/stop.mjs"],
+  ["risk-class", "scripts/risk-class.mjs"],
+  ["gated-merge", "scripts/gated-merge.sh"],
+  ["fact-check", "scripts/fact-check.mjs"],
+  // a root nobody named is never FAST
+  ["unnamed api root", "apps/api/src/widgets/widget.service.ts"],
+  ["unnamed scripts root", "scripts/lib/helper.mjs"],
+];
+for (const [n, path_] of notFast) {
+  const r = await fastOf([src(5, path_)]);
+  check("F4 not FAST: " + n, [r.fast, r.tier >= 1], [false, true]);
+}
+const f5 = await fastOf([src(5, "docs/x.md"), src(5, "apps/web/components/x.tsx")]);
+check("F5 one deny file spoils a docs PR", f5.fast, false);
+const f6 = await run(["12"], {
+  gh: () => JSON.stringify({ files: [{ path: "docs/a.md", additions: 3, deletions: 1 }] }),
+});
+check(
+  "F6 positional PR number reads gh and prints FAST",
+  /review-tier: 2 — FAST/.test(f6.out),
+  true,
 );
 
 console.log(`review-tier self-test: ${passed} passed, ${failed} failed`);

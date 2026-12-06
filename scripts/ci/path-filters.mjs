@@ -34,6 +34,10 @@ export const TEST_SETS = {
       tests: ["scripts/fleet/*.test.mjs", "scripts/ci/*.test.mjs"],
     },
     {
+      evidence: "'scripts/beta/*.test.mjs'",
+      tests: ["scripts/beta/*.test.mjs"],
+    },
+    {
       evidence: "'.claude/hooks/*.test.mjs')",
       tests: [".claude/hooks/*.test.mjs"],
     },

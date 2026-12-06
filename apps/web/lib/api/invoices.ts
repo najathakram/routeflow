@@ -21,7 +21,12 @@ import {
   type DiscountTaxBaseValue,
 } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { FulfillPath } from "@routeflow/types";
+import type {
+  AcceptLineTotal,
+  InvoiceEditAction,
+  InvoiceEditBlocked,
+  FulfillPath,
+} from "@routeflow/types";
 import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -46,6 +51,7 @@ import type {
   UpdateInvoiceItem,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import { keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
@@ -66,6 +72,7 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
     qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", invoiceId) }); // W-1504 R16: History shows the write
   }
   qc.invalidateQueries({ queryKey: ["orders"] });
+  qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -213,6 +220,11 @@ export interface Invoice {
   /** #2088: the tracked email state ("emailed, modified since" ...) and the pre-delivery lock; staff reads only. */
   sendState?: InvoiceSendState;
   sendLocked?: InvoiceSendLock | null;
+  /** IF-2.13: the server's edit decision for the viewing staff user (never derived here), the switch, and the money-edit count. */
+  editAction?: InvoiceEditAction | null;
+  editBlocked?: InvoiceEditBlocked | null;
+  issuedEditOn?: boolean;
+  revisionCount?: number;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. Never computed from a client clock. */
   discountTaxBase?: DiscountTaxBaseValue;
   customerId: string;
@@ -512,8 +524,11 @@ export function useUpdateInvoice() {
         items?: UpdateInvoiceItem[];
         /** H4: the invoice's `updatedAt` when the editor opened it; behind the server's it is 409 INVOICE_STALE. */
         expectedUpdatedAt?: string;
+        /** IF-2.13: the server's own figures echoed from a 409 TOTAL_NOT_FROM_LINES, once the user agrees to save at them. */
+        acceptLineTotal?: AcceptLineTotal;
       }
   >({
+    meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
@@ -605,11 +620,18 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
   return useMutation<
     SendInvoiceEmailResult,
     Error,
-    { id: string; email?: string; variant?: InvoicePdfVariant }
+    { id: string; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ id, email, variant }) =>
-      apiClient.post(`/invoices/${id}/send-email`, { email, variant }).then((r) => r.data),
+    mutationFn: ({ id, email, variant, ccRemove }) =>
+      apiClient
+        .post(`/invoices/${id}/send-email`, {
+          email,
+          variant,
+          // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
+          ...(ccRemove?.length ? { ccRemove } : {}),
+        })
+        .then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },

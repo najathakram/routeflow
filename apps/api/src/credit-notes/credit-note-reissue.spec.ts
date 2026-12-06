@@ -592,18 +592,28 @@ describe("CreditNoteReissueService (#2648)", () => {
     expect(auditOf("SUPERSEDED")).toEqual({
       tenantId: "test-tenant",
       userId: "user-1",
+      impersonatedBy: null,
       action: "SUPERSEDED",
       entityType: "CreditNote",
       entityId: "cn-old",
-      meta: { replacedById: "cn-new", replacedByNumber: "CN-2026-0012" },
+      meta: expect.objectContaining({
+        v: 1,
+        refs: [{ type: "CreditNote", id: "cn-new" }],
+        extra: { replacedById: "cn-new", replacedByNumber: "CN-2026-0012" },
+      }),
     });
     expect(auditOf("REISSUED")).toEqual({
       tenantId: "test-tenant",
       userId: "user-1",
+      impersonatedBy: null,
       action: "REISSUED",
       entityType: "CreditNote",
       entityId: "cn-new",
-      meta: { replaces: "cn-old", replacesNumber: "CN-2026-0007", unapplied: REOPENED },
+      meta: expect.objectContaining({
+        v: 1,
+        refs: [{ type: "CreditNote", id: "cn-old" }],
+        extra: { replaces: "cn-old", replacesNumber: "CN-2026-0007", unapplied: REOPENED },
+      }),
     });
   });
 
