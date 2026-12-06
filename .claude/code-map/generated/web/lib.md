@@ -111,7 +111,7 @@
 - `apps/web/lib/feature-modes.ts`: `interface RoutesDispatchVisibility`, `getRoutesDispatchVisibility(modes?)`
 - `apps/web/lib/fetch-pdf-blob.ts`: `fetchPdfBlob(url, authClient)`
 - `apps/web/lib/form-errors.ts`: `countFieldErrors(errors)`, `fixFieldsTitle(n)`, `onInvalidFocus(errors, toast)`, `useInvalidFocus()`
-- `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `humanizeEnum(value)`
+- `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `formatDateTime(value)`, `humanizeEnum(value)`
 - `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
@@ -129,9 +129,10 @@
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
 - `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
-- `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCopyNote(text, copiedTo?)`
+- `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `invoiceEditRefusalCopy(reason)`
+- `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
 - `apps/web/lib/invoice-item-display-lines.ts`: `invoiceItemDisplayLines(item)`, `showPerPieceColumn(items, opts?)`
-- `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping)`
+- `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`
 - `apps/web/lib/invoice-list-filter.ts`: `OVERDUE_FILTER`, `invoiceListStatusParams(statusFilter)`
 - `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly)`, `paidInAdvance(inv)`
@@ -141,10 +142,11 @@
 - `apps/web/lib/invoice-send-refusal.ts`: `isSendOutOfStep(err)`, `SEND_OUT_OF_STEP_TOAST`, `OPEN_UPDATE_FROM_ORDER_EVENT`, `sendOutOfStepToast()`
 - `apps/web/lib/invoice-send-state.ts`: `{EMAIL_AGAIN_STATUSES, sendsAfterLabel, canEmailAgain, invoiceResendCopy, invoiceSendStateLine, InvoiceResendCopy, InvoiceSendLock, InvoiceSendState, InvoiceSendStateName} from @routeflow/types/invoice-send-state`
 - `apps/web/lib/invoice-stale.ts`: `INVOICE_STALE_COPY`, `isInvoiceStale(err)`
-- `apps/web/lib/invoice-status-display.tsx`: `INVOICE_STATUS_TEXT_CLASS`, `INVOICE_STATUS_PILL_CLASS`, `INVOICE_STATUS_BADGE_VARIANT`, `invoiceStatusBuyerVariant(status)`, `interface InvoiceStatusView`, `interface InvoiceStatusContext`, `invoiceStatusView(status, dueDate?, ctx)`, `InvoiceStatusText({…})`, `customerListStatusView(status, dueDate?)`, `CustomerInvoiceStatusText({…})`, `InvoiceStatusPill({…})`, `InvoiceStatusLegend({…})`
+- `apps/web/lib/invoice-status-display.tsx`: `INVOICE_STATUS_TAB_ORDER`, `INVOICE_STATUS_TEXT_CLASS`, `INVOICE_STATUS_PILL_CLASS`, `INVOICE_STATUS_BADGE_VARIANT`, `INVOICE_STATUS_RIBBON_CLASS`, `InvoiceStatusBadge({…})`, `customerDetailRibbon(status)`, `staffDetailRibbon(status, twoFact?)`, `invoiceDetailFacts(status, twoFact?)`, `invoiceStatusBuyerVariant(status)`, `interface InvoiceStatusView`, `interface InvoiceStatusContext`, `invoiceStatusView(status, dueDate?, ctx)`, `InvoiceStatusText({…})`, `customerListStatusView(status, dueDate?)`, `CustomerInvoiceStatusText({…})`, `InvoiceStatusPill({…})`, `InvoiceStatusLegend({…})`
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
 - `apps/web/lib/invoice-update-link.ts`: `UPDATE_FROM_ORDER_PARAM`, `invoiceUpdateFromOrderHref(invoiceId)`
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
+- `apps/web/lib/issued-edit-local-refusal.ts`: `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
@@ -173,7 +175,7 @@
 - `apps/web/lib/order-error-text.ts`: `orderErrorText(err)`, `DEMOTE_HAS_RETURN_COPY`, `DEMOTE_WALK_IN_PAID_COPY`, `DEMOTE_ON_ROUTE_RUN_COPY`, `isDemoteRefusal(err)`, `demoteErrorText(err)`, `bulkDeleteResultTitle(deleted, kept)`, `markSentErrorText(err)`, `sendEmailErrorText(err)`
 - `apps/web/lib/order-line-lock.ts`: `DELIVERED_LINE_LOCK_HINT`, `correctableLineNote(qty, unit?)`, `takeOffTitle(item)`, `TAKE_OFF_BODY`, `CORRECTED_SAVED_TITLE`, `isLineDeliveredLocked(orderStatus, line)`, `isLineCorrectable(line)`, `takeOffFields(line)`, `correctedQtyFields(line, qtyChanged)`, `deleteUpdates(lines, ids)`, `deliveredLockedLineIds(orderStatus, lines)`, `lockedLineHint(line, itemName?)`, `savedTitle(order, items, pendingDeletes)`
 - `apps/web/lib/order-line-unit.ts`: `interface PackBase`, `interface UnitLine`, `applyLineUnit(li, option, ctx)`, `customerLineSpecial(lp, keep?)`, `interface LayerFrom`, `interface LayerPricedLine`, `masterLayerFrom(tierPrices, tier)`, `repriceLineFromLayer(li, ctx)`, `unitPickerValueOf(li)`, `ladderProductOf(li)`, `unitLabelPayload(li)`, `sameProductUnit(a, b)`, `mergeSameLine(into, add)`, `lineIsSpecialAt(i)`, `isLayerManualLine(line, layer?)`
-- `apps/web/lib/order-overpay.ts`: `interface OrderOverpayInfo`, `parseOrderEditWouldOverpay(err)`, `orderOverpayCopy(info, canRecordReturn)`, `ORDER_OVERPAY_GENERIC_COPY`
+- `apps/web/lib/order-overpay.ts`: `interface OrderOverpayInfo`, `parseOrderEditWouldOverpay(err)`, `orderOverpayCopy(info, canRecordReturn)`, `ORDER_OVERPAY_GENERIC_COPY`, `parseOrderEditBelowCredit(err)`
 - `apps/web/lib/order-preview-totals.ts`: `interface OrderPreviewTotalsSource`, `interface OrderPreviewRow`, `orderPreviewTotalsRows(o)`
 - `apps/web/lib/order-status-label.ts`: `{FULFILMENT_METHODS}`, `orderStatusText(status, method, normal)`
 - `apps/web/lib/order-tax-label.ts`: `orderTaxLabel(order, invoices, configuredPercent)`
