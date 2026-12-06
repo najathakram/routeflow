@@ -243,6 +243,8 @@ export interface SaleEditAnswerPreview {
   totalAfter: number | null;
   subtotalAfter: number | null;
   taxAfter: number | null;
+  /** taxAfter minus the invoice's tax now, rounded by the server (this answer's own). */
+  taxDifference: number | null;
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;

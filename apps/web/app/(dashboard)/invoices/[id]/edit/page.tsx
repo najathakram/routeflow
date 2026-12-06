@@ -956,8 +956,12 @@ export default function EditInvoicePage() {
           setConsent(null);
           void reloadStale();
         }}
-        onSave={(reason) =>
-          saveDto(reason ? { ...review.dto, revisionReason: reason } : review.dto)
+        onSave={(reason, shippedLines) =>
+          saveDto({
+            ...review.dto,
+            ...(reason ? { revisionReason: reason } : {}),
+            ...(shippedLines ? { shippedLines } : {}),
+          })
         }
         onBack={() => {
           setReview(null);
