@@ -147,6 +147,13 @@ export interface SetOperatorPermissionsBody {
   expectedVersion: number;
 }
 
+/** Payload of `GET` and `PUT /users/:id/permissions`: one operator's held groups and the token the next write sends back. */
+export interface OperatorPermissionsView {
+  groups: OperatorPermissionGroup[];
+  version: number;
+  mode: PermissionsMode;
+}
+
 /** Every group, in display order (a fresh array each call; safe to mutate). */
 export function allPermissionGroups(): OperatorPermissionGroup[] {
   return [...OPERATOR_PERMISSION_GROUP_VALUES];
