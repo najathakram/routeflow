@@ -145,6 +145,9 @@
     "setupFiles": [
       "<rootDir>/../jest.setup-stripe-key.cjs"
     ],
+    "setupFilesAfterEnv": [
+      "<rootDir>/../jest.setup-discount-dark.ts"
+    ],
     "moduleFileExtensions": [
       "js",
       "json",
