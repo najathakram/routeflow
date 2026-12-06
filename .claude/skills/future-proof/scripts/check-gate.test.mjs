@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fill, fillReal, templateBlock } from "./check-gate.mjs";
@@ -103,6 +105,61 @@ for (const form of ["full", "lite"]) {
     assert.match(r.out, /placeholder/);
   });
 }
+
+for (const form of ["full", "lite"]) {
+  const base = fillReal(templateBlock(form));
+  const pass = (rows) => run(withRows(form, base, rows));
+
+  test(`${form}: a URL with a port on the Exists row is not a path:line`, () => {
+    const r = pass(["Exists: see https://example.com:8080/docs", INDUSTRY]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /path:line/);
+  });
+
+  test(`${form}: a path:line next to a URL on the Exists row still counts`, () => {
+    const r = pass(["Exists: https://example.com:8080/docs and apps/api/src/a.ts:3", INDUSTRY]);
+    assert.equal(r.code, 0, r.out);
+  });
+
+  for (const bad of ["none found", "not applicable", "n/a for this", "na sorry", "tbd later"]) {
+    test(`${form}: Industry value "${bad}" starts with a non-answer`, () => {
+      const r = pass([EXISTS, `Industry: ${bad}`]);
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, /Industry/);
+    });
+  }
+
+  test(`${form}: bold labels **Exists**: and **Industry**: are accepted`, () => {
+    const r = pass([
+      "**Exists**: apps/api/src/billing/addon-gate-registry.ts:12",
+      "**Industry**: Google design-doc alternatives considered section",
+    ]);
+    assert.equal(r.code, 0, r.out);
+  });
+}
+
+// A run through a symlink or junction must still run main (a skipped main exits 0, which pr-form reads as PASS).
+test("a run through a directory link still runs main (a failing gate exits 1)", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "cg-link-"));
+  const link = join(tmp, "scripts-link");
+  try {
+    symlinkSync(dirname(SCRIPT), link, "junction");
+  } catch (e) {
+    t.skip(`could not create a junction or symlink here: ${e.message}`);
+    return;
+  }
+  try {
+    const r = spawnSync(process.execPath, [join(link, "check-gate.mjs"), "-"], {
+      input: "no gate here\n",
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 1, `main did not run through the link: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /FAIL/);
+  } finally {
+    rmSync(link, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 test("the unfilled shipped Full and Lite templates still fail on placeholders only", () => {
   for (const form of ["full", "lite"]) {
