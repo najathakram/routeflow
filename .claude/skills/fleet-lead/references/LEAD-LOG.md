@@ -4462,3 +4462,190 @@ Format: `## <date> <anchor>` then `- what:` `- cause:` `- guard:` `- rule:` (opt
 - cause: db-migrations.yml pull_request uses default types (opened/synchronize/reopened) and its job skips drafts; ready_for_review never re-fires it
 - guard: Add ready_for_review to db-migrations.yml pull_request types, plus a ci-lanes self-test pin that every draft-skipping workflow lists ready_for_review
 - rule: A reader's PASS on a DB-touching PR names the Migration replay run id at the head
+
+## 2026-12-05 #4821
+- what: An earlier background landing loop (bbxrgrp7n, #4875 then #4821) stayed alive after compaction and merged #4821 at 00:07:39Z while #4951's web deploy was still pending, breaking the serial deploy wait
+- cause: A gate-script loop from before the close+reopen kept waiting on CI for its second PR. The lead started new serial landings without stopping it
+- guard: gated-merge.sh refuses when master HEAD has any Railway status still pending or building. Until that lands, the lead lists running background tasks and stops every earlier landing loop before starting a new merge
+- rule: One landing loop at a time; stop superseded loops before any new merge
+
+## 2026-12-05 W-1707
+- what: bk-33 read 8 live tree-install pids as 6 h old and asked for them to be killed; the PC clock is UTC-6 and they were 6-13 min old
+- cause: tree-install's reserve refusal lists pids with no start time, and the lane read local-time CreationDate as UTC; the lead also started 6 installing lanes inside 5 minutes, so 8 installs held 20 GB reservations at once
+- guard: tree-install refusal prints each holder's start time in UTC and its tree path; the lead staggers new installing lanes so no more than 3 tree-installs run at once
+
+## 2026-12-05 #5079
+- what: Lead let #5079 (dispatch.md rewrite) push with a docs-only SKIP_VERIFY; it broke check-git-hooks.self-test T12d, which pins dispatch.md text, so every pre-push verify on master went red
+- cause: Docs-only SKIP_VERIFY assumes .claude/ files are not read by any test, but self-tests under scripts/ pin .claude/commands text; CI does not run that self-test so the PR went green
+- guard: Before approving a docs-only SKIP_VERIFY, grep scripts/**/*.self-test.mjs and *.spec.ts for every changed .claude path; any hit means run those self-tests first (or no skip). Follow-up: verify-scope runs pinned self-tests for .claude/ diffs
+- rule: A .claude/ file read by a test is code for verify purposes
+
+## 2026-12-05 #5079
+- what: Lead's summary said the #5079 T12d break was local-only (not in CI); #4844 CI Verify lane failed on check-git-hooks-self-test at 01:01Z, so every PR merged with master after df4c27d6fa goes red
+- cause: assumed CI skips the hooks self-test without reading verify-chain's step list
+- guard: Before calling a master-side red local-only, grep the CI verify-chain step list (verify-chain: N of 75 steps) for the failing script name
+
+## 2026-12-05 R-1649
+- what: Lead stamped 01:10Z on four lane messages; date -u said 01:05Z
+- cause: stamped from an estimate with no date -u in the round before the batch
+- guard: fact-check hook stamp check; lead runs date -u alone in the round before every SendMessage batch and copies its output
+
+## 2026-12-05 #5079
+- what: PC rebooted ~01:26Z; the visibility watchdog (pid 35472) died with it and nothing noticed for 4h40m while the repo stayed PUBLIC; all 12 lanes sat live:false
+- cause: the watchdog is a plain detached process with no restart-on-boot; the lead had no boot check
+- guard: lead's first action after any resume: compare LastBootUpTime to the watchdog's start time and re-arm with the same deadline (minutes = deadline - now) if it died
+
+## 2026-12-05 #4783
+- what: Lead assigned plan-w1504 a full reader-1 read of #4783 at 9ab0c20af4, whose tree equals 3dcb2370ea, which already had 2 tier-1 PASSes (R-886, R-1141); the read was redundant
+- cause: The audit counted v only through DELTA-CHECK chains, not tree identity, so an empty trailer commit looked unreviewed
+- guard: The audit and train.sh compare git rev-parse <sha>^{tree} of the head with each earlier PASS sha before assigning a reader; a match posts a DELTA-CHECK and no read is assigned
+
+## 2026-12-05 #4673
+- what: Landing train bc465gauy ran ~10 min doing nothing; every PR failed at 'jq: command not found' (the PC has no standalone jq, only gh --jq) and train.log stayed empty, yet the lead reported the train as running to the owner
+- cause: The runner was never smoke-tested for one pass before being reported live, and an empty log was not distinguishable from 'nothing ready'
+- guard: train.sh now has a preflight that exits 3 on a missing tool, a 'pass N' heartbeat line every loop and rows.log per PR; the lead reads the first heartbeat before reporting any runner as live
+
+## 2026-12-05 #4899
+- what: After the efficiency-rules broadcast, 5 builders (infra-install, pc-5, infra-ops, bk-a0, bk-12-14) acked it and ended their turns, leaving their refresh queues idle about 10 min while the train waited on them
+- cause: The broadcast only set rules and gave no next step, so each lane read it as the end of a turn
+- guard: Every rule broadcast ends with the lane's own next step ('continue X now'), and the lead runs list_sessions linked 5 min later; any lane idle with a queue gets a RESUME
+
+## 2026-12-05 #5075
+- what: #5075 was refused at the gate for a missing 'Bookkeeping-Follow-Up: pending' trailer: the builder's refresh merge commit became HEAD without it, costing an extra push and a CI cycle on the most urgent PR
+- cause: The lead's refresh rule (clean master merge, SKIP_VERIFY) never said the merge commit itself must carry the trailer
+- guard: Every refresh instruction includes: merge with -m '<title>' -m 'Bookkeeping-Follow-Up: pending'; train.sh pre-checks the HEAD trailer and logs 'needs trailer' to the builder before calling gated-merge
+
+## 2026-12-05 #5088
+- what: R-1735 was posted twice in the same minute: pc-7 on #5088 and plan-w1475 on #4954; earlier R-1676 by pc-6 was out of sequence
+- cause: Readers picked 'the next free id' themselves with no reservation, so two picks at once collide
+- guard: Each reader owns a fixed R-id block (pc-7 1740-1759, pc-6 1760-1779, plan-w1475 1780-1799, plan-w1504 1800-1819; Mac keeps its own range); the lead names the block in every reader brief
+
+## 2026-12-05 #4699
+- what: Lead sent a placeholder 'ignore' message to bk-a0 while drafting a reroute, which started a turn on that lane
+- cause: A placeholder SendMessage call was emitted before the target and content were decided
+- guard: Lead composes the recipient list and message text before any SendMessage call in the batch; no placeholder or test sends to live lanes, and a stray send is followed at once by an explicit 'ignore, continue X' correction
+
+## 2026-12-05 #5087
+- what: Lead stamped HANDOFF lines 08:02Z-08:28Z from estimates; date -u at the sweep read 08:15:53Z, so several lines were up to 13 min in the future
+- cause: Timestamps were written from a mental clock between date -u calls
+- guard: HANDOFF lines take their time from $(date -u +%H:%MZ) inside the same echo command, never typed by hand
+
+## 2026-12-05 #4962
+- what: Gate counted #4962 as v=2 tier 1 when both PASSes (R-1430, R-1714) were pc-7's; one reader counted as two independent reviews
+- cause: gate-delta.jq counted newest PASS per R-id, not per reader
+- guard: gate-delta.jq now counts distinct reader names among PASSes; synthetic test pc-7+pc-7 gives v=1
+
+## 2026-12-05 #4953
+- what: #4896 merged 1.6 min after #4953 while #4953's api and web Railway builds were still pending; the train skipped #4953's deploy wait
+- cause: gated-merge's last line said 'Merge already in progress' though the merge succeeded; train.sh treated that as a refusal, and the next pass dropped the PR as already merged with no deploy wait
+- guard: train.sh treats a refusal as merged when gh reports MERGED, waits on that PR's mergeCommit, and before every merge waits for 4 Railway successes on master's tip (held: line otherwise)
+
+## 2026-12-05 #4968
+- what: Three train.sh loops ran at once (06:50Z, 08:24Z, 08:58Z starts); two ran gated-merge on #4968 nine seconds apart and an old-code loop ran #4949 at a stale head
+- cause: Restarting the train stopped only the harness wrapper task; the bash loops from earlier launches kept running the old script with no tip-deploy wait
+- guard: train.sh takes a pid lock file at start (refuses if the pid in it is alive) and every restart runs ps -ef | grep train.sh to confirm exactly one loop
+
+## 2026-12-05 #4985
+- what: Lead assigned pc-5 '#4985 if red or stale' while #4985 had already merged at 09:38Z; pc-5's refresh push recreated the deleted branch fix/b1628-jest-reads-hidden-files
+- cause: The assignment named a PR from the earlier queue without reading its state at send time
+- guard: Before any builder assignment, the lead runs gh pr view N --json state,headRefOid and pastes state+head into the message; MERGED or CLOSED PRs are never assigned
+
+## 2026-12-05 B1659
+- what: Lead told the owner a client invoice 'got the same treatment when it was created' and the record said the client order 'already had' it, when this lead session itself created it 12-04 22:19Z
+- cause: Post-compaction summary recorded the invoice as pre-existing; the lead restated the summary instead of the transcript or the API
+- guard: Before telling the owner who created a client invoice, grep the lead transcripts for the from-order POST on that order id and read the invoice's createdAt; log every client-invoice creation in HANDOFF with 'created by lead' at the time
+
+## 2026-12-05 #5092
+- what: Lead told the owner #5092 had landed and deployed at ~10:28Z; it merged at 10:29:12Z (GATE MET only at 10:28:00Z)
+- cause: Lead inferred the merge from a PASS plus the train's queue instead of reading gh state
+- guard: Owner-facing 'landed' claims list only PRs whose gh pr view --json state printed MERGED in the same turn, with the merge time from mergedAt
+
+## 2026-12-05 B1659
+- what: Owner had already ruled a client order 'invoice is right, update the order'; the lead's summary carried it as 'waits on the client' and the reconciliation doc asked the question again
+- cause: Owner rulings on client data lived only in chat; the post-compaction summary dropped one and the FIX-PLAN row was never marked decided
+- guard: Every owner ruling on a client order is written as a DECIDED line in that tenant's FIX-PLAN.md with the owner's words and time, and the reconciliation generator reads FIX-PLAN before asking a question
+
+## 2026-12-05 B1659
+- what: Lead re-opened a client order for an order edit after it had already been fixed; owner had to correct it
+- cause: The lead acted on a 10:40Z read and its own record (FIX-PLAN never marked done) instead of the order's current state at the moment of acting
+- guard: Before proposing any write to a client order, GET the order now and compare it to the target; if it already matches, the item is closed in FIX-PLAN.md with the time and the read
+
+## 2026-12-05 B1659
+- what: Lead stamped owner rulings 11:10Z/11:12Z in lane messages and memory; date -u said 11:00Z
+- cause: Times written from estimate, not from a date -u run in the same turn
+- guard: FACT-CHECK hook flags stamp mismatches; the lead runs date -u in the same bash call that logs any owner ruling and copies that stamp into the message
+
+## 2026-12-05 #4694
+- what: pc-6 FAILed #4694 for a missing folder rename that an older lead ruling (HANDOFF:599) required; plan-w1475's 10:50Z card had replaced it with 'no renames'
+- cause: The superseded ruling stayed unmarked in HANDOFF, so a reader found it by grep and applied it
+- guard: When a ruling supersedes another, the lead appends [SUPERSEDED <time>: <new source>] to the old HANDOFF line in the same turn
+
+## 2026-12-05 W-1490
+- what: Two lanes (infra-ops, bk-40) corrupted their own tree installs by running two npm installs at once
+- cause: session-tree/tree-install has no per-tree lock; a lane re-runs install while the first is still going
+- guard: tree-install takes a lockfile in the tree and refuses a second concurrent install (queue for bk-12-14 tooling)
+
+## 2026-12-05 #5086
+- what: Train re-ran gated-merge on #5086 every pass for 30 min with no logged output or merge
+- cause: gated-merge refuses (stale base) without printing, and refresh-clean did not move the head of a docs-only auto PR
+- guard: train.sh logs gated-merge exit code and reason every attempt and parks a PR after 2 identical refusals
+
+## 2026-12-05 #5103
+- what: infra-ops hit a guard block on git checkout <ref> during red-first and rewrote files via git show > file instead
+- cause: red-first instruction did not name a guard-safe method; the lane treated the block as an obstacle, not a stop
+- guard: red-first briefs name the sanctioned method: a separate pinned tree from session-tree.mjs at origin/master running the new spec files, never an in-tree file swap
+
+## 2026-12-05 #5112
+- what: #5112 Dockerfile PR passed its own spec with a literal \n that breaks sh; builder could not build the image (PC Docker hang)
+- cause: spec checked text presence of the ARG, not that the RUN script parses; no image build on the PC
+- guard: Dockerfile PR specs extract each RUN script and run sh -n on it; a deploy-path PR needs a real image build (Mac) before PASS
+
+## 2026-12-05 #5119
+- what: W-1490 PR-A2 brief removed the per-device batch chooser while owner box 2 (batch as tenant setting) was still open
+- cause: the brief carried the spec's recommended answer as if decided; no check ties brief items to open owner boxes
+- guard: check-gate.mjs flags any brief/spec line that implements an item listed open in OWNER-QUESTIONS.md; builders get the open-box list in the brief
+
+## 2026-12-05 #5104
+- what: Lead read 'Lane chain' red on two PRs as master-wide web lint; it was two unrelated PR-owned failures, and eslint's summary hid 2 errors among warnings
+- cause: grepped summary lines instead of the ##[error] step and per-file error lines; assumed a shared cause from a shared lane name
+- guard: triage a red lane by its first ##[error] step and the per-file 'error' lines (a ci-triage script prints them), never the summary count; one shared lane name is not evidence of a shared cause
+
+## 2026-12-05 #5123
+- what: Lead sent a 'fold the should-fix' message then a superseding 'hold' while both were queued; builder pushed first, re-pins needed anyway
+- cause: Lead decided fold-vs-follow-up before checking whether reader 2 had already posted at the current head
+- guard: Lead routes a should-fix only after both reader verdicts are in at the head: v=2 at head means follow-up PR, otherwise fold in
+
+## 2026-12-05 #5123
+- what: Lead put money PR #5123 on the train as tier 2 (1 PASS needed); it already had v=2, so nothing merged on 1 read
+- cause: train.list tier column is inverted from review-tier wording (train tier 1 = 2 reads); lead typed from the review-tier label
+- guard: train.sh refuses a tier-2 row whose diff touches a money path (pricing, invoices, credit-notes, payments, ledger) and logs TIER-MISMATCH
+
+## 2026-12-05 #5119
+- what: #5119 sat DIRTY 34 min while train logged GATE MET every pass; lead saw it only on a sweep
+- cause: train refusal for a stale or conflicted base goes to refused.txt once and never pings the builder
+- guard: train.sh, on NEEDS-BUILDER, sends an rf event note naming the PR, its conflict files and its LANES.md builder, once per head
+
+## 2026-12-05 #5119
+- what: Train started gated-merge on #5119 at a stale head (8159ced606), and gated-merge blocks the serial train up to 75 min waiting on CI before its head check
+- cause: gated-merge.sh compares head==H only after the CI wait loop
+- guard: gated-merge.sh checks head==H before the wait loop and inside each iteration, exiting 'HEAD-MOVED' at once
+
+## 2026-12-05 #5131
+- what: PC scheduler checkout stuck at 12-03 code for 37 h: runner-refresh RED every 5 min on a 0-byte index.lock from 12-04 05:41Z
+- cause: a killed git left index.lock in .git/worktrees/fleet-master; runner-refresh only reports RED, and nobody reads RED job files
+- guard: runner-refresh removes an index.lock older than 30 min when no git.exe has that tree as cwd, then retries once; and the lead sweep greps jobs/*.json for ok:false
+
+## 2026-12-05 #5131
+- what: ops monitor on :4317 hung (two git log children stuck); ops-writer printed 'writer up (not started by the scheduler)' and never recovered it
+- cause: ops-writer never touches a writer it did not start, so a hand-started writer that hangs blocks the port forever
+- guard: ops-writer adopts a writer whose cmdline is tools/ops-monitor/server.mjs --views when /api/snapshot fails twice: it kills that writer and starts its own
+
+## 2026-12-05 #5131
+- what: ask-record logged 191 scheduled sweep prompts as open owner asks (224 shown), burying real asks
+- cause: the NOT_OWNER regex lists only old cron titles (IDLE SWEEP, OPS WATCH), not the current lead sweep and usage-check titles
+- guard: ask-record treats a prompt identical to a CronCreate prompt in this session's scheduled tasks as not-owner, plus a regex for the current titles, with a test
+
+## 2026-12-05 #5130
+- what: Lead told the owner delivered-line correction is 1-2 days product work; owner: a 20 mins fix
+- cause: lead relayed the planner's 'IF-1S product work, days' without reading deliveredLineEditMode, where the CORRECT path already exists behind REOPEN_FIRST/invoiceLed
+- guard: Lead runs git show origin/master:<file> on the refusal path:line before putting any effort estimate in an owner box; the box option cites that path:line
