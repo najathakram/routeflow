@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import {
@@ -8,6 +9,7 @@ import {
   invoiceEditDecision,
   invoiceStaffDetailFields,
   loadInvoiceEditInputs,
+  readCorrectIssued,
   type InvoiceEditInputs,
 } from "./invoice-edit-policy";
 import { INVOICE_EDIT_BLOCK_REASONS } from "@routeflow/types";
@@ -332,10 +334,51 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     expect((await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", on).run()).issuedEditOn).toBe(
       true,
     );
-    const off = dbOf({ systemConfig: { findFirst: jest.fn().mockResolvedValue(null) } });
+    const off = dbOf({
+      systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "false" }) },
+    });
     expect((await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", off).run()).issuedEditOn).toBe(
       false,
     );
+    const absent = dbOf({ systemConfig: { findFirst: jest.fn().mockResolvedValue(null) } });
+    expect(
+      (await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", absent).run()).issuedEditOn,
+    ).toBe(true);
+  });
+
+  describe('readCorrectIssued: on when absent or "true"; any other stored value is off (fail closed)', () => {
+    const dbWith = (value: string | null) => ({
+      systemConfig: { findFirst: jest.fn().mockResolvedValue(value === null ? null : { value }) },
+    });
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    it.each([
+      [null, true],
+      ["true", true],
+      ["TRUE", true],
+      ["false", false],
+      ["FALSE", false],
+      [" false ", false],
+      ["0", false],
+      ["", false],
+      ["garbage", false],
+    ])("stored %p reads %p", async (stored, expected) => {
+      expect(await readCorrectIssued(dbWith(stored) as any, "t1")).toBe(expected);
+    });
+
+    it("warns once with the tenant id and the raw value for an unrecognised value, and not for absent, true or false", async () => {
+      for (const ok of [null, "true", "TRUE", "false", " FALSE "])
+        await readCorrectIssued(dbWith(ok) as any, "t1");
+      expect(warn).not.toHaveBeenCalled();
+      await readCorrectIssued(dbWith("garbage") as any, "t9");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(warn.mock.calls[0])).toContain("t9");
+      expect(JSON.stringify(warn.mock.calls[0])).toContain("garbage");
+    });
   });
 
   it("a non-admin operator still gets issuedEditOn = true, so the disabled item can show", async () => {
@@ -400,7 +443,9 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
           findUnique: jest.fn().mockResolvedValue({ orderNumber: "1001", deliveredAt: null }),
         },
         systemConfig: {
-          findFirst: jest.fn().mockResolvedValue(correctIssued ? { value: "true" } : null),
+          findFirst: jest
+            .fn()
+            .mockResolvedValue(correctIssued ? { value: "true" } : { value: "false" }),
         },
       });
       const featureConfig = {

@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import type {
   InvoiceEditAction,
@@ -37,12 +37,17 @@ import { isSaleEdit } from "./invoice-led";
  *    FILED, PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
  * A DRAFT is judged by today's rule (an order's pending mirror edits on the order), unchanged.
  *
- * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on, PARTIAL and PAID are editable in place, a confirmed
+ * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on (the default; a tenant opts out with "false"), PARTIAL and PAID are editable in place, a confirmed
  * payment no longer refuses by itself, and CREDIT is judged per cited line (quantity, money and product) instead of
  * "any credit". Off, every answer is today's.
  */
 
-/** IF-2a: the tenant switch. On only for the exact string "true"; absent or anything else is off. */
+const correctIssuedLogger = new Logger("InvoiceCorrectIssued");
+
+/**
+ * IF-2a: the tenant switch. Absent or "true" is on (owner, 2026-12-05). Trimmed and lower-cased, "false" opts out, and
+ * any other stored value is off too (fail closed, one warn naming the tenant and the raw value).
+ */
 export const CORRECT_ISSUED_KEY = "invoices.correctIssued";
 
 /** Read the switch through the tenant-scoped client or the tenant transaction (never the base client). */
@@ -50,7 +55,16 @@ export async function readCorrectIssued(
   db: { systemConfig: { findFirst(args: any): Promise<{ value: string } | null> } },
   tenantId?: string | null,
 ): Promise<boolean> {
-  return (await configReaderOf(db, tenantId).get(CORRECT_ISSUED_KEY)) === "true";
+  const raw = await configReaderOf(db, tenantId).get(CORRECT_ISSUED_KEY);
+  if (raw === null) return true;
+  const value = raw.trim().toLowerCase();
+  if (value === "true") return true;
+  // Fail closed: "false" is the opt-out, and any other stored value ("0", "", "off", garbage) reads as off too.
+  if (value !== "false")
+    correctIssuedLogger.warn(
+      `invoices.correctIssued has an unrecognised value; reading it as off (tenantId=${tenantId}, value=${JSON.stringify(raw)})`,
+    );
+  return false;
 }
 
 /**
@@ -116,7 +130,7 @@ export interface InvoiceEditInputs {
   filedBlocked?: boolean;
   /** Set by the consent step (commit 6): the stored total is not what the lines sum to. */
   totalNotFromLines?: boolean;
-  /** IF-2a: the tenant switch `invoices.correctIssued` (absent = off). */
+  /** IF-2a: the tenant switch `invoices.correctIssued` (absent = on). */
   correctIssued?: boolean;
   /**
    * IF-2a: per invoice line, the quantity credited plus returned (in the line's own unit, 3 places), the money credited by

@@ -115,10 +115,14 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     const tenantId = (await prisma.tenant.create({ data: { slug, name: `if1s3 ${slug}` } })).id;
     createdTenantIds.push(tenantId);
     if (opts.on !== false) h.switchOn.add(tenantId);
-    if (opts.correctIssued !== false)
-      await prisma.systemConfig.create({
-        data: { tenantId, key: "invoices.correctIssued", value: "true" },
-      });
+    // IF-2a: absent means on, so an "off" tenant stores the explicit "false".
+    await prisma.systemConfig.create({
+      data: {
+        tenantId,
+        key: "invoices.correctIssued",
+        value: opts.correctIssued === false ? "false" : "true",
+      },
+    });
     const user = async (tag: string, role: string) =>
       (
         await prisma.user.create({
