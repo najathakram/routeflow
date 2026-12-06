@@ -2,10 +2,13 @@
 
 import * as React from "react";
 import type { ChargeRow } from "@routeflow/types";
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, sumMoney } from "@routeflow/pricing";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useAddPoCharge, useVoidPoCharge } from "@/lib/api/inventory";
 import { formatMoney } from "@/lib/format";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { MoneyInput } from "@/components/MoneyInput";
+import { newKey } from "./receive-logic";
 
 const FIELD =
   "min-h-[44px] w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
@@ -13,54 +16,84 @@ const FIELD =
 /**
  * W-1482 E1: the extra costs expected on this order (freight, duty), shown as "Expected" and never as paid. They are
  * estimates on the order; they do not change what the receipt posts. Void is admin-only (the route is). Each add carries
- * an Idempotency-Key that is kept after a failure and rotated only after a success, so a retry never adds twice.
+ * an Idempotency-Key that is kept after a failure (same input) and rotated after a success or when the input changes.
  */
 export function ExpectedCharges({
   poId,
   charges,
   canVoid,
   locked = false,
+  onDraftChange,
 }: {
   poId: string;
   charges: ChargeRow[];
   canVoid: boolean;
   /** The receipt is unconfirmed: read-only until it settles. */
   locked?: boolean;
+  /** True while a cost is typed in the form but not added, so the page can warn before it confirms the receipt. */
+  onDraftChange?: (draft: boolean) => void;
 }) {
   const { toast } = useToast();
   const add = useAddPoCharge();
   const voidCharge = useVoidPoCharge();
+  const [open, setOpen] = React.useState(false);
   const [label, setLabel] = React.useState("");
-  const [amount, setAmount] = React.useState("");
+  const [amount, setAmount] = React.useState<number | null>(null);
   const [basis, setBasis] = React.useState<"VALUE" | "QUANTITY">("VALUE");
-  const keyRef = React.useRef(crypto.randomUUID());
+  const [voiding, setVoiding] = React.useState<ChargeRow | null>(null);
+  // One key per add attempt; `sig` is the input it was first sent with. Same input after a failure reuses the key.
+  const keyRef = React.useRef<{ key: string; sig: string | null } | null>(null);
   const busyRef = React.useRef(false);
-  const value = roundMoney(Number(amount));
+  const value = amount == null ? NaN : roundMoney(amount);
   const ready = Number.isFinite(value) && value > 0;
-  const total = roundMoney(charges.reduce((t, c) => t + c.amount, 0));
+  const total = sumMoney(charges.map((c) => c.amount));
+  const draft = !locked && open && (label.trim() !== "" || amount != null);
+  React.useEffect(() => {
+    onDraftChange?.(draft);
+  }, [draft, onDraftChange]);
 
   const submit = async () => {
     if (!ready || busyRef.current) return;
     busyRef.current = true;
+    const sig = `${label.trim()}|${value}|${basis}`;
+    if (!keyRef.current) keyRef.current = { key: newKey(), sig: null };
+    // A changed body under the old key would be refused as a conflict: edited input gets a new key.
+    if (keyRef.current.sig !== null && keyRef.current.sig !== sig) keyRef.current.key = newKey();
+    keyRef.current.sig = sig;
     try {
       await add.mutateAsync({
         id: poId,
         amount: value,
         basis,
         ...(label.trim() ? { label: label.trim() } : {}),
-        idempotencyKey: keyRef.current,
+        idempotencyKey: keyRef.current.key,
       });
-      keyRef.current = crypto.randomUUID();
+      keyRef.current = null;
       setLabel("");
-      setAmount("");
+      setAmount(null);
+      setOpen(false);
     } catch {
       toast({
         title: "Couldn't add that cost",
         description: "Nothing was changed, or it was already added. Check the list and try again.",
-        variant: "destructive",
+        variant: "error",
       });
     } finally {
       busyRef.current = false;
+    }
+  };
+  const confirmVoid = async () => {
+    const target = voiding;
+    setVoiding(null);
+    if (!target) return;
+    try {
+      await voidCharge.mutateAsync({ id: poId, chargeId: target.id });
+    } catch {
+      toast({
+        title: "Couldn't void that cost",
+        description: "Nothing was changed, or it was already voided. Check the list and try again.",
+        variant: "error",
+      });
     }
   };
   const onEnter = (e: React.KeyboardEvent) => {
@@ -100,7 +133,7 @@ export function ExpectedCharges({
                   className="min-h-[44px]"
                   aria-label={`Void ${c.label || "extra cost"}`}
                   disabled={voidCharge.isPending}
-                  onClick={() => void voidCharge.mutateAsync({ id: poId, chargeId: c.id })}
+                  onClick={() => setVoiding(c)}
                 >
                   Void
                 </Button>
@@ -114,7 +147,17 @@ export function ExpectedCharges({
           Expected total {formatMoney(total)}
         </p>
       )}
-      {!locked && (
+      {!locked && !open && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="min-h-[44px]"
+          onClick={() => setOpen(true)}
+        >
+          Add cost
+        </Button>
+      )}
+      {!locked && open && (
         <div className="grid gap-2 sm:grid-cols-[1fr_8rem_9rem_auto] sm:items-end">
           <input
             aria-label="Cost label"
@@ -125,13 +168,12 @@ export function ExpectedCharges({
             onChange={(e) => setLabel(e.target.value)}
             onKeyDown={onEnter}
           />
-          <input
+          <MoneyInput
             aria-label="Cost amount"
             className={FIELD}
-            inputMode="decimal"
             placeholder="Amount"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={setAmount}
             onKeyDown={onEnter}
           />
           <select
@@ -155,6 +197,15 @@ export function ExpectedCharges({
           </Button>
         </div>
       )}
+      <ConfirmDialog
+        open={voiding !== null}
+        variant="danger"
+        title="Void this cost?"
+        description={`${voiding?.label || "This extra cost"} (${formatMoney(voiding?.amount ?? 0)}) will no longer count toward the expected total.`}
+        confirmLabel="Void cost"
+        onClose={() => setVoiding(null)}
+        onConfirm={() => void confirmVoid()}
+      />
     </section>
   );
 }

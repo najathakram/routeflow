@@ -58,9 +58,9 @@ jest.mock("../../../inventory/_components/PurchaseOrderScanBar", () => ({
   PurchaseOrderScanBar: () => null,
 }));
 
-const show = () =>
+const show = (qc = new QueryClient()) =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={qc}>
       <ReceivePurchaseOrder id="po1" />
     </QueryClientProvider>,
   );
@@ -84,6 +84,7 @@ describe("ReceivePurchaseOrder: expected extra costs (W-1482 E1)", () => {
 
   it("adding a cost posts to the charges route and never posts a receipt", async () => {
     show();
+    fireEvent.click(screen.getByRole("button", { name: "Add cost" }));
     fireEvent.change(screen.getByLabelText("Cost amount"), { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "Add expected cost" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
@@ -91,5 +92,55 @@ describe("ReceivePurchaseOrder: expected extra costs (W-1482 E1)", () => {
     expect(url).toBe("/inventory/purchase-orders/po1/charges");
     expect(body).toEqual({ amount: 5, basis: "VALUE" });
     expect(cfg.headers["Idempotency-Key"]).toEqual(expect.any(String));
+  });
+
+  it("refreshes the order when an add fails too, so a committed add whose reply was lost shows up", async () => {
+    post.mockRejectedValueOnce(new Error("net"));
+    const qc = new QueryClient();
+    const spy = jest.spyOn(qc, "invalidateQueries");
+    show(qc);
+    fireEvent.click(screen.getByRole("button", { name: "Add cost" }));
+    fireEvent.change(screen.getByLabelText("Cost amount"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add expected cost" }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["inventory", "purchase-orders", "po1"] }),
+    );
+  });
+
+  it("refreshes the order when a void fails too", async () => {
+    post.mockRejectedValueOnce(new Error("net"));
+    const qc = new QueryClient();
+    const spy = jest.spyOn(qc, "invalidateQueries");
+    show(qc);
+    fireEvent.click(screen.getByRole("button", { name: "Void Freight" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Void cost" }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["inventory", "purchase-orders", "po1"] }),
+    );
+  });
+
+  it("warns before Confirm receipt when a typed cost was never added", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Add cost" }));
+    fireEvent.change(screen.getByLabelText("Cost amount"), { target: { value: "5" } });
+    expect(screen.getByText(/typed a cost that is not added/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    expect(await screen.findByRole("button", { name: "Confirm without it" })).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm without it" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][0]).toBe("/inventory/purchase-orders/po1/receive");
+  });
+
+  it("locks the cost section exactly when the receipt locks, including after it was saved", async () => {
+    post.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "IDEMPOTENCY_KEY_CONFLICT" } },
+    });
+    show();
+    expect(screen.getByRole("button", { name: "Add cost" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    expect(await screen.findByText("This receipt was already saved.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add cost" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Void Freight" })).toBeNull();
   });
 });

@@ -263,7 +263,8 @@ export function useAddPoCharge() {
           headers: { "Idempotency-Key": idempotencyKey },
         })
         .then((r) => r.data),
-    onSuccess: (_d, v) =>
+    // Settled, not only success: a committed add whose reply was lost must still show in the list.
+    onSettled: (_d, _e, v) =>
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
   });
 }
@@ -277,7 +278,8 @@ export function useVoidPoCharge() {
       apiClient
         .post(`/inventory/purchase-orders/${id}/charges/${chargeId}/void`)
         .then((r) => r.data),
-    onSuccess: (_d, v) =>
+    // Settled, not only success: a committed add whose reply was lost must still show in the list.
+    onSettled: (_d, _e, v) =>
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
   });
 }
