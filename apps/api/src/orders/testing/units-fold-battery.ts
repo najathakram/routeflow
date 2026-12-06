@@ -17,7 +17,7 @@
  * STOP RULE (SA-984 §5): a failing `expectSame` is a finding, not a bug in the test. Never edit its expectation; report
  * both figures to the SA/owner.
  */
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual } from "node:util"; // discount-source: exempt (test battery with a fixed LEGACY mode)
 import type { PriceType } from "@prisma/client";
 import {
   computeLineSubtotal,

@@ -4,6 +4,7 @@ import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mod
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
+// discount-source: exempt (isPreTaxDoc reads the ORDER's own createdAt (an order has no source); the invoice rows it loads never reach the mode)
 
 /**
  * The pure planning half of `InvoicesService.resyncOrderInvoicesForEdit` (post-delivery order edit
@@ -173,6 +174,7 @@ export async function loadResyncInputs(
   orderId: string,
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
+    // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     // invoiceNumber tiebreak: split siblings share a createdAt (one tx timestamp),
     // so createdAt alone is non-deterministic for picking the primary/base.

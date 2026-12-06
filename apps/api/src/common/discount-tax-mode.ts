@@ -59,6 +59,19 @@ export function newDocumentDiscountMode(now: Date = new Date()): DiscountTaxBase
 }
 
 /**
+ * W-989: ONE instant per created document. The mode is read from this `now` and the row is inserted with `createdAt: now`
+ * (never the database's `@default(now())`, a different instant on a different host), so a create in flight across the
+ * cutover cannot store LEGACY figures under a PRE_TAX createdAt. Every site that prices a NEW document takes
+ * `const discountStamp = stampDiscountMode()` once, before it prices, and uses `discountStamp.discountMode` and `discountStamp.createdAt`.
+ */
+export function stampDiscountMode(now: Date = new Date()): {
+  discountMode: DiscountTaxBase;
+  createdAt: Date;
+} {
+  return { discountMode: newDocumentDiscountMode(now), createdAt: now };
+}
+
+/**
  * The NSF bounce-fee line is not goods: a PRE_TAX discount never spreads onto it (SA-1141 R1). Stamped on every line
  * a stored-row or draft caller hands the one formula, from the one predicate (`isNsfLine`); a line that already says so keeps it.
  */

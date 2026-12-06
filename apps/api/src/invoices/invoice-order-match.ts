@@ -11,6 +11,7 @@ import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
 import { isPreTaxDoc, partitionInvoiceLines, type KeepFacts } from "./resync-plan";
+// discount-source: exempt (isPreTaxDoc reads invoices[0].order.createdAt, selected at the loader below)
 
 /**
  * B1659 (panel decision 2026-12-04, O2 AMENDED): the ONE home of "can an order write reach the order's invoices?".

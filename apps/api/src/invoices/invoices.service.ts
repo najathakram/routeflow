@@ -52,7 +52,7 @@ import {
 import {
   DISCOUNT_SOURCE_SELECT,
   discountModeOf,
-  newDocumentDiscountMode,
+  stampDiscountMode,
 } from "../common/discount-tax-mode";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { readInvoiceRevisions, revisionFieldsOf, revisionSides } from "./invoice-revisions";
@@ -496,6 +496,7 @@ export class InvoicesService {
     // RF-4: exempt → $0 of BOTH taxes (the per-line category snapshots are zeroed so the ledger records 0).
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     // One source: the stored subtotal and the total come from the SAME builder result (N2).
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -504,7 +505,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R3: a new invoice is stamped 'now'
+      discountBase: discountStamp.discountMode, // SA-1141 R3: a new invoice is stamped 'now'
     });
 
     // Validate invoice-level discount doesn't exceed subtotal and total is non-negative — B1030:
@@ -538,6 +539,7 @@ export class InvoicesService {
         const created = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: dto.customerId,
             status: InvoiceStatus.DRAFT,
             subtotal,
@@ -1460,6 +1462,7 @@ export class InvoicesService {
     let isDepositMirror = false;
     if (!draft) {
       const orderGate = await db.order.findFirst({
+        // discount-source: exempt (an order status gate; no mode read)
         where: { id: orderId },
         select: { status: true },
       });
@@ -1699,6 +1702,7 @@ export class InvoicesService {
     // (status DRAFT, deliveryBatchId null) apart from finalized or delivery-batch
     // invoices that already bill some of the lines.
     const invoices = await db.invoice.findMany({
+      // discount-source: exempt (the ORDER mode is read from the order; this loader only lists drafts and items)
       where: { orderId, status: { not: InvoiceStatus.VOID } },
       orderBy: { createdAt: "asc" },
       select: {
@@ -1778,6 +1782,7 @@ export class InvoicesService {
   ): Promise<any[] | null> {
     await withOrderBillingLock(db, this.prisma.getTenantId(), orderId); // SA-760 R-1: caller's tx
     const nonVoid = await db.invoice.findMany({
+      // discount-source: exempt (the ORDER mode is read from the order; this loader only reads the mirror rows)
       where: { orderId, status: { not: InvoiceStatus.VOID } },
       select: {
         id: true,
@@ -2656,6 +2661,7 @@ export class InvoicesService {
 
   async findOne(id: string, user?: JwtPayload) {
     const inv = await this.prisma.forTenant().invoice.findUnique({
+      // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
       where: { id },
       include: {
         customer: {
@@ -3668,6 +3674,7 @@ export class InvoicesService {
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     const invDiscount = Number(inv.discount ?? 0);
     const shipping = Number(inv.shippingFee ?? 0);
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -3676,7 +3683,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
+      discountBase: discountStamp.discountMode, // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
     });
     // B89/L-047: stamp issueDate explicitly as UTC-midnight of today (tenant
     // calendar day) — every other issueDate write in this file holds this
@@ -3704,6 +3711,7 @@ export class InvoicesService {
         const copy = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: inv.customerId,
             status: InvoiceStatus.DRAFT,
             issueDate,
@@ -4290,6 +4298,7 @@ export class InvoicesService {
     }
 
     return this.prisma.forTenant().invoice.findUnique({
+      // discount-source: exempt (a response read; no mode is derived from it)
       where: { id },
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });

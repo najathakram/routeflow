@@ -4,7 +4,7 @@ import {
   Injectable,
   OnModuleInit,
   Optional,
-} from "@nestjs/common";
+} from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
 import type { ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
