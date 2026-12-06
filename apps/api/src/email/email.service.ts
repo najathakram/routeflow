@@ -1207,6 +1207,8 @@ export class EmailService {
     storedSubtotal?: number | null;
     /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
     hideSectionSubtotals?: boolean;
+    /** W-1367 PR-3: the tenant's showCategorySummary (off by default): prints the Summary by category block. */
+    showCategorySummary?: boolean;
     pdfUrl?: string;
     isReminder?: boolean;
     /**
@@ -2147,6 +2149,7 @@ export class EmailService {
       storedSubtotal?: number | null;
       /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
       hideSectionSubtotals?: boolean;
+      showCategorySummary?: boolean;
       pdfUrl?: string;
       isReminder?: boolean;
       /** I-120: the completion email's intro (see sendInvoice's doc). */
@@ -2240,10 +2243,10 @@ export class EmailService {
       params.items,
       params.sectionGrouping,
       params.storedSubtotal,
-      !!params.hideSectionSubtotals,
+      !!params.showCategorySummary,
     );
     const summaryRows = categorySummary
-      ? `<tr><td colspan="${sectionCols}" style="${sectionCell}background:#f9fafb;">Summary by category</td></tr>` +
+      ? `<tr><td colspan="${sectionCols}" style="padding:16px 12px 4px;font-size:12px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Summary by category</td></tr>` +
         categorySummary
           .map(
             (r) =>
@@ -2473,7 +2476,7 @@ export class EmailService {
       params.items,
       params.sectionGrouping,
       params.storedSubtotal,
-      !!params.hideSectionSubtotals,
+      !!params.showCategorySummary,
     );
     if (textSummary)
       bodyText.push(

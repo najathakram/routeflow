@@ -170,9 +170,9 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
   {
     id: "sectionSubtotals",
     group: "totals",
-    label: "Category subtotals and summary",
-    help: "",
-    control: { kind: "pending", owner: "W-1367" },
+    label: "Show a summary by category",
+    help: "Only matters when lines are grouped by category. Adds a Summary by category block (one total per category) above the invoice totals, on the invoice page, the PDF, the email and reminders. Off by default.",
+    control: { kind: "switch", field: "showCategorySummary", shownWhenAbsent: false },
   },
   // Account
   {
@@ -273,6 +273,8 @@ export interface InvoiceSettingsDto {
   hidePerPiece?: boolean;
   /** W-1485 PR2c: true = a grouped invoice PDF prints no per-section subtotal row. Absent/false = shown. */
   hideSectionSubtotals?: boolean;
+  /** W-1367 PR-3: true = a category-grouped invoice prints a Summary by category block. Absent/false = off. */
+  showCategorySummary?: boolean;
   /** true = no Amount Paid line or payments list on printed invoices. Absent/false = shown. */
   hideAmountPaid?: boolean;
   /** true = no Balance Due line on printed invoices. Absent/false = shown. */

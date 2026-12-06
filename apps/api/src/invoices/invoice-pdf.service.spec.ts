@@ -343,6 +343,22 @@ describe("InvoicePdfService.generateAndUpload — hide-original-price setting (T
     await off.generateAndUpload("inv-1");
     expect(mockCapturedInvoice.hideSectionSubtotals).toBe(false);
   });
+
+  // W-1367 PR-3: invoice.showCategorySummary rides the template payload from the same layout read; absent = off.
+  it("passes invoice.showCategorySummary through to the template; unset leaves it off", async () => {
+    const prisma = createMockPrisma();
+    prisma.invoice.findUnique.mockResolvedValue(baseInvoiceFixture() as any);
+    prisma.tenantConfig.findUnique.mockResolvedValue(TENANT_CONFIG as any);
+    const on = await makeService(prisma, makeStorage(), null, null, {
+      "invoice.showCategorySummary": "true",
+    });
+    await on.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.showCategorySummary).toBe(true);
+
+    const off = await makeService(prisma, makeStorage(), null);
+    await off.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.showCategorySummary).toBe(false);
+  });
 });
 
 // R6a (T10b): the Paid / Balance Due switches ride the template props from the one layout read.

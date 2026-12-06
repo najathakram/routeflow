@@ -119,6 +119,7 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
     hideOriginalPrice,
     hidePerPiece,
     hideSectionSubtotals,
+    showCategorySummary: layout.showCategorySummary,
   });
   const sendResult = await deps.emailService.sendInvoice(reminderPayload);
 

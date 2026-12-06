@@ -312,43 +312,81 @@ describe("W-1485 PR-2c review fixes", () => {
   });
 });
 
-describe("W-1367 PR-2: category summary in the invoice email", () => {
+describe("W-1367 PR-2/3: category summary in the invoice email", () => {
   const SUMMARY = "Summary by category";
+  const grouped = { sectionGrouping: "category", storedSubtotal: 21.5, showCategorySummary: true };
 
-  it("prints one row per category with the reconciled totals, in html and text", () => {
-    const { html: h, text } = html({ sectionGrouping: "category", storedSubtotal: 21.5 });
-    expect(h).toContain(SUMMARY);
-    expect(h.indexOf(SUMMARY)).toBeGreaterThan(h.indexOf("Sample Chips"));
-    expect(text).toContain(`${SUMMARY}\nBeverages: $16.00\nSnacks: $5.50`);
-  });
-
-  it("is hidden when the totals do not reconcile, when ungrouped, or when subtotals are hidden", () => {
-    for (const over of [
-      { sectionGrouping: "category", storedSubtotal: 99 },
-      { sectionGrouping: "category", storedSubtotal: null },
-      { sectionGrouping: null, storedSubtotal: 21.5 },
-      { sectionGrouping: "category", storedSubtotal: 21.5, hideSectionSubtotals: true },
-    ]) {
-      const out = html(over);
+  it("is off by default: no summary until the tenant turns it on", () => {
+    for (const showCategorySummary of [undefined, false]) {
+      const out = html({ ...grouped, showCategorySummary });
       expect(out.html).not.toContain(SUMMARY);
       expect(out.text).not.toContain(SUMMARY);
     }
   });
 
+  it("prints one row per category with the reconciled totals, in html and text", () => {
+    const { html: h, text } = html(grouped);
+    expect(h).toContain(SUMMARY);
+    expect(h.indexOf(SUMMARY)).toBeGreaterThan(h.indexOf("Sample Chips"));
+    expect(text).toContain(`${SUMMARY}\nBeverages: $16.00\nSnacks: $5.50`);
+  });
+
+  it("the title row is styled apart from a category heading row", () => {
+    const { html: h } = html(grouped);
+    const row = (needle: string) =>
+      h.slice(h.lastIndexOf("<tr>", h.indexOf(needle)), h.indexOf("</tr>", h.indexOf(needle)));
+    expect(row(SUMMARY)).not.toContain("background:#f9fafb");
+    expect(row(SUMMARY)).toContain("text-transform:uppercase");
+    expect(row(">Beverages<")).toContain("background:#f9fafb");
+  });
+
+  it("is hidden when the totals do not reconcile, when ungrouped, or for a null or negative stored subtotal", () => {
+    for (const over of [
+      { storedSubtotal: 99 },
+      { storedSubtotal: null },
+      { storedSubtotal: -21.5 },
+      { sectionGrouping: null },
+    ]) {
+      const out = html({ ...grouped, ...over });
+      expect(out.html).not.toContain(SUMMARY);
+      expect(out.text).not.toContain(SUMMARY);
+    }
+  });
+
+  it("is independent of hideSectionSubtotals", () => {
+    const out = html({ ...grouped, hideSectionSubtotals: true });
+    expect(out.html).toContain(SUMMARY);
+    expect(out.html).not.toContain("Beverages subtotal");
+  });
+
   it("is hidden for a single category and HTML-escapes titles", () => {
     expect(
-      html({
-        sectionGrouping: "category",
-        storedSubtotal: 5.5,
-        items: [line("Sample Chips", 5.5, "Snacks")],
-      }).html,
+      html({ ...grouped, storedSubtotal: 5.5, items: [line("Sample Chips", 5.5, "Snacks")] }).html,
     ).not.toContain(SUMMARY);
     const { html: h } = html({
-      sectionGrouping: "category",
+      ...grouped,
       storedSubtotal: 3,
       items: [line("Sample Fee", 1, null), line("Sample Tea", 2, "<b>Hot</b>")],
     });
     expect(h).toContain(SUMMARY);
     expect(h).toContain("&lt;b&gt;Hot&lt;/b&gt;");
+  });
+
+  it("the payload builders carry showCategorySummary, false when absent", () => {
+    const inv = { id: "i1", invoiceNumber: "INV-1", customer: {}, items: [], total: 0 } as any;
+    const ctx = {
+      recipientEmail: "buyer@example.com",
+      pdfUrl: undefined,
+      attachment: undefined,
+      hideOriginalPrice: false,
+    };
+    expect(
+      buildInvoiceEmailPayload(inv, { ...ctx, showCategorySummary: true }).showCategorySummary,
+    ).toBe(true);
+    expect(buildInvoiceEmailPayload(inv, ctx).showCategorySummary).toBe(false);
+    expect(
+      buildReminderEmailPayload(inv, { ...ctx, showCategorySummary: true }).showCategorySummary,
+    ).toBe(true);
+    expect(buildReminderEmailPayload(inv, ctx).showCategorySummary).toBe(false);
   });
 });

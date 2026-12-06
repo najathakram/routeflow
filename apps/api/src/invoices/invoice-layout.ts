@@ -2,7 +2,7 @@
  * The ONE reader of the tenant's invoice display switches (SystemConfig, Settings > Invoicing > Invoice layout).
  * Every renderer (PDF, email, reminder, receipt, invoice detail) and the settings controller go through here;
  * invoice-layout.sites.spec.ts fails on a key string anywhere else. Only the string "true" turns a switch on: a hide* key
- * absent = shown, the one show* key (SA-1197, the account block) absent = off.
+ * absent = shown, the show* keys (SA-1197 the account block, W-1367 the category summary) absent = off.
  */
 export const INVOICE_LAYOUT_KEYS = {
   hideOriginalPrice: "invoice.hideOriginalPrice",
@@ -12,6 +12,8 @@ export const INVOICE_LAYOUT_KEYS = {
   hideAmountPaid: "invoice.hideAmountPaid",
   hideBalanceDue: "invoice.hideBalanceDue",
   showAccountBalance: "invoice.showAccountBalance",
+  /** W-1367 PR-3: a SHOW key (absent = off): the "Summary by category" block on the invoice page, PDF, email and reminder. */
+  showCategorySummary: "invoice.showCategorySummary",
 } as const;
 
 /**
@@ -46,6 +48,7 @@ export function parseInvoiceLayout(
     hideAmountPaid: on("hideAmountPaid"),
     hideBalanceDue: on("hideBalanceDue"),
     showAccountBalance: on("showAccountBalance"),
+    showCategorySummary: on("showCategorySummary"),
     accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
   };
 }

@@ -97,6 +97,8 @@ export interface InvoicePdfData {
   hidePerPiece?: boolean | null;
   /** W-1485 PR2b: true leaves the per-section subtotal rows off a grouped invoice (headings and lines still print). Absent = shown. */
   hideSectionSubtotals?: boolean | null;
+  /** W-1367 PR-3: the tenant's showCategorySummary (off by default): prints the Summary by category block. */
+  showCategorySummary?: boolean | null;
   notes?: string | null;
   terms?: string | null;
   shippingCarrier?: string | null;
@@ -480,7 +482,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   const taxAmount = taxSplit.tax;
   // W-1485: a grouped invoice prints each section's heading and (when the totals reconcile) its total.
   const sectionPlan = planPdfSections(invoice.items, invoice.lineGrouping, invoice.subtotal);
-  const categorySummary = categorySummaryRows(sectionPlan, !!invoice.hideSectionSubtotals);
+  const categorySummary = categorySummaryRows(sectionPlan, !!invoice.showCategorySummary);
   const sectionedRows = (
     render: (item: InvoicePdfData["items"][number], idx: number) => React.ReactNode,
   ) => {

@@ -2697,11 +2697,7 @@ export default function InvoiceDetailPage() {
               </table>
             </div>
 
-            <CategorySummary
-              items={invoice.items ?? []}
-              lineGrouping={invoice.lineGrouping}
-              subtotal={invoice.subtotal}
-            />
+            <CategorySummary invoice={invoice} />
 
             {/* Totals footer */}
             <div className="mt-4 flex justify-end">

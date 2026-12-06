@@ -2748,6 +2748,7 @@ export class InvoicesService {
       payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
       hideOriginalPrice: layout.hideOriginalPrice,
       hidePerPiece: layout.hidePerPiece,
+      showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
       accountBlock: await acct.detailAccountBlock(this.prisma, inv, layout), // SA-1197: staff only until PR-2
       ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
       pendingMirror: await resolvePendingMirror(this.featureConfig, inv.tenantId, inv, inv.order),

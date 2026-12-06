@@ -36,14 +36,15 @@ export function planPdfSections<T extends GroupableLine & TotalableLine>(
 
 /**
  * W-1367 PR-2: the "Summary by category" rows for the PDF and the email: one per section, in section order, with the
- * section totals `planPdfSections` already reconciled. Null (print nothing) when the totals were held back, the invoice is
- * not grouped, the tenant hides section subtotals (the live layout setting), or there is only one category.
+ * section totals `planPdfSections` already reconciled. Null (print nothing) unless the tenant turned `showCategorySummary` on
+ * (the live layout setting, off by default), the totals reconciled, the invoice is grouped and there are two or more categories.
+ * Independent of `hideSectionSubtotals`.
  */
 export function categorySummaryRows(
   plan: ReturnType<typeof planPdfSections>,
-  hideSectionSubtotals = false,
+  showCategorySummary = false,
 ): { title: string; total: number }[] | null {
-  if (!plan || !plan.totalsPrinted || hideSectionSubtotals) return null;
+  if (!plan || !showCategorySummary || !plan.totalsPrinted) return null;
   const rows = plan.sections.flatMap((s) =>
     s.total == null ? [] : [{ title: s.title, total: s.total }],
   );
