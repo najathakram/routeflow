@@ -46,7 +46,9 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const po = data as PurchaseOrder | undefined;
   const receive = useReceivePurchaseOrder();
   const { data: lineRows } = useProductsByIds((po?.items ?? []).map((i) => i.productId));
-  const [key] = React.useState(newKey);
+  // One key per page open for an identical retry; any entry change after a post was sent mints a new one (the
+  // server rejects a reused key with a different body, and a corrected receipt is a new receipt).
+  const keyRef = React.useRef<{ key: string; body: string | null }>({ key: newKey(), body: null });
   const [entries, setEntries] = React.useState<Record<string, ReceiveEntry>>({});
   const [notes, setNotes] = React.useState("");
   const [vendorReference, setVendorReference] = React.useState("");
@@ -171,8 +173,12 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (blocked || receive.isPending) return;
+    const body = buildReceiveBody(lines, list, { notes, vendorReference });
+    const sent = JSON.stringify(body);
+    if (keyRef.current.body !== null && keyRef.current.body !== sent) keyRef.current.key = newKey();
+    keyRef.current.body = sent;
     receive.mutate(
-      { id, idempotencyKey: key, ...buildReceiveBody(lines, list, { notes, vendorReference }) },
+      { id, idempotencyKey: keyRef.current.key, ...body },
       {
         onSuccess: () => {
           toast({ title: "Purchase order received.", variant: "success" });

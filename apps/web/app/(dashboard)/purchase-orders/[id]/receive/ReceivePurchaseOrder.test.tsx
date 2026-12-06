@@ -214,8 +214,13 @@ describe("ReceivePurchaseOrder", () => {
       response: { status: 409, data: { message: "only 3 outstanding" } },
     });
     show();
+    fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
     await waitFor(() => expect(refetch).toHaveBeenCalled());
+    // the typed values survive the refusal and the refetch
+    expect((screen.getByLabelText("Arriving Widget") as HTMLInputElement).value).toBe("7");
+    expect((screen.getByLabelText("Damaged Widget") as HTMLInputElement).value).toBe("2");
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ title: expect.stringMatching(/refreshed/i), variant: "error" }),
     );
@@ -285,6 +290,36 @@ describe("ReceivePurchaseOrder", () => {
       fireEvent.click(screen.getByText("scan on order"));
       expect(val("Arriving Doohickey")).toBe("6"); // typed after
       expect(val("Arriving Widget")).toBe("2");
+    });
+  });
+
+  describe("Idempotency-Key after a refused receipt", () => {
+    const refuse = () =>
+      post.mockRejectedValueOnce({ response: { status: 409, data: { message: "changed" } } });
+    const keyOf = (n: number) => post.mock.calls[n][2].headers["Idempotency-Key"];
+    const confirm = async (n: number) => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(n));
+    };
+
+    it("an identical retry reuses the key", async () => {
+      refuse();
+      post.mockResolvedValueOnce({ data: {} });
+      show();
+      await confirm(1);
+      await confirm(2);
+      expect(keyOf(1)).toBe(keyOf(0));
+    });
+
+    it("a changed entry after a failed POST mints a new key", async () => {
+      refuse();
+      post.mockResolvedValueOnce({ data: {} });
+      show();
+      await confirm(1);
+      fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "6" } });
+      await confirm(2);
+      expect(keyOf(1)).not.toBe(keyOf(0));
+      expect(post.mock.calls[1][1].items[0].receivedQty).toBe(6);
     });
   });
 });
