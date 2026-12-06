@@ -378,6 +378,10 @@ export interface ReceivePurchaseOrderItemInput {
 export function useReceivePurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
+    // CQ-29: React Query's default ("online") PAUSES a mutation while the browser is offline, so `mutateAsync` never settles
+    // and the receive page spins with no lock and no Retry. It must try the request and see the network failure, so the page
+    // can lock and offer Retry; the receipt's Idempotency-Key makes any retry safe.
+    networkMode: "always",
     // The receive page owns its error copy (one fixed toast); the app-wide handler must not add a second.
     meta: { localErrorToast: true },
     mutationFn: ({

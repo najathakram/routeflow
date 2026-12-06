@@ -1,7 +1,7 @@
 import * as React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { ReceivePurchaseOrder } from "./ReceivePurchaseOrder";
 
 const push = jest.fn();
@@ -370,6 +370,21 @@ describe("ReceivePurchaseOrder", () => {
       release({ data: landed() });
       await waitFor(() => expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1"));
       expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("CQ-29: offline, Confirm tries the request and locks with Retry instead of pausing forever", async () => {
+      onlineManager.setOnline(false);
+      try {
+        post.mockRejectedValueOnce(new Error("Network Error"));
+        refetch.mockImplementationOnce(() => new Promise(() => {}));
+        show();
+        await confirm(1);
+        expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+        expect(screen.getByLabelText("Arriving Widget")).toBeDisabled();
+      } finally {
+        onlineManager.setOnline(true);
+      }
     });
 
     it("(a) lost response, the refetch fails, then Retry: the identical body under the same key", async () => {
