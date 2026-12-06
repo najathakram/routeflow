@@ -213,6 +213,23 @@ export const SALES_FIRST_NAV: NavEntry[] = [
   classicLeaf("/settings"),
 ];
 
+/**
+ * IF-7a: the invoice-led menu is SALES_FIRST_NAV with Invoices and Statements moved from Finance into Sales, right after
+ * All Orders (Counter Sale is injected before it at build time). Derived, never hand-copied; the page set is unchanged.
+ * The leaf order is provisional pending client confirmation.
+ */
+const INVOICE_LED_LEAVES = ["/invoices", "/statements"];
+export function invoiceLedNav(): NavEntry[] {
+  return SALES_FIRST_NAV.map((e) => {
+    if (e.kind !== "group") return e;
+    if (e.id === "finance")
+      return { ...e, children: e.children.filter((c) => !INVOICE_LED_LEAVES.includes(c.href)) };
+    if (e.id !== "sales") return e;
+    const at = e.children.findIndex((c) => c.href === "/orders") + 1;
+    return { ...e, children: e.children.toSpliced(at, 0, ...INVOICE_LED_LEAVES.map(classicLeaf)) };
+  });
+}
+
 /** Customer nav — orders, invoices, returns and their own account only */
 export const CUSTOMER_NAV: NavEntry[] = [
   { kind: "leaf", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },

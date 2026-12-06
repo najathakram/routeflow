@@ -97,9 +97,42 @@ describe("the Sales / Purchasing / Finance preset", () => {
     ]);
   });
 
-  it("the invoice-led preset uses the same Sales / Purchasing / Finance grouping", () => {
+  it("the invoice-led preset keeps the top-level grouping of Sales / Purchasing / Finance", () => {
     const nav = buildOperatorNav(ctx({ navLayout: { ...SPF, preset: "invoice-led" } }));
     expect(topIds(nav)).toEqual(topIds(buildOperatorNav(withPreset())));
+  });
+
+  it("invoice-led puts Invoices and Statements in Sales right after All Orders and Counter Sale (IF-7a)", () => {
+    const over = { counterEnabled: true, hasSalesAgents: true };
+    const nav = buildOperatorNav(ctx({ ...over, navLayout: { ...SPF, preset: "invoice-led" } }));
+    expect(childHrefs(nav, "sales")).toEqual([
+      "/orders/counter-sale",
+      "/orders",
+      "/invoices",
+      "/statements",
+      "/estimates",
+      "/returns",
+      "/customers",
+      "/sales-agents",
+    ]);
+    expect(childHrefs(nav, "finance")).toEqual([
+      "/finance/payments",
+      "/finance/payment-requests",
+      "/credit-notes",
+      "/finance/dashboard",
+      "/finance/commissions",
+    ]);
+  });
+
+  it.each(VIEWERS)("invoice-led, %s: the same pages as classic, none lost or added", (_n, over) => {
+    const led = ctx({ ...over, navLayout: { ...SPF, preset: "invoice-led" } });
+    expect(leaves(buildOperatorNav(led))).toEqual(leaves(buildOperatorNav(ctx(over))));
+  });
+
+  it("sales-purchasing-finance is unchanged: Invoices and Statements stay in Finance", () => {
+    const nav = buildOperatorNav(withPreset());
+    expect(childHrefs(nav, "sales")).not.toContain("/invoices");
+    expect(childHrefs(nav, "finance")?.slice(0, 2)).toEqual(["/invoices", "/statements"]);
   });
 
   it("with no dispatch, Shipments sits at the end of Sales", () => {
