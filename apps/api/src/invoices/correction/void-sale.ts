@@ -14,6 +14,7 @@ import { IdempotencyService } from "../../common/idempotency.service";
 import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
+import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
 import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
 import { lockOrderForCancel } from "../../orders/order-cancel-impact";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
@@ -140,6 +141,9 @@ export async function voidSale(
   // 1. Before any write: the sale test, the judgment and the carrier rule the office cancel applies.
   const replayable = key && deps.idempotency; // a retry of a committed void must reach the keyed replay below
   if (!replayable || inv.status !== "VOID") {
+    // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing. Refused here
+    // and again under the lock (below).
+    await assertNoWrittenOffInvoice(deps.prisma.forTenant(), orderId);
     if (!(await isSaleEdit(deps.featureConfig, tenantId, inv)))
       throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
     const first = await read(deps.prisma.forTenant());
@@ -162,6 +166,7 @@ export async function voidSale(
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
         await lockOrderForCancel(tx, orderId);
         await assertNoCashRefundOnOrder(tx, orderId);
+        await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
           const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);
