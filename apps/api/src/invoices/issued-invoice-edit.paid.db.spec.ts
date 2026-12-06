@@ -503,6 +503,28 @@ describeDb(
         await refusedUntouched(s, { issueDate: "2031-01-02", notes: "x" }, refused("ISSUE_DATE"));
         await refusedUntouched(s, { depositPercent: 50, notes: "x" }, refused("DEPOSIT"));
       });
+      it("W-1761: a delivered order and its one invoice, totals equal, paid in full: the detail never says PART_OF_ORDER", async () => {
+        const s = await paidInvoice("g-whole", { withOrder: true });
+        const line = await prisma.orderItem.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId!,
+            productId: s.product.id,
+            qty: 10,
+            deliveredQty: 10,
+            invoicedQty: 10,
+            unitPrice: 10,
+            subtotal: 100,
+            status: "DELIVERED",
+          },
+        });
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { orderItemId: line.id },
+        });
+        await prisma.order.update({ where: { id: s.orderId! }, data: { deliveredAt: new Date() } });
+        expect((await detail(s)).editBlocked?.reason).not.toBe("PART_OF_ORDER");
+      });
       it("part of an order: the detail says PART_OF_ORDER; the save is refused ORDER_LINKED (today's save reason)", async () => {
         // an undelivered order (no deliveredAt) whose invoice holds a live payment: orderReachOf => PART
         const s = await paidInvoice("g-part", { status: "PARTIAL", paid: 50, withOrder: true });
