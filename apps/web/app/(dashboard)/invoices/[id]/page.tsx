@@ -76,7 +76,7 @@ import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
+import { invoiceEditHint, voidDisabledReason } from "@/lib/invoice-edit-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
 import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
@@ -2351,7 +2351,11 @@ export default function InvoiceDetailPage() {
                         label: "Edit invoice",
                         onClick: () => undefined,
                         disabled: true,
-                        hint: invoiceEditRefusalCopy(invoice.editBlocked.reason),
+                        hint: invoiceEditHint(invoice.editBlocked.reason, {
+                          status,
+                          invoiceTotal: invoice.total,
+                          orderTotal: invoice.order?.total,
+                        }),
                       },
                     ]
                   : []),
@@ -2372,6 +2376,8 @@ export default function InvoiceDetailPage() {
                   onClick: () => setIsVoidOpen(true),
                   danger: true,
                   disabled: !canVoid || readOnlyGate.readOnly,
+                  // W-1761: a disabled Void says why (visible text, so it reads on touch too)
+                  hint: voidDisabledReason(status) ?? undefined,
                 },
                 // SA-1050: moved here from the Record payment dropdown (a loss is not a way to be paid). Offered on
                 // an open invoice; read-only keeps it in the menu but disabled, like the other writes. The server
