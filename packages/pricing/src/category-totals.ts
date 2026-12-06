@@ -53,3 +53,27 @@ export function categoryTotals<T extends TotalableLine>(
       subtotal: fromCents(section.lines.reduce((sum, line) => sum + signedCents(line.subtotal), 0)),
     }));
 }
+
+export interface ReconciledCategoryTotals {
+  totals: CategoryTotal[];
+  /** True only when the signed section subtotals sum, in cents, to the stored invoice subtotal. */
+  reconciled: boolean;
+}
+
+/**
+ * The reconcile guard every renderer shares: `categoryTotals` plus the comparison to the stored `Invoice.subtotal`.
+ * Print section totals only when `reconciled`; otherwise print none (headings stay). `null` = not grouped by category.
+ */
+export function reconcileCategoryTotals<T extends TotalableLine>(
+  orderedLines: readonly T[],
+  grouping: string | null | undefined,
+  storedSubtotal: unknown,
+): ReconciledCategoryTotals | null {
+  const totals = categoryTotals(orderedLines, grouping);
+  if (totals === null) return null;
+  const stored = Number(storedSubtotal);
+  const sumCents = totals.reduce((sum, t) => sum + signedCents(t.subtotal), 0);
+  const reconciled =
+    storedSubtotal != null && Number.isFinite(stored) && sumCents === signedCents(stored);
+  return { totals, reconciled };
+}

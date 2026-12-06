@@ -158,4 +158,18 @@ describe("staff invoice page: category headings (W-1485)", () => {
     expect(at(rows, "Tobacco")).toBeLessThan(at(rows, "Beverages"));
     expect(screen.getAllByText("Acme Cigars")).toHaveLength(1);
   });
+
+  it("prints a subtotal row per section when they sum to the stored subtotal, none otherwise (W-1485 PR-3)", () => {
+    mockInvoice = { ...invoiceWith(lines()), lineGrouping: "category", subtotal: "40.00" };
+    const { unmount } = renderWithProviders(<InvoiceDetailPage />);
+    const subs = screen.getAllByTestId("section-subtotal-row").map((r) => r.textContent ?? "");
+    expect(subs).toHaveLength(3);
+    expect(subs[0]).toContain("Beverages subtotal");
+    expect(subs[0]).toContain("20.00");
+    unmount();
+    mockInvoice = { ...invoiceWith(lines()), lineGrouping: "category", subtotal: "39.99" };
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.queryAllByTestId("section-subtotal-row")).toHaveLength(0);
+    expect(screen.getAllByText("Acme Cola")).toHaveLength(1);
+  });
 });

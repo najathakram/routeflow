@@ -1,4 +1,4 @@
-import { categoryTotals, type TotalableLine } from "./category-totals";
+import { categoryTotals, reconcileCategoryTotals, type TotalableLine } from "./category-totals";
 import { groupInvoiceLines, OTHER_ITEMS_TITLE } from "./invoice-line-groups";
 import { sumInvoiceTotals } from "./invoice-totals";
 import { roundMoney } from "./pricing";
@@ -125,5 +125,34 @@ describe("categoryTotals", () => {
     const out = categoryTotals([l("a", "Snacks", 1)], "category") ?? [];
     expect(out.every((t) => t.lineCount > 0)).toBe(true);
     expect(out.some((t) => t.other)).toBe(false);
+  });
+});
+
+describe("reconcileCategoryTotals", () => {
+  const lines = [l("a", "Beverages", 10.1), l("b", "Snacks", 5), l("c", "Beverages", -2.1)];
+
+  it("returns null when not grouped by category", () => {
+    expect(reconcileCategoryTotals(lines, null, 13)).toBeNull();
+    expect(reconcileCategoryTotals(lines, "flat", 13)).toBeNull();
+  });
+
+  it("is reconciled when the signed section sum equals the stored subtotal, in cents", () => {
+    const out = reconcileCategoryTotals(lines, "category", "13.00");
+    expect(out?.reconciled).toBe(true);
+    expect(out?.totals.map((t) => [t.title, t.subtotal])).toEqual([
+      ["Beverages", 8],
+      ["Snacks", 5],
+    ]);
+  });
+
+  it("is not reconciled on a mismatch, a null, or a non-numeric stored subtotal", () => {
+    expect(reconcileCategoryTotals(lines, "category", "13.01")?.reconciled).toBe(false);
+    expect(reconcileCategoryTotals(lines, "category", null)?.reconciled).toBe(false);
+    expect(reconcileCategoryTotals(lines, "category", "abc")?.reconciled).toBe(false);
+  });
+
+  it("reconciles a negative stored subtotal (credit-only invoice)", () => {
+    const out = reconcileCategoryTotals([l("a", "Returns", -4.5)], "category", -4.5);
+    expect(out?.reconciled).toBe(true);
   });
 });
