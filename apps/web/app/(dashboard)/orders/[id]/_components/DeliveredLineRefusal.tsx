@@ -10,7 +10,7 @@ export interface DeliveredRefusal {
   name: string;
   /** The server's `lockedReason` for the line (REOPEN_FIRST means reopening the order is the step). */
   reason: LineLockedReason | null;
-  /** The server's own sentence for this refusal. */
+  /** The sentence for the line's server reason (the shared copy, never the raw response text). */
   message: string;
 }
 
@@ -31,16 +31,15 @@ export function deliveredRefusalOf(
   lines: ReadonlyArray<RefusedLine>,
   sent: ReadonlyArray<{ id?: string }>,
 ): DeliveredRefusal | null {
-  const data = (err as { response?: { data?: { code?: string; message?: string } } })?.response
-    ?.data;
-  if (data?.code !== API_ERROR_CODES.LINE_ALREADY_DELIVERED) return null;
+  const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
+  if (code !== API_ERROR_CODES.LINE_ALREADY_DELIVERED) return null;
   const delivered = lines.filter((l) => Number(l.deliveredQty ?? 0) > 0);
   const line = delivered.find((l) => sent.some((u) => u.id === l.id)) ?? delivered[0];
   const name = line?.product?.name ?? line?.productName ?? "This line";
   return {
     name,
     reason: line?.lockedReason ?? null,
-    message: data.message || lockedLineHint((line ?? {}) as never, name),
+    message: lockedLineHint(line ?? {}, name),
   };
 }
 

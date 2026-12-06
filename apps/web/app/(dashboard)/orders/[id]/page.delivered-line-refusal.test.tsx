@@ -139,13 +139,17 @@ describe("W-1762: a refused edit of a delivered line", () => {
   });
 
   it.each([
-    ["ROLE", "Only an admin can correct a delivered line."],
-    ["ROUTE", "This line was delivered on a route run. Correct it from the run."],
+    ["ROLE", "Delivered. This line can't be changed or removed. Add a note if needed."],
+    [
+      "ROUTE",
+      "A driver delivered this item. Admins can correct it in the next update, landing with this one.",
+    ],
   ])("%s refusal shows the server's reason and no Reopen order button", async (reason, message) => {
-    patch.mockRejectedValueOnce(refusal(message));
+    patch.mockRejectedValueOnce(refusal("raw server text that must not show"));
     await lowerAndSave(reason);
     const note = await screen.findByTestId("delivered-line-refusal");
     expect(note).toHaveTextContent(message);
+    expect(note).not.toHaveTextContent(/raw server text/);
     expect(within(note).queryByRole("button", { name: "Reopen order" })).toBeNull();
     expect(screen.queryByText(/To change it, reopen the order/)).toBeNull();
   });
