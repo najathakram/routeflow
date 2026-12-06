@@ -159,12 +159,13 @@ export function repoReadsOf(text, testFile, { root, exists }) {
     // A bare literal counts only on a line that reads or runs something: path strings are also fixture
     // data (classifier inputs, assertion text), and those are not reads of the real file.
     if (READ_CALL.test(line))
-      for (const s of lits(line)) if (TOP.test(s) && exists(s)) reads.add(s.replace(/\/+$/, ""));
+      for (const s of lits(line))
+        if (TOP.test(s) && !isInstalled(s) && exists(s)) reads.add(s.replace(/\/+$/, ""));
   }
   for (const abs of consts.values()) add(abs);
   for (const d of DECLARED_READS)
     if (d.test === testFile && d.evidence.test(text)) reads.add(d.read);
-  return [...reads].filter((r) => exists(r));
+  return [...reads].filter((r) => !isInstalled(r) && exists(r));
 }
 
 const READ_CALL =
