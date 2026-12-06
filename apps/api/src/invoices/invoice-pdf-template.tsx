@@ -22,7 +22,7 @@ import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicate
 import { pdfTermsView } from "./invoice-pdf-terms";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { planPdfSections } from "./invoice-pdf-sections";
-import { pdfStatusBadge } from "./invoice-pdf-status";
+import { pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -440,34 +440,18 @@ function buildStyles(primary: string, navy: string) {
 }
 
 function StatusBadge({
-  status,
-  total,
-  balanceDue,
-  isOverdue,
-  dueDate,
-  tenantDay,
+  badge,
   styles,
 }: {
-  status: string;
-  total: number;
-  balanceDue?: number | null;
-  isOverdue?: boolean | null;
-  dueDate?: string | null;
-  tenantDay?: string | null;
+  status: string; // kept as a prop: the paid-switch spec reads it off the element
+  badge: PdfStatusBadge;
   styles: ReturnType<typeof buildStyles>;
 }) {
-  // W-1470 PR-B: the staff screens' words and tone (invoice-pdf-status.ts), never the raw enum.
-  const { label, bg, color } = pdfStatusBadge({
-    status,
-    total,
-    balanceDue,
-    isOverdue,
-    dueDate,
-    tenantDay,
-  });
   return (
-    <View style={[styles.badge, { backgroundColor: bg }]}>
-      <Text style={{ color, fontSize: 8, fontFamily: "Helvetica-Bold" }}>{label}</Text>
+    <View style={[styles.badge, { backgroundColor: badge.bg }]}>
+      <Text style={{ color: badge.color, fontSize: 8, fontFamily: "Helvetica-Bold" }}>
+        {badge.label}
+      </Text>
     </View>
   );
 }
@@ -535,8 +519,21 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   // settled by a mix of cash/credit/advance can leave a sub-cent float
   // remnant that would otherwise render a red "Balance Due $0.00".
   const balance = roundMoney(total - totalPaid - creditApplied - advanceApplied);
+  // W-1470 PR-B: the badge's words and tone (invoice-pdf-status.ts); with Amount Paid hidden it drops the payment fact.
+  const badge = pdfStatusBadge(
+    {
+      status: invoice.status,
+      total: toNum(invoice.total),
+      balanceDue: invoice.balanceDue,
+      isOverdue: invoice.isOverdue,
+      dueDate: invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null,
+      tenantDay: invoice.tenantDay,
+    },
+    !!invoice.hideAmountPaid,
+  );
   const show = pdfTotalsVisibility({
     ...invoice,
+    paymentState: badge.paymentState,
     totalPaid,
     paymentCount: invoice.payments.length,
   });
@@ -651,15 +648,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                 </View>
               ) : null}
               {show.statusBadge ? (
-                <StatusBadge
-                  status={invoice.status}
-                  total={toNum(invoice.total)}
-                  balanceDue={invoice.balanceDue}
-                  isOverdue={invoice.isOverdue}
-                  dueDate={invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null}
-                  tenantDay={invoice.tenantDay}
-                  styles={styles}
-                />
+                <StatusBadge status={invoice.status} badge={badge} styles={styles} />
               ) : null}
             </View>
           </View>

@@ -256,10 +256,6 @@ const LOCKED_CHECKS: Record<string, Check[]> = {
     ["the INVOICE title", (t) => has(t, "INVOICE")],
     ["the invoice number", (t) => has(t, "INV-9001")],
     ["the invoice date", (t) => startsWith(t, "Invoice Date: ")],
-    [
-      "the status stamp (W-1470: the staff words)",
-      (t) => pdfTexts(t).some((x) => /^(Sent|Partial)( · |$)/.test(x)),
-    ],
   ],
   lineItems: [
     [
@@ -318,6 +314,11 @@ describe("W-1486 T5: the locked sections print with every switch off", () => {
       expect(prints(tree)).toBe(true);
     });
 
+    // W-1470 PR-B: no server figures reach the template here, so the stored status's staff word prints.
+    it("the status stamp prints the staff word of the stored status", () => {
+      expect(has(tree, "Sent")).toBe(true);
+    });
+
     it("a draft still prints its DRAFT badge and watermark", () => {
       const t = pdfTexts(renderInvoicePdfTree(templateInvoice({ variant: "draft" })));
       expect(t.filter((x) => x === "DRAFT")).toHaveLength(2);
@@ -334,8 +335,30 @@ describe("W-1486 T5: the locked sections print with every switch off", () => {
     let props: Record<string, unknown>;
     let tree: PdfEl[];
     beforeAll(async () => {
+      // Only the clock is faked: the stamp's "Due in N days" counts from a fixed tenant day.
+      jest.useFakeTimers({
+        now: new Date("2026-12-06T12:00:00Z"),
+        doNotFake: [
+          "nextTick",
+          "setImmediate",
+          "setTimeout",
+          "setInterval",
+          "clearTimeout",
+          "clearInterval",
+          "clearImmediate",
+          "queueMicrotask",
+          "performance",
+        ],
+      });
       props = await serviceProps(everythingOffConfig());
       tree = renderInvoicePdfTree(props);
+    });
+    afterAll(() => jest.useRealTimers());
+
+    // Part-paid by credit and advance, Amount Paid hidden: the stamp drops "Partial" and says what is left (due 12-30).
+    it("the status stamp prints the non-payment words, not Partial", () => {
+      expect(has(tree, "Sent · Due in 24 days")).toBe(true);
+      expect(pdfTexts(tree).some((x) => x.startsWith("Partial"))).toBe(false);
     });
 
     it("the service read the rows: each forwarded switch reaches the template at its hiding value", () => {
