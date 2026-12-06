@@ -31,7 +31,11 @@ const CASES: Case[] = [
     invoice: { status: "PAID" },
     payments: [{ method: "CREDIT_NOTE", amount: 50, status: "CONFIRMED" }],
   },
-  { name: "WRITTEN_OFF with no payment", accepts: true, invoice: { status: "WRITTEN_OFF" } },
+  {
+    name: "WRITTEN_OFF with no payment (B1607: refused)",
+    accepts: false,
+    invoice: { status: "WRITTEN_OFF" },
+  },
   {
     name: "a delivered sale with a shipped line (the dialog asks)",
     accepts: true,
@@ -72,6 +76,8 @@ const withEmptyModels = (known: Record<string, unknown>): any =>
           ),
   });
 
+const liveOf = (c: Case) => c.live ?? [{ id: "inv-1", status: c.invoice?.status ?? "SENT" }];
+
 const readerOf = (c: Case) =>
   withEmptyModels({
     // the other staff-detail reads (send state, edit decision) this spec does not judge
@@ -89,12 +95,12 @@ const readerOf = (c: Case) =>
     invoice: {
       findMany: jest.fn(async (args: any) =>
         args.select?.payments
-          ? (c.live ?? [{ id: "inv-1" }]).map((l) => ({
+          ? liveOf(c).map((l) => ({
               invoiceNumber: "INV-1",
               payments: c.payments ?? [],
               ...l,
             }))
-          : (c.live ?? [{ id: "inv-1" }]),
+          : liveOf(c),
       ),
     },
     order: { findUnique: jest.fn(async () => ({ status: "PENDING", ...c.order })) },

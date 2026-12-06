@@ -76,7 +76,10 @@ export function VoidSaleDialog({
       if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING) {
         setAsked(Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : []);
       } else if (body?.code === API_ERROR_CODES.LINE_ALREADY_DELIVERED) {
-        const ids = Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : asked;
+        // an older server names no lines: block Came back only on the lines this attempt answered Came back
+        const ids = Array.isArray(body.orderItemIds)
+          ? (body.orderItemIds as string[])
+          : asked.filter((id) => answers[id] === "CAME_BACK");
         setRefused((r) => [...new Set([...r, ...ids])]);
         setAnswers((a) =>
           Object.fromEntries(

@@ -15,6 +15,7 @@ import { IdempotencyService } from "../../common/idempotency.service";
 import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
+import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
 import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
 import {
   cancelBlockedMessage,
@@ -130,6 +131,9 @@ export async function assertVoidSaleAcceptable(
   inv: { orderId?: string | null; status?: unknown },
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
 ): Promise<void> {
+  // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
+  // refuses it again under the lock). The one rule, shared with the order edit; the menu flag runs it too.
+  if (inv.orderId) await assertNoWrittenOffInvoice(reader, inv.orderId);
   if (!(await isSaleEdit(featureConfig, tenantId, inv)))
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
   const orderId = inv.orderId as string;
@@ -235,6 +239,7 @@ export async function voidSale(
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
         await lockOrderForCancel(tx, orderId);
         await assertNoCashRefundOnOrder(tx, orderId);
+        await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
           const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);

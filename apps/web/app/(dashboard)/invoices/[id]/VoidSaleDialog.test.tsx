@@ -124,18 +124,18 @@ describe("VoidSaleDialog", () => {
     expect(voidBtn()).toBeEnabled();
   });
 
-  it("a refusal with no message still says why, in fixed words", async () => {
+  it("a refusal that names no lines blocks Came back only on the lines answered Came back", async () => {
     post
       .mockRejectedValueOnce(ANSWER_MISSING)
-      .mockRejectedValueOnce(
-        refusal(409, { code: "LINE_ALREADY_DELIVERED", orderItemIds: ["oi-1"] }),
-      );
+      .mockRejectedValueOnce(refusal(409, { code: "LINE_ALREADY_DELIVERED" }));
     open();
     fireEvent.click(voidBtn());
     fireEvent.click(await screen.findByRole("radio", { name: /Apples 10kg.*came back/i }));
     fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*kept/i }));
     fireEvent.click(voidBtn());
     expect(await screen.findByRole("alert")).toHaveTextContent(/driver recorded this delivery/i);
+    expect(screen.getByRole("radio", { name: /Apples 10kg.*came back/i })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Pears 5kg.*came back/i })).toBeEnabled();
   });
 
   it("closing and reopening starts clean", async () => {

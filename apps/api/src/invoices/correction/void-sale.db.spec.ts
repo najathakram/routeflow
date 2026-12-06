@@ -91,6 +91,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       withB?: boolean;
       paid?: number;
       siblings?: boolean;
+      writtenOff?: boolean;
     } = {},
   ) {
     const { prisma } = h;
@@ -186,7 +187,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           customerId: customer.id,
           orderId: order.id,
           invoiceNumber: `INV-IF1S5-${RUN}-${tenantSeq}-${n}`,
-          status: opts.paid ? "PARTIAL" : "SENT",
+          status: opts.writtenOff ? "WRITTEN_OFF" : opts.paid ? "PARTIAL" : "SENT",
           subtotal: sum,
           total: sum,
           items: {
@@ -350,6 +351,16 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(out.status).toBe(400);
     expect(writes).toEqual([]); // red before the fix: the return was written first
     expect(await stateOf(s)).toEqual({ invoice: "PARTIAL", order: "DELIVERED" });
+  }, 90_000);
+
+  it("FIX8 a WRITTEN_OFF sale is refused (B1607: never restated), INVOICE_ALREADY_WRITTEN_OFF, zero writes", async () => {
+    const s = await seed({ writtenOff: true });
+    expect(
+      await refusal(run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] })),
+    ).toEqual({ status: 409, code: "INVOICE_ALREADY_WRITTEN_OFF" });
+    expect(await stateOf(s)).toEqual({ invoice: "WRITTEN_OFF", order: "DELIVERED" });
+    expect(await newRows(s)).toEqual([]);
+    expect(emitted).not.toHaveBeenCalled();
   }, 90_000);
 
   it("multi-invoice sale: refused with INVOICE_SALE_HAS_SIBLINGS, nothing written (plain Void invoice stays money-only)", async () => {
