@@ -50,3 +50,4 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 23. **Review tiers.** Money or screen changes get two Opus reads; everything else one. FAST lane (40 changed lines or fewer, no risky path, no screen) gets one Sonnet read. A new head re-pins only verdicts whose files it touches; the reader checks the delta first.
 24. **PR age.** No PR stays open past 24 h: land it, name a finisher who lands it that day, or close it (branch kept).
 25. **DB slot.** Daily at 13:00Z, 15 to 30 minutes with the owner: one ready schema PR per sitting, merged within the hour, an owner yes for every `railway` call.
+26. **Reuse first.** Before any spec, ruling, brief or estimate, list what already exists (path:line) and how the industry solves it, then extend it; new code says why nothing fits (owner 12-05).
