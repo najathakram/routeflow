@@ -48,7 +48,7 @@ export type KeepFacts = {
  * B1659 PR-K: the hand-added fee lines a restate KEEPS (INV-1 (a): they are not order lines): an unlinked, non-NSF line
  * that fails `orderLineTest`, when ALL hold. (i) it sits on a DRAFT; (ii) every live custom order line is linked by a
  * line on a live invoice (a renamed one, B1138, stays loud); (iii) the counts are clean (linked billed qty equals invoicedQty on
- * every live line, and no cancelled line with invoicedQty > 0 lacks a linked line);.
+ * every live line, and no cancelled line with invoicedQty > 0 lacks a linked line). The discount mode is not read (W-989).
  */
 export function keptFeeLines(
   invoices: ResyncInvoice[],
@@ -214,7 +214,7 @@ export async function loadResyncInputs(
 
 /**
  * B1659 PR-K: the fee rows of the order's sole DRAFT the pre-delivery reconcile (B1661) keeps, by the SAME rule and
- * facts as the partition above (rule (i) to (iv)); empty when nothing vouches for them.
+ * facts as the partition above (rule (i) to (iii)); empty when nothing vouches for them.
  */
 export async function handFeeIds(
   db: any,

@@ -209,7 +209,7 @@ import { MessagingService } from "../messaging/messaging.service";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
-import { keptLines } from "./nsf-preserve";
+import { keptLines, restatedTaxOf } from "./nsf-preserve";
 import { rederiveInvoicedQty } from "./invoiced-qty-derive";
 import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
@@ -1564,7 +1564,9 @@ export class InvoicesService {
     );
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
-    const taxAmount = roundMoney(baseTax + nsf.keptTax);
+    const taxAmount =
+      restatedTaxOf(itemsData, nsf, { discount: draft.discount, isTaxExempt, discountBase }) ??
+      roundMoney(baseTax + nsf.keptTax);
     const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
 
@@ -1983,7 +1985,12 @@ export class InvoicesService {
     for (const pd of perDraft) {
       // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
       pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
-      pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax
+      pd.taxAmount =
+        restatedTaxOf(pd.itemsData, pd.nsf, {
+          discount: pd.draft.discount,
+          isTaxExempt,
+          discountBase,
+        }) ?? roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax, one sum under PRE_TAX (W-989)
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(
         pd.subtotal - Number(pd.draft.discount ?? 0) + pd.shippingFee + pd.taxAmount,
