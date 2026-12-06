@@ -123,6 +123,17 @@ test("the read scan: consts from the test's location, joins, new URL, relative i
   ]);
 });
 
+test("the read scan does not count a read under node_modules (an installed package never starts a workflow)", () => {
+  const text = [
+    'const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");',
+    'const BIN = join(REPO, "node_modules", "jscpd", "run-jscpd.js");',
+    'readFileSync("node_modules/jscpd/package.json", "utf8");',
+    'readFileSync("docs/a.md", "utf8");',
+  ].join("\n");
+  const reads = repoReadsOf(text, "scripts/ci/t.test.mjs", { root: "/r", exists: () => true });
+  assert.deepEqual(reads, ["docs/a.md"]);
+});
+
 test("the read scan ignores declarations quoted inside a string (fixture code is not a read)", () => {
   const text = [
     "const fixture = [",

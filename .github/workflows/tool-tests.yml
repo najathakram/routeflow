@@ -55,8 +55,6 @@ on:
       - "scripts/lib/verify-seats.mjs"
       - "scripts/lib/machine-limits.mjs"
       - "scripts/lib/push-watch.mjs"
-      # new-clones.mjs names the installed jscpd bin as its default (the tests never run it: JSCPD_JS points elsewhere).
-      - "node_modules/jscpd/**"
       - "scripts/lib/mkdir-lock.mjs"
       - "scripts/lib/register-freshness.mjs"
       - "scripts/lib/bug-id-claims.mjs"

@@ -110,6 +110,9 @@ const lits = (s) => [...s.matchAll(LIT)].map((m) => m[1] ?? m[2]);
 const TOP =
   /^(?:\.claude|\.github|\.husky|scripts|apps|packages|tools|docs)\/|^(?:package\.json|package-lock\.json|turbo\.json|\.gitignore|\.gitattributes|\.npmrc)$/;
 
+// An installed package (node_modules) is never a change a PR makes, so a read of it cannot start a workflow.
+const isInstalled = (rel) => rel.split("/").includes("node_modules");
+
 /** Repo-relative paths a test file reads (see the header). `exists(rel)` filters literals to real files. */
 export function repoReadsOf(text, testFile, { root, exists }) {
   const dir = path.dirname(path.join(root, testFile));
@@ -117,7 +120,7 @@ export function repoReadsOf(text, testFile, { root, exists }) {
   const reads = new Set();
   const add = (abs) => {
     const rel = path.relative(root, abs).split(path.sep).join("/");
-    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) reads.add(rel);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel) && !isInstalled(rel)) reads.add(rel);
   };
   // literal string args directly after the first argument, stopping at the first non-literal one
   const leadingLits = (argsText) => {
