@@ -45,10 +45,11 @@ import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { INVOICE_STATUS_LABEL, INVOICE_STATUS_VALUES } from "@routeflow/types";
+import { INVOICE_STATUS_LABEL } from "@routeflow/types";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   CustomerInvoiceStatusText,
+  INVOICE_STATUS_TAB_ORDER,
   InvoiceStatusLegend,
   InvoiceStatusText,
 } from "@/lib/invoice-status-display";
@@ -346,7 +347,7 @@ function PaymentSummaryBar({
 // W-1470 PR2: the words come from the shared status table (the rows and the status key read the same one).
 const STATUS_TABS = [
   { value: "", label: "All" },
-  ...INVOICE_STATUS_VALUES.map((value) => ({
+  ...INVOICE_STATUS_TAB_ORDER.map((value) => ({
     value: value as string,
     label: INVOICE_STATUS_LABEL[value],
   })),

@@ -29,6 +29,18 @@ import { calendarDaysUntil } from "@/lib/formatting";
  * day, as master did (a customer cannot read the tenant zone). Each is pinned to master's own code by an oracle test.
  */
 
+/** The invoice list's status filter tabs, in master's order (W-1470 PR2; Overdue sits before Paid, unlike the enum). */
+export const INVOICE_STATUS_TAB_ORDER: InvoiceStatus[] = [
+  "DRAFT",
+  "SENT",
+  "VIEWED",
+  "PARTIAL",
+  "OVERDUE",
+  "PAID",
+  "VOID",
+  "WRITTEN_OFF",
+];
+
 /** Tone to a text colour class (list rows, customer page). */
 export const INVOICE_STATUS_TEXT_CLASS: Record<InvoiceStatusTone, string> = {
   neutral: "text-navy/50",
