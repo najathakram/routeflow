@@ -555,7 +555,7 @@ model InvoicePayment {
   // *ById convention). Nullable, never back-filled; no writer until R2.
   disputedAt        DateTime?
   disputedById      String?
-  disputeNote       String?
+  disputeReason     String?
 
   invoice        Invoice         @relation(fields: [invoiceId], references: [id])
   tenant         Tenant?         @relation(fields: [tenantId], references: [id])
@@ -638,7 +638,7 @@ model CollectionEntry {
   promiseDate    DateTime?           @db.Date
   // Plain user id (no FK); null only for a system writer.
   userId         String?
-  // W-1490 PR-0: payment an answer points at (plain id, no FK; the writer checks it belongs to the invoice).
+  // W-1490 PR-0: InvoicePayment.id an answer points at (plain id, no FK; the writer checks it belongs to the invoice).
   paymentId      String?
   createdAt      DateTime            @default(now())
 
@@ -648,6 +648,7 @@ model CollectionEntry {
 
   @@index([tenantId, invoiceId, createdAt])
   @@index([tenantId, customerId, createdAt])
+  @@index([tenantId, paymentId])
   // FK-support (R-471): the RESTRICT check on an Invoice / Customer delete looks rows up by these columns alone.
   @@index([customerId])
   @@index([invoiceId])
@@ -697,16 +698,21 @@ model CustomerCollectionState {
 model PaymentReviewDismissal {
   id        String   @id @default(uuid())
   tenantId  String
-  paymentId String
+  // Exactly one of paymentId / advancePaymentId is set (raw CHECK "PaymentReviewDismissal_one_target").
+  // The two partial uniques (tenantId, <target>, category) are raw SQL; Prisma does not model them.
+  paymentId        String?
+  advancePaymentId String?
   category  String
   userId    String
   createdAt DateTime @default(now())
 
-  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  payment InvoicePayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  payment        InvoicePayment? @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  advancePayment AdvancePayment? @relation(fields: [advancePaymentId], references: [id], onDelete: Cascade)
 
-  @@unique([paymentId, category])
   @@index([tenantId, category])
+  @@index([paymentId])
+  @@index([advancePaymentId])
 }
 
 model PaymentCounter {
@@ -1296,6 +1302,7 @@ model AdvancePayment {
   customer     Customer         @relation(fields: [customerId], references: [id])
   tenant       Tenant?          @relation(fields: [tenantId], references: [id])
   applications InvoicePayment[]
+  reviewDismissals PaymentReviewDismissal[]
 
   @@unique([tenantId, legacyDocumentId])
   @@index([customerId])

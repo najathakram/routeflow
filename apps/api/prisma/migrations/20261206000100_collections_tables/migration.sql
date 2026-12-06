@@ -6,12 +6,12 @@
 --   "CustomerCollectionState"  one row per customer ("customerId" UNIQUE): assigned collector, last contact. FKs: "Tenant", "Customer" RESTRICT.
 --   "StaffAlertDay"            SA-1316 day claim for a staff alert job; UNIQUE ("tenantId","kind","forDay"). FK: "Tenant" RESTRICT.
 --                              "kind" is TEXT pinned in code by STAFF_ALERT_KINDS (apps/api/src/common/staff-alert-kinds.ts).
---   "PaymentReviewDismissal"   W-1491 R1 staff "checked, not a problem" mark; UNIQUE ("paymentId","category"). FKs: "Tenant" RESTRICT,
+--   "PaymentReviewDismissal"   W-1491 R1 staff "checked, not a problem" mark; two partial UNIQUEs (tenantId, paymentId|advancePaymentId, category), exactly one target (CHECK). FKs: "Tenant" RESTRICT,
 --                              "InvoicePayment" CASCADE (a mark never blocks a payment delete). "category" is TEXT pinned by
 --                              PAYMENT_REVIEW_CATEGORIES (apps/api/src/invoices/payment-review-categories.ts).
---   "InvoicePayment"           + "disputedAt" TIMESTAMP(3) NULL, "disputedById" TEXT NULL, "disputeNote" TEXT NULL (W-1491 owner Q3 (a):
+--   "InvoicePayment"           + "disputedAt" TIMESTAMP(3) NULL, "disputedById" TEXT NULL, "disputeReason" TEXT NULL (W-1491 owner Q3 (a):
 --                              a flag only, a disputed payment still counts everywhere). No default, no backfill.
---   "CollectionEntry"."paymentId" TEXT NULL (W-1490 PR-0): the payment a RECEIVED / PARTIALLY_RECEIVED answer points at; plain id, no FK.
+--   "CollectionEntry"."paymentId" TEXT NULL (W-1490 PR-0): the InvoicePayment.id a RECEIVED / PARTIALLY_RECEIVED answer points at; plain id, no FK.
 --   "CollectionOutcome" carries the 6 call results then the 5 W-1490 answers (RECEIVED, PARTIALLY_RECEIVED, NOT_RECEIVED, ALREADY_RECORDED, REVIEW_LATER).
 --   User ids ("userId", "lastById", "collectorUserId", "lastContactById", "disputedById") are plain TEXT with no FK (house convention).
 --   Every plain index leads on "tenantId", except "CollectionEntry"("customerId") and ("invoiceId"): FK-support indexes so the
@@ -34,7 +34,7 @@
 -- DEPLOY ORDER (L-184): the generated client selects the three new "InvoicePayment" columns on every payment read, so merge only after the
 -- owner sitting: fresh backup, `prod-migrate.mjs`, `schema-drift.mjs` exit 0, THEN merge.
 -- Rollback (nothing references the objects yet):
---   ALTER TABLE "InvoicePayment" DROP COLUMN "disputedAt", DROP COLUMN "disputedById", DROP COLUMN "disputeNote";
+--   ALTER TABLE "InvoicePayment" DROP COLUMN "disputedAt", DROP COLUMN "disputedById", DROP COLUMN "disputeReason";
 --   DROP TABLE "PaymentReviewDismissal"; DROP TABLE "StaffAlertDay"; DROP TABLE "CustomerCollectionState";
 --   DROP TABLE "InvoiceFollowUpState"; DROP TABLE "CollectionEntry";
 --   DROP TYPE "ContactChannel"; DROP TYPE "CollectionOutcome"; DROP TYPE "CollectionEntryKind";
@@ -121,12 +121,14 @@ CREATE TABLE "StaffAlertDay" (
 CREATE TABLE "PaymentReviewDismissal" (
     "id" TEXT NOT NULL,
     "tenantId" TEXT NOT NULL,
-    "paymentId" TEXT NOT NULL,
+    "paymentId" TEXT,
+    "advancePaymentId" TEXT,
     "category" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "PaymentReviewDismissal_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "PaymentReviewDismissal_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "PaymentReviewDismissal_one_target" CHECK (num_nonnulls("paymentId", "advancePaymentId") = 1)
 );
 
 -- CreateIndex
@@ -157,7 +159,21 @@ CREATE INDEX "CustomerCollectionState_tenantId_collectorUserId_idx" ON "Customer
 CREATE UNIQUE INDEX "StaffAlertDay_tenantId_kind_forDay_key" ON "StaffAlertDay"("tenantId", "kind", "forDay");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "PaymentReviewDismissal_paymentId_category_key" ON "PaymentReviewDismissal"("paymentId", "category");
+-- Partial uniques (raw SQL; Prisma does not model them): one mark per target and category, the target being an InvoicePayment or an AdvancePayment.
+CREATE UNIQUE INDEX "PaymentReviewDismissal_payment_category_key" ON "PaymentReviewDismissal"("tenantId", "paymentId", "category") WHERE "paymentId" IS NOT NULL;
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PaymentReviewDismissal_advancePayment_category_key" ON "PaymentReviewDismissal"("tenantId", "advancePaymentId", "category") WHERE "advancePaymentId" IS NOT NULL;
+
+-- CreateIndex
+-- FK-support indexes: a payment / advance delete cascades into the marks without a scan.
+CREATE INDEX "PaymentReviewDismissal_paymentId_idx" ON "PaymentReviewDismissal"("paymentId");
+
+-- CreateIndex
+CREATE INDEX "PaymentReviewDismissal_advancePaymentId_idx" ON "PaymentReviewDismissal"("advancePaymentId");
+
+-- CreateIndex
+CREATE INDEX "CollectionEntry_tenantId_paymentId_idx" ON "CollectionEntry"("tenantId", "paymentId");
 
 -- CreateIndex
 CREATE INDEX "PaymentReviewDismissal_tenantId_category_idx" ON "PaymentReviewDismissal"("tenantId", "category");
@@ -192,11 +208,14 @@ ALTER TABLE "PaymentReviewDismissal" ADD CONSTRAINT "PaymentReviewDismissal_tena
 -- AddForeignKey
 ALTER TABLE "PaymentReviewDismissal" ADD CONSTRAINT "PaymentReviewDismissal_paymentId_fkey" FOREIGN KEY ("paymentId") REFERENCES "InvoicePayment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "PaymentReviewDismissal" ADD CONSTRAINT "PaymentReviewDismissal_advancePaymentId_fkey" FOREIGN KEY ("advancePaymentId") REFERENCES "AdvancePayment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 -- SA-816 (d)1: the standalone not-NaN CHECK the guard reads (the inline *_valid CHECKs above also bound the amount).
 ALTER TABLE "CollectionEntry" ADD CONSTRAINT "CollectionEntry_promiseAmount_not_nan" CHECK ("promiseAmount" <> 'NaN'::numeric);
 ALTER TABLE "InvoiceFollowUpState" ADD CONSTRAINT "InvoiceFollowUpState_promiseAmount_not_nan" CHECK ("promiseAmount" <> 'NaN'::numeric);
 
 -- AlterTable (LAST: ACCESS EXCLUSIVE on "InvoicePayment" is held from here to COMMIT only)
-ALTER TABLE "InvoicePayment" ADD COLUMN "disputedAt" TIMESTAMP(3), ADD COLUMN "disputedById" TEXT, ADD COLUMN "disputeNote" TEXT;
+ALTER TABLE "InvoicePayment" ADD COLUMN "disputedAt" TIMESTAMP(3), ADD COLUMN "disputedById" TEXT, ADD COLUMN "disputeReason" TEXT;
 
 COMMIT;

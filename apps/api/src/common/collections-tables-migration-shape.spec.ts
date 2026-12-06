@@ -11,7 +11,7 @@ import {
  *   new types   CollectionEntryKind, CollectionOutcome, ContactChannel (every group-N value declared now)
  *   new tables  CollectionEntry, InvoiceFollowUpState, CustomerCollectionState (finance), StaffAlertDay (platform),
  *               PaymentReviewDismissal (finance)
- *   existing    "InvoicePayment" gains disputedAt / disputedById / disputeNote: nullable, no default, LAST in the file
+ *   existing    "InvoicePayment" gains disputedAt / disputedById / disputeReason: nullable, no default, LAST in the file
  * Every new table carries "tenantId" TEXT NOT NULL with a RESTRICT FK to "Tenant", and every plain index leads on it
  * except "CollectionEntry"("customerId") / ("invoiceId"), the FK-support indexes for the RESTRICT checks (R-471).
  * Collection rows hold RESTRICT FKs into "Customer" / "Invoice" (SA-1313: never Cascade); a dismissal cascades from its
@@ -108,6 +108,7 @@ describe("Sitting 2 collections tables: the migration folder", () => {
         fk("InvoiceFollowUpState", "invoiceId", "Invoice", "RESTRICT"),
         fk("CustomerCollectionState", "customerId", "Customer", "RESTRICT"),
         fk("PaymentReviewDismissal", "paymentId", "InvoicePayment", "CASCADE"),
+        fk("PaymentReviewDismissal", "advancePaymentId", "AdvancePayment", "CASCADE"),
       ]),
     );
     expect(executable).not.toMatch(/"(Customer|Invoice)"\("id"\) ON DELETE CASCADE/);
@@ -117,25 +118,28 @@ describe("Sitting 2 collections tables: the migration folder", () => {
     // R-471 delta: an Invoice / Customer delete checks RESTRICT against the ever-growing log; without a leading
     // customerId / invoiceId index that check seq-scans it, and adding one later on a big table needs CONCURRENTLY.
     const fkSupport = [
+      `CREATE INDEX "PaymentReviewDismissal_paymentId_idx" ON "PaymentReviewDismissal"("paymentId")`,
+      `CREATE INDEX "PaymentReviewDismissal_advancePaymentId_idx" ON "PaymentReviewDismissal"("advancePaymentId")`,
       `CREATE INDEX "CollectionEntry_customerId_idx" ON "CollectionEntry"("customerId")`,
       `CREATE INDEX "CollectionEntry_invoiceId_idx" ON "CollectionEntry"("invoiceId")`,
     ];
     const indexes = statements.filter((s) => s.startsWith("CREATE INDEX"));
     expect(indexes).toEqual(expect.arrayContaining(fkSupport));
     const tenantLed = indexes.filter((s) => !fkSupport.includes(s));
-    expect(tenantLed).toHaveLength(5);
+    expect(tenantLed).toHaveLength(6);
     for (const s of tenantLed) expect(s).toMatch(/ON "\w+"\("tenantId"/);
   });
 
   it("the uniques are the ruled keys", () => {
     const uniques = statements
       .filter((s) => s.startsWith("CREATE UNIQUE INDEX"))
-      .map((s) => /ON ("\w+"\(.*\))$/.exec(s)![1]);
+      .map((s) => /ON ("\w+"\(.*?\))( WHERE .*)?$/.exec(s)!.slice(1).join(""));
     expect(uniques.sort()).toEqual(
       [
         `"CustomerCollectionState"("customerId")`,
         `"InvoiceFollowUpState"("invoiceId")`,
-        `"PaymentReviewDismissal"("paymentId", "category")`,
+        `"PaymentReviewDismissal"("tenantId", "advancePaymentId", "category") WHERE "advancePaymentId" IS NOT NULL`,
+        `"PaymentReviewDismissal"("tenantId", "paymentId", "category") WHERE "paymentId" IS NOT NULL`,
         `"StaffAlertDay"("tenantId", "kind", "forDay")`,
       ].sort(),
     );
@@ -145,6 +149,7 @@ describe("Sitting 2 collections tables: the migration folder", () => {
     for (const s of [
       `CONSTRAINT "CollectionEntry_note_length" CHECK (char_length("note") <= 1000)`,
       `CONSTRAINT "CollectionEntry_promiseAmount_valid" CHECK ("promiseAmount" IS NULL OR ("promiseAmount" <> 'NaN'::numeric AND "promiseAmount" > 0))`,
+      `CONSTRAINT "PaymentReviewDismissal_one_target" CHECK (num_nonnulls("paymentId", "advancePaymentId") = 1)`,
       `CONSTRAINT "InvoiceFollowUpState_lastNote_length" CHECK ("lastNote" IS NULL OR char_length("lastNote") <= 1000)`,
       `CONSTRAINT "InvoiceFollowUpState_promiseAmount_valid" CHECK ("promiseAmount" IS NULL OR ("promiseAmount" <> 'NaN'::numeric AND "promiseAmount" > 0))`,
     ]) {
@@ -158,7 +163,7 @@ describe("Sitting 2 collections tables: the migration folder", () => {
         s.startsWith("ALTER TABLE") && !NEW_TABLES.some((t) => s.startsWith(`ALTER TABLE "${t}"`)),
     );
     expect(touched).toEqual([
-      `ALTER TABLE "InvoicePayment" ADD COLUMN "disputedAt" TIMESTAMP(3), ADD COLUMN "disputedById" TEXT, ADD COLUMN "disputeNote" TEXT`,
+      `ALTER TABLE "InvoicePayment" ADD COLUMN "disputedAt" TIMESTAMP(3), ADD COLUMN "disputedById" TEXT, ADD COLUMN "disputeReason" TEXT`,
     ]);
     expect(statements[statements.length - 1]).toBe(touched[0]);
   });
@@ -191,6 +196,6 @@ describe("Sitting 2 collections tables: the schema folder", () => {
     const m = model("InvoicePayment");
     expect(m).toMatch(/^\s+disputedAt\s+DateTime\?\s*$/m);
     expect(m).toMatch(/^\s+disputedById\s+String\?\s*$/m);
-    expect(m).toMatch(/^\s+disputeNote\s+String\?\s*$/m);
+    expect(m).toMatch(/^\s+disputeReason\s+String\?\s*$/m);
   });
 });
