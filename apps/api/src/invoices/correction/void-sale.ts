@@ -131,23 +131,17 @@ export async function assertVoidSaleAcceptable(
   inv: { orderId?: string | null; status?: unknown },
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
 ): Promise<void> {
-  // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
-  // refuses it again under the lock). The one rule, shared with the order edit; the menu flag runs it too.
-  if (inv.orderId) await assertNoWrittenOffInvoice(reader, inv.orderId);
+  // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
   if (!(await isSaleEdit(featureConfig, tenantId, inv)))
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
   const orderId = inv.orderId as string;
+  // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
+  // refuses it again under the lock). The one rule, shared with the order edit; the menu flag runs it too.
+  await assertNoWrittenOffInvoice(reader, orderId);
   const first = await readSale(reader, orderId);
   if (!first.order) throw new NotFoundException("Order not found");
-  judgeVoidSale(
-    invoiceId,
-    orderId,
-    first.live,
-    first.order,
-    first.lines,
-    answers,
-    first.basis.byLineId,
-  );
+  // Money before the line questions, the order the under-lock path uses: a sale that will be refused for a payment or a
+  // cash refund is never asked which lines came back.
   const withPayments = await reader.invoice.findMany({
     where: { id: { in: first.live.map((l) => l.id) } },
     select: {
@@ -158,6 +152,15 @@ export async function assertVoidSaleAcceptable(
   const blockers = cancelBlockers(withPayments);
   if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
   await assertNoCashRefundOnOrder(reader, orderId);
+  judgeVoidSale(
+    invoiceId,
+    orderId,
+    first.live,
+    first.order,
+    first.lines,
+    answers,
+    first.basis.byLineId,
+  );
 }
 
 /**

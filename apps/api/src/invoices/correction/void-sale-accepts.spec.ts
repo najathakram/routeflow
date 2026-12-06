@@ -43,6 +43,20 @@ const CASES: Case[] = [
     lines: [{ id: "l1", qty: 5, deliveredQty: 5 }],
   },
   {
+    name: "a delivered sale paid in cash (refused before the line questions)",
+    accepts: false,
+    order: { status: "DELIVERED" },
+    lines: [{ id: "l1", qty: 5, deliveredQty: 5 }],
+    payments: [{ method: "CASH", amount: 20, status: "CONFIRMED" }],
+  },
+  {
+    name: "a delivered sale with a cash refund (refused before the line questions)",
+    accepts: false,
+    order: { status: "DELIVERED" },
+    lines: [{ id: "l1", qty: 5, deliveredQty: 5 }],
+    cashRefund: true,
+  },
+  {
     name: "PARTIAL with a cash payment",
     accepts: false,
     invoice: { status: "PARTIAL" },
