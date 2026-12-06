@@ -33,3 +33,19 @@ export function planPdfSections<T extends GroupableLine & TotalableLine>(
     })),
   };
 }
+
+/**
+ * W-1367 PR-2: the "Summary by category" rows for the PDF and the email: one per section, in section order, with the
+ * section totals `planPdfSections` already reconciled. Null (print nothing) when the totals were held back, the invoice is
+ * not grouped, the tenant hides section subtotals (the live layout setting), or there is only one category.
+ */
+export function categorySummaryRows(
+  plan: ReturnType<typeof planPdfSections>,
+  hideSectionSubtotals = false,
+): { title: string; total: number }[] | null {
+  if (!plan || !plan.totalsPrinted || hideSectionSubtotals) return null;
+  const rows = plan.sections.flatMap((s) =>
+    s.total == null ? [] : [{ title: s.title, total: s.total }],
+  );
+  return rows.length >= 2 ? rows : null;
+}

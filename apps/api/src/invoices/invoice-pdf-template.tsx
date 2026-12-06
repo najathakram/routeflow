@@ -21,7 +21,7 @@ import {
 import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicates";
 import { pdfTermsView } from "./invoice-pdf-terms";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
-import { planPdfSections } from "./invoice-pdf-sections";
+import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
 import type { InvoiceAccountRow } from "@routeflow/types";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -480,6 +480,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   const taxAmount = taxSplit.tax;
   // W-1485: a grouped invoice prints each section's heading and (when the totals reconcile) its total.
   const sectionPlan = planPdfSections(invoice.items, invoice.lineGrouping, invoice.subtotal);
+  const categorySummary = categorySummaryRows(sectionPlan, !!invoice.hideSectionSubtotals);
   const sectionedRows = (
     render: (item: InvoicePdfData["items"][number], idx: number) => React.ReactNode,
   ) => {
@@ -891,6 +892,23 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               <Text style={{ fontSize: 6.5, color: "#64748b", marginTop: 2 }}>
                 Scan to view this order
               </Text>
+            </View>
+          ) : null}
+
+          {/* W-1367: Summary by category, only when the section totals reconciled */}
+          {categorySummary ? (
+            <View style={styles.totalsWrapper} wrap={false}>
+              <View style={styles.totalsBox}>
+                <Text style={[styles.totalLabel, { fontFamily: "Helvetica-Bold" }]}>
+                  Summary by category
+                </Text>
+                {categorySummary.map((row) => (
+                  <View key={row.title} style={styles.totalRow}>
+                    <Text style={styles.totalLabel}>{row.title}</Text>
+                    <Text style={styles.totalValue}>{fmt(row.total)}</Text>
+                  </View>
+                ))}
+              </View>
             </View>
           ) : null}
 

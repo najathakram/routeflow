@@ -4,7 +4,7 @@
  * (in cents) to the stored subtotal. Headings always print for a grouped invoice. A null, blank or negative stored subtotal
  * prints no section totals; `hideSubtotals` (the tenant's hideSectionSubtotals, as on the PDF) keeps headings and lines only. Presentation only: no money is computed here, and no markup (email.service.ts renders the parts).
  */
-import { planPdfSections } from "../invoices/invoice-pdf-sections";
+import { categorySummaryRows, planPdfSections } from "../invoices/invoice-pdf-sections";
 
 type SectionLine = {
   subtotal: number;
@@ -35,4 +35,15 @@ export function emailSectionParts<T extends SectionLine>(
       ? [{ kind: "subtotal" as const, title: s.title, total: s.total }]
       : []),
   ]);
+}
+
+/** W-1367 PR-2: the "Summary by category" rows under the lines (same guard as `emailSectionParts`; null prints nothing). */
+export function emailCategorySummary(
+  items: readonly SectionLine[],
+  sectionGrouping: string | null | undefined,
+  storedSubtotal: number | null | undefined,
+  hideSubtotals = false,
+): { title: string; total: number }[] | null {
+  const stored = storedSubtotal == null || !(storedSubtotal >= 0) ? Number.NaN : storedSubtotal;
+  return categorySummaryRows(planPdfSections(items, sectionGrouping, stored), hideSubtotals);
 }

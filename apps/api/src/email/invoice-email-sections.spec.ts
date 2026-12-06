@@ -311,3 +311,44 @@ describe("W-1485 PR-2c review fixes", () => {
     }
   });
 });
+
+describe("W-1367 PR-2: category summary in the invoice email", () => {
+  const SUMMARY = "Summary by category";
+
+  it("prints one row per category with the reconciled totals, in html and text", () => {
+    const { html: h, text } = html({ sectionGrouping: "category", storedSubtotal: 21.5 });
+    expect(h).toContain(SUMMARY);
+    expect(h.indexOf(SUMMARY)).toBeGreaterThan(h.indexOf("Sample Chips"));
+    expect(text).toContain(`${SUMMARY}\nBeverages: $16.00\nSnacks: $5.50`);
+  });
+
+  it("is hidden when the totals do not reconcile, when ungrouped, or when subtotals are hidden", () => {
+    for (const over of [
+      { sectionGrouping: "category", storedSubtotal: 99 },
+      { sectionGrouping: "category", storedSubtotal: null },
+      { sectionGrouping: null, storedSubtotal: 21.5 },
+      { sectionGrouping: "category", storedSubtotal: 21.5, hideSectionSubtotals: true },
+    ]) {
+      const out = html(over);
+      expect(out.html).not.toContain(SUMMARY);
+      expect(out.text).not.toContain(SUMMARY);
+    }
+  });
+
+  it("is hidden for a single category and HTML-escapes titles", () => {
+    expect(
+      html({
+        sectionGrouping: "category",
+        storedSubtotal: 5.5,
+        items: [line("Sample Chips", 5.5, "Snacks")],
+      }).html,
+    ).not.toContain(SUMMARY);
+    const { html: h } = html({
+      sectionGrouping: "category",
+      storedSubtotal: 3,
+      items: [line("Sample Fee", 1, null), line("Sample Tea", 2, "<b>Hot</b>")],
+    });
+    expect(h).toContain(SUMMARY);
+    expect(h).toContain("&lt;b&gt;Hot&lt;/b&gt;");
+  });
+});

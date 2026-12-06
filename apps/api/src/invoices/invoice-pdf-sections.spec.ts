@@ -1,6 +1,6 @@
 /** W-1485: section headings and totals on the invoice PDF (real template, walked as a tree). */
 import { pdfTexts, renderInvoicePdfTree, type PdfEl } from "./testing/invoice-pdf-template-tree";
-import { planPdfSections } from "./invoice-pdf-sections";
+import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
 
 const line = (id: string, label: string | null, subtotal: number) => ({
   id,
@@ -40,11 +40,11 @@ const texts = (over: Record<string, unknown> = {}) => pdfTexts(renderInvoicePdfT
 describe("invoice PDF section headings and totals (W-1485)", () => {
   it("a grouped invoice prints each heading and its section subtotal; the totals sum to the subtotal", () => {
     const t = texts();
-    expect(t.filter((x) => x === "Snacks" || x === "Drinks" || x === "Other items")).toEqual([
-      "Snacks",
-      "Drinks",
-      "Other items",
-    ]);
+    expect(
+      t
+        .slice(0, t.indexOf("Summary by category"))
+        .filter((x) => x === "Snacks" || x === "Drinks" || x === "Other items"),
+    ).toEqual(["Snacks", "Drinks", "Other items"]);
     expect(t).toEqual(
       expect.arrayContaining(["Snacks subtotal", "Drinks subtotal", "Other items subtotal"]),
     );
@@ -214,4 +214,50 @@ it("planPdfSections: a null, blank or negative stored subtotal prints headings a
     expect(plan?.sections).toHaveLength(1);
   }
   expect(planPdfSections(zero, "category", "0.00")?.totalsPrinted).toBe(true);
+});
+
+/** W-1367 PR-2: the "Summary by category" block after the line table, printed under the same reconcile guard. */
+describe("invoice PDF category summary (W-1367)", () => {
+  const SUMMARY = "Summary by category";
+  const after = (t: string[]) => t.slice(t.indexOf(SUMMARY) + 1);
+
+  it("prints one row per section, in section order, equal to the section subtotals", () => {
+    const t = texts();
+    expect(t).toContain(SUMMARY);
+    const rows = after(t).slice(0, 6);
+    expect(rows).toEqual(["Snacks", "$15.00", "Drinks", "$4.00", "Other items", "$2.50"]);
+  });
+
+  it("is hidden when the totals do not reconcile to the stored subtotal", () => {
+    expect(texts({ subtotal: 21.51 })).not.toContain(SUMMARY);
+  });
+
+  it("is hidden when the invoice is not grouped by category", () => {
+    for (const lineGrouping of [null, undefined, "flat"]) {
+      expect(texts({ lineGrouping })).not.toContain(SUMMARY);
+    }
+  });
+
+  it("is hidden when the tenant hides section subtotals (live layout setting)", () => {
+    expect(texts({ hideSectionSubtotals: true })).not.toContain(SUMMARY);
+  });
+
+  it("is hidden for a single-category invoice and for an empty invoice", () => {
+    expect(texts({ items: [line("a", "Snacks", 21.5)] })).not.toContain(SUMMARY);
+    expect(texts({ items: [], subtotal: 0, total: 0 })).not.toContain(SUMMARY);
+  });
+});
+
+describe("categorySummaryRows (W-1367)", () => {
+  it("returns title and total rows only when the plan printed its totals", () => {
+    const ok = planPdfSections(ITEMS, "category", 21.5);
+    expect(categorySummaryRows(ok)).toEqual([
+      { title: "Snacks", total: 15 },
+      { title: "Drinks", total: 4 },
+      { title: "Other items", total: 2.5 },
+    ]);
+    expect(categorySummaryRows(planPdfSections(ITEMS, "category", 21.51))).toBeNull();
+    expect(categorySummaryRows(planPdfSections(ITEMS, null, 21.5))).toBeNull();
+    expect(categorySummaryRows(ok, true)).toBeNull();
+  });
 });

@@ -98,7 +98,8 @@ import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
-import { invoiceLineSections } from "@/lib/invoice-line-sections";
+import { CategorySummary } from "./CategorySummary";
+import { invoiceCategorySummary, invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
@@ -2695,6 +2696,15 @@ export default function InvoiceDetailPage() {
                 </tbody>
               </table>
             </div>
+
+            {/* W-1367: Summary by category (null unless grouped and reconciled) */}
+            <CategorySummary
+              rows={invoiceCategorySummary(
+                invoice.items ?? [],
+                invoice.lineGrouping,
+                invoice.subtotal,
+              )}
+            />
 
             {/* Totals footer */}
             <div className="mt-4 flex justify-end">
