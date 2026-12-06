@@ -8,6 +8,7 @@
  * approved by `assertTestTenant`, deleted in FK order in afterAll. Dummy figures only.
  */
 
+// W-989: the mock owns the cutover here, so both modes run whatever the real constant is (K-4..K-9 twins run LEGACY and PRE_TAX).
 let mockPreTaxFrom: Date | null = null; // W-989: the PRE_TAX block sets a past instant (the real constant is dark on this base)
 jest.mock("@routeflow/pricing", () => ({
   ...jest.requireActual("@routeflow/pricing"),
