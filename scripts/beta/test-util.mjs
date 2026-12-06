@@ -13,9 +13,15 @@ export const ghSignedIn = () =>
   spawnSync("gh", ["api", "rate_limit", "--jq", "."], { stdio: "ignore" }).status === 0;
 /** The engines that can run the gate filter here: "jq" (a jq binary) and "gojq" (what `gh --jq` embeds). */
 export const ENGINES = [hasJq() && "jq", ghSignedIn() && "gojq"].filter(Boolean);
-/** Why a gate case cannot run, or "" when at least one engine exists (callers assert on it: no skip). */
-export const noEngineReason = () =>
-  ENGINES.length ? "" : "no jq engine: neither a jq binary nor a gh login is available";
+/** Both engines, always registered: a missing one FAILS its suite (never a skip, never a silent drop). */
+export const ALL_ENGINES = ["jq", "gojq"];
+/** Why `engine` cannot run here, or "" when it can. */
+export const engineGap = (engine) =>
+  ENGINES.includes(engine)
+    ? ""
+    : engine === "jq"
+      ? "jq unavailable"
+      : "gojq unavailable (no gh auth)";
 
 /** Run the REAL filter under ONE named engine, never "whichever is found first". */
 export function gateLine({ number, head, comments }, engine) {

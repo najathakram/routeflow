@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mergeCommit } from "./merge-ref.mjs";
 import { runLine } from "./post.mjs";
-import { ENGINES, gateLine, betaOf, noEngineReason } from "./test-util.mjs";
+import { ALL_ENGINES, engineGap, gateLine, betaOf } from "./test-util.mjs";
 
 const H = "a".repeat(40);
 const M = "b".repeat(40);
@@ -32,10 +32,12 @@ test("a PR with no merge ref (a conflict) falls back to its head and says so", (
     kind: "head",
   });
 });
-test("a jq engine exists to run the gate cases", () => {
-  assert.equal(noEngineReason(), "");
-});
-for (const engine of ENGINES) {
+for (const engine of ALL_ENGINES) {
+  const gap = engineGap(engine);
+  if (gap) {
+    test(`BETA line gate case [${engine}]: engine present`, () => assert.fail(gap));
+    continue;
+  }
   test(`the BETA line carries the merge sha after the viewports and still counts at the PR head [${engine}]`, () => {
     const l = runLine({
       n: 5108,

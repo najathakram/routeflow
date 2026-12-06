@@ -1,17 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runLine, carryLine, buildBody } from "./post.mjs";
-import { ENGINES, gateLine, betaOf, noEngineReason } from "./test-util.mjs";
+import { ALL_ENGINES, engineGap, gateLine, betaOf } from "./test-util.mjs";
 
 const H = "a".repeat(40);
 const OLD = "b".repeat(40);
 const at = (body, engine) =>
   gateLine({ number: 5101, head: H, comments: [{ createdAt: "t1", body }] }, engine);
 
-test("a jq engine exists to run the gate cases", () => {
-  assert.equal(noEngineReason(), "");
-});
-for (const engine of ENGINES) {
+for (const engine of ALL_ENGINES) {
+  const gap = engineGap(engine);
+  if (gap) {
+    test(`gate cases [${engine}]: engine present`, () => assert.fail(gap));
+    continue;
+  }
   test(`1 run line: exact format, gate-delta beta=1 [${engine}]`, () => {
     const l = runLine({ n: 5101, head: H, host: "mac-mini", verdict: "PASS" });
     assert.equal(l, `BETA · #5101 at ${H} · mac-mini · web 1440/768/390 · PASS`);
@@ -29,8 +31,10 @@ for (const engine of ENGINES) {
     );
   });
 }
-if (ENGINES.length === 2) {
+{
   test("both engines give the identical gate line for the same input", () => {
+    const gaps = ALL_ENGINES.map(engineGap).filter(Boolean);
+    assert.equal(gaps.length, 0, `cross-engine: ${gaps.join("; ")}`);
     const comments = [
       { createdAt: "t1", body: runLine({ n: 5101, head: H, host: "mac-mini", verdict: "PASS" }) },
       { createdAt: "t2", body: `VERDICT R-7 · opus · PASS at ${H}` },

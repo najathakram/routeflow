@@ -114,6 +114,8 @@ jobs:
         run: node scripts/ci/run-self-tests.mjs tools scripts/fleet
 
       - name: Fleet, CI, brief and cost-reader script tests (node --test)
+        env:
+          GH_TOKEN: ${{ github.token }} # scripts/beta gate tests run the filter under gojq (gh --jq) as well as jq
         run: |
           files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/beta/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs' '.claude/hooks/*.test.mjs')
           if [ -z "$files" ]; then echo "no test files"; exit 0; fi
