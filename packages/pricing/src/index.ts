@@ -94,3 +94,4 @@ export * from "./statement";
 export * from "./order-invoice-mismatch";
 export * from "./invoice-line-pair";
 export * from "./effective-deposit";
+export * from "./category-totals";
