@@ -137,13 +137,46 @@ export function customerDetailRibbon(status: string): { className: string; label
 export function staffDetailRibbon(
   status: string,
   twoFact?: Omit<InvoiceTwoFactInput, "status">,
-): { className: string; label: string; tone: InvoiceStatusTone } | null {
+): {
+  className: string;
+  label: string;
+  tone: InvoiceStatusTone;
+  /** W-1470 PR2: the time fact as a word, so a red ribbon never says "late" by colour alone. */
+  timeLabel: string | null;
+  ariaLabel: string;
+} | null {
   if (status === "DRAFT") return null;
   const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
   const known = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[status];
   const tone = view?.tone ?? invoiceStatusTone(status);
   const label = view?.stateLabel ?? known ?? status;
-  return { className: INVOICE_STATUS_RIBBON_CLASS[tone], label, tone };
+  const late = view?.time?.kind === "overdue";
+  return {
+    className: INVOICE_STATUS_RIBBON_CLASS[tone],
+    label,
+    tone,
+    timeLabel: late ? "Overdue" : null,
+    ariaLabel: view?.ariaLabel ?? label,
+  };
+}
+
+/**
+ * W-1470 PR2: what the invoice detail's "What next" banner and red Due Date read. With the server's two facts the
+ * view decides (a Sent invoice past due is overdue; a stored OVERDUE the server no longer calls overdue reads Sent);
+ * a read without them keeps the stored word. `state` is a status key, "OVERDUE" whenever the invoice is late.
+ */
+export function invoiceDetailFacts(
+  status: string,
+  twoFact?: Omit<InvoiceTwoFactInput, "status">,
+): { state: string; late: boolean; lateBy: string } {
+  const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
+  const late = view ? view.time?.kind === "overdue" : status === "OVERDUE";
+  const n = view?.time?.kind === "overdue" ? view.time.days : null;
+  return {
+    state: late ? "OVERDUE" : (view?.state ?? status),
+    late,
+    lateBy: n ? ` by ${days(n)}` : "",
+  };
 }
 
 /** The buyer portal's Badge variant per status, from the shared buyer tone table (B1122, unchanged by W-1470). */
