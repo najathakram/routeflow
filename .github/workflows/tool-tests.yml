@@ -40,6 +40,7 @@ on:
       - "scripts/campaign/reg-token.mjs"
       - "scripts/lib/heavy-slot.mjs"
       - "scripts/janitor.mjs"
+      - "apps/web/package.json"
       - "scripts/lib/registry-root.mjs"
       - "scripts/lib/registry-source.json"
       # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from

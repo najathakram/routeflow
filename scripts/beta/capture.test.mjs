@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { capture, assertLocalBase, assertTenant } from "./capture.mjs";
+import { capture, assertLocalBase, assertTenant, loginTenant, setupError } from "./capture.mjs";
 
 const HEAD = "c".repeat(40);
 const mk = (over = {}) => {
@@ -70,4 +70,19 @@ test("ids are resolved after the seed and the runner gets the resolved rows", ()
   assert.equal(capture(args, deps), 0);
   assert.deepEqual(order, ["seed", "resolve", "run"]);
   assert.equal(seen[0].path, "/resolved");
+});
+
+test("login tenant: BETA_LOGIN_TENANT defaults to the e2e seed tenant; a non-test slug is refused", () => {
+  assert.equal(loginTenant({}), "e2e-routeflow");
+  assert.equal(loginTenant({ BETA_LOGIN_TENANT: "qa-lite" }), "qa-lite");
+  assert.throws(
+    () => loginTenant({ BETA_LOGIN_TENANT: "acme-live" }),
+    /not an approved test tenant/,
+  );
+});
+test("setup error note: first line only, credential values masked", () => {
+  const e = new Error("locator.fill: bad uSeR1 / pAss9\nCall log:\n  more");
+  const m = setupError(e, ["uSeR1", "pAss9", undefined]);
+  assert.equal(m, "locator.fill: bad *** / ***");
+  assert.equal(setupError("plain"), "plain");
 });
