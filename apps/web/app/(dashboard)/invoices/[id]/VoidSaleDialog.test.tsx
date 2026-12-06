@@ -1,0 +1,161 @@
+import * as React from "react";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
+import { VoidSaleDialog } from "./VoidSaleDialog";
+
+/**
+ * IF-1S.5 PR 5b: the "Void sale" dialog over POST /invoices/:id/void-sale. The server decides which lines shipped (it answers
+ * 409 INVOICE_VOID_SALE_ANSWER_MISSING naming them); the dialog never works that out. Each attempt carries an Idempotency-Key.
+ */
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
+const post = apiClient.post as jest.Mock;
+
+const refusal = (status: number, data: Record<string, unknown>) =>
+  Object.assign(new Error("refused"), { response: { status, data } });
+const ANSWER_MISSING = refusal(409, {
+  code: "INVOICE_VOID_SALE_ANSWER_MISSING",
+  message: "Say for each shipped line whether the customer kept it or it came back.",
+  orderItemIds: ["oi-1", "oi-2"],
+});
+const invoice = {
+  id: "inv-1",
+  invoiceNumber: "INV-0014",
+  items: [
+    { id: "l1", orderItemId: "oi-1", description: "Apples 10kg" },
+    { id: "l2", orderItemId: "oi-2", description: "Pears 5kg" },
+    { id: "l3", orderItemId: "oi-3", description: "Plums" },
+  ],
+};
+const open = (onVoided = jest.fn(), onClose = jest.fn()) => {
+  renderWithProviders(
+    <VoidSaleDialog open invoice={invoice as any} onClose={onClose} onVoided={onVoided} />,
+  );
+  return { onVoided, onClose };
+};
+const voidBtn = () => screen.getByRole("button", { name: /^void sale$/i });
+const keyOf = (call: number) => post.mock.calls[call][2]?.headers?.["Idempotency-Key"];
+
+beforeEach(() => post.mockReset());
+
+describe("VoidSaleDialog", () => {
+  it("a sale with nothing shipped voids in one click, with a key and no answers", async () => {
+    post.mockResolvedValue({ data: { id: "inv-1" } });
+    const { onVoided } = open();
+    fireEvent.click(voidBtn());
+    await waitFor(() => expect(onVoided).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][0]).toBe("/invoices/inv-1/void-sale");
+    expect(post.mock.calls[0][1]).toEqual({});
+    expect(typeof keyOf(0)).toBe("string");
+  });
+
+  it("the reason is optional, and when typed it is sent trimmed", async () => {
+    post.mockResolvedValue({ data: {} });
+    open();
+    fireEvent.change(screen.getByLabelText(/why are you voiding/i), {
+      target: { value: "  Customer cancelled  " },
+    });
+    fireEvent.click(voidBtn());
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1]).toEqual({ reason: "Customer cancelled" });
+  });
+
+  it("when the server names shipped lines, asks kept or came back for each, preselecting neither", async () => {
+    post.mockRejectedValueOnce(ANSWER_MISSING);
+    open();
+    fireEvent.click(voidBtn());
+    expect(await screen.findByText("Apples 10kg")).toBeInTheDocument();
+    expect(screen.getByText("Pears 5kg")).toBeInTheDocument();
+    expect(screen.queryByText("Plums")).toBeNull(); // not named by the server
+    expect(screen.queryAllByRole("radio", { checked: true })).toHaveLength(0);
+    expect(voidBtn()).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: /Apples 10kg.*kept/i }));
+    expect(voidBtn()).toBeDisabled(); // one line still unanswered
+    fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*came back/i }));
+    expect(voidBtn()).toBeEnabled();
+  });
+
+  it("sends each answer, with a fresh key for the new attempt", async () => {
+    post.mockRejectedValueOnce(ANSWER_MISSING).mockResolvedValueOnce({ data: {} });
+    const { onVoided } = open();
+    fireEvent.click(voidBtn());
+    fireEvent.click(await screen.findByRole("radio", { name: /Apples 10kg.*kept/i }));
+    fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*came back/i }));
+    fireEvent.click(voidBtn());
+    await waitFor(() => expect(onVoided).toHaveBeenCalled());
+    expect(post.mock.calls[1][1]).toEqual({
+      shippedLines: [
+        { orderItemId: "oi-1", answer: "KEPT" },
+        { orderItemId: "oi-2", answer: "CAME_BACK" },
+      ],
+    });
+    expect(keyOf(1)).not.toBe(keyOf(0));
+  });
+
+  it("says up front that a delivery a driver recorded cannot be taken back here", async () => {
+    post.mockRejectedValueOnce(ANSWER_MISSING);
+    open();
+    fireEvent.click(voidBtn());
+    await screen.findByText("Apples 10kg");
+    expect(screen.getByText(/driver recorded.*kept/i)).toBeInTheDocument();
+  });
+
+  it("after the server refuses CAME_BACK for a driver delivery, shows its message and offers only Kept", async () => {
+    const driver = refusal(409, {
+      code: "LINE_ALREADY_DELIVERED",
+      message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
+    });
+    post.mockRejectedValueOnce(ANSWER_MISSING).mockRejectedValueOnce(driver);
+    open();
+    fireEvent.click(voidBtn());
+    fireEvent.click(await screen.findByRole("radio", { name: /Apples 10kg.*came back/i }));
+    fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*kept/i }));
+    fireEvent.click(voidBtn());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A driver recorded this delivery, so it cannot be undone from the invoice.",
+    );
+    for (const r of screen.getAllByRole("radio", { name: /came back/i })) expect(r).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Apples 10kg.*came back/i })).not.toBeChecked();
+    expect(voidBtn()).toBeDisabled(); // Apples must be answered again
+    fireEvent.click(screen.getByRole("radio", { name: /Apples 10kg.*kept/i }));
+    expect(voidBtn()).toBeEnabled();
+  });
+
+  it("shows the server's own message for a refusal (a paid sale), and stays open", async () => {
+    post.mockRejectedValueOnce(
+      refusal(400, { message: "This sale has a payment. Refund or void the payment first." }),
+    );
+    const { onVoided, onClose } = open();
+    fireEvent.click(voidBtn());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This sale has a payment. Refund or void the payment first.",
+    );
+    expect(onVoided).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(voidBtn()).toBeEnabled();
+  });
+
+  it("a double click sends one request", async () => {
+    let resolve!: (v: unknown) => void;
+    post.mockReturnValue(new Promise((r) => (resolve = r)));
+    const { onVoided } = open();
+    const b = voidBtn();
+    fireEvent.click(b);
+    fireEvent.click(b);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    fireEvent.click(b);
+    expect(post).toHaveBeenCalledTimes(1);
+    resolve({ data: {} });
+    await waitFor(() => expect(onVoided).toHaveBeenCalledTimes(1));
+  });
+
+  it("a retry after a dropped connection reuses the same key", async () => {
+    post.mockRejectedValueOnce(new Error("Network Error")).mockResolvedValueOnce({ data: {} });
+    const { onVoided } = open();
+    fireEvent.click(voidBtn());
+    await screen.findByRole("alert");
+    fireEvent.click(voidBtn());
+    await waitFor(() => expect(onVoided).toHaveBeenCalled());
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+});

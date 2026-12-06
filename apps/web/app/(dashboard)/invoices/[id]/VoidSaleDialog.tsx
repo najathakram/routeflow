@@ -1,0 +1,206 @@
+"use client";
+
+// IF-1S.5 PR 5b: "Void sale" on an invoice-led sale. Own file so the invoice page takes one menu item and one mount.
+// The server decides which lines shipped (409 INVOICE_VOID_SALE_ANSWER_MISSING names them) and refuses a came-back answer
+// for a delivery a driver recorded (409 LINE_ALREADY_DELIVERED); nothing is worked out here.
+import * as React from "react";
+import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { API_ERROR_CODES, type ShippedLineAnswerValue } from "@routeflow/types";
+import { useVoidSale, type Invoice } from "@/lib/api/invoices";
+import { useReadOnlyGate } from "@/lib/read-only-gate";
+
+const REASON_MAX = 500; // the API's AUDIT_REASON_MAX; the server still judges it
+
+type Err = { response?: { data?: { code?: unknown; message?: unknown; orderItemIds?: unknown } } };
+const bodyOf = (err: unknown) => (err as Err | null)?.response?.data;
+
+export function VoidSaleDialog({
+  open,
+  invoice,
+  onClose,
+  onVoided,
+}: {
+  open: boolean;
+  invoice: Pick<Invoice, "id" | "invoiceNumber" | "items">;
+  onClose: () => void;
+  onVoided: () => void;
+}) {
+  const voidSale = useVoidSale();
+  const [reason, setReason] = React.useState("");
+  const [asked, setAsked] = React.useState<string[]>([]); // the shipped lines the server named
+  const [answers, setAnswers] = React.useState<Record<string, ShippedLineAnswerValue>>({});
+  const [noComeBack, setNoComeBack] = React.useState(false); // the server refused a driver's delivery being undone
+  const [error, setError] = React.useState("");
+  const sending = React.useRef(false); // a second click before the first settles is dropped
+
+  const nameOf = (orderItemId: string) =>
+    invoice.items?.find((i) => i.orderItemId === orderItemId)?.description ?? "Item";
+  const unanswered = asked.some((id) => !answers[id]);
+
+  const close = () => {
+    if (voidSale.isPending) return;
+    onClose();
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sending.current || unanswered) return;
+    sending.current = true;
+    setError("");
+    const text = reason.trim();
+    try {
+      await voidSale.mutateAsync({
+        id: invoice.id,
+        ...(text ? { reason: text } : {}),
+        ...(asked.length > 0
+          ? {
+              shippedLines: asked.map((orderItemId) => ({
+                orderItemId,
+                answer: answers[orderItemId],
+              })),
+            }
+          : {}),
+      });
+      onVoided();
+    } catch (err) {
+      const body = bodyOf(err);
+      if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING) {
+        setAsked(Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : []);
+      } else if (body?.code === API_ERROR_CODES.LINE_ALREADY_DELIVERED) {
+        setNoComeBack(true);
+        setAnswers((a) =>
+          Object.fromEntries(Object.entries(a).filter(([, v]) => v !== "CAME_BACK")),
+        );
+        setError(typeof body.message === "string" ? body.message : "");
+      } else {
+        setError(
+          typeof body?.message === "string" && body.message
+            ? body.message
+            : "Couldn't void this sale. Try again.",
+        );
+      }
+    } finally {
+      sending.current = false;
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title={`Void sale ${invoice.invoiceNumber}`}
+      className="max-w-md"
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="min-h-11"
+            disabled={voidSale.isPending}
+            onClick={close}
+          >
+            Keep sale
+          </Button>
+          <Button
+            type="submit"
+            form="void-sale-form"
+            variant="danger"
+            className="min-h-11"
+            disabled={voidSale.isPending || unanswered}
+          >
+            {voidSale.isPending ? "Voiding" : "Void sale"}
+          </Button>
+        </div>
+      }
+    >
+      <form id="void-sale-form" className="space-y-3 text-sm" onSubmit={submit} noValidate>
+        <p>
+          This cancels the order and voids invoice {invoice.invoiceNumber} in one step. You
+          can&apos;t undo this.
+        </p>
+        {asked.length > 0 ? (
+          <fieldset className="space-y-3">
+            <legend className="font-semibold">Some of this sale was already delivered</legend>
+            <p className="text-navy/70">
+              For each item, say whether the customer kept it or it came back. If a driver recorded
+              the delivery, it can&apos;t be taken back here: choose Kept.
+            </p>
+            {asked.map((id) => (
+              <div key={id} role="group" aria-label={nameOf(id)} className="space-y-1">
+                <p className="font-medium">{nameOf(id)}</p>
+                <label className="flex min-h-11 items-center gap-2">
+                  <input
+                    type="radio"
+                    name={`answer-${id}`}
+                    aria-label={`${nameOf(id)}: Kept`}
+                    checked={answers[id] === "KEPT"}
+                    onChange={() => setAnswers((a) => ({ ...a, [id]: "KEPT" }))}
+                  />
+                  Kept by the customer
+                </label>
+                <label className="flex min-h-11 items-center gap-2">
+                  <input
+                    type="radio"
+                    name={`answer-${id}`}
+                    aria-label={`${nameOf(id)}: Came back`}
+                    disabled={noComeBack}
+                    checked={answers[id] === "CAME_BACK"}
+                    onChange={() => setAnswers((a) => ({ ...a, [id]: "CAME_BACK" }))}
+                  />
+                  Came back to the shelf
+                </label>
+              </div>
+            ))}
+          </fieldset>
+        ) : null}
+        <label className="block">
+          Why are you voiding this sale? <span className="text-slate-600">(optional)</span>
+          <textarea
+            aria-label="Why are you voiding this sale? (optional)"
+            className="mt-1 min-h-[88px] w-full rounded border px-3 py-2"
+            maxLength={REASON_MAX}
+            value={reason}
+            disabled={voidSale.isPending}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        {error ? (
+          <p role="alert" className="text-red-700">
+            {error}
+          </p>
+        ) : null}
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * The page's whole share of this feature: the More-menu item (only where the server offered it: `voidSaleOffered`; disabled
+ * while read-only, like every write) and the dialog it opens. The page spreads `items` into its menu and renders `dialog`.
+ */
+export function useVoidSaleMenu(
+  invoice: Pick<Invoice, "id" | "invoiceNumber" | "items" | "voidSaleOffered"> | undefined,
+) {
+  const [open, setOpen] = React.useState(false);
+  const { readOnly } = useReadOnlyGate();
+  const { toast } = useToast();
+  const items = invoice?.voidSaleOffered
+    ? [{ label: "Void sale", onClick: () => setOpen(true), danger: true, disabled: readOnly }]
+    : [];
+  const dialog = invoice ? (
+    <VoidSaleDialog
+      open={open}
+      invoice={invoice}
+      onClose={() => setOpen(false)}
+      onVoided={() => {
+        setOpen(false);
+        toast({
+          title: "Sale voided",
+          description: `Invoice ${invoice.invoiceNumber} is void and its order is cancelled.`,
+          variant: "info",
+        });
+      }}
+    />
+  ) : null;
+  return { items, dialog };
+}

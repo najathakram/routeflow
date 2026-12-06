@@ -21,6 +21,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
+import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -574,9 +575,15 @@ export async function invoiceStaffDetailFields(
     inv.status !== InvoiceStatus.DRAFT &&
     !!prisma.getTenantId() &&
     (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
+  // IF-1S.5 PR 5b: the void sale's own test (`isSaleEdit`) over a still-open invoice, so the menu item shows only where
+  // the route would take it. Not admin-gated: the route is FINANCE's, like the plain void.
+  const voidSaleOffered =
+    (OPEN_INVOICE_STATUSES as readonly string[]).includes(inv.status) &&
+    (await isSaleEdit(featureConfig, prisma.getTenantId(), inv));
   return {
     ...send,
     issuedEditOn,
+    voidSaleOffered,
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,
