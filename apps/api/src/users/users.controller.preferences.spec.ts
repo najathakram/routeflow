@@ -11,6 +11,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { OperatorPermissionsWriter } from "../auth/permissions/operator-permissions-write";
 import { createMockPrisma } from "../testing/prisma-mock";
 import {
   LIST_PAGE_SIZES as SHARED_LIST_PAGE_SIZES,
@@ -52,6 +53,7 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
         { provide: PrismaService, useValue: prisma },
         { provide: EmailService, useValue: {} },
         { provide: OperatorPermissionsService, useValue: {} },
+        { provide: OperatorPermissionsWriter, useValue: {} },
         { provide: AuditService, useValue: { log: jest.fn() } }, // NoImpersonationGuard (SA-778)
         { provide: ConfigService, useValue: { get: () => ({}) } },
       ],
