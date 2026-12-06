@@ -84,6 +84,19 @@ describe("summarizeReceivables (sections 3 and 4)", () => {
     expect(s.openBalance).toBe(150); // "Open balance = Owed + Delivered, not invoiced"
     expect(s.byBucket).toEqual({ current: 0, b1: 0, b2: 100, b3: 0, b4: 0 });
     expect(s.byCustomer["acme-1"].openBalance).toBe(150);
+    expect(s.over30).toBe(100); // W-1492: more than 30 days late, never counting the delivered line
+  });
+
+  it("W-1492: over30 is every bucket past the first, summed in cents", () => {
+    const s = summarizeReceivables([
+      owed("acme-1", 0.1, "current"),
+      owed("acme-1", 0.2, "b1"),
+      owed("acme-1", 0.1, "b2"),
+      owed("acme-1", 0.2, "b3"),
+    ]);
+    expect(s.overdue).toBe(0.5);
+    expect(s.over30).toBe(0.3);
+    expect(summarizeReceivables([]).over30).toBe(0);
   });
 
   it("T14: other drafts are counted and totalled, and summed into nothing else", () => {
@@ -116,6 +129,7 @@ describe("summarizeReceivables (sections 3 and 4)", () => {
     expect(summarizeReceivables([])).toEqual({
       owed: 0,
       overdue: 0,
+      over30: 0,
       deliveredNotInvoiced: 0,
       openBalance: 0,
       otherDrafts: { count: 0, total: 0 },

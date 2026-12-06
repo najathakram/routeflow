@@ -25,6 +25,7 @@ import { StatCard, Badge, Table, Button, Card, cn, EmptyState } from "@routeflow
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
+import { KPI_TILE } from "@/lib/kpi-tile";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
 import { useOrders, type Order } from "@/lib/api/orders";
@@ -232,10 +233,10 @@ function ErrorBanner({ message = "Failed to load data" }: { message?: string }) 
 interface AgingData {
   total: number;
   current: number;
-  days1_15: number;
-  days16_30: number;
-  days31_45: number;
-  days45plus: number;
+  days1_30: number;
+  days31_60: number;
+  days61_90: number;
+  days90plus: number;
 }
 
 function ArAgingWidget({ aging }: { aging: AgingData }) {
@@ -248,17 +249,17 @@ function ArAgingWidget({ aging }: { aging: AgingData }) {
   const total = totalValue || 1;
   const buckets = [
     { label: "Current", value: num(aging.current), color: "bg-success", textColor: "text-success" },
-    { label: "1–15d", value: num(aging.days1_15), color: "bg-warning", textColor: "text-warning" },
+    { label: "1–30d", value: num(aging.days1_30), color: "bg-warning", textColor: "text-warning" },
     {
-      label: "16–30d",
-      value: num(aging.days16_30),
+      label: "31–60d",
+      value: num(aging.days31_60),
       color: "bg-orange-400",
       textColor: "text-orange-500",
     },
-    { label: "31–45d", value: num(aging.days31_45), color: "bg-danger", textColor: "text-danger" },
+    { label: "61–90d", value: num(aging.days61_90), color: "bg-danger", textColor: "text-danger" },
     {
-      label: "45d+",
-      value: num(aging.days45plus),
+      label: "90d+",
+      value: num(aging.days90plus),
       color: "bg-danger/80",
       textColor: "text-danger",
     },
@@ -357,13 +358,6 @@ const PIPELINE_TILES: Record<
 const PIPELINE_STATUSES = ORDER_STATUS_VALUES.filter(
   (st): st is PipelineStatus => st !== "DRAFT" && st !== "REFUSED",
 );
-
-/**
- * Layout for a KPI tile (CSS only; the shared StatCard is untouched): the label wraps instead of
- * truncating and the value is a size smaller on phones and may break rather than run under the icon.
- */
-const KPI_TILE =
-  "min-w-0 [&_p:first-child]:whitespace-normal [&_p:first-child]:overflow-visible [&_p:first-child]:leading-tight [&_p:nth-child(2)]:text-xl sm:[&_p:nth-child(2)]:text-2xl [&_p:nth-child(2)]:break-words";
 
 /** A panel whose OWN request failed: fixed copy and a retry, never the good-news empty state. */
 function PanelLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
