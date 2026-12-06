@@ -154,10 +154,17 @@ describeDb("PO reconciliation read — tenant isolation — real Postgres", () =
     const a = await seedTenant("a2");
     const b = await seedTenant("b2");
     // a bill owned by tenant B that points at tenant A's PO (the FK does not stop it)
-    await addBill(b, a.poId, 10);
+    const foreign = await addBill(b, a.poId, 10);
     const out = await as(a.tenantId, () => loadPoReconciliation(prisma, a.poId));
     expect(out.bill).toBeNull();
     expect(out.totals.billed).toBe(0);
-    expect(out.rows).toEqual([]);
+    // the PO's own line still reconciles against nothing: nothing billed, 6 pieces (15.00) received
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows[0].billed).toEqual({ qty: 0, value: 0 });
+    expect(out.rows[0].received).toEqual({ qty: 6, value: 15 });
+    // isolation: tenant B's bill is nowhere in the result
+    const serialized = JSON.stringify(out);
+    expect(serialized).not.toContain(foreign.id);
+    expect(serialized).not.toContain(foreign.billNumber);
   });
 });
