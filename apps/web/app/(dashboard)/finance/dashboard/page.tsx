@@ -194,13 +194,34 @@ export default function FinanceDashboardPage() {
     );
   }
 
+  // One flag: the query errored and there is nothing to show. The whole page is then one not-loaded state (no figure
+  // falls back to $0.00); a failed refresh that still has data keeps showing it.
+  const failed = isError && !data;
+  if (failed) {
+    return (
+      <div className="space-y-6 p-6">
+        <h2 className="text-2xl font-bold text-navy">Finance overview</h2>
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-paper px-5 py-4 shadow-card"
+        >
+          <p className="text-sm font-semibold text-navy">Couldn't load receivables.</p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="inline-flex h-[34px] items-center rounded-ctl border border-line-strong bg-paper px-3.5 text-[13px] font-medium text-navy hover:bg-surface-raised"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const ar = data?.arAging;
   const sales = data?.monthlySales;
   const table = data?.summaryTable;
   const totalAr = ar?.total ?? 0;
-  // One flag: the query errored and there is nothing to show. Every AR figure reads "—" then, never a zero.
-  const failed = isError && !data;
-  const arMoney = (v: number | undefined) => (failed ? "—" : fmt(v ?? 0));
 
   // The Overdue figure is the server's `arAging.overdue`: the web never sums or re-buckets aging money.
   const collectedThisWeek = table?.thisWeek?.receipts ?? 0;
@@ -270,7 +291,7 @@ export default function FinanceDashboardPage() {
             Outstanding AR
           </p>
           <p className="mt-1.5 font-mono tabular-nums text-2xl font-semibold tracking-[-0.02em] text-navy">
-            {arMoney(totalAr)}
+            {fmt(totalAr)}
           </p>
           <p className="mt-1 text-xs text-navy/70">Across all open invoices</p>
         </div>
@@ -284,7 +305,7 @@ export default function FinanceDashboardPage() {
             Overdue
           </p>
           <p className="mt-1.5 font-mono tabular-nums text-2xl font-semibold tracking-[-0.02em] text-danger">
-            {arMoney(ar?.overdue)}
+            {fmt(ar?.overdue ?? 0)}
           </p>
           <p className="mt-1 text-xs text-navy/70">Past due, all ages</p>
         </div>
@@ -329,11 +350,11 @@ export default function FinanceDashboardPage() {
         <div className="p-5">
           <div className="flex items-baseline gap-2">
             <span className="font-mono tabular-nums text-[26px] font-semibold text-navy">
-              {arMoney(totalAr)}
+              {fmt(totalAr)}
             </span>
             <span className="text-[12.5px] text-navy/70">total outstanding</span>
           </div>
-          {!failed && <ArDeliveredLine amount={ar?.deliveredNotInvoiced ?? 0} />}
+          <ArDeliveredLine amount={ar?.deliveredNotInvoiced ?? 0} />
 
           {/* AR Aging stacked bar */}
           {totalAr > 0 && (
@@ -372,18 +393,11 @@ export default function FinanceDashboardPage() {
               </div>
             </>
           )}
-          {!failed && totalAr === 0 && (
-            <p className="mt-3 text-sm text-navy/70">No outstanding receivables</p>
-          )}
+          {totalAr === 0 && <p className="mt-3 text-sm text-navy/70">No outstanding receivables</p>}
         </div>
       </div>
 
-      <ArRankCards
-        topOwers={ar?.topOwers ?? []}
-        oldestOverdue={ar?.oldestOverdue ?? []}
-        failed={failed}
-        onRetry={() => refetch()}
-      />
+      <ArRankCards topOwers={ar?.topOwers ?? []} oldestOverdue={ar?.oldestOverdue ?? []} />
 
       {/* Sales and Expenses + Top Expenses row */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -506,7 +520,7 @@ export default function FinanceDashboardPage() {
                 )}
               </div>
               <p className="mt-3 font-mono tabular-nums text-lg font-bold text-navy">
-                {arMoney(ar?.over30)}
+                {fmt(ar?.over30 ?? 0)}
               </p>
               <p className="text-xs text-navy/70">Over 30 days late</p>
             </>
