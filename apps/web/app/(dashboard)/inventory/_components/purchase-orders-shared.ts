@@ -213,8 +213,7 @@ export function resolveStoredPOLineAmounts(
 
 /**
  * Resolve one line to a piece-total `qty` and a per-piece `unitCost` (validation and display of the piece
- * quantity; `qtyOrdered` lands in PIECES to match `qtyReceived` after a receive, ReceivePOModal keeps that
- * piece contract). The MONEY of a line is `resolvePOLineAmounts(...).totalCost`, never `qty * unitCost`.
+ * quantity; `qtyOrdered` lands in PIECES to match `qtyReceived` after a receive). The MONEY of a line is `resolvePOLineAmounts(...).totalCost`, never `qty * unitCost`.
  * Non-boxed lines pass through as typed.
  */
 export function resolvePOLine(

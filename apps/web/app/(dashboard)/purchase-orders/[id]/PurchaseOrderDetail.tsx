@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send } from "lucide-react";
+import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send, X } from "lucide-react";
 import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
 import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
@@ -70,6 +70,14 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   // Receive is its own page (W-1482 D); it lands back here with ?received=1 to offer the supplier bill.
   const router = useRouter();
   const justReceived = useSearchParams()?.get("received") === "1";
+  // The strip shows once: ?received=1 is cleared at once (reload and Back do not re-show it); Dismiss hides it.
+  const [stripOpen, setStripOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!justReceived) return;
+    setStripOpen(true);
+    router.replace(`/purchase-orders/${id}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [justReceived, id]);
 
   React.useEffect(() => {
     setTitle(po?.poNumber ?? "Purchase Order");
@@ -335,7 +343,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         </div>
       </dl>
 
-      {justReceived && billAction && (
+      {stripOpen && billAction && (
         <div
           data-testid="po-received-strip"
           className="flex flex-wrap items-center gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
@@ -344,6 +352,14 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           <Link href={billAction.href} className="font-medium underline">
             {billAction.label}
           </Link>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setStripOpen(false)}
+            className="ml-auto inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-green-800 hover:bg-green-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 

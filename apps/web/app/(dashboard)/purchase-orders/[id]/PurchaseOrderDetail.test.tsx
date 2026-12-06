@@ -49,9 +49,10 @@ jest.mock("../../inventory/_components/PurchaseOrdersEditModal", () => ({
   ),
 }));
 const push = jest.fn();
+const replace = jest.fn();
 let search = "";
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   useSearchParams: () => new URLSearchParams(search),
 }));
 
@@ -576,6 +577,23 @@ describe("PurchaseOrderDetail", () => {
       show(po({ status: "RECEIVED" }));
       const strip = screen.getByTestId("po-received-strip");
       expect(within(strip).getByRole("link", { name: "Create supplier bill" })).toBeInTheDocument();
+    });
+
+    it("D3: showing the strip clears ?received=1, so a reload or Back does not show it again", () => {
+      search = "received=1";
+      replace.mockClear();
+      show(po({ status: "RECEIVED" }));
+      expect(screen.getByTestId("po-received-strip")).toBeInTheDocument();
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith("/purchase-orders/po1");
+    });
+
+    it("D3: the strip can be dismissed", () => {
+      search = "received=1";
+      show(po({ status: "RECEIVED" }));
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByTestId("po-received-strip")).toBeNull();
+      expect(replace).toHaveBeenCalledWith("/purchase-orders/po1");
     });
   });
 });

@@ -52,3 +52,10 @@ it("an off-order scan clears the bar with the miss cue, then a valid scan adds i
   expect(mockResolve.mock.calls[1][0]).toBe("222"); // the second code was looked up alone, not glued
   expect(mockPlay).toHaveBeenLastCalledWith("accepted");
 });
+
+it("D3: the scan input has a 44px hit target", () => {
+  render(
+    <PurchaseOrderScanBar onAdd={jest.fn()} hasLine={() => false} addedIds={new Set<string>()} />,
+  );
+  expect(screen.getByLabelText("Scan or type to add items").className).toMatch(/min-h-\[44px\]/);
+});
