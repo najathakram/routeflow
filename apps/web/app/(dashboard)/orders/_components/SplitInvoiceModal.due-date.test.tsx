@@ -94,6 +94,17 @@ describe("SplitInvoiceModal - the server owns the default terms and due date (W-
     expect(posted()).not.toHaveProperty("paymentTermsLabel");
   });
 
+  it("typing a date and then clearing it posts nothing, and the box reads Customer's default terms again", () => {
+    renderModal();
+    fireEvent.change(dueInput(), { target: { value: "2027-02-01" } });
+    fireEvent.change(dueInput(), { target: { value: "" } });
+    expect(termsSelect().value).toBe("");
+    expect(termsSelect().selectedOptions[0]!.textContent).toBe("Customer's default terms");
+    create();
+    expect(posted()).not.toHaveProperty("paymentTermsLabel");
+    expect(posted()).not.toHaveProperty("dueDate");
+  });
+
   it("opening it reads nothing: no /customers and no /settings/invoice request", () => {
     renderModal();
     const urls = mockGet.mock.calls.map(([u]) => u);

@@ -3,10 +3,10 @@ import { addCalendarDays, calendarFieldStamp } from "../common/calendar-date";
 import { termDays } from "./payment-terms";
 
 /**
- * W-1790: the due date and stored terms label of a split (partial) invoice. The server is the rule's only owner;
- * the stored label always describes the arithmetic that set the date (finance invariant):
- * - a posted due date (dto first, then a caller override) wins, and the posted label is kept only when
- *   `issueDate + termDays(label)` is that date; another date, or a label no rule reads, stores null (mobile posts both);
+ * W-1790: the due date and stored terms label of a split (partial) invoice. The server is the rule's only owner:
+ * - a posted due date (dto first, then a caller override) wins, and the posted label is stored as posted, else null:
+ *   exactly master's behaviour (lead ruling, round 5: mobile posts its label with a device-clock date, and their
+ *   consistency is W-1759's; the web never posts both);
  * - posted terms with no date set the date from THOSE terms; a label no rule reads is a 400;
  * - nothing posted: the default terms (the customer's, else the business's) from the issue date.
  */
@@ -19,14 +19,13 @@ export function resolvePartialInvoiceTerms(input: {
 }): { dueDate: Date; paymentTermsLabel: string | null } {
   const { postedDueDate, issueDate } = input;
   const label = input.postedLabel?.trim() || undefined;
-  const days = label ? termDays(label) : null;
-  if (postedDueDate) {
-    const dueDate = calendarFieldStamp(postedDueDate, "dueDate"); // #2256
-    const counted =
-      days != null && addCalendarDays(issueDate, days).getTime() === dueDate.getTime();
-    return { dueDate, paymentTermsLabel: counted ? label! : null };
-  }
+  if (postedDueDate)
+    return {
+      dueDate: calendarFieldStamp(postedDueDate, "dueDate"),
+      paymentTermsLabel: label ?? null,
+    }; // #2256
   if (label) {
+    const days = termDays(label);
     if (days == null)
       throw new BadRequestException(
         `Payment terms "${label}" are not a term a due date can be counted from`,

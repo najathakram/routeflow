@@ -248,8 +248,9 @@ describe("InvoicesService — #2493 due dates under a negative-offset process zo
       ]);
     });
 
-    // Round 4 (R-2395/R-2396): with a posted date the label is kept only when it counts to that date (mobile posts both).
-    it("a label with the date it counts to keeps the label", async () => {
+    // Round 5 (lead ruling): a label AND a date posted keep master's behaviour exactly: both stored as posted, the date
+    // wins, no mismatch check (mobile posts its label with a device-clock date; its consistency is W-1759's).
+    it("a label with the date it counts to: both stored as posted", async () => {
       await post({ paymentTermsLabel: "Net 15", dueDate: "2026-10-10" });
       expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
         new Date("2026-10-10T00:00:00.000Z"),
@@ -257,21 +258,21 @@ describe("InvoicesService — #2493 due dates under a negative-offset process zo
       ]);
     });
 
-    it("a label with another date: the date wins and no label is stored", async () => {
+    it("a label with another date: both stored as posted, as on master", async () => {
       await post({ paymentTermsLabel: "Net 15", dueDate: "2026-11-01" });
-      // [label "Net 15" before]
+      // [label null in round 4]
       expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
         new Date("2026-11-01T00:00:00.000Z"),
-        null,
+        "Net 15",
       ]);
     });
 
-    it("an unreadable label with a date is created with the date and no label (not a 400)", async () => {
+    it("an unreadable label with a date: created, both stored as posted, as on master", async () => {
       await post({ paymentTermsLabel: "Net soon", dueDate: "2026-11-01" });
-      // [label "Net soon" before]
+      // [label null in round 4]
       expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
         new Date("2026-11-01T00:00:00.000Z"),
-        null,
+        "Net soon",
       ]);
     });
 
