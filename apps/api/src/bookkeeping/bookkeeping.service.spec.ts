@@ -930,6 +930,17 @@ describe("BookkeepingService", () => {
       expect(arAging.current).toBe(0); // float dust did not land in "current"
     });
 
+    it("W-1492: getFinanceDashboard ranks top owers and oldest overdue from the same read as the total", async () => {
+      prisma.invoice.findMany.mockResolvedValue([overpaid(), owing(), dusty()]);
+      const { arAging } = await service.getFinanceDashboard();
+      expect(arAging.topOwers.reduce((n: number, o: { owed: number }) => n + o.owed, 0)).toBe(
+        arAging.total,
+      );
+      expect(arAging.oldestOverdue.map((o: { balance: number }) => o.balance)).toEqual([50]);
+      for (const o of [...arAging.topOwers, ...arAging.oldestOverdue])
+        expect(typeof o.customerName).toBe("string");
+    });
+
     it("guard: getFinanceDashboard's summary-table 'due' is the clamped balance", async () => {
       // "due" is what is still owed on the invoices issued in the period (SA-1551 R2 reads it from the aging rows)
       const today = new Date();
