@@ -68,7 +68,7 @@ describe("InvoiceLayoutCard template sections (W-1486 PR-1)", () => {
     expect(rows).toEqual(SHOWN_IDS);
   });
 
-  it("locked sections are checked and disabled, with no Always printed caption (R-2206 #3)", () => {
+  it("every locked row says Can't be turned off, described by its help and that caption", () => {
     renderWithProviders(<Harness />);
     const locked = INVOICE_TEMPLATE_SECTIONS.filter((s) => s.control.kind === "locked");
     expect(locked.length).toBeGreaterThan(0);
@@ -76,8 +76,11 @@ describe("InvoiceLayoutCard template sections (W-1486 PR-1)", () => {
       const box = screen.getByRole("checkbox", { name: templateLabel(s.label, BRAND.name) });
       expect(box).toBeChecked();
       expect(box).toBeDisabled();
-      if (s.help) expect(box).toHaveAccessibleDescription(s.help);
+      const ids = (box.getAttribute("aria-describedby") ?? "").split(" ");
+      expect(ids).toEqual([...(s.help ? [`${s.id}-help`] : []), `${s.id}-note`]);
+      expect(document.getElementById(`${s.id}-note`)).toHaveTextContent("Can't be turned off");
     }
+    expect(screen.getAllByText("Can't be turned off")).toHaveLength(locked.length);
     expect(screen.queryByText("Always printed")).toBeNull();
   });
 
@@ -165,15 +168,19 @@ describe("InvoiceLayoutCard unsaved edits (W-1486 R-2206)", () => {
     expect(await screen.findByRole("button", { name: "Saving…" })).toBeDisabled();
   });
 
-  it("the credit-available switch sits directly under Show open balance", async () => {
-    renderWithProviders(<Harness />);
+  it("the credit-available row sits right after its parent, indented, disabled while the parent is off", async () => {
+    renderWithProviders(<Harness settings={{ accountBalanceMode: "account" }} />);
+    const parent = document.querySelector('[data-section="showAccountBalance"]') as HTMLElement;
+    const child = parent.nextElementSibling as HTMLElement;
+    const box = within(child).getByRole("checkbox", {
+      name: "Show credit available and balance after credit",
+    });
+    expect(child).toHaveClass("ml-6");
+    expect(box).toBeDisabled();
+    expect(box).toBeChecked(); // the saved value is kept while the parent is off
     await userEvent.click(screen.getByRole("checkbox", { name: "Show open balance on invoices" }));
-    const parent = document.querySelector('[data-section="showAccountBalance"]');
-    expect(
-      within(parent?.nextElementSibling as HTMLElement).getByRole("checkbox", {
-        name: "Show credit available and balance after credit",
-      }),
-    ).toBeInTheDocument();
+    expect(box).toBeEnabled();
+    expect(box).toBeChecked();
   });
 });
 

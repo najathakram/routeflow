@@ -103,8 +103,11 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
     });
   };
 
-  const creditRow = shown.showAccountBalance ? (
-    <div className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
+  // Nested under its parent. The saved mode is kept while the parent is off: the box still shows it, and the PATCH
+  // leaves accountBalanceMode out, so the stored value is never rewritten.
+  const parentOn = draft.showAccountBalance === true;
+  const creditRow = (
+    <div className="ml-6 flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
       <div className="flex-1 space-y-1">
         <p className="text-sm font-semibold text-navy">
           Show credit available and balance after credit
@@ -120,12 +123,12 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
           aria-label="Show credit available and balance after credit"
           checked={mode === "account"}
           onChange={(e) => setModeEdit(e.target.checked ? "account" : "owed")}
-          disabled={disabled}
+          disabled={disabled || !parentOn}
           className="h-4 w-4 rounded border-surface-border"
         />
       </label>
     </div>
-  ) : null;
+  );
 
   return (
     <Card title="Invoice layout">
@@ -157,6 +160,11 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                           {sec.help}
                         </p>
                       ) : null}
+                      {c.kind === "locked" ? (
+                        <p id={`${sec.id}-note`} className="text-xs font-medium text-navy/60">
+                          Can&apos;t be turned off
+                        </p>
+                      ) : null}
                       {c.kind === "link" ? (
                         <Link href={c.href} className="text-xs font-medium text-brand underline">
                           {c.linkLabel}
@@ -167,7 +175,9 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                       <input
                         type="checkbox"
                         aria-label={label}
-                        aria-describedby={sec.help ? `${sec.id}-help` : undefined}
+                        aria-describedby={
+                          sec.help ? `${sec.id}-help ${sec.id}-note` : `${sec.id}-note`
+                        }
                         checked
                         disabled
                         readOnly
