@@ -268,6 +268,8 @@ export interface Invoice {
   hideOriginalPrice?: boolean;
   /** The business's "Show price per piece on invoices" switch: true = the Per piece column is off (owner ruling 2026-11-04). */
   hidePerPiece?: boolean;
+  /** W-1367 PR-3: the business's "Show a summary by category" switch (off by default): the page prints the summary only when true. */
+  showCategorySummary?: boolean;
   pdfUrl?: string;
   writeOffReason?: string;
   writtenOffAt?: string;

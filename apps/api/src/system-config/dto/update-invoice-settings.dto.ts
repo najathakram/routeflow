@@ -34,6 +34,12 @@ export class UpdateInvoiceSettingsDto {
   @IsBoolean()
   hideSectionSubtotals?: boolean;
 
+  // W-1367 PR-3: SystemConfig `invoice.showCategorySummary`. When true a category-grouped invoice prints a "Summary by
+  // category" block (invoice page, PDF, email, reminder). Absent = off, so no document changes until an admin turns it on.
+  @IsOptional()
+  @IsBoolean()
+  showCategorySummary?: boolean;
+
   // R6a: SystemConfig `invoice.hideAmountPaid`. When true the invoice PDF (and the counter's Print invoice) and the invoice
   // email leave the Amount Paid line (and the PDF's Payment History block) off. Absent = shown. Credit/advance lines never hide.
   @IsOptional()

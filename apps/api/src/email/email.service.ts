@@ -75,7 +75,7 @@ export { endSentence, renderBrandedEmail, tenantHeaderHtml };
 // shared with the email too — one formatter, never a second copy of the same
 // boxes/pieces/unitLabel display logic.
 import { showOriginalPrice, qtyCellText } from "../invoices/invoice-pdf-item";
-import { emailSectionParts } from "./invoice-email-sections";
+import { emailCategorySummary, emailSectionParts } from "./invoice-email-sections";
 import {
   baseUnitSuffix,
   formatInvoiceLineCounts,
@@ -1207,6 +1207,8 @@ export class EmailService {
     storedSubtotal?: number | null;
     /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
     hideSectionSubtotals?: boolean;
+    /** W-1367 PR-3: the tenant's showCategorySummary (off by default): prints the Summary by category block. */
+    showCategorySummary?: boolean;
     pdfUrl?: string;
     isReminder?: boolean;
     /**
@@ -2147,6 +2149,7 @@ export class EmailService {
       storedSubtotal?: number | null;
       /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
       hideSectionSubtotals?: boolean;
+      showCategorySummary?: boolean;
       pdfUrl?: string;
       isReminder?: boolean;
       /** I-120: the completion email's intro (see sendInvoice's doc). */
@@ -2235,6 +2238,22 @@ export class EmailService {
         </tr>`;
       })
       .join("");
+    // W-1367 PR-2: Summary by category, after the lines (same guard as the section subtotals)
+    const categorySummary = emailCategorySummary(
+      params.items,
+      params.sectionGrouping,
+      params.storedSubtotal,
+      !!params.showCategorySummary,
+    );
+    const summaryRows = categorySummary
+      ? `<tr><td colspan="${sectionCols}" style="padding:16px 12px 4px;font-size:12px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Summary by category</td></tr>` +
+        categorySummary
+          .map(
+            (r) =>
+              `<tr><td colspan="${sectionLabelCols}" style="${sectionCell}">${escapeHtml(r.title)}</td><td style="${sectionCell}text-align:right;">${fmt(r.total)}</td></tr>`,
+          )
+          .join("")
+      : "";
     const reminderBanner = params.isReminder
       ? `<div style="background:#fff7ed;border-left:4px solid #f97316;padding:12px 16px;margin-bottom:24px;border-radius:4px;">
            <p style="margin:0;font-size:14px;color:#9a3412;font-weight:600;">Payment Reminder</p>
@@ -2392,7 +2411,7 @@ export class EmailService {
                 <th style="padding:10px 12px;font-size:12px;font-weight:600;color:#6b7280;text-align:right;text-transform:uppercase;letter-spacing:0.5px;">Total</th>
               </tr>
             </thead>
-            <tbody>${itemRows}</tbody>
+            <tbody>${itemRows}${summaryRows}</tbody>
             <tfoot>
               ${totalsFooter}
             </tfoot>
@@ -2453,6 +2472,18 @@ export class EmailService {
         })
         .join("\n"),
     );
+    const textSummary = emailCategorySummary(
+      params.items,
+      params.sectionGrouping,
+      params.storedSubtotal,
+      !!params.showCategorySummary,
+    );
+    if (textSummary)
+      bodyText.push(
+        ["Summary by category", ...textSummary.map((r) => `${r.title}: ${fmt(r.total)}`)].join(
+          "\n",
+        ),
+      );
     bodyText.push(`Items: ${itemCount}`);
     const totalsLines: string[] = [];
     // Owner 2026-11-18 22:28Z: Balance Due off keeps the invoice Total in place, above the Paid / credit lines.

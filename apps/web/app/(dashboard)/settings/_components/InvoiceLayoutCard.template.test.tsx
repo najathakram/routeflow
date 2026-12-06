@@ -58,6 +58,7 @@ const SHOWN_IDS = [
   "creditsApplied",
   "hideAmountPaid",
   "hideBalanceDue",
+  "sectionSubtotals",
   "showAccountBalance",
   "paymentInstructionsLink",
   "poweredBy",
@@ -93,6 +94,16 @@ describe("InvoiceLayoutCard template sections (W-1486 PR-1)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { hideBalanceDue: true });
+  });
+
+  it("the category summary switch is off until a tenant turns it on, then saves showCategorySummary", async () => {
+    renderWithProviders(<Harness />);
+    const box = screen.getByRole("checkbox", { name: "Show a summary by category" });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showCategorySummary: true });
   });
 
   it("Save is off until an edit, sends only the edited fields, and Discard restores the stored view", async () => {

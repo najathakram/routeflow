@@ -98,6 +98,7 @@ import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
+import { CategorySummary } from "./CategorySummary";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
@@ -2695,6 +2696,8 @@ export default function InvoiceDetailPage() {
                 </tbody>
               </table>
             </div>
+
+            <CategorySummary invoice={invoice} />
 
             {/* Totals footer */}
             <div className="mt-4 flex justify-end">

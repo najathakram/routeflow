@@ -33,6 +33,8 @@ describe('parseInvoiceLayout (T1, guard: master\'s `=== "true"` rule)', () => {
       hideBalanceDue: "invoice.hideBalanceDue",
       // SA-1197 (Q9): a SHOW key on the same parse, so absent = off
       showAccountBalance: "invoice.showAccountBalance",
+      // W-1367 PR-3: a SHOW key on the same parse, so absent = off (no document changes until a tenant turns it on)
+      showCategorySummary: "invoice.showCategorySummary",
     });
   });
 });
@@ -56,6 +58,7 @@ describe("readInvoiceLayout (T2)", () => {
       hideAmountPaid: false,
       hideBalanceDue: false,
       showAccountBalance: false,
+      showCategorySummary: false,
       accountBalanceMode: "owed",
     });
   });
