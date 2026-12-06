@@ -3,6 +3,7 @@ import {
   INVOICE_STATUS_BUYER_TONE,
   INVOICE_STATUS_LABEL,
   INVOICE_STATUS_LEGEND,
+  INVOICE_STATUS_VALUES,
   invoiceStatusTone,
   invoiceTwoFactView,
   type InvoiceStatus,
@@ -29,17 +30,22 @@ import { calendarDaysUntil } from "@/lib/formatting";
  * day, as master did (a customer cannot read the tenant zone). Each is pinned to master's own code by an oracle test.
  */
 
-/** The invoice list's status filter tabs, in master's order (W-1470 PR2; Overdue sits before Paid, unlike the enum). */
-export const INVOICE_STATUS_TAB_ORDER: InvoiceStatus[] = [
-  "DRAFT",
-  "SENT",
-  "VIEWED",
-  "PARTIAL",
-  "OVERDUE",
-  "PAID",
-  "VOID",
-  "WRITTEN_OFF",
-];
+/** Master's tab position per status; a Record, so the compiler asks for a rank when a status is added. */
+const INVOICE_STATUS_TAB_RANK: Record<InvoiceStatus, number> = {
+  DRAFT: 0,
+  SENT: 1,
+  VIEWED: 2,
+  PARTIAL: 3,
+  OVERDUE: 4,
+  PAID: 5,
+  VOID: 6,
+  WRITTEN_OFF: 7,
+};
+
+/** The invoice list's status filter tabs, in master's order (Overdue before Paid, unlike the enum). */
+export const INVOICE_STATUS_TAB_ORDER: InvoiceStatus[] = [...INVOICE_STATUS_VALUES].sort(
+  (a, b) => INVOICE_STATUS_TAB_RANK[a] - INVOICE_STATUS_TAB_RANK[b],
+);
 
 /** Tone to a text colour class (list rows, customer page). */
 export const INVOICE_STATUS_TEXT_CLASS: Record<InvoiceStatusTone, string> = {
