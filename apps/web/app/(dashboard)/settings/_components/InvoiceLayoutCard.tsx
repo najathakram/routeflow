@@ -1,4 +1,7 @@
 import * as React from "react";
+import Link from "next/link";
+import { INVOICE_TEMPLATE_SECTIONS, templateLabel } from "@routeflow/types";
+import { BRAND } from "@routeflow/types/brand";
 import { Card, useToast } from "@routeflow/ui/web";
 import type { InvoiceSettings } from "@/lib/api/invoices";
 import { isReadOnlyRefusal } from "@/lib/read-only-refusal";
@@ -30,49 +33,23 @@ interface Props {
 /** A hide* key is on when absent (the box shows its inverse); the one show* key (SA-1197) is off when absent. */
 const isShowKey = (key: LayoutKey) => key.startsWith("show");
 
-const ROWS: {
-  key: LayoutKey;
-  label: string;
-  help: string;
-  doneDescription: string;
-}[] = [
-  {
-    key: "hideOriginalPrice",
-    label: "Show original price on discounted lines",
-    help: "When off, invoices show only the final unit price — no struck-through original price or badge. Applies to the invoice page, the PDF, the email, reminders and receipts.",
-    doneDescription: "Original price display updated successfully.",
-  },
-  {
-    key: "hideBarcodes",
-    label: "Show barcodes on invoices",
-    help: "Prints each product's barcode and code on its line in the PDF. Turn off to print invoices without them.",
-    doneDescription: "Barcode display updated.",
-  },
-  {
-    key: "hidePerPiece",
-    label: "Show price per piece on invoices",
-    help: "Adds a Per piece column beside pack lines, on the invoice page, the PDF, the email and reminders. Turn off to print invoices without it.",
-    doneDescription: "Per piece column updated.",
-  },
-  {
-    key: "hideAmountPaid",
-    label: "Show amount paid",
-    help: "Prints the Amount Paid line, the list of payments, the Paid or Partial stamp and the paid date on the PDF and the email. Reminders always show the amount paid.",
-    doneDescription: "Amount paid display updated.",
-  },
-  {
-    key: "hideBalanceDue",
-    label: "Show balance due",
-    help: "Prints the Balance Due line on the PDF and the email. Reminders always show it.",
-    doneDescription: "Balance due display updated.",
-  },
-  {
-    key: "showAccountBalance",
-    label: "Show open balance on invoices",
-    help: "Adds the customer's other unpaid invoices and open balance under Balance Due, on the invoice page, the PDF and the email. Appears only when another invoice is unpaid. Not on walk-in or counter sales paid at the till, or on reminders. With Balance Due off, shows just the open balance.",
-    doneDescription: "Open balance display updated.",
-  },
-];
+/** The save toast's sentence per switch; the label and help come from the section list. */
+const DONE: Record<LayoutKey, string> = {
+  hideOriginalPrice: "Original price display updated successfully.",
+  hideBarcodes: "Barcode display updated.",
+  hidePerPiece: "Per piece column updated.",
+  hideAmountPaid: "Amount paid display updated.",
+  hideBalanceDue: "Balance due display updated.",
+  showAccountBalance: "Open balance display updated.",
+};
+
+/** W-1486 PR-1: every locked, switch and link section, in the template list's order (pending and text rows wait). */
+const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
+  (s) => s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link",
+);
+
+const ROW_CLASS =
+  "flex flex-wrap items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4";
 
 export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Props) {
   const { toast } = useToast();
@@ -130,27 +107,53 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
         </p>
         <div className="grid gap-5 md:grid-cols-2">
           <div className="space-y-4">
-            {ROWS.map((row) => (
-              <div
-                key={row.key}
-                className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4"
-              >
-                <div className="flex-1 space-y-1">
-                  <p className="text-sm font-semibold text-navy">{row.label}</p>
-                  <p className="text-xs text-navy/70">{row.help}</p>
+            {SECTIONS.map((sec) => {
+              const c = sec.control;
+              const label = templateLabel(sec.label, BRAND.name);
+              const key = c.kind === "switch" ? (c.field as LayoutKey) : undefined;
+              return (
+                <div
+                  key={sec.id}
+                  data-testid="template-row"
+                  data-section={sec.id}
+                  className={ROW_CLASS}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-sm font-semibold text-navy">{label}</p>
+                    {sec.help ? <p className="text-xs text-navy/70">{sec.help}</p> : null}
+                    {c.kind === "locked" ? (
+                      <p className="text-xs font-medium text-navy/60">Always printed</p>
+                    ) : null}
+                    {c.kind === "link" ? (
+                      <Link href={c.href} className="text-xs font-medium text-brand underline">
+                        {c.linkLabel}
+                      </Link>
+                    ) : null}
+                  </div>
+                  {c.kind === "locked" ? (
+                    <input
+                      type="checkbox"
+                      aria-label={label}
+                      checked
+                      disabled
+                      readOnly
+                      className="h-4 w-4 shrink-0 rounded border-surface-border"
+                    />
+                  ) : key ? (
+                    <label className="inline-flex shrink-0 cursor-pointer items-center">
+                      <input
+                        type="checkbox"
+                        aria-label={label}
+                        checked={isShowKey(key) ? !!shown?.[key] : !shown?.[key]}
+                        onChange={(e) => handleChange(key, DONE[key], e.target.checked)}
+                        disabled={disabled}
+                        className="h-4 w-4 rounded border-surface-border"
+                      />
+                    </label>
+                  ) : null}
                 </div>
-                <label className="inline-flex shrink-0 cursor-pointer items-center">
-                  <input
-                    type="checkbox"
-                    aria-label={row.label}
-                    checked={isShowKey(row.key) ? !!shown?.[row.key] : !shown?.[row.key]}
-                    onChange={(e) => handleChange(row.key, row.doneDescription, e.target.checked)}
-                    disabled={disabled}
-                    className="h-4 w-4 rounded border-surface-border"
-                  />
-                </label>
-              </div>
-            ))}
+              );
+            })}
             {shown.showAccountBalance ? (
               <div className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
                 <div className="flex-1 space-y-1">
