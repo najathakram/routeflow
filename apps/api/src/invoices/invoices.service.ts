@@ -3112,7 +3112,7 @@ export class InvoicesService {
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
     // Idempotent on re-send. If the tx throws, the send fails — money first.
-    const { updated, auto } = await this.markSent(id, inv.orderId);
+    const { updated, auto, issuing } = await this.markSent(id, inv.orderId);
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,
@@ -3123,7 +3123,7 @@ export class InvoicesService {
     // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
     // Once, on the DRAFT→SENT flip; a re-send doesn't re-notify. System sender.
     // SA-655: `suppressNotify` = the counter sale's walk-in customer, who has no mailbox to tell.
-    if (inv.status === InvoiceStatus.DRAFT && !opts?.suppressNotify) {
+    if (issuing && !opts?.suppressNotify) {
       this.messaging
         .notifyEvent(NotificationEvent.INVOICE_SENT, {
           customerId: updated.customerId,
@@ -3210,7 +3210,7 @@ export class InvoicesService {
           // Sales agents & commissions (flag-gated, no-op when off): the invoice
           // just flipped DRAFT→SENT (or was re-sent) — accrue/re-sync commission.
           await this.commissionEngine.syncInvoiceCommissionSafe(id, tx);
-          return { updated, auto };
+          return { updated, auto, issuing }; // issuing: THIS call flipped DRAFT -> SENT, read under the lock
         },
         { isolationLevel: "Serializable" },
       ),

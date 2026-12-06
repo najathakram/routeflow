@@ -1450,7 +1450,7 @@ export class OrdersService implements OnApplicationBootstrap {
         shippingFee: dto.shippingFee,
         requestedDeliveryDate,
         orderDate: dto.orderDate,
-        status: "PENDING",
+        status: dto.asDraft ? "DRAFT" : "PENDING",
         appliedCreditNotes: dto.appliedCreditNotes,
         // Sales agents & commissions: threaded through so a "bill now" sale
         // honors the same per-order override as a plain order create.

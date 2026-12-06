@@ -1,6 +1,15 @@
 import { ConflictException } from "@nestjs/common";
+import { OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { saleInvoiceFailed, sendCommitted, withKeptOrder } from "../invoices/send-after-commit";
+
+/** An order a replay may resume: PENDING, DELIVERED, or DRAFT (IF-1S.7: an invoice-first sale not yet finalized). */
+const RESUMABLE: ReadonlySet<string> = new Set([
+  OrderStatus.PENDING,
+  OrderStatus.DELIVERED,
+  OrderStatus.DRAFT,
+]);
+const isResumable = (status: string) => RESUMABLE.has(status);
 
 /** What a stored counter sale is, judged from its order status and its invoices' statuses (ALL of them, voided included). */
 export type StoredSaleState = "live" | "incomplete" | "voided" | "changed";
@@ -9,7 +18,7 @@ export type StoredSaleState = "live" | "incomplete" | "voided" | "changed";
  * The ONE rule for "is this stored sale still a sale?" (SA-672c/d), used by GET .../by-key (all four answers) and by
  * createSale's replay guard (which separates a moved order BEFORE asking, see assertSaleReplayable):
  *  - voided: the order is CANCELLED, or there is at least one invoice and EVERY one is VOID / WRITTEN_OFF;
- *  - incomplete: a PENDING or DELIVERED order with NO invoice rows at all, OR whose live invoice is still a DRAFT
+ *  - incomplete: a PENDING, DELIVERED or DRAFT (IF-1S.7: an invoice-first sale not yet finalized) order with NO invoice rows at all, OR whose live invoice is still a DRAFT
  *    (createSale sends every invoice before the tender, so a DRAFT means the send step never finished, or the office
  *    pulled the invoice back to draft). A re-POST with the same key finishes it; by-key must say so, never "done";
  *  - changed: an order in any OTHER status (CONFIRMED, OUT_FOR_DELIVERY, PARTIALLY_DELIVERED, ...) with NO invoice
@@ -24,15 +33,12 @@ export function storedSaleState(
 ): StoredSaleState {
   if (orderStatus === "CANCELLED") return "voided";
   if (invoiceStatuses.length === 0) {
-    return orderStatus === "PENDING" || orderStatus === "DELIVERED" ? "incomplete" : "changed";
+    return isResumable(orderStatus) ? "incomplete" : "changed";
   }
   if (invoiceStatuses.every((s) => s === "VOID" || s === "WRITTEN_OFF")) return "voided";
   // Row 383: a half sale (order + DRAFT invoice, send failed) is not a finished sale. Only a PENDING / DELIVERED order
   // is judged this way: an order staff moved on stays "live" (never rung twice).
-  if (
-    (orderStatus === "PENDING" || orderStatus === "DELIVERED") &&
-    invoiceStatuses.some((s) => s === "DRAFT")
-  ) {
+  if (isResumable(orderStatus) && invoiceStatuses.some((s) => s === "DRAFT")) {
     return "incomplete";
   }
   return "live";
@@ -61,7 +67,7 @@ export async function assertSaleReplayable(
   order: { id: string; status: string },
 ): Promise<void> {
   if (order.status === "CANCELLED") throw saleVoidedConflict();
-  if (order.status !== "PENDING" && order.status !== "DELIVERED") {
+  if (!isResumable(order.status)) {
     throw new ConflictException({
       code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
       message: "This sale's order was changed after it was created",
