@@ -28,10 +28,19 @@ describe("useServerColumnStore (W-1374 P-61c)", () => {
 
   it("save shows at once and PATCHes the v1 JSON under list.<screen>", () => {
     const { result } = renderHook(() => useServerColumnStore("customers"));
+    jest.useFakeTimers();
+    act(() => result.current.save(["email"]));
     act(() => result.current.save(["phone"]));
-    expect(mutate).toHaveBeenCalledWith({
-      "list.customers": '{"v":1,"hidden":["phone"],"views":[]}',
+    expect(mutate).not.toHaveBeenCalled();
+    act(() => {
+      jest.advanceTimersByTime(400);
     });
+    jest.useRealTimers();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate).toHaveBeenCalledWith(
+      { "list.customers": '{"v":1,"hidden":["phone"],"views":[]}' },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    );
     expect(result.current.value).toEqual({ v: 1, hidden: ["phone"], views: [] });
   });
 });

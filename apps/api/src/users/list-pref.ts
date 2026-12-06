@@ -33,6 +33,8 @@ type ListPrefError =
 export function checkListPrefValue(screenId: string, raw: unknown): ListPrefError | null {
   if (!(LIST_SCREEN_IDS as readonly string[]).includes(screenId)) return "unknown-screen";
   if (typeof raw !== "string") return "not-object";
+  // The stored value is the raw string, so the cap is on the raw bytes (whitespace padding counts).
+  if (Buffer.byteLength(raw, "utf8") > LIST_PREF_MAX_BYTES) return "too-large";
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -41,7 +43,6 @@ export function checkListPrefValue(screenId: string, raw: unknown): ListPrefErro
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "not-object";
   const obj = value as Record<string, unknown>;
-  if (Buffer.byteLength(JSON.stringify(obj), "utf8") > LIST_PREF_MAX_BYTES) return "too-large";
   if (obj.v !== 1) return "bad-version";
   if (Object.keys(obj).some((k) => !FIELDS.has(k))) return "unknown-field";
   const { hidden, views } = obj;

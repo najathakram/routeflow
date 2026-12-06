@@ -159,6 +159,20 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
       [],
       null,
     ];
+    // Boundary: a value of exactly the cap in bytes is kept, one more byte is refused.
+    const atCap = (n: number) =>
+      JSON.stringify({ v: 1, hidden: [], views: [] }).slice(0, -1) + " ".repeat(n) + "}";
+    const base = JSON.stringify({ v: 1, hidden: [], views: [] }).length;
+    for (const raw of [
+      atCap(SHARED_LIST_PREF_MAX_BYTES - base),
+      atCap(SHARED_LIST_PREF_MAX_BYTES - base + 1),
+    ]) {
+      const shared = sharedCheckListPrefWrite("invoices", JSON.parse(raw));
+      expect(shared).toBeNull(); // the shared rule sees the parsed object only
+      expect(checkListPrefValue("invoices", raw)).toBe(
+        Buffer.byteLength(raw) > SHARED_LIST_PREF_MAX_BYTES ? "too-large" : null,
+      );
+    }
     for (const s of samples) {
       expect(checkListPrefValue("invoices", JSON.stringify(s))).toBe(
         sharedCheckListPrefWrite("invoices", s),
@@ -166,6 +180,15 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     }
     expect(checkListPrefValue("invoices", "not json")).toBe("not-object");
     expect(checkListPrefValue("nope", '{"v":1,"hidden":[],"views":[]}')).toBe("unknown-screen");
+  });
+
+  it("list.<screen>: whitespace padding past the byte cap is refused with no write", async () => {
+    const padded = '{"v":1,"hidden":[],"views":[]}' + " ".repeat(9000);
+    await request(app.getHttpServer())
+      .patch("/users/me/preferences")
+      .send({ "list.invoices": padded })
+      .expect(400);
+    expect(store.size).toBe(0);
   });
 
   it("list.<screen>: stores the JSON string per user, reads it back, refuses a bad shape", async () => {

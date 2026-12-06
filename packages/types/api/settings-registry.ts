@@ -411,6 +411,28 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     status: "live",
     screen: "/customers/[id]",
   },
+  // W-1374 P-61c: the list kit's hidden columns, one JSON ListPrefV1 per kit screen.
+  {
+    key: "list.creditNotes",
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/credit-notes",
+  },
+  {
+    key: "list.invoices",
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/invoices",
+  },
+  {
+    key: "list.customers",
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/customers",
+  },
 ];
 
 /** True when `key` is covered by an exact row or a `prefix*` pattern row. */
