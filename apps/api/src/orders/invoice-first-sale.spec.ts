@@ -101,14 +101,20 @@ describe("draftInvoiceFirstSale", () => {
     expect(o.createSale).toHaveBeenCalledTimes(1);
   });
 
-  it("not invoice-led: asDraft is dropped and createSale rings as before, with no lock", async () => {
+  it("not invoice-led: asDraft is refused with 400 FEATURE_MODE, before anything is written (never a silent stock-moving sale)", async () => {
     const o = fake({ led: false });
-    await draftInvoiceFirstSale(o as never, dto({ asDraft: true }), user);
-    expect(o.createSale.mock.calls[0][0]).toMatchObject({
-      asDraft: false,
-      deliveredNow: true,
-      send: true,
+    await expect(
+      draftInvoiceFirstSale(o as never, dto({ asDraft: true }), user),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        code: "FEATURE_MODE",
+        key: "invoice_edit_moves_stock",
+        mode: "off",
+        allowed: ["on"],
+      },
     });
+    expect(o.createSale).not.toHaveBeenCalled();
     expect(withAdvisoryLock).not.toHaveBeenCalled();
   });
 });
@@ -153,7 +159,7 @@ describe("finalizeInvoiceFirstSale", () => {
     ).rejects.toMatchObject({ status: 404 });
     await expect(
       finalizeInvoiceFirstSale(fake({ led: false }) as never, user, "k1"),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ status: 400, response: { code: "FEATURE_MODE" } });
     expect(calls).toEqual([]);
   });
 });

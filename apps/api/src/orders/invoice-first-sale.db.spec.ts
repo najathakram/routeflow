@@ -6,8 +6,8 @@
  *
  * Cases: (1) 20 parallel same-key drafts -> one order, one invoice, no stock; (2) a draft moves no stock; (3) finalize
  * promotes once and a second finalize (and 20 parallel ones) resumes with no second stock row or send; (4) a crash mid-run
- * resumes (after the promote; before the invoice); (5) a business that is not invoice-led rings exactly as before, whatever
- * `asDraft` says; (6) the restriction-override ack is required at finalize (the draft never stamps it); (7) finalize refuses
+ * resumes (after the promote; before the invoice); (5) `asDraft` on a business that is not invoice-led is a 400 (a plain sale
+ * rings exactly as before); (6) the restriction-override ack is required at finalize (the draft never stamps it); (7) finalize refuses
  * an unknown key and a non-invoice-led business.
  *
  * Collected only by jest.db.config.js. SAFETY: throwaway `qa-if1s7a-<run>-<n>` tenants approved by `assertTestTenant`;
@@ -159,6 +159,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     return {
       tenantId,
       customerId: customer.id,
+      items,
       productIds,
       user,
       inTenant,
@@ -174,7 +175,22 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
   it("(1) 20 parallel first submits of one key write ONE draft order and ONE draft invoice, and no stock", async () => {
     const t = await seed();
     const key = `if1s7a-${randomUUID()}`;
-    const results = await Promise.all(Array.from({ length: 20 }, () => t.draft(key)));
+    // The invariant is ONE sale per key, not 20 successes: the lock pool is small on purpose, so a loser may be refused.
+    const settled = await Promise.allSettled(Array.from({ length: 20 }, () => t.draft(key)));
+    const retryable = (e: any) =>
+      (e?.status === 503 && e.response?.code === "LOCK_UNAVAILABLE") ||
+      (e?.status === 409 && e.response?.code === "CONCURRENT_UPDATE");
+    const unexpected = settled.filter((r) => r.status === "rejected" && !retryable(r.reason));
+    expect(unexpected).toEqual([]);
+    const refused = settled.filter((r) => r.status === "rejected").length;
+    // each refused call, retried once, returns the same sale
+    const retried: any[] = [];
+    for (let i = 0; i < refused; i++) retried.push(await t.draft(key)); // eslint-disable-line no-await-in-loop
+    const answers = [
+      ...settled.flatMap((r) => (r.status === "fulfilled" ? [r.value as any] : [])),
+      ...retried,
+    ];
+    expect(answers).toHaveLength(20);
 
     const stored = await t.orders(key);
     expect(stored).toHaveLength(1);
@@ -182,7 +198,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     const invoices = await t.invoicesOf(stored[0].id);
     expect(invoices).toHaveLength(1);
     expect(invoices[0].status).toBe("DRAFT");
-    expect(new Set(results.map((r: any) => r.id))).toEqual(new Set([invoices[0].id]));
+    expect(new Set(answers.map((r) => r.id))).toEqual(new Set([invoices[0].id]));
     expect(await t.moves()).toHaveLength(0);
     expect(await t.onHand()).toEqual([100, 100]);
 
@@ -233,7 +249,11 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     // 20 parallel finalizes of a second draft: one promote, one stock set, one send.
     const key2 = `if1s7a-${randomUUID()}`;
     await t.draft(key2);
-    const all = await Promise.all(Array.from({ length: 20 }, () => t.finalize(key2)));
+    const storm = await Promise.allSettled(Array.from({ length: 20 }, () => t.finalize(key2)));
+    const refused = storm.filter((r) => r.status === "rejected"); // a loser may be refused (503 / 409): retry it once
+    const again = await Promise.all(refused.map(() => t.finalize(key2)));
+    const all = [...storm.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])), ...again];
+    expect(all).toHaveLength(20);
     expect(new Set(all.map((r: any) => r.id)).size).toBe(1);
     expect(await t.moves()).toHaveLength(4);
     expect(await t.onHand()).toEqual([94, 96]);
@@ -277,24 +297,30 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.moves()).toHaveLength(3);
   }, 120_000);
 
-  it("(5) a business that is not invoice-led rings exactly as before, whatever asDraft says", async () => {
+  it("(5) a business that is not invoice-led: asDraft is a 400 and writes nothing; a plain sale rings exactly as before", async () => {
     const t = await seed({ on: false });
     const keyA = `if1s7a-${randomUUID()}`;
-    const keyB = `if1s7a-${randomUUID()}`;
-    const withFlag: any = await t.draft(keyA, { asDraft: true });
-    const plain: any = await t.draft(keyB, { asDraft: undefined });
+    await expect(t.draft(keyA, { asDraft: true })).rejects.toMatchObject({
+      status: 400,
+      response: { code: "FEATURE_MODE" },
+    });
+    expect(await t.orders(keyA)).toHaveLength(0);
+    expect(await t.moves()).toHaveLength(0);
 
-    for (const [key, inv] of [
-      [keyA, withFlag],
-      [keyB, plain],
-    ] as const) {
-      const [order] = await t.orders(key);
-      expect(order.status).toBe("DELIVERED"); // deliveredNow, as ever
-      expect(inv.status).toBe("SENT");
-      expect(await t.invoicesOf(order.id)).toHaveLength(1);
-    }
-    expect(await t.moves()).toHaveLength(4); // stock taken at the sale, both times
-    expect(await t.onHand()).toEqual([94, 96]);
+    // the controller sends a sale without asDraft to createSale untouched
+    const keyB = `if1s7a-${randomUUID()}`;
+    const plain: any = await t.inTenant(() =>
+      h.orders.createSale(
+        { customerId: t.customerId, items: t.items, deliveredNow: true, idempotencyKey: keyB },
+        t.user,
+      ),
+    );
+    const [order] = await t.orders(keyB);
+    expect(order.status).toBe("DELIVERED");
+    expect(plain.status).toBe("SENT");
+    expect(await t.invoicesOf(order.id)).toHaveLength(1);
+    expect(await t.moves()).toHaveLength(2); // stock taken at the sale
+    expect(await t.onHand()).toEqual([97, 98]);
   }, 120_000);
 
   it("(6) the restriction-override ack is required at finalize (the draft never stamps it) and is carried to the judge", async () => {
