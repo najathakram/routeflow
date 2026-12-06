@@ -280,7 +280,7 @@ export interface InvoiceRevisionEntry {
   /** The support user, when the edit was made under a support session. */
   impersonatedBy: string | null;
   source: InvoiceRevisionSource;
-  /** The editor's reason: a sale edit's optional reason; null for the other writers and for older rows. */
+  /** The editor's optional reason (sale edit or in-place edit); null when none was given and for older rows. */
   reason: string | null;
   fromStatus: string | null;
   toStatus: string | null;

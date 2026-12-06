@@ -71,6 +71,12 @@ import {
   type StoredCharge,
 } from "./po-charge-replay";
 import { resolveReceiveLines, type ReceiveResolveFault } from "./po-receive-resolve";
+import {
+  mintServerKey,
+  receiveRequestHash,
+  resolveReceiptKey,
+  writeReceipt,
+} from "./po-receipt-writer";
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
@@ -1875,8 +1881,26 @@ export class InventoryService {
     );
   }
 
-  async receivePurchaseOrder(id: string, dto: any, userId: string) {
+  async receivePurchaseOrder(id: string, dto: any, userId: string, idempotencyKey?: string) {
     const restockedProductIds: string[] = [];
+    // W-1482: the key is durable (checked under the PO lock). A call that sent none (an installed mobile client) gets a
+    // server-minted `srv:` key and is logged as a legacy call; it protects nothing across retries.
+    const key = idempotencyKey ?? mintServerKey();
+    if (!idempotencyKey)
+      this.logger.log(`receivePurchaseOrder ${id}: legacy call, no Idempotency-Key`);
+    const hash = receiveRequestHash(id, dto);
+    const reloadPo = (tx: any) =>
+      tx.purchaseOrder.findUnique({
+        where: { id },
+        include: {
+          supplier: { select: { id: true, name: true } },
+          items: {
+            include: {
+              product: { select: { id: true, name: true, unit: true, unitsPerBox: true } },
+            },
+          },
+        },
+      });
 
     // SA-767 L-1: the whole tx re-runs on a 40P01 / 40001 / P2034 (the lock order removes the
     // deadlock, this is the backstop). The body is idempotent (a rolled-back attempt wrote nothing)
@@ -1888,6 +1912,15 @@ export class InventoryService {
       await this.lockPurchaseOrder(tx, id);
       const po = await tx.purchaseOrder.findUnique({ where: { id }, include: { items: true } });
       if (!po) throw new NotFoundException("PO not found");
+      // W-1482: the key is read after the PO lock, so a twin request sees the committed receipt. The same key, PO and body
+      // replays (nothing is written again); any other use of the key is a 409.
+      const keyed = await resolveReceiptKey(tx, {
+        tenantId: this.stockTenantId(),
+        poId: id,
+        key,
+        hash,
+      });
+      if (keyed.replay) return reloadPo(tx);
       if (po.status === "CLOSED")
         throw new BadRequestException("Cannot receive against a closed PO");
       if (po.status === PurchaseOrderStatus.CANCELLED)
@@ -1907,6 +1940,9 @@ export class InventoryService {
         po.items.map((i) => i.productId),
       );
 
+      // W-1482: pass 1 checks every line and plans what arrives (no write); then the receipt is written; pass 2 books it,
+      // so each movement can carry its receipt line.
+      const planned: Array<{ item: any; prod: any; actualQty: number }> = [];
       for (const { entry: recv, line: item } of resolution.resolved) {
         const prod = await tx.product.findUnique({ where: { id: item.productId } });
 
@@ -1956,6 +1992,27 @@ export class InventoryService {
               `receipt against a new one — quantities are stored in pieces.`,
           );
         }
+        planned.push({ item, prod, actualQty });
+      }
+
+      const receipt =
+        planned.length > 0
+          ? await writeReceipt(tx, {
+              tenantId: this.stockTenantId(),
+              poId: id,
+              userId,
+              key,
+              hash,
+              notes: dto.notes,
+              vendorReference: dto.vendorReference,
+              lines: planned.map((l) => ({
+                purchaseOrderItemId: l.item.id,
+                qtyArriving: l.actualQty,
+              })),
+            })
+          : null;
+
+      for (const { item, prod, actualQty } of planned) {
         restockedProductIds.push(item.productId);
         // B1520: an increment, never a value derived from the read taken before the loop.
         await tx.purchaseOrderItem.update({
@@ -1963,7 +2020,20 @@ export class InventoryService {
           data: { qtyReceived: { increment: new Prisma.Decimal(String(actualQty)) } },
         });
 
-        await this.postPoReceipt(tx, po, item, prod, actualQty, userId);
+        const receiptLineId = receipt?.lineIdByItem.get(item.id);
+        await this.postPoReceipt(
+          tx,
+          po,
+          item,
+          prod,
+          actualQty,
+          userId,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          receiptLineId,
+        );
       }
 
       const updatedPo = await tx.purchaseOrder.findUnique({
@@ -2134,6 +2204,8 @@ export class InventoryService {
      * line, as before); `false` ⇒ none (the line's lot was already made by an earlier slice).
      */
     lotQty?: Prisma.Decimal | false,
+    /** W-1482: the receipt line this movement books (a fresh receive only; a re-apply passes none). */
+    receiptLineId?: string,
   ): Promise<string | null> {
     const qtyReceived = new Prisma.Decimal(qty);
     // The PO line's cost basis is a property of the STORED row, never of the
@@ -2158,6 +2230,7 @@ export class InventoryService {
         supplierId: po.supplierId,
         reference: po.poNumber,
         performedById: userId,
+        ...(receiptLineId ? { receiptLineId } : {}),
         ...(movementAt ? { createdAt: movementAt, effectiveAt: effectiveAt ?? movementAt } : {}),
       },
     ]);

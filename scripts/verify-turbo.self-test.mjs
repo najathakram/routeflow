@@ -1505,6 +1505,17 @@ check(
       [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
       { cwd: ROOT, encoding: "utf8", input: refs, env: baseEnv },
     ).stdout.trim();
+  const cliRefsWith = (extraEnv, refs, ...argv) =>
+    spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        input: refs,
+        env: { ...cleanVerifyEnv({ ...process.env, ...extraEnv }) },
+      },
+    ).stdout.trim();
   check(
     "FV1i CLI: detached + a pushed feature ref -> static; + a pushed master ref -> full; detached with no pushed ref -> full; a delete line is not a push",
     [
@@ -1515,6 +1526,15 @@ check(
       cliRefs(`HEAD ${sha} refs/heads/fix/y ${zero}\n`, "--branch", "feat/named"),
     ],
     ["static", "full", "full", "full", "static"],
+  );
+  // W-1753: the hook exports RF_VERIFY_BRANCH (the pushed feature branch); a detached CLI sub-case must never inherit it.
+  check(
+    "FV1i2 (W-1753) cleanVerifyEnv strips the hook's RF_VERIFY_BRANCH, so a detached CLI case is judged by its own refs",
+    [
+      "RF_VERIFY_BRANCH" in cleanVerifyEnv({ RF_VERIFY_BRANCH: "fix/y", PATH: "p" }),
+      cliRefsWith({ RF_VERIFY_BRANCH: "fix/y" }, "", "--branch", "HEAD"),
+    ],
+    [false, "full"],
   );
 }
 {
