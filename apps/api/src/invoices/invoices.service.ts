@@ -1413,8 +1413,8 @@ export class InvoicesService {
     tx: any,
     orderId: string,
     scope: { resync: boolean; partials: boolean },
-  ): Promise<Array<{ invoiceId: string; projectedTotal: number }>> {
-    const out: Array<{ invoiceId: string; projectedTotal: number }> = [];
+  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
+    const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
       const loaded = await loadResyncInputs(tx, orderId);
@@ -1424,7 +1424,7 @@ export class InvoicesService {
           preserveStatus: true,
           planOnly: true,
         }))
-          out.push({ invoiceId: p.id, projectedTotal: p.total });
+          out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines }); // B1595: the floor's lines
       }
     }
     if (scope.partials && !rebuilt)
@@ -1991,7 +1991,8 @@ export class InvoicesService {
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
-    if (opts?.planOnly) return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total }));
+    if (opts?.planOnly)
+      return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
     const updated: any[] = [];
     for (const pd of perDraft) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
