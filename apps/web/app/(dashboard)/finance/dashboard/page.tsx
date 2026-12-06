@@ -205,7 +205,7 @@ export default function FinanceDashboardPage() {
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-paper px-5 py-4 shadow-card"
         >
-          <p className="text-sm font-semibold text-navy">Couldn't load receivables.</p>
+          <p className="text-sm font-semibold text-navy">Couldn&apos;t load receivables.</p>
           <button
             type="button"
             onClick={() => refetch()}
