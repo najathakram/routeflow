@@ -9,7 +9,10 @@ import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
  * ends, and not overdue with the zone unknown; and the words and tones by value, the open set by set-equality.
  */
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const shared: typeof api & { INVOICE_STATUS_BUYER_LABEL?: unknown } = require("@routeflow/types");
+const shared: typeof api & {
+  INVOICE_STATUS_VALUES: readonly string[];
+  OPEN_INVOICE_STATUS_VALUES: readonly string[];
+} = require("@routeflow/types");
 
 const STATUSES = [...shared.INVOICE_STATUS_VALUES, "SOMETHING_NEW"];
 const PAYMENTS = { paid: 0, part: 40, unpaid: 100 };
@@ -49,7 +52,7 @@ describe("invoice-two-fact-status: the API literal is pinned to packages/types",
           const input = { status, total: TOTAL, balanceDue, tenantDay: "2026-12-06", ...t };
           expect({ case: `${pn}/${tn}`, view: api.invoiceTwoFactView(input) }).toEqual({
             case: `${pn}/${tn}`,
-            view: (shared as unknown as typeof api).invoiceTwoFactView(input),
+            view: shared.invoiceTwoFactView(input),
           });
           cases++;
         }

@@ -285,7 +285,7 @@ describe("the invoice PDF's Amount Paid / Balance Due switches (R6a)", () => {
   });
 });
 
-// Owner 2026-11-18 (box 02:22Z 11-19): Paid off also hides the PAID / PARTIAL stamp and the "Paid: {date}" line.
+// Owner 2026-11-18 (box 02:22Z 11-19): Paid off also hides the PAID stamp (a part-paid invoice prints its non-payment words, W-1470 PR-B) and the "Paid: {date}" line.
 describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a)", () => {
   const isBadge = (el: El) =>
     typeof el.type === "function" && (el.type as { name?: string }).name === "StatusBadge";
