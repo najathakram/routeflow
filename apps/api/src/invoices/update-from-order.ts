@@ -188,6 +188,7 @@ export class UpdateFromOrderService {
       : null;
     const siblings = orderId
       ? await tx.invoice.findMany({
+          // discount-source: exempt (siblings bound quantities only; the mode comes from the order)
           where: { orderId, id: { not: id }, status: { not: InvoiceStatus.VOID } },
           select: {
             status: true,
@@ -261,6 +262,7 @@ export class UpdateFromOrderService {
         : null;
       const ord = ready
         ? await tx.order.findUnique({
+            // discount-source: exempt (preview totals only; no mode read)
             where: { id: orderId! },
             select: { total: true, lineItems: { select: { id: true, qty: true, subtotal: true } } },
           })

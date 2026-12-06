@@ -1462,6 +1462,7 @@ export class InvoicesService {
     let isDepositMirror = false;
     if (!draft) {
       const orderGate = await db.order.findFirst({
+        // discount-source: exempt (an order status gate; no mode read)
         where: { id: orderId },
         select: { status: true },
       });
@@ -1701,6 +1702,7 @@ export class InvoicesService {
     // (status DRAFT, deliveryBatchId null) apart from finalized or delivery-batch
     // invoices that already bill some of the lines.
     const invoices = await db.invoice.findMany({
+      // discount-source: exempt (the ORDER mode is read from the order; this loader only lists drafts and items)
       where: { orderId, status: { not: InvoiceStatus.VOID } },
       orderBy: { createdAt: "asc" },
       select: {
@@ -1780,6 +1782,7 @@ export class InvoicesService {
   ): Promise<any[] | null> {
     await withOrderBillingLock(db, this.prisma.getTenantId(), orderId); // SA-760 R-1: caller's tx
     const nonVoid = await db.invoice.findMany({
+      // discount-source: exempt (the ORDER mode is read from the order; this loader only reads the mirror rows)
       where: { orderId, status: { not: InvoiceStatus.VOID } },
       select: {
         id: true,

@@ -53,7 +53,7 @@ const ALL = walk(SRC);
 const derived = new Set(KNOWN);
 for (const f of ALL) {
   const src = fs.readFileSync(f, "utf8");
-  if (!/discountModeOf\(/.test(src)) continue;
+  if (!/\bdiscountModeOf\(/.test(src)) continue;
   for (const m of src.matchAll(/export (?:async )?function (\w+)|export const (\w+) = /g)) {
     derived.add(m[1] ?? m[2]);
   }
@@ -83,35 +83,41 @@ describe("W-989 census: every invoice loader feeding the discount mode selects i
 
   it("every invoice loader (include or select) with items in a non-exempt caller carries the select", () => {
     const bad: string[] = [];
+    let read = 0;
     for (const f of callers.map(rel).filter((x) => !PURE_CALLERS[x])) {
       const src = fs.readFileSync(path.join(SRC, f), "utf8");
       const re = /\.invoice\.find(?:Unique|First|Many)\(/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(src))) {
         const body = callBody(src, m.index);
-        if (!/(include|select):/.test(body) || !/items/.test(body)) continue;
+        if (!/(include|select):/.test(body) || !/items\b/.test(body)) continue;
+        read++;
         const sourced =
           body.includes(SELECT) || /order:\s*\{\s*select:\s*\{\s*createdAt/.test(body);
         if (sourced || /discount-source: exempt/.test(body)) continue;
         bad.push(`${f}:${src.slice(0, m.index).split(String.fromCharCode(10)).length}`);
       }
     }
+    expect(read).toBeGreaterThanOrEqual(1); // a rule that read no loader is vacuous
     expect(bad).toEqual([]);
   });
 
   it("every order loader written with `select:` in a non-exempt caller reads createdAt", () => {
     const bad: string[] = [];
+    let read = 0;
     for (const f of callers.map(rel).filter((x) => !PURE_CALLERS[x])) {
       const src = fs.readFileSync(path.join(SRC, f), "utf8");
       const re = /\.order\.find(?:Unique|First|Many)\(/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(src))) {
         const body = callBody(src, m.index);
-        if (!/select:/.test(body) || /include:/.test(body)) continue; // include returns every scalar
+        if (!/\bselect:/.test(body) || /\binclude:/.test(body)) continue; // include returns every scalar
+        read++;
         if (/createdAt/.test(body) || /discount-source: exempt/.test(body)) continue;
         bad.push(`${f}:${src.slice(0, m.index).split(String.fromCharCode(10)).length}`);
       }
     }
+    expect(read).toBeGreaterThanOrEqual(1); // a rule that read no loader is vacuous
     expect(bad).toEqual([]);
   });
 });

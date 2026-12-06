@@ -100,6 +100,7 @@ export async function planPartialPriceFollow(
 ): Promise<FollowPlan> {
   const none: FollowPlan = { drafts: [], issuedPartialsUnchanged: [] };
   const invoices: any[] = await db.invoice.findMany({
+    // discount-source: exempt (the mode comes from the ORDER (discountModeOf(order)))
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
     select: {

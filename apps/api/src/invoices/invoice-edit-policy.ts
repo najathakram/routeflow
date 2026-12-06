@@ -381,6 +381,7 @@ export async function loadInvoiceEditInputs(
   let orderNumber: string | null | undefined;
   if (inv.orderId) {
     const order = await db.order.findUnique({
+      // discount-source: exempt (reads orderNumber and deliveredAt only; no mode)
       where: { id: inv.orderId },
       select: { orderNumber: true, deliveredAt: true },
     });

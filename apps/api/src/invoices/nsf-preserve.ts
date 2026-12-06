@@ -1,4 +1,4 @@
-import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
+import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing"; // discount-source: exempt (takes the ORDER mode from its caller; loads only invoice items)
 import { keptFeeTotals } from "./stored-tax-state";
 import { isNsfLine } from "./nsf-line";
 
