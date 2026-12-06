@@ -116,7 +116,15 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const leave = useRecordLeaveGuard({
     what: "receipt",
     ready: receivable,
-    value: { entries, notes, vendorReference },
+    value: { entries, notes, vendorReference, unsure },
+    // A lost receipt may already be saved: leaving says so (fixed copy), whether or not anything was typed.
+    warning: unsure
+      ? {
+          title: "Leave this page?",
+          description:
+            "This receipt may already be saved. If you leave, check the order before receiving again.",
+        }
+      : undefined,
   });
   const scanRef =
     React.useRef<(product: any, level?: SellLevel) => { created: boolean; refused?: boolean }>(
@@ -218,7 +226,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             void refetch();
             return;
           }
-          if (status && status < 500) {
+          if (status === 400 || status === 409) {
             // Definitive refusal, nothing committed: a new key, unlock, show the order as it is now.
             keyRef.current = { key: newKey() };
             frozenRef.current = null;
@@ -475,7 +483,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           loading={receive.isPending}
           disabled={unsure ? checking : blocked !== null || saved}
         >
-          {unsure ? "Retry" : "Confirm receipt"}
+          {unsure ? (checking ? "Checking…" : "Retry") : "Confirm receipt"}
         </Button>
       </div>
     </form>
