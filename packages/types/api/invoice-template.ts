@@ -125,6 +125,13 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     control: { kind: "switch", field: "hidePerPiece", shownWhenAbsent: true },
   },
   {
+    id: "hideSectionSubtotals",
+    group: "lines",
+    label: "Show a subtotal under each category section",
+    help: "Only matters when lines are grouped by category. Turn off to print the section headings without the subtotal rows on the PDF.",
+    control: { kind: "switch", field: "hideSectionSubtotals", shownWhenAbsent: true },
+  },
+  {
     id: "lineGrouping",
     group: "lines",
     label: "Group lines by category",
@@ -264,6 +271,8 @@ export interface InvoiceSettingsDto {
   hideBarcodes?: boolean;
   /** Owner ruling 2026-11-04: true = no Per piece column on the invoice page, PDF or email. Absent/false = shown. */
   hidePerPiece?: boolean;
+  /** W-1485 PR2c: true = a grouped invoice PDF prints no per-section subtotal row. Absent/false = shown. */
+  hideSectionSubtotals?: boolean;
   /** true = no Amount Paid line or payments list on printed invoices. Absent/false = shown. */
   hideAmountPaid?: boolean;
   /** true = no Balance Due line on printed invoices. Absent/false = shown. */

@@ -357,7 +357,7 @@ export function usePurchaseOrderPdf() {
 
 /**
  * `receivedQty` is always a base-unit (piece) total. For a boxed line the
- * caller (ReceivePOModal) converts the operator's Boxes+Pieces entry to this
+ * receive page (purchase-orders/[id]/receive) converts the operator's Boxes+Pieces entry to this
  * total client-side; the API also accepts `boxes`/`pieces` and resolves the
  * same total server-side. Either way the cost basis is untouched — the PO
  * item's `unitCost` is per piece from creation (CreatePurchaseOrderInput) and
@@ -371,13 +371,41 @@ export function usePurchaseOrderPdf() {
 export interface ReceivePurchaseOrderItemInput {
   id: string;
   receivedQty: number;
+  /** W-1482: pieces that arrived broken (never stock); the server refuses more than `receivedQty`. */
+  damagedQty?: number;
 }
 
 export function useReceivePurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, items }: { id: string; items: ReceivePurchaseOrderItemInput[] }) =>
-      apiClient.post(`/inventory/purchase-orders/${id}/receive`, { items }).then((r) => r.data),
+    // CQ-29: React Query's default ("online") PAUSES a mutation while the browser is offline, so `mutateAsync` never settles
+    // and the receive page spins with no lock and no Retry. It must try the request and see the network failure, so the page
+    // can lock and offer Retry; the receipt's Idempotency-Key makes any retry safe.
+    networkMode: "always",
+    // The receive page owns its error copy (one fixed toast); the app-wide handler must not add a second.
+    meta: { localErrorToast: true },
+    mutationFn: ({
+      id,
+      items,
+      notes,
+      vendorReference,
+      idempotencyKey,
+    }: {
+      id: string;
+      items: ReceivePurchaseOrderItemInput[];
+      notes?: string;
+      /** The supplier's own reference for this delivery (stored on the receipt). */
+      vendorReference?: string;
+      /** One per receive page open: a retried post applies once. */
+      idempotencyKey?: string;
+    }) =>
+      apiClient
+        .post(
+          `/inventory/purchase-orders/${id}/receive`,
+          { items, ...(notes ? { notes } : {}), ...(vendorReference ? { vendorReference } : {}) },
+          idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
+        )
+        .then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });

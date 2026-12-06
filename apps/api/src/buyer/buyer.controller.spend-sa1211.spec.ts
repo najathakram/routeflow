@@ -54,6 +54,7 @@ interface Data {
 const inv = (o: Row) => ({
   customerId: "cust-1",
   status: "SENT",
+  legacyDocumentId: null,
   dueDate: new Date("2099-01-01T00:00:00.000Z"),
   issueDate: new Date("2026-10-10T00:00:00.000Z"),
   payments: [],

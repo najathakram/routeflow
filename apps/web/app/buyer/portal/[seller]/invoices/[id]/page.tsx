@@ -383,6 +383,7 @@ export default function BuyerInvoiceDetailPage() {
                   </tr>
                 );
               }
+              if (row.kind === "subtotal") return null; // W-1485 PR-3: no stored subtotal passed here, so none is printed
               const item = row.item;
               const msrp = itemMsrp(item);
               // SA-827: pieces / components layouts come from pricing; everything else is today's row.
