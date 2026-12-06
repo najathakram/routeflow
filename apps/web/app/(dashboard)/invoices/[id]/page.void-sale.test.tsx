@@ -9,6 +9,11 @@ import InvoiceDetailPage from "./page";
  */
 let mockStatus = "SENT";
 let mockOffered: boolean | undefined = true;
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 let mockReadOnly = false;
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -89,6 +94,7 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     mockStatus = "SENT";
     mockReadOnly = false;
     mockOffered = true;
+    mockDenied = [];
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -105,6 +111,13 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     openMenu();
     expect(screen.getByText("Void invoice")).toBeInTheDocument();
+    expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
+  });
+
+  it("is not in the menu for an operator whose FINANCE group is off (the route's own gate)", () => {
+    mockDenied = ["FINANCE"];
+    renderWithProviders(<InvoiceDetailPage />);
+    openMenu();
     expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
   });
 

@@ -100,24 +100,55 @@ describe("VoidSaleDialog", () => {
     expect(screen.getByText(/driver recorded.*kept/i)).toBeInTheDocument();
   });
 
-  it("after the server refuses CAME_BACK for a driver delivery, shows its message and offers only Kept", async () => {
+  it("after the server refuses CAME_BACK for one line, only that line loses Came back", async () => {
     const driver = refusal(409, {
       code: "LINE_ALREADY_DELIVERED",
       message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
+      orderItemIds: ["oi-1"],
     });
     post.mockRejectedValueOnce(ANSWER_MISSING).mockRejectedValueOnce(driver);
     open();
     fireEvent.click(voidBtn());
     fireEvent.click(await screen.findByRole("radio", { name: /Apples 10kg.*came back/i }));
-    fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*kept/i }));
+    fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*came back/i }));
     fireEvent.click(voidBtn());
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "A driver recorded this delivery, so it cannot be undone from the invoice.",
     );
-    for (const r of screen.getAllByRole("radio", { name: /came back/i })) expect(r).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Apples 10kg.*came back/i })).toBeDisabled();
     expect(screen.getByRole("radio", { name: /Apples 10kg.*came back/i })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /Pears 5kg.*came back/i })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /Pears 5kg.*came back/i })).toBeChecked(); // still its answer
     expect(voidBtn()).toBeDisabled(); // Apples must be answered again
     fireEvent.click(screen.getByRole("radio", { name: /Apples 10kg.*kept/i }));
+    expect(voidBtn()).toBeEnabled();
+  });
+
+  it("a refusal with no message still says why, in fixed words", async () => {
+    post
+      .mockRejectedValueOnce(ANSWER_MISSING)
+      .mockRejectedValueOnce(
+        refusal(409, { code: "LINE_ALREADY_DELIVERED", orderItemIds: ["oi-1"] }),
+      );
+    open();
+    fireEvent.click(voidBtn());
+    fireEvent.click(await screen.findByRole("radio", { name: /Apples 10kg.*came back/i }));
+    fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*kept/i }));
+    fireEvent.click(voidBtn());
+    expect(await screen.findByRole("alert")).toHaveTextContent(/driver recorded this delivery/i);
+  });
+
+  it("closing and reopening starts clean", async () => {
+    post.mockRejectedValueOnce(ANSWER_MISSING);
+    const props = { invoice: invoice as any, onClose: jest.fn(), onVoided: jest.fn() };
+    const { rerender } = renderWithProviders(<VoidSaleDialog open {...props} />);
+    fireEvent.change(screen.getByLabelText(/why are you voiding/i), { target: { value: "x" } });
+    fireEvent.click(voidBtn());
+    await screen.findByText("Apples 10kg");
+    rerender(<VoidSaleDialog open={false} {...props} />);
+    rerender(<VoidSaleDialog open {...props} />);
+    expect(screen.queryByText("Apples 10kg")).toBeNull();
+    expect(screen.getByLabelText(/why are you voiding/i)).toHaveValue("");
     expect(voidBtn()).toBeEnabled();
   });
 

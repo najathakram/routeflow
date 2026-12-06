@@ -381,34 +381,6 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     });
   });
 
-  describe("IF-1S.5 PR 5b: voidSaleOffered is the void sale's own test (invoice-led, order-linked, issued, still open)", () => {
-    const offered = async (mode: string, over: Record<string, unknown>) => {
-      const prisma = { getTenantId: () => "t1", forTenant: jest.fn(() => dbOf()) };
-      const featureConfig = { getEffectiveMode: jest.fn().mockResolvedValue(mode) };
-      return (
-        await invoiceStaffDetailFields(
-          prisma,
-          featureConfig,
-          { role: UserRole.OPERATOR } as JwtPayload,
-          inv({ orderId: "o1", ...over }) as any,
-        )
-      ).voidSaleOffered;
-    };
-    it("is true for an open invoice-led sale invoice, even for a non-admin finance user", async () => {
-      expect(await offered("on", {})).toBe(true);
-    });
-    it.each([
-      ["the switch is off", "off", {}],
-      ["the invoice has no order", "on", { orderId: null }],
-      ["the invoice is a draft", "on", { status: "DRAFT" }],
-      ["the invoice is void", "on", { status: "VOID" }],
-      ["the invoice is paid", "on", { status: "PAID" }],
-      ["the invoice is written off", "on", { status: "WRITTEN_OFF" }],
-    ])("is false when %s", async (_n, mode, over) => {
-      expect(await offered(mode, over)).toBe(false);
-    });
-  });
-
   it("a non-admin operator still gets issuedEditOn = true, so the disabled item can show", async () => {
     const on = dbOf({
       systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "true" }) },
@@ -470,6 +442,12 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
         order: {
           findUnique: jest.fn().mockResolvedValue({ orderNumber: "1001", deliveredAt: null }),
         },
+        // the Void sale flag reads the sale through the route's own acceptance (not judged here)
+        invoice: { findMany: jest.fn().mockResolvedValue([]) },
+        orderItem: { findMany: jest.fn().mockResolvedValue([]) },
+        invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
+        return: { findFirst: jest.fn().mockResolvedValue(null) },
+        deliveryMutation: { findMany: jest.fn().mockResolvedValue([]) },
         systemConfig: {
           findFirst: jest
             .fn()

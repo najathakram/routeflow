@@ -8,6 +8,7 @@ import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES, type ShippedLineAnswerValue } from "@routeflow/types";
 import { useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
 
 const REASON_MAX = 500; // the API's AUDIT_REASON_MAX; the server still judges it
 
@@ -29,8 +30,16 @@ export function VoidSaleDialog({
   const [reason, setReason] = React.useState("");
   const [asked, setAsked] = React.useState<string[]>([]); // the shipped lines the server named
   const [answers, setAnswers] = React.useState<Record<string, ShippedLineAnswerValue>>({});
-  const [noComeBack, setNoComeBack] = React.useState(false); // the server refused a driver's delivery being undone
+  const [refused, setRefused] = React.useState<string[]>([]); // lines the server refused Came back for (a driver recorded them)
   const [error, setError] = React.useState("");
+  React.useEffect(() => {
+    if (open) return;
+    setReason("");
+    setAsked([]);
+    setAnswers({});
+    setRefused([]);
+    setError("");
+  }, [open]);
   const sending = React.useRef(false); // a second click before the first settles is dropped
 
   const nameOf = (orderItemId: string) =>
@@ -67,11 +76,18 @@ export function VoidSaleDialog({
       if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING) {
         setAsked(Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : []);
       } else if (body?.code === API_ERROR_CODES.LINE_ALREADY_DELIVERED) {
-        setNoComeBack(true);
+        const ids = Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : asked;
+        setRefused((r) => [...new Set([...r, ...ids])]);
         setAnswers((a) =>
-          Object.fromEntries(Object.entries(a).filter(([, v]) => v !== "CAME_BACK")),
+          Object.fromEntries(
+            Object.entries(a).filter(([id, v]) => !(ids.includes(id) && v === "CAME_BACK")),
+          ),
         );
-        setError(typeof body.message === "string" ? body.message : "");
+        setError(
+          typeof body.message === "string" && body.message
+            ? body.message
+            : "A driver recorded this delivery, so it can't be taken back here. Choose Kept.",
+        );
       } else {
         setError(
           typeof body?.message === "string" && body.message
@@ -143,7 +159,7 @@ export function VoidSaleDialog({
                     type="radio"
                     name={`answer-${id}`}
                     aria-label={`${nameOf(id)}: Came back`}
-                    disabled={noComeBack}
+                    disabled={refused.includes(id)}
                     checked={answers[id] === "CAME_BACK"}
                     onChange={() => setAnswers((a) => ({ ...a, [id]: "CAME_BACK" }))}
                   />
@@ -183,10 +199,12 @@ export function useVoidSaleMenu(
 ) {
   const [open, setOpen] = React.useState(false);
   const { readOnly } = useReadOnlyGate();
+  const mayVoid = !useDeniedGroups().includes("FINANCE"); // the route is FINANCE's (the server still decides)
   const { toast } = useToast();
-  const items = invoice?.voidSaleOffered
-    ? [{ label: "Void sale", onClick: () => setOpen(true), danger: true, disabled: readOnly }]
-    : [];
+  const items =
+    invoice?.voidSaleOffered && mayVoid
+      ? [{ label: "Void sale", onClick: () => setOpen(true), danger: true, disabled: readOnly }]
+      : [];
   const dialog = invoice ? (
     <VoidSaleDialog
       open={open}

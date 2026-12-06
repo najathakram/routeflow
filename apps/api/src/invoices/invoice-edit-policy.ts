@@ -21,7 +21,6 @@ import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
-import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -575,15 +574,23 @@ export async function invoiceStaffDetailFields(
     inv.status !== InvoiceStatus.DRAFT &&
     !!prisma.getTenantId() &&
     (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
-  // IF-1S.5 PR 5b: the void sale's own test (`isSaleEdit`) over a still-open invoice, so the menu item shows only where
-  // the route would take it. Not admin-gated: the route is FINANCE's, like the plain void.
+  // IF-1S.5 PR 5b: the void sale's own acceptance (`voidSaleAccepts`, the very code the route runs before any lock), so the
+  // menu item shows where the route would take the invoice. Not admin-gated here: the route is FINANCE's. Loaded lazily:
+  // void-sale.ts imports InvoicesService, which imports this file. A tenant that is not invoice-led reads nothing.
+  const tenantId = prisma.getTenantId();
   const voidSaleOffered =
-    (OPEN_INVOICE_STATUSES as readonly string[]).includes(inv.status) &&
-    (await isSaleEdit(featureConfig, prisma.getTenantId(), inv));
+    !!tenantId &&
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: a top-level import is a load cycle
+    (require("./correction/void-sale") as typeof import("./correction/void-sale")).voidSaleAccepts(
+      featureConfig,
+      tenantId,
+      prisma.forTenant(),
+      inv,
+    );
   return {
     ...send,
     issuedEditOn,
-    voidSaleOffered,
+    voidSaleOffered: await voidSaleOffered,
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,
