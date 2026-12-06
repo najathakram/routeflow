@@ -625,3 +625,24 @@ describe("the service wiring (structural pins)", () => {
     );
   });
 });
+
+describe("afterIssuedEditInTx: the optional reason (W-1721)", () => {
+  const meta = async (dto: IssuedEditCtx["dto"]) => {
+    const tx = fakeTx();
+    await afterIssuedEditInTx(
+      { commissionEngine: commission() },
+      tx,
+      lockedOf(),
+      afterOf(),
+      ctx({ dto }),
+      { money: true },
+    );
+    return rows(tx)[0].meta;
+  };
+  it("stores the edit's revisionReason on the invoice.revised row", async () => {
+    expect((await meta({ revisionReason: "  price was wrong " })).reason).toBe("price was wrong");
+  });
+  it("no reason stores null", async () => {
+    expect((await meta({})).reason).toBeNull();
+  });
+});
