@@ -20,7 +20,18 @@ jest.mock("@/lib/api/finance", () => ({
     isLoading: false,
     refetch: jest.fn(),
     data: {
-      arAging: { total: 0, current: 0, days1_15: 0, days16_30: 0, days31_45: 0, days45plus: 0 },
+      arAging: {
+        total: 0,
+        overdue: 0,
+        current: 0,
+        days1_30: 0,
+        days31_60: 0,
+        days61_90: 0,
+        days90plus: 0,
+        deliveredNotInvoiced: 0,
+        topOwers: [],
+        oldestOverdue: [],
+      },
       monthlySales: {
         totalSales: 1000,
         totalReceipts: 800,
