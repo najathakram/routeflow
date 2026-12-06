@@ -359,7 +359,14 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
 
     const off = await seed({ on: false });
     const key = `if1s7a-${randomUUID()}`;
-    await off.draft(key, { deliveredNow: false }); // an ordinary PENDING sale with a draft invoice
+    // an ordinary PENDING sale under the key, rung the way the controller rings a sale without asDraft (a draft is a 400
+    // on this business since the 7a review round, case 5)
+    await off.inTenant(() =>
+      h.orders.createSale(
+        { customerId: off.customerId, items: off.items, deliveredNow: false, idempotencyKey: key },
+        off.user,
+      ),
+    );
     const moved = (await off.moves()).length;
     await expect(off.finalize(key)).rejects.toMatchObject({ status: 400 });
     expect((await off.orders(key))[0].status).toBe("PENDING");
