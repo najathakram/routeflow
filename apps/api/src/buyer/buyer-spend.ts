@@ -10,6 +10,7 @@ import {
   ACCRUAL_CREDIT_NOTE_FILTER,
   ACCRUAL_REVENUE_STATUSES,
   EXTERNAL_REFUND_FILTER,
+  EXCLUDE_OPENING_CREDIT_NOTES,
   EXCLUDE_OPENING_INVOICES,
 } from "../common/invoiced-sales";
 
@@ -97,6 +98,7 @@ export async function buyerSpendTotal(
       where: {
         customerId,
         ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
         ...(since ? { createdAt: { gte: since } } : {}),
       },
       _sum: { amount: true },
@@ -151,6 +153,7 @@ export async function buyerAnalyticsSpend(
       where: {
         customerId,
         ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
         createdAt: { gte: sinceInstant },
       },
       select: { createdAt: true, amount: true },
