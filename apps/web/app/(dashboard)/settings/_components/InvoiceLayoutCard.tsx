@@ -4,6 +4,7 @@ import { INVOICE_TEMPLATE_SECTIONS, templateLabel } from "@routeflow/types";
 import { BRAND } from "@routeflow/types/brand";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import type { InvoiceSettings } from "@/lib/api/invoices";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { isReadOnlyRefusal } from "@/lib/read-only-refusal";
 import {
   savedValues,
@@ -61,15 +62,21 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
     ...(mode !== savedMode ? { accountBalanceMode: mode } : {}),
   };
   const dirty = Object.keys(body).length > 0;
+  const [saving, setSaving] = React.useState(false);
+  // Unsaved edits are never lost to a link, Back or a tab close without a question; the value is the diff, so
+  // flipping a box back makes the card clean again.
+  const leave = useRecordLeaveGuard({ what: "invoice layout", ready: true, value: body });
 
   const discard = () => {
     setEdits({});
     setModeEdit(undefined);
   };
 
-  const save = () =>
+  const save = () => {
+    setSaving(true);
     onToggle(body, {
       onSuccess: () => {
+        setSaving(false);
         discard();
         toast({
           title: "Invoice settings saved",
@@ -77,14 +84,41 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
           variant: "success",
         });
       },
-      onError: (err) =>
-        isReadOnlyRefusal(err) ||
+      onError: (err) => {
+        setSaving(false);
+        if (isReadOnlyRefusal(err)) return;
         toast({
           title: "Failed to save",
           description: "Could not update invoice settings.",
           variant: "error",
-        }),
+        });
+      },
     });
+  };
+
+  const creditRow = shown.showAccountBalance ? (
+    <div className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
+      <div className="flex-1 space-y-1">
+        <p className="text-sm font-semibold text-navy">
+          Show credit available and balance after credit
+        </p>
+        <p className="text-xs text-navy/70">
+          Adds the customer&apos;s credit and the balance after it, the same figures as the account
+          statement. The block then prints even when nothing else is owed.
+        </p>
+      </div>
+      <label className="inline-flex shrink-0 cursor-pointer items-center">
+        <input
+          type="checkbox"
+          aria-label="Show credit available and balance after credit"
+          checked={mode === "account"}
+          onChange={(e) => setModeEdit(e.target.checked ? "account" : "owed")}
+          disabled={disabled}
+          className="h-4 w-4 rounded border-surface-border"
+        />
+      </label>
+    </div>
+  ) : null;
 
   return (
     <Card title="Invoice layout">
@@ -98,88 +132,65 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
               const c = sec.control;
               const label = templateLabel(sec.label, BRAND.name);
               return (
-                <div
-                  key={sec.id}
-                  data-testid="template-row"
-                  data-section={sec.id}
-                  className={ROW_CLASS}
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-sm font-semibold text-navy">{label}</p>
-                    {sec.help ? <p className="text-xs text-navy/70">{sec.help}</p> : null}
+                <React.Fragment key={sec.id}>
+                  <div data-testid="template-row" data-section={sec.id} className={ROW_CLASS}>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-sm font-semibold text-navy">{label}</p>
+                      {sec.help ? <p className="text-xs text-navy/70">{sec.help}</p> : null}
+                      {c.kind === "locked" ? (
+                        <p id={`${sec.id}-note`} className="text-xs font-medium text-navy/60">
+                          Always printed
+                        </p>
+                      ) : null}
+                      {c.kind === "link" ? (
+                        <Link href={c.href} className="text-xs font-medium text-brand underline">
+                          {c.linkLabel}
+                        </Link>
+                      ) : null}
+                    </div>
                     {c.kind === "locked" ? (
-                      <p id={`${sec.id}-note`} className="text-xs font-medium text-navy/60">
-                        Always printed
-                      </p>
-                    ) : null}
-                    {c.kind === "link" ? (
-                      <Link href={c.href} className="text-xs font-medium text-brand underline">
-                        {c.linkLabel}
-                      </Link>
-                    ) : null}
-                  </div>
-                  {c.kind === "locked" ? (
-                    <input
-                      type="checkbox"
-                      aria-label={label}
-                      aria-describedby={`${sec.id}-note`}
-                      checked
-                      disabled
-                      readOnly
-                      className="h-4 w-4 shrink-0 rounded border-surface-border"
-                    />
-                  ) : c.kind === "switch" ? (
-                    <label className="inline-flex shrink-0 cursor-pointer items-center">
                       <input
                         type="checkbox"
                         aria-label={label}
-                        checked={switchChecked(c, draft[c.field] === true)}
-                        onChange={(e) =>
-                          setEdits({ ...edits, [c.field]: switchStored(c, e.target.checked) })
-                        }
-                        disabled={disabled}
-                        className="h-4 w-4 rounded border-surface-border"
+                        aria-describedby={`${sec.id}-note`}
+                        checked
+                        disabled
+                        readOnly
+                        className="h-4 w-4 shrink-0 rounded border-surface-border"
                       />
-                    </label>
-                  ) : null}
-                </div>
+                    ) : c.kind === "switch" ? (
+                      <label className="inline-flex shrink-0 cursor-pointer items-center">
+                        <input
+                          type="checkbox"
+                          aria-label={label}
+                          checked={switchChecked(c, draft[c.field] === true)}
+                          onChange={(e) =>
+                            setEdits({ ...edits, [c.field]: switchStored(c, e.target.checked) })
+                          }
+                          disabled={disabled}
+                          className="h-4 w-4 rounded border-surface-border"
+                        />
+                      </label>
+                    ) : null}
+                  </div>
+                  {sec.id === "showAccountBalance" ? creditRow : null}
+                </React.Fragment>
               );
             })}
-            {shown.showAccountBalance ? (
-              <div className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
-                <div className="flex-1 space-y-1">
-                  <p className="text-sm font-semibold text-navy">
-                    Show credit available and balance after credit
-                  </p>
-                  <p className="text-xs text-navy/70">
-                    Adds the customer&apos;s credit and the balance after it, the same figures as
-                    the account statement. The block then prints even when nothing else is owed.
-                  </p>
-                </div>
-                <label className="inline-flex shrink-0 cursor-pointer items-center">
-                  <input
-                    type="checkbox"
-                    aria-label="Show credit available and balance after credit"
-                    checked={mode === "account"}
-                    onChange={(e) => setModeEdit(e.target.checked ? "account" : "owed")}
-                    disabled={disabled}
-                    className="h-4 w-4 rounded border-surface-border"
-                  />
-                </label>
-              </div>
-            ) : null}
           </div>
           <InvoiceLayoutPreview layout={shown} />
         </div>
-        <div className="flex gap-2">
-          <Button type="button" onClick={save} disabled={!dirty || disabled}>
-            Save layout
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" onClick={save} disabled={!dirty || disabled || saving}>
+            {saving ? "Saving…" : "Save layout"}
           </Button>
           <Button type="button" variant="secondary" onClick={discard} disabled={!dirty || disabled}>
             Discard
           </Button>
+          {dirty ? <p className="text-xs font-medium text-navy/60">Unsaved changes</p> : null}
         </div>
       </div>
+      {leave.dialog}
     </Card>
   );
 }

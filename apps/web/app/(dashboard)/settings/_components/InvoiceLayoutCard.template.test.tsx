@@ -1,8 +1,10 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { RecordKitProvider } from "@/components/record-kit/record-leave-guard";
 import { INVOICE_TEMPLATE_SECTIONS, templateLabel } from "@routeflow/types";
 import { BRAND } from "@routeflow/types/brand";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { useUpdateInvoiceSettings } from "@/lib/api/invoices";
 import { InvoiceLayoutCard } from "./InvoiceLayoutCard";
 
@@ -92,5 +94,66 @@ describe("InvoiceLayoutCard template sections (W-1486 PR-1)", () => {
       hideBarcodes: true,
       hidePerPiece: true,
     });
+  });
+});
+
+const appRouter = {
+  push: jest.fn(),
+  replace: jest.fn(),
+  refresh: jest.fn(),
+  back: jest.fn(),
+  forward: jest.fn(),
+  prefetch: jest.fn(),
+};
+
+// A leave-guarded page: the kit provider is mounted once in app/providers.tsx in the app.
+function renderGuarded() {
+  return renderWithProviders(
+    <AppRouterContext.Provider value={appRouter as never}>
+      <RecordKitProvider>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- any <a> must be caught */}
+        <a href="/customers">Customers</a>
+        <Harness />
+      </RecordKitProvider>
+    </AppRouterContext.Provider>,
+  );
+}
+
+describe("InvoiceLayoutCard unsaved edits (W-1486 R-2206)", () => {
+  it("says Unsaved changes while the draft differs, and not after Discard", async () => {
+    renderWithProviders(<Harness />);
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show balance due" }));
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("asks before a link leaves with unsaved edits, and not when clean", async () => {
+    renderGuarded();
+    await userEvent.click(screen.getByRole("link", { name: "Customers" }));
+    expect(screen.queryByText("Discard your changes?")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show balance due" }));
+    await userEvent.click(screen.getByRole("link", { name: "Customers" }));
+    expect(await screen.findByText("Discard your changes?")).toBeInTheDocument();
+  });
+
+  it("the button reads Saving... and is disabled while the PATCH is in flight", async () => {
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show balance due" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
+    expect(await screen.findByRole("button", { name: "Saving…" })).toBeDisabled();
+  });
+
+  it("the credit-available switch sits directly under Show open balance", async () => {
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show open balance on invoices" }));
+    const parent = document.querySelector('[data-section="showAccountBalance"]');
+    expect(
+      within(parent?.nextElementSibling as HTMLElement).getByRole("checkbox", {
+        name: "Show credit available and balance after credit",
+      }),
+    ).toBeInTheDocument();
   });
 });
