@@ -36,6 +36,13 @@ export const runnerResult = (r, outDir) => {
     .find(Boolean);
   throw new Error(`runner setup: ${line || r.error?.code || `exit ${r.status}`}`);
 };
+/** Plain `git worktree remove` (never --force): a dirty tree is kept and named, the tick goes on. */
+export const removeTree = (git, tree, log = console.error) => {
+  const r = git(["worktree", "remove", tree]);
+  if (r.status === 0) return true;
+  log(`beta: kept tree ${tree}: ${String(r.stderr || r.error?.code || `exit ${r.status}`).trim()}`);
+  return false;
+};
 /** Where session-tree.mjs puts a tree: wtRootFor, not a path guessed from ROOT (a linked worktree differs). */
 export const treePathFor = (root, treeName, env = process.env) =>
   path.join(wtRootFor(root, env), treeName);
@@ -259,7 +266,7 @@ ${t}`)
     };
   } finally {
     sh("npm", ["run", "local:down"], { cwd: tree });
-    sh("git", ["worktree", "remove", "--force", tree], { cwd: ROOT }); // the tree this tick made, only
+    removeTree((a) => sh("git", a, { cwd: ROOT }), tree); // the tree this tick made, only
   }
 }
 

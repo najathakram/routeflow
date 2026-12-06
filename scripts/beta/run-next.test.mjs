@@ -1,15 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { must, treePathFor, runnerResult } from "./run-next.mjs";
+import { must, treePathFor, runnerResult, removeTree } from "./run-next.mjs";
+import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 import { wtRootFor } from "../fleet/session-tree.mjs";
 
 test("W-1728 the runner tree path is wtRootFor's, also from a linked worktree", () => {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "w1728-")));
-  const g = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe" });
+  const g = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe", env: scrubbedGitEnv() });
   try {
     const main = path.join(base, "main");
     fs.mkdirSync(main);
@@ -57,5 +58,52 @@ test("W-1728 a runner that dies in setup surfaces its stderr, never a row miss",
     assert.deepEqual(runnerResult({ status: 0 }, dir), { failed: 0 });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("W-1728 a failed worktree remove is logged and the tree is kept, never forced", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "w1728t-")));
+  const run = (cwd, ...a) => spawnSync("git", a, { cwd, encoding: "utf8", env: scrubbedGitEnv() });
+  try {
+    const main = path.join(base, "main");
+    fs.mkdirSync(main);
+    run(main, "init", "-q");
+    run(
+      main,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "i",
+    );
+    const tree = path.join(base, "wt", "beta-1-abc");
+    run(main, "worktree", "add", "-q", "--detach", tree);
+    fs.writeFileSync(path.join(tree, "dirty.txt"), "x"); // untracked: plain remove refuses
+    const seen = [];
+    const lines = [];
+    const ok = removeTree(
+      (a) => (seen.push(a), run(main, ...a)),
+      tree,
+      (l) => lines.push(l),
+    );
+    assert.equal(ok, false);
+    assert.ok(fs.existsSync(tree), "the tree is kept");
+    assert.ok(!seen.flat().includes("--force"));
+    assert.match(lines[0], /kept tree .*beta-1-abc: .+/);
+    fs.rmSync(path.join(tree, "dirty.txt"));
+    assert.equal(
+      removeTree(
+        (a) => run(main, ...a),
+        tree,
+        () => {},
+      ),
+      true,
+    );
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });
