@@ -8,6 +8,7 @@ type LayoutKey =
   | "hideOriginalPrice"
   | "hideBarcodes"
   | "hidePerPiece"
+  | "hideSectionSubtotals"
   | "hideAmountPaid"
   | "hideBalanceDue"
   | "showAccountBalance";
@@ -53,6 +54,12 @@ const ROWS: {
     label: "Show price per piece on invoices",
     help: "Adds a Per piece column beside pack lines, on the invoice page, the PDF, the email and reminders. Turn off to print invoices without it.",
     doneDescription: "Per piece column updated.",
+  },
+  {
+    key: "hideSectionSubtotals",
+    label: "Show a subtotal under each category section",
+    help: "Only matters when lines are grouped by category. Turn off to print the section headings without the subtotal rows on the PDF.",
+    doneDescription: "Section subtotal display updated.",
   },
   {
     key: "hideAmountPaid",

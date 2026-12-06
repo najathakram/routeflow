@@ -286,3 +286,20 @@ describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", 
     expect(await within(preview()).findByText(heading)).toBeInTheDocument();
   });
 });
+
+// W-1485 PR2c: the section subtotal switch, a hide* key like the rest (absent = shown, box checked).
+describe("InvoiceLayoutCard section subtotals switch", () => {
+  const NAME = "Show a subtotal under each category section";
+  it("starts checked, and unchecking PATCHes hideSectionSubtotals: true", async () => {
+    renderWithProviders(<Harness />);
+    const box = screen.getByRole("checkbox", { name: NAME });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch.mock.calls[0][1]).toEqual({ hideSectionSubtotals: true });
+  });
+  it("reads a stored true as unchecked", () => {
+    renderWithProviders(<Harness stored={{ ...ON, hideSectionSubtotals: true } as never} />);
+    expect(screen.getByRole("checkbox", { name: NAME })).not.toBeChecked();
+  });
+});

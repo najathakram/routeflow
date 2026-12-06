@@ -185,6 +185,8 @@ describe("section row layout", () => {
     expect(on.some((x) => x.endsWith(" subtotal"))).toBe(false);
     expect(on).toEqual(expect.arrayContaining(["Snacks", "Drinks", "Other items", "Item a"]));
     expect(on).not.toContain("$15.00");
+    // the document totals still print with the subtotal rows off
+    expect(on[on.indexOf("Total") + 1]).toBe("$21.50");
     for (const off of [
       texts(),
       texts({ hideSectionSubtotals: false }),

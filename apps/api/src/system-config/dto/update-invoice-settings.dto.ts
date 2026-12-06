@@ -28,6 +28,12 @@ export class UpdateInvoiceSettingsDto {
   @IsBoolean()
   hidePerPiece?: boolean;
 
+  // W-1485 PR2c: SystemConfig `invoice.hideSectionSubtotals`. When true a grouped invoice PDF prints the section headings
+  // without the per-section subtotal rows. Absent = shown.
+  @IsOptional()
+  @IsBoolean()
+  hideSectionSubtotals?: boolean;
+
   // R6a: SystemConfig `invoice.hideAmountPaid`. When true the invoice PDF (and the counter's Print invoice) and the invoice
   // email leave the Amount Paid line (and the PDF's Payment History block) off. Absent = shown. Credit/advance lines never hide.
   @IsOptional()
