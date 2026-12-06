@@ -1,6 +1,7 @@
 import {
   buildPOLine,
   derivedCaseCost,
+  formatQtySplit,
   linePack,
   normalizeBoxesPieces,
   roundMoney,
@@ -292,3 +293,35 @@ export function costlessLineIndexes<L extends POLineItem>(
 
 /** The words Create and Edit both show for the first costless line (0-based index). */
 export const costlessLineMessage = (index: number) => `Add a cost for line ${index + 1}.`;
+
+/**
+ * Still to come on a PO line, never negative. Rounded to the column's 3dp: quantities are Decimal(10,3) and the raw
+ * float subtraction yields artifacts (1.2 - 0.4 = 0.7999999999999999). Shared by the receive page and the receive modal.
+ */
+export const outstandingQty = (item: {
+  qtyOrdered?: number | string;
+  qtyReceived?: number | string;
+}) =>
+  Math.max(
+    0,
+    Math.round((Number(item.qtyOrdered ?? 0) - Number(item.qtyReceived ?? 0)) * 1000) / 1000,
+  );
+
+/** A piece quantity as the clerk reads it: "2 boxes + 3 pieces" on a boxed line, the bare number otherwise. */
+export function sayQty(n: number, unitsPerBox: number): string {
+  if (!(unitsPerBox > 1)) return String(n);
+  const s = normalizeBoxesPieces({ qty: n, unitsPerBox });
+  return formatQtySplit({ qty: s.qty, boxes: s.boxes, pieces: s.pieces });
+}
+
+/** B1479: "48 boxes is more than the 3 boxes ordered." for a receipt above what is outstanding, else null. */
+export function overReceiptMessage(
+  qty: number,
+  item: { qtyOrdered?: number | string; qtyReceived?: number | string },
+  unitsPerBox: number,
+): string | null {
+  const outstanding = outstandingQty(item);
+  if (!(qty > outstanding)) return null;
+  const tail = outstanding === Number(item.qtyOrdered ?? 0) ? "ordered" : "still to come";
+  return `${sayQty(qty, unitsPerBox)} is more than the ${sayQty(outstanding, unitsPerBox)} ${tail}.`;
+}
