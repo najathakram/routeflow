@@ -201,7 +201,7 @@ describe("SidebarEditor", () => {
     // SA-C: plain words; the stored id stays invoice-led
     expect(
       screen.getByText(
-        "Like Sales first, but Invoices and Statements sit under Sales after All Orders, with Invoices pinned.",
+        "Like Sales first, with Finance at the top, Invoices pinned and Statements under Sales.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Invoice-led/)).toBeNull();
