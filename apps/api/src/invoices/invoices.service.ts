@@ -1462,8 +1462,7 @@ export class InvoicesService {
     let isDepositMirror = false;
     if (!draft) {
       const orderGate = await db.order.findFirst({
-        // discount-source: exempt (an order status gate; no mode read)
-        where: { id: orderId },
+        where: { id: orderId }, // discount-source: exempt (an order status gate; no mode read)
         select: { status: true },
       });
       if (orderGate && !isTerminalOrderStatus(orderGate.status)) {
@@ -1704,8 +1703,7 @@ export class InvoicesService {
     // (status DRAFT, deliveryBatchId null) apart from finalized or delivery-batch
     // invoices that already bill some of the lines.
     const invoices = await db.invoice.findMany({
-      // discount-source: exempt (the ORDER mode is read from the order; this loader only lists drafts and items)
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
+      where: { orderId, status: { not: InvoiceStatus.VOID } }, // discount-source: exempt (the ORDER mode is read from the order; this loader only lists drafts and items)
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
@@ -1784,8 +1782,7 @@ export class InvoicesService {
   ): Promise<any[] | null> {
     await withOrderBillingLock(db, this.prisma.getTenantId(), orderId); // SA-760 R-1: caller's tx
     const nonVoid = await db.invoice.findMany({
-      // discount-source: exempt (the ORDER mode is read from the order; this loader only reads the mirror rows)
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
+      where: { orderId, status: { not: InvoiceStatus.VOID } }, // discount-source: exempt (the ORDER mode is read from the order; this loader only reads the mirror rows)
       select: {
         id: true,
         status: true,
@@ -2668,8 +2665,7 @@ export class InvoicesService {
 
   async findOne(id: string, user?: JwtPayload) {
     const inv = await this.prisma.forTenant().invoice.findUnique({
-      // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
-      where: { id },
+      where: { id }, // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
       include: {
         customer: {
           select: {
@@ -4305,8 +4301,7 @@ export class InvoicesService {
     }
 
     return this.prisma.forTenant().invoice.findUnique({
-      // discount-source: exempt (a response read; no mode is derived from it)
-      where: { id },
+      where: { id }, // discount-source: exempt (a response read; no mode is derived from it)
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
   }
