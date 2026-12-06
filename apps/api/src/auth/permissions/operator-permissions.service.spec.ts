@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync, statSync } from "fs";
+import { join, relative, sep } from "path";
 import { OperatorPermissionGroup, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { TenantContextService } from "../../tenant/tenant-context.service";
@@ -12,15 +14,23 @@ import {
   permissionDeniedException,
   permissionsVersionConflictException,
 } from "./permission-errors";
+import { operatorDeniedGroups } from "./operator-denied-groups";
+import {
+  OPERATOR_DEFAULT_DENIED_GROUPS,
+  OPERATOR_GRANT_REQUIRED_GROUPS,
+  operatorEntryStamp,
+} from "./operator-default-denied";
 
 const ALL = Object.values(OperatorPermissionGroup);
+/** What an operator with no deny entries holds: every group but the grant-required PAYMENT_SPLIT (no record = denied). */
+const HELD = ALL.filter((g) => g !== "PAYMENT_SPLIT");
 
 describe("groupsFromDenied", () => {
-  it("an empty, null or undefined deny list means every group", () => {
-    expect(groupsFromDenied([])).toEqual(ALL);
-    expect(groupsFromDenied(null)).toEqual(ALL);
-    expect(groupsFromDenied(undefined)).toEqual(ALL);
-    expect(ALL).toHaveLength(11); // SA-1050 added BAD_DEBT, W-1496 T3a COUNTER
+  it("an empty, null or undefined deny list means every group but the grant-required ones", () => {
+    expect(groupsFromDenied([])).toEqual(HELD);
+    expect(groupsFromDenied(null)).toEqual(HELD);
+    expect(groupsFromDenied(undefined)).toEqual(HELD);
+    expect(ALL).toHaveLength(12); // SA-1050 added BAD_DEBT, W-1496 T3a COUNTER, W-1469 H-4a PAYMENT_SPLIT
   });
 
   it("removes exactly the denied groups and keeps the display order", () => {
@@ -43,7 +53,7 @@ describe("groupsFromDenied", () => {
 
   it("ignores a duplicate and an unknown value in the deny list", () => {
     expect(groupsFromDenied(["ORDERS", "ORDERS"]).length).toBe(10);
-    expect(groupsFromDenied(["NOT_A_GROUP" as OperatorPermissionGroup])).toEqual(ALL);
+    expect(groupsFromDenied(["NOT_A_GROUP" as OperatorPermissionGroup])).toEqual(HELD);
   });
 
   it("does not mutate its input and returns a fresh array", () => {
@@ -52,7 +62,7 @@ describe("groupsFromDenied", () => {
     expect(denied).toEqual(["PRICING"]);
     out.pop();
     expect(groupsFromDenied(denied)).toHaveLength(10);
-    expect(ALL_PERMISSION_GROUPS).toHaveLength(11);
+    expect(ALL_PERMISSION_GROUPS).toHaveLength(12);
   });
 });
 
@@ -79,13 +89,13 @@ describe("OperatorPermissionsService.effective", () => {
   it("an admin's groups are a copy: mutating them never changes the shared list", async () => {
     const a = await service.effective({ sub: "u1", tenantId: "t1", role: UserRole.TENANT_ADMIN });
     a.groups.length = 0;
-    expect(ALL_PERMISSION_GROUPS).toHaveLength(11);
+    expect(ALL_PERMISSION_GROUPS).toHaveLength(12);
   });
 
-  it("an operator with an empty deny list holds every group and reports the stored version", async () => {
+  it("an operator with an empty deny list holds every group but PAYMENT_SPLIT and reports the stored version", async () => {
     prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 3 });
     const out = await service.effective({ sub: "op1", tenantId: "t1", role: UserRole.OPERATOR });
-    expect(out).toEqual({ groups: ALL, version: 3 });
+    expect(out).toEqual({ groups: HELD, version: 3 });
   });
 
   it("an operator holds every group minus the denied ones", async () => {
@@ -95,7 +105,7 @@ describe("OperatorPermissionsService.effective", () => {
     });
     const out = await service.effective({ sub: "op1", tenantId: "t1", role: UserRole.OPERATOR });
     expect(out.version).toBe(7);
-    expect(out.groups).toEqual(ALL.filter((g) => g !== "PRICING" && g !== "FINANCE"));
+    expect(out.groups).toEqual(HELD.filter((g) => g !== "PRICING" && g !== "FINANCE"));
   });
 
   it("an operator whose row is missing (deleted, or another tenant's id) holds no groups", async () => {
@@ -189,7 +199,7 @@ describe("OperatorPermissionsService.mine (the /me payload)", () => {
     const out = await service.mine({ sub: "op1", tenantId: "t1", role: UserRole.OPERATOR });
     expect(out.isAccountAdmin).toBe(false);
     expect(out.version).toBe(2);
-    expect(out.groups).toEqual(ALL.filter((g) => g !== "DISPATCH"));
+    expect(out.groups).toEqual(HELD.filter((g) => g !== "DISPATCH"));
   });
 
   it("driver: no groups, isAccountAdmin false", async () => {
@@ -268,5 +278,85 @@ describe("OperatorPermissionsService.hasAny (the guard's any-of)", () => {
   it("a lookup error propagates (the guard decides what a failure means)", async () => {
     prisma.user.findFirst.mockRejectedValue(new Error("db down"));
     await expect(service.hasAny(op, ["ORDERS"])).rejects.toThrow("db down");
+  });
+});
+
+describe("PAYMENT_SPLIT: no grant record = denied, at the check (R-554, R-559)", () => {
+  let prisma: ReturnType<typeof createMockPrisma>;
+  let service: OperatorPermissionsService;
+  const op = { sub: "op1", tenantId: "t1", role: UserRole.OPERATOR };
+
+  beforeEach(() => {
+    prisma = createMockPrisma();
+    service = new OperatorPermissionsService(prisma as any);
+  });
+
+  it("an EXISTING operator whose row has no record for it (empty deny list, never stamped) does not hold it", async () => {
+    prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 4 });
+    const out = await service.effective(op);
+    expect(out.groups).not.toContain("PAYMENT_SPLIT");
+    expect(out.groups).toEqual(ALL.filter((g) => g !== "PAYMENT_SPLIT"));
+    await expect(service.hasAny(op, ["PAYMENT_SPLIT"])).resolves.toBe(false);
+  });
+
+  it("an operator stamped before the group existed (deny list [BAD_DEBT]) does not hold it either", async () => {
+    prisma.user.findFirst.mockResolvedValue({
+      deniedPermissionGroups: ["BAD_DEBT"],
+      permissionsVersion: 1,
+    });
+    const out = await service.mine(op);
+    expect(out.groups).not.toContain("PAYMENT_SPLIT");
+    expect(out.groups).toContain("FINANCE");
+  });
+
+  it("the deny-list helper the till and price edit read reports it denied for that operator", async () => {
+    prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 0 });
+    await expect(operatorDeniedGroups(prisma as any, op)).resolves.toEqual(["PAYMENT_SPLIT"]);
+  });
+
+  it("the account admin still holds it (the admin path never reads a record)", async () => {
+    const out = await service.effective({ ...op, role: UserRole.TENANT_ADMIN });
+    expect(out.groups).toContain("PAYMENT_SPLIT");
+  });
+
+  it("no API source names it outside operator-default-denied.ts: readers use the held-groups check, not the raw deny list", () => {
+    // A raw read of `deniedPermissionGroups` for it would treat an existing operator with no record as allowed.
+    const SRC = join(__dirname, "..", "..");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (name.endsWith(".ts") && !name.endsWith(".spec.ts")) files.push(p);
+      }
+    };
+    walk(SRC);
+    const naming = files
+      .filter((p) => readFileSync(p, "utf8").includes("PAYMENT_SPLIT"))
+      .map((p) => relative(SRC, p).split(sep).join("/"));
+    expect(naming).toEqual(["auth/permissions/operator-default-denied.ts"]);
+  });
+
+  it("is in the default-denied list and in the grant-required list the check applies", () => {
+    expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).toContain("PAYMENT_SPLIT");
+    expect([...OPERATOR_GRANT_REQUIRED_GROUPS]).toEqual(["PAYMENT_SPLIT"]);
+  });
+});
+
+describe("operatorEntryStamp: what a row entering OPERATOR gets pushed onto its deny list (SA-1050 A-5)", () => {
+  it("an empty list gets BAD_DEBT only: a grant-required group is never stamped, the check denies it (R-559)", () => {
+    expect(operatorEntryStamp([])).toEqual(["BAD_DEBT"]);
+  });
+
+  it("a list that already denies BAD_DEBT gets nothing, so the version does not move", () => {
+    expect(operatorEntryStamp(["BAD_DEBT"])).toEqual([]);
+    expect(operatorEntryStamp(["ORDERS", "BAD_DEBT"])).toEqual([]);
+  });
+
+  it("no stamp ever carries a grant-required group, whatever the row denies", () => {
+    for (const denied of [[], ["ORDERS"], ["BAD_DEBT"], ALL] as OperatorPermissionGroup[][]) {
+      for (const g of OPERATOR_GRANT_REQUIRED_GROUPS)
+        expect(operatorEntryStamp(denied)).not.toContain(g);
+    }
   });
 });

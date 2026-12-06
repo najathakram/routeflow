@@ -592,7 +592,7 @@ describe("CustomerPriceHistoryService v1.1", () => {
         limit: "10",
         compare: "all",
         role: UserRole.OPERATOR,
-        deniedGroups: [],
+        deniedGroups: ["PAYMENT_SPLIT"], // grant-required: no grant record = denied (R-559)
       });
       await c.getPriceSummary("c1", "a,b", user);
       expect(svc.getPriceSummary).toHaveBeenCalledWith("c1", "a,b", { role: UserRole.OPERATOR });
