@@ -1,10 +1,11 @@
 // carry.mjs / lead-digest.mjs: eligibility and escalation rules. Pure functions, fake gh and git, no network, no post.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { carryBodies, checkCarry, evaluateCarry } from "./carry.mjs";
+import { carryBodies, checkCarry, evaluateCarry, runCarry } from "./carry.mjs";
 import {
   escalations,
   landedCounts,
+  multiVerdictComments,
   needFor,
   parseTrainList,
   rollup,
@@ -260,4 +261,77 @@ test("rowFor: builds a row from fake gh data and calls the carry check without p
   assert.equal(r.from, FROM);
   assert.equal(r.carry.ok, true);
   assert.deepEqual(r.ci, { pass: 1, fail: 0, pending: 0 });
+});
+
+// ---- one comment per carried verdict; multi-verdict comments are flagged ----
+
+test("runCarry --post: posts exactly one comment per carried verdict, each with one VERDICT line", () => {
+  const posts = [];
+  const gh = (args) => {
+    const a = args.join(" ");
+    if (args.includes("POST")) {
+      posts.push(args[args.indexOf("-f") + 1]);
+      return "{}";
+    }
+    if (a.includes("/files")) return JSON.stringify(["x.mjs", "", "modified", 1, 0]) + "\n";
+    if (a.includes("head.sha")) return HEAD + "\n";
+    return (
+      [
+        [1, "2026-12-06T00:00:00Z", "MEMBER", `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`],
+        [2, "2026-12-06T00:01:00Z", "MEMBER", `VERDICT R-2 · reader-2 · #9000 at ${FROM} · PASS`],
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n"
+    );
+  };
+  const git = (args) => (args[0] === "log" ? base().message : "");
+  const r = runCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM, post: true });
+  assert.equal(r.ok, true, r.why);
+  assert.equal(posts.length, 2);
+  for (const p of posts) {
+    assert.equal(
+      p
+        .replace(/^body=/, "")
+        .split("\n")
+        .filter((l) => /^VERDICT/.test(l)).length,
+      1,
+    );
+  }
+});
+
+test("runCarry without --post: dry run, no post call", () => {
+  const gh = (args) => {
+    assert.ok(!args.includes("POST"));
+    const a = args.join(" ");
+    if (a.includes("/files")) return JSON.stringify(["x.mjs", "", "modified", 1, 0]) + "\n";
+    if (a.includes("head.sha")) return HEAD + "\n";
+    return (
+      JSON.stringify([
+        1,
+        "2026-12-06T00:00:00Z",
+        "MEMBER",
+        `VERDICT R-1 · reader-1 · #9000 at ${FROM} · PASS`,
+      ]) + "\n"
+    );
+  };
+  const git = (args) => (args[0] === "log" ? base().message : "");
+  const r = runCarry({ gh, git, repo: "o/r", pr: 9000, from: FROM, post: false });
+  assert.equal(r.ok, true);
+  assert.equal(r.bodies.length, 1);
+});
+
+test("multiVerdictComments: a comment holding more than one VERDICT line is flagged", () => {
+  const two = `VERDICT R-1 · reader-1 · #9000 at ${HEAD} · PASS\nVERDICT R-2 · reader-2 · #9000 at ${HEAD} · PASS`;
+  const one = `VERDICT R-3 · reader-3 · #9000 at ${HEAD} · PASS\nCI pending at this head`;
+  const flagged = multiVerdictComments([
+    { id: 11, body: two },
+    { id: 12, body: one },
+  ]);
+  assert.deepEqual(flagged, [11]);
+});
+
+test("escalations: a multi-verdict comment escalates", () => {
+  const out = escalations([row({ pr: 4, multi: [11] })]);
+  assert.equal(out.length, 1);
+  assert.match(out[0], /#4.*more than one VERDICT/);
 });
