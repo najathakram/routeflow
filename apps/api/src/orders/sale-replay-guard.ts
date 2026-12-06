@@ -1,6 +1,15 @@
 import { ConflictException } from "@nestjs/common";
+import { OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { saleInvoiceFailed, sendCommitted, withKeptOrder } from "../invoices/send-after-commit";
+
+/** An order a replay may resume: PENDING, DELIVERED, or DRAFT (IF-1S.7: an invoice-first sale not yet finalized). */
+const RESUMABLE: ReadonlySet<string> = new Set([
+  OrderStatus.PENDING,
+  OrderStatus.DELIVERED,
+  OrderStatus.DRAFT,
+]);
+const isResumable = (status: string) => RESUMABLE.has(status);
 
 /** What a stored counter sale is, judged from its order status and its invoices' statuses (ALL of them, voided included). */
 export type StoredSaleState = "live" | "incomplete" | "voided" | "changed";
@@ -24,17 +33,12 @@ export function storedSaleState(
 ): StoredSaleState {
   if (orderStatus === "CANCELLED") return "voided";
   if (invoiceStatuses.length === 0) {
-    return orderStatus === "PENDING" || orderStatus === "DELIVERED" || orderStatus === "DRAFT"
-      ? "incomplete"
-      : "changed";
+    return isResumable(orderStatus) ? "incomplete" : "changed";
   }
   if (invoiceStatuses.every((s) => s === "VOID" || s === "WRITTEN_OFF")) return "voided";
   // Row 383: a half sale (order + DRAFT invoice, send failed) is not a finished sale. Only a PENDING / DELIVERED order
   // is judged this way: an order staff moved on stays "live" (never rung twice).
-  if (
-    (orderStatus === "PENDING" || orderStatus === "DELIVERED" || orderStatus === "DRAFT") &&
-    invoiceStatuses.some((s) => s === "DRAFT")
-  ) {
+  if (isResumable(orderStatus) && invoiceStatuses.some((s) => s === "DRAFT")) {
     return "incomplete";
   }
   return "live";
@@ -63,7 +67,7 @@ export async function assertSaleReplayable(
   order: { id: string; status: string },
 ): Promise<void> {
   if (order.status === "CANCELLED") throw saleVoidedConflict();
-  if (order.status !== "PENDING" && order.status !== "DELIVERED" && order.status !== "DRAFT") {
+  if (!isResumable(order.status)) {
     throw new ConflictException({
       code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
       message: "This sale's order was changed after it was created",
