@@ -24,6 +24,15 @@ export type KeptLines = {
   feeCount: number;
 };
 
+/** Nothing kept yet: the per-draft placeholder `rebuildSiblingDrafts` fills in. */
+export const NO_KEPT: KeptLines = {
+  keepIds: [],
+  keptSubtotal: 0,
+  keptTax: 0,
+  keptRows: [],
+  feeCount: 0,
+};
+
 export async function keptLines(
   db: any,
   invoiceId: string,
