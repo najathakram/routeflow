@@ -1,4 +1,5 @@
 import { NotFoundException } from "@nestjs/common";
+import { VendorBillStatus } from "@prisma/client";
 import { reconcilePoLines } from "@routeflow/pricing";
 import type { PurchaseOrderReconciliation } from "@routeflow/types";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -34,7 +35,7 @@ export async function loadPoReconciliation(
   if (!po) throw new NotFoundException("Purchase order not found");
 
   const bill = await db.vendorBill.findFirst({
-    where: { purchaseOrderId: po.id, status: { not: "VOID" as never } },
+    where: { purchaseOrderId: po.id, status: { not: VendorBillStatus.VOID } },
     select: {
       id: true,
       billNumber: true,
@@ -42,15 +43,10 @@ export async function loadPoReconciliation(
       taxAmount: true,
       items: {
         orderBy: { id: "asc" },
-        select: { productId: true, qty: true, unitCost: true, packSize: true },
+        select: { productId: true, qty: true, unitCost: true, packSize: true, unitLabel: true },
       },
     },
   });
-  if (!bill) {
-    const { rows, notOnPo, totals } = reconcilePoLines([], []);
-    return { poId: po.id, poNumber: po.poNumber, bill: null, rows, notOnPo, totals };
-  }
-
   const { rows, notOnPo, totals } = reconcilePoLines(
     po.items.map((i) => ({
       productId: i.productId,
@@ -60,20 +56,22 @@ export async function loadPoReconciliation(
       totalCost: i.totalCost.toString(),
       packSize: i.packSize,
     })),
-    bill.items.map((i) => ({
+    // no live bill (none, or VOID): reconcile the PO lines against nothing, so received-not-billed shows
+    (bill?.items ?? []).map((i) => ({
       productId: i.productId,
       qty: i.qty.toString(),
       unitCost: i.unitCost.toString(),
       packSize: i.packSize,
+      unitLabel: i.unitLabel,
     })),
   );
   return {
     poId: po.id,
     poNumber: po.poNumber,
-    bill: {
+    bill: bill && {
       id: bill.id,
       billNumber: bill.billNumber,
-      status: String(bill.status),
+      status: bill.status,
       taxAmount: bill.taxAmount == null ? null : Number(bill.taxAmount),
     },
     rows,

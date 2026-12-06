@@ -85,18 +85,23 @@ describe("loadPoReconciliation (W-1477 PR2)", () => {
     });
   });
 
-  it("returns bill null and empty rows when there is no live bill (a VOID bill is not read)", async () => {
+  it("with no live bill (none, or VOID) still reconciles the PO lines: received, nothing billed", async () => {
     prisma.purchaseOrder.findFirst.mockResolvedValue(PO);
     prisma.vendorBill.findFirst.mockResolvedValue(null);
     const out = await loadPoReconciliation(prisma, "po-1");
-    expect(out).toEqual({
-      poId: "po-1",
-      poNumber: "PO-1",
-      bill: null,
-      rows: [],
-      notOnPo: [],
-      totals: { ordered: 0, received: 0, billed: 0, variance: 0, roundingCents: 0 },
-    });
+    expect(out.bill).toBeNull();
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows[0].received).toEqual({ qty: 6, value: 15 });
+    expect(out.rows[0].billed).toEqual({ qty: 0, value: 0 });
+    expect(out.notOnPo).toEqual([]);
+    expect(out.totals).toMatchObject({ ordered: 25, received: 15, billed: 0, variance: -15 });
+  });
+
+  it("selects unitLabel on the bill items and types the status as VendorBillStatus", async () => {
+    prisma.purchaseOrder.findFirst.mockResolvedValue(PO);
+    prisma.vendorBill.findFirst.mockResolvedValue(BILL);
+    await loadPoReconciliation(prisma, "po-1");
+    expect(prisma.vendorBill.findFirst.mock.calls[0][0].select.items.select.unitLabel).toBe(true);
   });
 
   it("404s when the PO is not in this tenant and never reads a bill", async () => {

@@ -1,3 +1,5 @@
+import type { VendorBillStatus } from "./enums";
+
 /** One row of a purchase order's receipts history (the detail page). */
 export interface PurchaseOrderReceipt {
   /** The StockMovement id. */
@@ -58,7 +60,12 @@ export interface PoReconciliationRow {
 export interface PurchaseOrderReconciliation {
   poId: string;
   poNumber: string;
-  bill: { id: string; billNumber: string; status: string; taxAmount: number | null } | null;
+  bill: {
+    id: string;
+    billNumber: string;
+    status: VendorBillStatus;
+    taxAmount: number | null;
+  } | null;
   rows: PoReconciliationRow[];
   notOnPo: Array<{ productId: string | null } & PoReconciliationQtyValue>;
   /** `roundingCents` is a signed integer: total variance minus rows and notOnPo lines. */

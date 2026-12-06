@@ -137,7 +137,9 @@ describeDb("PO reconciliation read — tenant isolation — real Postgres", () =
     await addBill(a, a.poId, 10, "VOID");
     const out = await as(a.tenantId, () => loadPoReconciliation(prisma, a.poId));
     expect(out.bill).toBeNull();
-    expect(out.rows).toEqual([]);
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows[0].billed).toEqual({ qty: 0, value: 0 });
+    expect(out.totals.billed).toBe(0);
   });
 
   it("404s for tenant B asking for tenant A's PO", async () => {
