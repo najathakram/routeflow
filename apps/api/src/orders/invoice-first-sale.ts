@@ -8,10 +8,13 @@ import { OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
+import { startOfCalendarDay } from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-led";
 import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
 import type { OrdersService } from "./orders.service";
+import { draftTermsOverrides } from "./invoice-first-terms";
 import { oldestFirst } from "./sale-options";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
 
@@ -111,9 +114,23 @@ export async function finalizeInvoiceFirstSale(
       );
     if (order.status !== OrderStatus.DELIVERED)
       await markSaleDelivered(orders.prisma, order.id, new Date(), OrderStatus.PENDING); // a cancel since the promote wins
+    // An invoice built here takes the draft's own terms, its due date counted from today (the send day): fix 3.
+    const own = await db.invoice.findMany({
+      where: { orderId: order.id },
+      select: { terms: true, paymentTermsLabel: true, dueDate: true, createdAt: true },
+    });
+    const sendDay = startOfCalendarDay(
+      new Date(),
+      await tenantTimeZone(orders.prisma, { tenantId }),
+    );
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
-      orders.invoicesService.createInvoiceFromOrder(order.id), // returns the existing ones; builds one a crash left out
+      // returns the existing ones; builds one a crash left out
+      orders.invoicesService.createInvoiceFromOrder(
+        order.id,
+        undefined,
+        draftTermsOverrides(own, sendDay),
+      ),
     );
     let primary: unknown = null;
     for (const inv of oldestFirst(

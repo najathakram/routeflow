@@ -5,12 +5,14 @@ jest.mock("../common/db-locks", () => ({
     value: await fn(),
   })),
 }));
+jest.mock("../common/tenant-time-zone", () => ({ tenantTimeZone: jest.fn(async () => "UTC") }));
 jest.mock("./delivered-stamp", () => ({
   ...jest.requireActual("./delivered-stamp"),
   markSaleDelivered: jest.fn(async () => undefined),
 }));
 
 import { withAdvisoryLock } from "../common/db-locks";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { markSaleDelivered } from "./delivered-stamp";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
 
@@ -21,7 +23,14 @@ import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first
 const user = { sub: "u1", role: "OPERATOR", tenantId: "t1" } as never;
 const calls: string[] = [];
 
-function fake(opts: { led?: boolean; status?: string; invoiceStatus?: string } = {}) {
+function fake(
+  opts: {
+    led?: boolean;
+    status?: string;
+    invoiceStatus?: string;
+    own?: Array<Record<string, unknown>>;
+  } = {},
+) {
   const order = opts.status === "NONE" ? null : { id: "o1", status: opts.status ?? "DRAFT" };
   const send = jest.fn(async (id: string) => {
     calls.push("send");
@@ -33,7 +42,7 @@ function fake(opts: { led?: boolean; status?: string; invoiceStatus?: string } =
       getTenantId: () => "t1",
       forTenant: () => ({
         order: { findFirst: jest.fn(async () => order) },
-        invoice: { findMany: jest.fn(async () => []) },
+        invoice: { findMany: jest.fn(async () => opts.own ?? []) },
       }),
     },
     createSale: jest.fn(async (dto: unknown) => {
@@ -161,6 +170,53 @@ describe("finalizeInvoiceFirstSale", () => {
     await finalizeInvoiceFirstSale(done as never, user, "k1");
     expect(calls).toEqual(["invoice"]);
     expect(done.changeStatus).not.toHaveBeenCalled();
+  });
+
+  describe("an invoice built at finalize (a sibling the first run left out)", () => {
+    const termsOf = (o: ReturnType<typeof fake>) =>
+      (o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[] | undefined)?.[2];
+    afterEach(() => jest.useRealTimers());
+
+    it("Net 15 is due 15 days after the send day IN THE TENANT'S ZONE (21:00 in New York is already the next UTC day), with the draft's own T&C", async () => {
+      jest.useFakeTimers({
+        now: new Date("2026-12-07T02:00:00Z"), // 6 Dec 21:00 in New York, 7 Dec in UTC
+        doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],
+      });
+      (tenantTimeZone as jest.Mock).mockResolvedValueOnce("America/New_York");
+      const o = fake({
+        own: [
+          {
+            status: "DRAFT",
+            paymentTermsLabel: "Net 15",
+            terms: "Draft T&C",
+            dueDate: new Date("2026-12-01T00:00:00Z"), // counted from the day the draft was saved
+            createdAt: new Date(1),
+          },
+        ],
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(termsOf(o)).toEqual({
+        terms: "Draft T&C",
+        paymentTermsLabel: "Net 15",
+        dueDate: "2026-12-21", // 6 Dec + 15; the UTC day would give 22 Dec
+      });
+    });
+
+    it("a due date the clerk typed (no label) is kept as typed", async () => {
+      const o = fake({
+        own: [
+          { status: "DRAFT", dueDate: new Date("2026-12-30T00:00:00Z"), createdAt: new Date(1) },
+        ],
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(termsOf(o)).toEqual({ dueDate: "2026-12-30" });
+    });
+
+    it("nothing stored yet: no terms are passed (the tenant default applies)", async () => {
+      const o = fake();
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(termsOf(o)).toBeUndefined();
+    });
   });
 
   it("an unknown key is a 404 and a business that is not invoice-led is a 400, before anything runs", async () => {
