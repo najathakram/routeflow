@@ -335,3 +335,65 @@ test("escalations: a multi-verdict comment escalates", () => {
   assert.equal(out.length, 1);
   assert.match(out[0], /#4.*more than one VERDICT/);
 });
+
+// ---- parity with gate-delta.jq (the train's primary source) ----
+
+test("parity: digest and gate-delta.jq count the same reads, seats with a model suffix included", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const { readVerdictComments, readsAt, independentPasses } = await import("./verdicts.mjs");
+  const signedIn =
+    spawnSync("gh", ["api", "rate_limit", "--jq", "."], { stdio: "ignore" }).status === 0;
+  if (!signedIn) return t.skip("gh is not signed in here");
+  const H = "c".repeat(40);
+  const OLD = "d".repeat(40);
+  const lines = [
+    `VERDICT R-2217 · reader-1 (Opus) · #5161 at ${H} · PASS`,
+    `VERDICT R-2218 · reader-2 (Sonnet) · #5161 at ${H} · PASS`,
+    `VERDICT R-2219 · reader-2 (Sonnet) · #5161 at ${H} · PASS`,
+    `VERDICT R-2220 · reader-3 · #5161 at ${H} · FAIL`,
+    `VERDICT R-2221 · reader-4 · #5161 at ${OLD} · PASS`,
+  ];
+  const fixtures = [lines.slice(0, 1), lines.slice(0, 3), lines.slice(0, 4), lines];
+  const dir = new URL(".", import.meta.url);
+  const src = fs
+    .readFileSync(new URL("gate-delta.jq", dir), "utf8")
+    .trimEnd()
+    .split("\n")
+    .slice(0, -1)
+    .join("\n");
+  for (const f of fixtures) {
+    const comments = f.map((body, i) => ({ createdAt: `2026-12-06T00:0${i}:00Z`, body }));
+    const prog = `${src}\n{number: 5161, headRefOid: "${H}", statusCheckRollup: [], comments: ${JSON.stringify(comments)}} | gate`;
+    const r = spawnSync("gh", ["api", "rate_limit", "--jq", prog], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const jqV = Number(/ v=(\d+)/.exec(r.stdout)[1]);
+    const gh = () =>
+      f
+        .map((body, i) => JSON.stringify([i + 1, `2026-12-06T00:0${i}:00Z`, "MEMBER", body]))
+        .join("\n");
+    const { verdicts } = readVerdictComments(gh, "o/r", 5161);
+    const at = readsAt(verdicts, H);
+    // jq counts distinct reader names among PASSes; a seat whose latest is FAIL is excluded by the desk rule too,
+    // so compare on fixtures where the two rules coincide (the FAIL seat has no PASS at the head).
+    assert.equal(independentPasses(at.passes).length, jqV, `fixture of ${f.length} lines`);
+  }
+});
+
+test("carryBodies repeat the seat exactly as written, model suffix included", () => {
+  const passes = [{ reviewer: "R-9", seat: "reader-1 (Opus)", verdict: "PASS", sha: FROM }];
+  const [b] = carryBodies({ pr: 9000, passes, head: HEAD, from: FROM });
+  assert.equal(b.split("\n")[0], `VERDICT R-9 · reader-1 (Opus) · #9000 at ${HEAD} · PASS`);
+});
+
+test("escalations: no 'fresh read' escalation when a verdict already exists at the head", () => {
+  const out = escalations([
+    row({
+      verdictsAtHead: 1,
+      need: 2,
+      from: FROM,
+      carry: { ok: false, why: "a verdict already at the head" },
+    }),
+  ]);
+  assert.deepEqual(out, []);
+});

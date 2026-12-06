@@ -18,7 +18,7 @@ const SEP = String.raw`\s*[·|]\s*`;
 export const VERDICT_RE = new RegExp(
   String.raw`^\**\s*VERDICT\s+(${R_ID})(?![\w-])(?:\s*\([^)\n]*\))?` +
     SEP +
-    String.raw`([\w.-]+)` +
+    String.raw`([\w.-]+(?:\s*\([^)\n]*\))?)` +
     SEP +
     String.raw`#(\d+)\s+at\s+([0-9a-f]{40})` +
     SEP +

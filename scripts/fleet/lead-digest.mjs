@@ -139,7 +139,7 @@ export function escalations(rows) {
     if (r.fails) out.push(`#${r.pr}: FAIL verdict at the head`);
     if (r.ci?.fail) out.push(`#${r.pr}: red CI (${r.ci.fail} failing)`);
     if (r.mergeState === "DIRTY") out.push(`#${r.pr}: merge conflict`);
-    if (r.verdictsAtHead < r.need && r.from && !r.carry.ok && !r.fails)
+    if (r.verdictsAtHead === 0 && r.from && !r.carry.ok && !r.fails)
       out.push(`#${r.pr}: needs a fresh read, no carry (${r.carry.why})`);
   }
   return out;
