@@ -51,6 +51,7 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/split-invoice-retry.ts": "a comment names the read",
   "invoices/update-from-order.ts":
     "pairs invoice lines to order lines by id and re-ranks them through stampFromOrder; shows no list",
+  "orders/edit-overpay-judge.ts": "matches lines by id for the credit floor (B1595)",
   "orders/open-order-lines.ts": "sums",
   "returns/inline-returns-pricing.ts": "caps a return credit at the last paid price (W-1316)",
   "returns/inline-returns-quote.service.ts": "matches lines for a return",
