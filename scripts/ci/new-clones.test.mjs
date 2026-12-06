@@ -48,7 +48,7 @@ test("newCloneWarnings keeps only clones whose side is mostly lines the PR added
   );
   assert.match(
     annotation(w[0]),
-    /^::warning file=src\/c\.ts,line=5,endLine=25,title=Possible reinvention::/,
+    /^::error file=src\/c\.ts,line=5,endLine=25,title=Reinvention blocked::.*src\/a\.ts:1.*Reuse-Waiver/,
   );
   assert.match(summaryMarkdown(w), /\| `src\/c\.ts` \| 5-25 \| `src\/a\.ts:1` \| renamed \| 90 \|/);
   assert.match(summaryMarkdown([]), /No new clones/);
@@ -93,4 +93,51 @@ test("the CLI exits 0 and warns (not a silent notice) when it cannot run: bad ba
   });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^::warning title=new-clones did not run::/m);
+});
+
+test("test dirs, *.fixtures.ts, *-spec.ts and *-mock.ts are ignored, so clones there do not block", () => {
+  for (const p of [
+    "apps/api/test/orders.e2e-helpers.ts",
+    "apps/api/src/testing/stage-db-harness.ts",
+    "apps/api/src/orders/orders.fixtures.ts",
+    "apps/web/lib/order.fixture.ts",
+    "apps/web/lib/orders-spec.ts",
+    "apps/web/lib/api-mock.ts",
+    "apps/api/src/orders/orders-fixtures.ts",
+    "apps/web/test-utils/render.tsx",
+    "apps/web/lib/test-support/server.ts",
+  ])
+    assert.equal(isScannable(p), false, p);
+  // anchored: near-miss production names stay scanned
+  for (const p of [
+    "apps/web/lib/test-utils-real.ts",
+    "apps/web/lib/test-supporter.ts",
+    "apps/api/src/fixtures-service.ts",
+    "apps/mobile/test-utils/a.ts",
+  ])
+    assert.equal(isScannable(p), true, p);
+  const side = (name) => ({ name, start: 1, end: 20 });
+  const added = (f) => new Map([[f, new Set(Array.from({ length: 20 }, (_, i) => i + 1))]]);
+  for (const f of ["apps/api/test/helpers.ts", "apps/api/src/orders.fixtures.ts"])
+    assert.deepEqual(
+      newCloneWarnings(
+        { duplicates: [{ firstFile: side(f), secondFile: side("src/a.ts") }] },
+        added(f),
+      ),
+      [],
+      f,
+    );
+});
+
+test("the summary says when annotations are capped, so the overflow notice is not lost", () => {
+  const many = Array.from({ length: 31 }, (_, i) => ({
+    file: `src/f${i}.ts`,
+    line: 1,
+    endLine: 9,
+    otherFile: "src/a.ts",
+    otherLine: 1,
+    tokens: 60,
+    kind: "exact",
+  }));
+  assert.match(summaryMarkdown(many), /Only the first 30 clones are annotated.*all 31/);
 });
