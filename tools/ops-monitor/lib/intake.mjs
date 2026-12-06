@@ -41,6 +41,9 @@ export const REPORTS_PER_DAY = 200; // per tester
 export const UPLOADS_PER_HOUR = 60; // per tester
 export const INBOX_CAP = 500; // unacknowledged reports in the inbox
 export const INBOX_MAX_BYTES = 500 * 1024 * 1024; // everything under the inbox folder
+// An acknowledged report (and its pictures) stays this long: the lead's draft links to the first
+// picture on this service, so it must outlive the triage. Not the evidence host's 90-day ruling.
+export const ACKED_RETENTION_DAYS = 30;
 export const REPORT_BODY_MAX = 32 * 1024;
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 export const LOGIN_BODY_MAX = 4 * 1024;
@@ -382,6 +385,66 @@ export function createIntakeStore({
     put(join(reportsDir, `${id}.json`), JSON.stringify(report));
     loaded().set(id, report);
   };
+  const dropFile = (file) => {
+    try {
+      drop(file, statSync(file).size);
+    } catch {
+      /* already gone */
+    }
+  };
+  // When an acknowledged report was taken (reports acknowledged before `ackedAt` existed: created).
+  const ackedAt = (r) => Date.parse(r.ackedAt ?? r.createdAt) || 0;
+  // A report's picture files: [file id, [picture path, owner-record path]] for each valid entry.
+  const pictureFiles = (r) =>
+    (Array.isArray(r.files) ? r.files : []).flatMap((f) => {
+      const type = IMAGE_TYPES[f?.type];
+      if (!type || typeof f.id !== "string" || !FILE_ID_RE.test(f.id)) return [];
+      return [[f.id, [join(filesDir, `${f.id}.${type.ext}`), join(filesDir, `${f.id}.json`)]]];
+    });
+  const sizeOnDisk = (file) => {
+    try {
+      return statSync(file).size;
+    } catch {
+      return 0;
+    }
+  };
+  // Frees room for `need` more bytes: first whatever outlived the retention window (an ack time
+  // ACKED_RETENTION_DAYS or more ago), then the oldest acknowledged reports, never an unacknowledged
+  // one. The plan is costed first: when even all of it would not make `need` fit, nothing is
+  // removed. A picture goes only with the last report that lists it. False = it does not fit.
+  const makeRoom = (need) => {
+    const all = [...loaded()];
+    const refs = new Map(); // picture file id -> reports listing it
+    for (const [, r] of all)
+      for (const [fid] of pictureFiles(r)) refs.set(fid, (refs.get(fid) ?? 0) + 1);
+    const acked = all.filter(([, r]) => r.acked).sort((a, b) => ackedAt(a[1]) - ackedAt(b[1]));
+    const cutoff = now() - ACKED_RETENTION_DAYS * DAY_MS;
+    const base = usage();
+    const plan = [];
+    let freed = 0;
+    for (const [id, r] of acked) {
+      if (!(ackedAt(r) <= cutoff || base - freed + need > maxBytes)) continue;
+      const pictures = [];
+      for (const [fid, paths] of pictureFiles(r)) {
+        const left = refs.get(fid) - 1;
+        refs.set(fid, left);
+        if (left === 0) {
+          pictures.push(...paths);
+          freed += paths.reduce((n, p) => n + sizeOnDisk(p), 0);
+        }
+      }
+      freed += sizeOnDisk(join(reportsDir, `${id}.json`));
+      plan.push({ id, pictures });
+    }
+    if (base - freed + need > maxBytes) return false;
+    // The report goes last, so a crash in between leaves it to be removed on the next pass.
+    for (const { id, pictures } of plan) {
+      for (const p of pictures) dropFile(p);
+      dropFile(join(reportsDir, `${id}.json`));
+      loaded().delete(id);
+    }
+    return usage() + need <= maxBytes;
+  };
   const full = () => refuse(507, "inbox-full", WORDS.inboxFull);
   const readOwner = (fileId) => {
     try {
@@ -468,7 +531,7 @@ export function createIntakeStore({
         createdAt: new Date(now()).toISOString(),
         attachedTo: null,
       });
-      if (usage() + buf.length + sizeOf(owner) > maxBytes) return full();
+      if (!makeRoom(buf.length + sizeOf(owner))) return full();
       try {
         put(target, buf);
       } catch {
@@ -551,9 +614,10 @@ export function createIntakeStore({
         old: sizeOf(JSON.stringify(a.owner)),
       }));
       const growth = rewrites.reduce((n, w) => n + sizeOf(w.data) - w.old, 0);
-      if (usage() + sizeOf(JSON.stringify(report)) + growth > maxBytes) return full();
       if (!hourly.hit(member, t) || !daily.hit(member, t))
         return refuse(429, "report-limit", WORDS.reportLimit);
+      // Room is made only once every refusal check has passed: a refused report removes nothing.
+      if (!makeRoom(sizeOf(JSON.stringify(report)) + growth)) return full();
       try {
         saveReport(id, report);
       } catch {
@@ -590,7 +654,11 @@ export function createIntakeStore({
       return { reports: page, next: all.length > start + PULL_PAGE ? page.at(-1).id : null };
     },
 
-    /** Marks reports taken. Returns how many of the given ids are now acknowledged. */
+    /**
+     * Marks reports taken and stamps `ackedAt`. They (and their pictures) are removed later, by
+     * makeRoom: after ACKED_RETENTION_DAYS, or sooner when the byte cap needs the room.
+     * Returns how many of the given ids are now acknowledged.
+     */
     ack(ids) {
       let n = 0;
       for (const id of new Set(ids)) {
@@ -599,7 +667,7 @@ export function createIntakeStore({
         if (!r) continue;
         if (!r.acked) {
           try {
-            saveReport(id, { ...r, acked: true });
+            saveReport(id, { ...r, acked: true, ackedAt: new Date(now()).toISOString() });
           } catch {
             continue; // not marked: the next pull offers it again
           }
