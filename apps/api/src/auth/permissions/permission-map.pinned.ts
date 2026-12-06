@@ -311,6 +311,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "CustomersController.getAdvancePayments": "FINANCE|CUSTOMERS",
   "CustomersController.getCustomerPrices": "BASE",
   "CustomersController.getIncomeChart": "FINANCE|REPORTS",
+  "CustomersController.getPaymentHistory": "FINANCE",
   "CustomersController.getPortalStatus": "CUSTOMERS",
   "CustomersController.getStatement": "FINANCE|CUSTOMERS",
   "CustomersController.getStatementMonths": "FINANCE|CUSTOMERS",
