@@ -34,10 +34,10 @@ export async function resolveSeedIds(map, keys, cfg, fetchFn = fetch) {
   const { accessToken } = await login.json();
   const headers = { authorization: `Bearer ${accessToken}`, "x-tenant-slug": cfg.slug };
   for (const k of keys) {
-    const { path: p, search, field } = map[k];
-    const res = await fetchFn(`${base}${p}?search=${encodeURIComponent(search)}&limit=50`, {
-      headers,
-    });
+    const { path: p, search, field, searchParam } = map[k];
+    // searchParam:false = the list endpoint has no `search` (it 400s on unknown params): list, then match the field.
+    const q = searchParam === false ? "" : `search=${encodeURIComponent(search)}&`;
+    const res = await fetchFn(`${base}${p}?${q}limit=50`, { headers });
     if (!res.ok) throw new Error(`seed key ${k}: ${p} answered ${res.status}`);
     const body = await res.json();
     const list = Array.isArray(body) ? body : (body.data ?? body.items ?? []);
