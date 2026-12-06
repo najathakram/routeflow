@@ -65,8 +65,8 @@ const fakeTx = (over: { requests?: any[]; credits?: number; returns?: number } =
   buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue(over.requests ?? []) },
   creditNote: { count: jest.fn().mockResolvedValue(over.credits ?? 0) },
   returnItem: { count: jest.fn().mockResolvedValue(over.returns ?? 0) },
-  // IF-2a: the switch, read only for a PAID/PARTIAL invoice or a confirmed payment or credit; off (no row) here
-  systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
+  // IF-2a: the switch, read only for a PAID/PARTIAL invoice or a confirmed payment or credit; stored "false" (opted out) here, since no row now means on
+  systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "false" }) },
   order: { findUnique: jest.fn() },
 });
 const bodyOf = async (p: Promise<unknown>) => {

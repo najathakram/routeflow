@@ -60,6 +60,7 @@ import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
 import {
   createEstimateCharge,
+  toChargeRow,
   voidEstimateCharge,
   type ChargeRow,
   type CreateChargeInput,
@@ -1760,6 +1761,17 @@ export class InventoryService {
           },
         },
         vendorBill: { select: { id: true, billNumber: true, status: true } },
+        // W-1482 E0: the live expected charges. A nested include is not tenant-filtered by forTenant, so the
+        // tenant is explicit; voided and reversed rows are not live.
+        charges: {
+          where: {
+            tenantId: this.prisma.getTenantId(),
+            kind: "ESTIMATE",
+            voidedAt: null,
+            reversedBy: null,
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
       },
     });
     if (!po) throw new NotFoundException("Purchase order not found");
@@ -1865,7 +1877,7 @@ export class InventoryService {
           }
         : i,
     );
-    return { ...po, items, receipts };
+    return { ...po, items, receipts, charges: (po.charges ?? []).map(toChargeRow) };
   }
 
   async sendPurchaseOrder(id: string) {

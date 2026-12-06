@@ -266,6 +266,16 @@ const CASE_DEFAULT_LEVEL = {
 };
 
 const FIXTURE_INVOICE_NUMBER = "E2E-FIX-INV-001";
+// W-1482: one receivable purchase order (SENT, two lines, nothing received) so a BETA capture row can
+// open /purchase-orders/{seed.purchaseOrder.receivable}/receive. scripts/beta/seed-map.json finds it by
+// this poNumber (the list API has no search param); the supplier is found by name (Supplier has no
+// natural unique). Whole-unit quantities and cent costs, so every total is exact integer cents.
+const FIXTURE_PO_NUMBER = "E2E-FIX-PO-001";
+const FIXTURE_SUPPLIER_NAME = "E2E Fixture Supplier";
+const FIXTURE_PO_LINES = [
+  { sku: "E2E-FIX-001", qty: 10, unitCents: 300 },
+  { sku: "E2E-FIX-002", qty: 6, unitCents: 450 },
+];
 // One PENDING order with one line on the first plain fixture product: 06 CP-02/CP-06 read real
 // order rows off a fresh DB, and 21 REG-B24 needs an ACTIVE order item against a catalog product
 // to prove the bulk-delete skip-guard. Found by a stable idempotencyKey — NOT by number: the app
@@ -484,8 +494,43 @@ async function ensureCommerceFixtures(tenantId) {
     },
   });
 
+  // W-1482: the receivable PO. Create-only, found by poNumber, so a re-seed (or a spec that received
+  // it) never duplicates or rewrites it.
+  let supplier = await prisma.supplier.findFirst({
+    where: { tenantId, name: FIXTURE_SUPPLIER_NAME },
+  });
+  if (!supplier) {
+    supplier = await prisma.supplier.create({
+      data: { tenantId, name: FIXTURE_SUPPLIER_NAME, contactName: "E2E Fixture" },
+    });
+  }
+  const poLines = FIXTURE_PO_LINES.map((l) => ({ ...l, productId: products.get(l.sku).id }));
+  const poTotalCents = poLines.reduce((sum, l) => sum + l.qty * l.unitCents, 0);
+  await prisma.purchaseOrder.upsert({
+    where: { tenantId_poNumber: { tenantId, poNumber: FIXTURE_PO_NUMBER } },
+    create: {
+      tenantId,
+      poNumber: FIXTURE_PO_NUMBER,
+      supplierId: supplier.id,
+      status: "SENT",
+      sentAt: new Date(),
+      notes: "E2E fixture purchase order (nothing received)",
+      totalAmount: cents(poTotalCents),
+      items: {
+        create: poLines.map((l) => ({
+          tenantId, // nested create is not tenant-scoped for us (B571 class)
+          productId: l.productId,
+          qtyOrdered: l.qty,
+          unitCost: cents(l.unitCents),
+          totalCost: cents(l.qty * l.unitCents),
+        })),
+      },
+    },
+    update: {},
+  });
+
   console.log(
-    `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order`,
+    `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
   );
 }
 

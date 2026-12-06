@@ -50,7 +50,7 @@ const isCaseInput = (i: POCaseLineInput | POPieceLineInput): i is POCaseLineInpu
 const wholeNonNegative = (n: unknown) => Number.isFinite(Number(n)) && Number(n) >= 0;
 
 /** `Decimal(10,3)` quantity precision. */
-const round3 = (n: number) => Math.round(Number((n * 1000).toFixed(4))) / 1000;
+export const round3 = (n: number) => Math.round(Number((n * 1000).toFixed(4))) / 1000;
 
 /** Builds the stored amounts of one PO line. Throws RangeError on an input no valid line can have. */
 export function buildPOLine(input: POCaseLineInput | POPieceLineInput): POLineAmounts {

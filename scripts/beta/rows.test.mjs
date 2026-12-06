@@ -28,3 +28,18 @@ test("a good row resolves its path tokens; no block means no rows", () => {
   assert.equal(good[0].surface, "web");
   assert.deepEqual(parseRows("no block here"), []);
 });
+test("waitFor accepts exactly {text} or {role,name}; any other shape is refused", () => {
+  const v = (w) => validateRows([{ name: "w", path: "/x", steps: [{ waitFor: w }] }], SEED);
+  assert.doesNotThrow(() => v({ text: "Hi" }));
+  assert.doesNotThrow(() => v({ role: "dialog", name: "Edit" }));
+  for (const bad of [
+    { role: "dialog" },
+    { name: "Edit" },
+    { text: "Hi", role: "dialog", name: "Edit" },
+    { text: "Hi", exact: true },
+    { role: "dialog", name: "Edit", extra: 1 },
+    { text: 5 },
+    {},
+  ])
+    assert.throws(() => v(bad), /w/, JSON.stringify(bad));
+});
