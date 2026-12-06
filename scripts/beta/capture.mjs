@@ -23,8 +23,11 @@ export function loginTenant(env = {}) {
 /** First line of a setup error, with any credential value masked, so a setup failure is never silent. */
 export function setupError(err, secrets = []) {
   let m = String(err?.message ?? err).split("\n")[0];
-  // longest first (a short secret that prefixes a longer one must not split it), and each URL-encoded form too
-  const all = secrets.filter(Boolean).flatMap((s) => [s, encodeURIComponent(s)]);
+  // longest first (a short secret that prefixes a longer one must not split it), and each URL-encoded form too,
+  // including the form-encoded copy (URLSearchParams: space becomes "+")
+  const all = secrets
+    .filter(Boolean)
+    .flatMap((s) => [s, encodeURIComponent(s), new URLSearchParams({ k: s }).toString().slice(2)]);
   for (const s of [...new Set(all)].sort((a, b) => b.length - a.length)) m = m.split(s).join("***");
   return m.slice(0, 200);
 }

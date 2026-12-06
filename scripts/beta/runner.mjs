@@ -75,9 +75,13 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
             if (verb === "goto") await page.goto(arg);
             else if (verb === "click") await locate(page, "click", arg).click({ timeout: 15_000 });
             else if (verb === "fill") await locate(page, "fill", arg).fill(arg.value);
-            else if (verb === "waitFor")
-              await page.getByText(arg.text).first().waitFor({ timeout: 15_000 });
-            else if (verb === "press") await page.keyboard.press(arg);
+            else if (verb === "waitFor") {
+              // visible elements only: a hidden first match (a closed dialog, a sr-only copy) must not satisfy or stall the wait
+              const loc = arg.role
+                ? page.getByRole(arg.role, { name: arg.name })
+                : page.getByText(arg.text);
+              await loc.filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+            } else if (verb === "press") await page.keyboard.press(arg);
             note(verb, true, t);
           } catch {
             note(verb, false, t);

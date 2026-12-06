@@ -107,71 +107,108 @@ test("a setup failure names the cause and never carries the user or pass", async
   assert.doesNotMatch(raw, /Call log/);
 });
 
-test("secrets are masked longest-first (overlapping prefix) and URL-encoded", async () => {
-  const run1 = async (user, pass, msg) => {
-    const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
-    delete process.env.BETA_LOGIN_TENANT;
-    const page = {
-      on: () => {},
-      goto: async () => {
-        throw new Error(msg);
-      },
-      screenshot: async () => {},
-    };
-    const ch = {
-      launch: async () => ({
-        close: async () => {},
-        newContext: async () => ({ close: async () => {}, newPage: async () => page }),
-      }),
-    };
-    await run(
-      {
-        rows: [{ name: "r", path: "/x", steps: [] }],
-        outDir,
-        baseUrl: "http://localhost:3001",
-        slug: "e2e-routeflow",
-        user,
-        pass,
-      },
-      { chromium: ch },
-    );
-    return readFileSync(path.join(outDir, "flow.log"), "utf8");
+const run1 = async (user, pass, msg) => {
+  const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+  delete process.env.BETA_LOGIN_TENANT;
+  const page = {
+    on: () => {},
+    goto: async () => {
+      throw new Error(msg);
+    },
+    screenshot: async () => {},
   };
+  const ch = {
+    launch: async () => ({
+      close: async () => {},
+      newContext: async () => ({ close: async () => {}, newPage: async () => page }),
+    }),
+  };
+  await run(
+    {
+      rows: [{ name: "r", path: "/x", steps: [] }],
+      outDir,
+      baseUrl: "http://localhost:3001",
+      slug: "e2e-routeflow",
+      user,
+      pass,
+    },
+    { chromium: ch },
+  );
+  return readFileSync(path.join(outDir, "flow.log"), "utf8");
+};
+
+test("secrets are masked longest-first (overlapping prefix) and URL-encoded", async () => {
   const a = await run1("ab", "ab99", "bad ab / ab99");
   assert.match(a, /bad \*\*\* \/ \*\*\*"/);
   assert.doesNotMatch(a, /99/);
 });
 test("an encoded password is masked in the setup note", async () => {
-  const run1 = async (user, pass, msg) => {
-    const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
-    delete process.env.BETA_LOGIN_TENANT;
-    const page = {
-      on: () => {},
-      goto: async () => {
-        throw new Error(msg);
-      },
-      screenshot: async () => {},
-    };
-    const ch = {
-      launch: async () => ({
-        close: async () => {},
-        newContext: async () => ({ close: async () => {}, newPage: async () => page }),
-      }),
-    };
-    await run(
-      {
-        rows: [{ name: "r", path: "/x", steps: [] }],
-        outDir,
-        baseUrl: "http://localhost:3001",
-        slug: "e2e-routeflow",
-        user,
-        pass,
-      },
-      { chromium: ch },
-    );
-    return readFileSync(path.join(outDir, "flow.log"), "utf8");
-  };
   const b = await run1("u1", "p@ss word", "GET /x?pw=p%40ss%20word failed");
   assert.doesNotMatch(b, /p%40ss/);
   assert.match(b, /pw=\*\*\* failed/);
+});
+test("the form-encoded copy (space as +) is masked too", async () => {
+  const c = await run1("u1", "p@ss word", "POST body pw=p%40ss+word&u=u1 failed");
+  assert.doesNotMatch(c, /p%40ss/);
+  assert.match(c, /pw=\*\*\*&u=\*\*\* failed/);
+});
+
+// A page whose first text/role match is hidden and a later one is visible. Without a visible filter, .first() is the hidden one and waits out.
+const waitPage = (calls) => {
+  const els = [{ visible: false }, { visible: true }];
+  const loc = (kind, arg, onlyVisible) => ({
+    filter: (o) => loc(kind, arg, o?.visible === true),
+    first: () => ({
+      waitFor: async () => {
+        calls.push({ kind, arg, onlyVisible });
+        const el = onlyVisible ? els.find((e) => e.visible) : els[0];
+        if (!el.visible) throw new Error("hidden: timeout");
+      },
+    }),
+  });
+  const base = (l) => ({ fill: async () => {}, click: async () => {}, ...l });
+  return {
+    on: () => {},
+    goto: async () => {},
+    screenshot: async () => {},
+    getByLabel: () => base({}),
+    getByPlaceholder: () => base({}),
+    getByText: (t) => loc("text", t, false),
+    getByRole: (r, o) => (o?.name === "Sign in" ? base({}) : loc("role", { r, o }, false)),
+    waitForURL: async () => {},
+    keyboard: { press: async () => {} },
+  };
+};
+const waitRun = async (step) => {
+  const calls = [];
+  const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+  delete process.env.BETA_LOGIN_TENANT;
+  const ch = {
+    launch: async () => ({
+      close: async () => {},
+      newContext: async () => ({ close: async () => {}, newPage: async () => waitPage(calls) }),
+    }),
+  };
+  const r = await run(
+    {
+      rows: [{ name: "r", path: "/x", steps: [step] }],
+      outDir,
+      baseUrl: "http://localhost:3001",
+      slug: "e2e-routeflow",
+      user: USER,
+      pass: PASS,
+    },
+    { chromium: ch },
+  );
+  return { r, calls };
+};
+test("waitFor {text} waits on the visible match, not a hidden first one", async () => {
+  const { r, calls } = await waitRun({ waitFor: { text: "Saved" } });
+  assert.equal(r.failed, 0);
+  assert.equal(calls[0].kind, "text");
+});
+test("waitFor {role,name} uses getByRole and the visible match", async () => {
+  const { r, calls } = await waitRun({ waitFor: { role: "dialog", name: "Edit" } });
+  assert.equal(r.failed, 0);
+  assert.deepEqual(calls[0].arg, { r: "dialog", o: { name: "Edit" } });
 });
