@@ -7,6 +7,7 @@ import {
   creditRefusalOf,
   cutsOf,
   invoiceEditDecision,
+  wasReopenedAfterDelivery,
   invoiceStaffDetailFields,
   loadInvoiceEditInputs,
   readCorrectIssued,
@@ -295,6 +296,38 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     );
     expect(r.hasUnitLine).toBe(true);
   });
+  it.each<[string, string, Array<Record<string, unknown>>, boolean]>([
+    [
+      "reopened: back at CONFIRMED, delivered in full",
+      "CONFIRMED",
+      [{ qty: 5, deliveredQty: 5 }],
+      true,
+    ],
+    ["reopened then demoted to PENDING", "PENDING", [{ qty: 5, deliveredQty: 5 }], true],
+    ["part delivered, never reopened", "PARTIALLY_DELIVERED", [{ qty: 5, deliveredQty: 2 }], false],
+    [
+      "part delivered, the rest struck off",
+      "PARTIALLY_DELIVERED",
+      [
+        { qty: 4, deliveredQty: 4 },
+        { qty: 6, deliveredQty: 0, status: "CANCELLED" },
+      ],
+      false,
+    ],
+    ["every line at qty 0", "CONFIRMED", [{ qty: 0, deliveredQty: 0 }], false],
+    ["nothing delivered", "CONFIRMED", [{ qty: 5, deliveredQty: 0 }], false],
+    [
+      "a line short of its qty",
+      "CONFIRMED",
+      [
+        { qty: 5, deliveredQty: 5 },
+        { qty: 3, deliveredQty: 1 },
+      ],
+      false,
+    ],
+  ])("wasReopenedAfterDelivery: %s", (_n, status, lines, expected) => {
+    expect(wasReopenedAfterDelivery(status, lines)).toBe(expected);
+  });
 
   it("before delivery an order edit reaches the invoice only while it has no live payment row", async () => {
     const order = {
@@ -311,10 +344,15 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
       inv({ orderId: "o1" }),
     );
     expect(paid.orderReach).toBe("PART");
-    // W-1761: paid, and a line was already delivered, on an order that is no longer delivered: reopened after payment
+    // W-1761: the reopen rule is wasReopenedAfterDelivery (below); here, the loader asks it with the order's status
+    const reopenedOrder = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ orderNumber: "1001", deliveredAt: null, status: "CONFIRMED" }),
+    };
     const reopened = await loadInvoiceEditInputs(
       dbOf({
-        order,
+        order: reopenedOrder,
         orderItem: {
           findMany: jest.fn().mockResolvedValue([{ qty: "5.000", deliveredQty: "5.000" }]),
         },
@@ -323,18 +361,6 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
       inv({ orderId: "o1" }),
     );
     expect(reopened.orderReach).toBe("REOPENED");
-    // paid at the stop, part delivered, never reopened: a line is short of its qty, so the answer stays PART
-    const partDelivered = await loadInvoiceEditInputs(
-      dbOf({
-        order,
-        orderItem: {
-          findMany: jest.fn().mockResolvedValue([{ qty: "5.000", deliveredQty: "2.000" }]),
-        },
-        invoicePayment: { findMany: jest.fn().mockResolvedValue([{ status: "DRAFT" }]) },
-      }),
-      inv({ orderId: "o1" }),
-    );
-    expect(partDelivered.orderReach).toBe("PART");
     expect(
       invoiceEditDecision({
         ...(inv({ orderId: "o1" }) as any),

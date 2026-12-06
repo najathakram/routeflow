@@ -13,6 +13,7 @@ import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
 import { QTY_EPSILON, shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { isLiveDeliveredLine } from "../orders/delivered-line-lock";
 import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
@@ -385,10 +386,16 @@ export async function loadInvoiceEditInputs(
   if (inv.orderId) {
     const order = await db.order.findUnique({
       where: { id: inv.orderId },
-      select: { orderNumber: true, deliveredAt: true },
+      select: { orderNumber: true, deliveredAt: true, status: true },
     });
     orderNumber = order?.orderNumber ?? null;
-    orderReach = await orderReachOf(db, inv.orderId, !!order?.deliveredAt, payments.live);
+    orderReach = await orderReachOf(
+      db,
+      inv.orderId,
+      !!order?.deliveredAt,
+      payments.live,
+      order?.status,
+    );
   }
 
   return {
@@ -474,6 +481,28 @@ export async function creditByLineOf(
 }
 
 /**
+ * W-1761: "this order was delivered in full, then reopened" (the Reopen Order action, DELIVERED to CONFIRMED, and a
+ * later CONFIRMED to PENDING). The reopen clears only deliveredAt and keeps the delivered stamps
+ * (delivered-stamp.ts:23-24) and writes no row of its own, so the stamp is the signal: the order is back at CONFIRMED or
+ * PENDING (a PARTIALLY_DELIVERED order is not a reopen: the office may strike off or cut its undelivered rest,
+ * delivered-line-lock.ts:18-33), at least one live line shows delivered goods (`isLiveDeliveredLine`), and every
+ * counted line (qty above the epsilon, not cancelled) is still delivered in full. Known gap: a stop reopen recomputes
+ * deliveredQty from the route rows, so that order reads PART as before.
+ */
+export function wasReopenedAfterDelivery(
+  orderStatus: string | undefined,
+  lines: ReadonlyArray<{ qty?: unknown; deliveredQty?: unknown; status?: unknown }>,
+): boolean {
+  if (orderStatus !== "CONFIRMED" && orderStatus !== "PENDING") return false;
+  const counted = lines.filter((l) => l.status !== "CANCELLED" && Number(l.qty ?? 0) > QTY_EPSILON);
+  return (
+    counted.length > 0 &&
+    lines.some(isLiveDeliveredLine) &&
+    counted.every((l) => Number(l.deliveredQty ?? 0) >= Number(l.qty ?? 0) - QTY_EPSILON)
+  );
+}
+
+/**
  * SA-1508 section 6: an order edit provably reaches this invoice when, after delivery, the partition of the order's
  * lines to its invoices is clean and the order is fully invoiced (the R1 in-place restatement); before delivery, when
  * the invoice carries no live payment row (the B1372 revert set and the deposit lockstep). Otherwise it does not.
@@ -483,20 +512,16 @@ async function orderReachOf(
   orderId: string,
   delivered: boolean,
   livePayments: number,
+  orderStatus?: string,
 ): Promise<"REACHES" | "PART" | "REOPENED"> {
   if (!delivered) {
     if (livePayments === 0) return "REACHES";
-    // W-1761: a "Reopen order" (DELIVERED -> CONFIRMED) clears only deliveredAt; every line keeps its delivered stamp
-    // (delivered-stamp.ts:23-24), and the demotion writes no status row of its own (a reason line in the notes and a
-    // body-less HTTP audit row). So "was delivered in full, then reopened" is: every live line's deliveredQty still
-    // covers its qty. A part-delivered order that was never reopened has a line short of its qty, and stays PART.
-    const lines: Array<{ qty: unknown; deliveredQty: unknown }> = await db.orderItem.findMany({
-      where: { orderId, status: { not: "CANCELLED" } },
-      select: { qty: true, deliveredQty: true },
-    });
-    const reopened =
-      lines.length > 0 &&
-      lines.every((l) => Number(l.deliveredQty ?? 0) >= Number(l.qty ?? 0) - QTY_EPSILON);
+    const lines: Array<{ qty: unknown; deliveredQty: unknown; status?: unknown }> =
+      await db.orderItem.findMany({
+        where: { orderId },
+        select: { qty: true, deliveredQty: true, status: true },
+      });
+    const reopened = wasReopenedAfterDelivery(orderStatus, lines);
     return reopened ? "REOPENED" : "PART";
   }
   const plan = await loadResyncInputs(db, orderId);
