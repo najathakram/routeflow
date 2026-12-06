@@ -73,7 +73,7 @@ export function restatedTaxOf(
   kept: Pick<KeptLines, "keptRows" | "feeCount">,
   o: { discount: unknown; isTaxExempt: boolean; discountBase: DiscountTaxBase },
 ): number | null {
-  if (o.discountBase !== "PRE_TAX" || kept.feeCount === 0) return null;
+  if (!(o.discountBase === "PRE_TAX" && kept.feeCount > 0)) return null;
   const opts = {
     discount: 0,
     shipping: 0,
