@@ -265,7 +265,7 @@ export class InvoicePdfService {
     // the PDF payload so a customer-facing document respects it too.
     const { hideOriginalPrice } = layout;
     // Owner ruling 2026-11-04: the Per piece column's switch, read once per render. Absent = shown; only "true" hides.
-    const { hidePerPiece, hideAmountPaid, hideBalanceDue, hideSectionSubtotals } = layout; // R6a: the Paid / Balance Due lines
+    const { hidePerPiece, hideAmountPaid, hideBalanceDue, hideSectionSubtotals } = layout; // R6a: the Paid / Balance Due lines; W-1485: the section subtotal rows
 
     // W-1485 guard: the template plans the same sections; the service only logs, once, when the totals are held back.
     const sectionPlan = planPdfSections(

@@ -23,6 +23,7 @@ const ON = {
   hidePerPiece: false,
   hideAmountPaid: false,
   hideBalanceDue: false,
+  hideSectionSubtotals: false,
 };
 
 // Wired like the Invoicing tab: pending = the in-flight PATCH body while the save runs.
@@ -287,19 +288,14 @@ describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", 
   });
 });
 
-// W-1485 PR2c: the section subtotal switch, a hide* key like the rest (absent = shown, box checked).
+// W-1485 PR2c: the section subtotal switch exists in the api but grouping is not on yet, so the card hides the row.
+// Grouping PR-4 un-hides it in the same diff that turns grouping on.
 describe("InvoiceLayoutCard section subtotals switch", () => {
-  const NAME = "Show a subtotal under each category section";
-  it("starts checked, and unchecking PATCHes hideSectionSubtotals: true", async () => {
+  it("is not rendered until grouping ships", () => {
     renderWithProviders(<Harness />);
-    const box = screen.getByRole("checkbox", { name: NAME });
-    expect(box).toBeChecked();
-    await userEvent.click(box);
-    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
-    expect(mockPatch.mock.calls[0][1]).toEqual({ hideSectionSubtotals: true });
-  });
-  it("reads a stored true as unchecked", () => {
-    renderWithProviders(<Harness stored={{ ...ON, hideSectionSubtotals: true } as never} />);
-    expect(screen.getByRole("checkbox", { name: NAME })).not.toBeChecked();
+    expect(
+      screen.queryByRole("checkbox", { name: "Show a subtotal under each category section" }),
+    ).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Show barcodes on invoices" })).toBeInTheDocument();
   });
 });

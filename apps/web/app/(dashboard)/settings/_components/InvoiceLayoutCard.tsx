@@ -137,7 +137,8 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
         </p>
         <div className="grid gap-5 md:grid-cols-2">
           <div className="space-y-4">
-            {ROWS.map((row) => (
+            {/* W-1485 PR2c: hidden until grouping PR-4 ships; PR-4 un-hides it in the same diff that turns grouping on. */}
+            {ROWS.filter((row) => row.key !== "hideSectionSubtotals").map((row) => (
               <div
                 key={row.key}
                 className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4"
