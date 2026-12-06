@@ -17,6 +17,9 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { REPO_ROOT, registrySource } from "../lib/registry-root.mjs";
+// The id parsers and the PR-file fragment live in scripts/lib (bug-id-claims.mjs), shared with the mint in
+// `bugs.mjs file` (B1585), so the check here and the mint there read an open PR the same way.
+import { PR_FILES_NODES, addedIds, bugIdsIn } from "../lib/bug-id-claims.mjs";
 
 // Where the register's bug files sit in THIS repo, from the one module that knows (registry-root.mjs).
 // null once the register lives in its own clone (B1-c): then no PR here adds a bug file, and the check
@@ -24,13 +27,15 @@ import { REPO_ROOT, registrySource } from "../lib/registry-root.mjs";
 const SOURCE = registrySource();
 export const BUGS_DIR = SOURCE.repoDir === REPO_ROOT ? `${SOURCE.prefix}/bugs` : null;
 
-const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-
 /** The bug ids among these repo paths (files directly in `dir`), sorted and unique. */
-export const bugIds = (paths, dir = BUGS_DIR) => {
-  const re = new RegExp(`^${escapeRe(dir)}/(B\\d+)\\.md$`);
-  return [...new Set(paths.map((p) => re.exec(p)?.[1]).filter(Boolean))].sort();
-};
+export const bugIds = (paths, dir = BUGS_DIR) => bugIdsIn(paths, dir);
+
+const OPEN_PRS = `pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
+      pageInfo {
+        hasNextPage
+      }
+      ${PR_FILES_NODES}
+    }`;
 
 export const queryFor = (dir) => `query ($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -42,6 +47,16 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
       }
     }
     pullRequest(number: $number) {
+      headRefName
+      body
+      commits(last: 100) {
+        totalCount
+        nodes {
+          commit {
+            oid
+          }
+        }
+      }
       files(first: 100) {
         pageInfo {
           hasNextPage
@@ -52,32 +67,34 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
         }
       }
     }
-    pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-      pageInfo {
-        hasNextPage
-      }
-      nodes {
-        number
-        files(first: 100) {
-          pageInfo {
-            hasNextPage
-          }
-          nodes {
-            path
-            changeType
-          }
-        }
-      }
-    }
+    ${OPEN_PRS}
   }
 }`;
 export const QUERY = BUGS_DIR && queryFor(BUGS_DIR);
 
-const addedIds = (files, dir) =>
-  bugIds(
-    (files?.nodes ?? []).filter((f) => f.changeType === "ADDED").map((f) => f.path),
-    dir,
-  );
+// A merge-train PR (branch train/<name>) carries its members' commits, so each member it lists in its body
+// ("- #N @ <full sha>", the train tool's member line) is an older open PR adding the same ids. A listed PR is
+// skipped only when the line's sha is that PR's current head AND a commit this branch carries (R-1433): a typo'd
+// number, a member that moved since the train was cut, or the stale line of a member dropped on conflict skips
+// nothing. Master and every other open PR still count. Read only on a train/ branch.
+const TRAIN_MEMBER = /^- #(\d+) @ ([0-9a-f]{7,40})\b/gm;
+export function trainMembers(pr, openPrs = []) {
+  const skip = new Set();
+  const refused = [];
+  if (!(pr?.headRefName ?? "").startsWith("train/")) return { skip, refused, partial: false };
+  const carried = new Set((pr.commits?.nodes ?? []).map((n) => n.commit?.oid).filter(Boolean));
+  const partial = (pr.commits?.totalCount ?? 0) > carried.size;
+  for (const [, num, sha] of String(pr.body ?? "").matchAll(TRAIN_MEMBER)) {
+    const n = Number(num);
+    const open = openPrs.find((p) => p.number === n);
+    if (open && open.headRefOid !== sha)
+      refused.push(`#${n} @ ${sha.slice(0, 10)} is not its head`);
+    else if (!carried.has(sha))
+      refused.push(`#${n} @ ${sha.slice(0, 10)} is not carried by this branch`);
+    else skip.add(n);
+  }
+  return { skip, refused, partial };
+}
 
 /**
  * `changed`: this PR's changed paths from the local checkout (any status), used only to skip the query when no
@@ -123,11 +140,23 @@ export async function run({ env, changed, graphql, bugsDir = BUGS_DIR }) {
   const onMaster = new Set(
     (repo.object?.entries ?? []).map((e) => /^(B\d+)\.md$/.exec(e.name)?.[1]).filter(Boolean),
   );
+  const train = trainMembers(repo.pullRequest, repo.pullRequests.nodes);
+  const members = train.skip;
+  if (train.partial)
+    lines.push(
+      "::warning title=Bug ids::this train has more than 100 commits (only the last 100 are read); a member outside them is not skipped",
+    );
+  for (const why of train.refused)
+    lines.push(`::warning title=Bug ids::train member line ${why}; it is checked like any open PR`);
+  if (members.size)
+    lines.push(
+      `bug-id check: train members skipped: ${[...members].map((n) => `#${n}`).join(", ")}`,
+    );
   const collisions = [];
   for (const id of mine) {
     if (onMaster.has(id)) collisions.push(`${id} is already on master`);
     for (const p of repo.pullRequests.nodes)
-      if (p.number < number && addedIds(p.files, bugsDir).includes(id))
+      if (p.number < number && !members.has(p.number) && addedIds(p.files, bugsDir).includes(id))
         collisions.push(`${id} is also added by the older open PR #${p.number}`);
   }
   for (const c of collisions)

@@ -10,7 +10,7 @@ const f = (filename) => ({ filename, additions: 1, deletions: 0 });
 const LITE = [
   "## Design Gate (Lite) — C4 · 2026-11-30 · base 066cd99504",
   "- G1 Fit: pr-form check; scripts/ci/pr-form.mjs:58 reads the body heading only",
-  "- Area sweep: board FAILs for 7 days; none deferred",
+  "- Area sweep: board FAILs for 7 days; none deferred; Exists: scripts/ci/pr-form.mjs:58; Industry: Google design-doc alternatives considered",
   "- G2 Variation: none, CI only",
   "- G3 Replace-later: no conflict",
   "- G4 Class: one checker, check-gate.mjs; red: an invalid G8 passes today, fails after",

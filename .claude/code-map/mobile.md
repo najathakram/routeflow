@@ -70,3 +70,4 @@ in `useOpenPurchaseOrders` always return zero rows for that leg; `lib/api/buyer.
 | [mobile/landing-2026-11-29-w54.md](mobile/landing-2026-11-29-w54.md) | Window 54: regulated refusal plan on the payment screen, types mock codes |
 | [mobile/landing-2026-11-30-w55.md](mobile/landing-2026-11-30-w55.md) | Window 55: invoice category headings, customer due soon and terms, customer-scoped invoice list, product Sales card mirror |
 | [mobile/landing-2026-12-02-w57.md](mobile/landing-2026-12-02-w57.md) | Window 57: amount owed strip on new order, credit-limit guard on invoice send, refusal copy for refunds, types mock codes |
+| [mobile/landing-2026-12-05-w60.md](mobile/landing-2026-12-05-w60.md) | 2026-12-05: invoice list paid, overdue, sort and print (#4713), invoice totals on the shared formula (C-10), customer notes on a new invoice (C-5) |

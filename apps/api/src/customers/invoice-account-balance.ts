@@ -1,11 +1,12 @@
-import { isPaidAtSale, roundMoney } from "@routeflow/pricing";
+import { asOfText, isPaidAtSale, roundMoney } from "@routeflow/pricing";
 import type { InvoiceAccountRow } from "@routeflow/types";
 import type { PrismaService } from "../prisma/prisma.service";
 import { overdueCutoff, tenantTodayDay } from "../common/calendar-date";
-import { tenantTimeZone } from "../common/tenant-time-zone";
+import { FALLBACK_ZONE, tenantTimeZone } from "../common/tenant-time-zone";
 import { classifyInvoiceBalance } from "../invoices/invoice-balance-classify";
 import { OPEN_BALANCE_INVOICE_SELECT, OPEN_BALANCE_INVOICE_WHERE } from "./open-balance-basis";
 import { statementOutstandingAmount } from "./customer-statement";
+import { loadAvailableCredit } from "./available-credit";
 
 /**
  * SA-1197: the invoice's account block, the customer's open balance on the statement's own basis (S9: the same cents as
@@ -18,7 +19,7 @@ import { statementOutstandingAmount } from "./customer-statement";
  * - C3 clamped per invoice (`classifyInvoiceBalance`, `statementOutstandingAmount`): an overpaid invoice counts 0.
  * - C6/C7 one predicate: no block when the switch is off, there is no customer, the customer is the walk-in (or the model
  *   does not carry `isWalkIn` at all: fail closed), the sale was paid at the counter, or the invoice is VOID / WRITTEN_OFF.
- * - C8 nothing is read when the predicate fails. C9 every form carries the render day in the tenant's zone.
+ * - C8 nothing is read when the predicate fails. C9 every form carries the read instant (date, time, zone) in the tenant's zone.
  */
 
 /**
@@ -27,11 +28,13 @@ import { statementOutstandingAmount } from "./customer-statement";
  * invoice-account-balance.labels.spec.ts. Every word of the block lives here; no renderer carries one.
  */
 export const INVOICE_ACCOUNT_LABELS_API = {
-  heading: "Your account on {date}",
+  heading: "Customer account balance as of {asOf}",
   others: "Other unpaid invoices",
   thisInvoice: "This invoice",
   openBalance: "Open balance",
-  openBalanceOn: "Open balance on {date}",
+  openBalanceOn: "Open balance on {asOf}",
+  creditAvailable: "Credit available",
+  afterCredit: "Balance after credit",
 } as const;
 
 /** The plain result (C4): `{ show: false }` or the figures, never undefined, so "handed, nothing to show" is not "not handed". */
@@ -42,8 +45,14 @@ export type InvoiceAccountBalance =
       others: number;
       thisInvoice: number;
       openBalance: number;
-      /** The render day in the tenant's zone, YYYY-MM-DD. */
+      /** IF-4b account mode only: the statement's `creditAvailable` and `afterCredit` for this customer and instant. */
+      credit?: { available: number; afterCredit: number };
+      /** The read day in the tenant's zone, YYYY-MM-DD. */
       asOf: string;
+      /** SA-1209 D3: the instant this copy's balance was read (ISO), never the viewing time; a cached PDF keeps its own. */
+      asOfAt: string;
+      /** The tenant's zone the instant prints in. */
+      zone: string;
     };
 
 /** The fields of the printed model the block reads (the send snapshot, the PDF's own read, the detail read). */
@@ -82,40 +91,47 @@ export function accountBlockApplies(model: AccountModel, showAccountBalance: boo
 export async function readInvoiceAccountBalance(
   prisma: PrismaService,
   model: AccountModel,
-  layout: { showAccountBalance: boolean },
+  layout: { showAccountBalance: boolean; accountBalanceMode?: "owed" | "account" },
   now: Date = new Date(),
+  // R-32 L4: a caller that already read the tenant's zone (the invoice PDF reads it with the letterhead) hands it in, so
+  // a render reads the tenant's config once; absent, the reader resolves it from the ambient tenant as before.
+  knownZone?: string,
 ): Promise<InvoiceAccountBalance> {
   const customerId = model.customerId;
   if (!customerId || !accountBlockApplies(model, layout.showAccountBalance)) return { show: false };
-  const zone = await tenantTimeZone(prisma);
+  const zone = knownZone ?? (await tenantTimeZone(prisma));
   const otherOpen = await prisma.forTenant().invoice.findMany({
     where: { customerId, id: { not: model.id }, ...OPEN_BALANCE_INVOICE_WHERE },
     select: OPEN_BALANCE_INVOICE_SELECT,
   });
   const others = statementOutstandingAmount(otherOpen, zone, now);
-  // Q4: nothing prints when nothing else is owed, in both forms.
-  if (!(others > 0)) return { show: false };
+  const account = layout.accountBalanceMode === "account";
+  // Q4: in `owed` mode nothing prints when nothing else is owed. IF-4b `account` mode prints at zero and in credit.
+  if (!account && !(others > 0)) return { show: false };
   const thisInvoice = classifyInvoiceBalance(model, overdueCutoff(now, zone)).balanceDue;
+  const openBalance = roundMoney(others + thisInvoice);
+  // The statement's own figures: the same helper over the same notes and advances, and its `afterCredit` rule.
+  const credit = account
+    ? await loadAvailableCredit(prisma.forTenant() as never, customerId, now)
+    : null;
   return {
     show: true,
     others,
     thisInvoice,
-    openBalance: roundMoney(others + thisInvoice),
+    openBalance,
+    ...(credit
+      ? {
+          credit: {
+            available: credit.total,
+            afterCredit: Math.max(0, roundMoney(openBalance - credit.total)),
+          },
+        }
+      : {}),
     asOf: tenantTodayDay(zone, now),
+    asOfAt: now.toISOString(),
+    zone: zone ?? FALLBACK_ZONE,
   };
 }
-
-/** "Nov 20, 2026": the documents' own date style (the PDF's fmtDate), read from the tenant-zone calendar day. */
-export function accountAsOfText(day: string): string {
-  return new Date(`${day}T00:00:00.000Z`).toLocaleDateString("en-US", {
-    timeZone: "UTC",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-const withDate = (label: string, day: string) => label.replace("{date}", accountAsOfText(day));
 
 /**
  * C5: the ONE decision of what prints. `[]`, the full block, or (Balance Due hidden, Q6 (c)) the single
@@ -128,20 +144,31 @@ export function accountBlockRows(
 ): InvoiceAccountRow[] {
   if (!result.show) return [];
   const L = INVOICE_ACCOUNT_LABELS_API;
+  const asOf = asOfText(result.asOfAt, result.zone);
   if (opts.hideBalanceDue) {
     return [
       {
         kind: "openBalanceOn",
-        label: withDate(L.openBalanceOn, result.asOf),
+        label: L.openBalanceOn.replace("{asOf}", asOf),
         amount: result.openBalance,
       },
     ];
   }
   return [
-    { kind: "heading", label: withDate(L.heading, result.asOf), amount: null },
+    { kind: "heading", label: L.heading.replace("{asOf}", asOf), amount: null },
     { kind: "others", label: L.others, amount: result.others },
     { kind: "thisInvoice", label: L.thisInvoice, amount: result.thisInvoice },
     { kind: "openBalance", label: L.openBalance, amount: result.openBalance },
+    ...(result.credit
+      ? [
+          {
+            kind: "creditAvailable" as const,
+            label: L.creditAvailable,
+            amount: result.credit.available,
+          },
+          { kind: "afterCredit" as const, label: L.afterCredit, amount: result.credit.afterCredit },
+        ]
+      : []),
   ];
 }
 
@@ -149,7 +176,7 @@ export function accountBlockRows(
 export async function detailAccountBlock(
   prisma: PrismaService,
   model: AccountModel,
-  layout: { showAccountBalance: boolean },
+  layout: { showAccountBalance: boolean; accountBalanceMode?: "owed" | "account" },
 ): Promise<InvoiceAccountRow[]> {
   return accountBlockRows(await readInvoiceAccountBalance(prisma, model, layout), {
     hideBalanceDue: false,

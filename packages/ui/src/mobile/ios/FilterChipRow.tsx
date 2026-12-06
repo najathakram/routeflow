@@ -6,6 +6,8 @@ export interface FilterChip {
   label: string;
   /** Optional count rendered as " · N". */
   count?: number | string;
+  /** Optional accessible name (a screen reader says this instead of the label), e.g. "Sort by Newest". */
+  accessibilityLabel?: string;
 }
 
 export interface FilterChipRowProps {
@@ -36,6 +38,9 @@ export function FilterChipRow({
           <Pressable
             key={c.label}
             onPress={() => onChange(c.label)}
+            accessibilityRole="button"
+            accessibilityLabel={c.accessibilityLabel}
+            accessibilityState={{ selected: active }}
             style={[styles.chip, active ? styles.chipActive : styles.chipInactive]}
           >
             <Text style={[styles.label, active ? styles.labelActive : styles.labelInactive]}>

@@ -3,6 +3,8 @@ import {
   buildLadderView,
   customerLayerPrice,
   customerTierFor,
+  effectiveBuyerPrice,
+  getTierPrice,
   resolveUnitDefault,
   roundMoney,
   type CustomerLayerPrice,
@@ -14,6 +16,10 @@ import {
 } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { asLadderProduct } from "../products/line-units";
+import {
+  loadCustomerPriceHistory,
+  type CustomerPriceHistory,
+} from "./customer-price-history-query";
 
 /**
  * Units S19 (SA-796 / SA-799 / SA-811 / SA-811a): what billing reads behind `flag.units_prices_v2`, so the price the new
@@ -252,6 +258,28 @@ export interface CustomerPricing {
   ) => CustomerLayerPrice | null;
 }
 
+/**
+ * R-1126 (B1246): the price a buyer is shown and charged on a self-serve screen (catalog, dashboard tiles, cart check).
+ * The customer-layer price when there is one, else `effectiveBuyerPrice` over the tier price, the list price and the
+ * remembered sticky upsell (`history[product.id].stickyPrice`, from `OrdersService.getCustomerPriceHistory`). The ONE
+ * composition: `buyer-shown-price.spec.ts` fails on a new inline copy.
+ */
+export function buyerShownPrice(
+  layer: { price: number } | null | undefined,
+  product: { id: string; pricePerUnit?: unknown },
+  tier: number,
+  history: Record<string, { stickyPrice?: number | null } | undefined>,
+): number {
+  return (
+    layer?.price ??
+    effectiveBuyerPrice(
+      getTierPrice(product, tier),
+      Number(product.pricePerUnit),
+      history[product.id]?.stickyPrice ?? null,
+    )
+  );
+}
+
 type PricingSvc = {
   prisma: { forTenant(): any; getTenantId?(): string | null | undefined };
   entitlements: UnitsPricesV2Deps["entitlements"];
@@ -299,6 +327,20 @@ export async function customerPricing(
         ? v2.layer(product, cpMap.get(product.id) ?? defaultTier, ownUnit.get(product.id), label)
         : null,
   };
+}
+
+/**
+ * R-1126: the remembered prices every buyer screen reads (`history` for `buyerShownPrice`): the customer's price history
+ * without the customer-layer packs. `OrdersService.getCustomerPriceHistory` (catalog, checkout) and the dashboard tiles
+ * both read this one function, so their sticky prices cannot drift apart.
+ */
+export async function buyerRememberedPrices(
+  svc: PricingSvc,
+  customerId: string,
+): Promise<CustomerPriceHistory> {
+  const history = await loadCustomerPriceHistory(svc.prisma.forTenant(), customerId);
+  // S19 R3 (SA-811a): a pack in the customer layer pre-fills the resolver's price, never the last-given one.
+  return omitCustomerLayerHistory(svc, customerId, history);
 }
 
 /**

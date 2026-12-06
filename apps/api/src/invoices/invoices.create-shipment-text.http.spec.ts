@@ -7,6 +7,7 @@ import { RolesGuard } from "../auth/guards/roles.guard";
 import { InvoicesController } from "./invoices.controller";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
+import { UpdateFromOrderService } from "./update-from-order";
 import { CreateInvoiceDto } from "./dto/create-invoice.dto";
 import { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 
@@ -36,6 +37,7 @@ describe("POST /invoices: carrier / tracking text (controller level)", () => {
       providers: [
         { provide: InvoicesService, useValue: invoices },
         { provide: InvoicePdfService, useValue: {} },
+        { provide: UpdateFromOrderService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)

@@ -54,6 +54,7 @@ describe("readInvoiceLayout (T2)", () => {
       hideAmountPaid: false,
       hideBalanceDue: false,
       showAccountBalance: false,
+      accountBalanceMode: "owed",
     });
   });
 });

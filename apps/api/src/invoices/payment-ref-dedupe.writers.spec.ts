@@ -134,6 +134,7 @@ describe("row 498: payments dedupe on a normalised reference (no window), on SA-
     const raw = {
       $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...v: any[]) => {
         rawLog.push(sqlOf(strings));
+        if (sqlOf(strings).includes('"AdvancePayment"')) return [{ tenantId: tenant, balance: 0 }]; // W-1504 PR-3a audit reads
         if (!sqlOf(strings).includes('INSERT INTO "PaymentIdempotencyKey"')) return [];
         const [id, tenantId, key, scope, requestHash] = v;
         const all = [...ledger.keys, ...(stage?.keys ?? [])];

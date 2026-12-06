@@ -30,6 +30,7 @@ import {
   seatTicketName,
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
+  TICKET_STALE_MS,
   enterVerifySeat,
   heldSeatFromEnv,
   maxWaitMs,
@@ -57,6 +58,8 @@ const holderProcess = () => {
 };
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 const VERIFY_ENV = { npm_lifecycle_event: "verify" };
+/** Tests never read the real process table: no push to watch unless a test names one. */
+const NO_WATCH = () => ({ watch: [], how: "none" });
 
 /** A clock that moves only when the gate sleeps: deterministic waits. */
 const fakeClock = () => {
@@ -69,6 +72,7 @@ const enter = (dir, holderPid, extra = {}) => {
   const clock = fakeClock();
   const lines = [];
   const r = enterVerifySeat({
+    pushWatch: NO_WATCH,
     env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1", ...(extra.env ?? {}) },
     dir,
     holder: { pid: holderPid, branch: `chore/h-${holderPid}` },
@@ -103,6 +107,71 @@ test("a 4th concurrent verify waits with a line every 30 s naming the running on
   );
   assert.ok(lines[0].includes("3 of 3 in use"), lines[0]);
   assert.equal(readSeats(dir).length, 3, "the refused verify left no seat behind");
+});
+
+test("a raised cap reaches a verify already waiting: it takes the new seat without restarting (12-02, cap 4 -> 6)", () => {
+  // 12-02: limits.json went from verifyCap 4 to 6 while 5 pushes waited. Each had read the cap once at entry, so
+  // the queue head kept seeing "4 of 4" and never took seat 5 or 6, and every later waiter stood behind it.
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 1 }); // the machine is full at cap 1
+  const clock = fakeClock();
+  const lines = [];
+  let reads = 0;
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "5" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/raised" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    // limits.json is edited 2 minutes into the wait
+    capInfo: () => {
+      reads++;
+      return clock.now() - clock.start < 120_000
+        ? { cap: 1, source: "limits.json verifyCap", notes: [] }
+        : { cap: 2, source: "limits.json verifyCap", notes: [] };
+    },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, true, `the waiter must take the seat the raise opened:\n${lines.join("\n")}`);
+  assert.equal(r.cap, 2);
+  assert.ok(reads > 1, "the cap is read again while waiting");
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 1 -> 2/.test(l)),
+    `the change is logged:\n${lines.join("\n")}`,
+  );
+  assert.ok(clock.now() - clock.start < 180_000, "taken within a poll or two of the raise");
+  assert.equal(readSeats(dir).length, 2);
+});
+
+test("a lowered cap reaches a waiting verify too: it keeps waiting at the new cap and names it", () => {
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 2 });
+  enter(dir, holderProcess().pid, { cap: 2 }); // 2 running
+  const clock = fakeClock();
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/lowered" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () =>
+      clock.now() - clock.start < 20_000
+        ? { cap: 2, source: "limits.json verifyCap", notes: [] }
+        : { cap: 1, source: "limits.json verifyCap", notes: [] },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /cap 1, limits\.json verifyCap/);
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 2 -> 1/.test(l)),
+    lines.join("\n"),
+  );
+  assert.equal(readSeats(dir).length, 2);
 });
 
 test("a seat above the cap (the cap was lowered while it ran) still counts: 3 running at cap 3 means no 4th", () => {
@@ -323,6 +392,7 @@ test("the cap boundary, wherever the seats sit: cap-1 live seats leave one free,
 const enterAudited = (dir, holderPid, env, auditLog) => {
   const lines = [];
   const r = enterVerifySeat({
+    pushWatch: NO_WATCH,
     env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "0", ...env },
     dir,
     holder: { pid: holderPid, branch: "chore/audited" },
@@ -584,6 +654,7 @@ test("a verify started inside a heavy-slot hold is refused AT ONCE when the seat
   const clock = fakeClock();
   const lines = [];
   const r = enterVerifySeat({
+    pushWatch: NO_WATCH,
     env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "60" },
     dir,
     holder: { pid: holderProcess().pid, branch: "chore/inverted" },
@@ -607,6 +678,7 @@ test("a verify inside a heavy-slot hold still takes a FREE seat (only the wait i
   const dir = tmp("seats-");
   const clock = fakeClock();
   const r = enterVerifySeat({
+    pushWatch: NO_WATCH,
     env: { ...VERIFY_ENV },
     dir,
     holder: { pid: holderProcess().pid, branch: "chore/inverted-free" },
@@ -706,6 +778,26 @@ test("FIFO: a stale ticket (no heartbeat for over 2 min) does not block", () => 
   assert.equal(r.ok, true);
   assert.deepEqual(queueNames(dir), []);
   r.release();
+});
+
+// B1606 (12-03): a crash or reboot mid-write leaves a ticket full of NUL bytes. It never parses, so it was skipped
+// as "being written" and never removed: 8 such tickets sat in the PC queue after the 12-02 reboots.
+test("B1606: an unparsable ticket older than this boot or TICKET_STALE_MS is reaped; a fresh one is left alone", () => {
+  const dir = tmp("seats-fifo-");
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const nul = (name, mtimeMs) => {
+    const p = join(q, name);
+    writeFileSync(p, Buffer.alloc(118)); // what a crash leaves: the size of a ticket, all NUL bytes
+    utimesSync(p, new Date(mtimeMs), new Date(mtimeMs));
+  };
+  const now = Date.now();
+  const boot = now - 30_000; // this boot began 30 s ago
+  nul("000000000000001-1-preboot.json", now - 60_000); // before this boot, though under TICKET_STALE_MS old
+  nul("000000000000002-2-oldbeat.json", now - TICKET_STALE_MS - 60_000);
+  nul("000000000000003-3-writing.json", now); // a writer mid-write: never reaped
+  assert.deepEqual(readSeatQueue(dir, { now, boot }), []);
+  assert.deepEqual(queueNames(dir), ["000000000000003-3-writing.json"]);
 });
 
 test("priority: RF_HEAVY_SLOT_PRIORITY=high goes ahead of an older NORMAL waiter, FIFO behind an older HIGH one", () => {
@@ -908,6 +1000,7 @@ test("FIFO: a waiter queued past 2 min of wait lines keeps its place; a newer wa
   };
   const me = holderProcess();
   const r = enterVerifySeat({
+    pushWatch: NO_WATCH,
     env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "10" },
     dir,
     holder: { pid: me.pid, branch: "feat/older" },
@@ -933,6 +1026,7 @@ test("race: EPERM on the ONLY free seat waits and retries, then seats; the verif
   const clock = fakeClock();
   const lines = [];
   const r = enterVerifySeat({
+    pushWatch: NO_WATCH,
     env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
     dir,
     holder: { pid: holderProcess().pid, branch: "chore/race" },
@@ -978,6 +1072,7 @@ test("race: 6 real waiters on one freed seat, each with a forced EPERM: all seat
 let forced = 1;
 const fs = { ...SEAT_FS, mkdir: (p) => { if (forced-- > 0) throw Object.assign(new Error("EPERM forced"), { code: "EPERM" }); return SEAT_FS.mkdir(p); } };
 const r = enterVerifySeat({
+  pushWatch: () => ({ watch: [], how: "none" }),
   env: { npm_lifecycle_event: "verify", RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
   dir: process.argv[2],
   holder: { pid: process.pid, branch: "chore/race-" + process.pid },
@@ -1044,7 +1139,13 @@ const readJump = (dir, name) => JSON.parse(readFileSync(join(dir, SEAT_JUMP_DIR,
 const waitWithOthers = (
   dir,
   during,
-  { maxWaitMin = "2", me = holderProcess(), free = () => 64 * GB, floorBytes = 0 } = {},
+  {
+    maxWaitMin = "2",
+    me = holderProcess(),
+    free = () => 64 * GB,
+    floorBytes = 0,
+    pushWatch = NO_WATCH,
+  } = {},
 ) => {
   const clock = fakeClock();
   const lines = [];
@@ -1064,6 +1165,7 @@ const waitWithOthers = (
     floorInfo: () => ({ bytes: floorBytes, source: "test floor", notes: [] }),
     outerSlot: () => null,
     jitter: () => 0,
+    pushWatch,
   });
   return { r, lines, me, clock };
 };
@@ -1482,5 +1584,183 @@ test("REG-B1583 queued-earlier filter: a later priority ticket ahead from the fi
   assert.ok(
     waited >= 60_000 && waited < 70_000,
     `refused at the full minute (the later ticket's exit restarted nothing), not ${waited} ms`,
+  );
+});
+
+// Orphaned waiters (lead 12-02): stopping a backgrounded `git push` left its pre-push verify queued, holding a
+// ticket. The ticket's own pid (the npm script shell) stays alive in an orphan, so only the push itself tells.
+const { pushWatchFor, pushGone, parseCimProcesses, parsePsProcesses, listProcesses, WINDOW_MS } =
+  await import("./lib/push-watch.mjs");
+/** A pid that has exited. */
+const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+/** Kill a test process and wait (real time) until the pid reads dead. */
+const killNow = (c) => {
+  c.kill();
+  const until = Date.now() + 10_000;
+  while (pidAlive(c.pid) && Date.now() < until);
+};
+
+test("REG-B1588 a waiter whose git push is gone drops its ticket and stops (a stopped background push)", () => {
+  const dir = tmp("seats-orphan-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const git = holderProcess(); // stands in for the `git push` that started this verify
+  let watchedInTicket = null;
+  let killedAt = null;
+  const { r, clock, me } = waitWithOthers(
+    dir,
+    (t, c) => {
+      if (killedAt) return;
+      const mine = readSeatQueue(dir).find((q) => q.pid !== held.me?.pid && Array.isArray(q.watch));
+      if (mine) watchedInTicket = mine.watch;
+      if (t - c.start >= 30_000) {
+        killNow(git); // TaskStop: the push dies, the hook's npm shell (the ticket pid) lives on
+        killedAt = t;
+      }
+    },
+    { pushWatch: () => ({ watch: [{ pid: git.pid, createdMs: Date.now() }], how: "window" }) },
+  );
+  assert.equal(r.ok, false);
+  assert.equal(r.code, SEAT_TIMEOUT_EXIT_CODE);
+  assert.match(r.reason, /git push .*is gone/);
+  assert.match(r.reason, new RegExp(String(git.pid)));
+  const stopped = clock.now() - killedAt;
+  assert.ok(
+    stopped < 5_000,
+    `stopped on the next poll after the push died, not ${stopped} ms later`,
+  );
+  assert.deepEqual(
+    (watchedInTicket ?? []).map((w) => w.pid),
+    [git.pid],
+    "the ticket names the push it watches, so other waiters can reap it",
+  );
+  assert.equal(
+    readSeatQueue(dir).filter((q) => q.pid === me.pid).length,
+    0,
+    "the orphan's ticket is gone",
+  );
+});
+
+test("REG-B1588 a waiter whose git push is alive keeps waiting", () => {
+  const dir = tmp("seats-orphan-live-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const git = holderProcess();
+  const { r, clock } = waitWithOthers(dir, () => {}, {
+    maxWaitMin: "1",
+    pushWatch: () => ({ watch: [{ pid: git.pid }], how: "window" }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /no move in the seat queue/);
+  assert.ok(clock.now() - clock.start >= 60_000, "the normal no-progress refusal, not a stop");
+});
+
+test("REG-B1588 the queue reaps a ticket whose watched pushes are all gone, though its own pid lives", () => {
+  const dir = tmp("seats-orphan-sweep-");
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const shell = holderProcess(); // the orphaned npm script shell: alive
+  const live = holderProcess();
+  const now = Date.now();
+  const write = (rand, watch) => {
+    const name = seatTicketName(now, shell.pid, rand);
+    const t = { pid: shell.pid, branch: "feat/x", at: now, heartbeatAt: now, bootAt: bootStamp() };
+    writeFileSync(join(q, name), JSON.stringify(watch ? { ...t, watch } : t));
+    return name;
+  };
+  const orphan = write("orphan1", [{ pid: deadPid() }, { pid: deadPid() }]);
+  const oneLive = write("onelive", [{ pid: deadPid() }, { pid: live.pid }]);
+  const noWatch = write("nowatch", null);
+  const names = readSeatQueue(dir, { now }).map((t) => t.name);
+  assert.ok(!names.includes(orphan), "every watched push gone: reaped");
+  assert.ok(!existsSync(join(q, orphan)), "the orphan's file is removed");
+  assert.ok(names.includes(oneLive), "one watched push alive: kept (two pushes in one window)");
+  assert.ok(names.includes(noWatch), "no watch (a hand-run verify, or an older tree): kept");
+});
+
+test("push-watch: the hook's push is found through a husky hop, exactly through a plain hook, never for a hand-run verify", () => {
+  const T = 1_800_000_000_000;
+  const proc = (pid, ppid, name, cmd, createdMs = T - 60_000) => ({
+    pid,
+    ppid,
+    name,
+    cmd,
+    createdMs,
+  });
+  const pushA = proc(50, 40, "git.exe", "git.exe push -u origin feat/a", T - 1_000);
+  const pushB = proc(51, 41, "git.exe", "git.exe push origin feat/b", T - 4_000);
+  const old = proc(52, 42, "git.exe", "git.exe push origin feat/old", T - WINDOW_MS - 1);
+  const fetch = proc(53, 43, "git.exe", "git.exe fetch origin", T - 500);
+  const husky = [
+    proc(100, 101, "cmd.exe", "cmd /d /s /c node scripts/verify-chain.mjs"),
+    proc(101, 102, "node.exe", "npm run verify"),
+    proc(102, 999, "sh.exe", "sh.exe -e .husky/pre-push origin https://x", T), // 999: the MSYS hop, gone
+  ];
+  assert.deepEqual(pushWatchFor({ startPid: 100, processes: [...husky, pushA, old, fetch] }), {
+    watch: [{ pid: 50, createdMs: T - 1_000 }],
+    how: "window",
+  });
+  assert.deepEqual(
+    pushWatchFor({ startPid: 100, processes: [...husky, pushA, pushB] }).watch.map((w) => w.pid),
+    [50, 51],
+    "two pushes inside the window: both watched",
+  );
+  const plain = [
+    proc(200, 201, "node", "node verify"),
+    proc(201, 202, "sh", "sh .git/hooks/pre-push origin"),
+    proc(202, 1, "git", "git push origin feat/c"),
+  ];
+  assert.deepEqual(pushWatchFor({ startPid: 200, processes: [...plain, pushA] }), {
+    watch: [{ pid: 202, createdMs: T - 60_000 }],
+    how: "parent",
+  });
+  const byHand = [
+    proc(300, 301, "node.exe", "npm run verify"),
+    proc(301, 999, "bash.exe", "bash", T),
+  ];
+  assert.deepEqual(pushWatchFor({ startPid: 300, processes: [...byHand, pushA] }), {
+    watch: [],
+    how: "none",
+  });
+  assert.deepEqual(pushWatchFor({ startPid: 400, processes: [] }), { watch: [], how: "none" });
+});
+
+test("push-watch: pushGone only when there is a watch and every pid is dead", () => {
+  const alive = (pid) => pid === 7;
+  assert.equal(pushGone([], alive), false);
+  assert.equal(pushGone(undefined, alive), false);
+  assert.equal(pushGone([{ pid: 5 }, { pid: 6 }], alive), true);
+  assert.equal(pushGone([{ pid: 5 }, { pid: 7 }], alive), false);
+});
+
+test("push-watch: the CIM and ps tables parse, and a failed read watches nothing", () => {
+  const cim = JSON.stringify([
+    { ProcessId: 9, ParentProcessId: 8, Name: "git.exe", CommandLine: "git push", c: 1_000 },
+    { ProcessId: 8, ParentProcessId: 0, Name: "System", CommandLine: null, c: 5 },
+  ]);
+  assert.deepEqual(parseCimProcesses(cim)[0], {
+    pid: 9,
+    ppid: 8,
+    name: "git.exe",
+    cmd: "git push",
+    createdMs: 1_000,
+  });
+  assert.equal(parseCimProcesses(JSON.stringify({ ProcessId: 1, ParentProcessId: 0 })).length, 1);
+  const ps = parsePsProcesses(
+    "  42    1 1-02:03:04 git  git push origin x\n  43   42      05:06 sh   sh .husky/pre-push\n",
+    10_000_000_000,
+  );
+  assert.deepEqual(
+    ps.map((p) => [p.pid, p.ppid, p.name, p.cmd, p.createdMs]),
+    [
+      [42, 1, "git", "git push origin x", 10_000_000_000 - (86_400 + 7_384) * 1_000],
+      [43, 42, "sh", "sh .husky/pre-push", 10_000_000_000 - 306_000],
+    ],
+  );
+  const failing = () => ({ status: 1, stdout: "" });
+  assert.deepEqual(listProcesses({ platform: "win32", run: failing }), []);
+  assert.deepEqual(
+    listProcesses({ platform: "linux", run: () => ({ error: new Error("x") }) }),
+    [],
   );
 });

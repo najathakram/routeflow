@@ -54,6 +54,11 @@ const HOOKED: Record<string, { writes: number; syncs: number; via: string }> = {
 
 /** Files whose product writes can never set `Product.category` (one-line reason each). */
 const EXEMPT: Record<string, { writes: number; reason: string }> = {
+  "products/pack-rematerialize.ts": {
+    writes: 1,
+    reason:
+      "W-930 slice 6: writes the five pack price columns, packAuto and priceRevision only; never category",
+  },
   "products/product-price-write.service.ts": {
     writes: 1,
     reason: "writes the five pack price columns, packAuto and priceRevision only; never category",

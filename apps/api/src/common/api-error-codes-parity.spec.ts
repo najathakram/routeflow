@@ -195,7 +195,6 @@ const CONSUMER_ALLOWLIST: Record<string, string[]> = {
     "PO_LOT_PARTIALLY_CONSUMED",
   ],
   "apps/web/app/(dashboard)/invoices/[id]/page.tsx": ["EMAIL_NOT_CONFIGURED", "EMAIL_SEND_FAILED"],
-  "apps/web/app/(dashboard)/invoices/new/page.tsx": ["REGULATED_AUTH_REQUIRED"],
   "apps/web/app/(dashboard)/orders/[id]/page.tsx": [
     "CHANGE_REQUEST_ALREADY_RESOLVED",
     "CHANGE_WINDOW_CLOSED",
@@ -236,7 +235,7 @@ const CONSUMER_ALLOWLIST: Record<string, string[]> = {
   "apps/web/lib/po-bill-refusal.ts": ["BILL_EXCEEDS_PO"],
   "apps/web/lib/scan-po-lock.ts": ["PLAN_GATE"],
 };
-const CONSUMER_ALLOWLIST_TOTAL = 71;
+const CONSUMER_ALLOWLIST_TOTAL = 70;
 
 /**
  * B987-D: literals in packages/ that keep a literal because a value import of `@routeflow/types` is ruled out there (a hard runtime constraint for pricing, a build CONVENTION for returns).

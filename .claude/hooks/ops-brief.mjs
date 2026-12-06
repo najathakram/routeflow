@@ -172,7 +172,9 @@ export function briefFor(payload, env, now, deps) {
     // The brief just listed the unread comments, so the next prompt does not print them again.
     const shown = unreadForMe(state, inboxSeen, new Set()).map((x) => x.comment.id);
     writeJson(markerFile, markerOf(shown));
-    return { text: stripControl(text), refresh: true };
+    // A builder or reviewer lane gets the compact start; the lead lane keeps the full brief.
+    const lean = deps.laneRole?.isLeanRole(env);
+    return { text: stripControl(lean ? deps.laneRole.leanBrief(text) : text), refresh: true };
   }
 
   if (mode === "UserPromptSubmit") {
@@ -248,6 +250,7 @@ async function main() {
     brief: await import(lib("brief.mjs")),
     turn: await import(lib("turn-actions.mjs")),
     inbox: await import(lib("inbox.mjs")),
+    laneRole: await import(new URL("./lib/lane-role.mjs", import.meta.url).href),
     identity: await import(lib("identity.mjs")),
     machine: "",
   };

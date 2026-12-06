@@ -46,6 +46,7 @@ import {
   wholeIn,
 } from "./machine-limits.mjs";
 import { bootStamp, pidAlive, sleepSync } from "./mkdir-lock.mjs";
+import { listProcesses, pushGone, pushWatchFor } from "./push-watch.mjs";
 import { PRIORITY_AGE_CAP_MS, heldSlotFor } from "./heavy-slot.mjs";
 
 export const SEAT_PREFIX = "verify-seat-";
@@ -222,13 +223,25 @@ export function readSeatQueue(
     try {
       t = JSON.parse(readFileSync(file, "utf8"));
     } catch {
-      continue; // being written (or broken): not counted; a crashed writer's pid check reaps nothing here
+      // Being written, or broken: not counted. A crash or reboot mid-write leaves a ticket of NUL bytes that never
+      // parses (B1606), so one last written before this boot or over TICKET_STALE_MS ago is reaped; a live writer
+      // rewrites its ticket every 30 s, so its mtime is always fresh.
+      let mtimeMs = null;
+      try {
+        mtimeMs = statSync(file).mtimeMs;
+      } catch {
+        continue; // gone already
+      }
+      if (mtimeMs < boot - 5000 || now - mtimeMs > TICKET_STALE_MS) quietRm(file);
+      continue;
     }
     const stale =
       !t ||
       typeof t.pid !== "number" ||
       (typeof t.bootAt === "number" && Math.abs(t.bootAt - boot) > 5000) ||
       alive(t.pid, t.bootAt) === false ||
+      // An orphan's own pid (its npm script shell) lives on after its push is stopped (push-watch.mjs).
+      pushGone(t.watch, (pid) => alive(pid, t.bootAt)) ||
       now - (t.heartbeatAt ?? t.at ?? 0) > TICKET_STALE_MS;
     if (stale) quietRm(file);
     else live.push({ ...t, name });
@@ -529,6 +542,8 @@ export function enterVerifySeat({
   fs = SEAT_FS,
   // Waiters woken by the same freed seat must not retry in lockstep (the 10:05Z EPERM burst): up to half a poll.
   jitter = () => Math.floor(Math.random() * (pollMs / 2)),
+  // The `git push` that started this verify ({ watch, how }, push-watch.mjs). Read once, at the first wait.
+  pushWatch = () => pushWatchFor({ startPid: holder.pid, processes: listProcesses() }),
 } = {}) {
   if (!needsSeat(env)) {
     const skipped = env.CI
@@ -555,8 +570,13 @@ export function enterVerifySeat({
       release: () => {},
     };
   if (parent) log(parent.note);
-  const { cap, source: capSource, notes: capNotes } = capInfo();
-  for (const n of capNotes) log(`verify-cap: note: ${n}; the cap comes from the next source.`);
+  // The cap is read again on every pass of the wait (below): a waiter that read it once kept the old cap for its
+  // whole wait. 12-02: limits.json went from 4 to 6 seats while the queue head waited; it saw "4 of 4" and never
+  // took seat 5 or 6, and every later waiter stood behind it.
+  const firstCap = capInfo();
+  let { cap, source: capSource } = firstCap;
+  for (const n of firstCap.notes)
+    log(`verify-cap: note: ${n}; the cap comes from the next source.`);
   const start = now();
   // The seat wait is a NO-PROGRESS timeout (lead 2026-12-02): it ends only when this waiter's place in the queue
   // has not improved for the whole wait. A fixed deadline from enqueue refused every waiter past about position 5
@@ -578,6 +598,9 @@ export function enterVerifySeat({
   const ticketName = seatTicketName(enqueuedAt, holder.pid, randomUUID().slice(0, 8));
   const ticketPath = path.join(qdir, ticketName);
   const priority = env.RF_HEAVY_SLOT_PRIORITY === "high" ? { priority: "high" } : {};
+  // Filled at the first wait (a seat free at once never reads the process table): the push this verify serves.
+  let watch = [];
+  let watchRead = false;
   const beat = () =>
     writeFileSync(
       ticketPath,
@@ -588,6 +611,7 @@ export function enterVerifySeat({
         heartbeatAt: now(),
         bootAt: boot,
         ...priority,
+        ...(watch.length ? { watch } : {}),
       }),
     );
   mkdirSync(qdir, { recursive: true });
@@ -642,7 +666,14 @@ export function enterVerifySeat({
   };
 
   let got;
-  for (;;) {
+  const rereadCap = () => {
+    const next = capInfo();
+    if (next.cap !== cap)
+      log(`verify-cap: cap changed while waiting: ${cap} -> ${next.cap} (${next.source}).`);
+    ({ cap, source: capSource } = next);
+  };
+  for (let pass = 0; ; pass++) {
+    if (pass) rereadCap();
     try {
       // The seat records its queue ticket, so a waiter can tell a FIFO holder from one that never queued.
       got = trySeat({
@@ -676,6 +707,25 @@ export function enterVerifySeat({
           `(pid ${outer.pid}) and no verify seat is free for it (cap ${cap}, ${capSource}): ${running}${ahead}. Waiting would ` +
           "keep that slot idle while the seat holders queue for it. Push with a bare `git push` (the pre-push " +
           `verify takes its own seat, then its own slot). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
+      };
+    }
+    if (!watchRead) {
+      watchRead = true;
+      try {
+        watch = pushWatch().watch ?? [];
+      } catch {
+        watch = []; // never block a verify on the process table
+      }
+      if (watch.length) beat();
+    }
+    if (pushGone(watch, (pid) => alive(pid, boot))) {
+      dropTicket();
+      return {
+        ok: false,
+        code: SEAT_TIMEOUT_EXIT_CODE,
+        reason:
+          `verify-cap: STOPPED: the git push this verify was started for is gone (pid ${watch.map((w) => w.pid).join(", ")}), ` +
+          `so its queue ticket is dropped after ${waited()} s. Nothing was pushed. Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
       };
     }
     const { rank, total, earlierAhead } = position();

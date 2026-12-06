@@ -155,6 +155,8 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
       doNotFake: ["nextTick", "setImmediate", "queueMicrotask"],
     });
   const CHICAGO = "America/Chicago"; // CDT (UTC-5) on 2026-10-01
+  // W-1487: a post-issue due-date change is admin-only (isAdminInTenant), so the F1 PATCH runs as one.
+  const ADMIN = { sub: "u-admin", role: "TENANT_ADMIN" };
   const tenantZone = (tz: string | null) => {
     jest.spyOn(prisma, "getTenantId").mockReturnValue("test-tenant");
     prisma.tenantConfig.findUnique.mockResolvedValue(
@@ -176,7 +178,7 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
       tenantZone(CHICAGO);
       prisma.invoice.findUnique.mockResolvedValue(sent);
       prisma.invoice.update.mockResolvedValue({ id: sent.id });
-      await service.updateTerms(sent.id, { dueDate: "2026-10-01" });
+      await service.updateTerms(sent.id, { dueDate: "2026-10-01" }, ADMIN);
       return prisma.invoice.update.mock.calls[0][0].data.status;
     };
 
@@ -193,7 +195,7 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
       tenantZone(null);
       prisma.invoice.findUnique.mockResolvedValue(sent);
       prisma.invoice.update.mockResolvedValue({ id: sent.id });
-      await service.updateTerms(sent.id, { dueDate: "2026-10-01" });
+      await service.updateTerms(sent.id, { dueDate: "2026-10-01" }, ADMIN);
       expect(prisma.invoice.update.mock.calls[0][0].data.status).toBe(InvoiceStatus.OVERDUE);
     });
   });
@@ -388,12 +390,20 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
   it("every persisted-status writer passes the tenant zone (the required parameter, counted)", () => {
     const read = (rel: string) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
     const calls = (src: string) => src.match(/statusFromPayments\(/g)?.length ?? 0;
-    // 8 writers + the injected price-adjustment dep in invoices.service (voidPayment's writer moved verbatim
+    // 7 writers + the injected price-adjustment dep in invoices.service (deletePayment voids through payment-void-tx.ts
+    // since W-1503 H-3; voidPayment's writer moved verbatim
     // to payment-void-tx.ts, SA-762r, counted next; updateTerms' writer moved verbatim to
     // invoice-terms-edit.ts, SA-1508, counted after it; the standalone writer moved verbatim to
     // standalone-payment-writer.ts, W-1471 A0, counted after that); in credit notes the 3 settlement writers + #2536's
     // voidPreview (a read-only preview of the status after a void).
-    expect(calls(read("invoices/invoices.service.ts"))).toBe(9);
+    // W-1503 A4: the delivery cash writer moved to delivery-payment-writer.ts (counted below). Hygiene C1b: the other
+    // payment write bodies moved to invoice-payments.ts and took 3 of the service's 7 calls (4 + 3 + 1 = master's 7 + 1).
+    expect(calls(read("invoices/invoices.service.ts"))).toBe(4);
+    expect(calls(read("invoices/invoice-payments.ts"))).toBe(3);
+    expect(calls(read("invoices/delivery-payment-writer.ts"))).toBe(1);
+    expect(read("invoices/delivery-payment-writer.ts")).toMatch(
+      /statusFromPayments\([\s\S]*?\btz,/,
+    );
     expect(calls(read("invoices/payment-void-tx.ts"))).toBe(1);
     expect(calls(read("invoices/invoice-terms-edit.ts"))).toBe(1);
     expect(read("invoices/invoice-terms-edit.ts")).toMatch(
@@ -409,7 +419,9 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
     expect(calls(read("credit-notes/credit-notes.service.ts"))).toBe(4);
     for (const rel of [
       "invoices/invoices.service.ts",
+      "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts
       "invoices/standalone-payment-writer.ts",
+      "invoices/delivery-payment-writer.ts",
       "credit-notes/credit-notes.service.ts",
     ])
       expect(read(rel)).not.toMatch(/recomputeStatus\(/);

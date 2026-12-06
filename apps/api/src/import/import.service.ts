@@ -56,6 +56,14 @@ import { parseImportMoney, parseImportNumber } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
 import { ImportEntityType, InvoiceStatus, UserRole } from "@prisma/client";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
+import {
+  PRICE_PACK_CHANGED_WARNING,
+  isPackAnchoredPrice,
+  packChangedSinceExport,
+  splitReadOnlyColumns,
+} from "./product-export-round-trip";
+import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
+import * as ladder from "./import-price-ladder";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -126,13 +134,9 @@ import {
   type ImportRestrictedLine,
 } from "./import-restriction-marker";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { costAbovePiecePrice } from "../products/pack-intro-cost-check";
-import {
-  PACK_COST_ABOVE_PIECE_WARNING,
-  packCostAbovePieceCount,
-  withImportPackReading,
-} from "./import-pack-reading";
+import { packCostAbovePieceCount, withImportPackReading } from "./import-pack-reading";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
+import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
 import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { skipDeniedGatedColumns } from "./import-gated-columns";
@@ -1607,6 +1611,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: existing.id },
                 data: { status, dueDate, paidAt },
@@ -1699,6 +1706,9 @@ export class ImportService {
                 (await hasOpenReviewBlock(tx, locked.orderId, locked.tenantId ?? undefined))
               )
                 throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
+              if (await importSyncOutOfStep(tx, locked, status))
+                // B1659 F-7: a file never issues a DRAFT out of step
+                throw new ImportRowRefused(IMPORT_OUT_OF_STEP_REASON);
               await tx.invoice.update({
                 where: { id: prior.id },
                 data: { status, dueDate, paidAt },
@@ -2652,7 +2662,10 @@ export class ImportService {
     const errors: string[] = [];
     const rowPlans: ImportRowPlan[] = [];
     const skippedRows: { row: number; label: string; reason: string }[] = [];
-    const warnings: string[] = [];
+    // B1567 PR-3 (Q5-O2): the export's read-only columns are named once, never as unknown.
+    const { unknownColumns, readOnlyWarning } = splitReadOnlyColumns(resolved.unknownColumns);
+    const warnings: string[] = readOnlyWarning ? [readOnlyWarning] : [];
+    const priceAnchored = isPackAnchoredPrice(resolved.byField.pricePerUnit);
     let packCostAbovePiece = 0;
 
     // Parse every row up front so an in-file name-ambiguity pre-scan can run before matching.
@@ -2699,7 +2712,7 @@ export class ImportService {
         rows: [],
         skippedRows: [],
         warnings: [],
-        unknownColumns: resolved.unknownColumns,
+        unknownColumns,
         skippedColumns,
         dryRun: false,
         queued: { jobId, rows: famCellCount },
@@ -2777,6 +2790,8 @@ export class ImportService {
     const claimedKeys = new Map<string, number>();
     const claimedNames = new Map<string, { row: number; sku: string | null }>();
     const claimedProductIds = new Map<string, number>();
+    const catalog = productsImportCatalog(this.prisma);
+    const familyTiers = new Map<string, Record<string, unknown> | null>(); // B1580: a family's tiers, read once
     // new families this file creates, by lower-cased name: the name is claimed once, for the family's own rows
     const claimedFamilies = new Set<string>();
     let anyWrite = false;
@@ -2879,12 +2894,10 @@ export class ImportService {
 
         for (const k of rowKeys) claimedKeys.set(k, rowNumber);
 
-        // Matching: exact trimmed SKU → exact barcode → normalized name.
-        // SKU and barcode are unique per tenant as stored (case-sensitive), so they match exactly.
+        // B1567 PR-3 (C10): Product ID, then SKU / barcode (case-insensitive), then name, on the one resolver
+        // (products-import-match.ts). SA-823: a Family row was matched in the planner (a name never regroups).
         let existing: any = null;
-        // SA-823: a Family row was matched by id / SKU / barcode in the planner (a name never regroups); a Product ID
-        // cell is the strongest key on any row. Either way the SKU / barcode / name fallbacks below are bypassed.
-        let keyMatched = false;
+        let keep = { keepName: false, keepSku: false };
         if (fam) {
           if (fam.skip !== undefined) {
             skipRow(fam.skip);
@@ -2902,58 +2915,28 @@ export class ImportService {
             claimedFamilies.add(familyKey);
           }
           existing = fam.existing;
-          keyMatched = true;
-        } else if (famCell.id) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { id: famCell.id } });
-          if (!existing) {
-            skipRow(
-              "That Product ID isn't in this business. Check the Product ID column, or use the SKU.",
-            );
-            continue;
-          }
-          keyMatched = true;
-        }
-        if (!keyMatched && sku) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { sku } });
-        }
-        if (!keyMatched && !existing && barcode) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { barcode } });
-          // W1 (mirrors I1): the row's SKU missed, and the product its barcode found carries a
-          // DIFFERENT SKU — rewriting it would be an identity change, never an import update.
-          if (existing && sku && existing.sku && existing.sku !== sku) {
-            skipRow(
-              "SKU differs from the product matched by barcode; change SKUs in the product editor",
-            );
-            continue;
-          }
-        }
-        if (!keyMatched && !existing && name) {
-          const claimedName = claimedNames.get(normalizeNameKey(name));
-          if (claimedName) {
-            if (sku && claimedName.sku && claimedName.sku !== sku) {
-              skipRow(`SKU ${sku} not found; name matches a product with SKU ${claimedName.sku}`);
-            } else {
-              skipRow(`duplicate of row ${claimedName.row}`);
+        } else {
+          let found = matchByKeys(await catalog(), { id: famCell.id, sku, barcode });
+          if (found.kind === "none" && name) {
+            const claimedName = claimedNames.get(normalizeNameKey(name));
+            if (claimedName) {
+              if (sku && claimedName.sku && claimedName.sku !== sku) {
+                skipRow(`SKU ${sku} not found; name matches a product with SKU ${claimedName.sku}`);
+              } else {
+                skipRow(`duplicate of row ${claimedName.row}`);
+              }
+              continue;
             }
+            found = matchByName(await catalog(), name, sku);
+          }
+          if (found.kind === "skip") {
+            skipRow(found.reason);
             continue;
           }
-          // A name is only a key when exactly one product carries it (variants can share one).
-          const byName = await this.prisma.forTenant().product.findMany({
-            where: { name: { equals: name, mode: "insensitive" } },
-            take: 2,
-          });
-          if (byName.length > 1) {
-            skipRow(`ambiguous name (${byName.length}+ products match)`);
-            continue;
+          if (found.kind === "match") {
+            existing = await this.prisma.forTenant().product.findFirst({ where: { id: found.id } });
+            keep = found;
           }
-          const nameMatch = byName[0] ?? null;
-          // I1: a row whose SKU is present but unmatched must NOT silently rewrite a DIFFERENT
-          // product's SKU via a name fallback — that is an identity change, not an update.
-          if (nameMatch && sku && nameMatch.sku && nameMatch.sku !== sku) {
-            skipRow(`SKU ${sku} not found; name matches a product with SKU ${nameMatch.sku}`);
-            continue;
-          }
-          existing = nameMatch;
         }
 
         if (existing) {
@@ -2969,7 +2952,7 @@ export class ImportService {
             const key = value ? `${kind}:${String(value).toLowerCase()}` : null;
             if (key && !claimedKeys.has(key)) claimedKeys.set(key, rowNumber);
           }
-          const nameAfter = fam ? fam.label : name || existing.name;
+          const nameAfter = fam ? fam.label : (!keep.keepName && name) || existing.name;
           if (nameAfter) {
             claimedNames.set(normalizeNameKey(nameAfter), {
               row: rowNumber,
@@ -2986,12 +2969,7 @@ export class ImportService {
             if (field === "unitsPerBox") {
               const existingVal = existing.unitsPerBox;
               if (existingVal === null || existingVal === undefined) {
-                changes.unitsPerBox = newVal;
-                // SA-961 R1 (informational, nothing written): a cost above price / N was entered per box.
-                if (costAbovePiecePrice(existing, Number(newVal))) {
-                  rowWarnings.push(PACK_COST_ABOVE_PIECE_WARNING);
-                  packCostAbovePiece += 1;
-                }
+                changes.unitsPerBox = newVal; // SA-961 R1: what it keeps is said after the loop (S2)
               } else if (Number(existingVal) !== Number(newVal)) {
                 // SA-284 (d): a differing pack size skips the WHOLE row, never a partial update.
                 packSkipReason = "pack changes are made in the product editor";
@@ -3047,8 +3025,20 @@ export class ImportService {
             skipRow(packSkipReason);
             continue;
           }
+          if (
+            priceAnchored &&
+            "pricePerUnit" in changes &&
+            packChangedSinceExport(
+              parsed.values.unitsPerBox,
+              changes.unitsPerBox ?? existing.unitsPerBox,
+            ) // R-1128: pack after this row
+          ) {
+            delete changes.pricePerUnit; // the price only; the row's other cells still apply
+            rowWarnings.push(PRICE_PACK_CHANGED_WARNING);
+          }
           // SA-823: on a Family row the variant label (not the Item Name cell) is what the name becomes.
-          if (fam) delete changes.name;
+          if (fam || keep.keepName) delete changes.name;
+          if (keep.keepSku) delete changes.sku;
           const regroup =
             !!fam &&
             !(
@@ -3056,6 +3046,16 @@ export class ImportService {
               existing.parentProductId === fam.target.id &&
               existing.name === fam.label
             );
+          // SA-961 R1, S2, B1580 (informational, nothing written): a pack kept as is, tiers moved or left above the Rate
+          const notes = await ladder.updateRowNotes(this.prisma, {
+            existing,
+            changes,
+            values: parsed.values,
+            regroup,
+            flagged: await this.productsService.unitsPricesFlagged?.(),
+          });
+          rowWarnings.push(...notes.warnings);
+          if (notes.costAbove) packCostAbovePiece += 1;
 
           for (const w of rowWarnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
           const withWarnings = rowWarnings.length > 0 ? { warnings: rowWarnings } : {};
@@ -3101,6 +3101,7 @@ export class ImportService {
           for (const [field, to] of Object.entries(changes)) {
             plannedChanges[field] = { from: (existing as any)[field] ?? null, to };
           }
+          Object.assign(plannedChanges, notes.moved); // B1580: every tier the Rate write moves
           if (fam && regroup) {
             if (existing.name !== fam.label) {
               plannedChanges.name = { from: existing.name ?? null, to: fam.label };
@@ -3213,11 +3214,20 @@ export class ImportService {
           if (to !== undefined) createdPlan[field] = { from: null, to };
         }
         if (fam) createdPlan.family = { from: null, to: fam.target.name };
+        const createNotes = await ladder.createRowNotes(this.prisma, {
+          familyId: fam ? fam.target.id : null,
+          dto,
+          families: familyTiers,
+        });
+        if (createNotes.costAbove) packCostAbovePiece += 1;
+        Object.assign(createdPlan, createNotes.inherited);
+        for (const w of createNotes.warnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
           label: name || createName,
           action: "create",
           changes: createdPlan,
+          ...(createNotes.warnings.length > 0 ? { warnings: createNotes.warnings } : {}),
           ...(fam ? { family: fam.info } : {}),
         };
         rowPlans.push(createPlan);
@@ -3286,7 +3296,7 @@ export class ImportService {
       rows: rowPlans,
       skippedRows,
       warnings,
-      unknownColumns: resolved.unknownColumns,
+      unknownColumns,
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),

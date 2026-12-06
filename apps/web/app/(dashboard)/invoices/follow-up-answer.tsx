@@ -1,0 +1,157 @@
+"use client";
+
+import * as React from "react";
+import { Button } from "@routeflow/ui/web";
+import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
+import { useCustomerAdvanceHistory } from "@/lib/api/customers";
+import { useInvoicePayments } from "@/lib/api/invoices";
+import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { WriteButton } from "@/lib/read-only-gate";
+
+/**
+ * W-1490 PR-A2: the Answer menu on a Follow up row. Three money answers, each opening an existing flow and storing
+ * nothing: Received and Partially received open the payment window on that invoice; Already recorded lists the
+ * customer's payments and advances so staff can see the money is on file. (Not received, Disputed and Review later
+ * write a state and wait for PR-B / PR-C.)
+ */
+export const MAX_MATCH_CANDIDATES = 20;
+
+export interface AnswerTarget {
+  invoiceId: string;
+  invoiceNumber: string | null;
+  customerId: string;
+  customerName: string;
+}
+
+interface Candidate {
+  kind: "payment" | "advance";
+  id: string;
+  date: string;
+  label: string;
+  amount: number;
+  pending: boolean;
+}
+
+function MatchPanel({ target, onClose }: { target: AnswerTarget; onClose: () => void }) {
+  const advances = useCustomerAdvanceHistory(target.customerId);
+  const drafts = useInvoicePayments({
+    customerId: target.customerId,
+    status: "DRAFT",
+    limit: MAX_MATCH_CANDIDATES,
+  });
+  const isLoading = advances.isLoading || drafts.isLoading;
+  const all: Candidate[] = [
+    ...(drafts.data?.data ?? []).map((p) => ({
+      kind: "payment" as const,
+      id: `p-${p.id}`,
+      date: p.paidAt ?? p.createdAt,
+      label: `${p.invoice.invoiceNumber} · ${p.method}${p.reference ? ` · ${p.reference}` : ""}`,
+      amount: Number(p.amount),
+      pending: false,
+    })),
+    ...(advances.data ?? []).map((a) => ({
+      kind: "advance" as const,
+      id: `a-${a.id}`,
+      date: a.createdAt,
+      label: `${a.method}${a.reference ? ` · ${a.reference}` : ""}`,
+      amount: Number(a.amount),
+      pending: a.unavailableReason === "pending",
+    })),
+  ].sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
+  const total =
+    (drafts.data?.meta?.total ?? drafts.data?.data.length ?? 0) + (advances.data?.length ?? 0);
+  const shown = all.slice(0, MAX_MATCH_CANDIDATES);
+  const groups = [
+    { title: "Payments not yet confirmed", items: shown.filter((c) => c.kind === "payment") },
+    { title: "Advances", items: shown.filter((c) => c.kind === "advance") },
+  ];
+  return (
+    <div
+      role="dialog"
+      aria-label={`Payments on file for ${target.customerName}`}
+      className="rounded border border-surface-border bg-white p-4 text-sm text-navy shadow-md"
+    >
+      <p className="font-semibold">{`On file for ${target.customerName}`}</p>
+      {isLoading ? (
+        <p className="mt-2 text-navy/70">Loading…</p>
+      ) : shown.length === 0 ? (
+        <p className="mt-2 text-navy/70">No payments or advances are on file for this customer.</p>
+      ) : (
+        groups
+          .filter((g) => g.items.length > 0)
+          .map((g) => (
+            <div key={g.title} className="mt-2">
+              <p className="text-xs font-semibold uppercase text-navy/70">{g.title}</p>
+              <ul className="space-y-1">
+                {g.items.map((c) => (
+                  <li key={c.id} className="flex justify-between gap-3">
+                    <span>{`${fmtCalendarDate(c.date)} · ${c.label}`}</span>
+                    <span className="font-medium">
+                      {fmt(c.amount)}
+                      {c.pending ? " (pending)" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+      )}
+      {total > shown.length && (
+        <p className="mt-2 text-xs text-navy/70">{`Showing the latest ${shown.length} of ${total}.`}</p>
+      )}
+      <div className="mt-3 text-right">
+        <Button variant="secondary" size="sm" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
+  const [open, setOpen] = React.useState(false);
+  const [mode, setMode] = React.useState<"pay" | "match" | null>(null);
+  const choose = (m: "pay" | "match") => {
+    setOpen(false);
+    setMode(m);
+  };
+  return (
+    <div className="relative inline-block text-left">
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Answer for ${target.invoiceNumber ?? "invoice"}`}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Answer
+      </Button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-10 mt-1 w-48 rounded border border-surface-border bg-white py-1 shadow-md"
+        >
+          <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
+            Received
+          </WriteButton>
+          <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
+            Partially received
+          </WriteButton>
+          <Button variant="ghost" size="sm" role="menuitem" onClick={() => choose("match")}>
+            Already recorded
+          </Button>
+        </div>
+      )}
+      {mode === "pay" && (
+        <CustomerRecordPaymentModal
+          customerId={target.customerId}
+          customerName={target.customerName}
+          focusInvoiceId={target.invoiceId}
+          onClose={() => setMode(null)}
+        />
+      )}
+      {mode === "match" && <MatchPanel target={target} onClose={() => setMode(null)} />}
+    </div>
+  );
+}

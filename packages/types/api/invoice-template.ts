@@ -270,6 +270,8 @@ export interface InvoiceSettingsDto {
   hideBalanceDue?: boolean;
   /** SA-1197: true = an account customer's invoices print the open balance block. Absent/false = off. */
   showAccountBalance?: boolean;
+  /** IF-4b: `account` = the open balance block prints the statement's own figures, credit available and balance after credit included. Absent = `owed` (today). */
+  accountBalanceMode?: "owed" | "account";
   /** Tenant-wide deposit default (0–100). null/absent = no tenant deposit policy;
    *  a customer's own `defaultDepositPercent` still wins when set. */
   depositDefaultPercent?: number | null; // GET: null when never set; PATCH: a number (0 clears), never null
@@ -277,6 +279,12 @@ export interface InvoiceSettingsDto {
    *  placement so the deposit can be paid immediately; the order stays
    *  editable until delivery. */
   depositCollectAtOrder?: boolean;
+  /**
+   * "Automatically apply credits" (SA-436, B1660 R-1616): when true, a new credit memo is used right away on the
+   * customer's oldest unpaid invoices and a new invoice uses credit already on the account. A `TenantConfig` column,
+   * read and written through this DTO; a business that never wrote it reads false (new businesses start true, R-1617).
+   */
+  creditAutoApplyOnSend?: boolean;
 }
 
 /**

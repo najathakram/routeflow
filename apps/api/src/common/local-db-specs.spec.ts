@@ -175,3 +175,143 @@ describe("item 726: commandSpawn is safe for every caller form", () => {
     });
   });
 });
+
+// B1614: a DB run that collected 0 tests (or 0 suites) is never green. Pure unit: the runners are
+// driven with a fake spawn in a child node, so no jest run and no database.
+const RUN_DB_TESTS = path.resolve(__dirname, "../../scripts/run-db-tests.mjs");
+const REPO_ROOT = path.resolve(__dirname, "../../../..");
+const API_DIR = path.resolve(__dirname, "../..");
+
+/** Awaits `body` (an async expression over `m` = local-db-specs, `r` = run-db-tests) in a child node. */
+function probeRun(body: string): { code: unknown; stderr: string } {
+  const res = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      [
+        `import { writeFileSync } from "node:fs";`,
+        `const m = await import(${JSON.stringify(pathToFileURL(SCRIPT).href)});`,
+        `const r = await import(${JSON.stringify(pathToFileURL(RUN_DB_TESTS).href)});`,
+        `const code = await (${body});`,
+        `console.log(JSON.stringify(code));`,
+      ].join("\n"),
+    ],
+    { encoding: "utf8" },
+  );
+  return { code: JSON.parse(res.stdout.trim().split("\n").pop() ?? "null"), stderr: res.stderr };
+}
+
+/** A fake spawnAsync: exits `status`; writes `report` to the lane report file when one was asked for. */
+const fakeSpawn = (status: number, report?: object) =>
+  `async (cmd, args, opts) => { ${
+    report
+      ? `if (opts.env.RF_DB_LANE_REPORT) writeFileSync(opts.env.RF_DB_LANE_REPORT, ${JSON.stringify(JSON.stringify(report))});`
+      : ""
+  } return { status: ${status} }; }`;
+
+/** A fake runWithHardTimeout: exits `status`; writes jest's --json summary when --outputFile is passed. */
+const fakeJest = (status: number, summary?: object) =>
+  `async (cmd, args, opts) => { const i = args.findIndex((a) => a.startsWith("--outputFile")); ${
+    summary
+      ? `if (i >= 0) writeFileSync(args[i].includes("=") ? args[i].split("=")[1] : args[i + 1], ${JSON.stringify(JSON.stringify(summary))});`
+      : ""
+  } return { status: ${status} }; }`;
+
+describe("B1614 a DB run that collected 0 tests fails loud", () => {
+  it("local-db-specs: a repo-root run that never reached run-db-tests.mjs is not green", () => {
+    const { code, stderr } = probeRun(
+      `m.runSpecCommand({ tokens: ["npx jest --passWithNoTests"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0)} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests.mjs");
+    expect(stderr).toContain(REPO_ROOT);
+  });
+
+  it("local-db-specs: a default-config jest run (it ignores *.db.spec) is not green", () => {
+    const { code, stderr } = probeRun(
+      `m.runSpecCommand({ tokens: ["cd apps/api && npx jest src/common/x.db.spec.ts --passWithNoTests"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0)} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests.mjs");
+  });
+
+  it("local-db-specs: run-db-tests.mjs reporting 0 tests in 0 suites is not green", () => {
+    const { code, stderr } = probeRun(
+      `m.runSpecCommand({ tokens: ["node", "apps/api/scripts/run-db-tests.mjs"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0, { tests: 0, suites: 0, cwd: API_DIR })} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests.mjs");
+    expect(stderr).toContain(API_DIR);
+  });
+
+  it("run-db-tests: jest collecting 0 tests and 0 suites exits non-zero, naming the script and its cwd", () => {
+    const { code, stderr } = probeRun(
+      `r.runDbTests({ argv: ["src/nothing.db.spec.ts"], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 0, numTotalTestSuites: 0 })} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests");
+    expect(stderr).toContain(API_DIR);
+  });
+
+  it("run-db-tests: 0 tests in a collected suite is not green either", () => {
+    const { code } = probeRun(
+      `r.runDbTests({ argv: [], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 0, numTotalTestSuites: 1 })} })`,
+    );
+    expect(code).not.toBe(0);
+  });
+
+  it("unchanged: a run with tests keeps jest's exit code (0 stays 0, 1 stays 1)", () => {
+    const pass = probeRun(
+      `r.runDbTests({ argv: [], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 3, numTotalTestSuites: 1 })} })`,
+    );
+    const fail = probeRun(
+      `r.runDbTests({ argv: [], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(1, { numTotalTests: 3, numTotalTestSuites: 1 })} })`,
+    );
+    const lane = probeRun(
+      `m.runSpecCommand({ tokens: ["node", "apps/api/scripts/run-db-tests.mjs"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0, { tests: 3, suites: 1, cwd: API_DIR })} })`,
+    );
+    const laneFail = probeRun(
+      `m.runSpecCommand({ tokens: ["node", "apps/api/scripts/run-db-tests.mjs"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(1)} })`,
+    );
+    expect([pass.code, fail.code, lane.code, laneFail.code]).toEqual([0, 1, 0, 1]);
+  });
+});
+
+// B1616: a DB run where every collected test was skipped (a `-t` pattern that matches nothing, an
+// all-`.skip` spec) ran no DB spec, so it is not green either. Some skipped beside some run still passes.
+describe("B1616 a DB run that skipped every collected test fails loud", () => {
+  it("run-db-tests: jest exits 0 with every test pending (a -t that matches nothing) is not green", () => {
+    const { code, stderr } = probeRun(
+      `r.runDbTests({ argv: ["-t", "no-such-test"], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 10, numTotalTestSuites: 1, numPendingTests: 10, numTodoTests: 0 })} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests");
+    expect(stderr).toContain("skipped");
+  });
+
+  it("run-db-tests: pending plus todo covering every test is not green", () => {
+    const { code } = probeRun(
+      `r.runDbTests({ argv: [], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 4, numTotalTestSuites: 1, numPendingTests: 3, numTodoTests: 1 })} })`,
+    );
+    expect(code).not.toBe(0);
+  });
+
+  it("local-db-specs: a lane report where nothing ran is not green", () => {
+    const { code, stderr } = probeRun(
+      `m.runSpecCommand({ tokens: ["node", "apps/api/scripts/run-db-tests.mjs"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0, { tests: 10, suites: 1, ran: 0, cwd: API_DIR })} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests.mjs");
+  });
+
+  it("control: some tests run and some skipped still passes, in both runners", () => {
+    const mixed = probeRun(
+      `r.runDbTests({ argv: [], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 10, numTotalTestSuites: 1, numPendingTests: 9, numTodoTests: 0 })} })`,
+    );
+    const lane = probeRun(
+      `m.runSpecCommand({ tokens: ["node", "apps/api/scripts/run-db-tests.mjs"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0, { tests: 10, suites: 1, ran: 1, cwd: API_DIR })} })`,
+    );
+    expect([mixed.code, lane.code]).toEqual([0, 0]);
+  });
+});

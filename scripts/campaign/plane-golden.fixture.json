@@ -1,0 +1,427 @@
+{
+  "base": "a587d034e76364d4d01fc24f0ab06bcb100caa8a",
+  "refresh": "node scripts/campaign/plane-golden.self-test.mjs --update-golden",
+  "note": "Base output of every plane-* golden case (SA-AIOS-01, SA-AIOS-22). Never hand-edit.",
+  "rootFiles": {
+    "package.json": {
+      "sha256": "14b75c7fc6faab1879c41d40bd4d52a552b44942cff8dc37ec63e54af771329d",
+      "gz": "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"
+    },
+    ".gitignore": {
+      "sha256": "c880ebb45f11b7f0fac19180a5724e216b2f0826339cf84992b3c1816056a9c1",
+      "gz": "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"
+    },
+    ".claude/settings.json": {
+      "sha256": "9c10cdcb58874e4414b1d31083afb4436a25dcc0cff03d7c89b0ae7d09d80104",
+      "gz": "H4sIAAAAAAACCsVWTW/bMAy951cIOm3D3KwDdsmxxXYrECAreigKQZEZW431MZFONiT574PspHHbtFa6FDuZtvjx+PRIeDVgjHsIRiNqZ5GP2GrAGGNcVpVb8hG7bV4Z40Z5IS4rWecgxgEWGpZC+K2BKgBYLB3xz2kBVvoj3JWz6CoQlSswMeQYV42pQCzQ0oV5ore26EG9kFtbcVkGZ0CImbZ5r1MBJLwsQBD87k9JcoqRtugsjPK9AQFk3uRP89wSIQL8qgEJ06J292gAURbQH2XlQheS+kHdy4VEFbQnQc5V/ZS7YIS2vu6nMsojIregCHIxDW6JEDDxCgJIgqQbwKUmVe7y791vYPoDSJX7LxcSyw8kcR6hsU8feXNwN2BsE3146dy8M8sTaKZ7QjJQZ6RX22cn4PbhE2MrxumPBz5iXDljZJTo3hwxbl0OrOUch0oaL3Vhh76SFjIKWhZwZu6RZdk0aJjxFtsbs5eg5lmhKWuQbvMuZbBP03ZsdqDE4+OXyuFcVxVmedAz2tZqEOxqPklD2oCrI7XnXzonmwf7bms9QD1EfRojZ6rRzbAJGzqPLbsRJWebpEJH38LzmkiS6uYaov++/2+Hmm7F2SLi1whhHJzxNKmnRvfp8aSkPAIyDvDTueoa4TAEI0mVEGKNCdj8qt1Y62Z2lcoFtkMlTGFICASb77ZaRx4nI30mFbUafE76137Wxw4ptduboAnW33NN66u6Ih2tgy29pQ/vsF3QokZIEG0HV1x6J8MRNRKxZL7G8jgch/hZdyTyDhgraV/V8oScf4dBQnL+mMXy9m1yXJ3/usAm9VQWYCmB83/E2ZTJKlc8h3n+Cs74FzDYDP4CQOja19sLAAA="
+    },
+    ".claude/hooks/stop.mjs": {
+      "sha256": "a61b630562bdff6cc84d08896d47a7055db3f1c6d307aed78650df5970dcbe6b",
+      "gz": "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"
+    },
+    ".claude/skills/plane/SKILL.md": {
+      "sha256": "d4648e91d30e0c42b464a2079d6539ba623107db35161bd159fa995241a67927",
+      "gz": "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"
+    }
+  },
+  "t12": {
+    "baseWrites": 3
+  },
+  "cases": [
+    {
+      "name": "plane-sync --help",
+      "steps": [["plane-sync.mjs", "--help"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-sync.mjs --help",
+          "code": 0,
+          "stdout": "Usage: plane-sync.mjs [--dry-run] [--check] [--quiet] [--strict] [--if-digest-changed] [--budget-ms <n>] [--max-writes <n>] [--allow-branch] [--help]\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-sync --dry-run",
+      "steps": [["plane-sync.mjs", "--dry-run"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-sync.mjs --dry-run",
+          "code": 0,
+          "stdout": "CREATE B3\nUPDATE B1\nUPDATE B2\n",
+          "stderr": "Plane mirror warn: B99 has no registry row (left as is)\nPlane mirror: would create 1, would update 2 (dry-run)\n"
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-sync --check",
+      "steps": [["plane-sync.mjs", "--check"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-sync.mjs --check",
+          "code": 1,
+          "stdout": "CREATE B3\nUPDATE B1\nUPDATE B2\n",
+          "stderr": "Plane mirror warn: B99 has no registry row (left as is)\nPlane mirror: would create 1, would update 2 (check)\n"
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-sync --allow-branch then --check",
+      "steps": [
+        ["plane-sync.mjs", "--allow-branch"],
+        ["plane-sync.mjs", "--allow-branch", "--check"]
+      ],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-sync.mjs --allow-branch",
+          "code": 0,
+          "stdout": "",
+          "stderr": "Plane mirror warn: B99 has no registry row (left as is)\nPlane target: http://127.0.0.1:PORT (workspace: routeflow)\nPlane mirror: 1 created, 2 updated\n"
+        },
+        {
+          "step": "plane-sync.mjs --allow-branch --check",
+          "code": 0,
+          "stdout": "",
+          "stderr": "Plane mirror warn: B99 has no registry row (left as is)\nPlane mirror: would create 0, would update 0 (check)\n"
+        }
+      ],
+      "writes": [
+        "POST /api/v1/workspaces/routeflow/projects/proj-bugs/work-items/ {\"external_source\":\"routeflow-registry\",\"external_id\":\"B3\",\"name\":\"B3 · Tooltip clipped\",\"state\":\"state-live\",\"priority\":\"low\",\"description_html\":\"<p>id: B3</p><p>title: Tooltip clipped</p><p>location: apps/web/src/acme.tsx</p><p>severity: low</p><p>batch: F01 (board issue #532)</p><p>tier: T1</p><p>state: done</p><p>pr: —</p><p>proof: —</p><p>evidence: —</p><p>roundSha: —</p><p>sensitive: none</p><p>wave: busy</p><p><code>registry-hash: 2863f4a09e9d971a0b77ed82a96c8810ca33465c8f0193c8ce0060fcde6a7462</code></p>\"}",
+        "PATCH /api/v1/workspaces/routeflow/projects/proj-bugs/work-items/item-1/ {\"name\":\"B1 · Widget crashes on save\",\"state\":\"state-backlog\",\"priority\":\"low\",\"description_html\":\"<p>id: B1</p><p>title: Widget crashes on save</p><p>location: apps/web/src/acme.tsx</p><p>severity: low</p><p>batch: F01 (board issue #532)</p><p>tier: T1</p><p>state: queued</p><p>pr: —</p><p>proof: —</p><p>evidence: —</p><p>roundSha: —</p><p>sensitive: none</p><p>wave: busy</p><p><code>registry-hash: 77afd4abd6337cb02b5619e05c62e518094db5118656fedeae7153f72cec1410</code></p>\",\"labels\":[]}",
+        "PATCH /api/v1/workspaces/routeflow/projects/proj-bugs/work-items/item-2/ {\"name\":\"B2 · Acme export is slow\",\"state\":\"state-inprogress\",\"priority\":\"high\",\"description_html\":\"<p>id: B2</p><p>title: Acme export is slow</p><p>location: apps/web/src/acme.tsx</p><p>severity: high</p><p>batch: F01 (board issue #532)</p><p>tier: T1</p><p>state: in-flight</p><p>pr: —</p><p>proof: —</p><p>evidence: —</p><p>roundSha: —</p><p>sensitive: none</p><p>wave: busy</p><p><code>registry-hash: fac41923adfc5336e6653f9df8cdc25d1ccc9ac9830c231b9d2636027e047bb0</code></p>\",\"labels\":[]}"
+      ]
+    },
+    {
+      "name": "plane-sync (master, no flag)",
+      "steps": [["plane-sync.mjs"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-sync.mjs",
+          "code": 0,
+          "stdout": "",
+          "stderr": "Plane mirror warn: B99 has no registry row (left as is)\nPlane target: http://127.0.0.1:PORT (workspace: routeflow)\nPlane mirror: 1 created, 2 updated\n"
+        }
+      ],
+      "writes": [
+        "POST /api/v1/workspaces/routeflow/projects/proj-bugs/work-items/ {\"external_source\":\"routeflow-registry\",\"external_id\":\"B3\",\"name\":\"B3 · Tooltip clipped\",\"state\":\"state-live\",\"priority\":\"low\",\"description_html\":\"<p>id: B3</p><p>title: Tooltip clipped</p><p>location: apps/web/src/acme.tsx</p><p>severity: low</p><p>batch: F01 (board issue #532)</p><p>tier: T1</p><p>state: done</p><p>pr: —</p><p>proof: —</p><p>evidence: —</p><p>roundSha: —</p><p>sensitive: none</p><p>wave: busy</p><p><code>registry-hash: 2863f4a09e9d971a0b77ed82a96c8810ca33465c8f0193c8ce0060fcde6a7462</code></p>\"}",
+        "PATCH /api/v1/workspaces/routeflow/projects/proj-bugs/work-items/item-1/ {\"name\":\"B1 · Widget crashes on save\",\"state\":\"state-backlog\",\"priority\":\"low\",\"description_html\":\"<p>id: B1</p><p>title: Widget crashes on save</p><p>location: apps/web/src/acme.tsx</p><p>severity: low</p><p>batch: F01 (board issue #532)</p><p>tier: T1</p><p>state: queued</p><p>pr: —</p><p>proof: —</p><p>evidence: —</p><p>roundSha: —</p><p>sensitive: none</p><p>wave: busy</p><p><code>registry-hash: 77afd4abd6337cb02b5619e05c62e518094db5118656fedeae7153f72cec1410</code></p>\",\"labels\":[]}",
+        "PATCH /api/v1/workspaces/routeflow/projects/proj-bugs/work-items/item-2/ {\"name\":\"B2 · Acme export is slow\",\"state\":\"state-inprogress\",\"priority\":\"high\",\"description_html\":\"<p>id: B2</p><p>title: Acme export is slow</p><p>location: apps/web/src/acme.tsx</p><p>severity: high</p><p>batch: F01 (board issue #532)</p><p>tier: T1</p><p>state: in-flight</p><p>pr: —</p><p>proof: —</p><p>evidence: —</p><p>roundSha: —</p><p>sensitive: none</p><p>wave: busy</p><p><code>registry-hash: fac41923adfc5336e6653f9df8cdc25d1ccc9ac9830c231b9d2636027e047bb0</code></p>\",\"labels\":[]}"
+      ]
+    },
+    {
+      "name": "plane-intake --help",
+      "steps": [["plane-intake.mjs", "--help"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-intake.mjs --help",
+          "code": 0,
+          "stdout": "Usage: plane-intake.mjs [--apply] [--batch F##] [--over-budget \"<reason>\"] [--json] [--relink B###=PROJECT-N ...] [--help]\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-intake list",
+      "steps": [["plane-intake.mjs"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-intake.mjs",
+          "code": 0,
+          "stdout": "node scripts/campaign/bugs.mjs file \"Scanner crashes on iOS\" --location \"Unknown · triage\" --severity critical --tier T1\nawaiting owner triage: 1\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-intake --json",
+      "steps": [["plane-intake.mjs", "--json"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-intake.mjs --json",
+          "code": 0,
+          "stdout": "{\n  \"commands\": [\n    {\n      \"name\": \"Scanner crashes on iOS\",\n      \"severity\": \"critical\",\n      \"location\": \"Unknown · triage\",\n      \"batch\": null,\n      \"command\": \"node scripts/campaign/bugs.mjs file /\"Scanner crashes on iOS/\" --location /\"Unknown · triage/\" --severity critical --tier T1\"\n    }\n  ],\n  \"pending\": 1\n}\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-triage --help",
+      "steps": [["plane-triage.mjs", "--help"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-triage.mjs --help",
+          "code": 0,
+          "stdout": "Usage: plane-triage.mjs [--brief|--json] [--days <n>] [--help]\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-triage --brief",
+      "steps": [["plane-triage.mjs", "--brief"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-triage.mjs --brief",
+          "code": 0,
+          "stdout": "<TS> Plane triage (last 7d)\noverdue 0\ndue <=7d 0\nopen rulings 0\nstale started 0\nBUGS drift 3: B3, B1, B2\nwrites today manual 0/20 sync 0\nBUGS backlog=3 unstarted=0 started=0 completed=0 cancelled=0\nROAD backlog=0 unstarted=0 started=1 completed=0 cancelled=0\nOPS backlog=1 unstarted=0 started=0 completed=0 cancelled=0\nDECIDE backlog=0 unstarted=0 started=0 completed=0 cancelled=0\nCLIENT backlog=0 unstarted=0 started=0 completed=0 cancelled=0\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-triage --json",
+      "steps": [["plane-triage.mjs", "--json"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-triage.mjs --json",
+          "code": 0,
+          "stdout": "{\n  \"days\": 7,\n  \"overdue\": [],\n  \"dueSoon\": [],\n  \"openRulings\": [],\n  \"staleStarted\": [],\n  \"driftCount\": 3,\n  \"driftIds\": [\n    \"B3\",\n    \"B1\",\n    \"B2\"\n  ],\n  \"manualWrites\": 0,\n  \"syncWrites\": 0,\n  \"countsByProject\": [\n    [\n      \"BUGS\",\n      {\n        \"backlog\": 3,\n        \"unstarted\": 0,\n        \"started\": 0,\n        \"completed\": 0,\n        \"cancelled\": 0,\n        \"unknown\": 1\n      }\n    ],\n    [\n      \"ROAD\",\n      {\n        \"backlog\": 0,\n        \"unstarted\": 0,\n        \"started\": 1,\n        \"completed\": 0,\n        \"cancelled\": 0,\n        \"unknown\": 0\n      }\n    ],\n    [\n      \"OPS\",\n      {\n        \"backlog\": 1,\n        \"unstarted\": 0,\n        \"started\": 0,\n        \"completed\": 0,\n        \"cancelled\": 0,\n        \"unknown\": 0\n      }\n    ],\n    [\n      \"DECIDE\",\n      {\n        \"backlog\": 0,\n        \"unstarted\": 0,\n        \"started\": 0,\n        \"completed\": 0,\n        \"cancelled\": 0,\n        \"unknown\": 0\n      }\n    ],\n    [\n      \"CLIENT\",\n      {\n        \"backlog\": 0,\n        \"unstarted\": 0,\n        \"started\": 0,\n        \"completed\": 0,\n        \"cancelled\": 0,\n        \"unknown\": 0\n      }\n    ]\n  ],\n  \"error\": null,\n  \"clientSummary\": {\n    \"writes\": 0,\n    \"deferred\": 0,\n    \"forbidden\": 0,\n    \"gets\": 11,\n    \"rateLimitSleeps\": 0,\n    \"retries\": 0\n  }\n}\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-apply --help",
+      "steps": [["plane-apply.mjs", "--help"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-apply.mjs --help",
+          "code": 0,
+          "stdout": "Usage: plane-apply.mjs <ops.json> [--dry-run] [--max-writes <n>] [--over-budget \"<reason>\"] [--help]\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-apply ops --dry-run",
+      "steps": [["plane-apply.mjs", "<OPS>", "--dry-run"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-apply.mjs <OPS>/ops.json --dry-run",
+          "code": 0,
+          "stdout": "#1 update OPS-23\nPlane apply: dry-run — 1 op(s) would write, 0 written\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-apply ops",
+      "steps": [["plane-apply.mjs", "<OPS>"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-apply.mjs <OPS>/ops.json",
+          "code": 0,
+          "stdout": "#1 update OPS-23 → ok\nPlane apply: 1 write(s) applied\n",
+          "stderr": "Plane target: http://127.0.0.1:PORT (workspace: routeflow)\n"
+        }
+      ],
+      "writes": [
+        "PATCH /api/v1/workspaces/routeflow/projects/proj-ops/work-items/item-6/ {\"state\":\"state-inprogress\"}"
+      ]
+    },
+    {
+      "name": "plane-doctor --help",
+      "steps": [["plane-doctor.mjs", "--help"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-doctor.mjs --help",
+          "code": 0,
+          "stdout": "Usage: plane-doctor.mjs [--offline] [--json] [--help]\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-doctor --offline",
+      "steps": [["plane-doctor.mjs", "--offline"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-doctor.mjs --offline",
+          "code": 0,
+          "stdout": "PASS knobs: 6 knobs valid\nPASS denylist: 7 patterns\nPASS help: 6 scripts OK\nPASS settings: SessionStart + Stop hooks present\nPASS package: 7 plane:* scripts + verify wired\nPASS gitignore: ledger/state files covered\nPASS skill: 6132B\nPASS gate5: --max-writes present, --allow-branch absent\nWARN scheduled-task: missing (machine-local)\nWARN ops-dir: missing\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-doctor --offline --json",
+      "steps": [["plane-doctor.mjs", "--offline", "--json"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-doctor.mjs --offline --json",
+          "code": 0,
+          "stdout": "{\"checks\":[{\"name\":\"knobs\",\"status\":\"PASS\",\"detail\":\"6 knobs valid\"},{\"name\":\"denylist\",\"status\":\"PASS\",\"detail\":\"7 patterns\"},{\"name\":\"help\",\"status\":\"PASS\",\"detail\":\"6 scripts OK\"},{\"name\":\"settings\",\"status\":\"PASS\",\"detail\":\"SessionStart + Stop hooks present\"},{\"name\":\"package\",\"status\":\"PASS\",\"detail\":\"7 plane:* scripts + verify wired\"},{\"name\":\"gitignore\",\"status\":\"PASS\",\"detail\":\"ledger/state files covered\"},{\"name\":\"skill\",\"status\":\"PASS\",\"detail\":\"6132B\"},{\"name\":\"gate5\",\"status\":\"PASS\",\"detail\":\"--max-writes present, --allow-branch absent\"},{\"name\":\"scheduled-task\",\"status\":\"WARN\",\"detail\":\"missing (machine-local)\"},{\"name\":\"ops-dir\",\"status\":\"WARN\",\"detail\":\"missing\"}],\"failCount\":0,\"warnCount\":2}\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-retro --help",
+      "steps": [["plane-retro.mjs", "--help"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-retro.mjs --help",
+          "code": 0,
+          "stdout": "Usage: plane-retro.mjs [--days <n>] [--apply] [--allow-branch] [--json] [--out <dir>] [--help]\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-retro --json",
+      "steps": [["plane-retro.mjs", "--json"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-retro.mjs --json",
+          "code": 0,
+          "stdout": "{\n  \"date\": \"2026-11-18\",\n  \"generatedAt\": \"<TS>\",\n  \"windowDays\": 14,\n  \"runsConsidered\": 0,\n  \"unparsableLines\": 0,\n  \"tools\": {},\n  \"intakeVolume\": {\n    \"listed\": 0,\n    \"pending\": 0,\n    \"filed\": 0,\n    \"relinked\": 0\n  },\n  \"manualBudgetUsage\": 0,\n  \"landingWithoutSync\": [],\n  \"rules\": [\n    {\n      \"id\": \"sync-deferred\",\n      \"tool\": \"plane-sync\",\n      \"runsConsidered\": 0,\n      \"status\": \"insufficient evidence\"\n    },\n    {\n      \"id\": \"rate-limit-sleeps\",\n      \"tool\": \"*\",\n      \"runsConsidered\": 0,\n      \"status\": \"insufficient evidence\"\n    },\n    {\n      \"id\": \"triage-partial\",\n      \"tool\": \"plane-triage\",\n      \"runsConsidered\": 0,\n      \"status\": \"insufficient evidence\"\n    },\n    {\n      \"id\": \"sync-settle-back\",\n      \"tool\": \"plane-sync\",\n      \"runsConsidered\": 0,\n      \"status\": \"insufficient evidence\"\n    },\n    {\n      \"id\": \"stale-started-empty\",\n      \"tool\": \"plane-triage\",\n      \"runsConsidered\": 0,\n      \"status\": \"insufficient evidence\"\n    },\n    {\n      \"id\": \"forbidden-hotspot\",\n      \"tool\": \"*\",\n      \"runsConsidered\": 0,\n      \"status\": \"insufficient evidence\"\n    }\n  ],\n  \"proposals\": [],\n  \"applied\": 0,\n  \"proposedOnly\": 0,\n  \"candidateLessons\": []\n}\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-sync unknown flag",
+      "steps": [["plane-sync.mjs", "--bogus"]],
+      "env": {},
+      "rows": [
+        {
+          "step": "plane-sync.mjs --bogus",
+          "code": 2,
+          "stdout": "",
+          "stderr": "Usage: plane-sync.mjs [--dry-run] [--check] [--quiet] [--strict] [--if-digest-changed] [--budget-ms <n>] [--max-writes <n>] [--allow-branch] [--help]\n"
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-sync (master) no key",
+      "steps": [["plane-sync.mjs"]],
+      "env": {
+        "PLANE_API_KEY": null
+      },
+      "rows": [
+        {
+          "step": "plane-sync.mjs",
+          "code": 0,
+          "stdout": "",
+          "stderr": "Plane mirror: skipped (no PLANE_API_KEY)\n"
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-sync --dry-run no key",
+      "steps": [["plane-sync.mjs", "--dry-run"]],
+      "env": {
+        "PLANE_API_KEY": null
+      },
+      "rows": [
+        {
+          "step": "plane-sync.mjs --dry-run",
+          "code": 0,
+          "stdout": "",
+          "stderr": "Plane mirror: skipped (no PLANE_API_KEY)\n"
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-intake list no key",
+      "steps": [["plane-intake.mjs"]],
+      "env": {
+        "PLANE_API_KEY": null
+      },
+      "rows": [
+        {
+          "step": "plane-intake.mjs",
+          "code": 0,
+          "stdout": "",
+          "stderr": "Plane intake: skipped (no PLANE_API_KEY)\n"
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-triage --brief no key",
+      "steps": [["plane-triage.mjs", "--brief"]],
+      "env": {
+        "PLANE_API_KEY": null
+      },
+      "rows": [
+        {
+          "step": "plane-triage.mjs --brief",
+          "code": 0,
+          "stdout": "Plane triage: skipped (no PLANE_API_KEY)\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-apply ops no key",
+      "steps": [["plane-apply.mjs", "<OPS>"]],
+      "env": {
+        "PLANE_API_KEY": null
+      },
+      "rows": [
+        {
+          "step": "plane-apply.mjs <OPS>/ops.json",
+          "code": 2,
+          "stdout": "",
+          "stderr": "plane-apply: missing PLANE_API_KEY (refusing to run without a key)\n"
+        }
+      ],
+      "writes": []
+    },
+    {
+      "name": "plane-doctor no key",
+      "steps": [["plane-doctor.mjs"]],
+      "env": {
+        "PLANE_API_KEY": null
+      },
+      "rows": [
+        {
+          "step": "plane-doctor.mjs",
+          "code": 0,
+          "stdout": "PASS knobs: 6 knobs valid\nPASS denylist: 7 patterns\nPASS help: 6 scripts OK\nPASS settings: SessionStart + Stop hooks present\nPASS package: 7 plane:* scripts + verify wired\nPASS gitignore: ledger/state files covered\nPASS skill: 6132B\nPASS gate5: --max-writes present, --allow-branch absent\nWARN scheduled-task: missing (machine-local)\nWARN ops-dir: missing\nWARN online: skipped (no PLANE_API_KEY)\n",
+          "stderr": ""
+        }
+      ],
+      "writes": []
+    }
+  ]
+}

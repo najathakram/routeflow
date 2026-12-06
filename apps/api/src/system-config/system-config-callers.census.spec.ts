@@ -56,8 +56,8 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "invoices/default-terms.ts": R(
-    3,
-    "free function; InvoicesService.resolveDefaultTerms (moved out, C-2), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
+    4,
+    "free functions; InvoicesService.resolveDefaultTerms (moved out, C-2) and create's plainCreateDeposit (C-3), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
     "REQUEST",
     "CTX",
   ),
@@ -117,8 +117,8 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "system-config/settings.controller.ts": R(
-    44, // SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts
-    "SettingsController (@Roles, tenant JWT); receiptFooter already refuses without a tenant",
+    53, // IF-8b: +4, invoiceCcRecipients and invoiceCcAutomaticSends get and set; IF-4b: +1, accountBalanceMode set; SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts; IF-9b: +2, listDefaultPageSize get and set; IF-1b: +2, invoiceStartMode get and set
+    "SettingsController (@Roles, tenant JWT); receiptFooter, listDefaultPageSize and invoiceStartMode refuse without a tenant",
     "REQUEST",
   ),
   "system-config/nav-layout-settings.ts": R(

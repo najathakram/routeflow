@@ -50,6 +50,11 @@ const SURFACES: { file: string; label: string; figure: RegExp; tag?: string }[] 
     figure: /\{fmt\(balance\)\}/g,
   },
   {
+    file: "app/(dashboard)/statements/page.tsx",
+    label: "Customer statements Open balance column (IF-5b)",
+    figure: /\{fmt\(balance\)\}/g,
+  },
+  {
     file: "app/(dashboard)/finance/reports/page.tsx",
     label: "AR aging total",
     figure: /\{fmt\(rowTotal\)\}/g,
@@ -73,13 +78,17 @@ const SURFACES: { file: string; label: string; figure: RegExp; tag?: string }[] 
   },
 ];
 
-/** Files that read the figure but do not print it for staff, with the reason. */
+/** Files that read the figure but do not print it for staff, or print it plainly by a cited SA ruling, with the reason. */
 const PLAIN_ON_PURPOSE: Record<string, string> = {
   "components/account-statement/AccountStatementSheet.tsx": "the statement view itself",
   "app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx":
     "settings preview: a fixed sample, no customer", // SA-1197 A3-2
   "components/InvoiceAccountRows.tsx":
     "the shared account-row renderer; the staff page wraps the tap through its figure prop (SA-1228 D5)",
+  "app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx":
+    "prints the open balance plainly in the memo's confirm sentence; a statement tap would take the clerk out of an unfinished confirm (SA plan-w1504 R-1525, A3/A4; lead GO 12-04)",
+  "app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx":
+    "reads the customer's open balance only to hand it to the amount pane's confirm step (B1660 PR-3b); prints none",
   "app/buyer/portal/[seller]/invoices/[id]/page.tsx":
     "buyer portal: prints the server's rows, the buyer gets no staff statement tap (SA-1228 D5)",
 };
@@ -140,11 +149,12 @@ describe("U22: one name for the figure on the customer page", () => {
 
 describe("A-4: a host of OpenBalanceButton never hides its rows on a background refresh", () => {
   // Closing the sheet refreshes ["reports"]; a `isLoading || isFetching ?` gate unmounts the tapped figure and drops focus.
-  // AR aging and Customer Balance Summary moved to `isLoading ?`. The 14 left on the reports page host no button; a report
-  // moving to `isLoading` lowers the 14. The pin only shrinks.
+  // AR aging and Customer Balance Summary moved to `isLoading ?`. The 13 left on the reports page host no button; a report
+  // moving to `isLoading` lowers the 13. The pin only shrinks. W-1503 H-2b: Refund History moved out to
+  // components/RefundHistoryReport.tsx with its gate (14 -> 13); it hosts no OpenBalanceButton.
   const GATE = /isLoading \|\| isFetching \?/g;
-  it("the reports page keeps exactly 14 isLoading || isFetching gates", () => {
-    expect(read("app/(dashboard)/finance/reports/page.tsx").match(GATE)?.length ?? 0).toBe(14);
+  it("the reports page keeps exactly 13 isLoading || isFetching gates", () => {
+    expect(read("app/(dashboard)/finance/reports/page.tsx").match(GATE)?.length ?? 0).toBe(13);
   });
   it.each([
     "app/(dashboard)/customers/[id]/page.tsx",

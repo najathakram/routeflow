@@ -12,6 +12,7 @@ import {
   deliveredLineModes,
   evidenceOfModes,
   factsOfModes,
+  issuedEditAsker,
   readInvoiceLed,
   type EvidenceRowRead,
   type DeliveredModeInput,
@@ -33,6 +34,11 @@ import {
 } from "./delivered-line-lock";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
+import {
+  assertEachSiblingKeepsALine,
+  assertNoWrittenOffSibling,
+  isEditableSaleGroup,
+} from "../invoices/correction/sibling-group";
 import {
   saleRevisionOf,
   saleRowsByProduct,
@@ -118,12 +124,17 @@ export interface DeliveredLineEdit {
     held: DeliveredModeInput["held"],
     items: T[] | undefined,
   ): T[] | undefined;
-  /** The two judge inputs (B4/B6): see `judgeEditTail`. Call after `assertLocked`. */
+  /** The judge inputs (B4/B6, B1593 `sale`): see `judgeEditTail`. Call after `assertLocked`. */
   judgeFlags(
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
-  ): { routedByHeldLines: boolean; hasCorrectEntry: boolean };
+  ): {
+    routedByHeldLines: boolean;
+    hasCorrectEntry: boolean;
+    sale: boolean;
+    markRestated: () => void;
+  };
   applyCorrections(
     tx: any,
     modes: DeliveredModes,
@@ -176,8 +187,18 @@ export function inCorrectionLockClass(
 
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
+  const mayEditIssued = issuedEditAsker(i.prisma, i.user, tenantId); // IF-2c: asked once, pre-tx, reused under the lock
   const modesOn = (db: any, held: DeliveredModeInput["held"], status: string) =>
-    deliveredLineModes({ deps: i.deps, db, order: i.order, held, status, user: i.user, tenantId });
+    deliveredLineModes({
+      deps: i.deps,
+      db,
+      order: i.order,
+      held,
+      status,
+      user: i.user,
+      tenantId,
+      mayEditIssued,
+    });
   let lockedStatus = i.order.status;
   // A2 M5: the lock class is decided BEFORE the transaction (`inCorrectionLockClass`). Only that class takes the returns lock
   // for its own sake, so only it may CORRECT.
@@ -215,6 +236,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     });
   let hasCorrectEntry = false;
   let restated = false;
+  let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const assertWith = (held: DeliveredModeInput["held"], status: string, modes: DeliveredModes) =>
@@ -238,7 +260,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       assertWith(held, i.order.status, modes);
       return modes;
     },
-    restatedInTx: () => restated,
+    restatedInTx: () => restated || restatedByEdit,
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
@@ -248,14 +270,29 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
       const led = !!i.sale || (await invoiceLedOf(lockedModes)); // a sale correction always restates its invoice
       if ((!corrected || corrected.size === 0) && !led) return;
-      const live: Array<{ invoiceNumber: string | null }> = await tx.invoice.findMany({
+      const live: Array<{
+        id: string;
+        invoiceNumber: string | null;
+        invoiceGroupId: string | null;
+        status: string;
+        deliveryBatchId: string | null;
+      }> = await tx.invoice.findMany({
         where: { orderId: i.order.id, status: { not: InvoiceStatus.VOID } },
-        select: { invoiceNumber: true },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          invoiceGroupId: true,
+          status: true,
+          deliveryBatchId: true,
+        },
         orderBy: { id: "asc" },
-        take: 2,
       });
+      // B1593: a sale whose invoice was voided since the translator's read is stale (409 INVOICE_STALE), never a 200
+      if (live.length === 0 && i.sale) await saleRevisionOf(i.sale, [], tenantId).assertCurrent(tx);
       if (live.length === 0) return; // nothing bills these pieces: nothing to restate
-      if (i.sale && live.length > 1) throw saleHasSiblings(i.order.id); // IF-1S PR 3: a sibling appeared since the read
+      if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
+      if (i.sale) assertNoWrittenOffSibling(live); // PR 8 (plan-w1504): re-judged under the lock
+      if (i.sale) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
       if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
       const needReview = () =>
         new ConflictException({
@@ -263,7 +300,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
         });
       const sale = i.sale // IF-1S PR 3: the stock lines are this attempt's SALE rows (every writer holds the Order lock)
-        ? saleRevisionOf(i.sale, stockLinesOf(saleBefore!, await saleRowsByProduct(tx, i.order.id)))
+        ? saleRevisionOf(
+            i.sale,
+            stockLinesOf(saleBefore!, await saleRowsByProduct(tx, i.order.id)),
+            tenantId,
+          )
         : undefined;
       const rebuilt = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
         i.order.id,
@@ -306,10 +347,17 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     reduce: (modes, held, items) =>
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
-    judgeFlags: (held, status, carrier) => ({
-      routedByHeldLines: routedByHeldLines(status, carrier, held),
-      hasCorrectEntry,
-    }),
+    judgeFlags: (held, status, carrier) => {
+      restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
+      return {
+        routedByHeldLines: routedByHeldLines(status, carrier, held),
+        hasCorrectEntry,
+        sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not
+        markRestated: () => {
+          restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
+        },
+      };
+    },
     async applyCorrections(tx, modes, held) {
       if (i.sale) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       return applyLineCorrections(tx, i, modes, held);
@@ -507,7 +555,7 @@ async function applyLineCorrections(
     const heldD = Number(h.deliveredQty ?? 0);
     const figure = heldDeliveredFor({ id: h.id, qty: h.qty }, basis);
     const nextD = correctedDeliveredFor(
-      { deliveredQty: figure, qty: h.qty },
+      { deliveredQty: figure, qty: h.qty, bookedDelivered: h.deliveredQty },
       { finalQty: Number(a.qty), struck, deliveredTo: deliveredToOf(i.dto.items, h.id) },
     );
     let restated: RestatedRow[] = [];

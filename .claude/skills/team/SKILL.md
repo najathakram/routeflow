@@ -181,7 +181,7 @@ verification to save tokens trades a small, predictable cost for a large, unpred
 
 ## House rules that outrank anything here
 
-- **Web is the golden reference.** Mobile mirrors its endpoints, DTOs and flows.
+- **Web only.** `apps/mobile` is paused until the owner asks (standing rule 22 (`.claude/STANDING-RULES.md`)).
 - **Money** goes through `@routeflow/pricing` (`packages/pricing`); never re-derive
   `qty * unitPrice` on a boxed line; round every monetary write; there are no mirrors.
 - **Tenancy**: `forTenant()` or `tenantTransaction()`. A bare `$transaction` is not scoped.
