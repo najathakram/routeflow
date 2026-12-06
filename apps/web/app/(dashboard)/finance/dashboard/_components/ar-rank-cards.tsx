@@ -22,6 +22,9 @@ export function ArDeliveredLine({ amount }: { amount: number }) {
   );
 }
 
+/** A customer with no name on file: "Customer" and the first characters of its id, never the raw uuid. */
+const shortCustomer = (id: string) => `Customer ${id.slice(0, 6)}`;
+
 const ROW =
   "flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-2.5 hover:bg-surface-raised";
 
@@ -69,16 +72,14 @@ export function ArRankCards({
         role="alert"
         className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-paper px-5 py-4 shadow-card"
       >
-        <p className="text-sm font-semibold text-navy">
-          We could not load the largest balances and oldest overdue invoices.
-        </p>
+        <p className="text-sm font-semibold text-navy">Couldn't load receivables.</p>
         {onRetry && (
           <button
             type="button"
             onClick={onRetry}
             className="inline-flex h-[34px] items-center rounded-ctl border border-line-strong bg-paper px-3.5 text-[13px] font-medium text-navy hover:bg-surface-raised"
           >
-            Retry
+            Try again
           </button>
         )}
       </div>
@@ -94,7 +95,7 @@ export function ArRankCards({
           <li key={o.customerId}>
             <Link href={`/customers/${o.customerId}`} className={ROW}>
               <span className="min-w-0 truncate text-sm font-medium text-navy">
-                {o.customerName || o.customerId}
+                {o.customerName || shortCustomer(o.customerId)}
               </span>
               <span className="font-mono tabular-nums text-sm font-semibold text-navy">
                 {fmt(o.owed)}
@@ -113,7 +114,7 @@ export function ArRankCards({
         ))}
       </RankCard>
       <RankCard
-        title="Top 5 oldest overdue"
+        title="5 oldest overdue invoices"
         hint="Invoices furthest past due"
         empty="No overdue invoices."
       >
@@ -133,7 +134,7 @@ export function ArRankCards({
                 href={`/customers/${i.customerId}`}
                 className="min-w-0 truncate hover:underline"
               >
-                {i.customerName || i.customerId}
+                {i.customerName || shortCustomer(i.customerId)}
               </Link>
               <span className="text-danger">
                 {i.daysPastDue} {i.daysPastDue === 1 ? "day" : "days"} late

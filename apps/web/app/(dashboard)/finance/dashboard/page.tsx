@@ -511,7 +511,7 @@ export default function FinanceDashboardPage() {
             <Link
               href={arLink.href}
               className={cn(
-                KPI_TILE,
+                "min-w-0 [&_p]:break-words",
                 "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-orange-200 hover:shadow-dropdown",
               )}
             >
@@ -520,7 +520,10 @@ export default function FinanceDashboardPage() {
           ) : (
             <div
               data-testid="overdue-tile"
-              className={cn(KPI_TILE, "rounded-card border border-line bg-paper p-4 shadow-card")}
+              className={cn(
+                "min-w-0 [&_p]:break-words",
+                "rounded-card border border-line bg-paper p-4 shadow-card",
+              )}
             >
               {body}
             </div>
@@ -530,7 +533,7 @@ export default function FinanceDashboardPage() {
         <Link
           href="/finance/payments"
           className={cn(
-            KPI_TILE,
+            "min-w-0 [&_p]:break-words",
             "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-green-200 hover:shadow-dropdown",
           )}
         >
@@ -549,7 +552,7 @@ export default function FinanceDashboardPage() {
         <Link
           href="/vendor-bills?tab=other"
           className={cn(
-            KPI_TILE,
+            "min-w-0 [&_p]:break-words",
             "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-red-200 hover:shadow-dropdown",
           )}
         >
@@ -567,7 +570,7 @@ export default function FinanceDashboardPage() {
 
         <Link
           href="/invoices?status=OVERDUE"
-          className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-brand-200 hover:shadow-dropdown"
+          className="group min-w-0 [&_p]:break-words rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-brand-200 hover:shadow-dropdown"
         >
           <div className="flex items-center justify-between">
             <span className="flex h-9 w-9 items-center justify-center rounded-ctl text-brand-500 bg-brand-50">

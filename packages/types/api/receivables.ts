@@ -58,6 +58,8 @@ export interface ReceivablesTotals {
 }
 
 export interface ReceivablesSummary extends ReceivablesTotals {
+  /** Owed money more than 30 days late (every bucket past the first); never the delivered line. */
+  over30: number;
   /** DRAFT invoices with a balance that are neither owed nor delivered: counted, never summed into another figure. */
   otherDrafts: { count: number; total: number };
   byBucket: Record<AgingBucket, number>;

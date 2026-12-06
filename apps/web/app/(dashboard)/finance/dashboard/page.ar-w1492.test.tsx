@@ -111,4 +111,13 @@ describe("Finance overview AR cards (W-1492)", () => {
     expect(buckets.classList.contains("grid-cols-2")).toBe(true);
     expect(buckets.classList.contains("sm:grid-cols-5")).toBe(true);
   });
+  it("keeps the action-row figures at one size: min-w-0 break-words, never the KPI enlargement", () => {
+    renderWithProviders(<FinanceDashboardPage />);
+    for (const label of ["Over 30 days late", "Received this week"]) {
+      const tile = screen.getByText(label).closest("a,div") as HTMLElement;
+      expect(tile.className).toContain("min-w-0");
+      expect(tile.className).toContain("break-words");
+      expect(tile.className).not.toContain("nth-child(2)");
+    }
+  });
 });
