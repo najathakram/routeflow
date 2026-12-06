@@ -2,9 +2,16 @@ import * as React from "react";
 import Link from "next/link";
 import { INVOICE_TEMPLATE_SECTIONS, templateLabel } from "@routeflow/types";
 import { BRAND } from "@routeflow/types/brand";
-import { Card, useToast } from "@routeflow/ui/web";
+import { Button, Card, useToast } from "@routeflow/ui/web";
 import type { InvoiceSettings } from "@/lib/api/invoices";
 import { isReadOnlyRefusal } from "@/lib/read-only-refusal";
+import {
+  savedValues,
+  switchChecked,
+  switchStored,
+  toPatchBodies,
+  type TemplateValues,
+} from "./invoice-template-draft";
 import { InvoiceLayoutPreview } from "./InvoiceLayoutPreview";
 
 type LayoutKey =
@@ -30,19 +37,6 @@ interface Props {
   disabled: boolean;
 }
 
-/** A hide* key is on when absent (the box shows its inverse); the one show* key (SA-1197) is off when absent. */
-const isShowKey = (key: LayoutKey) => key.startsWith("show");
-
-/** The save toast's sentence per switch; the label and help come from the section list. */
-const DONE: Record<LayoutKey, string> = {
-  hideOriginalPrice: "Original price display updated successfully.",
-  hideBarcodes: "Barcode display updated.",
-  hidePerPiece: "Per piece column updated.",
-  hideAmountPaid: "Amount paid display updated.",
-  hideBalanceDue: "Balance due display updated.",
-  showAccountBalance: "Open balance display updated.",
-};
-
 /** W-1486 PR-1: every locked, switch and link section, in the template list's order (pending and text rows wait). */
 const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
   (s) => s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link",
@@ -53,51 +47,44 @@ const ROW_CLASS =
 
 export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Props) {
   const { toast } = useToast();
+  // W-1486 R3: edits stay in the draft (stored-value form) until Save; Save sends only what differs.
+  const [edits, setEdits] = React.useState<TemplateValues>({});
+  const [modeEdit, setModeEdit] = React.useState<"owed" | "account" | undefined>(undefined);
 
-  const handleChange = (key: LayoutKey, doneDescription: string, checked: boolean) => {
-    onToggle(
-      { [key]: isShowKey(key) ? checked : !checked },
-      {
-        onSuccess: () =>
-          toast({
-            title: "Invoice settings saved",
-            description: doneDescription,
-            variant: "success",
-          }),
-        onError: (err) =>
-          isReadOnlyRefusal(err) ||
-          toast({
-            title: "Failed to save",
-            description: "Could not update invoice settings.",
-            variant: "error",
-          }),
-      },
-    );
+  const saved = savedValues(SECTIONS, settings, undefined);
+  const draft = { ...saved, ...edits };
+  const savedMode = settings?.accountBalanceMode === "account" ? "account" : "owed";
+  const mode = modeEdit ?? savedMode;
+  const shown = { ...settings, ...pending, ...draft, accountBalanceMode: mode };
+  const body = {
+    ...toPatchBodies(SECTIONS, saved, draft).invoice,
+    ...(mode !== savedMode ? { accountBalanceMode: mode } : {}),
+  };
+  const dirty = Object.keys(body).length > 0;
+
+  const discard = () => {
+    setEdits({});
+    setModeEdit(undefined);
   };
 
-  const shown = { ...settings, ...pending };
-
-  // IF-4b: the block's second form. Absent = owed; only an exact "account" reads checked.
-  const handleModeChange = (checked: boolean) => {
-    onToggle(
-      { accountBalanceMode: checked ? "account" : "owed" },
-      {
-        onSuccess: () =>
-          toast({
-            title: "Invoice settings saved",
-            description: "Open balance display updated.",
-            variant: "success",
-          }),
-        onError: (err) =>
-          isReadOnlyRefusal(err) ||
-          toast({
-            title: "Failed to save",
-            description: "Could not update invoice settings.",
-            variant: "error",
-          }),
+  const save = () =>
+    onToggle(body, {
+      onSuccess: () => {
+        discard();
+        toast({
+          title: "Invoice settings saved",
+          description: "Invoice layout updated.",
+          variant: "success",
+        });
       },
-    );
-  };
+      onError: (err) =>
+        isReadOnlyRefusal(err) ||
+        toast({
+          title: "Failed to save",
+          description: "Could not update invoice settings.",
+          variant: "error",
+        }),
+    });
 
   return (
     <Card title="Invoice layout">
@@ -110,7 +97,6 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
             {SECTIONS.map((sec) => {
               const c = sec.control;
               const label = templateLabel(sec.label, BRAND.name);
-              const key = c.kind === "switch" ? (c.field as LayoutKey) : undefined;
               return (
                 <div
                   key={sec.id}
@@ -122,7 +108,9 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                     <p className="text-sm font-semibold text-navy">{label}</p>
                     {sec.help ? <p className="text-xs text-navy/70">{sec.help}</p> : null}
                     {c.kind === "locked" ? (
-                      <p className="text-xs font-medium text-navy/60">Always printed</p>
+                      <p id={`${sec.id}-note`} className="text-xs font-medium text-navy/60">
+                        Always printed
+                      </p>
                     ) : null}
                     {c.kind === "link" ? (
                       <Link href={c.href} className="text-xs font-medium text-brand underline">
@@ -134,18 +122,21 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                     <input
                       type="checkbox"
                       aria-label={label}
+                      aria-describedby={`${sec.id}-note`}
                       checked
                       disabled
                       readOnly
                       className="h-4 w-4 shrink-0 rounded border-surface-border"
                     />
-                  ) : key ? (
+                  ) : c.kind === "switch" ? (
                     <label className="inline-flex shrink-0 cursor-pointer items-center">
                       <input
                         type="checkbox"
                         aria-label={label}
-                        checked={isShowKey(key) ? !!shown?.[key] : !shown?.[key]}
-                        onChange={(e) => handleChange(key, DONE[key], e.target.checked)}
+                        checked={switchChecked(c, draft[c.field] === true)}
+                        onChange={(e) =>
+                          setEdits({ ...edits, [c.field]: switchStored(c, e.target.checked) })
+                        }
                         disabled={disabled}
                         className="h-4 w-4 rounded border-surface-border"
                       />
@@ -169,8 +160,8 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                   <input
                     type="checkbox"
                     aria-label="Show credit available and balance after credit"
-                    checked={shown.accountBalanceMode === "account"}
-                    onChange={(e) => handleModeChange(e.target.checked)}
+                    checked={mode === "account"}
+                    onChange={(e) => setModeEdit(e.target.checked ? "account" : "owed")}
                     disabled={disabled}
                     className="h-4 w-4 rounded border-surface-border"
                   />
@@ -179,6 +170,14 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
             ) : null}
           </div>
           <InvoiceLayoutPreview layout={shown} />
+        </div>
+        <div className="flex gap-2">
+          <Button type="button" onClick={save} disabled={!dirty || disabled}>
+            Save layout
+          </Button>
+          <Button type="button" variant="secondary" onClick={discard} disabled={!dirty || disabled}>
+            Discard
+          </Button>
         </div>
       </div>
     </Card>

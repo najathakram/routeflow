@@ -55,14 +55,42 @@ describe("InvoiceLayoutCard template sections (W-1486 PR-1)", () => {
       const box = screen.getByRole("checkbox", { name: templateLabel(s.label, BRAND.name) });
       expect(box).toBeChecked();
       expect(box).toBeDisabled();
+      expect(box).toHaveAccessibleDescription("Always printed");
     }
     expect(screen.getAllByText("Always printed")).toHaveLength(locked.length);
   });
 
-  it("a switch saves its own key through PATCH /settings/invoice", async () => {
+  it("a switch saves its own key on Save through PATCH /settings/invoice", async () => {
     renderWithProviders(<Harness />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Show balance due" }));
+    expect(mockPatch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { hideBalanceDue: true });
+  });
+
+  it("Save is off until an edit, sends only the edited fields, and Discard restores the stored view", async () => {
+    renderWithProviders(<Harness />);
+    const saveBtn = screen.getByRole("button", { name: "Save layout" });
+    expect(saveBtn).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show barcodes on invoices" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show barcodes on invoices" }));
+    expect(saveBtn).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show amount paid" }));
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByRole("checkbox", { name: "Show amount paid" })).toBeChecked();
+    expect(saveBtn).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show barcodes on invoices" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Show price per piece on invoices",
+      }),
+    );
+    await userEvent.click(saveBtn);
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", {
+      hideBarcodes: true,
+      hidePerPiece: true,
+    });
   });
 });
