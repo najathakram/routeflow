@@ -33,6 +33,8 @@ describe("hand-rolled overlays use the shared modal panel", () => {
   }
 
   it("finds the known overlays", () => {
+    // Floor so the scanner cannot silently find nothing; was 8, now 7 because the purchase-order
+    // receive modal became a full page (W-1482 D2); lead accepted the change 2026-12-06.
     expect(overlays.length).toBeGreaterThanOrEqual(7);
   });
 
