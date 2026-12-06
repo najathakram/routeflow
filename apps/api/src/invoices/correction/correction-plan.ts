@@ -1,4 +1,4 @@
-import { roundMoney } from "@routeflow/pricing";
+import { normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
 import type { InvoiceEditPreview, InvoiceEditRoute } from "@routeflow/types";
 
 /**
@@ -45,17 +45,37 @@ type StockLine = {
  * the edit itself moves no stock; `stockOwnerFor` names who would.
  */
 export function stockEffectOf(
-  storedRows: ReadonlyArray<{
-    id: string;
-    productId?: string | null;
-    description?: string | null;
-    qty: unknown;
-  }>,
+  storedRows: ReadonlyArray<StoredStockRow>,
   lines: ReadonlyArray<StockLine>,
 ): InvoiceEditPreview["stockEffect"] {
-  const out: InvoiceEditPreview["stockEffect"] = [];
+  return stockEffectDetail(storedRows, lines).map(({ sourceLineId: _s, ...row }) => row);
+}
+
+type StoredStockRow = {
+  id: string;
+  productId?: string | null;
+  description?: string | null;
+  qty: unknown;
+  boxes?: number | null;
+  pieces?: number | null;
+  unitsPerBox?: number | null;
+};
+
+/** The one row walk: `stockEffectOf`'s rows plus the stored line each came from (null for a new line). */
+function stockEffectDetail(
+  storedRows: ReadonlyArray<StoredStockRow>,
+  lines: ReadonlyArray<StockLine>,
+): Array<InvoiceEditPreview["stockEffect"][number] & { sourceLineId: string | null }> {
+  const out: Array<InvoiceEditPreview["stockEffect"][number] & { sourceLineId: string | null }> =
+    [];
   const kept = new Set<string>();
-  const push = (productId: string | null, description: string, before: number, after: number) => {
+  const push = (
+    productId: string | null,
+    description: string,
+    before: number,
+    after: number,
+    sourceLineId: string | null,
+  ) => {
     const change = after - before;
     if (change !== 0)
       out.push({
@@ -65,6 +85,7 @@ export function stockEffectOf(
         qtyAfter: after,
         change,
         applied: false,
+        sourceLineId,
       });
   };
   for (const l of lines) {
@@ -75,22 +96,45 @@ export function stockEffectOf(
       String(l.description ?? row?.description ?? ""),
       row ? Number(row.qty) : 0,
       Number(l.qty),
+      row?.id ?? null,
     );
   }
   for (const r of storedRows)
-    if (!kept.has(r.id)) push(r.productId ?? null, String(r.description ?? ""), Number(r.qty), 0);
+    if (!kept.has(r.id))
+      push(r.productId ?? null, String(r.description ?? ""), Number(r.qty), 0, r.id);
   return out;
 }
 
 /**
- * W-1722 (IF-2f PR A): the quantities a below-paid cut removes, for the credit memo's lines. Derived from the SAME
- * `stockEffectOf` rows the preview already states (a cut or dropped line has a negative change); never a second planner.
- * Quantities only: money stays with the credit memo, so no discount mode can move a line here.
+ * W-1722 (IF-2f PR A): display rows for what a below-paid cut removes, for the credit memo's text (the memo itself is an
+ * amount: `excess` is the server's figure, so a price-only or line-discount cut lists nothing and a line already credited
+ * is still listed). Same row walk as `stockEffectOf` (`stockEffectDetail`), the cut side only; never a second planner.
+ * Units: `qty` is the cut in the stored line's own unit (PIECES on a line stored with a box split, BOXES on a boxed line
+ * stored without one, as `InvoiceItem.qty` is); `boxes` / `pieces` are that cut split by the line's own `unitsPerBox`
+ * (`normalizeBoxesPieces`, only for a line that stores a split), else null. Rounded to the column's 3 places.
  */
 export function reductionLinesOf(
-  stockEffect: InvoiceEditPreview["stockEffect"],
+  storedRows: ReadonlyArray<StoredStockRow>,
+  lines: ReadonlyArray<StockLine>,
 ): NonNullable<InvoiceEditPreview["reductionLines"]> {
-  return stockEffect
-    .filter((r) => r.change < 0)
-    .map((r) => ({ productId: r.productId, description: r.description, qty: -r.change }));
+  return stockEffectDetail(storedRows, lines)
+    .filter((r) => r.change < 0 && r.sourceLineId)
+    .map((r) => {
+      const row = storedRows.find((x) => x.id === r.sourceLineId)!;
+      const qty = Math.round(-r.change * 1000) / 1000;
+      const unitsPerBox = row.unitsPerBox ?? null;
+      const split =
+        (unitsPerBox ?? 0) > 1 && (row.boxes != null || row.pieces != null)
+          ? normalizeBoxesPieces({ qty, unitsPerBox })
+          : null;
+      return {
+        sourceLineId: r.sourceLineId as string,
+        productId: r.productId,
+        description: r.description,
+        qty,
+        boxes: split ? split.boxes : null,
+        pieces: split ? split.pieces : null,
+        unitsPerBox,
+      };
+    });
 }

@@ -225,15 +225,13 @@ export async function previewInvoiceEdit(
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
-  const stockEffect = stockEffectOf(
-    storedRows,
-    editLines.map((l) => ({
-      rowId: l.rowId,
-      productId: (l.data as any).productId,
-      description: (l.data as any).description,
-      qty: Number((l.data as any).qty),
-    })),
-  );
+  const stockLines = editLines.map((l) => ({
+    rowId: l.rowId,
+    productId: (l.data as any).productId,
+    description: (l.data as any).description,
+    qty: Number((l.data as any).qty),
+  }));
+  const stockEffect = stockEffectOf(storedRows, stockLines);
   return {
     ...base,
     ...route,
@@ -255,7 +253,9 @@ export async function previewInvoiceEdit(
           storedRows.some((r) => !keptIds.has(r.id) && regulated(r))),
     },
     stockEffect,
-    ...(route.route === "credit_note" ? { reductionLines: reductionLinesOf(stockEffect) } : {}),
+    ...(route.route === "credit_note"
+      ? { reductionLines: reductionLinesOf(storedRows, stockLines) }
+      : {}),
   };
 }
 
