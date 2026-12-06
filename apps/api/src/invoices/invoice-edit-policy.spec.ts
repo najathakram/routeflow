@@ -345,7 +345,7 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     ).toBe(true);
   });
 
-  describe("readCorrectIssued: on unless the tenant says exactly \"false\"", () => {
+  describe('readCorrectIssued: on unless the tenant says exactly "false"', () => {
     const dbWith = (value: string | null) => ({
       systemConfig: { findFirst: jest.fn().mockResolvedValue(value === null ? null : { value }) },
     });
@@ -422,7 +422,9 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
           findUnique: jest.fn().mockResolvedValue({ orderNumber: "1001", deliveredAt: null }),
         },
         systemConfig: {
-          findFirst: jest.fn().mockResolvedValue(correctIssued ? { value: "true" } : null),
+          findFirst: jest
+            .fn()
+            .mockResolvedValue(correctIssued ? { value: "true" } : { value: "false" }),
         },
       });
       const featureConfig = {
