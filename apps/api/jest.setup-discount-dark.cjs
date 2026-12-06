@@ -7,11 +7,13 @@
  *
  * The `*.db.spec.ts` lane is NOT dark: it runs real loaders against a real database, which is where a loader that misses
  * `DISCOUNT_SOURCE_SELECT` shows (update-from-order did). It reads the real constant.
+ *
+ * A .cjs on purpose: a .ts file at the api root would join `nest build`'s program and move dist/main.js to dist/src/main.js.
  */
 jest.mock("@routeflow/pricing", () => ({
-  ...jest.requireActual<typeof import("@routeflow/pricing")>("@routeflow/pricing"),
+  ...jest.requireActual("@routeflow/pricing"),
   get DISCOUNT_PRE_TAX_FROM() {
-    const real = jest.requireActual<typeof import("@routeflow/pricing")>("@routeflow/pricing");
+    const real = jest.requireActual("@routeflow/pricing");
     return /\.db\.spec\.ts$/.test(expect.getState().testPath ?? "")
       ? real.DISCOUNT_PRE_TAX_FROM
       : null;

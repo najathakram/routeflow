@@ -146,3 +146,45 @@ describe("W-989 census: every new-document create stores the instant its mode wa
     }).toEqual({ stamps: n, createdAt: n, modes: n, bareNow: 0 });
   });
 });
+
+describe("W-989 census: scripts and the build layout", () => {
+  const REPO = path.resolve(SRC, "../../..");
+  /** Every script that names the mode helpers or the cutover constant, and why it is safe with the constant set. */
+  const SCRIPTS: Record<string, string> = {
+    "apps/api/scripts/backfill-b294-order-line-taxrate.mjs":
+      "refuses to run while the cutover is set (backfill-b294-w989-refusal.spec.ts)",
+    "apps/api/scripts/report-b1043-stale-tax-state.mjs":
+      "reads the mode from an explicit createdAt (the order's, else the invoice's); no loader relation needed",
+    "apps/api/scripts/report-standard-refund-tax-shortfall.mjs":
+      "reads the mode from an explicit createdAt (orderCreatedAt, else the invoice's); no loader relation needed",
+  };
+  const scriptHits = (dir: string): string[] => {
+    const out: string[] = [];
+    const walkScripts = (d: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) {
+          if (e.name !== "node_modules") walkScripts(p);
+        } else if (/\.(mjs|cjs|js|ts)$/.test(e.name)) {
+          const t = fs.readFileSync(p, "utf8");
+          if (/discountModeOf|DISCOUNT_PRE_TAX_FROM|discountTaxBaseOf|stampDiscountMode/.test(t))
+            out.push(path.relative(REPO, p).split(path.sep).join("/"));
+        }
+      }
+    };
+    walkScripts(path.join(REPO, dir));
+    return out;
+  };
+
+  it("every script that reads the discount mode is listed with its reason (a new one fails until reviewed)", () => {
+    const found = [...scriptHits("apps/api/scripts"), ...scriptHits("scripts")].sort();
+    expect(found).toEqual(Object.keys(SCRIPTS).sort());
+  });
+
+  it("no .ts file sits at the api root: it would join `nest build` and move dist/main.js to dist/src/main.js (the report scripts read dist/invoices/*.js)", () => {
+    const rootTs = fs
+      .readdirSync(path.resolve(SRC, ".."))
+      .filter((f) => /\.ts$/.test(f) && !/\.d\.ts$/.test(f));
+    expect(rootTs).toEqual(["prisma.config.ts"]);
+  });
+});

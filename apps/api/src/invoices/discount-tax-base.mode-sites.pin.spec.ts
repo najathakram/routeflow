@@ -173,7 +173,7 @@ function scan(): Record<string, string[]> {
 /** SA-1153: every mode site, in source order, one key per file. See the PR body's case table for the row each entry belongs to. */
 const MODE_SITES: Record<string, string[]> = {
   // W-989: the api jest default (dark) for suites whose bare fixtures carry no createdAt.
-  "apps/api/jest.setup-discount-dark.ts": ["DISCOUNT_PRE_TAX_FROM", "DISCOUNT_PRE_TAX_FROM"],
+  "apps/api/jest.setup-discount-dark.cjs": ["DISCOUNT_PRE_TAX_FROM", "DISCOUNT_PRE_TAX_FROM"],
   // W-989: refuses to run once the cutover is set (it infers rates with the LEGACY base).
   "apps/api/scripts/backfill-b294-order-line-taxrate.mjs": [
     "DISCOUNT_PRE_TAX_FROM",
