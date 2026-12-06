@@ -78,12 +78,13 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     }),
   );
   // Entries mirror in a ref that is written the moment an entry changes: a scan answers from a closure that has
-  // not re-rendered since the last scan, so reading state would lose a quick repeat scan (the same idea as
-  // use-po-scan's linesRef).
+  // not re-rendered since the last scan, so reading state would lose a quick repeat scan. Copy of the linesRef
+  // pattern in inventory/_components/use-po-scan.ts:65 (`linesRef.current = lines`, then written on every add).
   const entriesRef = React.useRef(entries);
   entriesRef.current = entries;
   const entryOf = (l: ReceiveLine): ReceiveEntry =>
     entriesRef.current[l.id] ?? { arriving: outstandingOf(l), damaged: 0 };
+  const [scanMode, setScanMode] = React.useState(false);
   const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
     const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch } };
     entriesRef.current = next;
@@ -157,6 +158,12 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
     setScanMiss(undefined);
     const step = level === "BOX" && l.unitsPerBox > 1 ? l.unitsPerBox : 1;
     const touched = l.id in entriesRef.current;
+    // Scan mode: the clerk is counting what arrived, so a line not scanned or typed into receives 0, never its
+    // prefill (which would put goods that were never counted into stock).
+    const next = { ...entriesRef.current };
+    for (const o of lines) if (!(o.id in next)) next[o.id] = { arriving: 0, damaged: 0 };
+    entriesRef.current = next;
+    setScanMode(true);
     set(l, { arriving: touched ? entryOf(l).arriving + step : step });
     return { created: false };
   };
@@ -215,6 +222,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </p>
       </div>
 
+      {scanMode && (
+        <p data-testid="scan-mode" className="text-xs font-medium text-navy/70">
+          Scan mode: unscanned lines receive 0
+        </p>
+      )}
       <PurchaseOrderScanBar
         onAdd={(p, lv) => scanRef.current!(p, lv)}
         hasLine={(pid) => onLine.has(pid)}

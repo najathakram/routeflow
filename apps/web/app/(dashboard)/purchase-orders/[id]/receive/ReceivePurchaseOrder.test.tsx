@@ -236,4 +236,55 @@ describe("ReceivePurchaseOrder", () => {
     fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "0" } });
     expect(screen.getByTestId("confirm-reason")).toHaveTextContent(/at least one/i);
   });
+
+  describe("scan mode (unscanned lines receive 0)", () => {
+    const threeLines = () => {
+      const base = plainPo.items[0];
+      po = {
+        ...plainPo,
+        items: [
+          base,
+          { ...base, id: "i2", productId: "p2", product: { id: "p2", name: "Gadget", unit: "ea" } },
+          {
+            ...base,
+            id: "i3",
+            productId: "p3",
+            product: { id: "p3", name: "Doohickey", unit: "ea" },
+          },
+        ],
+      };
+    };
+    const val = (name: string) => (screen.getByLabelText(name) as HTMLInputElement).value;
+
+    it("scanning 1 of 3 lines posts the scanned count and 0 for the other two", async () => {
+      threeLines();
+      post.mockResolvedValueOnce({ data: {} });
+      show();
+      expect(screen.queryByTestId("scan-mode")).toBeNull();
+      fireEvent.click(screen.getByText("scan on order"));
+      expect(screen.getByTestId("scan-mode")).toHaveTextContent(
+        "Scan mode: unscanned lines receive 0",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      expect(post.mock.calls[0][1].items).toEqual([
+        { id: "i1", receivedQty: 1 },
+        { id: "i2", receivedQty: 0 },
+        { id: "i3", receivedQty: 0 },
+      ]);
+    });
+
+    it("a line typed into before or after the first scan keeps its typed value", () => {
+      threeLines();
+      show();
+      fireEvent.change(screen.getByLabelText("Arriving Gadget"), { target: { value: "4" } });
+      fireEvent.click(screen.getByText("scan on order"));
+      expect(val("Arriving Gadget")).toBe("4"); // typed before
+      expect(val("Arriving Doohickey")).toBe("0"); // untouched, zeroed
+      fireEvent.change(screen.getByLabelText("Arriving Doohickey"), { target: { value: "6" } });
+      fireEvent.click(screen.getByText("scan on order"));
+      expect(val("Arriving Doohickey")).toBe("6"); // typed after
+      expect(val("Arriving Widget")).toBe("2");
+    });
+  });
 });
