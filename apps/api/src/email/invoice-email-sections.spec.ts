@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { EmailService } from "./email.service";
 import {
   buildInvoiceEmailPayload,
@@ -148,5 +150,156 @@ describe("W-1485 PR-2c: the invoice and reminder payloads carry the grouping fac
     expect(
       (buildReminderEmailPayload({ ...inv, subtotal: null }, ctx) as any).storedSubtotal,
     ).toBeNull();
+  });
+});
+
+describe("W-1485 PR-2c review fixes", () => {
+  it("hideSectionSubtotals drops the subtotal rows (html and text) but keeps headings and lines, like the PDF", () => {
+    const on = html({ lineGrouping: "category", storedSubtotal: 21.5, hideSectionSubtotals: true });
+    expect(on.html).toContain("Beverages");
+    expect(on.html).toContain("Sample Cola");
+    expect(on.html).not.toContain("subtotal");
+    expect(on.text).not.toContain("subtotal");
+    const rem = html({
+      lineGrouping: "category",
+      storedSubtotal: 21.5,
+      hideSectionSubtotals: true,
+      isReminder: true,
+    });
+    expect(rem.html).not.toContain("subtotal");
+    expect(rem.text).not.toContain("subtotal");
+    expect(
+      html({ lineGrouping: "category", storedSubtotal: 21.5, hideSectionSubtotals: false }).html,
+    ).toContain("Beverages subtotal");
+  });
+
+  it("both payloads carry hideSectionSubtotals (default false)", () => {
+    const inv = {
+      id: "i1",
+      invoiceNumber: "INV-1",
+      issueDate: new Date("2026-09-01"),
+      dueDate: new Date("2026-09-30"),
+      total: 1,
+      subtotal: 1,
+      lineGrouping: "category",
+      customer: { businessName: "Acme" },
+      payments: [],
+      items: [],
+    };
+    const ctx = {
+      recipientEmail: "buyer@example.com",
+      pdfUrl: undefined,
+      attachment: undefined,
+      hideOriginalPrice: false,
+    };
+    expect(
+      (buildInvoiceEmailPayload(inv, { ...ctx, hideSectionSubtotals: true }) as any)
+        .hideSectionSubtotals,
+    ).toBe(true);
+    expect(
+      (buildReminderEmailPayload(inv, { ...ctx, hideSectionSubtotals: true }) as any)
+        .hideSectionSubtotals,
+    ).toBe(true);
+    expect((buildInvoiceEmailPayload(inv, ctx) as any).hideSectionSubtotals).toBe(false);
+    expect((buildReminderEmailPayload(inv, ctx) as any).hideSectionSubtotals).toBe(false);
+  });
+
+  it("an NSF fee line goes last in Other items (as on the PDF); payloads carry systemKind", () => {
+    const items = [
+      { ...line("Sample Fee", 3, null), systemKind: "NSF_FEE" },
+      line("Sample Manual", 2, null),
+      line("Sample Cola", 12, "Beverages"),
+    ];
+    const { html: h, text } = html({ lineGrouping: "category", storedSubtotal: 17, items });
+    expect(h.indexOf("Sample Manual")).toBeLessThan(h.indexOf("Sample Fee"));
+    expect(text.indexOf("Sample Manual")).toBeLessThan(text.indexOf("Sample Fee"));
+    const inv = {
+      id: "i1",
+      invoiceNumber: "INV-1",
+      issueDate: new Date("2026-09-01"),
+      dueDate: new Date("2026-09-30"),
+      total: 3,
+      subtotal: 3,
+      lineGrouping: "category",
+      customer: { businessName: "Acme" },
+      payments: [],
+      items: [
+        {
+          id: "a",
+          position: 0,
+          description: "Sample Fee",
+          qty: 1,
+          unitPrice: 3,
+          subtotal: 3,
+          systemKind: "NSF_FEE",
+        },
+      ],
+    };
+    const ctx = {
+      recipientEmail: "buyer@example.com",
+      pdfUrl: undefined,
+      attachment: undefined,
+      hideOriginalPrice: false,
+    };
+    expect((buildInvoiceEmailPayload(inv, ctx) as any).items[0].systemKind).toBe("NSF_FEE");
+    expect((buildReminderEmailPayload(inv, ctx) as any).items[0].systemKind).toBe("NSF_FEE");
+  });
+
+  it("an ungrouped email is byte-identical to master's output (captured literal, html and text, invoice and reminder)", () => {
+    const master = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "fixtures/master-ungrouped-email.json"), "utf8"),
+    );
+    const params = {
+      customerName: "Acme Market",
+      invoiceNumber: "INV-1001",
+      issueDate: "Sep 1, 2026",
+      dueDate: "Sep 30, 2026",
+      paymentTermsLabel: "Net 30",
+      total: 31.5,
+      totalPaid: 5,
+      balanceDue: 26.5,
+      items: [
+        {
+          description: "Sample Cola 12pk",
+          qty: 2,
+          unitPrice: 6,
+          subtotal: 12,
+          msrp: 1.5,
+          originalPrice: 7,
+          priceType: "TIER",
+          promoFreeUnits: 1,
+        },
+        {
+          description: "Sample Chips",
+          qty: 1,
+          unitPrice: 5.5,
+          subtotal: 5.5,
+          boxes: 1,
+          pieces: 0,
+          unitLabel: "Case",
+          unitsPerBox: 12,
+        },
+        { description: "Sample Fee", qty: 1, unitPrice: 14, subtotal: 14, systemKind: "NSF_FEE" },
+      ],
+      pdfUrl: "https://files.example.com/inv.pdf",
+    };
+    const svc = makeService() as any;
+    // with the new fields absent, and with them present but grouping off and labels set
+    for (const extra of [
+      {},
+      { lineGrouping: null, storedSubtotal: 31.5, hideSectionSubtotals: true },
+    ]) {
+      const withLabels = {
+        ...params,
+        ...extra,
+        items: params.items.map((i) => ({ ...i, productCategoryLabel: "Beverages" })),
+      };
+      for (const p of [{ ...params, ...extra }, withLabels]) {
+        expect(svc.buildInvoiceEmail(p, "Acme Supply")).toEqual(master.out);
+        expect(svc.buildInvoiceEmail({ ...p, isReminder: true }, "Acme Supply")).toEqual(
+          master.rem,
+        );
+      }
+    }
   });
 });

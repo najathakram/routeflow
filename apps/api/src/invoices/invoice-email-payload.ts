@@ -67,6 +67,8 @@ export function buildInvoiceEmailPayload(
     hidePerPiece?: boolean;
     hideAmountPaid?: boolean; // R6a: the invoice email only; the reminder keeps both lines
     hideBalanceDue?: boolean;
+    /** W-1485: the PDF's hideSectionSubtotals, so the body never prints subtotals the attached PDF hides. */
+    hideSectionSubtotals?: boolean;
     /** SA-1197 C4: the send's one account read (the same object the PDF got); absent = nothing to print. */
     account?: InvoiceAccountBalance;
   },
@@ -111,6 +113,7 @@ export function buildInvoiceEmailPayload(
     hideTerms: isPaidAtSale(inv),
     hideOriginalPrice: ctx.hideOriginalPrice,
     hidePerPiece: !!ctx.hidePerPiece,
+    hideSectionSubtotals: !!ctx.hideSectionSubtotals,
     hideAmountPaid: !!ctx.hideAmountPaid,
     hideBalanceDue: !!ctx.hideBalanceDue,
     // Deposit schedule (display-only): derive with the same read-time math the detail endpoint uses; null when the
@@ -129,11 +132,19 @@ export interface EmailPayloadParts {
   attachment: InvoiceEmailAttachment | undefined;
   hideOriginalPrice: boolean;
   hidePerPiece?: boolean;
+  hideSectionSubtotals?: boolean;
 }
 
 /** `InvoicesService.sendReminder`'s payload (the same item table, without the sendEmail-only terms / deposit fields). */
 export function buildReminderEmailPayload(inv: any, x: EmailPayloadParts) {
-  const { recipientEmail, pdfUrl, attachment, hideOriginalPrice, hidePerPiece } = x;
+  const {
+    recipientEmail,
+    pdfUrl,
+    attachment,
+    hideOriginalPrice,
+    hidePerPiece,
+    hideSectionSubtotals,
+  } = x;
   const { totalPaid, creditApplied, advanceApplied, creditNoteNumbers, balanceDue } =
     emailPaidBasis(inv);
   return {
@@ -171,5 +182,6 @@ export function buildReminderEmailPayload(inv: any, x: EmailPayloadParts) {
     isReminder: true,
     hideOriginalPrice,
     hidePerPiece: !!hidePerPiece,
+    hideSectionSubtotals: !!hideSectionSubtotals,
   };
 }

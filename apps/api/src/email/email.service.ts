@@ -1205,6 +1205,8 @@ export class EmailService {
     /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
     lineGrouping?: string | null;
     storedSubtotal?: number | null;
+    /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
+    hideSectionSubtotals?: boolean;
     pdfUrl?: string;
     isReminder?: boolean;
     /**
@@ -2143,6 +2145,8 @@ export class EmailService {
       /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
       lineGrouping?: string | null;
       storedSubtotal?: number | null;
+      /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
+      hideSectionSubtotals?: boolean;
       pdfUrl?: string;
       isReminder?: boolean;
       /** I-120: the completion email's intro (see sendInvoice's doc). */
@@ -2184,7 +2188,12 @@ export class EmailService {
     const sectionLabelCols = showPerPiece ? 4 : 3;
     const sectionCell =
       "padding:8px 12px;border-bottom:1px solid #f0f0f0;font-size:14px;color:#1D2A3D;font-weight:600;";
-    const itemRows = emailSectionParts(params.items, params.lineGrouping, params.storedSubtotal)
+    const itemRows = emailSectionParts(
+      params.items,
+      params.lineGrouping,
+      params.storedSubtotal,
+      !!params.hideSectionSubtotals,
+    )
       .map((part) => {
         if (part.kind === "heading")
           return `<tr><td colspan="${sectionCols}" style="${sectionCell}background:#f9fafb;">${escapeHtml(part.title)}</td></tr>`;
@@ -2429,7 +2438,12 @@ export class EmailService {
         .join("\n"),
     );
     bodyText.push(
-      emailSectionParts(params.items, params.lineGrouping, params.storedSubtotal)
+      emailSectionParts(
+        params.items,
+        params.lineGrouping,
+        params.storedSubtotal,
+        !!params.hideSectionSubtotals,
+      )
         .map((part) => {
           if (part.kind === "heading") return part.title;
           if (part.kind === "subtotal") return `${part.title} subtotal: ${fmt(part.total)}`;
