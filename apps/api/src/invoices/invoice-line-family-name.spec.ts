@@ -247,6 +247,7 @@ describe("InvoicesService.findOne (staff page, buyer portal, mobile all read thi
           invoice: { findUnique },
           auditLog: {
             groupBy: jest.fn().mockResolvedValue([]),
+            count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
             findFirst: jest.fn().mockResolvedValue(null),
           },
         }),

@@ -106,6 +106,9 @@ import {
   standardPackBases,
   standardPackBasesForOrders,
   standardReturnPieces,
+  bookedOutByProduct,
+  shelfGapByProduct,
+  shelfPiecesOf,
 } from "./returns-pieces.util";
 import {
   assertLineCaps,
@@ -129,18 +132,83 @@ import {
   toRefundableInvoice,
   type RefundSplit,
 } from "./standard-refund-pricing";
-import { standardRestockResolver, type ProductPackBasis } from "./returns-restock-pieces";
+import {
+  noLiveLineProducts,
+  standardRestockResolver,
+  type ProductPackBasis,
+} from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
 import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
 import {
   billedPart,
-  freezeNeverBilled,
-  isTruckReturn,
-  type InvoicedQty,
+  takesNeverBilledFirst,
   neverDeliveredMessage,
   splitReturnItems,
 } from "./never-billed-split";
+import { freezeFromGap, readNeverBilledGap } from "./never-billed-gap";
+import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
+import {
+  CHARGE_ITEM_SELECT,
+  chargedByProductOf,
+  droppedReturnable,
+  returnableProducts,
+  type DroppedFigure,
+} from "./returns-returnable";
+import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
+
+/** The order-line columns `create()` reads: the pack evidence the piece-axis cap reads (SA-158), price, and the line's name. */
+const RETURN_CREATE_LINE_SELECT = {
+  ...PACK_LINE_SELECT,
+  unitPrice: true,
+  subtotal: true,
+  name: true,
+  product: { select: { unitsPerBox: true, name: true } }, // R-920 MINOR 2: a catalog line stores no name of its own
+} as const;
+
+/**
+ * B1531: a product's name for a message the office reads, from the order lines already read (no query): the catalog name,
+ * else the line's own (R-920 MINOR 2: `OrderItem.name` is null on a catalog line). Never a product id.
+ */
+const lineNameOf = (lines: any[] | undefined, productId: string): string => {
+  const mine = (lines ?? []).filter((l) => l.productId === productId);
+  return (
+    mine.find((l) => l.product?.name)?.product.name ??
+    mine.find((l) => l.name)?.name ??
+    "This product"
+  );
+};
+
+/**
+ * B1531b: the create cap of a product with no live line, in pieces (`droppedReturnable`), with the box-2 words naming the
+ * product. Beyond what is returnable: the part a creditable invoice charges is 409 RETURN_DROPPED_PART_BILLED (a credit note
+ * takes it back), anything more is the over-limit 400. `used` carries what earlier items of this payload took.
+ */
+function capDroppedItem(f: DroppedFigure, qty: number, used: Map<string, number>, name: string) {
+  const unresolved = (message: string) =>
+    new ConflictException({ code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED, message });
+  if (f.unresolvedReason === "NO_STOCK_RECORD")
+    throw unresolved(
+      `${name} was not taken from stock on this order, so there is nothing to put back. If it is on the shelf, adjust stock in Inventory.`,
+    );
+  if (f.unresolvedReason)
+    throw unresolved(
+      `${name}: Can't be returned here. This product is sold in boxes, and the order no longer shows how it was counted.`,
+    );
+  const taken = used.get(f.productId) ?? 0;
+  const left = Math.max(0, Math.round((f.returnablePieces - taken) * 1000) / 1000);
+  if (qty > left + 1e-6) {
+    if (f.charged > 1e-6 && qty <= left + f.charged + 1e-6)
+      throw new ConflictException({
+        code: API_ERROR_CODES.RETURN_DROPPED_PART_BILLED,
+        message: `${name}: ${Math.round(f.charged * 1000) / 1000} of these were billed. Record them with a credit note.`,
+      });
+    throw new BadRequestException(
+      `${name}: you can return up to ${left} pcs. That is what left on this order and has not come back yet.`,
+    );
+  }
+  used.set(f.productId, taken + qty);
+}
 
 /** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
 const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
@@ -155,6 +223,21 @@ const INLINE_RETURN_USE_INLINE_ENDPOINTS = API_ERROR_CODES.INLINE_RETURN_USE_INL
  * otherwise. Every other `priceReturn` caller passes what `creditsForPricing` read.
  */
 const NO_CREDITS: ReadonlyMap<string, LineCredit> = new Map();
+/** R-738: the Return a set of its own ReturnItem rows belongs to (the refund paths hand in the items, never the row). */
+const ownReturnIdOf = (items: readonly any[]): string | undefined =>
+  items.find((it) => typeof it?.returnId === "string")?.returnId;
+/** Amendment 2 rule 6: the never-invoiced pool is used up by earlier refunds. The return stays RECEIVED (B959 precedent). */
+const ALREADY_REFUNDED_MESSAGE =
+  "Earlier refunds on this order already cover these items, so there is nothing left to refund. " +
+  "Leave the return as received: the goods stay in stock and nothing more is owed.";
+const alreadyRefundedRefusal = () =>
+  new BadRequestException({
+    code: API_ERROR_CODES.RETURN_ALREADY_REFUNDED,
+    message: ALREADY_REFUNDED_MESSAGE,
+  });
+const isAlreadyRefundedRefusal = (err: unknown): boolean =>
+  ((err as { getResponse?: () => any } | null)?.getResponse?.() as { code?: unknown } | undefined)
+    ?.code === API_ERROR_CODES.RETURN_ALREADY_REFUNDED;
 
 /**
  * SA-840: the invoice columns `refundableLineShare` prices from, spread into ALL THREE reads that feed the pricer
@@ -399,13 +482,7 @@ export class ReturnsService {
           // silently no-ops against a real query — see returns-overreturn.spec.ts's
           // CANCELLED-line probe, which only caught this because it mocked fields the
           // real query never selected).
-          lineItems: {
-            select: {
-              ...PACK_LINE_SELECT, // id + the pack evidence the piece-axis cap reads (SA-158)
-              unitPrice: true,
-              subtotal: true,
-            },
-          },
+          lineItems: { select: RETURN_CREATE_LINE_SELECT },
           invoices: { select: { id: true } },
         },
       });
@@ -445,12 +522,19 @@ export class ReturnsService {
       await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${dto.orderId} FOR UPDATE`;
       // SA-1101 A-3 N1: the status read above was taken BEFORE this lock. A Deliver again that committed in between
       // moved the order out of REFUSED, and a return recorded on it now would be restocked on goods that went out again.
+      // B1531: the lines too, so every cap below (and the shelf gap) reads them under the lock, not the unlocked read above.
       const lockedStatus = await tx.order.findUnique({
         where: { id: dto.orderId },
-        select: { status: true },
+        select: {
+          status: true,
+          lineItems: { select: RETURN_CREATE_LINE_SELECT },
+          // B1531b C1: what the invoices charge a product with no live line, read under the lock like the lines
+          invoices: { select: { status: true, items: { select: CHARGE_ITEM_SELECT } } },
+        },
       });
       if (!lockedStatus || !isReturnable(lockedStatus.status, userRole))
         throw new BadRequestException("Returns can only be submitted for delivered orders");
+      if (lockedStatus.lineItems) order.lineItems = lockedStatus.lineItems;
 
       // B4/m-6: prior-returned pieces per product, shared with the (PR-1c/1d) INLINE
       // capture flow — sums STANDARD Return rows AND (once they exist) INLINE
@@ -460,6 +544,21 @@ export class ReturnsService {
       // before anything is written.
       const packBases = await standardPackBases(tx, dto.orderId, order.lineItems as any);
       const alreadyReturned = await returnedPiecesByProduct(tx, dto.orderId, packBases);
+      // B1531: both caps also hold each product's shelf gap (pieces its SALE rows booked out beyond what its lines say), so a
+      // draft saved after delivery (which lowers lines to what was billed) never shrinks what may come back below what left
+      // the shelf. Read under the Order lock above.
+      const bookedOut = await bookedOutByProduct(tx, dto.orderId);
+      const shelf = shelfGapByProduct(order.lineItems as any[], bookedOut, packBases);
+      // B1531b: a product with NO live line (dropped from the draft) returns in PIECES from its SALE rows, less prior returns,
+      // less what any creditable invoice charges for it (the figure the office read lists).
+      const dropped = droppedReturnable(
+        order.lineItems as any[],
+        bookedOut,
+        shelf,
+        alreadyReturned,
+        chargedByProductOf(lockedStatus.invoices),
+      );
+      const droppedUsed = new Map<string, number>();
 
       // SA-1042 B9b: an item may name its order line. Resolve the line and the count (the stored qty is in the line's own
       // unit, so the pool cap below runs unchanged), then cap each line on its own pieces. Pooled items pass through.
@@ -475,6 +574,7 @@ export class ReturnsService {
             packBases,
           ),
           packBases,
+          shelf,
         );
       // SA-1042 A-2: the row's line key is the resolver's, never the DTO's (a legacy single-unit item is pooled: null).
       const items: any[] = dto.items.map((it: any, i: number) => {
@@ -501,12 +601,43 @@ export class ReturnsService {
         // order (not just the first one `.find()` happened to match) — see
         // returns-pieces.util.ts. A product absent from every live line still 400s,
         // matching the pre-fix "not in the original order" behaviour.
+        // B1531b (amends SA-158 (a) here only): a product with no live line must say its count is pieces; no other may
+        const gone = dropped.get(item.productId);
+        if (item.unit != null || gone) {
+          if (!gone || item.unit !== "PIECES")
+            throw new ConflictException({
+              code: API_ERROR_CODES.RETURN_UNIT_REQUIRED,
+              message: gone
+                ? `${lineNameOf(order.lineItems, item.productId)}: it has no line on this order any more, so send its count in pieces (unit "PIECES").`
+                : `${lineNameOf(order.lineItems, item.productId)} is on this order: send its count without a unit.`,
+            });
+          capDroppedItem(
+            gone,
+            Number(item.qty),
+            droppedUsed,
+            lineNameOf(order.lineItems, item.productId),
+          );
+          continue;
+        }
         const soldLineUnits = soldQtyForProduct(order as any, item.productId);
-        if (soldLineUnits <= 0)
+        if (soldLineUnits <= 0 && !(shelfPiecesOf(shelf, item.productId) > 0))
           throw new BadRequestException(`Product ${item.productId} was not in the original order`);
         const cap = capBasis(packBases, item.productId); // 409: mixed / no line / half-resolvable
         const prior = alreadyReturned[item.productId];
         if (cap.mode === "lineUnit") {
+          // B1531: an order that booked this product out, on lines no pack converts, hides any gap a saved draft left. A
+          // truck return freezes never-billed pieces from that gap (and would price them as billed), so it is refused, never
+          // paid; an office return is billed first and keeps the line-unit cap below.
+          const gap = shelf.get(item.productId);
+          if (
+            gap &&
+            "unresolved" in gap &&
+            takesNeverBilledFirst({ kind: "STANDARD", capturedRole: userRole })
+          )
+            throw new ConflictException({
+              code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
+              message: `${lineNameOf(order.lineItems, item.productId)}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
+            });
           // SA-161: a legacy line whose pack cannot be resolved. Typed and sold share the line's own unit,
           // so the cap is exact with no pack (master's arithmetic); nothing is guessed or written. The one
           // honest refusal: a prior INLINE return (pieces) cannot be netted against line units.
@@ -535,7 +666,7 @@ export class ReturnsService {
           item.productId,
           Number(item.qty),
         );
-        const orderedQty = soldLineUnits * cap.factor;
+        const orderedQty = soldLineUnits * cap.factor + shelfPiecesOf(shelf, item.productId);
         const previouslyReturned = prior?.pieces ?? 0;
         const remaining = orderedQty - previouslyReturned;
         if (returnPieces > remaining)
@@ -561,7 +692,7 @@ export class ReturnsService {
           status: "PENDING",
           kind: "STANDARD",
           // B1458 (SA-1328): the ONE stored origin. A return created in the DRIVER role came back on the truck, so its receive
-          // takes never-billed pieces first (`isTruckReturn`); every other role is billed first. From the JWT, never the body.
+          // takes never-billed pieces first (`takesNeverBilledFirst`); every other role is billed first. From the JWT, never the body.
           capturedById: userId,
           capturedRole: userRole ?? null,
           items: {
@@ -780,6 +911,8 @@ export class ReturnsService {
         ret.order ?? undefined,
         packBasesByOrder.get(ret.order?.id) ?? new Map(),
         NO_CREDITS,
+        // R-738: the list never queries per row, like NO_CREDITS; the detail (findOne) and the mint read the earlier returns
+        NO_PRIOR_BILLED,
       );
       return {
         ...rest,
@@ -819,6 +952,11 @@ export class ReturnsService {
     return this.prisma.forTenant().return.update({ where: { id }, data: { status: "IN_TRANSIT" } });
   }
 
+  /** B1531b: `GET /returns/returnable?orderId=`, the products with no live line and what may still come back of each. */
+  returnable(orderId: string) {
+    return this.prisma.tenantTransaction((tx) => returnableProducts(tx, orderId));
+  }
+
   async receive(id: string, userId: string, opts?: { restock?: boolean }) {
     const ret = await this.prisma
       .forTenant()
@@ -849,8 +987,11 @@ export class ReturnsService {
       // B1458 (W-1447, SA-1536 #4): freeze the never-billed split ONCE, here, under the claim and the Order lock (G4: the
       // remaining gap and the splits other returns froze are read under the same lock, so two receives on one line cannot both
       // take it; no lock is added, B958's order is unchanged). Only a truck return takes never-billed pieces first (SA-1328).
-      const items =
-        ret.orderId && isTruckReturn(ret) ? await this.freezeNeverBilledSplit(tx, ret) : ret.items;
+      // B1531b ruling 3: a product with NO live line was never billed, for every role: any other return freezes those items
+      // alone (products with a live line stay billed first), and one that cannot be frozen whole is refused.
+      const items = ret.orderId
+        ? await this.freezeNeverBilledSplit(tx, ret, { droppedOnly: !takesNeverBilledFirst(ret) })
+        : ret.items;
 
       if (opts?.restock === false) {
         // "We are not keeping these goods": skip restocking entirely, and persist
@@ -905,27 +1046,39 @@ export class ReturnsService {
   private async freezeNeverBilledSplit(
     tx: any,
     ret: { id: string; orderId: string | null; items: any[] },
+    { droppedOnly = false }: { droppedOnly?: boolean } = {},
   ) {
     const orderId = ret.orderId as string;
-    const [lines, basis, others, order] = await Promise.all([
-      tx.orderItem.findMany({
-        where: { orderId },
-        select: { id: true, productId: true, qty: true, status: true },
-      }),
-      deliveredBasisByLine(tx, orderId),
-      tx.returnItem.findMany({
-        where: {
-          returnId: { not: ret.id },
-          neverBilledQty: { not: null },
-          return: { orderId, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
-        },
-        select: { productId: true, neverBilledQty: true, sourceOrderItemId: true },
-      }),
-      // SA-1420: the SAME order read the refund prices from (REFUND_RETURN_INCLUDE's invoices and lines), never its own filter
-      tx.order.findUnique({ where: { id: orderId }, select: REFUND_RETURN_INCLUDE.order.select }),
-    ]);
-    const invoiced = await this.invoicedQtyOf(order, tx);
-    const frozen = freezeNeverBilled(ret.items, lines, basis, others, invoiced);
+    // PACK_LINE_SELECT carries `deliveredQty` (IF-1S PR 2). B1531b: the products with no live line (`noLiveLineProducts`, the
+    // one predicate); an office return freezes only those, and with none in scope nothing else is read.
+    const rawLines: any[] = await tx.orderItem.findMany({
+      where: { orderId },
+      select: PACK_LINE_SELECT,
+    });
+    const gone = noLiveLineProducts(rawLines ?? []);
+    const scope = droppedOnly ? ret.items.filter((it) => gone.has(it.productId)) : ret.items;
+    if (scope.length === 0) return ret.items;
+    // F8: the ONE read of the order's gap, shared with the INLINE capture (`readNeverBilledGap`): the delivered basis, the
+    // creditable invoices, the B1531 shelf gap, and the splits other live returns of either door froze (not this one's own).
+    const gap = await readNeverBilledGap(tx, orderId, { excludeReturnId: ret.id, lines: rawLines });
+    if (droppedOnly)
+      for (const productId of [...gap.offLine.keys()])
+        if (!gone.has(productId)) gap.offLine.delete(productId);
+    const frozen = freezeFromGap(gap, scope);
+    // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
+    // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
+    for (const it of scope) {
+      const short = Number(it.qty) - (frozen.get(it.id) ?? 0);
+      if (!gone.has(it.productId) || !(short > 1e-6)) continue;
+      const product = await tx.product.findUnique({
+        where: { id: it.productId },
+        select: { name: true },
+      });
+      throw new ConflictException({
+        code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
+        message: `${product?.name || "This product"}: ${Math.round(short * 1000) / 1000} of these were billed. Record them with a credit note.`,
+      });
+    }
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;
@@ -935,35 +1088,6 @@ export class ReturnsService {
       } else out.push(it);
     }
     return out;
-  }
-
-  /**
-   * SA-1420: what the order's CREDITABLE invoices charged, in each order line's own unit: the same invoice set `priceReturn`
-   * prices from (`CREDIT_SOURCE_EXCLUDED` left out), each item counted in pieces (`piecesPerQtyOf`) and back into its line's
-   * unit through the order's pack bases (`packBasesOf`, the factor the refund uses). An item that names no line counts against
-   * its product.
-   */
-  private async invoicedQtyOf(order: any, db: any): Promise<InvoicedQty> {
-    const byLine = new Map<string, number>();
-    const unattributed = new Map<string, number>();
-    const creditable: any[] = (order?.invoices ?? []).filter(
-      (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
-    );
-    if (creditable.length === 0) return { byLine, unattributed };
-    const packBases = await this.packBasesOf(order, db);
-    const factorOf = (productId: string | null | undefined) => {
-      const b = productId ? packBases.get(productId) : undefined;
-      return b && "factor" in b && b.factor > 0 ? b.factor : 1;
-    };
-    for (const inv of creditable)
-      for (const it of inv.items ?? []) {
-        const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
-        if (!(units > 0)) continue;
-        if (it.orderItemId) byLine.set(it.orderItemId, (byLine.get(it.orderItemId) ?? 0) + units);
-        else if (it.productId)
-          unattributed.set(it.productId, (unattributed.get(it.productId) ?? 0) + units);
-      }
-    return { byLine, unattributed };
   }
 
   /**
@@ -1035,7 +1159,7 @@ export class ReturnsService {
     const neverDelivered = await this.neverDeliveredLines(neverBilled, db);
     if (billed.length === 0 && neverDelivered.length > 0)
       return { amount: 0, split: NO_SPLIT, unbilledItems: neverDelivered };
-    const basis = await this.billedBasisOfBilled(billed, order, db);
+    const basis = await this.billedBasisOfBilled(billed, order, db, ownReturnIdOf(returnItems));
     if (neverDelivered.length === 0) return basis;
     return { ...basis, unbilledItems: [...neverDelivered, ...(basis.unbilledItems ?? [])] };
   }
@@ -1045,6 +1169,7 @@ export class ReturnsService {
     items: any[],
     order: any,
     db: any,
+    ownReturnId: string | undefined,
   ): Promise<{
     amount: number;
     invoiceId?: string;
@@ -1064,6 +1189,7 @@ export class ReturnsService {
       order,
       packBases,
       credited,
+      await this.priorBilledFor(order, db, ownReturnId),
     );
     if (refusal === "NOTHING_CREDITABLE") {
       throw new BadRequestException(NOTHING_CREDITABLE_MESSAGE);
@@ -1087,6 +1213,9 @@ export class ReturnsService {
     // B969: a product with no live order line whose billed items count in different units has no single axis either.
     if (refusal === "UNIT_UNRESOLVED" && unresolvedProductId)
       throw this.mixedUnitRefusal(unresolvedProductId);
+
+    // Amendment 2 rule 6: never invoiced and earlier refunds used the pool up: 400, the return stays RECEIVED (no claim, no note)
+    if (refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
 
     // No invoice rows at all: the amount came from the legacy order-line basis and
     // there is no source invoice for create() to cap against, so nothing to gate.
@@ -1112,13 +1241,28 @@ export class ReturnsService {
     for (const it of returned)
       if (!isBilled(it))
         unbilledQty.set(it.productId, (unbilledQty.get(it.productId) ?? 0) + Number(it.qty));
-    if (returned.length > 0 && returned.every((it: any) => !isBilled(it)))
+    if (returned.length > 0 && returned.every((it: any) => !isBilled(it))) {
+      // R-738 MINOR 2: never advise "cancel the return". B1531b T10 (box-2 words): once any item was restocked and not
+      // parked, say a cancel would take the goods out of stock again; with nothing restocked the sentence is as it was.
+      const ids = returned.map((it: any) => it.id).filter((v: unknown) => typeof v === "string");
+      const parked: Array<{ returnItemId: string }> =
+        ids.length > 0 && db.returnParkedRestock
+          ? await db.returnParkedRestock.findMany({
+              where: { returnItemId: { in: ids }, resolvedAt: null },
+              select: { returnItemId: true },
+            })
+          : [];
+      const parkedIds = new Set((parked ?? []).map((p) => p.returnItemId));
+      const restocked = returned.some((it: any) => it.restock !== false && !parkedIds.has(it.id));
       throw new BadRequestException({
         code: API_ERROR_CODES.RETURN_NOTHING_BILLED,
         message:
           "None of the returned items were billed on this order, so there is nothing to refund. " +
-          "Cancel the return.",
+          (restocked
+            ? "The goods are back in stock. Cancelling this return would take them out again."
+            : "Leave the return as received: the goods stay in stock and nothing more is owed."),
       });
+    }
     let unbilledItems: UnbilledReturnItem[] | undefined;
     if (unbilledQty.size > 0) {
       const names: Array<{ id: string; name: string | null }> =
@@ -1303,6 +1447,16 @@ export class ReturnsService {
   }
 
   /**
+   * R-738 MINOR 1: what the order's EARLIER live STANDARD returns took of the billed qty (`priorBilledOnOrder`), read only when the
+   * order has no invoice row at all (the never-invoiced branch of `priceReturn` is its one reader). `db` is the claim transaction
+   * under the mint's locks, the plain tenant client for the detail estimate.
+   */
+  private async priorBilledFor(order: any, db: any, ownReturnId?: string): Promise<PriorBilled> {
+    if (!order?.id || (order.invoices ?? []).length > 0) return NO_PRIOR_BILLED;
+    return priorBilledOnOrder(db, order.id, ownReturnId);
+  }
+
+  /**
    * SA-840 A-2 (F1): what the creditable invoices' lines already carry, read ONE way for the mint, the recorded refund and the
    * detail estimate. 2+ creditable invoices: the order pool (every earlier refund lump replayed over the lines in fill order,
    * with the pool itself returned for the pooled refusal); one invoice: that invoice's line credits; none: nothing to read.
@@ -1351,9 +1505,17 @@ export class ReturnsService {
         neverBilledOnly: true,
       };
     const { credited } = await this.creditsForPricing(order, db);
-    const priced = this.priceReturn(billed, order, await this.packBasesOf(order, db), credited);
+    const priced = this.priceReturn(
+      billed,
+      order,
+      await this.packBasesOf(order, db),
+      credited,
+      await this.priorBilledFor(order, db, ownReturnIdOf(items)),
+    );
     if (priced.refusal === "UNIT_UNRESOLVED" && priced.unresolvedProductId)
       throw this.mixedUnitRefusal(priced.unresolvedProductId);
+    // Amendment 2 rule 6, for the recorded refund too: a used-up pool is refused, never a recorded 0.00 that closes the return
+    if (priced.refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
     return neverDelivered.length > 0 ? { ...priced, unbilledItems: neverDelivered } : priced;
   }
 
@@ -1440,11 +1602,13 @@ export class ReturnsService {
     packBases: Map<string, ProductPackBasis>,
     // SA-840 A-2: REQUIRED, so the compiler finds every caller: what the lines already carry (`creditsForPricing`), or NO_CREDITS
     credited: ReadonlyMap<string, LineCredit>,
+    // R-738 MINOR 1: REQUIRED for the same reason: what earlier returns took of the billed qty (`priorBilledFor`), or NO_PRIOR_BILLED
+    priorBilled: PriorBilled,
   ): {
     amount: number;
     invoiceId?: string;
     creditable: any[];
-    refusal?: "NOTHING_CREDITABLE" | "NOTHING_BILLED" | "UNIT_UNRESOLVED";
+    refusal?: "NOTHING_CREDITABLE" | "NOTHING_BILLED" | "UNIT_UNRESOLVED" | "ALREADY_REFUNDED";
     /** B969: the first returned product with no single pricing axis (mixed units); set with `UNIT_UNRESOLVED`. */
     unresolvedProductId?: string;
     /** SA-840: net / tax / category tax of `amount` (what the claim freezes on the Return). */
@@ -1463,41 +1627,21 @@ export class ReturnsService {
       // the whole return at one line's rate, over-crediting whenever the lines differ
       // in price. Pool qty/subtotal per product the same way the invoiced branch below
       // already does, so the cap and the price always agree.
-      const soldQtyByProduct = new Map<string, number>();
-      const soldSubtotalByProduct = new Map<string, number>();
-      for (const li of order?.lineItems ?? []) {
-        if (!li.productId || li.status === "CANCELLED") continue;
-        soldQtyByProduct.set(
-          li.productId,
-          (soldQtyByProduct.get(li.productId) ?? 0) + Number(li.qty),
-        );
-        soldSubtotalByProduct.set(
-          li.productId,
-          (soldSubtotalByProduct.get(li.productId) ?? 0) + Number(li.subtotal),
-        );
-      }
-      let amount = 0;
-      // SA-1042 rule 7: a line item is priced from its own order line's subtotal / qty, never from the pool.
-      for (const g of groupReturnItems(items.filter((i) => i.sourceOrderItemId)).values()) {
-        const line = (order?.lineItems ?? []).find(
-          (l: any) => l.id === g.orderItemId && l.status !== "CANCELLED",
-        );
-        if (!line || Number(line.qty) <= 0) continue;
-        amount += (Math.min(g.qty, Number(line.qty)) * Number(line.subtotal)) / Number(line.qty);
-      }
-      for (const item of items.filter((i) => !i.sourceOrderItemId)) {
-        const soldQty = soldQtyByProduct.get(item.productId) ?? 0;
-        if (soldQty <= 0) continue;
-        const soldSubtotal = soldSubtotalByProduct.get(item.productId) ?? 0;
-        const perUnit = soldSubtotal / soldQty;
-        const refundQty = Math.min(Number(item.qty), soldQty);
-        amount += refundQty * perUnit;
-      }
+      // Amendment 2: ONE pool engine (`never-invoiced-pool.ts`) prices this branch. The order's earlier refunds are replayed
+      // through it in refund order (`priorBilled`), then this return is priced from what is left: line groups first at their own
+      // line's rate (SA-1042 rule 7), pooled items at the sold average (SA-628b), each product's money clipped at what is left.
+      const lines = order?.lineItems ?? [];
+      const pool = openNeverInvoicedPool(lines);
+      for (const refunded of priorBilled.refunded)
+        takeFromPool(pool, lines, refunded, { prior: true });
+      const { amount, listValue } = takeFromPool(pool, lines, items);
       const net = roundMoney(amount);
       return {
         amount: net,
         invoiceId: undefined,
         creditable: [],
+        // Amendment 2 rule 6: worth something, priced 0.00 = earlier refunds used the pool up (the mint refuses it)
+        ...(listValue > 0 && net <= 0 ? { refusal: "ALREADY_REFUNDED" as const } : {}),
         split: { ...NO_SPLIT, net },
       };
     }
@@ -2037,7 +2181,8 @@ export class ReturnsService {
           ? await this.externalRefundBasis(locked.items ?? [], locked.order ?? undefined, tx)
           : await this.billedBasisFor(locked.items ?? [], locked.order ?? undefined, tx);
     } catch (err) {
-      if (isNothingBilledRefusal(err)) throw refundBasisChanged();
+      // Amendment 2 rule 7: the first figure existed (it was not refused), so a pool used up while it waited changed the basis
+      if (isNothingBilledRefusal(err) || isAlreadyRefundedRefusal(err)) throw refundBasisChanged();
       throw err;
     }
     // the recorded refund prices with the PURE helper, which reports "nothing billed" instead of throwing it
@@ -2092,6 +2237,19 @@ export class ReturnsService {
         this.prisma.getTenantId(),
         await ledgerDocumentTargets(tx, { returnId: id }),
       );
+      // B1660 (PR-2a test 20): a return that still carries a live credit memo (a legacy PROCESSED row) would be
+      // cancelled here with its memo left live. Refused on the locked re-read, before the claim, so nothing is written.
+      if (
+        fresh?.creditNoteId &&
+        (await tx.creditNote.count({
+          where: { id: fresh.creditNoteId, status: { not: "VOID" } },
+        })) > 0
+      ) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.RETURN_HAS_CREDIT_USE_UNDO,
+          message: "This return has a credit memo, so it can't be cancelled. Nothing was changed.",
+        });
+      }
 
       // Concurrency guard: claim the →CANCELLED transition atomically so two
       // concurrent cancels can't both run the stock/ledger undo (double-decrement).
@@ -2113,77 +2271,103 @@ export class ReturnsService {
       // `GROUP BY status` count shows zero PROCESSED rows.
       let amendedPeriod: FiledPeriod | null = null; // SA-839 §3: the undo corrected a filed month
       if (fresh.status === "RECEIVED" || fresh.status === "PROCESSED") {
-        const returnRef = `RET-${fresh.id.slice(0, 8)}`;
-        // A restock still parked for this return is void once the return is cancelled.
-        //
-        // This DELETE runs BEFORE the movement scan below, and the order is load-bearing. The parked row
-        // is the lock a concurrent `ParkedRestockResolutionService.resolve()` claims, so:
-        //   - resolve claimed first: this DELETE blocks on its row lock until resolve commits, then
-        //     matches 0 rows (resolvedAt is set) — and the movement scan below, a LATER statement with a
-        //     fresh snapshot, therefore SEES the movement resolve just booked and undoes it.
-        //   - this DELETE wins: the row is gone, so resolve's conditional claim matches 0 rows and books
-        //     nothing at all.
-        // Scanning the movements FIRST would let a resolve that commits in between book a movement this
-        // cancel has already looked past, leaving an orphan RET-<id> row and stock permanently inflated
-        // by the resolved pieces, with no second cancel to undo it.
-        await tx.returnParkedRestock.deleteMany({
-          where: { returnId: fresh.id, resolvedAt: null },
-        });
-        // B665: undo EXACTLY what receive() restocked (in PIECES), read from its own RET-<id>
-        // movements, never recomputed from the typed qty (a box-unaware line's qty counts BOXES). A parked
-        // or restock:false item has no movement, so there is nothing to undo for it.
-        const moved: any[] = await tx.stockMovement.findMany({
-          where: { reference: returnRef, type: "RETURN" },
-          select: { productId: true, quantity: true, createdAt: true },
-        });
-        // SA-1093 Rule 4: each row counted in its own day's units, and stock has been converted since a later Boxes answer.
-        // G5: read inside the stock lock, so an answer still open has committed first. The writer below re-locks (a no-op).
-        const movedIds = [...new Set(moved.map((m) => m.productId as string))];
-        await lockProductsForStock(tx, this.prisma.getTenantId(), movedIds);
-        const introsOf = new Map<string, BoxIntro[]>();
-        for (const productId of movedIds) {
-          introsOf.set(productId, await boxIntrosOf(tx, productId));
-        }
-        const undo = new Map<string, number>();
-        for (const m of moved) {
-          const factor = packFactor(introsAfter(introsOf.get(m.productId) ?? [], m.createdAt));
-          const pieces = Number(new Prisma.Decimal(m.quantity).mul(factor));
-          undo.set(m.productId, (undo.get(m.productId) ?? 0) + pieces);
-        }
-        // B562 PR-2 (SA-136 §2): nothing deletes a movement. The undo APPENDS one reversing RETURN row
-        // per product (negative quantity, same reference, notes RETURN_CANCELLED), so the reference nets
-        // to zero and the history stays. SA-927: through the one writer (stockAfter from the locked read).
-        const undoProductIds = [...undo.entries()].filter(([, q]) => q !== 0).map(([id]) => id);
-        await applyStockMovements(
-          tx,
-          this.prisma.getTenantId() as string,
-          (locked) =>
-            undoProductIds.map((productId) => ({
-              productId,
-              type: MovementType.RETURN,
-              quantity: new Prisma.Decimal(undo.get(productId) as number).neg(),
-              unitCost: locked.get(productId)?.averageCost ?? null,
-              average: "keep" as const,
-              reference: returnRef,
-              notes: "RETURN_CANCELLED",
-              performedById: user?.sub ?? null,
-            })),
-          { productIds: undoProductIds },
-        );
-        // W5c: undo the regulated ledger reversal written at receive() (symmetric
-        // to reversing the stock movements above). cancel() blocks REFUNDED returns,
-        // so a finalized reversal is never touched. SA-839 (B705): counter-entries for this
-        // return's rows (the claim above already flipped it), and a VOID or deleted source
-        // invoice is netted to 0 again.
-        const settled = await this.ledger.settleRegulatedLedger(tx, {
-          kind: "ADJUSTMENT_UNDONE",
-          returnId: fresh.id,
-        });
-        amendedPeriod = settled?.amendedPeriod ?? null;
+        amendedPeriod = (await this.undoReturnStockAndLedgerInTx(tx, fresh, user)).amendedPeriod;
       }
       const cancelled = await tx.return.findUnique({ where: { id } });
       return cancelled ? { ...cancelled, amendedPeriod } : cancelled;
     });
+  }
+
+  /**
+   * B1660 PR-2a: the stock and regulated-ledger undo of a STANDARD return, moved out of cancel() line for line so the
+   * staff undo (return-undo.ts) runs the same code. cancel() calls it for RECEIVED or PROCESSED; the undo always. The
+   * caller holds the Return lock and the return's ledger Orders and Invoices, and has already claimed the row CANCELLED.
+   */
+  async undoReturnStockAndLedgerInTx(
+    tx: any,
+    fresh: { id: string },
+    user: JwtPayload | undefined,
+  ): Promise<{ amendedPeriod: FiledPeriod | null; undo: Map<string, number> }> {
+    const returnRef = `RET-${fresh.id.slice(0, 8)}`;
+    // A restock still parked for this return is void once the return is cancelled.
+    //
+    // This DELETE runs BEFORE the movement scan below, and the order is load-bearing. The parked row
+    // is the lock a concurrent `ParkedRestockResolutionService.resolve()` claims, so:
+    //   - resolve claimed first: this DELETE blocks on its row lock until resolve commits, then
+    //     matches 0 rows (resolvedAt is set) — and the movement scan below, a LATER statement with a
+    //     fresh snapshot, therefore SEES the movement resolve just booked and undoes it.
+    //   - this DELETE wins: the row is gone, so resolve's conditional claim matches 0 rows and books
+    //     nothing at all.
+    // Scanning the movements FIRST would let a resolve that commits in between book a movement this
+    // cancel has already looked past, leaving an orphan RET-<id> row and stock permanently inflated
+    // by the resolved pieces, with no second cancel to undo it.
+    await tx.returnParkedRestock.deleteMany({
+      where: { returnId: fresh.id, resolvedAt: null },
+    });
+    const undo = await this.restockPiecesToUndo(tx, returnRef, true);
+    // B562 PR-2 (SA-136 §2): nothing deletes a movement. The undo APPENDS one reversing RETURN row
+    // per product (negative quantity, same reference, notes RETURN_CANCELLED), so the reference nets
+    // to zero and the history stays. SA-927: through the one writer (stockAfter from the locked read).
+    const undoProductIds = [...undo.entries()].filter(([, q]) => q !== 0).map(([id]) => id);
+    await applyStockMovements(
+      tx,
+      this.prisma.getTenantId() as string,
+      (locked) =>
+        undoProductIds.map((productId) => ({
+          productId,
+          type: MovementType.RETURN,
+          quantity: new Prisma.Decimal(undo.get(productId) as number).neg(),
+          unitCost: locked.get(productId)?.averageCost ?? null,
+          average: "keep" as const,
+          reference: returnRef,
+          notes: "RETURN_CANCELLED",
+          performedById: user?.sub ?? null,
+        })),
+      { productIds: undoProductIds },
+    );
+    // W5c: undo the regulated ledger reversal written at receive() (symmetric
+    // to reversing the stock movements above). cancel() blocks REFUNDED returns; the staff undo (B1660) reaches
+    // one, whose refund memo booked no second reversal (ledgerReversedByReturn). SA-839 (B705): counter-entries for this
+    // return's rows (the claim above already flipped it), and a VOID or deleted source
+    // invoice is netted to 0 again.
+    const settled = await this.ledger.settleRegulatedLedger(tx, {
+      kind: "ADJUSTMENT_UNDONE",
+      returnId: fresh.id,
+    });
+    return { amendedPeriod: settled?.amendedPeriod ?? null, undo };
+  }
+
+  /**
+   * B1660 PR-2a: the pieces to take back out of stock per product, read from the return's own RET-<id> movements (moved
+   * from cancel(); the undo preview reads it too, without the stock lock). `lockStock` is true on every write path.
+   */
+  async restockPiecesToUndo(
+    tx: any,
+    returnRef: string,
+    lockStock: boolean,
+  ): Promise<Map<string, number>> {
+    // B665: undo EXACTLY what receive() restocked (in PIECES), read from its own RET-<id>
+    // movements, never recomputed from the typed qty (a box-unaware line's qty counts BOXES). A parked
+    // or restock:false item has no movement, so there is nothing to undo for it.
+    const moved: any[] = await tx.stockMovement.findMany({
+      where: { reference: returnRef, type: "RETURN" },
+      select: { productId: true, quantity: true, createdAt: true },
+    });
+    // SA-1093 Rule 4: each row counted in its own day's units, and stock has been converted since a later Boxes answer.
+    // G5: read inside the stock lock, so an answer still open has committed first. The writer below re-locks (a no-op).
+    const movedIds = [...new Set(moved.map((m) => m.productId as string))];
+    if (lockStock) await lockProductsForStock(tx, this.prisma.getTenantId(), movedIds);
+    const introsOf = new Map<string, BoxIntro[]>();
+    for (const productId of movedIds) {
+      introsOf.set(productId, await boxIntrosOf(tx, productId));
+    }
+    const undo = new Map<string, number>();
+    for (const m of moved) {
+      const factor = packFactor(introsAfter(introsOf.get(m.productId) ?? [], m.createdAt));
+      const pieces = Number(new Prisma.Decimal(m.quantity).mul(factor));
+      undo.set(m.productId, (undo.get(m.productId) ?? 0) + pieces);
+    }
+    return undo;
   }
 
   /** RF-081: Fetches a return by ID with ownership enforcement for CUSTOMER role. */
@@ -2346,6 +2530,7 @@ export class ReturnsService {
         ret.order ?? undefined,
         await this.packBasesOf(ret.order),
         credited,
+        await this.priorBilledFor(ret.order, this.prisma.forTenant(), ret.id),
       ));
     }
 

@@ -71,6 +71,11 @@ import { IdempotencyService } from "../common/idempotency.service";
 import { AddonService } from "../billing/addon.service";
 import { NO_RESTOCK_REASONS } from "./returns.service";
 import { restockReturnItems } from "./returns-restock.util";
+import { billedPart } from "./never-billed-split";
+
+/** F8: a stored INLINE row that is wholly never billed (frozen at capture, no invoice line behind it). */
+const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQty?: unknown }) =>
+  !i.sourceInvoiceItemId && Number(i.neverBilledQty ?? 0) > 0;
 import { inlineRestockFactors } from "../products/pack-intro-undo";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
@@ -117,6 +122,18 @@ import { uniqueViolationOn } from "../common/prisma-unique";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
+import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
+import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
+import type { InlineReturnHeadroomRefusal } from "@routeflow/types";
+
+/** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
+type HeadroomChunk = {
+  sourceInvoiceItemId: string | null;
+  pieces: number;
+  subtotal: number;
+  taxAmount?: number;
+  categoryTax?: number;
+};
 
 /** SA-1090 A-1: the standalone capture transaction's budget; the same 15 s the order paths give the same work (orders.service.ts). */
 export const INLINE_CAPTURE_TX_TIMEOUT_MS = 15_000;
@@ -181,9 +198,13 @@ export class InlineReturnsService {
   ) {}
 
   /** design.md §8: fail-closed regardless of the registry's dark/enforced state. A
-   * SUPER_ADMIN context (`tenantId === null`) is never addon-gated — mirrors `AddonGuard`. */
-  private async assertGranted(tenantId: string | null): Promise<void> {
-    if (!tenantId) return;
+   * SUPER_ADMIN context (`tenantId === null`) is never addon-gated — mirrors `AddonGuard`. B1660: a door in the closed
+   * un-gated union (`UNGATED_INLINE_RETURN_DOORS`) skips only this check; the default door "inline" is gated. */
+  private async assertGranted(
+    tenantId: string | null,
+    door: InlineReturnDoor = "inline",
+  ): Promise<void> {
+    if (!tenantId || doorSkipsAddon(door)) return;
     if (!(await this.addonService.hasAddon(tenantId, INLINE_RETURNS_ADDON_KEY))) {
       throw new ForbiddenException(denialText({ keys: [INLINE_RETURNS_ADDON_KEY] }));
     }
@@ -212,8 +233,9 @@ export class InlineReturnsService {
     // Regulated ledger reversal, grouped per SOURCE order — an inline return's goods can come
     // from MULTIPLE source orders, unlike a STANDARD return.
     const bySource = new Map<string, Map<string, number>>();
-    for (const item of ret.items as any[]) {
-      if (!item.sourceOrderId) continue;
+    // F8 (L-427): only the billed part reverses; never-billed pieces were never charged (the STANDARD receive's rule)
+    for (const item of (ret.items as any[]).map(billedPart)) {
+      if (!item.sourceOrderId || !(Number(item.qty) > 0)) continue;
       const m = bySource.get(item.sourceOrderId) ?? new Map<string, number>();
       m.set(item.productId, (m.get(item.productId) ?? 0) + Number(item.qty));
       bySource.set(item.sourceOrderId, m);
@@ -259,11 +281,29 @@ export class InlineReturnsService {
    * captures a return at order entry, and the add-on is re-checked by the service regardless of
    * the registry's rollout state.
    */
-  async assertInlineReturnAllowed(user: JwtPayload): Promise<void> {
+  async assertInlineReturnAllowed(
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<void> {
     if (user.role === UserRole.CUSTOMER) {
       throw new ForbiddenException("Buyers cannot capture returns at order entry");
     }
-    await this.assertGranted(this.prisma.getTenantId());
+    await this.assertGranted(this.prisma.getTenantId(), door);
+  }
+
+  /** B1660: the quote through a door; the quote engine itself carries no add-on check (the gated route's AddonGuard did). */
+  async quote(dto: QuoteInlineReturnDto, user: JwtPayload, door: InlineReturnDoor = "inline") {
+    await this.assertInlineReturnAllowed(user, door); // the order paths' own check, with the door
+    const quoted = await this.quoteService.quote(dto, user, { memoFields: door === "credit-memo" });
+    if (door !== "credit-memo") return quoted;
+    // B1660 PR-3c (plan-w1504 lens ruling): the Credit memo form shows the capture's OWN line-headroom refusal as the clerk types,
+    // read-only and never thrown, from the quote's own priced chunks. The gated order-entry and driver quote pays for no extra read.
+    return {
+      ...quoted,
+      headroomRefusal: await this.lineHeadroomRefusal(this.prisma.forTenant(), quoted.chunks, {
+        readOnly: true,
+      }),
+    };
   }
 
   /**
@@ -367,13 +407,15 @@ export class InlineReturnsService {
     // SA-740 (row 190): lock the carrying order, plus the SOURCE sale when it is a different one, in ONE id-sorted,
     // tenant-bound statement (the set and order `refund()` takes, so a capture and a refund cannot deadlock). It replaces
     // the old carrying-only lock, which had no tenant predicate. The customer advisory lock the caller holds stays first.
-    await lockRefundOrders(
-      tx,
-      tenantId,
-      dto.sourceOrderId && dto.sourceOrderId !== dto.orderId
-        ? [dto.orderId, dto.sourceOrderId]
-        : [dto.orderId],
-    );
+    // F8 (ROW_LOCK_ORDER): the source orders whose never-billed gap the pricing reads join the SAME statement, so every Order
+    // row is taken id-sorted in one go (a refund locking its carrying and source orders cannot cross it).
+    const gapOrderIds = await this.quoteService.gapOrderIdsForCapture(tx, dto, {
+      defaultSourceOrderId: dto.orderId,
+    });
+    const lockedOrderIds = [
+      ...new Set([dto.orderId, ...(dto.sourceOrderId ? [dto.sourceOrderId] : []), ...gapOrderIds]),
+    ];
+    await lockRefundOrders(tx, tenantId, lockedOrderIds);
     const order = await tx.order.findFirst({
       where: { id: dto.orderId },
       select: { id: true, customerId: true, total: true, status: true, routeRunId: true },
@@ -444,8 +486,9 @@ export class InlineReturnsService {
       },
       user,
       tx,
-      // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source
-      { defaultSourceOrderId: dto.orderId },
+      // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source. F8: each source
+      // order's never-billed gap is read and taken under that order's row lock.
+      { defaultSourceOrderId: dto.orderId, lockGapOrders: lockedOrderIds },
     );
 
     // B948 / SA-628a (c): a source line may never be credited past its value by a credit note + an inline return.
@@ -500,6 +543,8 @@ export class InlineReturnsService {
         sourceOrderId: c.sourceOrderId,
         sourceInvoiceItemId: c.sourceInvoiceItemId,
         sourceOrderItemId: c.sourceOrderItemId,
+        // F8: never-billed pieces are frozen at capture, in PIECES (this row's axis); null on every billed chunk
+        neverBilledQty: c.neverBilled ? c.pieces : null,
         unitPrice: c.unitPrice,
         subtotal: c.subtotal,
         taxAmount: c.taxAmount,
@@ -654,7 +699,10 @@ export class InlineReturnsService {
   /** SA-727 (M3): a refund needs every source invoice paid in full; a $0 return has nothing to refund. */
   private async assertRefundable(
     tx: any,
-    priced: { total: number; chunks: Array<{ sourceInvoiceItemId: string | null }> },
+    priced: {
+      total: number;
+      chunks: Array<{ sourceInvoiceItemId: string | null; neverBilled?: boolean }>;
+    },
   ): Promise<void> {
     if (!(priced.total > 0.001)) {
       throw new ConflictException({
@@ -664,7 +712,8 @@ export class InlineReturnsService {
     }
     const src = await loadSourceInvoicesState(
       tx,
-      priced.chunks.map((c) => c.sourceInvoiceItemId),
+      // F8: a never-billed chunk names no invoice line and credits 0.00: it never asks for a paid invoice
+      priced.chunks.filter((c) => !c.neverBilled).map((c) => c.sourceInvoiceItemId),
     );
     // paid in full AND none of it store credit (F4): the ONE refusal, shared with the STANDARD refund
     const refusal = refundSourcesRefusal(src);
@@ -848,15 +897,23 @@ export class InlineReturnsService {
    */
   private async assertWithinLineHeadroom(
     tx: any,
-    chunks: Array<{
-      sourceInvoiceItemId: string | null;
-      pieces: number;
-      subtotal: number;
-      taxAmount?: number;
-      categoryTax?: number;
-    }>,
+    chunks: HeadroomChunk[],
     opts: { readOnly?: boolean } = {},
   ): Promise<void> {
+    const refusal = await this.lineHeadroomRefusal(tx, chunks, opts);
+    if (refusal) throw new ConflictException(refusal);
+  }
+
+  /**
+   * B1660 PR-3c: the check above WITHOUT the throw: the 409's own body, or null when the takes fit. The capture throws it
+   * (`assertWithinLineHeadroom`); the Credit memo quote returns it as `headroomRefusal`, read-only, so the form can stop the
+   * clerk before Save. One helper, one counter, no second money sum (L-425).
+   */
+  private async lineHeadroomRefusal(
+    tx: any,
+    chunks: HeadroomChunk[],
+    opts: { readOnly?: boolean } = {},
+  ): Promise<InlineReturnHeadroomRefusal | null> {
     const takes = new Map<string, { qty: number; amount: number }>();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;
@@ -865,13 +922,13 @@ export class InlineReturnsService {
       t.amount += Number(c.subtotal);
       takes.set(c.sourceInvoiceItemId, t);
     }
-    if (takes.size === 0) return;
+    if (takes.size === 0) return null;
     const srcRows: Array<{ id: string; invoiceId: string }> = await tx.invoiceItem.findMany({
       where: { id: { in: [...takes.keys()] } },
       select: { id: true, invoiceId: true },
     });
     const invoiceIds = [...new Set(srcRows.map((l) => l.invoiceId))].sort();
-    if (invoiceIds.length === 0) return; // the source line was deleted: provenance only, nothing to cap
+    if (invoiceIds.length === 0) return null; // the source line was deleted: provenance only, nothing to cap
     const tenantId = this.prisma.getTenantId();
     for (const invoiceId of opts.readOnly ? [] : invoiceIds) {
       // A WRITE, not just a lock: a concurrent credit note's Serializable tx took its snapshot before it waited on this row, so
@@ -923,7 +980,7 @@ export class InlineReturnsService {
           amount: take.amount,
         });
         if (refusal) {
-          throw new ConflictException({
+          return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This return would credit more than the invoice line is worth: part of it was already credited " +
@@ -934,7 +991,7 @@ export class InlineReturnsService {
             requestedQty: refusal.requestedQty,
             remainingQty: refusal.remainingQty,
             qtyUnit: refusal.qtyUnit,
-          });
+          };
         }
       }
     }
@@ -968,7 +1025,7 @@ export class InlineReturnsService {
       for (const [productId, take] of perProduct) {
         const refusal = pooledTakeRefusal(pool, productId, { amount: take.amount, qty: take.qty });
         if (refusal)
-          throw new ConflictException({
+          return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This return would credit more than the order's invoice lines are worth: part of it was already credited " +
@@ -979,7 +1036,7 @@ export class InlineReturnsService {
             requestedQty: refusal.requestedQty,
             remainingQty: refusal.remainingQty,
             qtyUnit: refusal.qtyUnit,
-          });
+          };
       }
     }
     // SA-1091 (row 631): the order-wide bound, per SOURCE order. The line and pool reads above are net and per line; a lump credit
@@ -1006,14 +1063,15 @@ export class InlineReturnsService {
         roundMoney(src.gross),
       );
       if (roomRefusal)
-        throw new ConflictException({
+        return {
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
           message: roomRefusal.message,
           orderBound: true,
           requested: roundMoney(src.gross),
           remaining: roomRefusal.left,
-        });
+        };
     }
+    return null;
   }
 
   /**
@@ -1060,13 +1118,36 @@ export class InlineReturnsService {
   }
 
   /**
+   * B1660 PR-3d (R-1616 / R-1652): the Credit memo door only. After the capture has committed (its own settle ran inside
+   * it, unchanged), the tenant's "Automatically apply credits" pass takes what is left of the note, oldest invoice
+   * first, in its own transaction. The same pass runs for every new memo through the one predicate, so there is no
+   * mode branch; a held note (its carrying order not met) is not taken. The memo already saved: the pass never throws.
+   */
+  async capture(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
+    const out = await this.captureCore(dto, user, door);
+    if (door !== "credit-memo" || !out?.creditNoteId) return out;
+    return {
+      ...out,
+      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
+    };
+  }
+
+  /**
    * Captures an inline return against an existing carrying order: prices it (the same
    * engine the quote endpoint uses), and either restocks + reverses the regulated ledger +
    * issues a standalone credit note immediately, or (above the driver cap) holds the whole
    * credit for approval — HIGH-4: a held return's restock/ledger reversal is DEFERRED to
    * `approve()`, never applied at capture.
    */
-  async capture(dto: CaptureInlineReturnDto, user: JwtPayload): Promise<any> {
+  private async captureCore(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
     // CUSTOMER refused before any DB read (Q5 — buyers keep the post-delivery request flow).
     if (user.role === UserRole.CUSTOMER) {
       throw new ForbiddenException("Buyers cannot capture returns at order entry");
@@ -1080,7 +1161,7 @@ export class InlineReturnsService {
     }
 
     const tenantId = this.prisma.getTenantId();
-    await this.assertGranted(tenantId);
+    await this.assertGranted(tenantId, door);
     // B1106: same staff-path proof (the standalone entry); captureInTx stores the stop inside its transaction.
     if (user.role !== UserRole.DRIVER) {
       await assertRefsInTenant(this.prisma, { routeRunStopIds: [dto.routeRunStopId] });
@@ -1254,6 +1335,7 @@ export class InlineReturnsService {
       },
       creditNoteNumber,
       tenantId,
+      [{ type: "Return", id: fresh.id }], // W-1504 PR-3b
     );
 
     // N-1 guarded link: under the row lock the caller already holds this can only ever match
@@ -1594,6 +1676,7 @@ export class InlineReturnsService {
       const items = fresh.items as Array<{
         sourceOrderId?: string | null;
         sourceInvoiceItemId?: string | null;
+        neverBilledQty?: unknown;
       }>;
       await lockRefundOrders(tx, tenantId, [
         fresh.orderId,
@@ -1620,9 +1703,10 @@ export class InlineReturnsService {
       }
 
       // M3: every source invoice paid in full, read under the invoice locks
+      // F8: a never-billed row names no invoice line and refunds 0.00: it never asks for a paid invoice
       const src = await loadSourceInvoicesState(
         tx,
-        items.map((i) => i.sourceInvoiceItemId),
+        items.filter((i) => !isNeverBilledRow(i)).map((i) => i.sourceInvoiceItemId),
         { beforeInvoiceRead: (invoiceIds) => lockRefundInvoices(tx, tenantId, invoiceIds) },
       );
       // paid in full AND none of it store credit (F4, read under the same invoice locks)
@@ -1798,6 +1882,7 @@ export class InlineReturnsService {
       const items = fresh.items as Array<{
         sourceOrderId?: string | null;
         sourceInvoiceItemId?: string | null;
+        neverBilledQty?: unknown;
       }>;
       await lockRefundOrders(tx, tenantId, [
         fresh.orderId,

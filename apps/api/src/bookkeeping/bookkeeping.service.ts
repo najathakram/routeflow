@@ -4,6 +4,11 @@ import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
 import { flagUnconfirmedOverReserved } from "../invoices/confirmed-basis";
 import { lockBillRows } from "../vendor-bills/bill-locks";
+import {
+  auditBillEvent,
+  staffActor,
+  type SupplierAuditActor,
+} from "../vendor-bills/supplier-audit";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -14,6 +19,7 @@ import {
   type TenantPeriod,
 } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { readCustomerCreditHeld } from "./customer-credit-held";
 import {
   CheckStatus,
   InvoiceStatus,
@@ -29,11 +35,13 @@ import {
   summarizeReceivables,
   type AgingBucket,
 } from "@routeflow/pricing";
+import { buildRefundHistory, voidDatedIn } from "./refund-history";
 import {
   readReceivables,
   type ReceivableRow,
   type ReceivablesScope,
 } from "../receivables/receivables-reader";
+import { oldestOverdue, topOwers } from "../receivables/receivables-rank";
 import { isOpenCreditNote } from "../credit-notes/sourced-credit-guard";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -254,6 +262,13 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   private async writeLedgerPayment(id: string, dto: RecordPaymentDto, opts?: PaymentRefOpts) {
+    // B1602: CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
+    // with the invoice record's message, before any read or write.
+    if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
+      throw new BadRequestException(
+        "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
+      );
+    }
     // G4: the same end-of-day-close door the office recordPayment uses. The counter scope is read BEFORE the transaction so the
     // shared close lock is its FIRST statement; a non-counter invoice gets null here and every counterPay helper is a no-op.
     const till = await counterPay.scope(this.prisma, id);
@@ -728,7 +743,10 @@ export class BookkeepingService implements OnModuleInit {
    * unlinked expense has no bill ledger to pay against, so it just flips
    * status — unchanged from what `batchUpdateExpenseStatus` already does.
    */
-  async bulkMarkPaid(dto: BulkMarkPaidDto): Promise<{
+  async bulkMarkPaid(
+    dto: BulkMarkPaidDto,
+    performedById?: string,
+  ): Promise<{
     paid: number;
     totalAmount: number;
     skipped: { id: string; billNumber: string; reason: string }[];
@@ -763,7 +781,7 @@ export class BookkeepingService implements OnModuleInit {
       try {
         const bill = billsById.get(id);
         if (bill) {
-          const result = await this.payBillFully(bill.id, dto, paidAt);
+          const result = await this.payBillFully(bill.id, dto, paidAt, staffActor(performedById));
           if (result.ok) {
             paid++;
             totalAmount = roundMoney(totalAmount + result.amount);
@@ -788,7 +806,12 @@ export class BookkeepingService implements OnModuleInit {
             skipped.push({ id, billNumber: "", reason: "Linked bill not found" });
             continue;
           }
-          const result = await this.payBillFully(linkedBill.id, dto, paidAt);
+          const result = await this.payBillFully(
+            linkedBill.id,
+            dto,
+            paidAt,
+            staffActor(performedById),
+          );
           if (!result.ok) {
             skipped.push({ id, billNumber: linkedBill.billNumber, reason: result.reason });
             continue;
@@ -832,6 +855,7 @@ export class BookkeepingService implements OnModuleInit {
     billId: string,
     dto: BulkMarkPaidDto,
     paidAt: Date,
+    actor: SupplierAuditActor,
   ): Promise<{ ok: true; amount: number } | { ok: false; reason: string }> {
     return this.prisma.tenantTransaction(async (tx) => {
       // B285: lock the bill before reading its payments (a concurrent payment/void otherwise
@@ -850,7 +874,7 @@ export class BookkeepingService implements OnModuleInit {
       const remaining = roundMoney(Number(bill.totalOwed) - alreadyPaid);
       if (remaining <= 0.001) return { ok: false as const, reason: "No outstanding balance" };
 
-      await tx.billPayment.create({
+      const payment = await tx.billPayment.create({
         data: {
           vendorBillId: bill.id,
           amount: remaining,
@@ -861,9 +885,19 @@ export class BookkeepingService implements OnModuleInit {
       });
       const newPaid = roundMoney(alreadyPaid + remaining);
       const newStatus = newPaid >= Number(bill.totalOwed) - 0.001 ? "PAID" : "PARTIAL";
-      await tx.vendorBill.update({
+      const updated = await tx.vendorBill.update({
         where: { id: bill.id },
         data: { totalPaid: newPaid, status: newStatus as any },
+      });
+      // W-1504 R8: `bill` was read under the row lock above.
+      await auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-bill.payment-recorded",
+        bill,
+        actor,
+        before: bill,
+        after: updated,
+        refs: [{ type: "BillPayment", id: payment.id }],
       });
 
       return { ok: true as const, amount: remaining };
@@ -1430,6 +1464,14 @@ export class BookkeepingService implements OnModuleInit {
     // a delivered, unsent DRAFT is its own line (deliveredNotInvoiced), never aged. Buckets are on the tenant's day (B331).
     const receivables = await readReceivables(this.prisma, this.receivablesScope(tz, now));
     const aging = receivables.summary;
+    // W-1492: the two ranking cards, from the same rows (the top owers tie to the total only when there are 5 or fewer); names are one read.
+    const topOwersRaw = topOwers(aging.byCustomer);
+    const oldestRaw = oldestOverdue(receivables.rows);
+    const rankNames = await this.customerNames([
+      ...topOwersRaw.map((o) => o.customerId),
+      ...oldestRaw.map((o) => o.customerId),
+    ]);
+    const nameOf = (id: string) => rankNames.get(id) ?? "";
     // The 15-day ladder the dashboard cards read today, from the SAME rows (only the edges move, never the total).
     // Row 26 swaps the cards to the 30-day keys; then these four keys go.
     const legacy = summarizeReceivables(
@@ -1560,6 +1602,8 @@ export class BookkeepingService implements OnModuleInit {
         days61_90: aging.byBucket.b3,
         days90plus: aging.byBucket.b4,
         deliveredNotInvoiced: aging.deliveredNotInvoiced,
+        topOwers: topOwersRaw.map((o) => ({ ...o, customerName: nameOf(o.customerId) })),
+        oldestOverdue: oldestRaw.map((o) => ({ ...o, customerName: nameOf(o.customerId) })),
       },
       monthlySales: { data: monthlyData, totalSales, totalReceipts, totalExpenses },
       topExpenses,
@@ -1872,6 +1916,11 @@ export class BookkeepingService implements OnModuleInit {
    * legacy WRITTEN_OFF invoice with no `writtenOffAt` timestamp still shows
    * up in the human-readable list even though it can't be windowed.
    */
+  /** W-1473 C7: the "Customer credit held" report (customer-credit-held.ts; figures from available-credit.ts). */
+  getCustomerCreditHeld() {
+    return readCustomerCreditHeld(this.prisma.forTenant());
+  }
+
   async getBadDebtsReport(from?: string, to?: string) {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 
@@ -2236,12 +2285,14 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   // ── Refund History Report ──
+  // W-1503 H-2b (NEW-1): refunds are applied credit notes; voided payments and returned checks are their own
+  // sections, outside the refund total, dated by voidDateOf (refund-history.ts).
   async getRefundHistory(from?: string, to?: string) {
     const { period, fromDate, toDate } = await this.reportPeriod(from, to); // createdAt is a real instant: the tenant's days (SA-1057 F-2)
 
     const [voidPayments, appliedCreditNotes] = await Promise.all([
       this.prisma.forTenant().invoicePayment.findMany({
-        where: { status: PaymentStatus.VOID, createdAt: period.instants },
+        where: { status: PaymentStatus.VOID, ...voidDatedIn(period.instants) },
         include: {
           invoice: {
             select: {
@@ -2261,44 +2312,8 @@ export class BookkeepingService implements OnModuleInit {
       }),
     ]);
 
-    const rows: Array<{
-      date: Date;
-      reference: string;
-      customerName: string;
-      customerId: string;
-      method: string;
-      amount: number;
-      type: string;
-    }> = [];
-
-    for (const p of voidPayments) {
-      rows.push({
-        date: p.createdAt,
-        reference: p.paymentNumber ?? p.reference ?? p.id,
-        customerName: p.invoice.customer.businessName,
-        customerId: p.invoice.customer.id,
-        method: p.method,
-        amount: Number(p.amount),
-        type: "VOID_PAYMENT",
-      });
-    }
-
-    for (const cn of appliedCreditNotes) {
-      rows.push({
-        date: cn.createdAt,
-        reference: cn.creditNoteNumber,
-        customerName: cn.customer.businessName,
-        customerId: cn.customer.id,
-        method: "CREDIT_NOTE",
-        amount: Number(cn.amount),
-        type: "CREDIT_NOTE",
-      });
-    }
-
-    rows.sort((a, b) => b.date.getTime() - a.date.getTime());
-
     return {
-      data: rows,
+      ...buildRefundHistory(voidPayments, appliedCreditNotes),
       period: { from: fromDate, to: toDate },
     };
   }

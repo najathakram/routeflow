@@ -8,6 +8,8 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import { InjectQueue } from "@nestjs/bull";
+import type { Queue } from "bull";
 import { ConfigService } from "@nestjs/config";
 import type { User } from "@prisma/client";
 import * as bcrypt from "bcrypt";
@@ -35,6 +37,12 @@ import { hasForeignAudience, STAFF_ACCESS_AUDIENCE, STAFF_REFRESH_AUDIENCE } fro
 import { revokeUserEmailChanges, revokeUserLinkTokens } from "./link-token-revocation";
 import { hashEmailChangeToken } from "../users/email-change";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import {
+  enqueueAddressRequest,
+  PASSWORD_RESET_JOB,
+  STAFF_ACCOUNT_MAIL_QUEUE,
+} from "../common/address-request-queue";
+import { RefreshRowMissingError } from "./refresh-credential";
 
 export interface DeviceInfo {
   userAgent?: string;
@@ -60,6 +68,8 @@ export function hasSessionTenant(user: { tenantId: string | null; role: string }
   return !!user.tenantId || user.role === "SUPER_ADMIN";
 }
 
+const PASSWORD_RESET_REPLY = "If that address is registered you will receive a reset link shortly.";
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -73,6 +83,8 @@ export class AuthService {
     private readonly emailService: EmailService,
     private readonly entitlements: EntitlementsService,
     @Optional() private readonly ownerAlerts?: OwnerAlertService,
+    // Optional so a positional construction in a script or spec still compiles; the module always registers it.
+    @Optional() @InjectQueue(STAFF_ACCOUNT_MAIL_QUEUE) private readonly accountMailQueue?: Queue,
   ) {
     // Fails the boot on a missing or short secret (see derived-jwt-key.ts).
     this.emailVerifyKey = derivedJwtKey(
@@ -307,9 +319,18 @@ export class AuthService {
     };
   }
 
-  async refresh(incomingToken: string, deviceInfo?: DeviceInfo) {
-    const jwtConfig = this.configService.get<AppConfig["jwt"]>("jwt")!;
+  /** b355: the account a staff refresh token names when it passes `refresh`'s checks; reads and writes nothing. */
+  refreshSubjectOf(token: string): string | null {
+    try {
+      return this.verifyRefreshToken(token).sub;
+    } catch {
+      return null;
+    }
+  }
 
+  /** The signature, realm and audience checks every staff refresh runs before it reads a row. */
+  private verifyRefreshToken(incomingToken: string): { sub: string } {
+    const jwtConfig = this.configService.get<AppConfig["jwt"]>("jwt")!;
     let payload: { sub: string; type?: string; aud?: unknown };
     try {
       payload = this.jwtService.verify(incomingToken, {
@@ -335,11 +356,19 @@ export class AuthService {
     if (hasForeignAudience(payload, STAFF_REFRESH_AUDIENCE)) {
       throw new UnauthorizedException("Invalid or expired refresh token");
     }
+    return payload;
+  }
+
+  async refresh(incomingToken: string, deviceInfo?: DeviceInfo) {
+    const jwtConfig = this.configService.get<AppConfig["jwt"]>("jwt")!;
+    const payload = this.verifyRefreshToken(incomingToken);
 
     const tokenHash = this.hashToken(incomingToken);
     const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
 
-    if (!stored || stored.userId !== payload.sub || stored.expiresAt < new Date()) {
+    // b355: a verified token with no row is typed, so the controller may try a same-account cookie.
+    if (!stored) throw new RefreshRowMissingError();
+    if (stored.userId !== payload.sub || stored.expiresAt < new Date()) {
       throw new UnauthorizedException("Refresh token revoked or expired");
     }
 
@@ -701,15 +730,32 @@ export class AuthService {
   // ─── Password reset (RF-018) ──────────────────────────────────────────────────
 
   /**
-   * Generates a single-use password reset token and emails a link to the user.
-   * Always returns the same shape to prevent email enumeration.
+   * Queued so the reply is the same for every request: this only queues the job and returns the fixed message. The lookup,
+   * the token writes and the sends run in `issuePasswordResets`, called by the staff account-mail processor.
    */
   async requestPasswordReset(
     email: string,
     surface: "web" | "mobile" = "mobile",
     tenantId?: string,
   ): Promise<{ message: string }> {
-    const MSG = { message: "If that address is registered you will receive a reset link shortly." };
+    await enqueueAddressRequest(
+      this.accountMailQueue,
+      PASSWORD_RESET_JOB,
+      { email, surface, tenantId },
+      this.logger,
+    );
+    return { message: PASSWORD_RESET_REPLY };
+  }
+
+  /**
+   * Generates a single-use password reset token and emails a link to each matching account. Runs in the background job.
+   */
+  async issuePasswordResets(
+    email: string,
+    surface: "web" | "mobile" = "mobile",
+    tenantId?: string,
+  ): Promise<{ message: string }> {
+    const MSG = { message: PASSWORD_RESET_REPLY };
 
     const lower = email.toLowerCase();
     const select = { id: true, tenantId: true, tenant: { select: { name: true } } } as const;
@@ -765,15 +811,7 @@ export class AuthService {
     void surface;
     const base = urls.web;
 
-    // Phase 2: one send per account. B212-class fix: this used to be fire-and-forget with the result
-    // discarded (`.catch(() => {})`) — a real delivery failure had zero trace
-    // anywhere but "user says they never got the email". Still fire-and-forget
-    // (NOT awaited): the response text is the SAME fixed, enumeration-safe
-    // message regardless of delivery outcome, and awaiting the send here would
-    // make a registered address cost an extra SMTP/Resend round-trip that an
-    // unknown address never pays for — a timing oracle on the one endpoint
-    // whose whole contract is enumeration safety (review finding on PR #778).
-    // The attempt is logged, just never blocks the response.
+    // Phase 2: one send per account. The send is not awaited; a failed send is logged below.
     for (const { user, rawToken } of issued) {
       const resetUrl = `${base}/reset-password?token=${rawToken}`;
       const resetMail = passwordResetMessage({
@@ -793,7 +831,7 @@ export class AuthService {
         .then((sendResult) => {
           if (!sendResult.delivered) {
             this.logger.error(
-              `Password reset email NOT delivered for user ${user.id} (${email}) — ` +
+              `Password reset email NOT delivered for user ${user.id} — ` +
                 `transport=${sendResult.transport} ` +
                 `error=${sendResult.error ?? sendResult.smtpFallbackReason ?? "unknown"}.`,
             );
@@ -801,7 +839,7 @@ export class AuthService {
         })
         .catch((err: Error) => {
           this.logger.error(
-            `Failed to send password reset email for user ${user.id} (${email}): ${err.message}`,
+            `Failed to send password reset email for user ${user.id}: ${err.message}`,
           );
         });
     }

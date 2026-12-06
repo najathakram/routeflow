@@ -42,6 +42,12 @@ export interface OrderInvoicesNeedReview {
   flagged: boolean;
   /** Why the office is being asked to look — present when `flagged`. */
   reason?: string;
+  /**
+   * B1659: what kind of flag this is, so a client branches on it and never on the `reason` text. `LINE_SHORT`: only
+   * delivered quantity that isn't (fully) on an invoice yet; `REVIEW`: every other flagged answer. Absent when not
+   * flagged, and on a server older than this field (treat a missing kind as `REVIEW`).
+   */
+  kind?: "LINE_SHORT" | "REVIEW";
   /** Who flagged it at a stop, and when (ISO), from the latest ORDER_INVOICES_NEED_REVIEW audit row. */
   flaggedAtStop?: { by: string; at: string };
 }
@@ -150,8 +156,30 @@ export interface BatchShipResult {
   results: BatchShipResultRow[];
 }
 
+/** At least one of the two lists. IF-6a: `invoiceIds` print a slip from the invoice's own lines. */
 export interface PackingSlipsRequest {
-  orderIds: string[];
+  orderIds?: string[];
+  invoiceIds?: string[];
+}
+
+/**
+ * IF-6a / IF-6b: is the "Packing slip" button shown? Admins always; an OPERATOR for the document they can open.
+ * An ORDER's slip: ORDERS or DISPATCH. An INVOICE's slip (`doc: "invoice"`): also FINANCE, since billing staff open
+ * invoices (box 6 = A). The default is the order rule, so a caller that passes no document keeps today's answer.
+ * Everyone else, and a read that is still pending, gets no button (hidden, not disabled). Shared by web and mobile.
+ */
+export function mayPrintPackingSlip(
+  perms: { role: string; groups: readonly string[] } | null | undefined,
+  doc: "order" | "invoice" = "order",
+): boolean {
+  if (!perms) return false;
+  if (perms.role === "TENANT_ADMIN" || perms.role === "SUPER_ADMIN") return true;
+  if (perms.role !== "OPERATOR") return false;
+  return (
+    perms.groups.includes("ORDERS") ||
+    perms.groups.includes("DISPATCH") ||
+    (doc === "invoice" && perms.groups.includes("FINANCE"))
+  );
 }
 
 export interface PackingSlipsResult {

@@ -84,7 +84,7 @@
     "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
   },
   "app/(dashboard)/invoices/[id]/page.tsx": {
-    "count": 15,
+    "count": 14,
     "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
   },
   "app/(dashboard)/invoices/page.tsx": {
@@ -132,10 +132,6 @@
     "count": 2,
     "why": "B986-8 the rest: per-surface raw message read, pending"
   },
-  "app/(dashboard)/returns/[id]/page.tsx": {
-    "count": 1,
-    "why": "B986-8 the rest: per-surface raw message read, pending (found by the AST scan: a read split across lines that the text scanner missed)"
-  },
   "app/(dashboard)/routes/[id]/dispatch/page.tsx": {
     "count": 2,
     "why": "B986-5 routes + deliveries: per-surface raw message read, pending"
@@ -179,10 +175,6 @@
   "app/(dashboard)/settings/batch-import/page.tsx": {
     "count": 2,
     "why": "B986-3 settings + auth: per-surface raw message read, pending"
-  },
-  "app/(dashboard)/settings/billing/page.tsx": {
-    "count": 1,
-    "why": "SA-690: renders the API-authored ADDON_BILLING_PENDING_CHECKOUT message on a failed checkout; pending"
   },
   "app/(dashboard)/settings/import/page.tsx": {
     "count": 8,
@@ -344,6 +336,10 @@
     "count": 2,
     "permanent": true,
     "why": "log: console.warn of a load failure, never rendered"
+  },
+  "lib/checkout-error-copy.ts": {
+    "count": 1,
+    "why": "SA-690: renders the API-authored ADDON_BILLING_PENDING_CHECKOUT message on a failed checkout (billing page and Pay now confirm, AUTOPAY-1 W1); pending"
   },
   "lib/credit-note-error-copy.ts": {
     "count": 1,

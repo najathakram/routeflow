@@ -1,7 +1,9 @@
 import React from "react";
 import { Document, Page, Text, View, StyleSheet, Image, Link } from "@react-pdf/renderer";
 import { carrierLabel, getTrackingUrl } from "../common/shipping";
+import { fmtPdfMoney } from "../common/pdf-money";
 import {
+  asOfText,
   baseUnitSuffix,
   formatInvoiceLineCounts,
   formatPerBaseUnitPrice,
@@ -19,6 +21,7 @@ import {
 import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicates";
 import { pdfTermsView } from "./invoice-pdf-terms";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
+import { planPdfSections } from "./invoice-pdf-sections";
 import type { InvoiceAccountRow } from "@routeflow/types";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -39,6 +42,8 @@ export interface InvoicePdfData {
   variant?: "draft" | "final";
   /** When this PDF was generated/extracted — stamped small at the page bottom. */
   generatedAt?: Date | string;
+  /** SA-1209 D3: the tenant's zone the "Generated" stamp prints in (absent = UTC, named); never the server's zone. */
+  tenantZone?: string;
   issueDate: Date | string;
   dueDate?: Date | string | null;
   /**
@@ -48,6 +53,8 @@ export interface InvoicePdfData {
    */
   paymentTermsLabel?: string | null;
   paidAt?: Date | string | null;
+  /** W-1485: frozen at create ("category" or null); the section headings and totals read it, never a live setting. */
+  lineGrouping?: string | null;
   subtotal: DecimalLike;
   taxAmount: DecimalLike;
   discount: DecimalLike;
@@ -88,6 +95,8 @@ export interface InvoicePdfData {
   hideOriginalPrice?: boolean | null;
   /** Tenant's `invoice.hidePerPiece` (owner ruling 2026-11-04): true leaves the Per piece column off. */
   hidePerPiece?: boolean | null;
+  /** W-1485 PR2b: true leaves the per-section subtotal rows off a grouped invoice (headings and lines still print). Absent = shown. */
+  hideSectionSubtotals?: boolean | null;
   notes?: string | null;
   terms?: string | null;
   shippingCarrier?: string | null;
@@ -122,6 +131,8 @@ export interface InvoicePdfData {
     packLabel?: string | null;
     baseLabel?: string | null;
     systemKind?: string | null;
+    /** W-1485: the line's frozen section heading (null = "Other items" when the invoice is grouped). */
+    productCategoryLabel?: string | null;
     /**
      * Suggested retail price snapshot, per PIECE, taken when this line was
      * created — display-only, never re-read from the live product. Null/undefined
@@ -199,7 +210,7 @@ const toNum = (val: DecimalLike): number => {
   if (typeof val === "string") return parseFloat(val);
   return val.toNumber();
 };
-const fmt = (val: DecimalLike) => `$${roundMoney(toNum(val)).toFixed(2)}`;
+const fmt = (val: DecimalLike) => fmtPdfMoney(toNum(val));
 // Calendar dates (issueDate/dueDate/paidAt) are stored as UTC-midnight instants.
 // Formatting via local-time components would render them a day early for any
 // negative-UTC-offset viewer, so we read the UTC calendar components directly.
@@ -210,16 +221,6 @@ const fmtDate = (val: Date | string | null | undefined): string => {
     month: "short",
     day: "numeric",
     year: "numeric",
-  });
-};
-const fmtDateTime = (val: Date | string | null | undefined): string => {
-  if (!val) return "—";
-  return new Date(val).toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
   });
 };
 
@@ -477,6 +478,40 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   // CQ-03: the header tax holds the regular tax plus the levy; the document names the levy apart (CRV deposit, excise).
   const taxSplit = invoiceTaxSplit(invoice.taxAmount, invoice.items);
   const taxAmount = taxSplit.tax;
+  // W-1485: a grouped invoice prints each section's heading and (when the totals reconcile) its total.
+  const sectionPlan = planPdfSections(invoice.items, invoice.lineGrouping, invoice.subtotal);
+  const sectionedRows = (
+    render: (item: InvoicePdfData["items"][number], idx: number) => React.ReactNode,
+  ) => {
+    if (!sectionPlan) return invoice.items.map(render);
+    let idx = 0;
+    const bold = { fontFamily: "Helvetica-Bold" };
+    return sectionPlan.sections.map((section) => (
+      <View key={`section-${section.key}`}>
+        <View
+          wrap={false}
+          minPresenceAhead={40}
+          style={[styles.tableRow, { backgroundColor: LIGHT_GRAY }]}
+        >
+          <Text style={[styles.cellText, bold, { flex: 1 }]}>{section.title}</Text>
+        </View>
+        {section.lines.map((item) => render(item, idx++))}
+        {section.total != null && !invoice.hideSectionSubtotals ? (
+          <View wrap={false} style={[styles.tableRow, { borderTopWidth: 1, borderTopColor: GRAY }]}>
+            <View style={styles.colDescription}>
+              <Text style={[styles.cellText, bold]}>{section.title} subtotal</Text>
+            </View>
+            <View style={styles.colQty} />
+            <View style={styles.colUnit} />
+            {showPerPiece ? <View style={styles.colPerUnit} /> : null}
+            <Text style={[styles.cellTextRight, styles.colSubtotal, bold]}>
+              {fmt(section.total)}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    ));
+  };
   const discount = toNum(invoice.discount);
   const shippingFee = toNum(invoice.shippingFee);
   const total = toNum(invoice.total);
@@ -663,7 +698,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
             ) : null}
             <Text style={[styles.tableHeaderText, styles.colSubtotal]}>Subtotal</Text>
           </View>
-          {invoice.items.map((item, idx) => {
+          {sectionedRows((item, idx) => {
             // Plain numeric shape for the shared display-decision helpers — item's
             // own fields are `DecimalLike` (a Prisma Decimal is a valid member),
             // which InvoicePdfItemLike (a pure-function contract) doesn't accept.
@@ -1084,7 +1119,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               : "RouteFlow"}
           </Text>
           <Text style={styles.footerMuted}>Powered by RouteFlow</Text>
-          <Text style={styles.footerText}>Generated {fmtDateTime(generatedAt)}</Text>
+          <Text style={styles.footerText}>
+            Generated {asOfText(generatedAt, invoice.tenantZone ?? "UTC")}
+          </Text>
         </View>
 
         {/*

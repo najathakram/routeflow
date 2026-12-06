@@ -31,8 +31,9 @@ import {
   SellerUnavailableLine,
   useSellerAcceptingOrders,
 } from "@/components/SellerUnavailableLine";
-import { buyerOrderStatusLabel } from "@/lib/buyer-fulfilment";
+import { buyerOrderStatusLabel, sellerShowsRouteWording } from "@/lib/buyer-fulfilment";
 import { objectPositionForUrl } from "@/lib/image-focal";
+import { formatMoney } from "@/lib/format";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
 import { ReorderReviewSheet, REORDER_FAILED_COPY } from "../_components/ReorderReviewSheet";
 
@@ -243,10 +244,6 @@ export default function BuyerDashboardPage() {
   const lowCount = shelfEstimates.filter((e) => e.state === "low" && !e.snoozed).length;
   const dueSoonCount = shelfEstimates.filter((e) => e.state === "due-soon" && !e.snoozed).length;
 
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
   if (authLoading || isLoading) {
     return (
       <div className="flex items-center justify-center py-16">
@@ -317,16 +314,21 @@ export default function BuyerDashboardPage() {
           },
           {
             icon: DollarSign,
-            label: "This month",
-            value: fmt(dashboard.stats.spend30d),
+            label: "Last 30 days",
+            value: formatMoney(dashboard.stats.spend30d),
             color: "text-success bg-success-bg",
           },
-          {
-            icon: Truck,
-            label: "Pending deliveries",
-            value: dashboard.stats.pendingDeliveries,
-            color: "text-warning bg-warning-bg",
-          },
+          // A seller with no route (ship-only) has no pending deliveries to count.
+          ...(sellerShowsRouteWording(capabilities)
+            ? [
+                {
+                  icon: Truck,
+                  label: "Pending deliveries",
+                  value: dashboard.stats.pendingDeliveries,
+                  color: "text-warning bg-warning-bg",
+                },
+              ]
+            : []),
           {
             icon: Repeat,
             label: "Standing orders",
@@ -654,7 +656,7 @@ export default function BuyerDashboardPage() {
           ].map((s) => (
             <div key={s.label} className="text-center">
               <p className="text-xs text-navy/70 mb-1">{s.label}</p>
-              <p className="text-lg font-bold text-navy">{fmt(s.value)}</p>
+              <p className="text-lg font-bold text-navy">{formatMoney(s.value)}</p>
             </div>
           ))}
         </div>

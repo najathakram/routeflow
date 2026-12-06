@@ -203,6 +203,9 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(est)",
   ],
   "apps/api/src/invoices/finalize-order-recompute.ts": ["discountModeOf(order)"],
+  // IF-2p: an items edit's totals (the save and the "What changes" preview, one body) on the invoice's OWN mode; moved
+  // out of invoices.service.ts (was its `discountModeOf(locked.invoice)`).
+  "apps/api/src/invoices/invoice-edit-figures.ts": ["discountModeOf(invoice)"],
   "apps/api/src/invoices/invoices.service.ts": [
     "newDocumentDiscountMode()",
     "discountModeOf(order)",
@@ -210,7 +213,6 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(inv)",
-    "discountModeOf(locked.invoice)",
     "discountModeOf(inv)",
     "newDocumentDiscountMode()",
   ],
@@ -220,12 +222,22 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(inv)",
     "discountModeOf(inv)",
   ],
+  // B1659 PR-K (quick-1430): the fee rule's PRE_TAX bail (iv) reads the ORDER's mode once, for the reach judge and the writer.
+  "apps/api/src/invoices/resync-plan.ts": ["discountModeOf(doc)"],
   "apps/api/src/invoices/stored-tax-state.ts": ["discountModeOf(invoice)"],
+  // B1659 C1: Update from order prices a new line on the ORDER's own mode (the same call as the draft-from-order build).
+  "apps/api/src/invoices/update-from-order.ts": ["discountModeOf(order)"],
   "apps/api/src/order-templates/order-templates.service.ts": ["newDocumentDiscountMode()"],
   "apps/api/src/orders/order-find-one.ts": ["discountModeOf(order)"], // SA-1160: findOne moved here verbatim
   "apps/api/src/orders/order-merge-fold.ts": ["discountModeOf(winner)", "discountModeOf(winner)"], // SA-1162: the merge pair moved here verbatim
   "apps/api/src/orders/order-totals.ts": ["discountModeOf(order)"],
   "apps/api/src/orders/orders.service.ts": ["newDocumentDiscountMode()"],
+  // C-10: the mobile twin of web's seam below
+  "apps/mobile/lib/discount-tax-base.ts": [
+    "DISCOUNT_PRE_TAX_FROM",
+    "discountTaxBaseOf({ createdAt: now }, DISCOUNT_PRE_TAX_FROM)",
+    "DISCOUNT_PRE_TAX_FROM",
+  ],
   "apps/web/lib/discount-tax-base.ts": [
     "DISCOUNT_PRE_TAX_FROM",
     "discountTaxBaseOf({ createdAt: now }, DISCOUNT_PRE_TAX_FROM)",

@@ -98,7 +98,7 @@ describe("InlineReturnsService.refund (SA-727)", () => {
   let rawCalls: string[];
   let rawValues: unknown[][];
   let creditNotes: { mintStandaloneInTx: jest.Mock; settleOrderCreditsInTx: jest.Mock };
-  let quoteService: { priceInlineReturn: jest.Mock };
+  let quoteService: { priceInlineReturn: jest.Mock; gapOrderIdsForCapture: jest.Mock };
   let addonService: { hasAddon: jest.Mock };
 
   beforeEach(async () => {
@@ -135,7 +135,10 @@ describe("InlineReturnsService.refund (SA-727)", () => {
       mintStandaloneInTx: jest.fn().mockResolvedValue({ id: "cn-1", amount: 30 }),
       settleOrderCreditsInTx: jest.fn().mockResolvedValue({}),
     };
-    quoteService = { priceInlineReturn: jest.fn() };
+    quoteService = {
+      gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+      priceInlineReturn: jest.fn(),
+    };
     addonService = { hasAddon: jest.fn().mockResolvedValue(true) };
 
     const mod: TestingModule = await Test.createTestingModule({

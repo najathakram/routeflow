@@ -8,6 +8,7 @@ import { resolvePendingMirror } from "./pending-mirror";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
 import { invoiceItemCode } from "./invoice-item-code";
 import { resolveInvoiceVariant } from "./invoice-stage";
+import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 
 /**
  * Owner issue #2088: re-emailing an invoice, with "sent before, modified since" vs "no changes since".
@@ -405,6 +406,14 @@ export interface SendEmailOpts {
    * support session). Absent = no copy: automatic sends, the pickup completion email and every other caller.
    */
   copyActorId?: string | null;
+  /**
+   * IF-8b (PR 27): present ONLY on the send-email route (staff pressed Send): the business CC list goes on the email, minus
+   * the addresses staff removed in the send dialog for this one send. Absent = an automatic send: the list rides only when
+   * `invoice.ccAutomaticSends` is on.
+   */
+  staffCc?: { remove?: string[] };
+  /** C-2: who pressed Send, for the credit gate's denial (staff see the figures). Absent = generic (automatic sends). */
+  principal?: ChannelPrincipal | null;
 }
 
 type PrismaLike = { forTenant(): any; getTenantId(): string | null | undefined };

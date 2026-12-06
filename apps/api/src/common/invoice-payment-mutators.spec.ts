@@ -55,33 +55,23 @@ interface Row {
 
 const TABLE: Row[] = [
   {
-    file: "invoices/invoices.service.ts",
-    count: 5,
+    // hygiene C1b: updatePayment / setCheckStatus moved here from invoices.service.ts (3 of master's mutators, with their
+    // assertEditDated / assertOpen markers). With W-1504 PR-2a (#4971) moving releaseWalletPaymentsInTx to
+    // invoice-void-tx.ts, the service holds none: master's 4 = 3 here + 1 in invoice-void-tx.ts. The void path's
+    // counterPay.assertPaymentOpen stays in the service (payment-void-tx.ts's guardedBy below still pins it).
+    file: "invoices/invoice-payments.ts",
+    count: 3,
     guardMarkers: [
       "counterPay.lock",
       "counterPay.assertEditDated",
       "counterPay.assertOpen(tx, till, payment)",
-      "counterPay.assertPaymentOpen",
     ],
     mutators: [
-      {
-        where:
-          "releaseWalletPaymentsInTx (delete of ADVANCE application rows on an invoice void / order delete)",
-        class: "non-till",
-        reason:
-          "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
-      },
       {
         where: "updatePayment (update)",
         class: "till-guarded",
         reason:
           "counterPay.lock first, then counterPay.assertEditDated, whose first step is the per-row assertOpen on the STORED row and the row's NEW state (tender + closed window = 409 COUNTER_SALE_DAY_CLOSED); the 1b DAY_CLOSED_FOR_PAYMENT_DATE rule follows",
-      },
-      {
-        where: "deletePayment (delete)",
-        class: "till-guarded",
-        reason:
-          "counterPay.lock first, then counterPay.assertOpen on the stored row (per-row rule)",
       },
       {
         where: "setCheckStatus DEPOSITED / CLEARED (update)",
@@ -98,9 +88,24 @@ const TABLE: Row[] = [
     ],
   },
   {
+    // W-1504 PR-2: the void core moved out of invoices.service.ts, this writer unchanged.
+    file: "invoices/invoice-void-tx.ts",
+    count: 1,
+    mutators: [
+      {
+        where:
+          "releaseWalletApplicationsInTx (delete of ADVANCE application rows on an invoice void / order delete)",
+        class: "non-till",
+        reason:
+          "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
+      },
+    ],
+  },
+  {
     file: "invoices/payment-void-tx.ts",
     count: 1,
     guardedBy: [
+      { file: "invoices/check-bounce.ts", marker: "counterPay.assertOpen" },
       { file: "invoices/invoices.service.ts", marker: "counterPay.assertPaymentOpen" },
       {
         file: "orders/counter-sale/counter-sale-void.service.ts",
@@ -112,7 +117,7 @@ const TABLE: Row[] = [
         where: "voidPaymentInTx (status -> VOID), the one single-payment void writer",
         class: "till-guarded",
         reason:
-          "never called bare: voidPayment takes counterPay.lock + assertPaymentOpen (per-row) before it, and the counter-sale void calls it for the counter tender rows only after counterPay.assertDatesOpen under the same shared lock (its only other caller)",
+          "never called bare: voidPayment takes counterPay.lock + assertPaymentOpen (per-row) before it, deletePayment (W-1503 H-3: a staff delete is a void) takes counterPay.lock + assertOpen on the stored row, and the counter-sale void calls it for the counter tender rows only after counterPay.assertDatesOpen under the same shared lock (its only other caller)",
       },
     ],
   },

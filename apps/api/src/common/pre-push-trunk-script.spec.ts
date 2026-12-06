@@ -45,11 +45,12 @@ function fixture(opts: { withChecker?: boolean } = {}) {
   git(dir, "branch", "feat/x");
   git(dir, "branch", "feat/y");
   git(dir, "push", "-q", "origin", "master", "feat/x", "feat/y"); // before the hook exists
-  fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
-  fs.copyFileSync(
-    path.join(REPO_ROOT, "scripts", "push-guard.mjs"),
-    path.join(dir, "scripts", "push-guard.mjs"),
-  );
+  fs.mkdirSync(path.join(dir, "scripts", "lib"), { recursive: true });
+  // push-guard imports its docs-only rule from scripts/lib/docs-only.mjs (one definition, #4766).
+  // The hook runs the fix-revert probe marker guard right after push-guard.
+  for (const f of ["push-guard.mjs", path.join("lib", "docs-only.mjs"), "red-probe-guard.mjs"]) {
+    fs.copyFileSync(path.join(REPO_ROOT, "scripts", f), path.join(dir, "scripts", f));
+  }
   if (withChecker) {
     // The hook runs the REAL G0 leak checker first (fail-closed). It needs its lib and a patterns file
     // in the fixture's git-common-dir; the pattern is a dummy that matches nothing.

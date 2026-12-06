@@ -311,7 +311,10 @@ describe("B1: unmark vs reopen (ship-state markers)", () => {
       require("path").join(__dirname, "orders.service.ts"),
       "utf8",
     );
-    expect(src).toMatch(/updateStatusWithShipMarker\(this, order, dto, user, statusUpdateData\)/);
+    // B1659: the hand-over's `opts` (requireInvoiceInStep) rides along.
+    expect(src).toMatch(
+      /updateStatusWithShipMarker\(this, order, dto, user, statusUpdateData(, opts)?\)/,
+    );
     // S2 / row 586: the locked re-read (and the invoice revert) runs inside the edit transaction
     expect(src).toMatch(/const carrierLocked = await carrierGuard\.carrierRevertUnderLock\(/);
     expect(src).toMatch(/blockCredits: carrierLocked,/);

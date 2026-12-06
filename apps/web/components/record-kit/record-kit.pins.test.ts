@@ -45,7 +45,7 @@ describe("record kit pins", () => {
     const src = read("app/(dashboard)/invoices/[id]/edit/page.tsx");
     expect(src).toMatch(/useRecordLeaveGuard\(\{\s*what: "invoice"/);
     expect(src).toMatch(
-      /leave\.leaveWithoutAsking\(\(\) => router\.push\(`\/invoices\/\$\{id\}`\)\)/,
+      /leave\.leaveWithoutAsking\(\(\) =>\s*router\.push\(issued \? `\/invoices\/\$\{id\}\?saved=issued` : `\/invoices\/\$\{id\}`\),?\s*\)/, // IF-2.13
     );
     expect(src).toMatch(/\{leave\.dialog\}/);
   });

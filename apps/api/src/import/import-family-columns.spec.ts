@@ -136,6 +136,8 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       getTenantId: () => TENANT,
       forTenant: () => ({
         product: tenantProduct(),
+        // B1580: the variant ladder read (ownRetailTierMoves) also reads tier order units; none here
+        productTierUnit: { findMany: jest.fn(async () => []) },
         trackedCategory: {
           findFirst: jest.fn(async (a: any) => {
             const w = a?.where ?? {};

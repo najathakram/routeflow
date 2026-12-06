@@ -20,6 +20,7 @@ import { ProrationService } from "./proration.service";
 import { TenantConfigSnapshotService } from "./tenant-config-snapshot.service";
 import { ConfigSnapshotFlagService } from "./config-snapshot-flag.service";
 import { CardFirstFlagService } from "./card-first-flag.service";
+import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
 import { PlanTransitionConfigService } from "./plan-transition-config.service";
 import { TenantConfigSnapshotAdminService } from "./tenant-config-snapshot-admin.service";
 import { SubscriptionService } from "./subscription.service";
@@ -113,6 +114,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     // Live flag `entitlements.configSnapshot` (default off, fail-closed) — wired but inert until flipped.
     ConfigSnapshotFlagService,
     CardFirstFlagService,
+    // AUTOPAY-1 PR-A1: billing.activeNoCardPayNow (dark, owner-flipped; nothing in the app writes it).
+    ActiveNoCardFlagService,
     PlanTransitionConfigService,
     // Lane B A2 step c: admin list / preview / "Restore now" for the tenant snapshots tab.
     TenantConfigSnapshotAdminService,
@@ -122,6 +125,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     PlanFlagBootAlert,
   ],
   exports: [
+    // AUTOPAY-1 PR-A4: platform-admin emails a card payer's admins when the super admin changes the fee.
+    BillingNotificationService,
     // SA-1146 B-6 (platform-admin billing status) reuses the one assembly.
     BillingStatusService,
     EntitlementSweepService,

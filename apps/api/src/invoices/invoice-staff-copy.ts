@@ -90,6 +90,7 @@ export async function sendInvoiceStaffCopy(
     });
     const send = deps.emailService.sendInvoice({
       ...p.emailPayload,
+      cc: undefined, // IF-8b: the private copy is its own email; the business CC list is on the customer's only
       to,
       staffCopy: { sentTo: p.customerTo },
     });

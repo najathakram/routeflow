@@ -10,6 +10,7 @@ import { buildThrottlers } from "./common/throttlers";
 import { configuration } from "./config/configuration";
 import { PrismaModule } from "./prisma/prisma.module";
 import { CommonModule } from "./common/common.module";
+import { AccountMailQueuesModule } from "./common/account-mail-queues.module";
 import { TenantModule } from "./tenant/tenant.module";
 import { TenantResolutionMiddleware } from "./tenant/tenant-resolution.middleware";
 import { TenantsModule } from "./tenants/tenants.module";
@@ -34,6 +35,7 @@ import { GatewaysModule } from "./gateways/gateways.module";
 import { OrderTemplatesModule } from "./order-templates/order-templates.module";
 import { InventoryModule } from "./inventory/inventory.module";
 import { InvoicesModule } from "./invoices/invoices.module";
+import { CollectionsModule } from "./collections/collections.module";
 import { AnalyticsModule } from "./analytics/analytics.module";
 import { CreditNotesModule } from "./credit-notes/credit-notes.module";
 import { EstimatesModule } from "./estimates/estimates.module";
@@ -132,6 +134,8 @@ import { AppService } from "./app.service";
         };
       },
     }),
+    // B1326: the account-mail queues, global, registered only here (never in a script-only graph)
+    AccountMailQueuesModule,
 
     // ─── Cron scheduler ───────────────────────────────────────────────────────
     ScheduleModule.forRoot(),
@@ -158,6 +162,7 @@ import { AppService } from "./app.service";
     InventoryModule,
     // ─── Zoho-parity new modules ──────────────────────────────────────────────
     InvoicesModule,
+    CollectionsModule,
     AnalyticsModule,
     CreditNotesModule,
     EstimatesModule,

@@ -19,7 +19,7 @@ skill is the file-scaffold map.
 ## Golden rule
 
 **Web is the reference.** New capabilities land against the same API endpoints/DTOs the web
-app uses; mobile mirrors those flows. Don't invent a parallel API for mobile.
+app uses. `apps/mobile` is paused until the owner asks (standing rule 22 (`.claude/STANDING-RULES.md`)); build no mobile part.
 
 ## Scaffold order by target
 
@@ -40,6 +40,8 @@ app uses; mobile mirrors those flows. Don't invent a parallel API for mobile.
 3. Data via TanStack Query against `NEXT_PUBLIC_API_URL`; forms via react-hook-form + zod.
 
 ### Mobile (`apps/mobile/`)
+
+Paused until the owner asks (standing rule 22); skip this section.
 
 1. `__tests__/<feature>.test.ts` — pure-logic Jest only (no RN component rendering).
 2. Screen under `app/(customer|driver|operator|tenant)/…` (expo-router); call the same API.

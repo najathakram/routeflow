@@ -19,11 +19,19 @@ type IntroTx = {
   auditLog: { findMany(args: Prisma.AuditLogFindManyArgs): Promise<unknown[]> };
 };
 
+/** One pack-introduction answer as written, whatever its reading ("box", "piece", ...); `to` is not checked here. */
+export interface PackIntroRow {
+  id: string;
+  at: Date;
+  reading: unknown;
+  to: unknown;
+}
+
 /**
- * The product's Boxes answers, oldest first. One query per product per undo, on `(entityType, entityId)`. The intro writes
- * its audit row in the same transaction, so this is its record. An unreadable `to` throws: it never falls back to 1.
+ * Every pack-introduction answer of a product, oldest first, every reading. The one read of the audit row: callers that
+ * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`.
  */
-export async function boxIntrosOf(tx: IntroTx, productId: string): Promise<BoxIntro[]> {
+export async function packIntrosOf(tx: IntroTx, productId: string): Promise<PackIntroRow[]> {
   const rows = (await tx.auditLog.findMany({
     where: {
       entityType: "Product",
@@ -33,15 +41,28 @@ export async function boxIntrosOf(tx: IntroTx, productId: string): Promise<BoxIn
     orderBy: { createdAt: "asc" },
     select: { id: true, createdAt: true, meta: true },
   })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
+  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+}
+
+/** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
+export function boxIntrosIn(rows: readonly PackIntroRow[]): BoxIntro[] {
   return rows
-    .filter((r) => r.meta?.reading === "box")
+    .filter((r) => r.reading === "box")
     .map((r) => {
-      const to = r.meta?.to;
+      const to = r.to;
       if (typeof to !== "number" || !Number.isInteger(to) || to <= 1) {
         throw new Error(`Pack introduction ${r.id} has no readable pack size`);
       }
-      return { at: r.createdAt, to };
+      return { at: r.at, to };
     });
+}
+
+/**
+ * The product's Boxes answers, oldest first. One query per product per undo, on `(entityType, entityId)`. The intro writes
+ * its audit row in the same transaction, so this is its record. An unreadable `to` throws: it never falls back to 1.
+ */
+export async function boxIntrosOf(tx: IntroTx, productId: string): Promise<BoxIntro[]> {
+  return boxIntrosIn(await packIntrosOf(tx, productId));
 }
 
 /** The answers written after a row, by insertion time. `effectiveAt` is never read: a backdated row was still counted in its own day. */

@@ -53,6 +53,7 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { withAdvisoryLock } from "../common/db-locks";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -349,6 +350,38 @@ describeDb(
         (_, i) => `CN-${YEAR}-${String(i + 1).padStart(4, "0")}`,
       );
       expect(numbers).toEqual(expected);
+    }, 30_000);
+
+    it("T1e-2 a held credit-note-create lock keeps a no-invoice create from committing until it is released", async () => {
+      const tenantA = await seedTenant("t1e2-a");
+      const custA = await seedCustomer(tenantA.id, "a");
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let held!: () => void;
+      const heldP = new Promise<void>((r) => (held = r));
+      const holder = withAdvisoryLock(
+        { family: "credit-note-create", key: tenantA.id, mode: "wait", waitMs: 20_000 },
+        async () => {
+          held();
+          await gate;
+        },
+      );
+      await heldP;
+      let done = false;
+      const create = tenantCtx
+        .run(tenantA.id, () =>
+          creditNotesService.create({ customerId: custA.id, amount: 5 } as any),
+        )
+        .then((r) => {
+          done = true;
+          return r;
+        });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(done).toBe(false); // today: it commits at once
+      release();
+      await holder;
+      const cn = await create;
+      expect(cn.creditNoteNumber).toMatch(/^CN-\d{4}-0001$/);
     }, 30_000);
 
     // F1 (cause-ruling.md §2 D2 follow-up): T1e above deliberately omits

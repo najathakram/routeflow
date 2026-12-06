@@ -157,6 +157,42 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
         select: { returnNumber: true },
       });
     });
+
+    it("void-preview of a return-backed note names its return (B1660)", async () => {
+      armNote();
+      prisma.invoicePayment.findMany.mockResolvedValue([]);
+      prisma.return.findFirst.mockResolvedValue({
+        id: "ret-7",
+        returnNumber: "RET-7",
+        kind: "INLINE",
+        status: "REFUNDED",
+      });
+
+      const res = await service.voidPreview("cn-a");
+
+      expect(res.backingReturn).toEqual({
+        id: "ret-7",
+        returnNumber: "RET-7",
+        kind: "INLINE",
+        status: "REFUNDED",
+      });
+      expect(prisma.return.findFirst).toHaveBeenCalledWith({
+        where: { creditNoteId: "cn-a", status: { notIn: ["CANCELLED", "REJECTED"] } },
+        select: { id: true, returnNumber: true, kind: true, status: true },
+      });
+    });
+
+    it("void-preview: a note whose only return is CANCELLED has backingReturn null (B1660)", async () => {
+      armNote({ amountUsed: 0 });
+      prisma.invoicePayment.findMany.mockResolvedValue([]);
+      // The live-return filter excludes CANCELLED and REJECTED, so the read finds nothing.
+      prisma.return.findFirst.mockResolvedValue(null);
+
+      const res = await service.voidPreview("cn-a");
+
+      expect(res.backingReturn).toBeNull();
+      expect(res.refusalCode).toBeNull();
+    });
   });
 
   describe("voidWithReversal", () => {
@@ -216,7 +252,7 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
       const exec = jest.fn().mockResolvedValue(0);
       await service.voidWithReversalInTx({ ...prisma, $executeRaw: exec }, "cn-a", "user-7", null);
       expect(restore).toHaveBeenCalledTimes(2);
-      for (const call of restore.mock.calls) expect(call[4]).toEqual({ voidingNoteId: "cn-a" });
+      for (const call of restore.mock.calls) expect(call[5]).toEqual({ voidingNoteId: "cn-a" });
       restore.mockRestore();
     });
 
@@ -364,7 +400,8 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
       });
     });
 
-    it("#2540: no reason (or a blank one) leaves the audit meta without a reason key", async () => {
+    // W-1504 PR-3c: the v1 envelope always carries reason; no reason (or a blank one) stores null.
+    it("#2540: no reason (or a blank one) stores a null reason in the audit meta", async () => {
       armNote();
       armRestore();
       prisma.invoicePayment.findMany.mockResolvedValue(livePayments);
@@ -372,8 +409,9 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
       await service.voidWithReversal("cn-a", "user-7", "   ");
 
       const meta = prisma.auditLog.create.mock.calls[0][0].data.meta;
-      expect(meta).not.toHaveProperty("reason");
-      expect(meta).toHaveProperty("reversed");
+      expect(meta.v).toBe(1);
+      expect(meta.reason).toBeNull();
+      expect(meta.extra).toHaveProperty("reversed");
     });
 
     it("#2540: the reopened invoice's overdue is judged in the TENANT zone, not UTC", async () => {

@@ -18,8 +18,15 @@ const BASE_FIELDS = ["number", "mergedAt", "updatedAt"];
 export function mergedPrsQuery(fields) {
   // `fields` may hold nested selections (`mergeCommit { oid }`), so it is kept whole: only a base field the
   // caller did not name is added, never a token-wise de-duplication (that would collapse the braces).
+  // A base field counts as named only at the top level: `commits { nodes { commit { updatedAt } } }` names none.
   const asked = fields.trim();
-  const named = (f) => new RegExp(`(^|\\s)${f}(\\s|\\{|$)`).test(asked);
+  let top = asked;
+  for (let prev = null; prev !== top;) {
+    prev = top;
+    top = top.replace(/\{[^{}]*\}/g, " ").replace(/\([^()]*\)/g, " ");
+  }
+  const topLevel = new Set(top.split(/\s+/).filter(Boolean));
+  const named = (f) => topLevel.has(f);
   const want = [...BASE_FIELDS.filter((f) => !named(f)), asked].filter(Boolean).join(" ");
   return `query($owner: String!, $name: String!, $first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {

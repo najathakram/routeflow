@@ -45,4 +45,13 @@ describe("buildCustomersCsv (B953 — formula-injection guard on user-typed text
 
     expect(row.startsWith(`"Acme, Inc.",,buyer@acme.example,,RETAIL,,0.00,-12.50`)).toBe(true);
   });
+
+  // IF-5a: a caller who may not open the statement gets no balance; the cell is empty, never a made-up 0.00.
+  it("hidden balance exports an empty cell", () => {
+    const row = buildCustomersCsv([
+      customer({ openBalance: undefined, credits: 5 }) as never,
+    ]).split("\n")[1];
+
+    expect(row).toBe(`"Acme, Inc.",,buyer@acme.example,,RETAIL,,,5.00`);
+  });
 });

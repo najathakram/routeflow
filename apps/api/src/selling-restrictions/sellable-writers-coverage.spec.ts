@@ -116,15 +116,20 @@ const TABLE: Record<string, Row> = {
       "at its edit (updateOrderItems); a DRAFT with none is judged when billed or promoted (F2)",
   ),
   [inv("rebuildSiblingDrafts")]: X("mirrors the order's own goods"),
+  "invoices/update-from-order.ts::UpdateFromOrderService.write": X(
+    "B1659 C1: mirrors the order's own live lines onto its DRAFT invoice (checked at the order, and a DRAFT order is re-judged at its edit); nothing is sold that the order does not already carry",
+  ),
   [inv("createPartialFromOrder")]: X(
     "copies lines of an existing, already-checked order; a DRAFT order is re-judged first (assertDraftOrderSellable, F2)",
   ),
-  [inv("recomputeOrderFromInvoices")]: X(
+  // R-1711 PR-1: moved to order-backsync.ts (exported module function; the service keeps a delegate)
+  ["invoices/order-backsync.ts::recomputeOrderFromInvoices"]: X(
     "back-sync; a new order line comes from an invoice line already checked at the invoice",
   ),
   [inv("resyncOrderInvoicesForEdit")]: X("invoicedQty bookkeeping"),
   [inv("adjustInvoicedQtyForInvoice")]: X("invoicedQty bookkeeping"),
-  [inv("setCheckStatus")]: X("a product-less NSF fee line"),
+  // hygiene C1b: moved to invoice-payments.ts (exported module function; the service keeps a delegate)
+  ["invoices/invoice-payments.ts::setCheckStatus"]: X("a product-less NSF fee line"),
   [inv("deleteInvoice")]: X("removes lines"),
   // ── deletes elsewhere ──────────────────────────────────────────────────────────────────────
   [cust("deleteCustomer")]: X("customer purge"),
@@ -393,6 +398,8 @@ const FREE_WRITER_FILES = [
   "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved out of the class
   "invoices/draft-order-restrictions.ts",
   "invoices/invoice-restriction-lines.ts",
+  "invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved out of InvoicesService (setCheckStatus's NSF line)
+  "invoices/order-backsync.ts", // R-1711 PR-1: recomputeOrderFromInvoices moved out of InvoicesService
   "invoices/invoice-draft-return.ts", // SA-1508: revert + reopen moved out of InvoicesService; no line write (pinned in its writer-pin spec), so not in the twin, which wants an inventory row per file
 ];
 

@@ -71,8 +71,10 @@ const writeCount = (text: string) => (strip(text).match(WRITE) ?? []).length;
 
 // Either legitimate way a site produces the trio: derive via the shared helper, or copy verbatim
 // from a source line's own already-stamped columns (a literal `categoryTaxType` field name, on
-// either side of a `:`).
-const TRIO_SIGNAL = /categoryTaxType|categoryTaxSnapshotOf|categoryTaxForLine/;
+// either side of a `:`). R-1711 PR-1: `copyCategoryTaxSnapshot` is the pricing helper that does exactly that copy
+// (the moved back-sync's create spreads it; before the move the service held `categoryTaxType` elsewhere).
+const TRIO_SIGNAL =
+  /categoryTaxType|categoryTaxSnapshotOf|categoryTaxForLine|copyCategoryTaxSnapshot/;
 const hasTrioSignal = (text: string) => TRIO_SIGNAL.test(strip(text));
 
 const ALLOWLIST: { file: string; count: number; note: string }[] = [
@@ -118,8 +120,13 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
   },
   {
     file: "invoices/invoices.service.ts",
-    count: 4,
-    note: "buildInvoiceItemData + duplicateInvoice stamp (update()'s moved to invoice-edit-plan.ts); recomputeOrderFromInvoices's 2 occurrences are the documented gap above",
+    count: 2,
+    note: "buildInvoiceItemData + duplicateInvoice stamp (update()'s moved to invoice-edit-plan.ts)",
+  },
+  {
+    file: "invoices/order-backsync.ts",
+    count: 2,
+    note: "recomputeOrderFromInvoices's 2 occurrences (R-1711 PR-1: moved out of invoices.service.ts) are the documented gap above",
   },
   { file: "invoices/manual-invoice-lines.ts", count: 1, note: "buildManualInvoiceLines — stamps" },
   {
@@ -128,6 +135,11 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
     note: "buildEditedLines stamp + the unit branch's re-stamp through rowLevy (VU-4a M2: a kept unit row keeps its own levy, B297 PR3 R3) + the B297 PR3 matched-row storedAmount read + inPlacePatch (writes only a CHANGED amount)",
   },
   { file: "invoices/invoice-unit-line.ts", count: 1, note: "buildInvoiceUnitLine — stamps" },
+  {
+    file: "invoices/update-from-order.ts",
+    count: 1,
+    note: "B1659 C1: a KEPT draft row's own stored amount and trio copied verbatim into the totals input (no derivation); the one column write is an exempt customer's zeroed levy, and a new line comes whole from InvoicesService.buildInvoiceItemData",
+  },
   {
     file: "invoices/partial-price-follow.ts",
     count: 5,
@@ -172,8 +184,8 @@ describe("category tax trio callsites — every categoryTaxAmount writer enumera
     expect(offenders).toEqual([]);
   });
 
-  it("total categoryTaxAmount writes across apps/api/src is exactly 29", () => {
+  it("total categoryTaxAmount writes across apps/api/src is exactly 30", () => {
     const total = FILES.reduce((n, f) => n + writeCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(29);
+    expect(total).toBe(30);
   });
 });

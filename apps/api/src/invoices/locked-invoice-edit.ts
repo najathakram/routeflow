@@ -2,25 +2,28 @@ import { BadRequestException, ConflictException, Logger, NotFoundException } fro
 import type { DisplayUnitCatalog } from "./invoice-display-unit";
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { AcceptLineTotal, InvoiceEditBlocked, InvoiceEditConsentBody } from "@routeflow/types";
+import type { AcceptLineTotal } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { isAdminInTenant } from "../common/admin-in-tenant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
+import { assertInvoiceCurrent } from "./invoice-current";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
-  INVOICE_EDIT_REFUSAL_MESSAGES,
   invoiceEditDecision,
+  invoiceEditRefusal,
   loadInvoiceEditInputs,
   correctIssuedMatters,
   creditByLineOf,
+  cutsOf,
   readCorrectIssued,
   type InvoiceEditChange,
 } from "./invoice-edit-policy";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
 import { issuedConsent } from "./issued-edit-consent";
+import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
+import { intakeMoney } from "./invoice-edit-figures";
 import {
   assertTaxStateRecomputable,
   countOrderInvoices,
@@ -139,29 +142,8 @@ export function assertSameOrderLink(
   }
 }
 
-/**
- * H4: the editor's `expectedUpdatedAt` must equal the LOCKED invoice's updatedAt, else 409 INVOICE_STALE and
- * nothing is written (a second editor replaying an old form deleted the first editor's changes). Absent = a
- * legacy client: accepted for one release, reported through `onMissing` (a warn log) so it can be made required.
- */
-export function assertInvoiceCurrent(
-  invoice: { id?: string; updatedAt?: Date | string | null },
-  expected: string | null | undefined,
-  onMissing?: () => void,
-): void {
-  if (expected == null) {
-    onMissing?.();
-    return;
-  }
-  const current = invoice.updatedAt ? new Date(invoice.updatedAt).getTime() : NaN;
-  if (new Date(expected).getTime() !== current) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.INVOICE_STALE,
-      message:
-        "This invoice was changed by someone else since you opened it. Reload to see the latest, then re-apply your changes.",
-    });
-  }
-}
+/** H4: the invoice token check. Defined once in the leaf module ./invoice-current (R-1307); re-exported here. */
+export { assertInvoiceCurrent };
 
 /** H4: its own channel, so the count of token-less invoice saves is one grep before the token is required. */
 const staleTokenLogger = new Logger("InvoiceStaleToken");
@@ -274,6 +256,8 @@ export interface IssuedEditCtx {
   actor?: JwtPayload;
   /** The request's tenant (`prisma.getTenantId()`): null for a tenantless super admin, who is never an admin here. */
   tenantId?: string | null;
+  /** IF-2c: `mayEditIssuedInvoice(prisma, actor, tenantId)`, computed once before the transaction. */
+  mayEdit: boolean;
   dto: Parameters<typeof invoiceHeaderData>[0] & {
     discount?: number | null;
     shippingFee?: number | null;
@@ -285,37 +269,29 @@ export interface IssuedEditCtx {
   consented?: boolean;
   /** Read before the transaction by the items branch (A1-M1); absent on a header-only save, which changes no row. */
   display?: IssuedDisplayInputs;
+  /** C-2: `isCreditLimitCheckEnabled`, resolved before the transaction; false/absent = the raise is not judged. */
+  creditCheck?: boolean;
 }
 
-/** The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`. */
-export function invoiceEditRefusal(
-  b: InvoiceEditBlocked,
-  consent?: InvoiceEditConsentBody | null,
-): ConflictException {
-  return new ConflictException({
-    code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
-    reason: b.reason,
-    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
-    ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
-    ...(consent ?? {}),
-  });
-}
+/** The 409 of a refused issued edit; defined with its messages in `invoice-edit-policy.ts` (writer-free, IF-2p). */
+export { invoiceEditRefusal };
 
 /**
  * The mode of this save, decided BEFORE the transaction from the unlocked read, and the cheap refusals with it: an
- * issued invoice is editable here only by an admin of this tenant, in an editable status, with no order behind it.
- * Everything that needs a lock is judged again under it (`assertModeUnderLock`, `assertEditableUnderLock`).
+ * issued invoice is editable here only by a caller `mayEditIssuedInvoice` allows (IF-2c), in an editable status, with
+ * no order behind it. Everything that needs a lock is judged again under it (`assertModeUnderLock`,
+ * `assertEditableUnderLock`).
  */
 export function editModeOf(
   inv: { status: unknown; orderId?: string | null },
-  actor: JwtPayload | undefined,
-  tenantId: string | null | undefined,
+  /** IF-2c: `mayEditIssuedInvoice(prisma, actor, tenantId)`, computed by the caller once per request. */
+  mayEdit: boolean,
   /** IF-2a: the tenant switch, read by the caller (only a PARTIAL or PAID invoice's answer depends on it here). */
   correctIssued = false,
 ): EditMode {
   if (inv.status === InvoiceStatus.DRAFT) return "DRAFT";
   const { blocked } = invoiceEditDecision({
-    admin: isAdminInTenant(actor, tenantId),
+    admin: mayEdit,
     status: String(inv.status),
     orderId: inv.orderId,
     correctIssued,
@@ -361,9 +337,9 @@ export async function assertEditableUnderLock(
   edit: IssuedEditCtx,
   change: InvoiceEditChange & { newTax?: number; lines?: ReadonlyArray<EditedLine> | null },
 ): Promise<void> {
-  if (edit.mode === "DRAFT") return;
+  if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change.lines); // B1536
   const { invoice: inv } = locked;
-  const admin = isAdminInTenant(edit.actor, edit.tenantId);
+  const admin = edit.mayEdit; // IF-2c: who may edit, decided once before the transaction
   // The loader reads only what a MONEY edit is judged on; an order-linked invoice is refused before it matters.
   const loaded: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
     admin && change.money && !inv.orderId
@@ -433,6 +409,24 @@ export async function assertEditableUnderLock(
   if (!change.money) return;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
+  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal); // C-2: a raise vs the limit
+}
+
+/** B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them). */
+async function assertDraftKeepsCredit(
+  tx: any,
+  locked: LockedInvoiceForEdit,
+  lines: ReadonlyArray<EditedLine> | null | undefined,
+): Promise<void> {
+  const cuts = lines ? cutsOf(locked.storedRows, lineChangesOf(locked.storedRows, lines)) : {};
+  if (Object.keys(cuts).length === 0) return;
+  const ids = locked.storedRows.map((r) => r.id);
+  const credit = await creditByLineOf(tx, locked.invoice.id, ids);
+  const { blocked } = invoiceEditDecision(
+    { admin: true, status: InvoiceStatus.DRAFT, orderId: locked.invoice.orderId, ...credit },
+    { money: true, lineChanges: cuts },
+  );
+  if (blocked) throw invoiceEditRefusal(blocked);
 }
 
 /**
@@ -463,9 +457,8 @@ export function lineChangesOf(
   return out;
 }
 
-/** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */
-export const intakeMoney = (v: number | null | undefined, stored: unknown): number =>
-  v != null ? roundMoney(v) : Number(stored ?? 0);
+// B1047's intake rounding lives with the other writer-free figure steps (IF-2p); re-exported for this module's callers.
+export { intakeMoney };
 
 /** True when two money figures differ by at least a cent (both sides rounded first, L-170). */
 const differs = (a: unknown, b: unknown): boolean => roundMoney(Number(a) - Number(b)) !== 0;

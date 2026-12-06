@@ -51,6 +51,10 @@ export interface CandidateInvoiceLine {
   boxes: number | null;
   pieces: number | null;
   unitsPerBox: number | null;
+  /** B786 (SA plan-w1475 ruling 12-02): true when no pack resolves for this box-unaware line (no stored pack, no own split, no
+   * order-line pack) while the product is packed above 1 TODAY. The quote refuses with INLINE_RETURN_PACK_UNKNOWN rather
+   * than count the sale at the live pack. Absent on every line whose pack resolved, and on a loose product. */
+  packUnknown?: boolean;
   /** InvoiceItem.promoFreeUnits — whole free SELLING units, already in the line's own axis. */
   promoFreeUnits: number | null;
   /** InvoiceItem.taxRate snapshot — NEVER the tenant's current rate (oracle: rate change). */
@@ -173,6 +177,15 @@ export interface PricedChunk {
    * us. Such a chunk carries no sales tax and is never restocked; the quote sets it, the capture reads it, the client never
    * sends it. False on every matched and every sold-before chunk. */
   neverSold: boolean;
+  /** F8 (owner R3 = A): pieces that left on the source sale but were never billed. Credited 0.00, restocked, and frozen on
+   * `ReturnItem.neverBilledQty` at capture. Set only by the quote engine; absent on every other chunk. */
+  neverBilled?: boolean;
+  /** B1660: set by `quote()` only (the Credit memo form), never by the pricer or read by the capture. The source invoice's
+   * number; the pieces the source line can still be credited, from the capture's own per-line counter (null: no source
+   * line); and the restock the capture would default to. */
+  sourceInvoiceNumber?: string | null;
+  leftToCredit?: number | null;
+  restockDefault?: boolean;
 }
 
 export interface QuoteBreakdown {

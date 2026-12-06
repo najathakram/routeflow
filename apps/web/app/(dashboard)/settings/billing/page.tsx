@@ -19,7 +19,9 @@ import { BillingStatusCard } from "./BillingStatusCard";
 import { PaidReturnNotice } from "./PaidReturnNotice";
 import { ADDON_QTY_MAX, AddonQuantityStepper } from "./AddonQuantityStepper";
 import { meterLabel } from "@/lib/billing-meter-label";
-import { ownsBillingBanner } from "@/lib/subscription-banner-state";
+import { ASK_ADMIN_TO_PAY, ownsBillingBanner, payNowOffer } from "@/lib/subscription-banner-state";
+import { PayNowConfirm } from "@/components/billing/PayNowConfirm";
+import { checkoutErrorCopy } from "@/lib/checkout-error-copy";
 import {
   useSubscription,
   useUsage,
@@ -90,8 +92,8 @@ function TrialBanner({ sub }: { sub: SubscriptionView }) {
           {days} day{days === 1 ? "" : "s"}
         </strong>{" "}
         — pick a plan to keep full access.
-        {/* SA-775: no read-only threat while the rollout pause holds the trial-expiry lock. */}
-        {sub.autoLockHeld === true
+        {/* SA-775 / PR-D: no read-only threat while the rollout pause holds the trial-expiry lock. */}
+        {(sub.trialLockHeld ?? sub.autoLockHeld) === true
           ? null
           : " After it expires your workspace goes read-only (exports still work)."}
       </span>
@@ -105,17 +107,10 @@ const ENABLE_FAILED_COPY =
   "We couldn't turn this add-on on. Nothing was changed. Please try again.";
 const ADDON_REFUSED_COPY =
   "This add-on can't be turned on online right now. Please contact support.";
-// UNBILLED on a tenant that is not on a trial: no Stripe subscription yet, so nothing is charged
-// online. Neutral on purpose (never a "free" promise, never an internal label).
-const NOT_BILLED_ONLINE_COPY = "Not billed online yet; your account manager will set up billing.";
 // SA-690 option A: a trial's add-on is billed at the card checkout (no refusal, nothing to turn off),
 // so the TRIAL enable sheet says WHEN it starts costing money. The retired interim gate's advice
 // ("Turn it off before adding your card...") is gone from the sheet.
 const TRIAL_BILLED_COPY = "It is billed from your first paid month, once you add your card.";
-const CHECKOUT_FAILED_COPY = "We couldn't start checkout. Nothing was changed. Please try again.";
-const CHECKOUT_REOPENS_SOON_COPY = "Checkout reopens in a few minutes.";
-const CHECKOUT_ADDONS_PENDING_FALLBACK =
-  "Turn off your add-ons before adding your card, or contact support to set them up.";
 const addonIncludedCopy = (name: string) => `${name} is already included in your plan.`;
 // SA-1099 WP5: the workspace already has what this add-on grants (a courtesy or an override), so a purchase adds nothing.
 const addonAlreadyHaveCopy = (name: string) =>
@@ -132,31 +127,6 @@ const ADDON_UNBILLED_COPY =
  *  (anything else: retryable). */
 export type EnableAddonError =
   "annual" | "included" | "have" | "unbilled" | "changed" | "refused" | "failed" | null;
-
-/** The copy for a failed "Complete payment" checkout. A trial tenant refused because of add-ons it
- *  switched on (`ADDON_BILLING_PENDING_CHECKOUT`) is shown that error's own message (the API's
- *  authored copy, "Turn off <add-ons> before adding your card ..."); every other failure is fixed
- *  copy, never the server's text. */
-function checkoutErrorCopy(err: unknown): string {
-  const body = (err as { response?: { data?: { code?: unknown; message?: unknown } } } | undefined)
-    ?.response?.data;
-  if (body?.code === API_ERROR_CODES.ADDON_BILLING_PENDING_CHECKOUT) {
-    const text = body.message; // the one deliberate raw-message read on this page (allowlisted)
-    return typeof text === "string" && text.trim() ? text : CHECKOUT_ADDONS_PENDING_FALLBACK;
-  }
-  if (body?.code === API_ERROR_CODES.CHECKOUT_ANCHOR_WINDOW) {
-    // F3: fixed copy plus the browser-local time of the `retryAt` FIELD (never the server's message).
-    const retryAt = new Date(
-      typeof (body as { retryAt?: unknown }).retryAt === "string"
-        ? (body as { retryAt: string }).retryAt
-        : NaN,
-    );
-    return Number.isNaN(retryAt.getTime())
-      ? CHECKOUT_REOPENS_SOON_COPY
-      : `Checkout reopens at ${retryAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-  }
-  return CHECKOUT_FAILED_COPY;
-}
 
 /** Maps a refusal `code` (the preview's `refusal.code` or the enable call's `response.data.code`)
  *  to the fixed block reason; a code this page does not know is the generic "other" block. */
@@ -366,11 +336,13 @@ function EnableAddonSheet({
           )}
           {fresh && !blocked && mode === "UNBILLED" && (
             <>
-              <p>
-                {onTrial
-                  ? `Free during your trial, then ${formatMoney(stackable ? roundMoney(p.monthly * total) : p.monthly)}/mo`
-                  : NOT_BILLED_ONLINE_COPY}
-              </p>
+              {/* B1142 (AUTOPAY-1 W1.7): an ACTIVE business's unbilled add-on is billed on its Pay now checkout; no
+                  "account manager" line. A trial still says when it starts costing money. */}
+              {onTrial && (
+                <p>
+                  {`Free during your trial, then ${formatMoney(stackable ? roundMoney(p.monthly * total) : p.monthly)}/mo`}
+                </p>
+              )}
               {onTrial && <p>{TRIAL_BILLED_COPY}</p>}
             </>
           )}
@@ -414,6 +386,8 @@ export default function BillingSettingsPage() {
   const [disableTarget, setDisableTarget] = React.useState<AddonSkuDef | null>(null);
   // A trial tenant's checkout can be refused because of add-ons it switched on; show why.
   const [checkoutError, setCheckoutError] = React.useState<string | null>(null);
+  // AUTOPAY-1 W1.9: the Pay now confirm (the server's terms) before any checkout starts.
+  const [payNowOpen, setPayNowOpen] = React.useState(false);
 
   const activeSkus = new Set(
     (sub.data?.addons ?? []).map((a) => a.sku).filter(Boolean) as string[],
@@ -460,7 +434,7 @@ export default function BillingSettingsPage() {
                   ? shownMonthly != null
                     ? `Free during your trial, then ${formatMoney(shownMonthly)}/mo.`
                     : "Free during your trial."
-                  : NOT_BILLED_ONLINE_COPY
+                  : undefined // B1142: no "account manager" line
                 : out?.proratedNow != null
                   ? `Prorated ${formatMoney(out.proratedNow)} this cycle.`
                   : "The prorated amount will show on your next bill.";
@@ -544,6 +518,12 @@ export default function BillingSettingsPage() {
 
   const s = sub.data;
   const priceForCycle = s.cycle === "ANNUAL" ? s.annualPrice : s.monthlyPrice;
+  const payNow = payNowOffer(s, isAdmin); // fix 1 S7/S8: one offer rule for the block and the page's banner
+  const priceLine = (
+    <span className="text-sm font-medium text-slate-700">
+      {s.planName} · {money(s.monthlyPrice)}/mo
+    </span>
+  );
   // B1371 K5: the scheduled plan's name, and the customer sentence only when the page can prove the
   // workspace is over that plan's allowance (a null allowance is unlimited, so never over).
   const downgradeTarget = plans.data?.plans?.find((p) => p.planKey === s.downgradeToPlanKey);
@@ -597,10 +577,11 @@ export default function BillingSettingsPage() {
         <ReadOnlyBanner
           status={s.status}
           readOnlyReason={s.readOnlyReason}
-          hideAction={s.readOnlyReason !== "trial_expired"}
+          hideAction={s.readOnlyReason !== "trial_expired" || payNow === "pay-now"}
           overdueAmount={s.openInvoiceAmount}
           billingContactEmail={s.billingContactEmail}
           isAdmin={isAdmin}
+          selfPay={s.selfPay}
         />
       )}
 
@@ -670,21 +651,42 @@ export default function BillingSettingsPage() {
               </p>
             </div>
           </div>
-          {s.paymentRequired && (
+          {/* AUTOPAY-1 W1.9 + fix 1 S7, one rule (`payNowOffer`): an admin offered Pay now gets the plan/price line and Pay
+              now (the confirm, with the server's terms, first); staff get the line and who can pay. Not offered: an older
+              server (no `selfPay`) keeps today's control; otherwise the line alone while payment is required. */}
+          {payNow === "pay-now" && s.selfPay ? (
             <div className="flex items-center gap-3">
-              <span className="text-sm font-medium text-slate-700">
-                {s.planName} · {money(s.monthlyPrice)}/mo
-              </span>
-              {isAdmin ? (
-                <Button loading={checkout.isPending} onClick={startCheckout}>
-                  Complete payment
-                </Button>
-              ) : (
-                <span className="text-xs text-slate-500">
-                  Only a workspace admin can complete payment.
-                </span>
-              )}
+              {priceLine}
+              <Button onClick={() => setPayNowOpen(true)}>Pay now</Button>
+              <PayNowConfirm
+                open={payNowOpen}
+                onClose={() => setPayNowOpen(false)}
+                selfPay={s.selfPay}
+                isAdmin
+              />
             </div>
+          ) : payNow === "ask-admin" ? (
+            <div className="flex items-center gap-3">
+              {priceLine}
+              <span className="text-xs text-slate-500">{ASK_ADMIN_TO_PAY}</span>
+            </div>
+          ) : s.selfPay ? (
+            s.paymentRequired && <div className="flex items-center gap-3">{priceLine}</div>
+          ) : (
+            s.paymentRequired && (
+              <div className="flex items-center gap-3">
+                {priceLine}
+                {isAdmin ? (
+                  <Button loading={checkout.isPending} onClick={startCheckout}>
+                    Complete payment
+                  </Button>
+                ) : (
+                  <span className="text-xs text-slate-500">
+                    Only a workspace admin can complete payment.
+                  </span>
+                )}
+              </div>
+            )
           )}
           <div className="flex items-center gap-2">
             {/* Never a plan purchase path while an invoice is owed (the server answers 409 PAYMENT_OVERDUE). */}

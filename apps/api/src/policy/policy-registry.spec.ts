@@ -164,7 +164,12 @@ describe("operator access group (SA-976 §8, spec T3.6)", () => {
       "invoicing.priceDisclosure": "FINANCE",
       "orders.buyerOversell": "ORDERS",
       "orders.buyerBackorderVisibility": "ORDERS",
+      "orders.packingSlipAllPaths": "ORDERS",
       "notifications.staffOrderEmail": "ADMIN",
+      "invoicing.paymentMethods": "FINANCE",
+      "invoicing.defaultPaymentMethod": "FINANCE",
+      "invoicing.issuedEditBy": "ADMIN",
+      "invoicing.followUpDailyBatch": "FINANCE",
     });
   });
 });
@@ -253,5 +258,61 @@ describe("notifications.staffOrderEmail (SA-1063)", () => {
       expect(e?.schema.safeParse(ok).success).toBe(true);
     for (const bad of ["On", "true", "enabled", null, 1, true, undefined, ""])
       expect(e?.schema.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("W-1474 R3: invoicing.paymentMethods and invoicing.defaultPaymentMethod", () => {
+  const methods = ENTRIES.find((x) => x.key === "invoicing.paymentMethods");
+  const dflt = ENTRIES.find((x) => x.key === "invoicing.defaultPaymentMethod");
+  const SIX = ["CASH", "CHECK", "ZELLE", "ACH", "CREDIT_CARD", "OTHER"];
+
+  it("invoicing.paymentMethods is a non-empty unique set of the six, default all six, OTHER always present", () => {
+    expect(methods).toMatchObject({ area: "invoicing", kind: "set", group: "FINANCE" });
+    expect(methods?.default).toEqual(SIX);
+    expect([...(methods?.scopes ?? [])]).toEqual(["TENANT"]);
+    expect(methods?.pilotPending).toBeUndefined();
+    const ok = (v: unknown) => methods?.schema.safeParse(v).success;
+    expect(ok(SIX)).toBe(true);
+    expect(ok(["OTHER"])).toBe(true);
+    expect(ok(["CASH", "OTHER"])).toBe(true);
+    expect(ok([])).toBe(false);
+    expect(ok(["CASH"])).toBe(false); // Other is always on
+    expect(ok(["CASH", "CASH", "OTHER"])).toBe(false);
+    expect(ok(["CREDIT_NOTE", "OTHER"])).toBe(false);
+    expect(ok(["cash", "OTHER"])).toBe(false);
+  });
+
+  it("invoicing.defaultPaymentMethod is one of the six or none, default none (every form as today)", () => {
+    expect(dflt).toMatchObject({
+      area: "invoicing",
+      kind: "enum",
+      group: "FINANCE",
+      default: "none",
+    });
+    expect([...(dflt?.scopes ?? [])]).toEqual(["TENANT"]);
+    for (const v of [...SIX, "none"]) expect(dflt?.schema.safeParse(v).success).toBe(true);
+    for (const v of ["ADVANCE", "CREDIT_NOTE", "cash", "", null, true])
+      expect(dflt?.schema.safeParse(v).success).toBe(false);
+  });
+
+  it("both keys stay client-visible (a list of method names) and both have a production reader", () => {
+    expect(methods?.clientVisible).toBeUndefined();
+    expect(dflt?.clientVisible).toBeUndefined();
+  });
+});
+
+describe("invoicing.followUpDailyBatch (W-1490 PR-A1)", () => {
+  const e = ENTRIES.find((x) => x.key === "invoicing.followUpDailyBatch");
+
+  it("accepts 5/10/20/50 and defaults to 10", () => {
+    expect(e?.kind).toBe("enum");
+    expect(e?.default).toBe(10);
+    for (const ok of [5, 10, 20, 50]) expect(e?.schema.safeParse(ok).success).toBe(true);
+    for (const bad of [0, 7, 100, "10", null]) expect(e?.schema.safeParse(bad).success).toBe(false);
+  });
+
+  it("is the TENANT office rule: one scope, never shown to a buyer or driver client", () => {
+    expect([...(e?.scopes ?? [])]).toEqual(["TENANT"]);
+    expect(e?.clientVisible).toBe(false);
   });
 });

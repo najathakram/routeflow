@@ -107,11 +107,22 @@ describe("labels-from-categories — the plan", () => {
   it("the test-only writer override is honoured only inside a Jest worker", () => {
     const out = runModule(`
       console.log(JSON.stringify({
-        jest: m.writerPath({ LABELS_WRITER_MODULE: "/tmp/w.js", JEST_WORKER_ID: "1" }),
-        prod: m.writerPath({ LABELS_WRITER_MODULE: "/tmp/w.js" }),
+        jest: m.writerPath({ LABELS_WRITER_MODULE: "/tmp/w.js", JEST_WORKER_ID: "1" }, "postgresql://u:p@localhost:5432/x"),
+        prod: m.writerPath({ LABELS_WRITER_MODULE: "/tmp/w.js" }, "postgresql://u:p@localhost:5432/x"),
       }));`);
     expect(out.jest).toBe("/tmp/w.js");
     expect(out.prod).toMatch(/dist[\\/]product-categories[\\/]label-writer\.js$/);
+  });
+
+  it("writerPath ignores LABELS_WRITER_MODULE for a non-local URL (B1553)", () => {
+    const out = runModule(`
+      const hook = { LABELS_WRITER_MODULE: "/tmp/w.js", JEST_WORKER_ID: "1" };
+      console.log(JSON.stringify({
+        internal: m.writerPath(hook, "postgresql://u:p@postgres.railway.internal:5432/railway"),
+        noUrl: m.writerPath(hook),
+      }));`);
+    expect(out.internal).toMatch(/dist[\\/]product-categories[\\/]label-writer\.js$/);
+    expect(out.noUrl).toMatch(/dist[\\/]product-categories[\\/]label-writer\.js$/);
   });
 });
 

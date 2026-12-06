@@ -429,7 +429,7 @@ describe("order -> invoice copiers read the source line, never the live product 
   const PRODUCT_CATEGORY_READ = /\bproduct\??\.tracked(?:Sub)?categoryId\b/i;
   const ORDER_TO_INVOICE: Array<{ file: string; fn: string }> = [
     { file: "invoices/invoices.service.ts", fn: "buildInvoiceItemData" },
-    { file: "invoices/invoices.service.ts", fn: "groupOrderLinesForInvoicing" },
+    { file: "invoices/invoice-line-groups.ts", fn: "groupOrderLinesForInvoicing" }, // IF-1S PR 3 prefactor: body moved
   ];
 
   it.each(ORDER_TO_INVOICE)("$file::$fn never reads the product's category", ({ file, fn }) => {

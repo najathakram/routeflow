@@ -15,6 +15,7 @@ import {
   applyDueWithinDays,
   applyInvoiceSearchAndDateFilters,
   applyInvoiceStatusFilters,
+  applyDueSoonBalanceFilter,
   applyOverdueBalanceFilter,
   invoiceListOrderBy,
 } from "./invoice-list-query";
@@ -63,6 +64,9 @@ export async function listInvoices(
   applyInvoiceSearchAndDateFilters(where, query);
   // SA-770: overdue = past due AND a balance is owed (the one SQL predicate); no tenant, no list.
   if (!(await applyOverdueBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))
+    return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
+  // B1513: Due soon lists only invoices that still owe (after the overdue stage, so the two intersect)
+  if (!(await applyDueSoonBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))
     return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
   const orderBy = invoiceListOrderBy(sortBy, sortOrder);
 

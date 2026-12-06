@@ -29,6 +29,8 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
+import { ListPager } from "@/components/list-kit/ListPager";
+import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { downloadCsv, csvDate } from "@/lib/export";
 import {
   useInvoices,
@@ -43,9 +45,11 @@ import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { INVOICE_STATUS_LABEL } from "@routeflow/types";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   CustomerInvoiceStatusText,
+  INVOICE_STATUS_TAB_ORDER,
   InvoiceStatusLegend,
   InvoiceStatusText,
 } from "@/lib/invoice-status-display";
@@ -340,16 +344,13 @@ function PaymentSummaryBar({
 
 // ─── Status filter tabs ────────────────────────────────────────────────────────
 
+// W-1470 PR2: the words come from the shared status table (the rows and the status key read the same one).
 const STATUS_TABS = [
   { value: "", label: "All" },
-  { value: "DRAFT", label: "Draft" },
-  { value: "SENT", label: "Sent" },
-  { value: "VIEWED", label: "Viewed" },
-  { value: "PARTIAL", label: "Partial" },
-  { value: "OVERDUE", label: "Overdue" },
-  { value: "PAID", label: "Paid" },
-  { value: "VOID", label: "Void" },
-  { value: "WRITTEN_OFF", label: "Written off" },
+  ...INVOICE_STATUS_TAB_ORDER.map((value) => ({
+    value: value as string,
+    label: INVOICE_STATUS_LABEL[value],
+  })),
 ];
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -531,8 +532,10 @@ export default function InvoicesPage() {
   const dueWindowActive = Boolean(dueFrom || dueTo);
   const composedStatuses = dueWindowActive && !statusFilter ? UNPAID_STATUSES : undefined;
   const [search, setSearch, debouncedSearch] = useUrlSearch();
-  const [page, setPage] = useUrlPage();
-  const [limit, setLimit] = React.useState(20);
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
+  // IF-9b: the person's rows per page, else the business default, else 20.
+  const pageSize = useListPageSize("invoices");
+  const limit = pageSize.limit;
   const [sortBy, setSortBy] = React.useState("issueDate");
   const [sortOrder, setSortOrder] = React.useState<"asc" | "desc">("desc");
 
@@ -554,21 +557,27 @@ export default function InvoicesPage() {
     );
   };
 
-  const { data, isLoading, isError } = useInvoices({
-    ...invoiceListStatusParams(statusFilter),
-    statuses: composedStatuses,
-    search: debouncedSearch || undefined,
-    dateFrom: dateFrom || undefined,
-    dateTo: dateTo || undefined,
-    dueFrom: dueFrom || undefined,
-    dueTo: dueTo || undefined,
-    toCollect: toCollectOn || undefined,
-    customerId: customerFilter || undefined,
-    sortBy,
-    sortOrder,
-    page,
-    limit,
-  });
+  const invoicesQuery = useInvoices(
+    {
+      ...invoiceListStatusParams(statusFilter),
+      statuses: composedStatuses,
+      search: debouncedSearch || undefined,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+      dueFrom: dueFrom || undefined,
+      dueTo: dueTo || undefined,
+      toCollect: toCollectOn || undefined,
+      customerId: customerFilter || undefined,
+      sortBy,
+      sortOrder,
+      page,
+      limit,
+    },
+    { enabled: pageSize.ready },
+  );
+  const { data, isError } = invoicesQuery;
+  // Held until the page size is known; a held read is still loading, not an empty list.
+  const isLoading = invoicesQuery.isLoading || (!pageSize.ready && !data);
 
   const invoices = data?.data ?? [];
   const meta = data?.meta;
@@ -923,6 +932,8 @@ export default function InvoicesPage() {
                       dueDate={inv.dueDate}
                       isOverdue={inv.isOverdue}
                       tenantDay={tenantDay}
+                      total={inv.total}
+                      balanceDue={inv.balanceDue}
                     />
                   )}
                   {!isCustomer && <ToCollectChip state={inv.toCollect} />}
@@ -1100,6 +1111,8 @@ export default function InvoicesPage() {
                               dueDate={inv.dueDate}
                               isOverdue={inv.isOverdue}
                               tenantDay={tenantDay}
+                              total={inv.total}
+                              balanceDue={inv.balanceDue}
                             />
                           )}
                           {!isCustomer && <ToCollectChip state={inv.toCollect} />}
@@ -1135,70 +1148,18 @@ export default function InvoicesPage() {
         </div>
       </div>
 
-      {/* Pagination */}
+      {/* Pagination: the list kit pager (IF-9b) */}
       {meta && (
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
-            <p className="text-sm text-navy/70">
-              {meta.total > 0
-                ? `Showing ${(page - 1) * limit + 1}–${Math.min(page * limit, meta.total)} of ${meta.total} invoices`
-                : "No invoices found"}
-            </p>
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-navy/70">Per page:</span>
-              <select
-                value={limit}
-                onChange={(e) => {
-                  setLimit(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="h-8 rounded border border-surface-border bg-white px-2 text-xs text-navy focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-              >
-                {[10, 20, 50, 100].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          {meta.totalPages > 1 && (
-            <div className="flex items-center gap-1">
-              <button
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-                className="rounded border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                Previous
-              </button>
-              {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-                const p = totalPages <= 7 ? i + 1 : page <= 4 ? i + 1 : page + i - 3;
-                if (p < 1 || p > totalPages) return null;
-                return (
-                  <button
-                    key={p}
-                    onClick={() => setPage(p)}
-                    className={cn(
-                      "rounded border px-3 py-1.5 text-sm font-medium transition-colors",
-                      p === page
-                        ? "border-brand-500 bg-brand-500 text-white"
-                        : "border-surface-border bg-white text-navy hover:bg-surface-raised",
-                    )}
-                  >
-                    {p}
-                  </button>
-                );
-              })}
-              <button
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="rounded border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                Next
-              </button>
-            </div>
-          )}
-        </div>
+        <ListPager
+          page={page}
+          setPage={setPage}
+          limit={limit}
+          total={meta.total}
+          totalPages={totalPages}
+          noun="invoices"
+          limits={pageSize.limits}
+          onLimitChange={pageSize.setLimit}
+        />
       )}
     </div>
   );

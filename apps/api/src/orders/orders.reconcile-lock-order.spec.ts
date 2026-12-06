@@ -56,6 +56,13 @@ const INVOICE = {
 
 /** Steers the real sync down the pull-back path (drop CN_OLD, add CN_NEW) and settle into an apply. */
 function respond(op: string, args: any): unknown {
+  // W-1504 PR-3b: the credit-note audit row reads its note (raw, a plain read, no lock).
+  if (op === "$queryRaw" && /"amountUsed" FROM "CreditNote" WHERE id =/.test(args?.sql ?? "")) {
+    const cn = args.values?.[0] === CN_OLD.id ? CN_OLD : CN_NEW;
+    return [
+      { tenantId: "tenant-1", status: cn.status, amount: cn.amount, amountUsed: cn.amountUsed },
+    ];
+  }
   switch (op) {
     case "creditNote.findMany":
       return [{ ...CN_NEW }];
@@ -95,6 +102,8 @@ function build(tenantId: string | null) {
     // SA-495a (#2520): credit settlement resolves the tenant zone once (no zone configured here).
     tenantConfig: { findUnique: jest.fn().mockResolvedValue(null) },
     tenantTransaction: jest.fn((fn: (t: any) => unknown) => fn(tx)),
+    // B1659: reconcile hands the sync a tenant client to name a bailed invoice; the same recorded tx serves it.
+    forTenant: jest.fn(() => tx),
   };
   const creditNotes = new CreditNotesService(
     prisma as any,
