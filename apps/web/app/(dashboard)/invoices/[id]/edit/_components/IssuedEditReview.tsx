@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { InvoiceEditPreview, InvoiceStatus } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
@@ -54,10 +55,12 @@ export function IssuedEditReview({
   /** A 409 INVOICE_STALE on save: the same notice the editor shows, here, since this step replaces it. */
   stale?: boolean;
   onReload?: () => void;
-  onSave: () => void;
+  /** W-1721: the optional reason, trimmed; undefined when left empty. */
+  onSave: (reason?: string) => void;
   onBack: () => void;
 }) {
   const canSave = preview.route === "in_place";
+  const [reason, setReason] = useState("");
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
@@ -130,9 +133,25 @@ export function IssuedEditReview({
           This invoice doesn&apos;t track stock, so nothing moves.
         </p>
       )}
+      {canSave && (
+        <label className="flex flex-col gap-1 text-sm text-navy">
+          Why are you changing this? (optional)
+          <input
+            type="text"
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="rounded-md border border-navy/20 px-2 py-1"
+          />
+        </label>
+      )}
       <div className="flex gap-2">
         {canSave && (
-          <Button onClick={onSave} loading={saving} disabled={saving}>
+          <Button
+            onClick={() => onSave(reason.trim() || undefined)}
+            loading={saving}
+            disabled={saving}
+          >
             {consent ? `Save at ${fmt(consent.newTotal)}` : "Save changes"}
           </Button>
         )}
