@@ -1,0 +1,37 @@
+import { act, renderHook } from "@testing-library/react";
+import { useServerColumnStore } from "./useListKit";
+
+const mutate = jest.fn();
+let prefs: { data?: Record<string, string>; isPending: boolean } = { data: {}, isPending: false };
+jest.mock("@/lib/api/users", () => ({
+  usePreferences: () => prefs,
+  useSavePreferences: () => ({ mutate }),
+}));
+
+describe("useServerColumnStore (W-1374 P-61c)", () => {
+  beforeEach(() => {
+    mutate.mockClear();
+    prefs = { data: {}, isPending: false };
+  });
+
+  it("reads the stored JSON for its screen, and nothing hidden when none is stored", () => {
+    prefs = {
+      data: { "list.invoices": '{"v":1,"hidden":["email"],"views":[]}' },
+      isPending: false,
+    };
+    const { result } = renderHook(() => useServerColumnStore("invoices"));
+    expect(result.current.value).toBe('{"v":1,"hidden":["email"],"views":[]}');
+    prefs = { data: {}, isPending: false };
+    const empty = renderHook(() => useServerColumnStore("invoices"));
+    expect(empty.result.current.value).toBeUndefined();
+  });
+
+  it("save shows at once and PATCHes the v1 JSON under list.<screen>", () => {
+    const { result } = renderHook(() => useServerColumnStore("customers"));
+    act(() => result.current.save(["phone"]));
+    expect(mutate).toHaveBeenCalledWith({
+      "list.customers": '{"v":1,"hidden":["phone"],"views":[]}',
+    });
+    expect(result.current.value).toEqual({ v: 1, hidden: ["phone"], views: [] });
+  });
+});

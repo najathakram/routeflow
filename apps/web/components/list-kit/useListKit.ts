@@ -3,7 +3,13 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { OnChangeFn, SortingState, VisibilityState } from "@tanstack/react-table";
-import { readListPrefHidden, type ListColumnRule } from "@routeflow/types";
+import {
+  listPrefKey,
+  readListPrefHidden,
+  type ListColumnRule,
+  type ListScreenId,
+} from "@routeflow/types";
+import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useResetPageOnChange, useUrlPage } from "@/lib/hooks/useUrlPage";
 import { SORT_PARAM_KEYS, useUrlSort, type SortDir } from "@/lib/hooks/useUrlSort";
@@ -35,6 +41,30 @@ export interface ColumnStore {
 export function useMemoryColumnStore(initialHidden: string[] = []): ColumnStore {
   const [hidden, setHidden] = React.useState<string[]>(initialHidden);
   return React.useMemo(() => ({ value: { v: 1, hidden, views: [] }, save: setHidden }), [hidden]);
+}
+
+/**
+ * P-61c: the person's hidden columns for one screen, kept on the server under `list.<screenId>`
+ * (PATCH /users/me/preferences). Reads the shared preferences query; a save shows at once and is
+ * written as the v1 JSON. Nothing stored reads as nothing hidden (the kit's tolerant reader).
+ */
+export function useServerColumnStore(screenId: ListScreenId): ColumnStore {
+  const prefs = usePreferences();
+  const { mutate } = useSavePreferences();
+  const key = listPrefKey(screenId);
+  const [picked, setPicked] = React.useState<string[] | null>(null);
+  const save = React.useCallback(
+    (hidden: string[]) => {
+      setPicked(hidden);
+      mutate({ [key]: JSON.stringify({ v: 1, hidden, views: [] }) });
+    },
+    [key, mutate],
+  );
+  const stored = prefs.data?.[key];
+  return React.useMemo(
+    () => ({ value: picked ? { v: 1, hidden: picked, views: [] } : stored, save }),
+    [picked, stored, save],
+  );
 }
 
 export interface UseListKitOptions {
