@@ -9,6 +9,8 @@ import { linePack, normalizeBoxesPieces, type SellLevel } from "@routeflow/prici
 import { usePurchaseOrder, useReceivePurchaseOrder } from "@/lib/api/inventory";
 import { useProductsByIds } from "@/lib/api/products";
 import { usePageTitle } from "@/lib/page-title-context";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
 import { PurchaseOrderScanBar } from "../../../inventory/_components/PurchaseOrderScanBar";
@@ -16,7 +18,7 @@ import type { PurchaseOrder } from "../../../inventory/_components/purchase-orde
 import { poActions } from "../po-detail-logic";
 import {
   buildReceiveBody,
-  canConfirm,
+  confirmBlock,
   lineStatus,
   outstandingOf,
   type ReceiveEntry,
@@ -75,10 +77,29 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       ),
     }),
   );
+  // Entries mirror in a ref that is written the moment an entry changes: a scan answers from a closure that has
+  // not re-rendered since the last scan, so reading state would lose a quick repeat scan (the same idea as
+  // use-po-scan's linesRef).
+  const entriesRef = React.useRef(entries);
+  entriesRef.current = entries;
   const entryOf = (l: ReceiveLine): ReceiveEntry =>
-    entries[l.id] ?? { arriving: outstandingOf(l), damaged: 0 };
-  const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) =>
-    setEntries((prev) => ({ ...prev, [l.id]: { ...(prev[l.id] ?? entryOf(l)), ...patch } }));
+    entriesRef.current[l.id] ?? { arriving: outstandingOf(l), damaged: 0 };
+  const set = (l: ReceiveLine, patch: Partial<ReceiveEntry>) => {
+    const next = { ...entriesRef.current, [l.id]: { ...entryOf(l), ...patch } };
+    entriesRef.current = next;
+    setEntries(next);
+  };
+  const receivable = !!po && poActions(po.status).receive;
+  // Typed or scanned entries are never lost to Cancel, Back, a sidebar link or a tab close without a question.
+  const leave = useRecordLeaveGuard({
+    what: "receipt",
+    ready: receivable,
+    value: { entries, notes, vendorReference },
+  });
+  const scanRef =
+    React.useRef<(product: any, level?: SellLevel) => { created: boolean; refused?: boolean }>(
+      undefined,
+    );
 
   if (isLoading) {
     return (
@@ -88,7 +109,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       </div>
     );
   }
-  if (isError || !po || !poActions(po.status).receive) {
+  if (isError || !po || !receivable) {
     return (
       <div className="p-4 sm:p-6">
         <EmptyState
@@ -117,39 +138,66 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   }
 
   const list = lines.map(entryOf);
+  const blocked = confirmBlock(lines, list);
   const statuses = lines.map((l, i) => lineStatus(l, list[i]));
   const onLine = new Set(lines.map((l) => l.productId));
 
-  /** Scan or pick: bump a line already on the order (a box code adds a box); anything else is refused. */
-  const onScan = (product: any, level?: SellLevel) => {
+  /**
+   * Scan or pick: a line already on the order counts what actually arrived. The first scan of a line the clerk has
+   * not touched (still prefilled with what is outstanding) starts from 0 and sets 1, later scans add 1 (a box code
+   * adds a box); a line the clerk typed into keeps adding to what was typed. A product off the order is refused:
+   * receiving never adds unordered goods, and the bar plays its miss cue for a refusal.
+   */
+  scanRef.current = (product, level) => {
     const l = lines.find((x) => x.productId === product.id);
     if (!l) {
       setScanMiss(`Not on this order: ${product.name}`);
-      return { created: false };
+      return { created: false, refused: true };
     }
     setScanMiss(undefined);
     const step = level === "BOX" && l.unitsPerBox > 1 ? l.unitsPerBox : 1;
-    set(l, { arriving: entryOf(l).arriving + step });
+    const touched = l.id in entriesRef.current;
+    set(l, { arriving: touched ? entryOf(l).arriving + step : step });
     return { created: false };
   };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canConfirm(lines, list) || receive.isPending) return;
+    if (blocked || receive.isPending) return;
     receive.mutate(
       { id, idempotencyKey: key, ...buildReceiveBody(lines, list, { notes, vendorReference }) },
       {
         onSuccess: () => {
           toast({ title: "Purchase order received.", variant: "success" });
-          router.push(`${back}?received=1`);
+          leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
         },
-        onError: () => toast({ title: "Failed to receive purchase order.", variant: "error" }),
+        onError: (err) => {
+          // 400/409: the order moved under us (another receipt, an edit). Say what to do, show it as it is now.
+          const status = (err as { response?: { status?: number } })?.response?.status;
+          const stale = status === 400 || status === 409;
+          toast({
+            title: genericToastCopy(
+              err,
+              "The server refused this receipt, usually because the order changed. The page has refreshed; check the quantities and confirm again.",
+            ),
+            variant: "error",
+          });
+          if (stale) void refetch();
+        },
       },
     );
   };
 
   return (
-    <form onSubmit={submit} className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
+    <form
+      onSubmit={submit}
+      // Enter in a quantity or text field is never a submit: a scanner sends Enter after every code.
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") e.preventDefault();
+      }}
+      className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6"
+    >
+      {leave.dialog}
       <Link
         href={back}
         className="inline-flex items-center gap-1 text-sm text-navy/70 hover:text-navy"
@@ -159,13 +207,16 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       <div>
         <h1 className="text-lg font-semibold text-navy">Receive {po.poNumber}</h1>
         <p className="text-sm text-navy/70">
-          {po.supplier?.name ? `${po.supplier.name}. ` : ""}Enter what arrived and what was damaged
-          on each line. Only the accepted figure goes into stock.
+          <span className="break-words [overflow-wrap:anywhere]">
+            {po.supplier?.name ? `${po.supplier.name}. ` : ""}
+          </span>
+          Enter what arrived and what was damaged on each line. Only the accepted figure goes into
+          stock.
         </p>
       </div>
 
       <PurchaseOrderScanBar
-        onAdd={onScan}
+        onAdd={(p, lv) => scanRef.current!(p, lv)}
         hasLine={(pid) => onLine.has(pid)}
         addedIds={onLine}
         hint={scanMiss}
@@ -185,7 +236,9 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           return (
             <li key={l.id} className="rounded-lg border border-surface-border p-3">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <span className="font-medium text-navy">{l.name}</span>
+                <span className="min-w-0 break-words font-medium text-navy [overflow-wrap:anywhere]">
+                  {l.name}
+                </span>
                 <span className="text-xs text-navy/70">
                   Ordered{" "}
                   {boxed ? unitsLabel(Number(l.qtyOrdered), l.unitsPerBox) : Number(l.qtyOrdered)}
@@ -245,11 +298,15 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                   <input
                     type="number"
                     min={0}
-                    step={1}
+                    step={boxed ? 1 : 0.001}
                     aria-label={`Damaged ${l.name}`}
                     className={INPUT}
                     value={en.damaged}
-                    onChange={(e) => set(l, { damaged: Math.trunc(num(e.target.value)) })}
+                    onChange={(e) =>
+                      set(l, {
+                        damaged: boxed ? Math.trunc(num(e.target.value)) : num(e.target.value),
+                      })
+                    }
                   />
                 </div>
               </div>
@@ -294,11 +351,16 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </label>
       </div>
 
+      {blocked && (
+        <p data-testid="confirm-reason" className="text-right text-xs text-navy/70">
+          {blocked}
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="secondary" onClick={() => router.push(back)}>
           Cancel
         </Button>
-        <Button type="submit" loading={receive.isPending} disabled={!canConfirm(lines, list)}>
+        <Button type="submit" loading={receive.isPending} disabled={blocked !== null}>
           Confirm receipt
         </Button>
       </div>

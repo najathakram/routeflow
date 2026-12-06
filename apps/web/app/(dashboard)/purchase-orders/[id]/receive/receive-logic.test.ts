@@ -1,6 +1,7 @@
 import {
   buildReceiveBody,
   canConfirm,
+  confirmBlock,
   lineStatus,
   outstandingOf,
   type ReceiveLine,
@@ -59,5 +60,26 @@ describe("receive-logic", () => {
       ],
       vendorReference: "DN-1",
     });
+  });
+
+  it("holds Confirm when every line is at 0", () => {
+    expect(canConfirm([line()], [{ arriving: 0, damaged: 0 }])).toBe(false);
+    expect(
+      canConfirm(
+        [line({ id: "a" }), line({ id: "b" })],
+        [
+          { arriving: 0, damaged: 0 },
+          { arriving: 2, damaged: 0 },
+        ],
+      ),
+    ).toBe(true);
+  });
+
+  it("confirmBlock names the first reason, or null when Confirm is open", () => {
+    const l = line();
+    expect(confirmBlock([l], [{ arriving: 10, damaged: 0 }])).toBeNull();
+    expect(confirmBlock([l], [{ arriving: 0, damaged: 0 }])).toMatch(/at least one/);
+    expect(confirmBlock([l], [{ arriving: 12, damaged: 0 }])).toMatch(/more than/);
+    expect(confirmBlock([l], [{ arriving: 2, damaged: 3 }])).toMatch(/damaged/);
   });
 });

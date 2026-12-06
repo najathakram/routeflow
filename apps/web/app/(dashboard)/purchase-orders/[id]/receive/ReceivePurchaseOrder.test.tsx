@@ -1,5 +1,6 @@
 import * as React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReceivePurchaseOrder } from "./ReceivePurchaseOrder";
 
@@ -12,6 +13,16 @@ jest.mock("@routeflow/ui/web", () => {
   return { ...actual, useToast: () => ({ toast }) };
 });
 
+const leaveArgs: any[] = [];
+const leaveWithoutAsking = jest.fn((go: () => void) => go());
+jest.mock("@/components/record-kit/record-leave-guard", () => ({
+  useRecordLeaveGuard: (a: unknown) => {
+    leaveArgs.push(a);
+    return { dirty: false, dialog: <div data-testid="leave-dialog" />, leaveWithoutAsking };
+  },
+}));
+
+const refetch = jest.fn();
 const post = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: { post: (...a: unknown[]) => post(...a), get: jest.fn() },
@@ -36,20 +47,37 @@ let po: any = {
 };
 jest.mock("@/lib/api/inventory", () => ({
   ...jest.requireActual("@/lib/api/inventory"),
-  usePurchaseOrder: () => ({ data: po, isLoading: false, isError: false, refetch: jest.fn() }),
+  usePurchaseOrder: () => ({ data: po, isLoading: false, isError: false, refetch }),
 }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: () => ({ data: [{ id: "p1", name: "Widget", sku: "W-1" }] }),
   useProducts: () => ({ data: { data: [] }, isFetching: false }),
 }));
 // The bar is mocked only at its prop boundary: a "scan" calls onAdd as the real bar does, and the hint shows.
+// `scanResults` is what onAdd answered (the real bar plays the success cue only for an added scan).
+const scanResults: any[] = [];
 jest.mock("../../../inventory/_components/PurchaseOrderScanBar", () => ({
   PurchaseOrderScanBar: ({ onAdd, hint }: any) => (
     <div>
-      <button type="button" onClick={() => onAdd({ id: "p1", name: "Widget" }, "UNIT")}>
+      <button
+        type="button"
+        onClick={() => scanResults.push(onAdd({ id: "p1", name: "Widget" }, "UNIT"))}
+      >
         scan on order
       </button>
-      <button type="button" onClick={() => onAdd({ id: "p9", name: "Gizmo" }, "UNIT")}>
+      {/* three scans inside one event: the bar's queue calls onAdd from a closure that has not re-rendered */}
+      <button
+        type="button"
+        onClick={() => {
+          for (let i = 0; i < 3; i++) scanResults.push(onAdd({ id: "p1", name: "Widget" }, "UNIT"));
+        }}
+      >
+        scan on order x3
+      </button>
+      <button
+        type="button"
+        onClick={() => scanResults.push(onAdd({ id: "p9", name: "Gizmo" }, "UNIT"))}
+      >
         scan off order
       </button>
       {hint && <p role="status">{hint}</p>}
@@ -120,17 +148,92 @@ describe("ReceivePurchaseOrder", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("scan: a code on the order bumps that line's arriving; one off the order adds nothing", () => {
+  it("scan: the first scan of an untouched prefilled line counts from 0, then adds 1", () => {
     show();
     const arriving = () => screen.getByLabelText("Arriving Widget") as HTMLInputElement;
     expect(arriving().value).toBe("10");
     fireEvent.click(screen.getByText("scan on order"));
-    expect(arriving().value).toBe("11"); // 10 outstanding + 1 scanned
-    expect(screen.getByRole("alert")).toHaveTextContent("11 is more than the 10");
+    expect(arriving().value).toBe("1");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled();
+    fireEvent.click(screen.getByText("scan on order"));
+    expect(arriving().value).toBe("2");
+  });
 
+  it("scan: a line the clerk typed into keeps adding to what was typed", () => {
+    show();
+    fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "4" } });
+    fireEvent.click(screen.getByText("scan on order"));
+    expect((screen.getByLabelText("Arriving Widget") as HTMLInputElement).value).toBe("5");
+  });
+
+  it("scan: 3 quick scans of the same code give arriving 3", () => {
+    show();
+    fireEvent.click(screen.getByText("scan on order x3"));
+    expect((screen.getByLabelText("Arriving Widget") as HTMLInputElement).value).toBe("3");
+  });
+
+  it("scan: a code off the order adds nothing and answers refused (the miss cue, not success)", () => {
+    scanResults.length = 0;
+    show();
     fireEvent.click(screen.getByText("scan off order"));
     expect(screen.getByRole("status")).toHaveTextContent("Not on this order: Gizmo");
     expect(screen.queryByLabelText("Arriving Gizmo")).toBeNull();
-    expect(arriving().value).toBe("11"); // untouched by the off-order scan
+    expect((screen.getByLabelText("Arriving Widget") as HTMLInputElement).value).toBe("10");
+    expect(scanResults[0]).toMatchObject({ created: false, refused: true });
+  });
+
+  it("damaged follows the line's unit: a part piece on a non-boxed line is kept", () => {
+    show();
+    fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "1.5" } });
+    expect(screen.getByTestId("accepted-i1")).toHaveTextContent("8.5");
+  });
+
+  it("Confirm is held while every line is at 0", () => {
+    show();
+    fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "0" } });
+    expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeDisabled();
+  });
+
+  it("leave guard: unsaved entries ask before leaving; a saved receipt leaves without asking", async () => {
+    leaveArgs.length = 0;
+    post.mockResolvedValueOnce({ data: {} });
+    show();
+    expect(screen.getByTestId("leave-dialog")).toBeInTheDocument();
+    const first = JSON.stringify(leaveArgs.at(-1).value);
+    expect(leaveArgs.at(-1)).toMatchObject({ what: "receipt", ready: true });
+    fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "1" } });
+    expect(JSON.stringify(leaveArgs.at(-1).value)).not.toBe(first);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(leaveWithoutAsking).toHaveBeenCalled());
+    expect(push).toHaveBeenCalledWith("/purchase-orders/po1?received=1");
+  });
+
+  it("a 409 or 400 refusal says what to do and refetches the order", async () => {
+    post.mockRejectedValueOnce({
+      response: { status: 409, data: { message: "only 3 outstanding" } },
+    });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: expect.stringMatching(/refreshed/i), variant: "error" }),
+    );
+  });
+
+  it("Enter in a quantity field does not submit the receipt", async () => {
+    show();
+    await userEvent.type(screen.getByLabelText("Arriving Widget"), "{Enter}");
+    await userEvent.type(screen.getByLabelText("Notes"), "x{Enter}");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("says why Confirm is off", () => {
+    show();
+    fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "11" } });
+    expect(screen.getByTestId("confirm-reason")).toHaveTextContent(/damaged/i);
+    fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Arriving Widget"), { target: { value: "0" } });
+    expect(screen.getByTestId("confirm-reason")).toHaveTextContent(/at least one/i);
   });
 });
