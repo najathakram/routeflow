@@ -126,6 +126,8 @@ export class ReceivePurchaseOrderDto {
   @Type(() => ReceivePurchaseOrderItemDto)
   items: ReceivePurchaseOrderItemDto[];
   @IsOptional() @IsString() notes?: string;
+  /** W-1482: the supplier's own reference for this delivery (stored on the receipt). */
+  @IsOptional() @IsString() @MaxLength(120) vendorReference?: string;
 }
 
 /** W-1482 PR C: an expected extra cost on a PO (freight, duty). ESTIMATE only; the writer rounds once. */
