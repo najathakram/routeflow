@@ -321,20 +321,17 @@ export async function markSaleDelivered(
   from?: OrderStatus,
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
-    if (from) {
-      const claimed = await tx.order.updateMany({
-        where: { id: orderId, status: from },
+    // ONE status write (SA-1134 R-1): with `from` it is a compare-and-set, and no row matching is Prisma's P2025 (B1095).
+    try {
+      await tx.order.update({
+        where: { id: orderId, ...(from ? { status: from } : {}) },
         data: { status: OrderStatus.DELIVERED, deliveredAt },
       });
-      if (claimed.count === 0)
-        throw new ConflictException({
-          code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
-          message: "This sale's order was changed after it was created",
-        });
-    } else {
-      await tx.order.update({
-        where: { id: orderId },
-        data: { status: OrderStatus.DELIVERED, deliveredAt },
+    } catch (e) {
+      if (!from || (e as { code?: string } | null)?.code !== "P2025") throw e;
+      throw new ConflictException({
+        code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
+        message: "This sale's order was changed after it was created",
       });
     }
     await stampDeliveredInFull(tx, orderId, "entry");
