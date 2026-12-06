@@ -5,8 +5,9 @@ import {
   type PipeTransform,
 } from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
-import { IsIn, IsString, MaxLength, ValidateIf, validateSync } from "class-validator";
+import { IsIn, IsString, MaxLength, Validate, ValidateIf, validateSync } from "class-validator";
 import { PaymentMethod } from "@prisma/client";
+import { ListPrefValue, listPrefKeys } from "../list-pref";
 import { LIST_PAGE_SIZES, PRODUCT_LIST_PAGE_SIZES } from "../../system-config/list-page-size";
 
 /** IF-9b: the rows-per-page choices (system-config/list-page-size.ts, pinned to the shared list). */
@@ -36,6 +37,8 @@ const whenPresent = () => ValidateIf((_o, v) => v !== undefined);
  *    infers a PICKUP order from it: clients send the explicit fulfil path (SA-763r). Unset = off.
  *  - list.customers.pageSize / list.invoices.pageSize / list.customerInvoices.pageSize: web list pager (IF-9b) ->
  *    the same list (rows per page; unset = the business default, else 20). Values are LIST_PAGE_SIZES.
+ *  - list.<screenId> (creditNotes, invoices, customers): the list kit's column store (W-1374 P-61c) -> the same list
+ *    (JSON ListPrefV1 string, <= 8192 bytes, checked by list-pref.ts; unset = nothing hidden).
  *  - list.products.pageSize: the Products pager -> Products (unset = the business default, else 50). Values are
  *    PRODUCT_LIST_PAGE_SIZES (adds 200); Products' "Show all" is never saved.
  */
@@ -100,6 +103,18 @@ export class UpdatePreferencesDto {
     message: "list.customerInvoices.pageSize must be one of 10, 20, 50, 100",
   })
   "list.customerInvoices.pageSize"?: string;
+
+  @whenPresent()
+  @Validate(ListPrefValue, ["creditNotes"])
+  "list.creditNotes"?: string;
+
+  @whenPresent()
+  @Validate(ListPrefValue, ["invoices"])
+  "list.invoices"?: string;
+
+  @whenPresent()
+  @Validate(ListPrefValue, ["customers"])
+  "list.customers"?: string;
 }
 
 /**
@@ -121,6 +136,7 @@ export const PREFERENCE_KEYS = [
   "list.invoices.pageSize",
   "list.products.pageSize",
   "list.customerInvoices.pageSize",
+  ...listPrefKeys(),
 ] as const;
 
 /**

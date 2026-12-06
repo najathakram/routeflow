@@ -1,7 +1,12 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceEditPreview } from "@routeflow/types";
+import type {
+  InvoiceEditPreview,
+  SaleEditAnswerPreview,
+  ShippedLineAnswerValue,
+} from "@routeflow/types";
+import type { SalePreview } from "./correction/invoice-line-to-order-edit";
 import type { EntitlementsService } from "../billing/entitlements.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
@@ -16,7 +21,13 @@ import {
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
-import { correctionRoute, stockEffectOf, stockOwnerFor } from "./correction/correction-plan";
+import {
+  correctionRoute,
+  reductionLinesOf,
+  stockEffectOf,
+  stockOwnerFor,
+} from "./correction/correction-plan";
+import type { SaleEditPort } from "./correction/sale-revision";
 import type { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 import { dueDateStamps } from "./invoice-due-dates";
 import {
@@ -49,7 +60,7 @@ import {
  * never the save's 409.
  */
 export async function previewInvoiceEdit(
-  deps: { prisma: PrismaService; entitlements?: EntitlementsService },
+  deps: { prisma: PrismaService; entitlements?: EntitlementsService; saleEditor?: SaleEditPort },
   id: string,
   dto: UpdateInvoiceDto,
   actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
@@ -97,6 +108,9 @@ export async function previewInvoiceEdit(
 
   // An order-linked invoice is corrected through its order: the order editor owns its figures and its stock.
   if (invoice.orderId) {
+    // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
+    const sale = await deps.saleEditor?.preview(invoice, dto, actor);
+    if (sale) return saleEditPreview(base, sale, storedRows, items, paid);
     const lines = items.map((it: any) => ({
       rowId: storedRows.some((r) => r.id === it.id) ? it.id : null,
       productId: it.productId,
@@ -211,6 +225,13 @@ export async function previewInvoiceEdit(
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
+  const stockLines = editLines.map((l) => ({
+    rowId: l.rowId,
+    productId: (l.data as any).productId,
+    description: (l.data as any).description,
+    qty: Number((l.data as any).qty),
+  }));
+  const stockEffect = stockEffectOf(storedRows, stockLines);
   return {
     ...base,
     ...route,
@@ -231,15 +252,66 @@ export async function previewInvoiceEdit(
         ) ||
           storedRows.some((r) => !keptIds.has(r.id) && regulated(r))),
     },
-    stockEffect: stockEffectOf(
-      storedRows,
-      editLines.map((l) => ({
-        rowId: l.rowId,
-        productId: (l.data as any).productId,
-        description: (l.data as any).description,
-        qty: Number((l.data as any).qty),
-      })),
-    ),
+    stockEffect,
+    ...(route.route === "credit_note"
+      ? { reductionLines: reductionLinesOf(storedRows, stockLines) }
+      : {}),
+  };
+}
+
+/**
+ * The order-linked answer of an invoice-led sale edit: each answer's dry-run figures or the refusal the save would
+ * answer (`in_place` only when that answer passes). The top-level figures are the KEPT answer's (the preselected one).
+ */
+function saleEditPreview(
+  base: Pick<
+    InvoiceEditPreview,
+    "orderId" | "stockOwner" | "statusBefore" | "totalBefore" | "taxBefore" | "paid"
+  >,
+  sale: NonNullable<Awaited<ReturnType<SaleEditPort["preview"]>>>,
+  storedRows: any[],
+  items: any[],
+  paid: number,
+): InvoiceEditPreview {
+  const lines = items.map((it) => ({
+    rowId: storedRows.some((r) => r.id === it.id) ? (it.id as string) : null,
+    productId: it.productId,
+    description: it.description,
+    qty: Number(it.qty),
+  }));
+  const answer = (r: SalePreview["byAnswer"][ShippedLineAnswerValue]): SaleEditAnswerPreview => {
+    const f = r.figures;
+    return {
+      route: f ? "in_place" : "through_order",
+      wouldRefuse: r.wouldRefuse,
+      retryable: r.retryable,
+      statusAfter: f ? f.status : null,
+      totalAfter: f ? f.total : null,
+      subtotalAfter: f ? f.subtotal : null,
+      taxAfter: f ? f.tax : null,
+      balanceAfter: f ? Math.max(0, roundMoney(f.total - paid)) : null,
+      stock: f ? f.stock : [],
+    };
+  };
+  const byAnswer = { KEPT: answer(sale.byAnswer.KEPT), CAME_BACK: answer(sale.byAnswer.CAME_BACK) };
+  const top = byAnswer.KEPT;
+  return {
+    ...base,
+    route: top.route,
+    excess: 0,
+    periodKey: null,
+    statusAfter: top.statusAfter,
+    totalAfter: top.totalAfter,
+    subtotalAfter: top.subtotalAfter,
+    taxAfter: top.taxAfter,
+    taxDifference: top.taxAfter == null ? null : roundMoney(top.taxAfter - base.taxBefore),
+    balanceAfter: top.balanceAfter,
+    resyncs: {
+      commission: top.totalAfter != null && roundMoney(top.totalAfter - base.totalBefore) !== 0,
+      ledger: false, // known: not read on a sale edit yet
+    },
+    stockEffect: stockEffectOf(storedRows, lines), // known: the order-owner rows; `saleEdit.byAnswer[x].stock` is the real effect
+    saleEdit: { shippedCuts: sale.shippedCuts, byAnswer },
   };
 }
 

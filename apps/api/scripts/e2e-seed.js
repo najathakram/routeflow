@@ -41,6 +41,7 @@ let bcrypt;
 const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 const { isLocalDbTarget, localConnectionConfig } = require("./lib/local-db-target.cjs");
 const { ensureDriverUser } = require("./lib/driver-fixture.cjs");
+const { groupedInvoiceFixtures } = require("./lib/grouped-invoice-fixtures.cjs");
 
 const LOCAL_DEFAULT_DB_URL = "postgresql://user:pass@localhost:5432/routeflow_dev";
 
@@ -445,6 +446,37 @@ async function ensureCommerceFixtures(tenantId) {
     },
     update: {},
   });
+
+  // W-1485: three category-grouped invoices (grouped, credit-only, single-category) for BETA captures and the email / PDF /
+  // category-summary work. Built by lib/grouped-invoice-fixtures.cjs from @routeflow/pricing; found by number, so a re-run
+  // creates nothing (`update: {}`). Same tenant as every write above (TENANT_SLUG's assertTestTenant).
+  for (const f of groupedInvoiceFixtures()) {
+    await prisma.invoice.upsert({
+      where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: f.invoiceNumber } },
+      create: {
+        tenantId,
+        customerId: customers[0].id,
+        invoiceNumber: f.invoiceNumber,
+        status: "SENT",
+        sentAt: new Date(),
+        lineGrouping: f.lineGrouping,
+        subtotal: f.subtotal,
+        total: f.total,
+        items: {
+          create: f.items.map((i) => ({
+            tenantId,
+            position: i.position,
+            description: i.description,
+            qty: i.qty,
+            unitPrice: i.unitPrice,
+            subtotal: i.subtotal,
+            productCategoryLabel: i.productCategoryLabel,
+          })),
+        },
+      },
+      update: {},
+    });
+  }
 
   // One PENDING order + one line (see FIXTURE_ORDER_KEY). Same numbering rule as the app.
   const widget = products.get("E2E-FIX-001");
