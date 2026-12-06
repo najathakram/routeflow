@@ -395,7 +395,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
   it("FIX5 void-sale passes the order's carrier guard to the cancel, never null", () => {
     const src = require("fs").readFileSync(require("path").join(__dirname, "void-sale.ts"), "utf8");
-    expect(src).not.toMatch(/carrier:s*null/);
+    expect(src).not.toMatch(/carrier:\s*null/);
     expect(src).toMatch(/carrierEditGuard/);
   });
 
