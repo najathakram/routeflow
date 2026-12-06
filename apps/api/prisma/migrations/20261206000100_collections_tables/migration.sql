@@ -6,8 +6,8 @@
 --   "CustomerCollectionState"  one row per customer ("customerId" UNIQUE): assigned collector, last contact. FKs: "Tenant", "Customer" RESTRICT.
 --   "StaffAlertDay"            SA-1316 day claim for a staff alert job; UNIQUE ("tenantId","kind","forDay"). FK: "Tenant" RESTRICT.
 --                              "kind" is TEXT pinned in code by STAFF_ALERT_KINDS (apps/api/src/common/staff-alert-kinds.ts).
---   "PaymentReviewDismissal"   W-1491 R1 staff "checked, not a problem" mark; two partial UNIQUEs (tenantId, paymentId|advancePaymentId, category), exactly one target (CHECK). FKs: "Tenant" RESTRICT,
---                              "InvoicePayment" CASCADE (a mark never blocks a payment delete). "category" is TEXT pinned by
+--   "PaymentReviewDismissal"   W-1491 R1 staff "checked, not a problem" mark; exactly one target (CHECK). FKs: "Tenant" RESTRICT,
+--                              "InvoicePayment" CASCADE and "AdvancePayment" CASCADE (a mark never blocks a payment delete). "category" is TEXT pinned by
 --                              PAYMENT_REVIEW_CATEGORIES (apps/api/src/invoices/payment-review-categories.ts).
 --   "InvoicePayment"           + "disputedAt" TIMESTAMP(3) NULL, "disputedById" TEXT NULL, "disputeReason" TEXT NULL (W-1491 owner Q3 (a):
 --                              a flag only, a disputed payment still counts everywhere). No default, no backfill.
@@ -15,8 +15,11 @@
 --   "CollectionOutcome" carries the 6 call results then the 5 W-1490 answers (RECEIVED, PARTIALLY_RECEIVED, NOT_RECEIVED, ALREADY_RECORDED, REVIEW_LATER).
 --   User ids ("userId", "lastById", "collectorUserId", "lastContactById", "disputedById") are plain TEXT with no FK (house convention).
 --   Every plain index leads on "tenantId", except "CollectionEntry"("customerId") and ("invoiceId"): FK-support indexes so the
---   RESTRICT check on an Invoice / Customer delete never scans the ever-growing log (R-471; later would need CONCURRENTLY).
---   The UNIQUE keys on "invoiceId", "customerId" and ("paymentId","category") are globally unique ids.
+--   RESTRICT check on an Invoice / Customer delete never scans the ever-growing log (R-471; later would need CONCURRENTLY), and
+--   "PaymentReviewDismissal"("paymentId") and ("advancePaymentId"): FK-support indexes for the CASCADE deletes.
+--   The UNIQUE keys on "invoiceId", "customerId" are globally unique ids.
+--   "PaymentReviewDismissal": CHECK num_nonnulls("paymentId","advancePaymentId") = 1 (exactly one target) and two partial UNIQUEs,
+--   ("tenantId","paymentId","category") WHERE "paymentId" IS NOT NULL and ("tenantId","advancePaymentId","category") WHERE "advancePaymentId" IS NOT NULL.
 --   CHECKs (raw SQL; Prisma does not model them), inline in the CREATE TABLE of the new empty tables:
 --     "CollectionEntry_note_length"               char_length("note") <= 1000
 --     "CollectionEntry_promiseAmount_valid"       NULL, or not NaN (SA-816 (d)1) and > 0
@@ -25,8 +28,8 @@
 --
 -- Additive only: new types, new empty tables, three nullable columns (metadata-only ADD COLUMN, no rewrite). Nothing dropped, renamed,
 -- rewritten or backfilled. No existing table gains an index or a constraint.
--- LOCK PROFILE: ONE transaction. The foreign keys of the empty new tables take SHARE ROW EXCLUSIVE on "Tenant", "Customer", "Invoice" and
--- "InvoicePayment" (writes to those tables wait; reads go on), each held to COMMIT. The "InvoicePayment" ALTER TABLE ADD COLUMN runs LAST and
+-- LOCK PROFILE: ONE transaction. The foreign keys of the empty new tables take SHARE ROW EXCLUSIVE on "Tenant", "Customer", "Invoice",
+-- "InvoicePayment" and "AdvancePayment" (the new "PaymentReviewDismissal" FK; writes to those tables wait; reads go on), each held to COMMIT. The "InvoicePayment" ALTER TABLE ADD COLUMN runs LAST and
 -- takes ACCESS EXCLUSIVE (blocks reads and writes of payments) from that statement to COMMIT, which is metadata only (no scan, no rewrite):
 -- milliseconds once granted. Every lock wait is bounded by lock_timeout 5s; run in a quiet window. A timeout rolls the whole file back
 -- (recorded FAILED; recover with `prisma migrate resolve --rolled-back 20261206000100_collections_tables` from apps/api, then re-run;
