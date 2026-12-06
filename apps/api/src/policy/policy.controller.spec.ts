@@ -63,6 +63,7 @@ describe("PolicyController behaviour", () => {
       "notifications.staffOrderEmail",
       "invoicing.issuedEditBy",
       "invoicing.followUpDailyBatch",
+      "invoicing.dueAlertOffsets",
     ]);
     const credit = res.policies.find((p) => p.key === "credit.approvalThreshold")!;
     expect(credit.default).toBeNull();

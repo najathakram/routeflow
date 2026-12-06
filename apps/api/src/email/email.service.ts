@@ -45,6 +45,12 @@ import { mailboxRevokedCopy } from "./mailbox/mailbox-alert.copy";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { BRAND } from "../common/brand";
 import { escapeHtml, safeLinkHref } from "../common/html-escape";
+import { DUE_DIGEST_ENTITY_TYPE } from "../invoices/due-alert-rules";
+import {
+  buildInvoiceDueDigestEmail,
+  dueDigestSubject,
+  type DueDigestRow,
+} from "./invoice-due-digest-email";
 import {
   BRAND_NAVY,
   BRAND_TEAL,
@@ -2971,6 +2977,31 @@ export class EmailService {
       subject: `Low stock alert — ${count} item${count === 1 ? "" : "s"} below threshold`,
       html,
       text,
+    });
+  }
+
+  /** W-1489: the daily staff digest of invoices coming due or late. One delivery row per recipient, keyed by the tenant day (the day dedupe). */
+  async sendInvoiceDueDigest(params: {
+    tenantId: string;
+    to: string;
+    businessName: string | null;
+    /** The tenant-local day (YYYY-MM-DD) this digest is for. */
+    day: string;
+    rows: DueDigestRow[];
+  }): Promise<EmailSendResult> {
+    const { html, text } = buildInvoiceDueDigestEmail(params);
+    return this.send({
+      tenantId: params.tenantId,
+      to: params.to,
+      subject: dueDigestSubject(params.rows.length),
+      html,
+      text,
+      delivery: {
+        tenantId: params.tenantId,
+        kind: "INVOICE_DUE_DIGEST",
+        entityType: DUE_DIGEST_ENTITY_TYPE,
+        entityId: params.day,
+      },
     });
   }
 
