@@ -170,6 +170,7 @@ describe("operator access group (SA-976 §8, spec T3.6)", () => {
       "invoicing.defaultPaymentMethod": "FINANCE",
       "invoicing.issuedEditBy": "ADMIN",
       "invoicing.followUpDailyBatch": "FINANCE",
+      "invoicing.dueAlertOffsets": "FINANCE",
     });
   });
 });

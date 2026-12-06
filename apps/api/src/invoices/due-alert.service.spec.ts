@@ -59,16 +59,14 @@ function make(
     forSystem: jest.fn((_r: string, fn: (db: unknown) => Promise<unknown>) =>
       fn({
         tenant: {
-          findMany: jest
-            .fn()
-            .mockResolvedValue(
-              data.tenants ?? [
-                {
-                  id: "t1",
-                  config: { timezone: "America/New_York", businessName: "Acme Wholesale" },
-                },
-              ],
-            ),
+          findMany: jest.fn().mockResolvedValue(
+            data.tenants ?? [
+              {
+                id: "t1",
+                config: { timezone: "America/New_York", businessName: "Acme Wholesale" },
+              },
+            ],
+          ),
         },
       }),
     ),
@@ -209,7 +207,7 @@ describe("DueAlertService", () => {
   it("one tenant failing never stops the next tenant", async () => {
     const { svc, email, policies } = make({
       tenants: [
-        { id: "t1", config: { timezone: "UTC", businessName: "Acme" } },
+        { id: "t1", config: { timezone: "America/New_York", businessName: "Acme" } },
         { id: "t2", config: { timezone: "America/New_York", businessName: "Acme Two" } },
       ],
     });
