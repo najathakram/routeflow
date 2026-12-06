@@ -104,6 +104,7 @@ import {
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
+import { buildSaleDto, saleBodyTotals } from "@/lib/sale-dto";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
@@ -1335,19 +1336,33 @@ export default function NewInvoicePage() {
 
   // The builder's "Adjustment" is signed: negative is an invoice discount, positive a surcharge
   // (the same mapping the submit handlers send). All footer money is rounded once, in pricing.
-  // C-7: a New sale is an order. Its line has no discount or per-line tax slot, and the server taxes
-  // every line at the tenant rate unless the customer is exempt, so the sale path previews exactly that.
+  // W-1755: a New sale is an order, so its footer prices the body it will POST (`buildSaleDto`), by the server's own
+  // formula (`saleBodyTotals`): no line discount or per-line tax, every line taxed unless the customer is exempt.
   const saleBasis = basis === "newSale";
-  const totalsLineOf = (it: LineItemState) =>
-    toTotalsLine(saleBasis ? { ...it, discount: 0, taxable: true } : it);
-  const shownLineTotal = (it: LineItemState) => computeInvoiceLineTotal(totalsLineOf(it));
-  const { subtotal, tax, total } = invoiceFooterTotals(items.map(totalsLineOf), {
-    discount: adjustment < 0 ? Math.abs(adjustment) : 0,
-    shipping: adjustment > 0 ? adjustment : 0,
-    taxRate,
-    ...(saleBasis ? { isTaxExempt: customer?.isTaxExempt === true } : {}),
-    discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
-  });
+  const shownLineTotal = (it: LineItemState) =>
+    computeInvoiceLineTotal(toTotalsLine(saleBasis ? { ...it, discount: 0 } : it));
+  const { subtotal, tax, total } = saleBasis
+    ? saleBodyTotals(
+        saleBodyOf(items, false),
+        soldLinesOf(items).map((it) => ({
+          unitPrice: Number(it.unitPrice),
+          qty: Number(it.qty),
+          boxes: it.boxes ?? null,
+          pieces: it.pieces ?? null,
+          unitsPerBox: it.unitsPerBox ?? null,
+        })),
+        {
+          taxRate,
+          isTaxExempt: customer?.isTaxExempt === true,
+          discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new order is stamped 'now'
+        },
+      )
+    : invoiceFooterTotals(items.map(toTotalsLine), {
+        discount: adjustment < 0 ? Math.abs(adjustment) : 0,
+        shipping: adjustment > 0 ? adjustment : 0,
+        taxRate,
+        discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
+      });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const totalQty = items.reduce(
     (s, it) =>
@@ -1879,6 +1894,45 @@ export default function NewInvoicePage() {
     }
   }
 
+  /** The lines a New sale sells: real products with a quantity (an order needs products). */
+  function soldLinesOf(lines: LineItemState[]): LineItemState[] {
+    return lines.filter((it) => it.productId && Number(it.qty) > 0);
+  }
+
+  /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
+  function saleBodyOf(lines: LineItemState[], send: boolean) {
+    // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
+    // server uses it as deliveredAt, so an untouched date must stay unsent to keep
+    // deliveredAt at the full current timestamp rather than midnight UTC.
+    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
+    return buildSaleDto({
+      customerId: customer?.id ?? "",
+      items: soldLinesOf(lines).map((it) => ({
+        productId: it.productId as string,
+        qty: Number(it.qty),
+        // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
+        // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
+        ...saleUnitPriceField(it),
+        ...unitPayload(it),
+        ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
+          ? { overrideReason: it.overrideReason.trim() }
+          : {}),
+        // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
+        // item state for upb<=1, but a read site should never trust a single write-side guard.
+        ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
+      })),
+      adjustment,
+      deliveredNow,
+      deliveredOn: deliveredOn || undefined,
+      notes: notesWire(),
+      orderDate: backdatedTo,
+      dueDate: (terms || dueDateEditedRef.current) && dueDate ? dueDate : undefined,
+      terms: termsWire(),
+      paymentTermsLabel: terms || undefined,
+      send,
+    });
+  }
+
   /**
    * "New sale" submit — creates an order AND its invoice (POST /orders/sell) so the
    * invoice is always tied to an order. deliveredNow=true issues it immediately (van sale);
@@ -1886,32 +1940,17 @@ export default function NewInvoicePage() {
    */
   function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
     if (saleLocked || priceBlocked) return;
-    const saleLines = lines.filter((it) => it.productId && Number(it.qty) > 0);
+    const saleLines = soldLinesOf(lines);
     // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
     const needsReason = saleLines.find(saleLineNeedsReason);
     if (needsReason) {
       toast({ title: reasonRequiredMessage(needsReason.description), variant: "error" });
       return;
     }
-    // A sale must be made of real products (an order needs products).
-    const saleItems = saleLines.map((it) => ({
-      productId: it.productId as string,
-      qty: Number(it.qty),
-      // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
-      // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
-      ...saleUnitPriceField(it),
-      ...unitPayload(it),
-      ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
-        ? { overrideReason: it.overrideReason.trim() }
-        : {}),
-      // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
-      // item state for upb<=1, but a read site should never trust a single write-side guard.
-      ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
-    }));
 
     const errs: Record<string, string> = {};
     if (!customer) errs.customer = "Please select a customer.";
-    if (saleItems.length === 0)
+    if (saleLines.length === 0)
       errs.items =
         "Add at least one product. (For a fee or charge with no products, go back and choose “Other charge”.)";
     if (Object.keys(errs).length > 0) {
@@ -1920,35 +1959,7 @@ export default function NewInvoicePage() {
       return;
     }
 
-    // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
-    // server uses it as deliveredAt, so an untouched date must stay unsent to keep
-    // deliveredAt at the full current timestamp rather than midnight UTC.
-    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
-
-    const saleDto = {
-      customerId: customer!.id,
-      items: saleItems,
-      deliveredNow,
-      // The delivery-date picker: replaces deliveredNow's binary on the server
-      // (deliveredNow above is still sent for backward compat with older callers).
-      ...(deliveredOn ? { deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
-      notes: notesWire(),
-      ...(adjustment < 0 ? { discountAmount: Math.abs(adjustment) } : {}),
-      // C-7: a surcharge is the order's untaxed shipping fee, as the footer previews it.
-      ...(adjustment > 0 ? { shippingFee: adjustment } : {}),
-      ...(backdatedTo ? { orderDate: backdatedTo } : {}),
-      // Only post a due date some term actually produced: the operator's
-      // pick, their hand-typed date, or the tenant default once it seeded.
-      // Otherwise this page's provisional +30 would override the server's
-      // resolveDefaultTerms() with a date nobody chose.
-      ...((terms || dueDateEditedRef.current) && dueDate ? { dueDate } : {}),
-      terms: termsWire(),
-      // Structured "Net 30"-style label — orders.ts's CreateSaleDto isn't
-      // part of this package's file set, so the API-supported field is sent
-      // via a local cast rather than widening that shared type here.
-      ...(terms ? { paymentTermsLabel: terms } : {}),
-      send,
-    } as CreateSaleDto & { paymentTermsLabel?: string };
+    const saleDto = saleBodyOf(lines, send);
     lastSaleRef.current = { saleDto, saleLines, send };
     postSale(saleDto, saleLines, send);
   }
@@ -2104,12 +2115,20 @@ export default function NewInvoicePage() {
     });
   }
 
+  // W-1755: a sale line has no discount or per-line tax, so choosing New sale clears whatever an earlier
+  // "Other charge" pass left on the lines; hidden state can never reach a sale request.
+  function pickBasis(next: "existing" | "newSale" | "standalone") {
+    if (next === "newSale")
+      setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
+    setBasis(next);
+  }
+
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
   if (basis === null)
     return (
       <>
         <div className="mx-auto max-w-2xl px-6 pt-6">{draftBanner}</div>
-        <InvoiceBasisChooser onPick={setBasis} />
+        <InvoiceBasisChooser onPick={pickBasis} />
       </>
     );
   if (basis === "existing") return <ExistingOrderInvoiceFlow onBack={() => setBasis(null)} />;

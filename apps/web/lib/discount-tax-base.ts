@@ -27,17 +27,10 @@ export function newDocumentDiscountBase(now: Date = new Date()): DiscountTaxBase
 /**
  * The invoice builders' footer: boxed-aware line totals, the signed "Adjustment" (negative = invoice discount, positive =
  * surcharge) and the tax, all from the one `computeInvoiceTotals`. `discountBase` is the document's (wire) or a new one's.
- * `isTaxExempt` zeroes the tax the way the server does for an exempt customer (C-7: the New sale path passes it).
  */
 export function invoiceFooterTotals(
   lines: readonly InvoiceTotalsLine[],
-  o: {
-    discount: number;
-    shipping: number;
-    taxRate?: number;
-    isTaxExempt?: boolean;
-    discountBase: DiscountTaxBase;
-  },
+  o: { discount: number; shipping: number; taxRate?: number; discountBase: DiscountTaxBase },
 ) {
   return computeInvoiceTotals(lines, { ...o, discountBase: o.discountBase });
 }
