@@ -394,26 +394,55 @@ export function createIntakeStore({
   };
   // When an acknowledged report was taken (reports acknowledged before `ackedAt` existed: created).
   const ackedAt = (r) => Date.parse(r.ackedAt ?? r.createdAt) || 0;
-  // Removes one acknowledged report with its pictures; the report goes last, so a crash in between
-  // leaves it to be removed on the next pass.
-  const evict = (id, r) => {
-    for (const f of Array.isArray(r.files) ? r.files : []) {
+  // A report's picture files: [file id, [picture path, owner-record path]] for each valid entry.
+  const pictureFiles = (r) =>
+    (Array.isArray(r.files) ? r.files : []).flatMap((f) => {
       const type = IMAGE_TYPES[f?.type];
-      if (!type || typeof f.id !== "string" || !FILE_ID_RE.test(f.id)) continue;
-      dropFile(join(filesDir, `${f.id}.${type.ext}`));
-      dropFile(join(filesDir, `${f.id}.json`));
+      if (!type || typeof f.id !== "string" || !FILE_ID_RE.test(f.id)) return [];
+      return [[f.id, [join(filesDir, `${f.id}.${type.ext}`), join(filesDir, `${f.id}.json`)]]];
+    });
+  const sizeOnDisk = (file) => {
+    try {
+      return statSync(file).size;
+    } catch {
+      return 0;
     }
-    dropFile(join(reportsDir, `${id}.json`));
-    loaded().delete(id);
   };
-  // Frees room for `need` more bytes: first whatever outlived the retention window, then the oldest
-  // acknowledged reports, never an unacknowledged one. False = it still does not fit.
+  // Frees room for `need` more bytes: first whatever outlived the retention window (an ack time
+  // ACKED_RETENTION_DAYS or more ago), then the oldest acknowledged reports, never an unacknowledged
+  // one. The plan is costed first: when even all of it would not make `need` fit, nothing is
+  // removed. A picture goes only with the last report that lists it. False = it does not fit.
   const makeRoom = (need) => {
-    const acked = [...loaded()]
-      .filter(([, r]) => r.acked)
-      .sort((a, b) => ackedAt(a[1]) - ackedAt(b[1]));
+    const all = [...loaded()];
+    const refs = new Map(); // picture file id -> reports listing it
+    for (const [, r] of all)
+      for (const [fid] of pictureFiles(r)) refs.set(fid, (refs.get(fid) ?? 0) + 1);
+    const acked = all.filter(([, r]) => r.acked).sort((a, b) => ackedAt(a[1]) - ackedAt(b[1]));
     const cutoff = now() - ACKED_RETENTION_DAYS * DAY_MS;
-    for (const [id, r] of acked) if (ackedAt(r) < cutoff || usage() + need > maxBytes) evict(id, r);
+    const base = usage();
+    const plan = [];
+    let freed = 0;
+    for (const [id, r] of acked) {
+      if (!(ackedAt(r) <= cutoff || base - freed + need > maxBytes)) continue;
+      const pictures = [];
+      for (const [fid, paths] of pictureFiles(r)) {
+        const left = refs.get(fid) - 1;
+        refs.set(fid, left);
+        if (left === 0) {
+          pictures.push(...paths);
+          freed += paths.reduce((n, p) => n + sizeOnDisk(p), 0);
+        }
+      }
+      freed += sizeOnDisk(join(reportsDir, `${id}.json`));
+      plan.push({ id, pictures });
+    }
+    if (base - freed + need > maxBytes) return false;
+    // The report goes last, so a crash in between leaves it to be removed on the next pass.
+    for (const { id, pictures } of plan) {
+      for (const p of pictures) dropFile(p);
+      dropFile(join(reportsDir, `${id}.json`));
+      loaded().delete(id);
+    }
     return usage() + need <= maxBytes;
   };
   const full = () => refuse(507, "inbox-full", WORDS.inboxFull);
@@ -585,9 +614,10 @@ export function createIntakeStore({
         old: sizeOf(JSON.stringify(a.owner)),
       }));
       const growth = rewrites.reduce((n, w) => n + sizeOf(w.data) - w.old, 0);
-      if (!makeRoom(sizeOf(JSON.stringify(report)) + growth)) return full();
       if (!hourly.hit(member, t) || !daily.hit(member, t))
         return refuse(429, "report-limit", WORDS.reportLimit);
+      // Room is made only once every refusal check has passed: a refused report removes nothing.
+      if (!makeRoom(sizeOf(JSON.stringify(report)) + growth)) return full();
       try {
         saveReport(id, report);
       } catch {

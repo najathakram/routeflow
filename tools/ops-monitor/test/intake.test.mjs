@@ -880,6 +880,101 @@ test("F3: an acknowledged report written before the ack time was recorded expire
   assert.equal(existsSync(join(dir, "reports", `${id}.json`)), false);
 });
 
+test("F3: a request that still does not fit after pruning removes nothing", () => {
+  const { store, clock, dir } = mkStore({ maxBytes: 6000 });
+  assert.equal(fillToCap(store, clock).status, 507);
+  const [first] = store.listPull(null).reports.map((r) => r.id);
+  assert.equal(store.ack([first]), 1);
+  const before = listAll(dir).sort();
+  const used = store.usedBytes();
+  clock.t += 1000;
+  assert.equal(
+    store.saveUpload("tester-1", pngOf(3000)).status,
+    507,
+    "too big even with the acknowledged report gone",
+  );
+  assert.deepEqual(listAll(dir).sort(), before, "nothing was removed for a refused request");
+  assert.equal(store.usedBytes(), used);
+  assert.ok(existsSync(join(dir, "reports", `${first}.json`)), "the acknowledged report stays");
+});
+
+test("F3: a report refused by the rate limit removes nothing, even an expired acknowledged one", () => {
+  const { store, clock, dir } = mkStore();
+  const day = 24 * HOUR;
+  const up = store.saveUpload("tester-1", pngOf(500));
+  store.submitReport("tester-1", good({ title: "Old", files: [up.body.fileId] }));
+  const [oldId] = ackAll(store);
+  const ackedAt = clock.t;
+  // tester-2 uses up the hour just before the acknowledged report expires...
+  clock.t = ackedAt + ACKED_RETENTION_DAYS * day - 10 * 60_000;
+  for (let i = 0; i < REPORTS_PER_HOUR; i++)
+    assert.equal(store.submitReport("tester-2", good({ title: `Burst ${i}` })).status, 201);
+  // ...and is refused just after it expired: the refusal must not prune it.
+  clock.t = ackedAt + ACKED_RETENTION_DAYS * day + 60_000;
+  const before = listAll(dir).sort();
+  assert.equal(store.submitReport("tester-2", good({ title: "One more" })).status, 429);
+  assert.deepEqual(listAll(dir).sort(), before, "nothing was removed for a refused request");
+  assert.ok(existsSync(join(dir, "reports", `${oldId}.json`)));
+  // an accepted request still prunes it
+  assert.equal(store.submitReport("tester-1", good({ title: "Accepted" })).status, 201);
+  assert.equal(existsSync(join(dir, "reports", `${oldId}.json`)), false);
+});
+
+test("F3: a picture an unacknowledged report still uses is never removed with an acknowledged one", () => {
+  const dir = tmp();
+  mkdirSync(join(dir, "reports"), { recursive: true });
+  mkdirSync(join(dir, "files"), { recursive: true });
+  const fid = "ab".repeat(16);
+  writeFileSync(join(dir, "files", `${fid}.png`), pngOf(500));
+  writeFileSync(
+    join(dir, "files", `${fid}.json`),
+    JSON.stringify({
+      member: "tester-9",
+      type: "png",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      attachedTo: null,
+    }),
+  );
+  const ackedId = "00000000-0000-4000-8000-000000000001";
+  const openId = "00000000-0000-4000-8000-000000000002";
+  const files = [{ id: fid, type: "png" }];
+  const seed = (id, shortId, extra) =>
+    writeFileSync(
+      join(dir, "reports", `${id}.json`),
+      JSON.stringify({
+        id,
+        shortId,
+        member: "tester-9",
+        createdAt: "2026-09-01T00:00:00.000Z",
+        files,
+        ...extra,
+      }),
+    );
+  seed(ackedId, "R-000001", { acked: true });
+  seed(openId, "R-000002", { acked: false });
+  const { store } = mkStore({ dir });
+  assert.equal(store.submitReport("tester-1", good()).status, 201);
+  assert.equal(existsSync(join(dir, "reports", `${ackedId}.json`)), false, "the expired one went");
+  assert.ok(existsSync(join(dir, "reports", `${openId}.json`)));
+  assert.ok(existsSync(join(dir, "files", `${fid}.png`)), "its shared picture stays");
+  assert.ok(existsSync(join(dir, "files", `${fid}.json`)));
+  assert.equal(bytesOnDisk(dir), store.usedBytes());
+});
+
+test("F3: the retention window is exact: 30 days less 1 ms is kept, 30 days is expired", () => {
+  const { store, clock, dir } = mkStore();
+  const day = 24 * HOUR;
+  store.submitReport("tester-1", good({ title: "Old" }));
+  const [oldId] = ackAll(store);
+  const ackedAt = clock.t;
+  clock.t = ackedAt + ACKED_RETENTION_DAYS * day - 1;
+  assert.equal(store.submitReport("tester-1", good({ title: "Kept" })).status, 201);
+  assert.ok(existsSync(join(dir, "reports", `${oldId}.json`)), "30 days less 1 ms: kept");
+  clock.t = ackedAt + ACKED_RETENTION_DAYS * day;
+  assert.equal(store.submitReport("tester-1", good({ title: "Expired" })).status, 201);
+  assert.equal(existsSync(join(dir, "reports", `${oldId}.json`)), false, "30 days: expired");
+});
+
 // ── F2: masking can lengthen text; every stored field is cut back to its cap ────────────────────
 const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const savedOf = (dir) =>
