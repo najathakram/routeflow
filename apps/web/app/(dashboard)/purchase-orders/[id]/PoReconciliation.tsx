@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { fromCents } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
@@ -101,7 +102,7 @@ export function PoReconciliation({
                 <td className="px-3 py-2 text-left">Rounding</td>
                 <td colSpan={7} />
                 <td className="px-3 py-2 text-right">
-                  {signed(totals.roundingCents / 100, formatMoney)}
+                  {signed(fromCents(totals.roundingCents), formatMoney)}
                 </td>
               </tr>
             )}
