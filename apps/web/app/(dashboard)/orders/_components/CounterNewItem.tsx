@@ -19,11 +19,15 @@ import { scanLevelForHit } from "./scan/useScanCodeHandler";
 interface Options {
   /** EDIT_LINE_PRICE and an unlocked sale. False = no door exists. */
   allowed: boolean;
-  /** The counter's ONE add path. */
+  /** The caller's ONE add path (the counter's, or a purchase order's `(product, level)` adder: it ignores `n`). */
   add: (product: any, level: SellLevel, n: number) => void;
   refocus: () => void;
   /** The item is on the cart: the screen clears the scan box and the miss line. */
   onAdded: () => void;
+  /** The counter sells, so a price is required (default). A purchase order passes false: it buys. */
+  requirePrice?: boolean;
+  /** W-1481: a cost the caller already knows (saved as the product's standard cost). */
+  initialCost?: number;
 }
 
 type Step = "ask" | "stopped" | "form";
@@ -43,7 +47,14 @@ export function trackedCategoriesLine(
   return `Tracked categories: ${shown}${names.length > 3 ? ` and ${names.length - 3} more` : ""}.`;
 }
 
-export function useCounterNewItem({ allowed, add, refocus, onAdded }: Options) {
+export function useCounterNewItem({
+  allowed,
+  add,
+  refocus,
+  onAdded,
+  requirePrice = true,
+  initialCost,
+}: Options) {
   const { data: categoryRows, isSuccess } = useTrackedCategories();
   // Unknown (still loading, or the read failed) asks: regulated goods must not slip through on a slow read.
   const asks =
@@ -101,7 +112,8 @@ export function useCounterNewItem({ allowed, add, refocus, onAdded }: Options) {
     request.step === "form" ? (
       <InlineCreateProductModal
         isOpen
-        requirePrice
+        requirePrice={requirePrice}
+        initialCost={initialCost}
         initialName={prefill?.name}
         initialSku={prefill?.sku}
         initialForm={restore}
@@ -119,7 +131,7 @@ export function useCounterNewItem({ allowed, add, refocus, onAdded }: Options) {
       />
     )
   ) : null;
-  return { open: allowed ? open : undefined, modal };
+  return { open: allowed ? open : undefined, modal, active: request !== null };
 }
 
 function RegulatedQuestion({
