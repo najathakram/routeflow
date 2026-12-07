@@ -133,6 +133,9 @@ export const LOCK_FAMILIES = [
   // IF-1S.7 7a: `<tenantId>:<idempotencyKey>` serialises ONE invoice-first sale (draft create -> invoice, or finalize: promote ->
   // deliver -> send) across replicas, so two parallel first submits of one key never both resume it (session lock around the whole run).
   "invoice-first-sale",
+  // IF-7a 7a-2 (R-2553): `<tenantId>` serialises the sidebar-menu save with the undo check that reads the same audit trail
+  // (session lock around `writeNavLayout`; a rare tenant-admin write, so a 2-slot pool like `fulfilment-settings`).
+  "nav-layout",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
@@ -244,6 +247,7 @@ const POOL_MAX: Record<string, number | undefined> = {
   // Console set()/clear() of the two fulfilment keys, keyed on the tenant id. A rare, short,
   // request-path settings write: a deliberately small pool.
   "fulfilment-settings": 2,
+  "nav-layout": 2,
   // `tenant-price` (SA-733 D8): every writer that moves a tenant's Stripe price serialises per tenant on
   // this one family — the tenant-facing in-app upgrade, the admin plan edit, the price override, the
   // catalog fan-out and the scheduled-downgrade sweep (which holds ONE slot at a time). A holder pins its

@@ -4,16 +4,16 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useQueryClient } from "@tanstack/react-query";
 import { formatDateTime } from "@/lib/format";
-import { usePreviousNavLayout, type useUpdateNavLayout } from "@/lib/api/nav-layout";
+import { apiErrorCodeOf } from "@/lib/api/billing";
+import { NOTHING, usePreviousNavLayout, type useUpdateNavLayout } from "@/lib/api/nav-layout";
+
+const PREVIOUS_KEY = ["settings", "nav-layout", "previous"];
 
 export const NAV_CHANGED_COPY =
   "The menu changed since you opened this page. Reload to see the latest.";
 
-const isMenuChanged = (err: unknown): boolean => {
-  const res = (err as { response?: { status?: number; data?: Record<string, unknown> } } | null)
-    ?.response;
-  return res?.status === 409 && res.data?.code === API_ERROR_CODES.NAV_LAYOUT_CHANGED;
-};
+const isMenuChanged = (err: unknown): boolean =>
+  apiErrorCodeOf(err) === API_ERROR_CODES.NAV_LAYOUT_CHANGED;
 
 /**
  * IF-7a 7a-2: "Undo last change" on Settings > Sidebar. Puts the menu back the way it was before the newest save, one
@@ -46,12 +46,15 @@ export function UndoLastNavChange({
       { ...layout, undoOf },
       {
         onSuccess: () => {
+          // The row just undone is spent: switch the offer off now, so a second click before the re-read answers
+          // cannot send it again (the server would refuse it anyway, with the wrong reason on screen).
+          qc.setQueryData(PREVIOUS_KEY, NOTHING);
           onUndone();
           toast({ title: "Menu restored for everyone in your business.", variant: "success" });
         },
         onError: (err) => {
           // The code, never the server's message (B986): fixed copy, then re-read so the line is current.
-          void qc.invalidateQueries({ queryKey: ["settings", "nav-layout", "previous"] });
+          void qc.invalidateQueries({ queryKey: PREVIOUS_KEY });
           toast({
             title: isMenuChanged(err) ? NAV_CHANGED_COPY : "Couldn't undo the change. Try again.",
             variant: "error",

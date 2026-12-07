@@ -7,11 +7,37 @@ import { RolesGuard } from "../auth/guards/roles.guard";
 import { EmailService } from "../email/email.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { withAdvisoryLock } from "../common/db-locks";
 import { NAV_LAYOUT_CONFIG_KEY } from "./nav-layout-settings";
 import { QuickKeysRankCache } from "./quick-keys-rank.cache";
 import { QuickKeysSettingsService } from "./quick-keys-settings.service";
 import { SettingsController } from "./settings.controller";
 import { SystemConfigService } from "./system-config.service";
+
+// IF-7a 7a-2 R-2553: the writer runs under the per-tenant `nav-layout` advisory lock. The real one needs a pg pool, so
+// this stand-in keeps its contract: one holder per (family, key) at a time, everyone else waits, then runs.
+jest.mock("../common/db-locks", () => {
+  const actual = jest.requireActual("../common/db-locks");
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    ...actual,
+    withAdvisoryLock: jest.fn(async (opts: { family: string; key: string }, fn: () => unknown) => {
+      const id = `${opts.family}:${opts.key}`;
+      const prev = tails.get(id) ?? Promise.resolve();
+      let release!: () => void;
+      tails.set(
+        id,
+        prev.then(() => new Promise<void>((r) => (release = r))),
+      );
+      await prev;
+      try {
+        return { acquired: true, value: await fn() };
+      } finally {
+        release();
+      }
+    }),
+  };
+});
 
 /**
  * SA-1209 F-1: the sidebar layout through the real controller and the real roles guard. Only the config store (one
@@ -355,6 +381,42 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
     await expect(controller.updateNavLayout({ ...B, undoOf: "r4" }, admin)).rejects.toMatchObject({
       status: 409,
     });
+  });
+
+  it("two undo clicks for the same row at once: one saves, the other is a 409 (the check and the write are one critical section)", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(B, admin);
+    const offer = await controller.getPreviousNavLayout();
+    const body = { ...offer.previous!, undoOf: offer.undoOf };
+    const results = await Promise.allSettled([
+      controller.updateNavLayout(body, admin),
+      controller.updateNavLayout(body, admin),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(rows).toHaveLength(3); // A, B and ONE undo row
+    expect(rows.filter((r) => (r.meta as { undoOf?: string }).undoOf === "r2")).toHaveLength(1);
+    const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toMatchObject({ status: 409 });
+  });
+
+  it("a plain save cannot slip between an undo's check and its write; it takes the same per-business lock", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(B, admin);
+    const offer = await controller.getPreviousNavLayout();
+    (withAdvisoryLock as jest.Mock).mockClear();
+    await Promise.allSettled([
+      controller.updateNavLayout({ ...offer.previous!, undoOf: offer.undoOf }, admin),
+      controller.updateNavLayout(layout(["/orders"]), admin),
+    ]);
+    expect((withAdvisoryLock as jest.Mock).mock.calls.map(([o]) => [o.family, o.key])).toEqual([
+      ["nav-layout", "acme"],
+      ["nav-layout", "acme"],
+    ]);
+    // whichever won, the stored menu is exactly the last row's after (no interleave left them apart)
+    const last = rows[rows.length - 1].meta as { after: unknown };
+    expect(JSON.parse(store.get(k(NAV_LAYOUT_CONFIG_KEY))!)).toEqual(last.after);
   });
 
   it("undoOf from another business's row is refused, and a non-text undoOf is a 400", async () => {

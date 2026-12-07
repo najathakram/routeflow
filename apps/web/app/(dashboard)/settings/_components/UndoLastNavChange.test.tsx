@@ -73,6 +73,18 @@ describe("UndoLastNavChange", () => {
     expect(onUndone).toHaveBeenCalledTimes(1);
   });
 
+  it("right after an undo lands, before the re-read answers, Undo is already off (a second click cannot send the old row)", async () => {
+    renderUndo(offer);
+    await waitFor(() => expect(btn()).toBeEnabled());
+    get.mockImplementation(() => new Promise(() => {})); // the re-read is still in flight
+    fireEvent.click(btn());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Nothing to undo")).toBeVisible();
+    expect(btn()).toBeDisabled();
+    fireEvent.click(btn());
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
   it("with unsaved changes it is off and says why", async () => {
     renderUndo(offer, true);
     expect(await screen.findByText("Save or discard your changes first.")).toBeVisible();

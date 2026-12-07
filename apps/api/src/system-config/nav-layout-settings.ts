@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { NavLayout, NavPreset } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { LockTimeoutError, withAdvisoryLock } from "../common/db-locks";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { SystemConfigService } from "./system-config.service";
 
@@ -125,6 +126,34 @@ export interface NavLayoutActor {
  * after. The audit write never fails the save (the AuditService rule): a failure is logged and the save stands.
  */
 export async function writeNavLayout(
+  deps: NavLayoutWriteDeps,
+  raw: unknown,
+  actor: NavLayoutActor,
+): Promise<NavLayout> {
+  // R-2553: the undo check, the store and the audit row run as one critical section per business, so a save (or a second
+  // undo) can never land between an undo's check and its write. Taken before anything is read; the shape check above
+  // the lock is only the input's own (a 400 never waits). The store keeps its own transaction and an audit failure stays
+  // best effort, so this is a lock, not one database transaction.
+  validateNavLayoutInput(raw);
+  try {
+    const result = await withAdvisoryLock(
+      { family: "nav-layout", key: actor.tenantId, mode: "wait", waitMs: 10_000 },
+      () => writeNavLayoutLocked(deps, raw, actor),
+    );
+    if (!result.acquired) throw new Error("unreachable: mode wait always acquires");
+    return result.value;
+  } catch (e) {
+    if (e instanceof LockTimeoutError) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.CONCURRENT_UPDATE,
+        message: "Another change to the menu is in progress. Please retry.",
+      });
+    }
+    throw e;
+  }
+}
+
+async function writeNavLayoutLocked(
   deps: NavLayoutWriteDeps,
   raw: unknown,
   actor: NavLayoutActor,

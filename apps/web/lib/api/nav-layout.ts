@@ -44,7 +44,12 @@ export interface PreviousNavLayout {
   savedBy: string | null;
   savedAt: string | null;
 }
-const NOTHING: PreviousNavLayout = { previous: null, undoOf: null, savedBy: null, savedAt: null };
+export const NOTHING: PreviousNavLayout = {
+  previous: null,
+  undoOf: null,
+  savedBy: null,
+  savedAt: null,
+};
 
 /**
  * IF-7a 7a-2: the menu the latest save replaced (TENANT_ADMIN), from the audit trail, for "Undo last change". The server
