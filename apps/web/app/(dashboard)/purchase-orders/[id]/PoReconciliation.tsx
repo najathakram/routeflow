@@ -2,12 +2,11 @@
 
 import * as React from "react";
 import { fromCents } from "@routeflow/pricing";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatQty } from "@/lib/format";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { usePoReconciliation } from "@/lib/api/vendor-bills";
 
-const num = (n: number) => String(Number(n.toFixed(2)));
 /** Signed text, the stock-count style: "+" / "−" prefix, so the sign never rests on colour alone. */
 const signed = (n: number, fmt: (v: number) => string) =>
   `${n > 0 ? "+" : n < 0 ? "−" : ""}${fmt(Math.abs(n))}`;
@@ -31,7 +30,7 @@ export function PoReconciliation({
 
   const qtyCell = (q: { qty: number; value: number }) => (
     <>
-      <td className="px-3 py-2 text-right">{num(q.qty)}</td>
+      <td className="px-3 py-2 text-right">{formatQty(q.qty)}</td>
       <td className="px-3 py-2 text-right">{formatMoney(q.value)}</td>
     </>
   );
@@ -70,7 +69,7 @@ export function PoReconciliation({
                   {qtyCell(r.received)}
                   {qtyCell(r.billed)}
                   <td className={`px-3 py-2 text-right ${tone}`}>
-                    {!v.qtyMatched && signed(v.qty, num)}
+                    {!v.qtyMatched && signed(v.qty, formatQty)}
                   </td>
                   <td className={`px-3 py-2 text-right font-medium ${tone}`}>
                     {!v.valueWithinCent && signed(v.value, formatMoney)}
@@ -93,7 +92,7 @@ export function PoReconciliation({
                 </td>
                 <td colSpan={4} />
                 {qtyCell(l)}
-                <td className="px-3 py-2 text-right">{signed(l.qty, num)}</td>
+                <td className="px-3 py-2 text-right">{signed(l.qty, formatQty)}</td>
                 <td className="px-3 py-2 text-right">{signed(l.value, formatMoney)}</td>
               </tr>
             ))}
