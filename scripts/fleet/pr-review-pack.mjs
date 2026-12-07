@@ -15,6 +15,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { ghRun, loadConfig } from "./lib.mjs";
+import { listFiles, prPaths } from "./read-rule.mjs";
 import {
   main as reviewPackMain,
   sliceH2Section,
@@ -46,7 +48,7 @@ export function detectMoves({ files, since, head, readSource, checkMove, functio
         f,
         oldText,
         newText,
-        removed: [...o].filter((x) => !n.has(x)),
+        before: [...o],
         added: [...n].filter((x) => !o.has(x)),
       };
     });
@@ -54,7 +56,8 @@ export function detectMoves({ files, since, head, readSource, checkMove, functio
   for (const a of info) {
     for (const b of info) {
       if (a === b) continue;
-      const names = a.removed.filter((x) => b.added.includes(x));
+      // a name A had at <since> and B gained: A may keep a same-name delegate (class method -> module function)
+      const names = a.before.filter((x) => b.added.includes(x));
       if (!names.length) continue;
       const result = checkMove({
         oldText: a.oldText,
@@ -84,8 +87,11 @@ function parseArgs(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--since") o.since = argv[++i];
-    else if (a === "--plan") o.plan = argv[++i];
+    if (a === "--since") {
+      o.since = argv[++i];
+      if (!/^[0-9a-f]{7,40}$/i.test(o.since ?? ""))
+        throw new Error("--since needs a commit sha (7-40 hex)");
+    } else if (a === "--plan") o.plan = argv[++i];
     else if (a === "--section") o.section = argv[++i];
     else if (a === "--out") o.out = argv[++i];
     else if (a.startsWith("--")) throw new Error(`unknown flag ${a}`);
@@ -97,12 +103,12 @@ function parseArgs(argv) {
   return o;
 }
 
-const realGh = (args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 << 20 });
 const realGit = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
 
 export async function main(argv, deps = {}) {
   const cwd = deps.cwd ?? process.cwd();
-  const gh = deps.gh ?? realGh;
+  const gh = deps.gh ?? ghRun;
+  const repo = deps.repo ?? loadConfig().repo;
   const git = deps.git ?? realGit;
   let moveCheck = null; // verbatim-move-check pulls in typescript: load it only when a delta read needs it
   const loadMoveCheck = async () => (moveCheck ??= await import("../verbatim-move-check.mjs"));
@@ -116,22 +122,28 @@ export async function main(argv, deps = {}) {
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pr-review-pack-"));
   try {
-    const pr = JSON.parse(
-      gh(["pr", "view", o.pr, "--json", "headRefOid,baseRefName,files,title,body"]),
-    );
+    const pr = JSON.parse(gh(["pr", "view", o.pr, "--json", "headRefOid,baseRefName,title,body"]));
     const head = pr.headRefOid;
     try {
       git(["cat-file", "-e", `${head}^{commit}`]);
     } catch {
       git(["fetch", "origin", `pull/${o.pr}/head`]);
     }
-    let files = (pr.files ?? []).map((f) => f.path);
+    let files = prPaths(listFiles(gh, repo, o.pr)); // paginated: old and new path of every rename
     let base = `origin/${pr.baseRefName}...${head}`;
     if (o.since) {
+      try {
+        git(["cat-file", "-e", `${o.since}^{commit}`]);
+      } catch {
+        return { code: 3, stdout: [], stderr: [`--since ${o.since} is not a commit here`] };
+      }
       base = `${o.since}..${head}`;
-      files = git(["diff", "--name-only", base]).split("\n").filter(Boolean);
+      files = git(["diff", "--name-only", "--no-renames", base]).split(/\r?\n/).filter(Boolean);
+      if (!files.length) return { code: 0, stdout: [`no change since ${o.since}`], stderr: [] };
+    } else {
+      git(["fetch", "origin", pr.baseRefName]); // the merge-base must be the PR's own base, not a stale one
+      if (!files.length) return { code: 3, stdout: [], stderr: ["the PR lists no files"] };
     }
-    if (!files.length) return { code: 3, stdout: [], stderr: ["the PR lists no files"] };
     const out = o.out ? path.resolve(cwd, o.out) : defaultOut(cwd, o.pr, head);
     let planText;
     if (o.plan) {
