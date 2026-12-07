@@ -82,6 +82,23 @@ export interface KeptForOthers {
    * else blocks it. False when every candidate is itself blocked (two batches skipped documents against each other).
    */
   orderWorks: boolean;
+  /** True when the one holder named is itself posted, so removing it first cannot work either. */
+  holderPosted: boolean;
+}
+
+/** The 409 text. One place, so the wording is unit-tested without a database. */
+export function keptForOthersMessage(k: KeptForOthers): string {
+  if (!k.orderWorks) {
+    return "No import in this business can be removed right now; this is being fixed (support reference W-1845).";
+  }
+  const docs = k.documents.length > 0 ? ` (${k.documents.join(", ")})` : "";
+  const names = k.batches
+    .map((b) => `${b.fileName ?? "an import"}, uploaded ${b.uploadedAt.toISOString().slice(0, 10)}`)
+    .join("; ");
+  const head = `Another import has documents it skipped during staging${docs}: ${names}.`;
+  return k.holderPosted
+    ? `${head} That import is already posted and cannot be removed, so this import cannot be removed either.`
+    : `${head} This import cannot be removed while that one exists. Remove that import first, or keep this one.`;
 }
 
 /**
@@ -96,6 +113,8 @@ export async function documentKeptForOthers(
   tenantId: string,
   batchId: string,
 ): Promise<KeptForOthers | null> {
+  // an import with no staged rows holds no document, so no skip can depend on it (master removed it)
+  if ((await tx.legacySalesDocument.count({ where: { batchId } })) === 0) return null;
   const where = {
     tenantId,
     code: { in: [...DEFER_TO_HELD_DOCUMENT_CODES] },
@@ -112,7 +131,7 @@ export async function documentKeptForOthers(
     where: { ...where, batchId: { not: batchId }, sourceDocKey: { not: null } },
     select: { sourceDocKey: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    take: 5,
+    take: 100,
   });
   const batches = await tx.legacyImportBatch.findMany({
     where: { tenantId, id: { in: others.map((h) => h.batchId) } },
@@ -126,8 +145,9 @@ export async function documentKeptForOthers(
       fileName: b.files[0]?.fileName ?? null,
       uploadedAt: b.createdAt,
     })),
-    documents: skipped.map((d) => numberOf(d.sourceDocKey as string)),
+    documents: [...new Set(skipped.map((d) => numberOf(d.sourceDocKey as string)))].slice(0, 5),
     orderWorks: holders.length === 1,
+    holderPosted: holders.length === 1 && !(await nothingPosted(tx, tenantId, others[0]!.batchId)),
   };
 }
 

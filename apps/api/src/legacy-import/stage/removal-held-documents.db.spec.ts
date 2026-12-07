@@ -260,6 +260,79 @@ describeDb(
       );
     });
 
+    it("R-2585 N1: an empty UPLOADED batch and an empty FAILED batch are removed while a re-export with skips is live (as on master)", async () => {
+      const T = await h.tenant("q");
+      await history(T, row("4901"));
+      await history(T, row("4901")); // a re-export: DUPLICATE_DOCUMENT, so the business has a defer issue
+      const empty = await h.seedBatch(T, { status: "UPLOADED" });
+      const failed = await h.seedBatch(T, { status: "FAILED" });
+      await expect(h.as(T, () => svc.remove(empty))).resolves.toMatchObject({
+        status: "DISCARDED",
+      });
+      await expect(h.as(T, () => svc.remove(failed))).resolves.toMatchObject({
+        status: "DISCARDED",
+      });
+    });
+
+    /** Holds the business lock for `ms` (or until released), the way a long removal or post does. */
+    async function holdLock(T: string) {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const gotLock = new Promise<void>((r) => (locked = r));
+      const tx = h.as(T, () =>
+        h.svc.tenantTransaction(
+          async (db: any) => {
+            await advisoryXactLock(db, "legacy-import-file", `opening-items:${T}`);
+            locked();
+            await held;
+          },
+          { timeout: 120_000 } as any,
+        ),
+      );
+      await gotLock;
+      return { release, done: tx };
+    }
+
+    it("R-2585 lock wait: a chunk redone under the lock waits out a holder that lets go after 6 s (one retry), and stores", async () => {
+      const T = await h.tenant("r");
+      await history(T, row("5901"), { space: "qbd", id: "TXN-59" });
+      const holder = await holdLock(T);
+      const timer = setTimeout(() => holder.release(), 6000);
+      try {
+        // same transaction id, other key: LINKED_MATCH_CONFLICT, so the chunk needs the lock
+        const C = await history(T, row("5902"), { space: "qbd", id: "TXN-59" });
+        expect(await issueCodes(C)).toContain("LINKED_MATCH_CONFLICT");
+      } finally {
+        clearTimeout(timer);
+        holder.release();
+        await holder.done;
+      }
+    }, 60_000);
+
+    it("R-2585 lock wait: a holder that never lets go ends the stage with the 55P03 error visible, after the retries", async () => {
+      const T = await h.tenant("s");
+      await history(T, row("5911"), { space: "qbd", id: "TXN-60" });
+      const holder = await holdLock(T);
+      try {
+        await expect(history(T, row("5912"), { space: "qbd", id: "TXN-60" })).rejects.toThrow(
+          /55P03|lock timeout/i,
+        );
+      } finally {
+        holder.release();
+        await holder.done;
+      }
+    }, 90_000);
+
+    it("R-2585 wording: the skipped documents are listed once each in the 409 payload", async () => {
+      const T = await h.tenant("t");
+      const A = await history(T, row("3951"));
+      await history(T, row("3951"));
+      await history(T, row("3951")); // two re-exports skipped the same document
+      const refusal = await h.as(T, () => svc.remove(A)).catch((e: any) => e.response);
+      expect(refusal.documents).toEqual(["3951"]);
+    });
+
     it("a removal of a batch no one skipped for still goes through (the allow-list does not over-refuse)", async () => {
       const T = await h.tenant("f");
       const A = await history(T, row("4001"));

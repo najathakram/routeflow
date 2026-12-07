@@ -25,7 +25,12 @@ import { summarizeBatchFiles } from "./stage-summary";
 import { STAGE_ISSUE_CODES, type FileSummary } from "./stage-types";
 import { dateOnly } from "./stage-rows";
 import { issueCsvHeaderLine, issueCsvLine } from "./issues-csv";
-import { deleteStagedRowsGuarded, documentKeptForOthers, nothingPosted } from "./batch-removal";
+import {
+  deleteStagedRowsGuarded,
+  documentKeptForOthers,
+  keptForOthersMessage,
+  nothingPosted,
+} from "./batch-removal";
 
 const dead: LegacyImportBatchStatus[] = [...DEAD_BATCH_STATUSES];
 
@@ -427,19 +432,11 @@ export class LegacyBatchService {
       }
       const keptFor = await documentKeptForOthers(tx, tenantId, batchId);
       if (keptFor) {
-        const docs = keptFor.documents.length > 0 ? ` (${keptFor.documents.join(", ")})` : "";
-        const names = keptFor.batches
-          .map(
-            (b) =>
-              `${b.fileName ?? "an import"}, uploaded ${b.uploadedAt.toISOString().slice(0, 10)}`,
-          )
-          .join("; ");
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
-          message: keptFor.orderWorks
-            ? `Another import has documents it skipped during staging${docs}: ${names}. This import cannot be removed while that one exists. Remove that import first, or keep this one.`
-            : "No import in this business can be removed right now; this is being fixed (support reference W-1845).",
-          batchId: keptFor.orderWorks ? (keptFor.batches[0]?.id ?? null) : null,
+          message: keptForOthersMessage(keptFor),
+          batchId:
+            keptFor.orderWorks && !keptFor.holderPosted ? (keptFor.batches[0]?.id ?? null) : null,
           batches: keptFor.batches.map((b) => b.id),
           documents: keptFor.documents,
         });

@@ -33,6 +33,15 @@ interface PendingIssue {
   sourceDocKey: string | null;
 }
 
+/** Postgres 55P03 (lock_timeout): the business lock was held longer than the wait allows. */
+const isLockTimeout = (e: unknown): boolean => {
+  const x = e as { code?: string; message?: string; meta?: { code?: string } } | null;
+  return x?.meta?.code === "55P03" || x?.code === "55P03" || /55P03/.test(x?.message ?? "");
+};
+/** How many more times the locked redo of a chunk may wait out a 55P03, and the pause before each (times the count). */
+export const LOCKED_REDO_RETRIES = 2;
+export const LOCKED_REDO_BACKOFF_MS = 500;
+
 /** Thrown (the transaction rolls back): the chunk skipped a document another batch holds and is redone under the business lock. */
 class ChunkNeedsLock extends Error {
   constructor() {
@@ -192,6 +201,7 @@ export class StageWriter {
     outcome: StageFileOutcome,
   ): Promise<boolean> {
     let locked = false;
+    let lockWaits = 0;
     for (let attempt = 1; attempt <= 2;) {
       const attemptOutcome: StageFileOutcome = {
         stored: 0,
@@ -215,6 +225,14 @@ export class StageWriter {
       } catch (e) {
         if (e instanceof ChunkNeedsLock) {
           locked = true; // once: the retry holds the lock, so it never throws this again
+          continue;
+        }
+        // R-2585: ONLY the redo under the business lock waits for it, and a holder can outlast the lock timeout. Two more
+        // tries after a short pause; then it fails exactly as before (the error is rethrown, the job fails the batch).
+        if (locked && isLockTimeout(e) && lockWaits < LOCKED_REDO_RETRIES) {
+          lockWaits += 1;
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((r) => setTimeout(r, LOCKED_REDO_BACKOFF_MS * lockWaits));
           continue;
         }
         if ((e as { code?: string } | null)?.code !== "P2002") throw e;
