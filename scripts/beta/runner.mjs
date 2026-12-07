@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BETA_WIDTHS } from "./config.mjs";
+import { BETA_LOGINS, BETA_WIDTHS } from "./config.mjs";
 import { assertLocalBase, assertLogin, loginTenant, setupError } from "./capture.mjs";
 import { createCollector } from "./flow.mjs";
 
@@ -15,7 +15,17 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
   assertLocalBase(baseUrl);
   assertLogin({ BETA_LOGIN_USER: user, BETA_LOGIN_PASS: pass });
   // one value for the login field and the x-tenant-slug header, approved once before the browser starts
-  const workspace = loginTenant({ BETA_LOGIN_TENANT: process.env.BETA_LOGIN_TENANT || slug });
+  const defaultWorkspace = loginTenant({
+    BETA_LOGIN_TENANT: process.env.BETA_LOGIN_TENANT || slug,
+  });
+  // W-1816: a row's "login" picks its own workspace (still an approved test tenant); every row is approved before the browser starts
+  const workspaceOf = (row) => {
+    if (row.login === undefined) return defaultWorkspace;
+    if (!Object.hasOwn(BETA_LOGINS, row.login))
+      throw new Error(`row ${row.name}: unknown login ${JSON.stringify(row.login)}`);
+    return loginTenant({ BETA_LOGIN_TENANT: BETA_LOGINS[row.login] });
+  };
+  const workspaces = rows.map(workspaceOf);
   const chromium =
     deps.chromium ??
     createRequire(path.join(HERE, "..", "..", "apps", "web", "package.json"))("@playwright/test")
@@ -25,7 +35,8 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
   writeFileSync(log, "");
   const browser = await chromium.launch();
   let failed = 0;
-  for (const row of rows) {
+  for (const [ri, row] of rows.entries()) {
+    const workspace = workspaces[ri];
     for (const width of BETA_WIDTHS) {
       const ctx = await browser.newContext({
         baseURL: baseUrl,

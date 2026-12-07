@@ -213,6 +213,66 @@ test("waitFor {role,name} uses getByRole and the visible match", async () => {
   assert.deepEqual(calls[0].arg, { r: "dialog", o: { name: "Edit" } });
 });
 
+// W-1816: a row with "login": "pastdue" signs in to the e2e-pastdue workspace (field and x-tenant-slug header); others keep the default
+const loginRun = async (rows) => {
+  const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+  delete process.env.BETA_LOGIN_TENANT;
+  const typed = [];
+  const headers = [];
+  const ch = {
+    launch: async () => ({
+      close: async () => {},
+      newContext: async (o) => {
+        headers.push(o.extraHTTPHeaders["x-tenant-slug"]);
+        return {
+          close: async () => {},
+          newPage: async () => {
+            const loc = (k) => ({
+              fill: async (x) => k === "Workspace ID" && typed.push(x),
+              click: async () => {},
+            });
+            return {
+              on: () => {},
+              goto: async () => {},
+              screenshot: async () => {},
+              getByLabel: loc,
+              getByPlaceholder: loc,
+              getByRole: loc,
+              waitForURL: async () => {},
+            };
+          },
+        };
+      },
+    }),
+  };
+  const spec = {
+    rows,
+    outDir,
+    baseUrl: "http://localhost:3001",
+    slug: "e2e-routeflow",
+    user: USER,
+    pass: PASS,
+  };
+  const r = await run(spec, { chromium: ch });
+  return { r, typed, headers };
+};
+test("W-1816: login pastdue signs in to e2e-pastdue; a row without it stays on the default workspace", async () => {
+  const { r, typed, headers } = await loginRun([
+    { name: "pd", path: "/dashboard", steps: [], login: "pastdue" },
+    { name: "plain", path: "/dashboard", steps: [] },
+  ]);
+  assert.equal(r.failed, 0);
+  assert.deepEqual(typed.slice(0, 3), ["e2e-pastdue", "e2e-pastdue", "e2e-pastdue"]);
+  assert.deepEqual(typed.slice(3), ["e2e-routeflow", "e2e-routeflow", "e2e-routeflow"]);
+  assert.deepEqual(headers, typed);
+});
+test("W-1816: an unknown login is refused before the browser starts", async () => {
+  await assert.rejects(
+    loginRun([{ name: "x", path: "/x", steps: [], login: "acme-live" }]),
+    /unknown login/,
+  );
+});
+
 // A page that records its listeners; goto fires the scripted events, as the browser would.
 const evPage = (events) => {
   const h = {};

@@ -41,6 +41,8 @@ let bcrypt;
 const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 const { isLocalDbTarget, localConnectionConfig } = require("./lib/local-db-target.cjs");
 const { ensureDriverUser } = require("./lib/driver-fixture.cjs");
+// money: every written figure goes through the one rounding helper (CLAUDE.md "Money discipline")
+const { roundMoney } = require("@routeflow/pricing");
 const { groupedInvoiceFixtures } = require("./lib/grouped-invoice-fixtures.cjs");
 
 const LOCAL_DEFAULT_DB_URL = "postgresql://user:pass@localhost:5432/routeflow_dev";
@@ -96,6 +98,14 @@ const TENANT_SLUG = assertTestTenant("e2e-routeflow", "e2e-seed");
 // by the x-tenant-slug header/cookie the login flow already sets), so the SAME
 // loginAsOperator() helper works unmodified against either tenant.
 const LITE_TENANT_SLUG = assertTestTenant("qa-lite", "e2e-seed");
+// W-1816: a standing PAST-DUE manual-invoice business for the beta runner (the W-1812 payment-due banner never
+// shows on an ACTIVE, paid tenant). `e2e-*` matches the approved throwaway pattern; assertTestTenant runs here,
+// before any write below.
+const PASTDUE_TENANT_SLUG = assertTestTenant("e2e-pastdue", "e2e-seed");
+const PASTDUE_INVOICE_NUMBER = "RF-E2E-PASTDUE-001"; // not RF-<year>-<n>: it never skews the real number sequence
+const PASTDUE_AMOUNT_CENTS = 14900;
+const PASTDUE_TENANT_CLASS = "TEST"; // TenantClass: never PRODUCTION (the default), so no production cron or notice reads it
+const PASTDUE_DAYS_BACK = 3; // inside the grace window: no read-only, no "last day" (that starts at 312 h)
 const OPERATOR_USERNAME = "admin";
 const OPERATOR_PASSWORD = "Admin@123";
 const CUSTOMER_USERNAME = "harbor_cafe";
@@ -750,7 +760,7 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
 
   // 4. invoice.categorySummary: no fixture. There is no showCategorySummary setting in the schema or code at this sha
   //    (E2E-FIX-INV-GROUPED already carries lineGrouping "category").
-  // 6. past-due subscription: no fixture here (it would have to live on a second approved test tenant).
+  // 6. past-due subscription: its own approved test tenant, seedPastDueTenant() below (e2e-pastdue).
 
   // 5. purchaseOrder.billed: a RECEIVED PO (every line fully received) with its one linked vendor bill (VendorBill.purchaseOrderId).
   const billedLines = FIXTURE_PO_LINES.map((l) => ({ ...l, productId: products.get(l.sku).id }));
@@ -1397,9 +1407,141 @@ async function seedQaLiteTenant() {
   console.log("✅ qa-lite seed complete.\n");
 }
 
+/**
+ * W-1816: idempotent seed for `e2e-pastdue`, a manual-invoice business that is past due, so a beta row can capture
+ * the W-1812 payment-due banner. The banner reads (apps/web/lib/subscription-banner-state.ts):
+ *   ownsBillingBanner: view.pastDueInvoiceId set (:258); subscriptionBannerState: owedNow (:365-366) -> kind "overdue"
+ *   (:396-410, pause not enforced) -> paymentDueSlot "failed-renewal" (:53-63) -> PaymentDueBanner.
+ * The view's pastDueSince / pastDueInvoiceId come straight off TenantSubscription (subscription.service.ts:271-272).
+ * No Stripe ids and externalPayment true: every dunning / auto-lock query needs stripeSubId (auto-lock-candidates.ts),
+ * so no job ever acts on this row. Sign-in: the same tenant-admin login as e2e-routeflow (e2e_admin), an admin so the
+ * pay control renders. Re-running moves pastDueSince back to "3 days ago" again.
+ */
+async function seedPastDueTenant() {
+  const version = await prisma.planVersion.findFirst({
+    where: { status: "PUBLISHED" },
+    orderBy: { version: "desc" },
+  });
+  // no published catalog (a bare DB): the subscription row is still seeded, just unpinned (local:seed publishes one)
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const since = new Date(now - PASTDUE_DAYS_BACK * DAY);
+  let tenant = await prisma.tenant.findUnique({ where: { slug: PASTDUE_TENANT_SLUG } });
+  if (!tenant) {
+    console.log(`Creating tenant "${PASTDUE_TENANT_SLUG}"...`);
+    tenant = await prisma.tenant.create({
+      data: {
+        slug: PASTDUE_TENANT_SLUG,
+        name: "E2E Past Due",
+        status: "ACTIVE",
+        plan: "LITE",
+        class: PASTDUE_TENANT_CLASS,
+      },
+    });
+  } else {
+    console.log(`✓ Tenant "${PASTDUE_TENANT_SLUG}" already exists (id: ${tenant.id})`);
+    // a row made before the class was set defaults to PRODUCTION: correct it, so no production-class
+    // reminder / notice cron ever picks this tenant up (and the catch-up payment-due read stays off: it needs PRODUCTION)
+    if (tenant.class !== PASTDUE_TENANT_CLASS) {
+      tenant = await prisma.tenant.update({
+        where: { id: tenant.id },
+        data: { class: PASTDUE_TENANT_CLASS },
+      });
+    }
+  }
+  const tenantId = tenant.id;
+  await prisma.tenantConfig.upsert({
+    where: { tenantId },
+    create: { tenantId, businessName: "E2E Past Due", timezone: "America/New_York" },
+    update: {},
+  });
+  const admin = await prisma.user.findFirst({
+    where: { tenantId, username: TENANT_ADMIN_USERNAME },
+  });
+  if (!admin) {
+    await prisma.user.create({
+      data: {
+        email: "e2e_admin@e2e-pastdue.test",
+        username: TENANT_ADMIN_USERNAME,
+        password: await bcrypt.hash(TENANT_ADMIN_PASSWORD, 10),
+        role: "TENANT_ADMIN",
+        status: "ACTIVE",
+        forcePasswordChange: false,
+        tenantId,
+      },
+    });
+  }
+  // the open manual (RouteFlow) invoice the banner's Pay control is about; found by its fixed number
+  const owner = await prisma.rfInvoice.findUnique({
+    where: { number: PASTDUE_INVOICE_NUMBER },
+    select: { tenantId: true },
+  });
+  if (owner && owner.tenantId !== tenantId) {
+    throw new Error(`${PASTDUE_INVOICE_NUMBER} belongs to another tenant; refusing to touch it`);
+  }
+  const pastDueAmount = roundMoney(PASTDUE_AMOUNT_CENTS / 100);
+  const pastDueLines = [
+    {
+      kind: "PLAN",
+      code: "LITE",
+      label: "E2E Past Due plan",
+      quantity: 1,
+      unitAmount: pastDueAmount,
+      amount: pastDueAmount,
+    },
+  ];
+  const invoice = await prisma.rfInvoice.upsert({
+    where: { number: PASTDUE_INVOICE_NUMBER, tenantId },
+    create: {
+      tenantId,
+      number: PASTDUE_INVOICE_NUMBER,
+      amount: pastDueAmount,
+      status: "OPEN",
+      cycle: "MONTHLY",
+      issuedAt: since,
+      dueDate: since,
+      periodStart: since,
+      periodEnd: new Date(since.getTime() + 30 * DAY),
+      periodKey: since.toISOString(),
+      lines: pastDueLines,
+    },
+    // a reseed also puts the figures back (a row seeded before the numbers were rounded held strings)
+    update: {
+      status: "OPEN",
+      paidAt: null,
+      voidedAt: null,
+      amount: pastDueAmount,
+      lines: pastDueLines,
+    },
+  });
+  const sub = {
+    currentPlan: "LITE",
+    planKey: "LITE",
+    planVersionId: version?.id ?? null,
+    cycle: "MONTHLY",
+    externalPayment: true,
+    externalPaymentMethod: "OTHER",
+    stripeCustomerId: null,
+    stripeSubId: null,
+    pastDueSince: since,
+    pastDueInvoiceId: invoice.id,
+    pausedAt: null,
+  };
+  await prisma.tenantSubscription.upsert({
+    where: { tenantId },
+    create: { tenantId, ...sub },
+    update: sub,
+  });
+  console.log(
+    `  ✓ ${PASTDUE_TENANT_SLUG}: manual subscription past due ${PASTDUE_DAYS_BACK} days, open ${PASTDUE_INVOICE_NUMBER}`,
+  );
+  console.log("✅ e2e-pastdue seed complete.\n");
+}
+
 bootstrap()
   .then(main)
   .then(seedQaLiteTenant)
+  .then(seedPastDueTenant)
   .catch((e) => {
     // Print the WHOLE error: Prisma wraps connection failures in an
     // "Invalid invocation" whose .message can be empty, hiding the cause.
