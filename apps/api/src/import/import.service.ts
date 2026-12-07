@@ -1186,9 +1186,9 @@ export class ImportService {
     errors: string[];
     restrictedLines: ImportRestrictedLine[];
   }> {
-    const rows = this.parseCsv(buffer);
-    // B1405: judge the decoded rows against what this importer reads, before any write (invoice-import-preconditions.ts)
-    const refusal = checkInvoiceFile(rows);
+    // B1405: judge the decoded rows against what this importer reads, before any write (invoice-import-preconditions.ts);
+    // `rows` carries the payment headers under their canonical names, the only form the writer reads.
+    const { rows, refusal } = checkInvoiceFile(this.parseCsv(buffer));
     if (refusal) {
       throw new BadRequestException({
         code: API_ERROR_CODES.IMPORT_INVOICE_FILE_REFUSED,

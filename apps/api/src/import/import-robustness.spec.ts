@@ -154,14 +154,15 @@ describe("ImportService — import robustness (F17)", () => {
 
       const csv =
         "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Entity Discount Amount,Shipping Charge,Item Name,Quantity,Item Price,Item Total\n" +
-        'INV-2001,Acme Corp,2026-09-15,Open,"1,234.56","$1,000.50","$34.56","$15.00",Widget,"1,200","$500.25","$1,000.50"\n';
+        'INV-2001,Acme Corp,2026-09-15,Open,"1,980.44","$2,000.00","$34.56","$15.00",Widget,"1,200","$500.25","$1,000.50"\n' +
+        'INV-2001,Acme Corp,2026-09-15,Open,"1,980.44","$2,000.00","$34.56","$15.00",Gadget,1,"$999.50","$999.50"\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
       expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
       const data = (prisma.invoice.create.mock.calls[0][0] as any).data;
-      expect(data.total).toBe(1234.56);
-      expect(data.subtotal).toBe(1000.5);
+      expect(data.total).toBe(1980.44);
+      expect(data.subtotal).toBe(2000);
       expect(data.discount).toBe(34.56);
       expect(data.shippingFee).toBe(15);
       const item = data.items.create[0];
@@ -360,8 +361,8 @@ describe("ImportService — import robustness (F17)", () => {
 
       const csv =
         "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
-        'INV-5001,Acme Corp,2026-09-15,"2,000.00","$0.00",Paid\n' +
-        'INV-5002,Acme Corp,2026-09-15,"2,000.00","$772.50",Partially Paid\n' +
+        'INV-5001,Acme Corp,2026-09-15,"2,000.00","$0.00",\n' +
+        'INV-5002,Acme Corp,2026-09-15,"2,000.00","$772.50",\n' +
         'INV-5003,Acme Corp,2026-09-15,"2,000.00",,Overdue\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
@@ -389,7 +390,7 @@ describe("ImportService — import robustness (F17)", () => {
       // so this artifact comes ONLY from the subtraction itself.
       const csv =
         "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
-        "INV-7791,Acme Corp,2026-09-15,100.10,55.33,Partially Paid\n";
+        "INV-7791,Acme Corp,2026-09-15,100.10,55.33,Overdue\n";
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
