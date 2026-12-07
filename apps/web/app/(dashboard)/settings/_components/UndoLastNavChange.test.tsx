@@ -28,15 +28,15 @@ const offer = {
 const nothing = { previous: null, undoOf: null, savedBy: null, savedAt: null };
 
 const onUndone = jest.fn();
-function Harness({ dirty = false }: { dirty?: boolean }) {
+function Harness({ unsaved = false }: { unsaved?: boolean }) {
   const update = useUpdateNavLayout();
-  return <UndoLastNavChange update={update} dirty={dirty} onUndone={onUndone} />;
+  return <UndoLastNavChange update={update} unsaved={unsaved} onUndone={onUndone} />;
 }
-function renderUndo(answer: unknown | Error, dirty = false) {
+function renderUndo(answer: unknown | Error, unsaved = false) {
   if (answer instanceof Error) get.mockRejectedValue(answer);
   else get.mockResolvedValue({ data: answer });
   patch.mockImplementation((_u: string, body: NavLayout) => Promise.resolve({ data: body }));
-  return renderWithProviders(<Harness dirty={dirty} />);
+  return renderWithProviders(<Harness unsaved={unsaved} />);
 }
 const btn = () => screen.getByRole("button", { name: "Undo last change" });
 

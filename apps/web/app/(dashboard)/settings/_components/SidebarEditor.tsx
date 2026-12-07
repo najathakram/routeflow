@@ -183,7 +183,7 @@ export function SidebarEditor() {
             Discard changes
           </Button>
         )}
-        <UndoLastNavChange update={update} dirty={dirty} onUndone={() => setDraft(null)} />
+        <UndoLastNavChange update={update} unsaved={dirty} onUndone={() => setDraft(null)} />
         <Button
           variant="secondary"
           className="ml-auto"

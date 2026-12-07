@@ -24,12 +24,12 @@ const isMenuChanged = (err: unknown): boolean => {
  */
 export function UndoLastNavChange({
   update,
-  dirty,
+  unsaved,
   onUndone,
 }: {
   update: ReturnType<typeof useUpdateNavLayout>;
   /** The editor holds unsaved changes. */
-  dirty: boolean;
+  unsaved: boolean;
   /** The undo saved: the editor drops its draft so nothing shows as unsaved. */
   onUndone: () => void;
 }) {
@@ -65,7 +65,7 @@ export function UndoLastNavChange({
   if (query.isError) line = "Couldn't load the menu history";
   else if (query.isPending) line = "Checking the menu history…";
   else if (!layout) line = "Nothing to undo";
-  else if (dirty) line = "Save or discard your changes first.";
+  else if (unsaved) line = "Save or discard your changes first.";
   else {
     const who = offer?.savedBy ? ` by ${offer.savedBy}` : "";
     const when = offer?.savedAt ? ` at ${formatDateTime(offer.savedAt)}` : "";
@@ -80,7 +80,7 @@ export function UndoLastNavChange({
       <Button
         variant="secondary"
         onClick={undo}
-        disabled={!layout || !undoOf || dirty || update.isPending}
+        disabled={!layout || !undoOf || unsaved || update.isPending}
         loading={update.isPending}
         aria-describedby="undo-nav-hint"
       >
