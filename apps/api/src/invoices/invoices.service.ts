@@ -603,6 +603,7 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
+    now: Date = new Date(), // W-1806: the invoice-first finalize passes the one instant it read for its own issue day
   ) {
     const db = txClient ?? this.prisma;
 
@@ -658,7 +659,7 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone, now);
     let dueDate: Date;
     if (overrides?.dueDate) {
       dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256

@@ -8,7 +8,9 @@
  * promotes once and a second finalize (and 20 parallel ones) resumes with no second stock row or send; (4) a crash mid-run
  * resumes (after the promote; before the invoice); (5) `asDraft` on a business that is not invoice-led is a 400 (a plain sale
  * rings exactly as before); (6) the restriction-override ack is required at finalize (the draft never stamps it); (7) finalize refuses
- * an unknown key and a non-invoice-led business.
+ * an unknown key and a non-invoice-led business; (8) W-1806: the finalize restamps a draft saved days ago onto the finalize
+ * day (Net 30 counts from it, money untouched) through the real update, EXCEPT an invoice that holds a regulated SALE row,
+ * which keeps its issue date so it still equals the ledger row's soldAt (the ledger is append-only).
  *
  * Collected only by jest.db.config.js. SAFETY: throwaway `qa-if1s7a-<run>-<n>` tenants approved by `assertTestTenant`;
  * `afterAll` deletes exactly the tenants this run created, in FK order.
@@ -61,6 +63,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     await h.prisma.order.deleteMany(w);
     await h.prisma.customer.deleteMany(w);
     await h.prisma.product.deleteMany(w);
+    await h.prisma.trackedCategory.deleteMany(w);
     await h.prisma.user.deleteMany(w);
     await h.prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -430,4 +433,105 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect((await off.orders(key))[0].status).toBe("PENDING");
     expect(await off.moves()).toHaveLength(moved);
   }, 120_000);
+
+  it("(8) W-1806: finalize restamps a draft saved 20 days ago (Net 30 from the finalize day); a regulated sibling keeps its issue date = its ledger soldAt", async () => {
+    const t = await seed();
+    const { prisma } = h;
+    const cat = await prisma.trackedCategory.create({
+      data: {
+        tenantId: t.tenantId,
+        name: `Excise ${RUN}`,
+        taxType: "EXCISE_PER_UNIT",
+        rate: 0.5,
+        priceIncludesTax: false,
+      },
+    });
+    const excise = await prisma.product.create({
+      data: {
+        name: `Cigar ${RUN}`,
+        unit: "ea",
+        pricePerUnit: 8,
+        currentStock: 100,
+        trackedCategoryId: cat.id,
+        tenantId: t.tenantId,
+      },
+    });
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key, { items: [...t.items, { productId: excise.id, qty: 1 }] });
+    const [order] = await t.orders(key);
+    expect(await t.invoicesOf(order.id)).toHaveLength(2); // the standard invoice and its regulated -R1 sibling
+    const held = await prisma.regulatedSalesLedger.findMany({
+      where: { tenantId: t.tenantId, orderId: order.id, entryType: "SALE" },
+    });
+    const regulatedId = held[0].invoiceId as string;
+    const standardId = (await t.invoicesOf(order.id)).find((i) => i.id !== regulatedId)!.id;
+    const day = (offset: number) => {
+      const d = new Date();
+      d.setUTCHours(0, 0, 0, 0);
+      d.setUTCDate(d.getUTCDate() + offset);
+      return d;
+    };
+    const dayStr = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+    // the draft was saved 20 days ago: the dates AND the excise row's soldAt were booked on that day
+    await prisma.invoice.updateMany({
+      where: { orderId: order.id },
+      data: { issueDate: day(-20), dueDate: day(10), paymentTermsLabel: "Net 30" },
+    });
+    await prisma.regulatedSalesLedger.updateMany({
+      where: { tenantId: t.tenantId, orderId: order.id },
+      data: { soldAt: day(-20) },
+    });
+    const money = (rows: Array<{ id: string; total: unknown; subtotal: unknown }>) =>
+      rows.map((i) => [i.id, Number(i.total), Number(i.subtotal)]);
+    const moneyBefore = money(await t.invoicesOf(order.id));
+
+    await t.finalize(key);
+
+    const after = await t.invoicesOf(order.id);
+    const std = after.find((i) => i.id === standardId)!;
+    const reg = after.find((i) => i.id === regulatedId)!;
+    expect([dayStr(day(0)), dayStr(new Date())]).toContain(dayStr(std.issueDate)); // onto the finalize day
+    expect(dayStr(std.dueDate)).toBe(dayStr(new Date(+std.issueDate! + 30 * 86_400_000))); // Net 30 from it
+    // the regulated sibling is NOT restamped: its issue date still equals the ledger row's soldAt day
+    const sold = await prisma.regulatedSalesLedger.findMany({
+      where: { tenantId: t.tenantId, invoiceId: regulatedId, entryType: "SALE" },
+    });
+    expect(dayStr(reg.issueDate)).toBe(dayStr(day(-20)));
+    expect(dayStr(reg.issueDate)).toBe(dayStr(sold[0].soldAt));
+    expect(dayStr(reg.dueDate)).toBe(dayStr(day(10))); // exactly as on master
+    expect(after.every((i) => i.status === "SENT")).toBe(true);
+    expect(money(after)).toEqual(moneyBefore); // no money field moved
+  }, 120_000);
+
+  it("(11) R-2543: a label no rule reads (Due on receipt, Net 0, NET 7) never overrides the stored due date at finalize: it keeps its typed gap", async () => {
+    for (const label of ["Due on receipt", "Net 0", "NET 7"]) {
+      const t = await seed();
+      const { prisma } = h;
+      const key = `if1s7a-${randomUUID()}`;
+      await t.draft(key);
+      const [order] = await t.orders(key);
+      const day = (offset: number) => {
+        const d = new Date();
+        d.setUTCHours(0, 0, 0, 0);
+        d.setUTCDate(d.getUTCDate() + offset);
+        return d;
+      };
+      const dayStr = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+      // saved 20 days ago with a due date typed 8 days later; the stored label is one termDays cannot read
+      await prisma.invoice.updateMany({
+        where: { orderId: order.id },
+        data: { issueDate: day(-20), dueDate: day(-12), paymentTermsLabel: label },
+      });
+
+      await t.finalize(key);
+
+      const after = await t.invoicesOf(order.id);
+      expect(after.length).toBeGreaterThan(0);
+      for (const inv of after) {
+        const issued = dayStr(inv.issueDate)!;
+        expect([dayStr(day(0)), dayStr(new Date())]).toContain(issued); // onto the finalize day
+        expect(dayStr(inv.dueDate)).toBe(dayStr(new Date(+inv.issueDate! + 8 * 86_400_000))); // the 8-day gap, not Net 30
+      }
+    }
+  }, 240_000);
 });
