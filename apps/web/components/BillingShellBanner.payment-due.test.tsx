@@ -130,6 +130,37 @@ describe("BillingShellBanner - payment due slot", () => {
     expect(screen.queryByTestId("subscription-strip")).toBeNull();
   });
 
+  it("failed renewal offers a Pay link to the owed invoice's hosted page (W-1812)", async () => {
+    const open = jest.spyOn(window, "open").mockImplementation(() => null);
+    const url = "https://invoice.stripe.com/i/acct_test/test_1";
+    renderWithProviders(
+      <BillingShellBanner
+        scope="acme"
+        view={view(2, { payNowUrl: url })}
+        userRole="TENANT_ADMIN"
+      />,
+    );
+    const pay = await screen.findByRole("button", { name: /^Pay / });
+    pay.click();
+    expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+    open.mockRestore();
+  });
+
+  it("failed renewal shows no Pay link without a hosted page, or for staff (W-1812)", async () => {
+    const url = "https://invoice.stripe.com/i/acct_test/test_1";
+    const { unmount } = renderWithProviders(
+      <BillingShellBanner scope="acme" view={view(2)} userRole="TENANT_ADMIN" />,
+    );
+    await screen.findByTestId("payment-due-banner");
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+    unmount();
+    renderWithProviders(
+      <BillingShellBanner scope="acme" view={view(2, { payNowUrl: url })} userRole="OPERATOR" />,
+    );
+    await screen.findByTestId("payment-due-banner");
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+  });
+
   it("failed renewal replaces the overdue strip (pause not enforced)", () => {
     renderWithProviders(
       <BillingShellBanner

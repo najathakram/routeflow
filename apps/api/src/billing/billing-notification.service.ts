@@ -22,6 +22,7 @@ import {
   RfInvoiceEmailInput,
   RfInvoiceEmailKind,
   billingSettingsUrl,
+  paymentNoticeUrl,
 } from "./billing-notification.templates";
 import {
   type PaymentNotice,
@@ -213,7 +214,7 @@ export class BillingNotificationService {
     facts: PaymentNoticeFacts,
   ): Promise<RfInvoiceDeliveryResult> {
     const { milestone, key } = noticeClaim(notice, facts);
-    const billingUrl = billingSettingsUrl();
+    const billingUrl = paymentNoticeUrl();
     const { zone } = await resolveZone(this.prisma, { tenantId });
     // R-596 F3: worded as a reminder only when the first email's claim exists (a first contact inside the 72 h is not one)
     const first = noticeClaim({ ...notice, reminder: false }, facts);

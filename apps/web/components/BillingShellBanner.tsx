@@ -169,6 +169,7 @@ export function BillingShellBanner({
           role={role}
           view={view}
           dismiss={state.dismiss}
+          payAction={state.cardPay}
           hideBillingLink={onBillingPage}
         />
       );
