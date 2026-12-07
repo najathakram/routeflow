@@ -49,13 +49,14 @@ beforeEach(() => {
 describe("PoReconciliation", () => {
   it("renders the variance and the totals row with exact values", () => {
     render(<PoReconciliation poId="po1" nameById={names} />);
-    const row = screen.getByRole("row", { name: /Widget/ });
+    const row = screen.getByRole("row", { name: /^Widget/ });
     expect(within(row).getByText("+20")).toBeInTheDocument();
     expect(within(row).getByText("+$220.00")).toBeInTheDocument();
     expect(within(row).getByText("Over-billed")).toBeInTheDocument();
     const notOn = screen.getAllByRole("row", { name: /Not on PO/ });
     expect(notOn).toHaveLength(2);
-    expect(within(notOn[0]).getAllByText("$15.50")).toHaveLength(2);
+    expect(within(notOn[0]).getByText("$15.50")).toBeInTheDocument();
+    expect(within(notOn[0]).getByText("+$15.50")).toBeInTheDocument();
     expect(within(notOn[1]).getByText(/Widget/)).toBeInTheDocument();
     expect(within(notOn[1]).getAllByText("$4.25")).toHaveLength(1);
     expect(within(notOn[1]).getByText("+$4.25")).toBeInTheDocument();
@@ -89,7 +90,7 @@ describe("PoReconciliation", () => {
     r.rows[0].variance = { ...qv(0, 0.01), valueWithinCent: true, qtyMatched: true };
     queryState = { data: r, isError: false };
     render(<PoReconciliation poId="po1" nameById={names} />);
-    const row = screen.getByRole("row", { name: /Widget/ });
+    const row = screen.getByRole("row", { name: /^Widget/ });
     expect(within(row).queryByText(/billed/i)).toBeNull();
     expect(within(row).queryByText(/\$0\.01/)).toBeNull();
   });
