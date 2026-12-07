@@ -1231,6 +1231,8 @@ export class EmailService {
     hideTerms?: boolean;
     /** W-1486: the tenant's `invoice.footerText`, plain text closing the invoice email (escaped); absent or blank = nothing. */
     footerText?: string;
+    /** W-1486: the tenant's `invoice.hideDueTerms`: true leaves the Due Date and Terms rows out of the invoice email (never the deposit schedule, never a reminder). */
+    hideDueTerms?: boolean;
     /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
     depositAmount?: number | null;
     depositDueDate?: string | null;
@@ -2170,6 +2172,7 @@ export class EmailService {
       hideTerms?: boolean;
       /** W-1486: see sendInvoice's doc. */
       footerText?: string;
+      hideDueTerms?: boolean;
       /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
       depositAmount?: number | null;
       depositDueDate?: string | null;
@@ -2272,6 +2275,7 @@ export class EmailService {
     const footSpan = showPerPiece ? 4 : 3;
     // R6a: a switch drops its line only (never a figure); a reminder exists to ask for the balance, so it ignores both.
     const dropPaid = !!params.hideAmountPaid && !params.isReminder;
+    const hideDueLines = !!params.hideTerms || (!!params.hideDueTerms && !params.isReminder); // W-1486: the two rows only
     const dropBalance = !!params.hideBalanceDue && !params.isReminder;
     const footerText = params.isReminder ? "" : (params.footerText ?? "").trim(); // W-1486: the invoice email only
     const amountPaidRow =
@@ -2365,7 +2369,7 @@ export class EmailService {
               <td style="font-size:13px;color:#1D2A3D;text-align:right;padding-top:6px;">${escapeHtml(params.issueDate)}</td>
             </tr>
             ${
-              params.hideTerms
+              hideDueLines
                 ? ""
                 : `<tr>
               <td style="font-size:13px;color:#6b7280;padding-top:6px;">Due Date</td>
@@ -2373,7 +2377,7 @@ export class EmailService {
             </tr>`
             }
             ${
-              params.paymentTermsLabel && !params.hideTerms
+              params.paymentTermsLabel && !hideDueLines
                 ? `<tr>
               <td style="font-size:13px;color:#6b7280;padding-top:6px;">Terms</td>
               <td style="font-size:13px;color:#1D2A3D;text-align:right;padding-top:6px;">${escapeHtml(params.paymentTermsLabel)}</td>
@@ -2440,8 +2444,8 @@ export class EmailService {
       [
         `Invoice No. ${params.invoiceNumber}`,
         `Issue Date: ${params.issueDate}`,
-        params.hideTerms ? null : `Due Date: ${params.dueDate}`,
-        params.paymentTermsLabel && !params.hideTerms ? `Terms: ${params.paymentTermsLabel}` : null,
+        hideDueLines ? null : `Due Date: ${params.dueDate}`,
+        params.paymentTermsLabel && !hideDueLines ? `Terms: ${params.paymentTermsLabel}` : null,
       ]
         .filter(Boolean)
         .join("\n"),

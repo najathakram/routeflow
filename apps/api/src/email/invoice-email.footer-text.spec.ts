@@ -64,3 +64,19 @@ describe("invoice e-mail footer text (W-1486 PR-B+C)", () => {
     expect(build({ footerText: "   " })).toEqual(base);
   });
 });
+
+describe("invoice e-mail hideDueTerms (W-1486)", () => {
+  const dep = { depositAmount: 3, depositDueDate: "Oct 7, 2026", paymentTermsLabel: "Net 30" };
+  it("drops the Due Date and Terms rows but keeps the deposit schedule", () => {
+    const { html, text } = build({ ...dep, hideDueTerms: true });
+    for (const body of [html, text]) {
+      expect(body).not.toMatch(/Due Date/);
+      expect(body).not.toMatch(/Terms/);
+      expect(body).toContain("Remainder due by Nov 6, 2026");
+    }
+  });
+  it("off keeps both rows; a reminder ignores it", () => {
+    expect(build({ ...dep }).html).toMatch(/Due Date/);
+    expect(build({ ...dep, hideDueTerms: true, isReminder: true }).html).toMatch(/Due Date/);
+  });
+});

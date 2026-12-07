@@ -20,6 +20,7 @@ import {
 } from "./invoice-pdf-item";
 import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicates";
 import { pdfTermsView } from "./invoice-pdf-terms";
+import { PdfHowToPay } from "../common/pdf-how-to-pay";
 import type { HowToPayRow } from "../system-config/how-to-pay";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { planPdfSections } from "./invoice-pdf-sections";
@@ -255,15 +256,6 @@ function darken(hex: string, factor = 0.55): string {
   const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * factor));
   const toHex = (v: number) => v.toString(16).padStart(2, "0");
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-}
-
-// W-1486: loaded only when an invoice has rows to print, so the template's own spec loaders (which compile this file
-// alone and cannot resolve a .tsx neighbour) are untouched. The block itself is the one shared PdfHowToPay.
-function HowToPay(props: { rows: HowToPayRow[]; color: string }) {
-  const mod: typeof import("../common/pdf-how-to-pay") =
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("../common/pdf-how-to-pay");
-  return mod.PdfHowToPay(props);
 }
 
 function buildStyles(primary: string, navy: string) {
@@ -1125,7 +1117,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
           </View>
         ) : null}
 
-        {invoice.howToPay?.length ? <HowToPay rows={invoice.howToPay} color={navy} /> : null}
+        <PdfHowToPay rows={invoice.howToPay} color={navy} />
 
         {/* Footer */}
         {invoice.footerText?.trim() ? (
