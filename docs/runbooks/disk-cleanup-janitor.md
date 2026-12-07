@@ -69,6 +69,10 @@ every tree); HEAD or the index moved in the last 24 hours (the janitor's one idl
 `RECENT_ACTIVITY_HOURS`) or is unknown; any `node_modules` path cannot be read; or the rename probe
 finds it in use. One failed tree is reported and the next still runs; the exit code is 1 if any failed.
 
+### Build and test output (`--caches`, `--nightly`)
+
+`node scripts/janitor.mjs --caches [--paths <file>] [--sizes] [--log <file>] [--apply]` runs the `--modules-only` engine (same refusals, same 24 h idle rule, same rename probe) over every session tree under the wt root, or the listed ones, and clears `apps/*/.next`, `apps/*/dist`, `packages/*/dist`, `apps/web/test-results`, `apps/web/playwright-report`, `coverage` and `.turbo`. A link or junction is never followed, a directory holding a tracked file is skipped, and the main checkout is never touched. Without `--apply` it only reports; `--log` appends one tab-separated line (time, `would-clear` or `clear`, path, bytes) per directory. `--nightly [--log <file>] [--apply]` is `--caches` then `--modules-only` over the same idle trees, ending with one `nightly: free space X GB before, Y GB after` line.
+
 ### The desk's prune queue (`--from-queue <file>`, job `tree-prune`)
 
 Owner boxes 3 and 4 of 2026-12-02 (hygiene program step 9, B2). After each CONFIRMED squash the merge desk appends one line to `~/.routeflow/fleet/prune-queue.jsonl`: `machine`, `pr`, `headRef`, `headSha`, `mergeCommit`, `at`. The 15-minute job `tree-prune` (`scripts/fleet/prune-queue.mjs run`) hands the file to `janitor --from-queue`.

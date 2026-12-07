@@ -94,6 +94,15 @@
 //                                               Known limit: on macOS/Linux a rename never fails for a held
 //                                               cwd, so only the `lsof` cwd list and the idle window guard there.
 //
+//   node scripts/janitor.mjs --caches [--paths <file>] [--sizes] [--log <file>] [--apply]   in the session trees
+//                                               under the wt root (or the listed ones), idle as --modules-only
+//                                               (24h; same refusals), clear apps/*/.next, apps/*/dist,
+//                                               packages/*/dist, apps/web/test-results, apps/web/playwright-report,
+//                                               coverage and .turbo. Never a link, a tracked file or the main
+//                                               checkout. Report-only without --apply; --log appends path + bytes.
+//   node scripts/janitor.mjs --nightly [--log <file>] [--apply]   --caches then --modules-only over every idle
+//                                               session tree, ending with one line of free GB before and after.
+//
 // Preflight threshold guidance (enforced for installs by heavy-slot (install class) and install-guard):
 //   > 10 GB  normal — proceed with anything
 //   6-10 GB  reclaim (this tool, report-only or --apply) BEFORE an npm ci
@@ -101,6 +110,7 @@
 //   < 3 GB   stop everything and alert a human
 import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -117,7 +127,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:p
 import { pathToFileURL } from "node:url";
 import { entryProblem, machineName } from "./fleet/prune-queue.mjs";
 import { censusLine, installCensus } from "./lib/wt-install-census.mjs";
-import { wtRootFor } from "./lib/wt-root.mjs";
+import { wtRootFor, wtTreeOf } from "./lib/wt-root.mjs";
 
 export const PROTECTED_WORKTREE_NAMES = new Set(["rf-migrate", "rf-crm-cloud"]);
 export const PROTECTED_BRANCHES = new Set(["master", "main"]);
@@ -244,10 +254,11 @@ export function deleteRefusal({
   if (within(targetReal, mainReal) && !allowedInMainReal.some((root) => within(targetReal, root))) {
     return "target resolves inside the main checkout, outside .claude/worktrees and local-assets";
   }
-  if (kind === "node_modules") {
-    if (!worktreeReal) return "node_modules target without a known worktree";
-    if (worktreeReal === mainReal) return "node_modules of the main checkout";
-    if (!within(targetReal, worktreeReal)) return "node_modules resolves outside its own worktree";
+  if (kind === "node_modules" || kind === "cache") {
+    // `cache` is a --caches build/test output dir: the same containment rule as node_modules.
+    if (!worktreeReal) return `${kind} target without a known worktree`;
+    if (worktreeReal === mainReal) return `${kind} of the main checkout`;
+    if (!within(targetReal, worktreeReal)) return `${kind} resolves outside its own worktree`;
   }
   return null;
 }
@@ -2976,12 +2987,15 @@ export function planModulesOnlyTree(listed, mainCheckoutPath, ops, caseInsensiti
  * proven gone first, never followed), then must be gone. Every dir is tried; any failure throws once
  * at the end, so one stuck dir never hides the others. Returns the number of dirs removed.
  */
-export function removeModulesOnlyTree(tree, { refuseDelete: refuse, removeTree, exists }) {
+export function removeModulesOnlyTree(
+  tree,
+  { refuseDelete: refuse, removeTree, exists, kind = "node_modules" },
+) {
   const errors = [];
   let removed = 0;
   for (const dir of tree.dirs) {
     try {
-      const why = refuse(dir, { kind: "node_modules", worktreePath: tree.path });
+      const why = refuse(dir, { kind, worktreePath: tree.path });
       if (why) throw new Error(`REFUSED ${dir}: ${why}`);
       removeTree(dir);
       if (exists(dir)) throw new Error(`${dir} survived its removal`);
@@ -3004,7 +3018,13 @@ const gbOf = (bytes) => bytes / 1024 ** 3;
 export function runModulesOnly(
   paths,
   { repoRoot, mainCheckoutPath },
-  { apply = false, sizes = false, idleHours = RECENT_ACTIVITY_HOURS, io = {} } = {},
+  {
+    apply = false,
+    sizes = false,
+    idleHours = RECENT_ACTIVITY_HOURS,
+    what = "node_modules",
+    io = {},
+  } = {},
 ) {
   if (!(idleHours >= MIN_MODULES_IDLE_HOURS)) {
     throw new Error(`--idle-hours must be at least ${MIN_MODULES_IDLE_HOURS}`);
@@ -3049,6 +3069,7 @@ export function runModulesOnly(
         refuseDelete: (target, opts) => refuseDelete(target, resolveRepoContext(), opts),
         removeTree: (d) => safeRemoveTree(d),
         exists: pathPresent,
+        kind: what === "node_modules" ? "node_modules" : "cache",
       }));
   const freeGb = io.freeGb ?? getFreeSpaceGb;
   const probe = (p) => probeTreeInUse(p, io.rename ? { rename: io.rename } : {}); // io.rename: tests only
@@ -3090,7 +3111,7 @@ export function runModulesOnly(
     const tree = planned.tree;
     if (tree.dirs.length === 0) {
       log(
-        `${label} ${tree.name}: no real node_modules (${tree.links.length} link(s) left alone) (${secs()} s)`,
+        `${label} ${tree.name}: no real ${what} (${tree.links.length} link(s) left alone) (${secs()} s)`,
       );
       continue;
     }
@@ -3101,8 +3122,9 @@ export function runModulesOnly(
       summary.dirs += tree.dirs.length;
       summary.files += files;
       if (bytes != null) summary.bytes += bytes;
+      if (io.dirNote) for (const d of tree.dirs) io.dirNote(d, false);
       log(
-        `${label} ${tree.name}: would clear ${tree.dirs.length} node_modules dir(s), ${files} files${
+        `${label} ${tree.name}: would clear ${tree.dirs.length} ${what} dir(s), ${files} files${
           bytes == null ? "" : `, ${gbOf(bytes).toFixed(2)} GB`
         } (${secs()} s)`,
       );
@@ -3139,7 +3161,7 @@ export function runModulesOnly(
     }
   }
   log(
-    `\n${apply ? "Cleared" : "Would clear"} node_modules in ${summary.trees} tree(s) (${summary.dirs} dir(s)): ` +
+    `\n${apply ? "Cleared" : "Would clear"} ${what} in ${summary.trees} tree(s) (${summary.dirs} dir(s)): ` +
       `${apply ? `${gbOf(summary.bytes).toFixed(1)} GB freed` : sizes ? `${gbOf(summary.bytes).toFixed(1)} GB` : `${summary.files} files (add --sizes for GB: slow)`}. ` +
       `Refused ${summary.refused.length}. ${apply ? `Failed ${summary.failed.length}. ` : ""}` +
       `Total ${((clock() - t0) / 1000).toFixed(0)} s.`,
@@ -3147,6 +3169,135 @@ export function runModulesOnly(
   if (apply) log(`free space: ${freeBefore.toFixed(1)} GB before, ${freeGb().toFixed(1)} GB after`);
   else log("Report-only run (pass --apply to clear). Nothing was changed.");
   return summary;
+}
+
+// ---------------------------------------------------------------------------
+// --caches / --nightly (owner 2026-12-07): regenerable build and test output in IDLE session trees.
+// Same engine as --modules-only (runModulesOnly): the same refusals (main checkout, protected, locked, links
+// in, running process, HEAD/index idle 24h, rename probe), report-only unless --apply. Only the dirs differ.
+// ---------------------------------------------------------------------------
+
+/** Per-workspace output dirs: [group, dir name] pairs under apps/* and packages/*. */
+const CACHE_WORKSPACE_DIRS = [
+  ["apps", ".next"],
+  ["apps", "dist"],
+  ["packages", "dist"],
+];
+/** Fixed paths relative to a tree root. */
+const CACHE_FIXED_DIRS = [
+  "apps/web/test-results",
+  "apps/web/playwright-report",
+  "coverage",
+  ".turbo",
+];
+
+/** True when git tracks anything at `rel` in `tree`; a git failure counts as tracked (fail closed). */
+export function isTrackedPath(tree, rel, run = trySh) {
+  const out = run("git", ["-C", tree, "ls-files", "--", rel]);
+  return out == null || out.trim() !== "";
+}
+
+/**
+ * The cache dirs of one tree, split like findModulesDirs: REAL directories (to remove), links (left alone, a
+ * junction or symlink is never followed) and `unknown` (an unreadable path refuses the tree). A dir holding any
+ * tracked file is skipped: tracked files are never touched.
+ */
+export function findCacheDirs(
+  tree,
+  { lstat = lstatSync, readdir = readdirSync, isTracked = isTrackedPath } = {},
+) {
+  const candidates = CACHE_FIXED_DIRS.map((rel) => rel);
+  const unknown = [];
+  for (const group of ["apps", "packages"]) {
+    let names;
+    try {
+      names = readdir(join(tree, group));
+    } catch (e) {
+      if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR")
+        unknown.push(`${join(tree, group)}: ${e?.code}`);
+      continue;
+    }
+    for (const [g, dirName] of CACHE_WORKSPACE_DIRS) {
+      if (g === group) for (const n of names) candidates.push(`${group}/${n}/${dirName}`);
+    }
+  }
+  const dirs = [];
+  const links = [];
+  for (const rel of [...new Set(candidates)]) {
+    const full = join(tree, ...rel.split("/"));
+    let st;
+    try {
+      st = lstat(full);
+    } catch (e) {
+      if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR") unknown.push(`${full}: ${e?.code}`);
+      continue;
+    }
+    if (st.isSymbolicLink()) links.push(full);
+    else if (st.isDirectory() && !isTracked(tree, rel)) dirs.push(full);
+  }
+  return { dirs, links, unknown };
+}
+
+/** The registered worktrees under the wt root (never the main checkout). */
+export function sessionTreePaths(worktrees, wtRoot) {
+  return worktrees.filter((w) => wtTreeOf(w.path, wtRoot) !== null).map((w) => w.path);
+}
+
+/** A `--log` writer: one tab-separated line per path and its bytes. Appends; never throws away earlier lines. */
+export function makePathLog(file, append = appendFileSync) {
+  return (verb, path, bytes) =>
+    append(file, `${new Date().toISOString()}\t${verb}\t${path}\t${bytes}\n`);
+}
+
+/** --caches: runModulesOnly over cache dirs. `opts.logFile` records each path and size; `io` is for tests. */
+export function runCaches(
+  paths,
+  ctx,
+  { apply = false, sizes = false, logFile = null, io = {} } = {},
+) {
+  const writeLog = logFile ? makePathLog(logFile, io.appendLog) : null;
+  const size = io.dirSize ?? ((d) => treeSizeBytes(d));
+  const tracked = io.isTracked ?? isTrackedPath;
+  const removeDir = io.removeDir ?? ((d) => safeRemoveTree(d));
+  const refuse = io.refuseDelete ?? ((target, o) => refuseDelete(target, resolveRepoContext(), o));
+  return runModulesOnly(paths, ctx, {
+    apply,
+    sizes,
+    what: "cache",
+    io: {
+      ...io,
+      findDirs: io.findDirs ?? ((tree) => findCacheDirs(tree, { isTracked: tracked })),
+      dirNote: writeLog ? (d) => writeLog("would-clear", d, size(d)) : undefined,
+      removeTree: (tree) =>
+        removeModulesOnlyTree(tree, {
+          refuseDelete: refuse,
+          removeTree: (d) => {
+            if (writeLog) writeLog("clear", d, size(d));
+            removeDir(d);
+          },
+          exists: io.exists ?? pathPresent,
+          kind: "cache",
+        }),
+    },
+  });
+}
+
+/**
+ * --nightly: caches, then node_modules, both over the idle session trees, then one summary line of free GB
+ * before and after (report-only runs change nothing, so the two numbers match).
+ */
+export function runNightly(paths, ctx, { apply = false, logFile = null, io = {} } = {}) {
+  const freeGb = io.freeGb ?? getFreeSpaceGb;
+  const say = io.log ?? ((m) => console.log(m));
+  const before = freeGb();
+  // io is shared (worktree list, clock, probes); io.cacheIo / io.modulesIo add what only one phase takes (tests).
+  const caches = runCaches(paths, ctx, { apply, logFile, io: { ...io, ...io.cacheIo } });
+  const modules = runModulesOnly(paths, ctx, { apply, io: { ...io, ...io.modulesIo } });
+  const after = freeGb();
+  say(
+    `nightly: free space ${before.toFixed(1)} GB before, ${after.toFixed(1)} GB after${apply ? "" : " (report-only)"}`,
+  );
+  return { caches, modules, before, after };
 }
 
 // ---------------------------------------------------------------------------
@@ -3162,6 +3313,8 @@ const FLAGS_PLAIN = new Set([
   "--apply",
   "--worktrees-only",
   "--modules-only",
+  "--caches",
+  "--nightly",
   "--sizes",
   "--report-unlisted",
   "--stale-branches",
@@ -3173,6 +3326,7 @@ const FLAGS_WITH_VALUE = new Set([
   "--only",
   "--idle-hours",
   "--from-queue",
+  "--log",
 ]);
 const FLAGS_NUMERIC = new Set(["--target", "--preflight"]);
 
@@ -3279,6 +3433,10 @@ function main() {
     process.exit(2);
   }
 
+  if (argv.includes("--log") && !argv.includes("--caches") && !argv.includes("--nightly")) {
+    console.error("janitor: --log only works with --caches or --nightly");
+    process.exit(2);
+  }
   const apply = argv.includes("--apply");
   const worktreesOnly = argv.includes("--worktrees-only");
   const queueFile = flagValue(argv, "--from-queue", null);
@@ -3321,6 +3479,27 @@ function main() {
       return;
     }
     paths = q.paths;
+  }
+  if (argv.includes("--caches") || argv.includes("--nightly")) {
+    const nightly = argv.includes("--nightly");
+    const clash = ["--only", "--modules-only", "--worktrees-only", "--from-queue", "--allow-list"]
+      .concat(nightly ? ["--caches", "--paths", "--idle-hours"] : [])
+      .find((f) => argv.includes(f));
+    if (clash) {
+      console.error(
+        `janitor: ${nightly ? "--nightly" : "--caches"} cannot be combined with ${clash}`,
+      );
+      process.exit(2);
+    }
+    const logFile = flagValue(argv, "--log", null);
+    const targets = paths ?? sessionTreePaths(listWorktrees(repoRoot), wtRootFor({ repoRoot }));
+    const ctx = { repoRoot, mainCheckoutPath };
+    const res = nightly
+      ? runNightly(targets, ctx, { apply, logFile })
+      : runCaches(targets, ctx, { apply, sizes: argv.includes("--sizes"), logFile });
+    const runs = nightly ? [res.caches, res.modules] : [res];
+    if (runs.some((r) => r.failed.length || r.stopped)) process.exit(1);
+    return;
   }
   if (argv.includes("--modules-only")) {
     if (!paths) {
