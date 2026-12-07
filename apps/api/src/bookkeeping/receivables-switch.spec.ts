@@ -224,6 +224,7 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
         [
           "buckets",
           "byCustomer",
+          "customerRows",
           "deliveredInvoices",
           "deliveredNotInvoiced",
           "depositOverdue",
@@ -263,6 +264,16 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
       expect(report.byCustomer).toEqual({
         c1: { owed: 100, overdue: 100, deliveredNotInvoiced: 50, openBalance: 150 },
       });
+      // W-1503 R2w: the Summary's rows are the reader's, with the delivered draft in no bucket
+      expect(report.customerRows).toEqual([
+        {
+          customerId: "c1",
+          businessName: "Acme Deli",
+          buckets: { days31_60: 100 },
+          owed: 100,
+          depositOverdue: true,
+        },
+      ]);
     });
 
     it("finance dashboard arAging", async () => {

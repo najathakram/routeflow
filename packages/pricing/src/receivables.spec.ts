@@ -121,6 +121,22 @@ describe("summarizeReceivables (sections 3 and 4)", () => {
       otherDrafts: { count: 0, total: 0 },
       byBucket: { current: 0, b1: 0, b2: 0, b3: 0, b4: 0 },
       byCustomer: {},
+      byCustomerBucket: {},
     });
+  });
+
+  it("W-1503 R2w: byCustomerBucket sums each customer's owed per bucket in cents, never delivered or drafts", () => {
+    const s = summarizeReceivables([
+      owed("acme-1", 0.1, "current"),
+      owed("acme-1", 0.2, "current"),
+      owed("acme-1", 5, "b2"),
+      owed("acme-2", 7.25, "b1"),
+      { customerId: "acme-2", kind: "DELIVERED_NOT_INVOICED", balance: 9, bucket: null },
+    ]);
+    expect(s.byCustomerBucket).toEqual({
+      "acme-1": { current: 0.3, b2: 5 },
+      "acme-2": { b1: 7.25 },
+    });
+    expect(s.byCustomerBucket["acme-1"].current).toBe(0.3);
   });
 });

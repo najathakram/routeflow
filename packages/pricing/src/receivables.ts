@@ -67,6 +67,8 @@ export interface ReceivablesSummary extends ReceivablesTotals {
   otherDrafts: { count: number; total: number };
   byBucket: Record<AgingBucket, number>;
   byCustomer: Record<string, ReceivablesTotals>;
+  /** W-1503 R2w: each customer's owed balance per aging bucket (a bucket with nothing owed is absent). */
+  byCustomerBucket: Record<string, Partial<Record<AgingBucket, number>>>;
 }
 
 interface CentsTotals {
@@ -93,6 +95,7 @@ export function summarizeReceivables(rows: readonly ReceivableMoneyRow[]): Recei
     number
   >;
   const customers = new Map<string, CentsTotals>();
+  const customerBuckets = new Map<string, Partial<Record<AgingBucket, number>>>();
   const other = { count: 0, cents: 0 };
 
   for (const row of rows) {
@@ -119,6 +122,9 @@ export function summarizeReceivables(rows: readonly ReceivableMoneyRow[]): Recei
     all.owed += cents;
     mine.owed += cents;
     buckets[bucket] += cents;
+    const mineByBucket = customerBuckets.get(row.customerId) ?? {};
+    customerBuckets.set(row.customerId, mineByBucket);
+    mineByBucket[bucket] = (mineByBucket[bucket] ?? 0) + cents;
     if (bucket !== "current") {
       all.overdue += cents;
       mine.overdue += cents;
@@ -133,5 +139,11 @@ export function summarizeReceivables(rows: readonly ReceivableMoneyRow[]): Recei
       number
     >,
     byCustomer: Object.fromEntries([...customers].map(([id, c]) => [id, toTotals(c)])),
+    byCustomerBucket: Object.fromEntries(
+      [...customerBuckets].map(([id, b]) => [
+        id,
+        Object.fromEntries(Object.entries(b).map(([k, v]) => [k, fromCents(v as number)])),
+      ]),
+    ),
   };
 }

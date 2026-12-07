@@ -67,6 +67,9 @@ const arAging = (total: number, name = "Acme Co") => ({
       },
     ],
   },
+  customerRows: [
+    { customerId: "c1", businessName: name, buckets: { current: total }, owed: total },
+  ],
   totals: { current: total, total },
   toCollectByCustomer: [],
 });

@@ -40,6 +40,9 @@ jest.mock("@/lib/api/finance", () => ({
           },
         ],
       },
+      customerRows: [
+        { customerId: "c1", businessName: "Acme Co", buckets: { current: 1000 }, owed: 1000 },
+      ],
       totals: { current: 1000, total: 1000 },
       toCollectByCustomer: [],
     },

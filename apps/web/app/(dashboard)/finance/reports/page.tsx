@@ -58,7 +58,7 @@ import {
 import { Badge, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
-import { depositOverdueLine, groupArAgingByCustomer, toCollectLookup } from "@/lib/ar-aging-rows";
+import { agingCustomerRows, depositOverdueLine, toCollectLookup } from "@/lib/ar-aging-rows";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import {
   receivableSummaryBalanceTotal,
@@ -258,7 +258,6 @@ function ArAgingReport({
   const [interval, setInterval] = React.useState<15 | 30 | 60>(30);
   const { data, isLoading, isError, refetch } = useArAgingInvoices(interval);
   if (isError) return <ErrorState onRetry={() => refetch()} />;
-  const buckets = data?.buckets ?? {};
   const totals = data?.totals ?? { total: 0 };
   const colDefs = [
     { key: "current", label: "Current" },
@@ -270,9 +269,8 @@ function ArAgingReport({
     },
     { key: `days${interval * 3}plus`, label: `${interval * 3 + 1}+ days` },
   ];
-  // #1529 (SA-517 PR-B): the same per-customer sums, plus a marker when any invoice carries an
-  // overdue deposit; the buckets and totals are unchanged.
-  const customerMap = groupArAgingByCustomer(buckets);
+  // W-1503 R2w: the per-customer sums are the server's (one receivables reader); #1529's deposit marker rides along.
+  const customerMap = agingCustomerRows(data?.customerRows);
   const toCollect = toCollectLookup(data?.toCollectByCustomer); // SA-1026: the server's sums, never re-derived here
   const depositLine = depositOverdueLine(data?.depositOverdue, fmt);
 
@@ -325,7 +323,6 @@ function ArAgingReport({
             </tr>
           ) : (
             Object.entries(customerMap).map(([customerId, c]) => {
-              const rowTotal = colDefs.reduce((s, col) => s + (c.buckets[col.key] ?? 0), 0);
               return (
                 <tr
                   key={customerId}
@@ -348,7 +345,7 @@ function ArAgingReport({
                     </td>
                   ))}
                   <td className="px-4 py-2.5 text-right font-semibold text-navy">
-                    <OpenBalanceButton customerId={customerId}>{fmt(rowTotal)}</OpenBalanceButton>
+                    <OpenBalanceButton customerId={customerId}>{fmt(c.owed)}</OpenBalanceButton>
                   </td>
                   <td className="px-4 py-2.5 text-right text-navy" data-testid="ar-to-collect">
                     {toCollect[customerId] ? fmt(toCollect[customerId].balance) : "\u2014"}

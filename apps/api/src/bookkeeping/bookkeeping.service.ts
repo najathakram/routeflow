@@ -1694,6 +1694,26 @@ export class BookkeepingService implements OnModuleInit {
       }
     }
 
+    // W-1503 R2w: the Summary's per-customer rows come from the reader (`byCustomerBucket`, `byCustomer`), so no client
+    // sums invoice balances. The deposit marker is a flag on the rows, never an amount.
+    const depositCustomers = new Set(
+      rows.filter((r) => r.kind === "OWED" && r.depositOverdue).map((r) => r.customerId),
+    );
+    const customerRows = Object.entries(summary.byCustomerBucket).map(
+      ([customerId, perBucket]) => ({
+        customerId,
+        businessName: names.get(customerId) ?? "",
+        buckets: Object.fromEntries(
+          AGING_BUCKETS.filter((b) => perBucket[b] !== undefined).map((b) => [
+            keyOf[b],
+            perBucket[b] as number,
+          ]),
+        ),
+        owed: summary.byCustomer[customerId]?.owed ?? 0,
+        depositOverdue: depositCustomers.has(customerId),
+      }),
+    );
+
     // #1529: `depositOverdue` is its own top-level key, never a `totals` key (totals stay the owed buckets, the finance
     // dashboard's aging to the cent). SA-1026: the To collect column, per customer (staff only).
     return {
@@ -1705,6 +1725,7 @@ export class BookkeepingService implements OnModuleInit {
       deliveredNotInvoiced: summary.deliveredNotInvoiced,
       deliveredInvoices,
       byCustomer: summary.byCustomer,
+      customerRows,
     };
   }
 

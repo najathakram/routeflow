@@ -32,6 +32,15 @@ export interface FinanceDashboard {
   };
 }
 
+/** W-1503 R2w: one Summary row from the API's receivables reader (amounts are the server's, never summed in the browser). */
+export interface ArAgingCustomerRowWire {
+  customerId: string;
+  businessName: string;
+  buckets: Record<string, number>;
+  owed: number;
+  depositOverdue?: boolean;
+}
+
 export interface ArAgingBucket {
   id: string;
   invoiceNumber: string;
@@ -134,6 +143,8 @@ export function useArAgingInvoices(intervalDays?: number) {
     };
     /** #1529: overdue deposits, never a totals key (the buckets already hold those balances). */
     depositOverdue?: { count: number; outstanding: number };
+    /** W-1503 R2w: the Summary's per-customer rows from the one reader (absent from an older server). */
+    customerRows?: ArAgingCustomerRowWire[];
     /** SA-1026 A-G11: per customer, how many invoices read To collect and their summed balance (absent from an older server). */
     toCollectByCustomer?: {
       customerId: string;

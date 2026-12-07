@@ -62,6 +62,10 @@ beforeEach(() => {
     buckets: {
       current: [bucketRow("i1", "c1", "Acme Co", 1000), bucketRow("i2", "c2", "Beta Co", 500)],
     },
+    customerRows: [
+      { customerId: "c1", businessName: "Acme Co", buckets: { current: 1000 }, owed: 1000 },
+      { customerId: "c2", businessName: "Beta Co", buckets: { current: 500 }, owed: 500 },
+    ],
     totals: { current: 1500, total: 1500 },
     toCollectByCustomer: [{ customerId: "c1", businessName: "Acme Co", count: 1, balance: 1000 }],
   };
