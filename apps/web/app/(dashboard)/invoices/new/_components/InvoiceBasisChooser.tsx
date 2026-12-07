@@ -3,7 +3,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronRight, FileText, Receipt, ShoppingCart } from "lucide-react";
-import { useInvoiceStartMode } from "@/lib/api/invoice-start-mode";
+import { useToast } from "@routeflow/ui/web";
+import { isAccountAdmin } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
+import { useInvoiceStartMode, useSaveInvoiceStartMode } from "@/lib/api/invoice-start-mode";
 
 export type InvoiceBasis = "existing" | "newSale" | "standalone";
 
@@ -49,6 +52,20 @@ export function InvoiceBasisChooser({
       desc: "Add products now — delivered today, or billed before delivery.",
     },
   ];
+  const { toast } = useToast();
+  // I-214 RF-INV-02: an account admin on "Ask each time" is told the setting exists, and can turn it on here.
+  const isAdmin = isAccountAdmin(useAuth().user);
+  const startMode = useInvoiceStartMode().data;
+  const save = useSaveInvoiceStartMode();
+  const showHint = isAdmin && startMode === "chooser";
+  const turnOn = () =>
+    save.mutate("sale", {
+      onSuccess: () => {
+        toast({ variant: "success", title: "New invoice setting saved" });
+        onPick("newSale");
+      },
+      onError: () => toast({ variant: "error", title: "Couldn't save the New invoice setting" }),
+    });
   return (
     <div className="pb-24">
       <div className="mx-auto max-w-2xl space-y-5 p-6">
@@ -89,6 +106,22 @@ export function InvoiceBasisChooser({
           <Receipt className="h-4 w-4" />
           Other charge (a fee or correction with no order)
         </button>
+        {showHint && (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-surface-border pt-4 text-sm text-navy/70">
+            <span>Always start new invoices on the sale form?</span>
+            <button
+              type="button"
+              onClick={turnOn}
+              disabled={save.isPending}
+              className="font-medium text-brand-600 hover:underline disabled:opacity-50"
+            >
+              Turn on
+            </button>
+            <Link href="/settings#invoice-start-mode" className="hover:text-navy hover:underline">
+              Change in Settings
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );
