@@ -1,51 +1,91 @@
 import type { Prisma } from "@prisma/client";
 import { writeAuditEvent, type AuditEvent, type AuditTx } from "../audit/audit-event";
+import { auditActorOf } from "../audit/request-actor";
+import { stockLedgerFields } from "../audit/stock-ledger-fields";
+import { currentRequestRole } from "../tenant/impersonation-context";
 
 /**
- * W-1504 PR2 (SA-1504 cosign): the `stock.adjusted` row of a stock adjustment or a count accept. One row per applied
- * ADJUSTMENT movement, written with the caller's own transaction client after `applyStockMovements` (which holds the
- * product lock and stamps `stockAfter`), so the row commits or rolls back with the movement. The snapshot is stock only
- * (3 dp, the column's scale): never a cost or a value, the COST area owns those. A replay writes no movement and so no
- * row; a zero delta writes none.
+ * W-1504 PR2 (SA-1504 cosign): the `stock.adjusted` row of every ADJUSTMENT movement a person causes (stock adjust,
+ * count accept, stock-sync import, variant assign). One row per applied movement, written with the caller's own
+ * transaction client after `applyStockMovements` (which holds the product lock and stamps `stockAfter`), so the row
+ * commits or rolls back with the movement. Stock only, never a cost or a value (the COST area owns those). A replay
+ * writes no movement and so no row; a zero delta writes none. Before, after and reason come from `stockLedgerFields`,
+ * the same rule the History ledger line uses; the actor from `auditActorOf` (R-597), who also reads the request's
+ * support operator, so no caller passes one.
  */
-type Qty = Prisma.Decimal;
+type Qty = Prisma.Decimal | number;
 
-export type StockAdjustedInput = {
-  tenantId: string;
+/** What was planned for a movement: its signed pieces and why. Rows a zero delta dropped are skipped here too. */
+export type PlannedStockMove = {
+  quantity?: Qty;
+  reason?: string | null;
+  reasonNote?: string | null;
+};
+export type AppliedStockMove = {
+  id: string;
   productId: string;
-  movementId: string;
-  /** The signed pieces the movement moved. */
-  delta: Qty;
-  /** The counter the movement's update returned (null on a row the helper did not stamp). */
-  stockAfter: Qty | null;
-  reason: string | null;
-  reasonNote: string | null;
-  actor: { userId: string | null; impersonatedBy: string | null };
+  stockAfter: Prisma.Decimal | null;
 };
 
-const at3 = (v: Qty): number => Math.round(Number(v.toString()) * 1000) / 1000;
-
-/** The reason and its note joined as the ledger line shows them. */
-const reasonText = (reason: string | null, note: string | null): string | null =>
-  [reason, note?.trim()].filter((s) => !!s).join(": ") || null;
-
-export function stockAdjustedEvent(input: StockAdjustedInput & { stockAfter: Qty }): AuditEvent {
-  const after = at3(input.stockAfter);
+export function stockAdjustedEvent(input: {
+  tenantId: string;
+  planned: PlannedStockMove;
+  applied: AppliedStockMove;
+  performedById: string | null;
+  via?: "STAFF" | "IMPORT";
+}): AuditEvent {
+  const f = stockLedgerFields({
+    quantity: input.planned.quantity ?? null,
+    stockAfter: input.applied.stockAfter,
+    reason: input.planned.reason ?? null,
+    reasonNote: input.planned.reasonNote ?? null,
+  });
   return {
     tenantId: input.tenantId,
     action: "stock.adjusted",
-    entity: { type: "Product", id: input.productId },
-    actor: { ...input.actor, via: "STAFF" },
-    before: { stock: Math.round((after - at3(input.delta)) * 1000) / 1000 },
-    after: { stock: after },
-    reason: reasonText(input.reason, input.reasonNote),
-    refs: [{ type: "StockMovement", id: input.movementId }],
+    entity: { type: "Product", id: input.applied.productId },
+    actor: auditActorOf({ sub: input.performedById, role: currentRequestRole() }, input.via),
+    before: f.before,
+    after: f.after,
+    reason: f.reason,
+    refs: [{ type: "StockMovement", id: input.applied.id }],
   };
 }
 
-/** Writes the row; returns whether one was written (no `stockAfter` or a zero delta writes none). */
-export async function writeStockAdjusted(tx: AuditTx, input: StockAdjustedInput): Promise<boolean> {
-  if (input.stockAfter == null || input.delta.eq(0)) return false;
-  await writeAuditEvent(tx, stockAdjustedEvent({ ...input, stockAfter: input.stockAfter }));
-  return true;
+/**
+ * Writes one row per applied movement. `planned` is the movements' rows in input order; a zero quantity was dropped by
+ * `applyStockMovements`, so it is dropped here too, and what is left must pair one to one with `applied`.
+ */
+export async function writeStockAdjusted(
+  tx: AuditTx,
+  input: {
+    tenantId: string;
+    planned: readonly PlannedStockMove[];
+    applied: readonly AppliedStockMove[];
+    performedById: string | null;
+    via?: "STAFF" | "IMPORT";
+  },
+): Promise<number> {
+  const moved = input.planned.filter(
+    (p) => p.quantity == null || Number(p.quantity.toString()) !== 0,
+  );
+  if (moved.length !== input.applied.length)
+    throw new Error(
+      `stock audit: ${moved.length} planned movements but ${input.applied.length} applied`,
+    );
+  for (const [i, applied] of input.applied.entries()) {
+    if (applied.stockAfter == null) continue;
+    // eslint-disable-next-line no-await-in-loop -- one tx client, sequential by design
+    await writeAuditEvent(
+      tx,
+      stockAdjustedEvent({
+        tenantId: input.tenantId,
+        planned: moved[i],
+        applied,
+        performedById: input.performedById,
+        via: input.via,
+      }),
+    );
+  }
+  return input.applied.length;
 }

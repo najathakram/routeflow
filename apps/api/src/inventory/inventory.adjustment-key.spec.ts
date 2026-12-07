@@ -289,8 +289,8 @@ describe("InventoryController POST movements/adjustment: the Idempotency-Key hea
     );
     await ctrl.recordAdjustment(body, { id: "user-1" }, "key-1");
     await ctrl.recordAdjustment(body, { id: "user-1" });
-    expect(recordAdjustment).toHaveBeenNthCalledWith(1, body, "user-1", "key-1", null);
-    expect(recordAdjustment).toHaveBeenNthCalledWith(2, body, "user-1", undefined, null);
+    expect(recordAdjustment).toHaveBeenNthCalledWith(1, body, "user-1", "key-1");
+    expect(recordAdjustment).toHaveBeenNthCalledWith(2, body, "user-1", undefined);
     // the header is what is read: `idempotency-key`, third param of the route
     const headerParam = Reflect.getMetadata(
       "__routeArguments__",

@@ -20,6 +20,7 @@ import {
   type StoredAuditRow,
 } from "./audit-history-fields";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { stockLedgerFields } from "./stock-ledger-fields";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -30,9 +31,9 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   and a request tenant that differs from `tenantId` throws. Every query also filters on `tenantId`.
  * - Keyset `(createdAt desc, id desc)`, page 25, max 50. Each source reads `limit + 1` rows after the cursor; the
  *   sources are merged here by the same key, so ties on `createdAt` never duplicate or skip a row.
- * - Queries per page, at most four: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
+ * - Queries per page, at most five: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
  *   rows of those that ref the invoice; for a product, one `StockMovement` page (SA-Q10: the stock ledger IS the
- *   inventory trail); then one read of the actors' names.
+ *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
  */
 export type AuditReadDb = Pick<
@@ -103,10 +104,6 @@ const AUDIT_SELECT = {
 
 type Line = { entry: Omit<AuditHistoryEntry, "actor">; userId: string | null; support: boolean };
 
-/** Stock quantities are Decimal(10,3): integer math at that scale, never a float residue. */
-const qty3 = (v: { toString(): string } | number | null): number | null =>
-  v == null ? null : Math.round(Number(v.toString()) * 1000) / 1000;
-
 function auditLine(r: StoredAuditRow): Line {
   const f = toHistoryFields(r);
   return {
@@ -153,25 +150,25 @@ const MOVEMENT_LABEL: Record<MovementType, string> = {
   LANDED_COST: "Purchase charge added to stock value",
 };
 
-function movementLine(m: MovementRow): Line {
-  const afterQty = qty3(m.stockAfter);
-  const q = qty3(m.quantity);
-  const beforeQty = afterQty != null && q != null ? Math.round((afterQty - q) * 1000) / 1000 : null;
-  const reason = [m.reason, m.reasonNote?.trim()].filter((s) => !!s).join(": ") || null;
+/** Who really made the change, from the `stock.adjusted` row that refs the movement (the ledger names only the JWT user). */
+type MovementActor = { userId: string | null; impersonatedBy: string | null };
+
+function movementLine(m: MovementRow, actor?: MovementActor): Line {
+  const f = stockLedgerFields(m);
   return {
-    userId: m.performedById,
-    support: false,
+    userId: actor ? actor.userId : m.performedById,
+    support: !!actor?.impersonatedBy,
     entry: {
       id: m.id,
       at: m.createdAt.toISOString(),
       action: `stock.${m.type.toLowerCase()}`,
       label: MOVEMENT_LABEL[m.type],
       area: "STOCK",
-      bySupport: false,
+      bySupport: !!actor?.impersonatedBy,
       via: null,
-      before: beforeQty == null ? null : { stock: beforeQty },
-      after: afterQty == null ? null : { stock: afterQty },
-      reason,
+      before: f.before,
+      after: f.after,
+      reason: f.reason,
       refs: [],
       source: "STOCK_LEDGER",
       legacy: false,
@@ -215,6 +212,38 @@ function checkScope(scope: AuditHistoryScope): number {
   return limit;
 }
 
+/**
+ * The ledger line names `performedById`, the JWT user: under a support token that is the tenant's own staff member.
+ * The `stock.adjusted` row that refs the movement holds the real actor (R-597), so the line takes it from there.
+ * One read per page, only when the page holds an ADJUSTMENT; older movements have no row and keep the ledger's name.
+ */
+async function stockActors(
+  db: AuditReadDb,
+  tenantId: string,
+  productId: string,
+  moves: MovementRow[],
+): Promise<Map<string, MovementActor>> {
+  const adjusted = moves.filter((m) => m.type === "ADJUSTMENT").map((m) => m.id);
+  if (!adjusted.length) return new Map();
+  const rows = await db.auditLog.findMany({
+    where: {
+      tenantId,
+      entityType: "Product",
+      entityId: productId,
+      action: { in: auditReadableActions("STOCK") },
+      OR: adjusted.map((mid) => ({ meta: { path: ["refs"], array_contains: [{ id: mid }] } })),
+    },
+    select: { userId: true, impersonatedBy: true, meta: true },
+  });
+  const out = new Map<string, MovementActor>();
+  for (const r of rows) {
+    const refs = (r.meta as { refs?: Array<{ id?: string }> } | null)?.refs ?? [];
+    for (const ref of refs)
+      if (ref.id) out.set(ref.id, { userId: r.userId, impersonatedBy: r.impersonatedBy });
+  }
+  return out;
+}
+
 export async function readAuditHistory(
   db: AuditReadDb,
   scope: AuditHistoryScope,
@@ -225,11 +254,12 @@ export async function readAuditHistory(
   const cursor = scope.cursor ? decodeAuditCursor(scope.cursor) : null;
   const take = limit + 1;
   const lines: Line[] = [];
-  // W-1504 PR2: a product's own History shows the stock ledger lines (SA-Q10), so its `stock.adjusted` row would repeat
-  // them; the Activity feed has no ledger lines and keeps the row.
+  // A product's History reads the stock ledger (SA-Q10), so the STOCK audit rows would repeat its lines; they reach it
+  // through the ledger line's actor instead (`stockActors`). The Activity feed has no ledger lines and keeps the rows.
+  const readsLedger = scope.entity?.type === "Product";
   const hidden = [
     ...(scope.costVisible ? [] : auditReadableActions("COST")),
-    ...(scope.entity?.type === "Product" ? ["stock.adjusted"] : []),
+    ...(readsLedger ? auditReadableActions("STOCK") : []),
   ];
   const audit = async (where: Prisma.AuditLogWhereInput) => {
     const rows = await db.auditLog.findMany({
@@ -268,7 +298,7 @@ export async function readAuditHistory(
           ...NOT_INTERCEPTOR,
         });
     }
-    if (type === "Product") {
+    if (readsLedger) {
       const moves = await db.stockMovement.findMany({
         where: { AND: [{ tenantId, productId: id }, after(cursor)] },
         orderBy: ORDER,
@@ -285,7 +315,8 @@ export async function readAuditHistory(
           reference: true,
         },
       });
-      lines.push(...(moves as MovementRow[]).map(movementLine));
+      const actors = await stockActors(db, tenantId, id, moves as MovementRow[]);
+      lines.push(...(moves as MovementRow[]).map((m) => movementLine(m, actors.get(m.id))));
     }
   } else {
     await audit({

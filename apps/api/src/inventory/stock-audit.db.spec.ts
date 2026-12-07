@@ -1,7 +1,7 @@
 /**
  * W-1504 PR2 (SA-1504 cosign), real Postgres, throwaway `qa-*` tenants, dummy data. Stock adjust and count-accept write
  * a `stock.adjusted` row in the SAME transaction as the movement: one row per applied movement, via STAFF, the
- * impersonator named; a replay (keyed adjustment, re-posted count session) and a zero delta write none; a refused
+ * support operator of the request named (R-597); a replay (keyed adjustment, re-posted count session) and a zero delta write none; a refused
  * audit write rolls the stock change back. DB lane.
  */
 import { Test, TestingModule } from "@nestjs/testing";
@@ -9,9 +9,12 @@ import { randomUUID } from "crypto";
 import { InventoryService } from "./inventory.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
+import { COUNT_COMMIT_BATCH } from "./stock-count-commit";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { IdempotencyService } from "../common/idempotency.service";
 import * as auditEvent from "../audit/audit-event";
+import { readAuditHistory } from "../audit/audit-history-query";
+import { runWithImpersonation } from "../tenant/impersonation-context";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -92,27 +95,48 @@ describeDb("W-1504 PR2 stock.adjusted: real Postgres", () => {
     return { tenantId: t.id, userId: user.id, productId: p.id };
   }
 
-  const inTenant = <T>(w: World, fn: () => Promise<T>) => tenantCtx.run(w.tenantId, fn);
-  const rows = (w: World) =>
+  const inTenant = <T>(w: World, fn: () => Promise<T>, by: string | null = null) =>
+    tenantCtx.run(w.tenantId, () => runWithImpersonation(by, fn, w.userId, "OPERATOR"));
+  const rows = (w: World, entityId?: string) =>
     prisma.auditLog.findMany({
-      where: { tenantId: w.tenantId, action: "stock.adjusted" },
+      where: { tenantId: w.tenantId, action: "stock.adjusted", ...(entityId ? { entityId } : {}) },
       orderBy: { createdAt: "asc" },
     });
-  const stockOf = async (w: World) =>
-    Number((await prisma.product.findUniqueOrThrow({ where: { id: w.productId } })).currentStock);
+  const stockOf = async (w: World, id = w.productId) =>
+    Number((await prisma.product.findUniqueOrThrow({ where: { id } })).currentStock);
   const adjust = (w: World, extra: Record<string, unknown> = {}, key?: string, by?: string) =>
-    inTenant(w, () =>
-      inventory.recordAdjustment(
-        { productId: w.productId, quantity: 5, reason: "COUNT_CORRECTION", ...extra } as never,
-        w.userId,
-        key,
-        by,
-      ),
+    inTenant(
+      w,
+      () =>
+        inventory.recordAdjustment(
+          { productId: w.productId, quantity: 5, reason: "COUNT_CORRECTION", ...extra } as never,
+          w.userId,
+          key,
+        ),
+      by,
     );
+  const seedProduct = (
+    w: World,
+    name: string,
+    stock: number,
+    extra: Record<string, unknown> = {},
+  ) =>
+    prisma.product.create({
+      data: {
+        tenantId: w.tenantId,
+        name,
+        unit: "ea",
+        pricePerUnit: 10,
+        currentStock: stock,
+        averageCost: 1,
+        costingMethod: "AVCO",
+        ...extra,
+      } as never,
+    });
 
   it("SA-1 an adjustment writes ONE row: stock before and after, the movement as a ref, via STAFF", async () => {
     const w = await world("adjust");
-    const m = await adjust(w, { reason: "DAMAGED", reasonNote: "two broken" });
+    const m = await adjust(w, { reason: "DAMAGED", reasonNote: " two broken " });
     const r = await rows(w);
     expect(r).toHaveLength(1);
     expect(r[0]).toMatchObject({
@@ -139,10 +163,22 @@ describeDb("W-1504 PR2 stock.adjusted: real Postgres", () => {
     expect(await stockOf(w)).toBe(105);
   });
 
-  it("SA-3 a support session's adjustment names the impersonator", async () => {
+  it("SA-3 a support session's adjustment names the operator, and the product History shows Support, not the tenant user", async () => {
     const w = await world("support");
     await adjust(w, {}, undefined, "sa-operator-1");
-    expect((await rows(w))[0].impersonatedBy).toBe("sa-operator-1");
+    expect((await rows(w))[0]).toMatchObject({ userId: w.userId, impersonatedBy: "sa-operator-1" });
+    const page = await tenantCtx.run(w.tenantId, () =>
+      readAuditHistory(prisma as never, {
+        tenantId: w.tenantId,
+        tenantContext: tenantCtx,
+        entity: { type: "Product", id: w.productId },
+        costVisible: true,
+      }),
+    );
+    const line = page.entries.find((e) => e.source === "STOCK_LEDGER");
+    expect(line?.bySupport).toBe(true);
+    expect(line?.actor?.id).toBeNull();
+    expect(page.entries.filter((e) => e.action === "stock.adjusted")).toHaveLength(0);
   });
 
   it("SA-4 a refused audit write rolls the adjustment back", async () => {
@@ -155,17 +191,7 @@ describeDb("W-1504 PR2 stock.adjusted: real Postgres", () => {
 
   it("SA-5 a count commit writes one row per moved product, none for a zero delta, none on a re-post", async () => {
     const w = await world("count");
-    const same = await prisma.product.create({
-      data: {
-        tenantId: w.tenantId,
-        name: "Acme Gadget",
-        unit: "ea",
-        pricePerUnit: 10,
-        currentStock: 7,
-        averageCost: 1,
-        costingMethod: "AVCO",
-      } as never,
-    });
+    const same = await seedProduct(w, "Acme Gadget", 7);
     const dto = {
       sessionId: `s-${randomUUID()}`,
       items: [
@@ -173,8 +199,8 @@ describeDb("W-1504 PR2 stock.adjusted: real Postgres", () => {
         { productId: same.id, quantity: 7, mode: "REPLACE" },
       ],
     } as never;
-    await inTenant(w, () => inventory.commitStockCount(dto, w.userId, "sa-operator-1"));
-    await inTenant(w, () => inventory.commitStockCount(dto, w.userId, "sa-operator-1"));
+    await inTenant(w, () => inventory.commitStockCount(dto, w.userId), "sa-operator-1");
+    await inTenant(w, () => inventory.commitStockCount(dto, w.userId), "sa-operator-1");
     const r = await rows(w);
     expect(r).toHaveLength(1);
     expect(r[0]).toMatchObject({ entityId: w.productId, impersonatedBy: "sa-operator-1" });
@@ -198,4 +224,74 @@ describeDb("W-1504 PR2 stock.adjusted: real Postgres", () => {
     expect(r).toHaveLength(1);
     expect(r[0].meta).toMatchObject({ before: { stock: 100 }, after: { stock: 40 } });
   });
+
+  it("SA-7 a variant assign writes a row for the parent leg and one per variant, each with its stock", async () => {
+    const w = await world("variants");
+    await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: 12 } });
+    await inTenant(w, () =>
+      inventory.assignToVariants(
+        {
+          parentProductId: w.productId,
+          assignments: [{ newVariant: { name: "Grape" }, qty: 30 }],
+        } as never,
+        w.userId,
+      ),
+    );
+    const parent = await rows(w, w.productId);
+    expect(parent).toHaveLength(1);
+    expect(parent[0].meta).toMatchObject({ before: { stock: 100 }, after: { stock: 70 } });
+    const all = await rows(w);
+    expect(all).toHaveLength(2);
+    expect(all.find((x) => x.entityId !== w.productId)?.meta).toMatchObject({
+      before: { stock: 0 },
+      after: { stock: 30 },
+    });
+  });
+
+  it("SA-8 a durable count session: batch 2 fails, the resume writes the rest, one row per moved product", async () => {
+    const w = await world("durable");
+    const session = await prisma.stockCountSession.create({
+      data: { tenantId: w.tenantId, startedById: w.userId, name: "acme count" },
+    });
+    // COUNT_COMMIT_BATCH + 1 products: batch 1 is full, batch 2 is one product
+    const ids: string[] = [w.productId];
+    for (let i = 1; i <= COUNT_COMMIT_BATCH; i++)
+      ids.push((await seedProduct(w, `Acme P${i}`, 10)).id);
+    await prisma.stockCountLine.createMany({
+      data: ids.map((productId) => ({
+        tenantId: w.tenantId,
+        sessionId: session.id,
+        productId,
+        mode: "REPLACE",
+        countedQty: 3,
+        expectedQty: productId === w.productId ? 100 : 10,
+        countedById: w.userId,
+      })),
+    });
+    const real = auditEvent.writeAuditEvent;
+    let calls = 0;
+    jest.spyOn(auditEvent, "writeAuditEvent").mockImplementation(async (tx, ev) => {
+      calls += 1;
+      if (calls > COUNT_COMMIT_BATCH) throw new Error("audit down in batch 2");
+      return real(tx, ev);
+    });
+    await expect(
+      inTenant(w, () =>
+        inventory.commitStockCountSession(session.id, {} as never, { sub: w.userId }),
+      ),
+    ).rejects.toThrow();
+    expect(await rows(w)).toHaveLength(COUNT_COMMIT_BATCH);
+
+    jest.restoreAllMocks();
+    await inTenant(w, () =>
+      inventory.commitStockCountSession(session.id, {} as never, { sub: w.userId }),
+    );
+    const r = await rows(w);
+    expect(r).toHaveLength(COUNT_COMMIT_BATCH + 1);
+    expect(new Set(r.map((x) => x.entityId)).size).toBe(COUNT_COMMIT_BATCH + 1);
+    const moves = await prisma.stockMovement.count({
+      where: { tenantId: w.tenantId, type: "ADJUSTMENT" },
+    });
+    expect(moves).toBe(COUNT_COMMIT_BATCH + 1);
+  }, 120_000);
 });
