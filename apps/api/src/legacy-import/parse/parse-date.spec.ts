@@ -36,6 +36,17 @@ describe("dateOrderQuestion", () => {
   it("is silent when the evidence agrees with the declared order or proves nothing", () => {
     expect(dateOrderQuestion("MDY", ["01/13/2025", "04/05/2025", ""])).toBeNull();
     expect(dateOrderQuestion("DMY", ["25/03/2025"])).toBeNull();
-    expect(dateOrderQuestion("MDY", ["04/05/2025"])).toBeNull();
+  });
+
+  it("a file whose days are all 12 or less cannot decide: it asks, never reads month-first by guess", () => {
+    expect(dateOrderQuestion("MDY", ["01/02/2025", "03/04/2025"])).toMatchObject({
+      code: "DATE_ORDER",
+    });
+    expect(dateOrderQuestion("DMY", ["04/05/2025"])).not.toBeNull();
+  });
+
+  it("a staff-chosen order answers the question, unless the file's own days contradict it", () => {
+    expect(dateOrderQuestion("MDY", ["01/02/2025", "03/04/2025"], "DMY")).toBeNull();
+    expect(dateOrderQuestion("MDY", ["25/03/2025"], "MDY")).not.toBeNull();
   });
 });

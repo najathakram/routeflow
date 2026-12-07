@@ -89,7 +89,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
   async function stageBatch(tenant: string, rows: string[][][], cutoverDate?: string) {
     const b = await newBatch(tenant, cutoverDate);
     for (const r of rows) await upload(tenant, b.id, r);
-    await h.as(tenant, () => svc.start(b.id));
+    await h.as(tenant, () => svc.start(b.id, "MDY"));
     const job = queued[queued.length - 1]!;
     await h.as(job.tenantId, () => runner.run(job));
     return b.id;
@@ -149,7 +149,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
     it("start queues ids and a token only; the batch holds the token's hash and the view never shows it", async () => {
       const b = await newBatch(A);
       await upload(A, b.id, rowsFor("job-1"));
-      await h.as(A, () => svc.start(b.id));
+      await h.as(A, () => svc.start(b.id, "MDY"));
       const job = queued[queued.length - 1]!;
       expect(Object.keys(job).sort()).toEqual(["batchId", "tenantId", "token"]);
       expect(job).toMatchObject({ tenantId: A, batchId: b.id });
@@ -158,7 +158,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       expect(row.status).toBe("PARSING");
       expect(row.jobTokenHash).toBe(hashJobToken(job.token));
       expect(JSON.stringify(await view(A, b.id))).not.toContain(row.jobTokenHash as string);
-      await expect(h.as(A, () => svc.start(b.id))).rejects.toMatchObject({
+      await expect(h.as(A, () => svc.start(b.id, "MDY"))).rejects.toMatchObject({
         response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE }),
       });
     });
@@ -167,7 +167,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       const b = await newBatch(A);
       await upload(A, b.id, rowsFor("job-2"));
       failEnqueue = true;
-      await expect(h.as(A, () => svc.start(b.id))).rejects.toThrow("redis down");
+      await expect(h.as(A, () => svc.start(b.id, "MDY"))).rejects.toThrow("redis down");
       failEnqueue = false;
       const row = await h.prisma.legacyImportBatch.findUniqueOrThrow({ where: { id: b.id } });
       expect([row.status, row.jobTokenHash]).toEqual(["UPLOADED", null]);
@@ -191,7 +191,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
     it("a job with a wrong token, or for a tenant that is not the context's, writes nothing", async () => {
       const b = await newBatch(A);
       await upload(A, b.id, rowsFor("tok-1"));
-      await h.as(A, () => svc.start(b.id));
+      await h.as(A, () => svc.start(b.id, "MDY"));
       const job = queued[queued.length - 1]!;
       await expect(h.as(A, () => runner.run({ ...job, token: "wrong" }))).rejects.toBeInstanceOf(
         ForbiddenException,
@@ -216,7 +216,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       const badPath = join(dir, `${randomUUID()}.csv`);
       await writeFile(badPath, "Not,A,Known,Layout\r\n1,2,3,4\r\n");
       await h.as(A, () => svc.addFile(b.id, { path: badPath, originalname: "bad.csv", size: 30 }));
-      await h.as(A, () => svc.start(b.id));
+      await h.as(A, () => svc.start(b.id, "MDY"));
       await h.as(A, () => runner.run(queued[queued.length - 1]!));
       const v = await view(A, b.id);
       expect(v.status).toBe("STAGED");
@@ -235,7 +235,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       const badPath = join(dir, `${randomUUID()}.csv`);
       await writeFile(badPath, "Nope\r\nx\r\n");
       await h.as(A, () => svc.addFile(b.id, { path: badPath, originalname: "bad.csv", size: 9 }));
-      await h.as(A, () => svc.start(b.id));
+      await h.as(A, () => svc.start(b.id, "MDY"));
       await h.as(A, () => runner.run(queued[queued.length - 1]!));
       const row = await h.prisma.legacyImportBatch.findUniqueOrThrow({ where: { id: b.id } });
       expect([row.status, row.jobTokenHash]).toEqual(["FAILED", null]);
@@ -331,7 +331,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       const b = await newBatch(A);
       const calls: Array<() => Promise<unknown>> = [
         () => svc.view(b.id),
-        () => svc.start(b.id),
+        () => svc.start(b.id, "MDY"),
         () => svc.confirm(b.id),
         () => svc.remove(b.id),
         () => svc.issues(b.id, {}),
@@ -361,7 +361,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
         ],
         '=HYPERLINK("x").csv',
       );
-      await h.as(A, () => svc.start(b.id));
+      await h.as(A, () => svc.start(b.id, "MDY"));
       await h.as(A, () => runner.run(queued[queued.length - 1]!));
       const lines: string[] = [];
       await h.as(A, async () => {

@@ -18,6 +18,7 @@ import { LegacyParseError } from "../parse/legacy-issue";
 import { cleanFileName } from "../stage/legacy-batch.service";
 import { legacyImportEnabled } from "../stage/legacy-import-switch";
 import { DEAD_BATCH_STATUSES, LEGACY_SOURCE } from "../stage/stage-constants";
+import type { DateOrder } from "../parse/parse-date";
 import { dateOnly } from "../stage/stage-rows";
 import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
 import {
@@ -98,7 +99,7 @@ export class OpeningItemsService {
 
   async upload(
     userId: string,
-    input: { cutoverDate?: string; source?: MigrationSource },
+    input: { cutoverDate?: string; source?: MigrationSource; dateOrder?: DateOrder },
     file: { bytes: Buffer; fileName: string },
   ): Promise<OpeningItemsView> {
     const tenantId = await this.requireOn();
@@ -107,7 +108,7 @@ export class OpeningItemsService {
       input.cutoverDate ?? tenantTodayDay((await resolveZone(this.prisma, { tenantId })).zone);
     let read: OpenItemsRead;
     try {
-      read = await readOpenItems(file.bytes, { cutoverDate });
+      read = await readOpenItems(file.bytes, { cutoverDate, dateOrder: input.dateOrder });
     } catch (e) {
       if (!(e instanceof LegacyParseError)) throw e;
       throw new BadRequestException({

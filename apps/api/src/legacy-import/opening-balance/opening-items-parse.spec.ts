@@ -17,8 +17,29 @@ const at = { tenantId: "t-1", batchId: "b-1", fileId: "f-1", source: "QUICKBOOKS
 const ABC = [
   ["Acme Foods", "1001", "9/15/2026", "10/15/2026", "75.00", "100.00"],
   ["Acme Foods", "1002", "2026-11-03", "2026-12-03", "50.00", ""],
-  ["Acme Market", "CM-7", "10/1/2026", "", "-40.00", "-40.00"],
+  ["Acme Market", "CM-7", "10/21/2026", "", "-40.00", "-40.00"],
 ];
+
+describe("open items: the date order is asked, never guessed (R-2568)", () => {
+  const AMBIG = [
+    ["Acme Foods", "3001", "01/02/2026", "03/04/2026", "10.00", ""],
+    ["Acme Foods", "3002", "02/03/2026", "", "20.00", ""],
+  ];
+
+  it("a file of only ambiguous days asks for the order and reads nothing", async () => {
+    await expect(read(AMBIG)).rejects.toMatchObject({ code: "DATE_ORDER" });
+  });
+
+  it("with DMY chosen, 01/02/2026 is 2026-02-01", async () => {
+    const r = await readOpenItems(csv(AMBIG), { cutoverDate: "2026-11-30", dateOrder: "DMY" });
+    expect(r.items.map((i) => i.docDate)).toEqual(["2026-02-01", "2026-03-02"]);
+  });
+
+  it("a day-first file read month-first is refused", async () => {
+    const rows = [["Acme Foods", "3003", "25/03/2026", "", "10.00", ""]];
+    await expect(read(rows)).rejects.toMatchObject({ code: "DATE_ORDER" });
+  });
+});
 
 describe("IF-3a open items: read", () => {
   it("reads a Windows-1252 open-items file with a FILE_ENCODING warning", async () => {
@@ -39,7 +60,7 @@ describe("IF-3a open items: read", () => {
     expect(r.items.map((i) => [i.customer, i.number, i.docDate, i.dueDate, i.balance])).toEqual([
       ["Acme Foods", "1001", "2026-09-15", "2026-10-15", 75],
       ["Acme Foods", "1002", "2026-11-03", "2026-12-03", 50],
-      ["Acme Market", "CM-7", "2026-10-01", null, -40],
+      ["Acme Market", "CM-7", "2026-10-21", null, -40],
     ]);
     const rows = r.items.map((i) => toOpenItemRow(i, at));
     expect(rows.map((x) => [x.kind, x.sourceKey, x.sourceBalance, x.total, x.linesTotal])).toEqual([
@@ -58,7 +79,7 @@ describe("IF-3a open items: read", () => {
   });
 
   it("an open balance of 10.005 is an ERROR and is not read as 10.01 or 10.00", async () => {
-    const r = await read([["Acme Foods", "1003", "9/1/2026", "10/1/2026", "10.005", ""]]);
+    const r = await read([["Acme Foods", "1003", "9/21/2026", "10/21/2026", "10.005", ""]]);
     expect(r.items).toEqual([]);
     expect(r.issues.map((i) => [i.severity, i.code, i.physicalLine])).toEqual([
       ["ERROR", "BAD_MONEY", 2],
@@ -93,13 +114,13 @@ describe("IF-3a open items: read", () => {
   });
 
   it("a document dated after the cutover day is an ERROR and is not read", async () => {
-    const r = await read([["Acme Foods", "1004", "12/1/2026", "12/31/2026", "9.00", ""]]);
+    const r = await read([["Acme Foods", "1004", "12/21/2026", "12/31/2026", "9.00", ""]]);
     expect(r.items).toEqual([]);
     expect(r.issues.map((i) => [i.severity, i.code])).toEqual([["ERROR", "AFTER_CUTOVER"]]);
   });
 
   it("an open balance of 0.00 is counted and skipped, never a 0.00 document", async () => {
-    const r = await read([["Acme Foods", "1005", "9/1/2026", "10/1/2026", "0.00", "20.00"]]);
+    const r = await read([["Acme Foods", "1005", "9/21/2026", "10/21/2026", "0.00", "20.00"]]);
     expect(r.items).toEqual([]);
     expect(r.zeroSkipped).toBe(1);
     expect(r.issues).toEqual([]);
@@ -143,7 +164,7 @@ describe("IF-3a open items: reconcile", () => {
   });
 
   it("a held row shows as a gap: the source side keeps it, the staged side does not", async () => {
-    const r = await read([...ABC, ["Acme Market", "CM-7", "10/2/2026", "", "-1.10", ""]]);
+    const r = await read([...ABC, ["Acme Market", "CM-7", "10/22/2026", "", "-1.10", ""]]);
     const staged = r.items.map((i) => signed(toOpenItemRow(i, at)));
     const out = reconcileOpenItems(r.sourceRows, staged);
     const market = out.customers.find((c) => c.customer === "Acme Market")!;
@@ -164,8 +185,8 @@ describe("IF-3a open items: reconcile", () => {
 
   it("a row naming no customer is held, and its 50.00 still shows on the source side as a gap", async () => {
     const out = await reconcileRead([
-      ["Acme Foods", "1001", "9/1/2026", "10/1/2026", "100.00", ""],
-      ["", "1002", "9/2/2026", "10/2/2026", "50.00", ""],
+      ["Acme Foods", "1001", "9/21/2026", "10/21/2026", "100.00", ""],
+      ["", "1002", "9/22/2026", "10/22/2026", "50.00", ""],
     ]);
     expect(out.overall.source.debit).toBe(150);
     expect(out.overall.staged.debit).toBe(100);
@@ -174,7 +195,7 @@ describe("IF-3a open items: reconcile", () => {
 
   it("an unreadable Original Amount holds the row, and its 100.00 open balance still shows as a gap", async () => {
     const out = await reconcileRead([
-      ["Acme Foods", "1001", "9/1/2026", "10/1/2026", "100.00", "abc"],
+      ["Acme Foods", "1001", "9/21/2026", "10/21/2026", "100.00", "abc"],
     ]);
     expect(out.overall.source.debit).toBe(100);
     expect(out.overall.staged.debit).toBe(0);
@@ -182,7 +203,7 @@ describe("IF-3a open items: reconcile", () => {
   });
 
   it("a row naming no document number is held, and its -25.00 credit still shows as a gap", async () => {
-    const out = await reconcileRead([["Acme Market", "", "9/1/2026", "", "-25.00", ""]]);
+    const out = await reconcileRead([["Acme Market", "", "9/21/2026", "", "-25.00", ""]]);
     expect(out.overall.source.credit).toBe(25);
     expect(out.overall.staged.credit).toBe(0);
     expect(out.overall.matches).toBe(false);

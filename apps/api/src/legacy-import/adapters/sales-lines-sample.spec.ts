@@ -181,6 +181,15 @@ describe("readSalesFile date order", () => {
   });
 });
 
+const dayFirstFile = () =>
+  salesCsv(
+    [
+      ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+    ],
+    { lead: [0xa0] },
+  );
+
 describe("date order comes from the adapter, once (R-2569)", () => {
   const dayFirst = () =>
     salesCsv(
@@ -249,13 +258,42 @@ describe("date order comes from the adapter, once (R-2569)", () => {
   });
 });
 
+describe("a file of only ambiguous days asks, and a chosen order answers (R-2568)", () => {
+  const ambiguous = () =>
+    salesCsv(
+      [
+        ["4001", "ACME", "01/02/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["4002", "ACME", "03/04/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+
+  it("returns the date-order question and stages nothing", async () => {
+    const out = await readSalesFile(ambiguous());
+    expect(out.blocked).toBe(true);
+    expect(out.blockReasons).toContain("DATE_ORDER");
+    expect(out.documents).toEqual([]);
+  });
+
+  it("with DMY chosen it stages 01/02/2025 as 2025-02-01", async () => {
+    const out = await readSalesFile(ambiguous(), { dateOrder: "DMY" });
+    expect(out.blocked).toBe(false);
+    expect(out.documents.map((d) => d.issueDate)).toEqual(["2025-02-01", "2025-04-03"]);
+  });
+
+  it("a chosen order the file's own days contradict is still blocked", async () => {
+    const out = await readSalesFile(dayFirstFile(), { dateOrder: "MDY" });
+    expect(out.blockReasons).toContain("DATE_ORDER");
+  });
+});
+
 describe("readSalesFile (T7 adapter half, end to end)", () => {
   it("stages an all-negative document as NEGATIVE_UNKNOWN, history only, never a credit", async () => {
     const bytes = salesCsv(
       [
-        ["2001", "ACME", "1/5/2025", "Acme Widget", "", "2", "5.00", "10.00", ""],
-        ["2002", "ACME", "1/6/2025", "Acme Widget", "", "-1", "5.00", "-5.00", ""],
-        ["2002", "ACME", "1/6/2025", "", "Discount", "", "", "-2.00", ""],
+        ["2001", "ACME", "1/15/2025", "Acme Widget", "", "2", "5.00", "10.00", ""],
+        ["2002", "ACME", "1/16/2025", "Acme Widget", "", "-1", "5.00", "-5.00", ""],
+        ["2002", "ACME", "1/16/2025", "", "Discount", "", "", "-2.00", ""],
       ],
       { lead: [0xa0] },
     );
@@ -285,9 +323,9 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("holds a document whose positive row was dropped, so its key sign cannot silently flip", async () => {
     const bytes = salesCsv([
-      ["1001", "ACME", "1/5/2025", "Acme Widget", "", "6", "20.00", "120.00", "", "extra"],
-      ["1001", "ACME", "1/5/2025", "", "Discount", "", "", "-20.00", ""],
-      ["1002", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["1001", "ACME", "1/15/2025", "Acme Widget", "", "6", "20.00", "120.00", "", "extra"],
+      ["1001", "ACME", "1/15/2025", "", "Discount", "", "", "-20.00", ""],
+      ["1002", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
     ]);
     const out = await readSalesFile(bytes);
     const d1001 = out.documents.find((d) => d.docNumber === "1001");
@@ -301,8 +339,8 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("holds a document whose negative row was dropped (net would read +10, file says -20)", async () => {
     const bytes = salesCsv([
-      ["3001", "ACME", "1/5/2025", "Acme Widget", "", "1", "10.00", "10.00", ""],
-      ["3001", "ACME", "1/5/2025", "", "Discount", "", "", "-30.00"],
+      ["3001", "ACME", "1/15/2025", "Acme Widget", "", "1", "10.00", "10.00", ""],
+      ["3001", "ACME", "1/15/2025", "", "Discount", "", "", "-30.00"],
     ]);
     const out = await readSalesFile(bytes);
     expect(out.documents[0]).toMatchObject({ docNumber: "3001", held: true, keyFinal: false });
@@ -310,8 +348,8 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("BLOCKS the file, with no documents out, when a row has no document number", async () => {
     const bytes = salesCsv([
-      ["1001", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
-      ["", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["1001", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
     ]);
     const out = await readSalesFile(bytes);
     expect(out.blocked).toBe(true);
@@ -322,7 +360,7 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("BLOCKS the file when a short row has a blank first cell", async () => {
     const bytes = salesCsv([
-      ["1001", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["1001", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
       ["", "ACME"],
     ]);
     const out = await readSalesFile(bytes);
@@ -333,7 +371,7 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("does not block on a blank line or an all-empty row", async () => {
     const bytes = Buffer.concat([
-      salesCsv([["1001", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""]]),
+      salesCsv([["1001", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""]]),
       Buffer.from("\r\n,,,,,,,,\r\n"),
     ]);
     const out = await readSalesFile(bytes);
@@ -343,8 +381,8 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("holds a document with a priced line and a blank Total (issue raised, key provisional)", async () => {
     const bytes = salesCsv([
-      ["4001", "ACME", "1/5/2025", "Acme Widget", "", "2", "5.00", "", ""],
-      ["4001", "ACME", "1/5/2025", "", "Discount", "", "", "-1.00", ""],
+      ["4001", "ACME", "1/15/2025", "Acme Widget", "", "2", "5.00", "", ""],
+      ["4001", "ACME", "1/15/2025", "", "Discount", "", "", "-1.00", ""],
     ]);
     const out = await readSalesFile(bytes);
     expect(out.documents[0]).toMatchObject({ held: true, keyFinal: false });

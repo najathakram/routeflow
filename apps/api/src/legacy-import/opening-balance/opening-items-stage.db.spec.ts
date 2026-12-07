@@ -66,7 +66,7 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     h.as(T, () =>
       svc.upload(
         "acme-user",
-        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source },
+        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source, dateOrder: "MDY" },
         {
           bytes: csv(rows),
           fileName: "acme-open-items.csv",

@@ -6,6 +6,8 @@ export interface AdaptInput {
   cells: readonly string[];
   recordNo: number;
   physicalLine: number;
+  /** A staff-chosen order for this run; absent means the adapter's own declared order. */
+  dateOrder?: DateOrder;
 }
 
 export interface SourceAdapter {

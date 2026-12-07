@@ -4,6 +4,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { StorageService } from "../../storage/storage.service";
 import { FILE_ENCODING_MESSAGE } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
+import type { DateOrder } from "../parse/parse-date";
 import { fileBlockedMessage } from "../adapters/read-sales-file";
 import { readStoredSalesFile } from "./read-stored-file";
 import { jobTokenMatches, type StageJobData } from "./stage-job";
@@ -73,7 +74,7 @@ export class StageRunner {
     try {
       for (const [i, f] of files.entries()) {
         // eslint-disable-next-line no-await-in-loop
-        const outcome = await this.stageOne(tenantId, batch.id, f, cutoverDate);
+        const outcome = await this.stageOne(tenantId, batch.id, f, cutoverDate, data.dateOrder);
         if (outcome === null) {
           totals.failedFiles += 1;
         } else {
@@ -107,6 +108,7 @@ export class StageRunner {
     batchId: string,
     file: { id: string; storageKey: string | null },
     cutoverDate: string | null,
+    dateOrder?: DateOrder,
   ): Promise<StageFileOutcome | null> {
     const at = { tenantId, batchId, fileId: file.id };
     await this.setFile(file.id, { parseStatus: "PARSING" });
@@ -135,7 +137,9 @@ export class StageRunner {
     let encoding;
     try {
       const key = file.storageKey;
-      ({ read, encoding } = await readStoredSalesFile(() => this.storage.downloadStream(key)));
+      ({ read, encoding } = await readStoredSalesFile(() => this.storage.downloadStream(key), {
+        dateOrder,
+      }));
     } catch (e) {
       if (e instanceof LegacyParseError) {
         return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, `${e.code}: ${e.message}`, e.physicalLine);

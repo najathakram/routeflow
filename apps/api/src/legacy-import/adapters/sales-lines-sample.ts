@@ -56,8 +56,8 @@ export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
     );
   },
 
-  adaptRecord({ headers, cells, recordNo, physicalLine }: AdaptInput) {
-    const dateOrder = this.dateOrder;
+  adaptRecord({ headers, cells, recordNo, physicalLine, dateOrder: chosen }: AdaptInput) {
+    const dateOrder = chosen ?? this.dateOrder;
     const defects: LineDefect[] = [];
     const cell = (i: number) => cells[i] ?? "";
 

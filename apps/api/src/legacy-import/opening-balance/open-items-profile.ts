@@ -2,7 +2,7 @@ import { normaliseDocNumber } from "../adapters/sign-class";
 import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
 import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
-import { parseDate, type DateOrder } from "../parse/parse-date";
+import { dateOrderQuestion, parseDate, type DateOrder } from "../parse/parse-date";
 import { parseMoney } from "../parse/parse-money";
 import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
 
@@ -67,8 +67,11 @@ const REQUIRED = ["customer", "number", "date", "due", "balance"] as const;
 export const OPEN_ITEMS_DATE_ORDER: DateOrder = "MDY";
 
 /** m/d/yyyy or yyyy-mm-dd as the calendar day written (month first, declared); anything else is null. */
-export function readCalendarDay(raw: string): string | null {
-  const r = parseDate(raw, OPEN_ITEMS_DATE_ORDER);
+export function readCalendarDay(
+  raw: string,
+  order: DateOrder = OPEN_ITEMS_DATE_ORDER,
+): string | null {
+  const r = parseDate(raw, order);
   return r.ok ? r.iso : null;
 }
 
@@ -79,11 +82,13 @@ export function readCalendarDay(raw: string): string | null {
  */
 export async function readOpenItems(
   bytes: Buffer,
-  opts: { cutoverDate: string },
+  opts: { cutoverDate: string; dateOrder?: DateOrder },
 ): Promise<OpenItemsRead> {
   const out: OpenItemsRead = { items: [], issues: [], zeroSkipped: 0, sourceRows: [] };
   let col: Record<keyof typeof COLUMNS, number> | null = null;
   const read: OpenItem[] = [];
+  const order = opts.dateOrder ?? OPEN_ITEMS_DATE_ORDER;
+  const dateCells: string[] = [];
   const err = (
     severity: "ERROR" | "WARNING",
     code: string,
@@ -136,6 +141,7 @@ export async function readOpenItems(
       const at = { recordNo: ev.recordNo, physicalLine: ev.physicalLine };
       const cell = (k: keyof typeof COLUMNS) =>
         col![k] >= 0 ? (ev.cells[col![k]] ?? "").trim() : "";
+      dateCells.push(cell("date"), cell("due"));
       const customer = cell("customer");
       const number = cell("number");
       const bal = parseMoney(cell("balance"));
@@ -186,7 +192,7 @@ export async function readOpenItems(
         out.zeroSkipped += 1;
         continue;
       }
-      const docDate = readCalendarDay(cell("date"));
+      const docDate = readCalendarDay(cell("date"), order);
       if (!docDate) {
         err(
           "ERROR",
@@ -208,7 +214,7 @@ export async function readOpenItems(
         continue;
       }
       const dueRaw = cell("due");
-      const dueDate = dueRaw === "" ? null : readCalendarDay(dueRaw);
+      const dueDate = dueRaw === "" ? null : readCalendarDay(dueRaw, order);
       if (dueRaw !== "" && !dueDate) {
         err(
           "ERROR",
@@ -241,6 +247,8 @@ export async function readOpenItems(
     }
   }
   if (!col) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
+  const question = dateOrderQuestion(OPEN_ITEMS_DATE_ORDER, dateCells, opts.dateOrder);
+  if (question) throw new LegacyParseError("DATE_ORDER", question.message);
 
   const seen = new Map<string, OpenItem[]>();
   for (const i of read) {

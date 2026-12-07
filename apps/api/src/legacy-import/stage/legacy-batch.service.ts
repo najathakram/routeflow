@@ -24,6 +24,7 @@ import { StageJobService } from "./stage-job.service";
 import { summarizeBatchFiles } from "./stage-summary";
 import { STAGE_ISSUE_CODES, type FileSummary } from "./stage-types";
 import { dateOnly } from "./stage-rows";
+import type { DateOrder } from "../parse/parse-date";
 import { issueCsvHeaderLine, issueCsvLine } from "./issues-csv";
 
 const dead: LegacyImportBatchStatus[] = [...DEAD_BATCH_STATUSES];
@@ -224,7 +225,10 @@ export class LegacyBatchService {
   }
 
   /** UPLOADED -> PARSING by compare-and-set, then the job is queued with the one-time token. */
-  async start(batchId: string): Promise<{ batchId: string; status: string }> {
+  async start(
+    batchId: string,
+    dateOrder?: DateOrder,
+  ): Promise<{ batchId: string; status: string }> {
     const tenantId = this.requireTenant();
     const batch = await this.batchOrThrow(batchId);
     if (batch.status !== "UPLOADED") throw wrongState("This import was already started.");
@@ -244,7 +248,7 @@ export class LegacyBatchService {
     );
     if (claimed.count !== 1) throw wrongState("This import was already started.");
     try {
-      await this.jobs.enqueue({ tenantId, batchId, token });
+      await this.jobs.enqueue({ tenantId, batchId, token, ...(dateOrder ? { dateOrder } : {}) });
     } catch (e) {
       await this.prisma.tenantTransaction((tx: any) =>
         tx.legacyImportBatch.updateMany({
