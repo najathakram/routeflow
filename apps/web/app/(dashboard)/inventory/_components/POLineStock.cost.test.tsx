@@ -24,6 +24,7 @@ describe("POLineStock cost line (W-1479)", () => {
     render(
       <POLineStock
         {...base}
+        livePack={1}
         thisCost={4.4}
         item={item({ lastPoCost: 4.1, averageCost: 4.25, pricePerUnit: 5.5 })}
       />,

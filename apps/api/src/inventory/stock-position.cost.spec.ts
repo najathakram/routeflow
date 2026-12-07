@@ -26,12 +26,27 @@ const received = (id: string, ...items: { productId: string; unitCost: number }[
   items: items.map((i) => ({ productId: i.productId, unitCost: D(i.unitCost) })),
 });
 
-function makeDb(products: unknown[], history: unknown[]) {
+/**
+ * The fake honours the per-product read: the first PO (history is newest first) that holds the product,
+ * with that product's lines only, highest id first, `take` applied. Mock proof only: the where / orderBy
+ * shape is proven on a real Postgres by the DB lane (no .db.spec covers this read yet).
+ */
+function makeDb(products: unknown[], history: ReturnType<typeof received>[]) {
   return {
     product: { findMany: jest.fn().mockResolvedValue(products) },
     order: { findMany: jest.fn().mockResolvedValue([]) },
     purchaseOrder: {
-      findMany: jest.fn(async (args: any) => (args.where.status === "RECEIVED" ? history : [])),
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn(async (args: any) => {
+        const id = args.where.items.some.productId;
+        const po = history.find((h) => h.items.some((i) => i.productId === id));
+        if (!po) return null;
+        const lines = po.items
+          .filter((i) => i.productId === id)
+          .slice()
+          .reverse();
+        return { items: lines.slice(0, args.select.items.take) };
+      }),
     },
   } as any;
 }
@@ -41,6 +56,9 @@ describe("readStockPositions cost fields (W-1479)", () => {
     const db = makeDb([product(P)], [received("po1", { productId: P, unitCost: 4.1 })]);
     const res = await readStockPositions(db, T, [P], {}, false);
     const item = res.items[0] as unknown as Record<string, unknown>;
+    expect(item).not.toHaveProperty("averageCost");
+    expect(item).not.toHaveProperty("lastPoCost");
+    expect(item).not.toHaveProperty("pricePerUnit");
     expect(item.averageCost).toBeUndefined();
     expect(item.lastPoCost).toBeUndefined();
     expect(item.pricePerUnit).toBeUndefined();
@@ -60,9 +78,8 @@ describe("readStockPositions cost fields (W-1479)", () => {
     );
     const res = await readStockPositions(db, T, [P], {}, true);
     expect(res.items[0]).toMatchObject({ averageCost: 4.25, lastPoCost: 4.1, pricePerUnit: 5.5 });
-    const q = db.purchaseOrder.findMany.mock.calls.find(
-      (c: any) => c[0].where.status === "RECEIVED",
-    )[0];
+    const q = db.purchaseOrder.findFirst.mock.calls[0][0];
+    expect(q.where.status).toBe("RECEIVED");
     expect(q.orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
   });
 
@@ -85,6 +102,16 @@ describe("readStockPositions cost fields (W-1479)", () => {
     expect(res.items.map((i) => i.lastPoCost)).toEqual([4.1, 9]);
   });
 
+  it("a product whose only receipt is older than many newer POs still gets its cost (no window)", async () => {
+    const history = [
+      ...Array.from({ length: 700 }, (_, i) => received(`new${i}`, { productId: Q, unitCost: 9 })),
+      received("old", { productId: P, unitCost: 3.3 }),
+    ];
+    const db = makeDb([product(P), product(Q)], history);
+    const res = await readStockPositions(db, T, [P, Q], {}, true);
+    expect(res.items.map((i) => i.lastPoCost)).toEqual([3.3, 9]);
+  });
+
   it("two lines of one product on the same PO: the higher line id wins, so a tie is stable", async () => {
     const db = makeDb(
       [product(P)],
@@ -92,9 +119,7 @@ describe("readStockPositions cost fields (W-1479)", () => {
     );
     const res = await readStockPositions(db, T, [P], {}, true);
     expect(res.items[0].lastPoCost).toBe(4.7);
-    const q = db.purchaseOrder.findMany.mock.calls.find(
-      (c: any) => c[0].where.status === "RECEIVED",
-    )[0];
+    const q = db.purchaseOrder.findFirst.mock.calls[0][0];
     expect(q.select.items.orderBy).toEqual({ id: "desc" });
   });
 

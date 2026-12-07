@@ -49,6 +49,13 @@ describe("poLineCostText (W-1479)", () => {
     );
   });
 
+  it("margin brings the per-piece cost onto a boxed price (computeMarginFraction)", () => {
+    // a 12-piece box sold at 60.00, piece cost 4.00: 48.00 a box, margin 20.0%
+    expect(poLineCostText({ thisCost: 4, pricePerUnit: 60, unitsPerBox: 12 })).toBe(
+      "This order 4.00, margin 20.0%",
+    );
+  });
+
   it("returns null when every cost is unknown (the viewer may not see cost)", () => {
     expect(poLineCostText({})).toBeNull();
     expect(

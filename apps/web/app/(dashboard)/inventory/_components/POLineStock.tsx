@@ -38,6 +38,7 @@ export function POLineStock({
       lastCost: item.lastPoCost,
       averageCost: item.averageCost,
       pricePerUnit: item.pricePerUnit,
+      unitsPerBox: livePack,
       thisCost,
     });
     return (
