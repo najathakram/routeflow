@@ -40,6 +40,7 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { ChangeCustomerCard } from "@/components/invoices/ChangeCustomerDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
   isSpecialTier,
@@ -986,6 +987,11 @@ export default function EditInvoicePage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
         {/* ── Left column (3/5) ── */}
         <div className="space-y-5 lg:col-span-3">
+          <ChangeCustomerCard
+            invoice={invoice}
+            dirty={leave.dirty}
+            onNextStep={() => router.push(`/invoices/${id}`)}
+          />
           {/* Dates */}
           <Card title="Invoice dates">
             <div className="grid grid-cols-3 gap-4">

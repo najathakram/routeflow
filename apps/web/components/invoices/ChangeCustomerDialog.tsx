@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Search, X } from "lucide-react";
-import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   INVOICE_CUSTOMER_MOVE_SENT_NOTICE,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
@@ -114,20 +114,22 @@ export function ChangeCustomerDialog({
             action: back
               ? {
                   label: "Undo",
+                  // mutateAsync: the dialog is unmounted by the time Undo is tapped, so per-call callbacks would not fire.
                   onClick: () =>
-                    move.mutate(
-                      { id: invoice.id, customerId: back, expectedUpdatedAt: moved.updatedAt },
-                      {
-                        onSuccess: () =>
-                          toast({ title: `Back to ${oldName}.`, variant: "success" }),
-                        onError: (e) =>
-                          toast({
-                            title: "Could not undo",
-                            description: refusalOf(e).message,
-                            variant: "error",
-                          }),
-                      },
-                    ),
+                    move
+                      .mutateAsync({
+                        id: invoice.id,
+                        customerId: back,
+                        expectedUpdatedAt: moved.updatedAt,
+                      })
+                      .then(() => toast({ title: `Back to ${oldName}.`, variant: "success" }))
+                      .catch((e) =>
+                        toast({
+                          title: "Could not undo",
+                          description: refusalOf(e).message,
+                          variant: "error",
+                        }),
+                      ),
                 }
               : undefined,
           });
@@ -291,12 +293,48 @@ export function ChangeCustomerAction({
       >
         Change
       </button>
-      <ChangeCustomerDialog
-        open={open}
-        onClose={() => setOpen(false)}
-        invoice={invoice}
-        onNextStep={(s) => (s === "REVERT_TO_DRAFT" ? onRevert() : onVoid())}
-      />
+      {open && (
+        <ChangeCustomerDialog
+          open
+          onClose={() => setOpen(false)}
+          invoice={invoice}
+          onNextStep={(s) => (s === "REVERT_TO_DRAFT" ? onRevert() : onVoid())}
+        />
+      )}
     </>
+  );
+}
+
+/** The edit page's "Customer" card (W-1850): where the user looked. Unsaved edits are never discarded silently. */
+export function ChangeCustomerCard({
+  invoice,
+  dirty,
+  onNextStep,
+}: {
+  invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer">;
+  dirty: boolean;
+  onNextStep: (step: "REVERT_TO_DRAFT" | "VOID_INVOICE") => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const denied = useDeniedGroups().includes("FINANCE");
+  if (denied || invoice.status !== "DRAFT") return null;
+  return (
+    <Card title="Customer">
+      <div className="flex items-center justify-between gap-3 text-sm text-navy">
+        <span className="font-medium">{invoice.customer?.businessName ?? "—"}</span>
+        <Button variant="secondary" size="sm" disabled={dirty} onClick={() => setOpen(true)}>
+          Change
+        </Button>
+      </div>
+      {dirty && <p className="mt-2 text-xs text-navy/70">Save your changes first.</p>}
+      {open && (
+        <ChangeCustomerDialog
+          open
+          onClose={() => setOpen(false)}
+          invoice={invoice}
+          onNextStep={onNextStep}
+        />
+      )}
+    </Card>
   );
 }
