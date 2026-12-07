@@ -26,8 +26,6 @@ interface Options {
   onAdded: () => void;
   /** The counter sells, so a price is required (default). A purchase order passes false: it buys. */
   requirePrice?: boolean;
-  /** W-1481: a cost the caller already knows (saved as the product's standard cost). */
-  initialCost?: number;
 }
 
 type Step = "ask" | "stopped" | "form";
@@ -53,7 +51,6 @@ export function useCounterNewItem({
   refocus,
   onAdded,
   requirePrice = true,
-  initialCost,
 }: Options) {
   const { data: categoryRows, isSuccess } = useTrackedCategories();
   // Unknown (still loading, or the read failed) asks: regulated goods must not slip through on a slow read.
@@ -113,7 +110,6 @@ export function useCounterNewItem({
       <InlineCreateProductModal
         isOpen
         requirePrice={requirePrice}
-        initialCost={initialCost}
         initialName={prefill?.name}
         initialSku={prefill?.sku}
         initialForm={restore}

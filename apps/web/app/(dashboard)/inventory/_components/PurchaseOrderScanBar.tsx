@@ -24,7 +24,6 @@ export function PurchaseOrderScanBar({
   disabled = false,
   hint,
   onRetry,
-  newItemCost,
 }: {
   /** `level` is what the scanned code carries (absent for a name pick). */
   onAdd: (
@@ -35,8 +34,6 @@ export function PurchaseOrderScanBar({
   hint?: string;
   /** Shown beside the hint as "Try again" (a failed catalog read). */
   onRetry?: () => void;
-  /** A cost the order already knows for a new product (saved as its standard cost). */
-  newItemCost?: number;
   hasLine: (productId: string) => boolean;
   addedIds: ReadonlySet<string>;
 }) {
@@ -196,7 +193,6 @@ export function PurchaseOrderScanBar({
         <PoCreateProduct
           key="po-create"
           request={creating}
-          cost={newItemCost}
           add={(p, level) => add(p, level, true)}
           refocus={() => inputRef.current?.focus()}
           onAdded={() => {
@@ -212,13 +208,11 @@ export function PurchaseOrderScanBar({
 /** The counter's new-product flow (tracked-category question, then the window) for a purchase order's scan box. */
 function PoCreateProduct({
   request,
-  cost,
   add,
   refocus,
   onAdded,
 }: {
   request: { code: string; n: number };
-  cost?: number;
   add: (product: any, level: SellLevel) => void;
   refocus: () => void;
   onAdded: () => void;
@@ -232,7 +226,6 @@ function PoCreateProduct({
     refocus: stableRefocus,
     onAdded,
     requirePrice: false,
-    initialCost: cost,
   });
   const open = item.open;
   React.useEffect(() => {

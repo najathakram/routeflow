@@ -63,3 +63,27 @@ it("on created, exactly one line is added and the scan box has focus", async () 
   expect(document.activeElement).toBe(bar());
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("the counter path (useCounterNewItem default) still requires a price; the PO path does not", async () => {
+  const { useCounterNewItem } = jest.requireActual("../../orders/_components/CounterNewItem");
+  const Probe = ({ requirePrice }: { requirePrice?: boolean }) => {
+    const item = useCounterNewItem({
+      allowed: true,
+      add: jest.fn(),
+      refocus: jest.fn(),
+      onAdded: jest.fn(),
+      ...(requirePrice === undefined ? {} : { requirePrice }),
+    });
+    React.useEffect(() => item.open?.("12345678", "scanBox"), []); // eslint-disable-line react-hooks/exhaustive-deps
+    return <>{item.modal}</>;
+  };
+  mockModal.mockClear();
+  const r = render(<Probe />);
+  await screen.findByRole("dialog");
+  expect(mockModal.mock.calls.at(-1)?.[0].requirePrice).toBe(true);
+  r.unmount();
+  mockModal.mockClear();
+  render(<Probe requirePrice={false} />);
+  await screen.findByRole("dialog");
+  expect(mockModal.mock.calls.at(-1)?.[0].requirePrice).toBe(false);
+});
