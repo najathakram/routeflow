@@ -316,7 +316,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
-    "This invoice is written off, so it can't be changed.",
+    "An invoice for this order was written off, so the order can't be changed.",
   // SA-750r3: the end-of-day close refusals. The FALLBACK for any dialog with no copy of its own (a void-payment, a bookkeeping
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,

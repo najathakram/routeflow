@@ -232,7 +232,10 @@ describe("VoidSaleDialog", () => {
       "INVOICE_SALE_HAS_SIBLINGS",
       "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
     ],
-    ["INVOICE_ALREADY_WRITTEN_OFF", "This invoice is written off, so it can't be changed."],
+    [
+      "INVOICE_ALREADY_WRITTEN_OFF",
+      "An invoice for this order was written off, so the order can't be changed.",
+    ],
   ])("%s shows its own fixed copy", async (code, copy) => {
     const alert = await attempt(refusal(409, { code, message: "Raw server sentence here." }));
     expect(alert).toHaveTextContent(copy);
