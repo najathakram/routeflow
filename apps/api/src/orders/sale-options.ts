@@ -8,6 +8,7 @@ import type {
 } from "./order-create-options";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolveOrderDate, type OrderDatePolicy } from "./order-date";
 import { calendarDateFromIso, startOfCalendarDay, tenantTodayDay } from "../common/calendar-date";
 
@@ -24,6 +25,8 @@ import { calendarDateFromIso, startOfCalendarDay, tenantTodayDay } from "../comm
 export interface SaleOptions {
   fulfillPath?: FulfillPath;
   counterSale?: boolean;
+  /** IF-1S.7 7b: create()'s `invoiceFirstDraft` (the draft wrapper only). */
+  invoiceFirstDraft?: boolean;
   suppressInvoiceNotify?: boolean;
   priceEditAllowed?: boolean;
   onReplay?: (order: ReplayedOrder, cart?: ReplayedCart) => void;
@@ -73,12 +76,38 @@ export function resolveSaleDelivery(
       deliveredAt = resolved(dto.deliveredOn, "OFFICE"); // past or today by construction
     }
   }
+  assertDraftNotDelivered(dto.asDraft, deliveredNow); // 7b: refused before the order is created
   return { deliveredNow, deliveredAt, requestedDeliveryDate };
 }
 
-/** The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first). */
-export function oldestFirst<T extends { createdAt?: Date | string }>(invoices: T[]): T[] {
-  return [...invoices].sort((a, b) => +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0));
+/**
+ * A draft is never delivered on the spot: 400 ORDER_DRAFT_CANNOT_DELIVER_NOW, refused before anything is written. ONE owner
+ * (R-2413/R-2414): POST /orders (SA-1158, a DRAFT with immediateDelivery) and the draft sale (IF-1S.7 7b, asDraft with
+ * deliveredNow) both call it.
+ */
+export function assertDraftNotDelivered(isDraft: boolean | undefined, deliveredNow: boolean): void {
+  if (isDraft && deliveredNow)
+    throw new BadRequestException({
+      code: API_ERROR_CODES.ORDER_DRAFT_CANNOT_DELIVER_NOW,
+      message: "A draft can't be delivered on the spot. Finish the draft first, then deliver it.",
+    });
+}
+
+/**
+ * The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first); two
+ * made at the same instant (a split sale writes its siblings together) keep the lower invoice NUMBER first (the standard
+ * invoice, then its "-R1" regulated sibling), so "the oldest" is one row whatever order the database returned them in. The
+ * id is the last resort only: invoice ids are random uuids, a tiebreak on them is deterministic but meaningless.
+ */
+export function oldestFirst<
+  T extends { createdAt?: Date | string | null; id?: string; invoiceNumber?: string | null },
+>(invoices: readonly T[]): T[] {
+  return [...invoices].sort(
+    (a, b) =>
+      +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0) ||
+      (a.invoiceNumber ?? "").localeCompare(b.invoiceNumber ?? "", undefined, { numeric: true }) ||
+      (a.id ?? "").localeCompare(b.id ?? ""),
+  );
 }
 
 /**
@@ -94,6 +123,7 @@ export function saleCreateOptions(
     skipAutoMerge: true,
     ...(sale.fulfillPath ? { fulfillPath: sale.fulfillPath } : {}),
     ...(sale.counterSale ? { counterSale: true } : {}),
+    ...(sale.invoiceFirstDraft ? { invoiceFirstDraft: true as const } : {}),
     ...(sale.priceEditAllowed !== undefined ? { priceEditAllowed: sale.priceEditAllowed } : {}),
     ...(sale.beforeWrite ? { beforeWrite: sale.beforeWrite } : {}),
     ...(sale.creditPaidNow ? { creditPaidNow: sale.creditPaidNow } : {}),

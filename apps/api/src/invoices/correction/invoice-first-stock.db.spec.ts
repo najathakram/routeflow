@@ -511,6 +511,72 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expectParity(s);
   }, 90_000);
 
+  // --- IF-1S.4 PR 4a: the read-only answer of a sale edit, by the order engine's own dry run ------------------------------
+
+  const previewOf = (s: Seeded, dto: Record<string, unknown>) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.invoicesService.previewEdit(s.invoice.id, dto as any, s.principal("TENANT_ADMIN")),
+    );
+
+  it("IF-1S.4 4a: shipped 10, bill 8: real figures and both stock answers, and nothing is written", async () => {
+    const s = await seed();
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 8 } }) });
+    expect(out).toMatchObject({
+      route: "in_place",
+      totalBefore: 50,
+      totalAfter: 40,
+      subtotalAfter: 40,
+    });
+    expect(out.saleEdit?.shippedCuts).toEqual([
+      expect.objectContaining({
+        orderItemId: s.lineA.id,
+        delivered: 10,
+        qtyBefore: 10,
+        qtyAfter: 8,
+      }),
+    ]);
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject({
+      route: "in_place",
+      wouldRefuse: null,
+      taxDifference: expect.any(Number),
+      stock: [],
+    });
+    expect(out.saleEdit?.byAnswer.CAME_BACK).toMatchObject({
+      route: "in_place",
+      wouldRefuse: null,
+      taxDifference: expect.any(Number),
+      stock: [{ productId: s.pA.id, pieces: 2 }],
+    });
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 10, d: 10 });
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(50);
+    expect(await revisedRows(s)).toHaveLength(0);
+    expect(await onHand(s.pA.id)).toBe(90);
+    await expectParity(s);
+  }, 90_000);
+
+  it("IF-1S.4 4a: the preview names the refusal the save would answer (20 paid, A cut 10 to 3), nothing written", async () => {
+    const s = await seed({ shipped: false, paid: 20 });
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 3 } }) });
+    expect(out).toMatchObject({ route: "through_order", totalAfter: null });
+    for (const a of ["KEPT", "CAME_BACK"] as const)
+      expect(out.saleEdit?.byAnswer[a]).toMatchObject({
+        route: "through_order",
+        wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
+      });
+    await expectUntouched(s);
+  }, 90_000);
+
+  it("IF-1S.4 4a: switch off keeps today's order-linked answer (no saleEdit), the engine never called", async () => {
+    const s = await seed({ on: false, shipped: false });
+    const update = jest.spyOn(h.orders, "updateOrderItems");
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 8 } }) });
+    expect(out).toMatchObject({ route: "through_order", totalAfter: null });
+    expect(out.saleEdit).toBeUndefined();
+    expect(update).toHaveBeenCalledTimes(0);
+  }, 90_000);
+
   it("REG-B1590 T13: E6 kept 2 then came back 2, sent as invoice lines: one SALE row of +2, delivered 8, qty 6, on-hand 92", async () => {
     const s = await seed();
     await patch(s, {

@@ -37,7 +37,8 @@ import {
 } from "../../test/restriction-override-fixture";
 
 const RUN = randomUUID().slice(0, 8);
-const HEADER = "Invoice Number,Customer Name,Total,SubTotal,Item Name,SKU,Quantity,Item Price\n";
+const HEADER =
+  "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Item Name,SKU,Quantity,Item Price\n";
 
 describeDb(
   "row 510: a historical invoice import is exempt, marked and audited — real Postgres",
@@ -53,8 +54,8 @@ describeDb(
     const csv = (invNo: string, customer: string) =>
       Buffer.from(
         HEADER +
-          `${invNo},${customer},30,30,Gummies,${skuOf.banned},2,10\n` +
-          `${invNo},${customer},30,30,Water,${skuOf.clean},1,10\n`,
+          `${invNo},${customer},2026-09-15,Open,30,30,Gummies,${skuOf.banned},2,10\n` +
+          `${invNo},${customer},2026-09-15,Open,30,30,Water,${skuOf.clean},1,10\n`,
       );
     const run = (buf: Buffer) =>
       tenantCtx.run(w.tenantId, () => importService.importInvoices(buf, w.operatorId));

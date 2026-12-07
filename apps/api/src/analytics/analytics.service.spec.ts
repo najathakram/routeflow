@@ -420,6 +420,7 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       expect(prisma.invoice.findMany.mock.calls[0][0].where).toEqual({
         status: "PAID",
         paidAt: { not: null },
+        legacyDocumentId: null,
       });
     });
 

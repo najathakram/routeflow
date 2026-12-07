@@ -1,14 +1,58 @@
 {
-  "invoice.fixture": { "path": "/invoices", "search": "E2E-FIX-INV-001", "field": "invoiceNumber" },
+  "invoice.fixture": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-001",
+    "field": "invoiceNumber"
+  },
+  "invoice.grouped": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-GROUPED",
+    "field": "invoiceNumber"
+  },
+  "invoice.creditOnly": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-CREDIT",
+    "field": "invoiceNumber"
+  },
+  "invoice.singleCategory": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-ONECAT",
+    "field": "invoiceNumber"
+  },
   "customer.fixture": {
     "path": "/customers",
     "search": "E2E Fixture Cafe One",
     "field": "businessName"
   },
-  "product.fixture": { "path": "/products", "search": "E2E-FIX-001", "field": "sku" },
+  "product.fixture": {
+    "path": "/products",
+    "search": "E2E-FIX-001",
+    "field": "sku"
+  },
   "purchaseOrder.receivable": {
     "path": "/inventory/purchase-orders",
     "search": "E2E-FIX-PO-001",
+    "field": "poNumber",
+    "searchParam": false
+  },
+  "order.deliveredLine": {
+    "path": "/orders",
+    "search": "E2E-FIX-ORD-DELIVERED",
+    "field": "orderNumber"
+  },
+  "invoice.paid": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-PAID",
+    "field": "invoiceNumber"
+  },
+  "invoice.shippedLine": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-SHIPPED",
+    "field": "invoiceNumber"
+  },
+  "purchaseOrder.billed": {
+    "path": "/inventory/purchase-orders",
+    "search": "E2E-FIX-PO-BILLED",
     "field": "poNumber",
     "searchParam": false
   }

@@ -1,4 +1,4 @@
-import { CostingMethod, CreditNoteStatus, InvoiceStatus } from "@prisma/client";
+import { CostingMethod, CreditNoteStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { badDebtPreTax, roundMoney } from "@routeflow/pricing";
 import { effectiveUnitCost, standardUnitCost } from "../inventory/effective-unit-cost";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
@@ -70,6 +70,32 @@ export const REAL_INVOICE_STATUSES = {
 export const ACCRUAL_REVENUE_STATUSES = {
   notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID],
 } as const;
+
+/**
+ * IF-3c PR 23a: the sales predicate for opening-balance invoices. An invoice posted from a staged opening item carries the
+ * marker `legacyDocumentId` (shape owned by legacy-import/post/opening-marker.ts); it is a receivable, not a sale. Spread this
+ * into the `where` of every SALES, TAX, COMMISSION and ANALYTICS read of Invoice. Receivables, statements, aging and the
+ * account block do NOT spread it: the customer still owes the money.
+ */
+export const EXCLUDE_OPENING_INVOICES = { legacyDocumentId: null } as const;
+
+/**
+ * IF-3c: credit notes against an opening-balance invoice come off neither net sales nor buyer spend (the invoice was never
+ * counted as a sale); they still reduce the receivable. A freeform credit (invoiceId NULL) stays in: the NULL case is
+ * spelled out, never left to a NOT over a nullable relation. Spread into the
+ * `where` of the net-sales and buyer-spend credit-note reads.
+ */
+export const EXCLUDE_OPENING_CREDIT_NOTES = {
+  OR: [{ invoiceId: null }, { invoice: { legacyDocumentId: null } }],
+} as const;
+
+/** The same predicate for a raw `FROM "Invoice"` query (unaliased table). */
+export const EXCLUDE_OPENING_INVOICES_SQL = Prisma.sql`AND "legacyDocumentId" IS NULL`;
+
+/** The same predicate for an invoice already in memory (a read by id, where there is no `where` to spread into). */
+export function isOpeningInvoice(invoice: { legacyDocumentId?: string | null }): boolean {
+  return invoice.legacyDocumentId != null;
+}
 
 /**
  * Quantities are `Decimal(10,3)`, so they round to 3dp — NOT through `roundMoney`,
@@ -144,9 +170,11 @@ export async function fetchInvoicedSaleLines(
     status?: InvoiceStatus | typeof REAL_INVOICE_STATUSES | typeof ACCRUAL_REVENUE_STATUSES;
   },
 ): Promise<InvoicedSaleLine[]> {
+  // census: X sold lines
   const invoices = await db.invoice.findMany({
     where: {
       status: opts.status ?? REAL_INVOICE_STATUSES,
+      ...EXCLUDE_OPENING_INVOICES,
       [opts.dateBasis]: { gte: opts.from, lte: opts.to },
     },
     select: {
@@ -283,8 +311,15 @@ export async function fetchAccrualNetSales(
   const eventWindow = eventWindowOf(window, opts?.timeZone); // credits and refunds are instants (SA-906)
 
   const [invoiceAgg, creditNoteAgg, returnAgg, externalTax, noteReturnTax] = await Promise.all([
+    // census: X net sales
     db.invoice.aggregate({
-      where: { tenantId, status: ACCRUAL_REVENUE_STATUSES, issueDate: window, ...customerFilter },
+      where: {
+        tenantId,
+        status: ACCRUAL_REVENUE_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
+        issueDate: window,
+        ...customerFilter,
+      },
       _sum: { total: true, taxAmount: true },
     }),
     // TODO B459 (returns-in-orders lane): once CreditNote.taxAmount ships,
@@ -300,6 +335,7 @@ export async function fetchAccrualNetSales(
         tenantId,
         createdAt: eventWindow,
         ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
         ...customerFilter,
       },
       _sum: { amount: true },
@@ -341,14 +377,25 @@ export async function fetchAccrualNetSalesByCustomer(
 ): Promise<Map<string, AccrualNetSales>> {
   const eventWindow = eventWindowOf(window, opts?.timeZone); // credits and refunds are instants (SA-906)
   const [invoiceRows, creditNoteRows, returnRows, externalTax, noteReturnTax] = await Promise.all([
+    // census: X net sales by customer
     db.invoice.groupBy({
       by: ["customerId"],
-      where: { tenantId, status: ACCRUAL_REVENUE_STATUSES, issueDate: window },
+      where: {
+        tenantId,
+        status: ACCRUAL_REVENUE_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
+        issueDate: window,
+      },
       _sum: { total: true, taxAmount: true },
     }),
     db.creditNote.groupBy({
       by: ["customerId"],
-      where: { tenantId, createdAt: eventWindow, ...ACCRUAL_CREDIT_NOTE_FILTER },
+      where: {
+        tenantId,
+        createdAt: eventWindow,
+        ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
+      },
       _sum: { amount: true },
     }),
     db.return.groupBy({
@@ -443,8 +490,14 @@ async function fetchAccrualNetRows(
   // no day arithmetic: its instant end is now.
   const eventWindow = eventWindowOf(window, opts.timeZone);
   const [invoices, creditNotes, returns, noteReturns] = await Promise.all([
+    // census: X net sales rows
     db.invoice.findMany({
-      where: { tenantId, status: ACCRUAL_REVENUE_STATUSES, issueDate: window },
+      where: {
+        tenantId,
+        status: ACCRUAL_REVENUE_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
+        issueDate: window,
+      },
       select: {
         customerId: true,
         issueDate: true,
@@ -456,7 +509,12 @@ async function fetchAccrualNetRows(
       },
     }),
     db.creditNote.findMany({
-      where: { tenantId, createdAt: eventWindow, ...ACCRUAL_CREDIT_NOTE_FILTER },
+      where: {
+        tenantId,
+        createdAt: eventWindow,
+        ...ACCRUAL_CREDIT_NOTE_FILTER,
+        ...EXCLUDE_OPENING_CREDIT_NOTES,
+      },
       select: {
         customerId: true,
         createdAt: true,
@@ -652,6 +710,7 @@ export async function fetchBadDebtExpense(
       where: { tenantId, at: eventWindow },
       _sum: { preTax: true },
     }),
+    // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
     db.invoice.findMany({
       where: {
         tenantId,

@@ -31,6 +31,8 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     process.env.LEGACY_IMPORT_ENABLED = env;
     for (const m of made) {
       // eslint-disable-next-line no-await-in-loop
+      await h.prisma.importExternalRef.deleteMany({ where: { tenantId: m.tenantId } });
+      // eslint-disable-next-line no-await-in-loop
       await h.prisma.customer.deleteMany({ where: { tenantId: m.tenantId } });
       // eslint-disable-next-line no-await-in-loop
       await h.prisma.user.deleteMany({ where: { id: { in: m.userIds } } });
@@ -43,7 +45,7 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
   });
 
   /** A tenant with customers "Acme Foods", "Acme Market" and "Acme Corner" (C has nothing open). */
-  async function tenant(tag: string, timezone?: string): Promise<string> {
+  async function tenant(tag: string, timezone?: string, confirm = true): Promise<string> {
     const T = await h.tenant(tag);
     if (timezone) await (h.prisma as any).tenantConfig.create({ data: { tenantId: T, timezone } });
     const userIds: string[] = [];
@@ -55,9 +57,23 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
       });
       userIds.push(u.id);
       // eslint-disable-next-line no-await-in-loop
-      await h.prisma.customer.create({
+      const c = await h.prisma.customer.create({
         data: { userId: u.id, businessName: name, contactName: "Tester", tenantId: T },
       });
+      // C8: a customer binds only through a confirmed binding, so the fixtures carry one per customer
+      if (confirm) {
+        // eslint-disable-next-line no-await-in-loop
+        await h.prisma.importExternalRef.create({
+          data: {
+            tenantId: T,
+            entityType: "CUSTOMER",
+            entityId: c.id,
+            externalSource: "quickbooks",
+            externalId: name,
+            confirmedAt: new Date(),
+          },
+        });
+      }
     }
     made.push({ tenantId: T, userIds });
     return T;
@@ -66,7 +82,7 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     h.as(T, () =>
       svc.upload(
         "acme-user",
-        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source },
+        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source, dateOrder: "MDY" },
         {
           bytes: csv(rows),
           fileName: "acme-open-items.csv",
@@ -81,6 +97,45 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
   const issues = (batchId: string) =>
     h.prisma.legacyImportIssue.findMany({ where: { batchId }, orderBy: { physicalLine: "asc" } });
   const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+  it("a contradicting file carries the conflict code, not the ask code (R-2577 B2)", async () => {
+    const T = await tenant("dc");
+    await expect(
+      h.as(T, () =>
+        svc.upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30" },
+          {
+            bytes: csv([
+              ["Acme Foods", "5101", "25/03/2026", "", "10.00", ""],
+              ["Acme Foods", "5102", "03/25/2026", "", "10.00", ""],
+            ]),
+            fileName: "a.csv",
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "LEGACY_IMPORT_DATE_CONFLICT" }),
+    });
+  });
+
+  it("a date-order block carries its own code, not the generic invalid-file code (R-2571 N2)", async () => {
+    const T = await tenant("do");
+    await expect(
+      h.as(T, () =>
+        svc.upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30" },
+          {
+            bytes: csv([["Acme Foods", "5001", "01/02/2026", "", "10.00", ""]]),
+            fileName: "a.csv",
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "LEGACY_IMPORT_DATE_ORDER" }),
+    });
+  });
 
   it("A has 1001 and 1002, B has credit CM-7 of 40.00, C has nothing: 2 INVOICE rows, 1 CREDIT_MEMO, reconciled", async () => {
     const T = await tenant("abc");
@@ -100,7 +155,13 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
       ["INVOICE", "1002", "untyped+:1002", "2026-11-03", "2026-12-03", 50],
       ["CREDIT_MEMO", "CM-7", "untyped-:cm-7", "2026-10-01", null, 40],
     ]);
-    expect(rows.every((r) => r.customerId !== null)).toBe(true);
+    const id = async (n: string) =>
+      (await h.prisma.customer.findFirstOrThrow({ where: { tenantId: T, businessName: n } })).id;
+    expect(rows.map((r) => [r.sourceNumber, r.customerId])).toEqual([
+      ["1001", await id("Acme Foods")],
+      ["1002", await id("Acme Foods")],
+      ["CM-7", await id("Acme Market")],
+    ]);
     const side = { debit: 125, credit: 40, net: 85 };
     expect(out.reconcile.overall).toEqual({ source: side, staged: side, matches: true });
     expect(out.reconcile.customers.map((c: any) => c.customer)).toEqual([
@@ -156,6 +217,95 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     expect(out.reconcile.overall.matches).toBe(false);
     const again = await h.as(T, () => svc.summary(out.batchId));
     expect(again.reconcile).toEqual(out.reconcile);
+  });
+
+  it("one live exact hit is a candidate, not a binding", async () => {
+    const T = await tenant("cand", undefined, false);
+    const out = await upload(T, [A1001]);
+    expect((await docs(T)).map((r) => [r.sourceNumber, r.customerId])).toEqual([["1001", null]]);
+    const cand = (await issues(out.batchId)).filter((i) => i.code === "CANDIDATE_EXACT");
+    expect(cand.map((i) => i.severity)).toEqual(["WARNING"]);
+  });
+
+  it("an unconfirmed binding does not bind", async () => {
+    const T = await tenant("unconf", undefined, false);
+    const c = await h.prisma.customer.findFirstOrThrow({
+      where: { tenantId: T, businessName: "Acme Foods" },
+    });
+    // the old migration flow writes refs with no confirmation stamp (ExternalRefService.record)
+    await h.prisma.importExternalRef.create({
+      data: {
+        tenantId: T,
+        entityType: "CUSTOMER",
+        entityId: c.id,
+        externalSource: "quickbooks",
+        externalId: "Acme Foods",
+        confirmedAt: null,
+      },
+    });
+    const out = await upload(T, [A1001]);
+    expect((await docs(T)).map((r) => [r.sourceNumber, r.customerId])).toEqual([["1001", null]]);
+    const cand = (await issues(out.batchId)).filter((i) => i.code === "CANDIDATE_EXACT");
+    expect(cand).toHaveLength(1);
+  });
+
+  it("a confirmed binding from another source does not bind", async () => {
+    const T = await tenant("othersrc", undefined, false);
+    const c = await h.prisma.customer.findFirstOrThrow({
+      where: { tenantId: T, businessName: "Acme Foods" },
+    });
+    await h.prisma.importExternalRef.create({
+      data: {
+        tenantId: T,
+        entityType: "CUSTOMER",
+        entityId: c.id,
+        externalSource: "zoho",
+        externalId: "Acme Foods",
+        confirmedAt: new Date(),
+      },
+    });
+    await upload(T, [A1001]);
+    expect((await docs(T)).map((r) => [r.sourceNumber, r.customerId])).toEqual([["1001", null]]);
+  });
+
+  it("the binding decides, not the name: Acme Foods bound to Acme Corner stages on Acme Corner", async () => {
+    const T = await tenant("decides", undefined, false);
+    const corner = await h.prisma.customer.findFirstOrThrow({
+      where: { tenantId: T, businessName: "Acme Corner" },
+    });
+    await h.prisma.importExternalRef.create({
+      data: {
+        tenantId: T,
+        entityType: "CUSTOMER",
+        entityId: corner.id,
+        externalSource: "quickbooks",
+        externalId: "Acme Foods",
+        confirmedAt: new Date(),
+      },
+    });
+    await upload(T, [A1001]);
+    expect((await docs(T)).map((r) => [r.sourceNumber, r.customerId])).toEqual([
+      ["1001", corner.id],
+    ]);
+  });
+
+  it("a deleted or walk-in namesake never binds", async () => {
+    const T = await tenant("ghost");
+    await h.prisma.customer.updateMany({
+      where: { tenantId: T, businessName: "Acme Foods" },
+      data: { deletedAt: new Date() },
+    });
+    await h.prisma.customer.updateMany({
+      where: { tenantId: T, businessName: "Acme Market" },
+      data: { isWalkIn: true },
+    });
+    const out = await upload(T, [A1001, BCM7]);
+    expect((await docs(T)).map((r) => [r.sourceNumber, r.customerId])).toEqual([
+      ["1001", null],
+      ["CM-7", null],
+    ]);
+    const codes = (await issues(out.batchId)).map((i) => i.code);
+    expect(codes.filter((c) => c === "UNKNOWN_CUSTOMER")).toHaveLength(2);
   });
 
   it("an unknown customer is an issue row and no customer is made", async () => {

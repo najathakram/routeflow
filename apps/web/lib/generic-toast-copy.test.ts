@@ -639,6 +639,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["OVERDUE_FILTER_TOO_BROAD", /Too many invoices are overdue.*customer/],
       ["REMINDER_NO_BALANCE_DUE", /no balance due.*nothing to remind/],
       ["REMINDER_NOT_ISSUED", /issued and is still unpaid/],
+      ["REMINDER_OPENING_INVOICE", /Opening balances imported from your old system.*reminders/],
     ])("%s", (c, re) => {
       const copy = genericToastCopy(code(c));
       expect(copy).toMatch(re);

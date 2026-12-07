@@ -113,6 +113,12 @@ import { EditClosedChip } from "./_components/EditClosedChip";
 import { EditItemsLockedNote, InvoicedEditNotice } from "./_components/InvoicedEditNotice";
 import { StickyEditBar } from "./_components/StickyEditBar";
 import { DemoteReasonModal } from "./_components/DemoteReasonModal";
+import {
+  DeliveredLineRefusal,
+  deliveredRefusalOf,
+  type DeliveredRefusal,
+} from "./_components/DeliveredLineRefusal";
+import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
 import { EditTaxLabel } from "./_components/EditTaxLabel";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
 import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
@@ -121,7 +127,12 @@ import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authori
 import { parseSellingRestricted } from "@/lib/api/selling-restricted";
 import { BlockedLinesDialog } from "@/components/BlockedLinesDialog";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { postDeliveryInvoicePrompt, routeHeldNotice, type BlockedLine } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  postDeliveryInvoicePrompt,
+  routeHeldNotice,
+  type BlockedLine,
+} from "@routeflow/types";
 import {
   deliveryStepsAbsentReason,
   isPosOrder,
@@ -391,6 +402,7 @@ export default function OrderDetailPage() {
 
   // Demotion modal
   const [demoteTarget, setDemoteTarget] = React.useState<ApiOrderStatus | null>(null);
+  const [deliveredRefused, setDeliveredRefused] = React.useState<DeliveredRefusal | null>(null); // W-1762: stays until the edit ends or the order reopens
 
   // Cancel confirmation
   const [showCancelConfirm, setShowCancelConfirm] = React.useState(false);
@@ -513,48 +525,14 @@ export default function OrderDetailPage() {
           onSuccess: () => {
             setDeclineTargetId(null);
             setDeclineReason("");
-            toast({
-              title:
-                action === "DECLINE"
-                  ? "Change request declined"
-                  : action === "APPROVE_NEXT_DELIVERY"
-                    ? "Approved — drafted onto the next delivery"
-                    : "Approved — merged into this order",
-              variant: "success",
-            });
+            toast({ title: resolvedToastTitle(action), variant: "success" });
           },
           onError: (err: any) => {
-            const code = err?.response?.data?.code;
-            if (code === "CHANGE_REQUEST_ALREADY_RESOLVED") {
-              toast({
-                title: "Already resolved",
-                description:
-                  "This request was just resolved elsewhere (likely by the driver) — showing the latest state.",
-                variant: "error",
-              });
+            const refused = resolveRefusalToast(err?.response?.data?.code);
+            if (!refused) return guardError(run)(err);
+            toast({ ...refused, variant: "error" });
+            if (err?.response?.data?.code === API_ERROR_CODES.CHANGE_REQUEST_ALREADY_RESOLVED)
               setDeclineTargetId(null);
-            } else if (code === "STOP_ALREADY_COMPLETED") {
-              toast({
-                title: "Stop already completed",
-                description:
-                  "Too late to change today's delivery — approve as next delivery instead.",
-                variant: "error",
-              });
-            } else if (code === "LINE_ALREADY_DELIVERED") {
-              toast({
-                title: "Line already delivered",
-                description: "The driver has delivered this line — it can no longer be changed.",
-                variant: "error",
-              });
-            } else if (code === "CHANGE_WINDOW_CLOSED") {
-              toast({
-                title: "Delivery run no longer active",
-                description: "The run has ended — this request can only be declined.",
-                variant: "error",
-              });
-            } else {
-              guardError(run)(err);
-            }
           },
         },
       );
@@ -564,6 +542,7 @@ export default function OrderDetailPage() {
   // ── Edit mode ──────────────────────────────────────────────────────────────
 
   function enterEditMode() {
+    setDeliveredRefused(null);
     setEditItems(
       order!.lineItems.filter((li) => li.status !== "CANCELLED").map(buildEditItemFromLine),
     );
@@ -575,6 +554,7 @@ export default function OrderDetailPage() {
   }
 
   function cancelEditMode() {
+    setDeliveredRefused(null);
     setIsEditing(false);
     setEditItems([]);
     setPendingDeletes([]);
@@ -676,6 +656,7 @@ export default function OrderDetailPage() {
     saveLatchRef.current = true;
     const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
+      setDeliveredRefused(null);
       setIsEditing(false);
       setEditItems([]);
       setEditCredits([]);
@@ -704,6 +685,7 @@ export default function OrderDetailPage() {
         },
         onSuccess: onSaved,
         onError: (err) => {
+          setDeliveredRefused(deliveredRefusalOf(err, order!.lineItems, updates));
           const fail = returnSave.chainError(
             inlineReturn,
             guardError(() => handleSaveItems()),
@@ -866,6 +848,7 @@ export default function OrderDetailPage() {
         onSuccess: () => {
           setLocalStatus(demoteTarget);
           setDemoteTarget(null);
+          setDeliveredRefused(null);
         },
         onError: (err) => {
           const text = demoteErrorText(err);
@@ -1345,7 +1328,10 @@ export default function OrderDetailPage() {
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier
-                locked={!!order.editItemsLocked}
+                locked={
+                  !!order.editItemsLocked ||
+                  (isEditing && deliveredRefused?.reason === "REOPEN_FIRST")
+                }
                 onReopen={() => setDemoteTarget("CONFIRMED")}
               />
               <ActionTier tier="danger">
@@ -1444,6 +1430,12 @@ export default function OrderDetailPage() {
                 </p>
                 {overpay.node}
                 {stale.node}
+                {deliveredRefused && localStatus === "DELIVERED" && (
+                  <DeliveredLineRefusal
+                    refusal={deliveredRefused}
+                    onReopen={() => setDemoteTarget("CONFIRMED")}
+                  />
+                )}
                 <InvoicedEditNotice invoices={order.invoices} />
                 <EditableLineItems
                   focusFirstQty={focusFirstQty}
@@ -2181,6 +2173,7 @@ export default function OrderDetailPage() {
         loading={demoteStatus.isPending || updateStatus.isPending || cancelOrder.isPending}
         targetStatus={demoteTarget ?? ""}
         fulfillPath={order?.fulfillPath}
+        reopen={localStatus === "DELIVERED"}
       />
 
       {/* Send invoice modal — shown after marking order as delivered */}

@@ -64,8 +64,8 @@ const SENT_WRITERS: Record<string, string> = {
     "nextSentStatus itself: markSent's helper (DRAFT to SENT, an issued status is kept)",
   "invoices/invoice-status.ts":
     "statusFromPayments derives a status from payments for an already ISSUED invoice; a DRAFT is returned unchanged",
-  "import/import.service.ts":
-    "(a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) ask the judge before they write (F-7, THROW as a row refusal)",
+  "import/invoice-import-preconditions.ts":
+    "resolveImportStatus names the status an imported invoice is written with (SENT for an open one); the writes stay in import.service.ts: (a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) ask the judge before they write (F-7, THROW as a row refusal)",
   "invoices/delivery-payment-writer.ts":
     "driver cash at delivery (path 4): money in hand is never refused, so it RECORDS an out-of-step issue (F-5, `recordIssuedOutOfStep`)",
 };

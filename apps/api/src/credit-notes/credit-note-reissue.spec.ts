@@ -1,3 +1,4 @@
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { Test } from "@nestjs/testing";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -540,7 +541,7 @@ describe("CreditNoteReissueService (#2648)", () => {
       new ConflictException("This credit note backs a return (RET-0004). Edit the return instead."),
     );
     expect(prisma.return.findFirst).toHaveBeenCalledWith({
-      where: { creditNoteId: "cn-old", status: { notIn: ["CANCELLED", "REJECTED"] } },
+      where: { creditNoteId: "cn-old", status: { notIn: DEAD_RETURN_STATUSES } },
       select: { returnNumber: true },
     });
     expect(numbering.reserveNext).not.toHaveBeenCalled();

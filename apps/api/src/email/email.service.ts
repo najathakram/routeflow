@@ -75,7 +75,7 @@ export { endSentence, renderBrandedEmail, tenantHeaderHtml };
 // shared with the email too — one formatter, never a second copy of the same
 // boxes/pieces/unitLabel display logic.
 import { showOriginalPrice, qtyCellText } from "../invoices/invoice-pdf-item";
-import { emailSectionParts } from "./invoice-email-sections";
+import { emailCategorySummary, emailSectionParts } from "./invoice-email-sections";
 import {
   baseUnitSuffix,
   formatInvoiceLineCounts,
@@ -1207,6 +1207,8 @@ export class EmailService {
     storedSubtotal?: number | null;
     /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
     hideSectionSubtotals?: boolean;
+    /** W-1367 PR-3: the tenant's showCategorySummary (off by default): prints the Summary by category block. */
+    showCategorySummary?: boolean;
     pdfUrl?: string;
     isReminder?: boolean;
     /**
@@ -1229,6 +1231,10 @@ export class EmailService {
      * Terms (the caller decides with `isPaidAtSale`, the rule the invoice page follows). Absent/false = both show.
      */
     hideTerms?: boolean;
+    /** W-1486: the tenant's `invoice.footerText`, plain text closing the invoice email (escaped); absent or blank = nothing. */
+    footerText?: string;
+    /** W-1486: the tenant's `invoice.hideDueTerms`: true leaves the Due Date and Terms rows out of the invoice email (never the deposit schedule, never a reminder). */
+    hideDueTerms?: boolean;
     /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
     depositAmount?: number | null;
     depositDueDate?: string | null;
@@ -2147,6 +2153,7 @@ export class EmailService {
       storedSubtotal?: number | null;
       /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
       hideSectionSubtotals?: boolean;
+      showCategorySummary?: boolean;
       pdfUrl?: string;
       isReminder?: boolean;
       /** I-120: the completion email's intro (see sendInvoice's doc). */
@@ -2166,6 +2173,9 @@ export class EmailService {
       accountRows?: InvoiceAccountRow[];
       /** Row 401: no Due Date / Terms rows for a paid-at-sale counter invoice — see sendInvoice's doc. */
       hideTerms?: boolean;
+      /** W-1486: see sendInvoice's doc. */
+      footerText?: string;
+      hideDueTerms?: boolean;
       /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
       depositAmount?: number | null;
       depositDueDate?: string | null;
@@ -2235,6 +2245,22 @@ export class EmailService {
         </tr>`;
       })
       .join("");
+    // W-1367 PR-2: Summary by category, after the lines (same guard as the section subtotals)
+    const categorySummary = emailCategorySummary(
+      params.items,
+      params.sectionGrouping,
+      params.storedSubtotal,
+      !!params.showCategorySummary,
+    );
+    const summaryRows = categorySummary
+      ? `<tr><td colspan="${sectionCols}" style="padding:16px 12px 4px;font-size:12px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Summary by category</td></tr>` +
+        categorySummary
+          .map(
+            (r) =>
+              `<tr><td colspan="${sectionLabelCols}" style="${sectionCell}">${escapeHtml(r.title)}</td><td style="${sectionCell}text-align:right;">${fmt(r.total)}</td></tr>`,
+          )
+          .join("")
+      : "";
     const reminderBanner = params.isReminder
       ? `<div style="background:#fff7ed;border-left:4px solid #f97316;padding:12px 16px;margin-bottom:24px;border-radius:4px;">
            <p style="margin:0;font-size:14px;color:#9a3412;font-weight:600;">Payment Reminder</p>
@@ -2268,7 +2294,9 @@ export class EmailService {
     const footSpan = showPerPiece ? 4 : 3;
     // R6a: a switch drops its line only (never a figure); a reminder exists to ask for the balance, so it ignores both.
     const dropPaid = !!params.hideAmountPaid && !params.isReminder;
+    const hideDueLines = !!params.hideTerms || (!!params.hideDueTerms && !params.isReminder); // W-1486: the two rows only
     const dropBalance = !!params.hideBalanceDue && !params.isReminder;
+    const footerText = params.isReminder ? "" : (params.footerText ?? "").trim(); // W-1486: the invoice email only
     const amountPaidRow =
       !dropPaid && params.totalPaid != null && params.totalPaid > 0
         ? `<tr>
@@ -2360,7 +2388,7 @@ export class EmailService {
               <td style="font-size:13px;color:#1D2A3D;text-align:right;padding-top:6px;">${escapeHtml(params.issueDate)}</td>
             </tr>
             ${
-              params.hideTerms
+              hideDueLines
                 ? ""
                 : `<tr>
               <td style="font-size:13px;color:#6b7280;padding-top:6px;">Due Date</td>
@@ -2368,7 +2396,7 @@ export class EmailService {
             </tr>`
             }
             ${
-              params.paymentTermsLabel && !params.hideTerms
+              params.paymentTermsLabel && !hideDueLines
                 ? `<tr>
               <td style="font-size:13px;color:#6b7280;padding-top:6px;">Terms</td>
               <td style="font-size:13px;color:#1D2A3D;text-align:right;padding-top:6px;">${escapeHtml(params.paymentTermsLabel)}</td>
@@ -2392,7 +2420,7 @@ export class EmailService {
                 <th style="padding:10px 12px;font-size:12px;font-weight:600;color:#6b7280;text-align:right;text-transform:uppercase;letter-spacing:0.5px;">Total</th>
               </tr>
             </thead>
-            <tbody>${itemRows}</tbody>
+            <tbody>${itemRows}${summaryRows}</tbody>
             <tfoot>
               ${totalsFooter}
             </tfoot>
@@ -2402,7 +2430,11 @@ export class EmailService {
 
           <p style="margin:24px 0 0;font-size:14px;color:#6b7280;">
             If you have any questions about this invoice, please don't hesitate to contact us.
-          </p>`;
+          </p>${
+            footerText
+              ? `<p style="margin:16px 0 0;font-size:13px;color:#6b7280;white-space:pre-line;">${escapeHtml(footerText)}</p>`
+              : ""
+          }`;
 
     // Plain-text alternative — built from the same figures, not derived from the HTML
     // above, so a tag-stripping approximation can never silently drop a dollar figure.
@@ -2431,8 +2463,8 @@ export class EmailService {
       [
         `Invoice No. ${params.invoiceNumber}`,
         `Issue Date: ${params.issueDate}`,
-        params.hideTerms ? null : `Due Date: ${params.dueDate}`,
-        params.paymentTermsLabel && !params.hideTerms ? `Terms: ${params.paymentTermsLabel}` : null,
+        hideDueLines ? null : `Due Date: ${params.dueDate}`,
+        params.paymentTermsLabel && !hideDueLines ? `Terms: ${params.paymentTermsLabel}` : null,
       ]
         .filter(Boolean)
         .join("\n"),
@@ -2453,6 +2485,18 @@ export class EmailService {
         })
         .join("\n"),
     );
+    const textSummary = emailCategorySummary(
+      params.items,
+      params.sectionGrouping,
+      params.storedSubtotal,
+      !!params.showCategorySummary,
+    );
+    if (textSummary)
+      bodyText.push(
+        ["Summary by category", ...textSummary.map((r) => `${r.title}: ${fmt(r.total)}`)].join(
+          "\n",
+        ),
+      );
     bodyText.push(`Items: ${itemCount}`);
     const totalsLines: string[] = [];
     // Owner 2026-11-18 22:28Z: Balance Due off keeps the invoice Total in place, above the Paid / credit lines.
@@ -2473,6 +2517,7 @@ export class EmailService {
     bodyText.push(
       "If you have any questions about this invoice, please don't hesitate to contact us.",
     );
+    if (footerText) bodyText.push(footerText);
 
     return renderBrandedEmail({
       look,

@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send, X } from "lucide-react";
 import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
 import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
@@ -26,7 +27,6 @@ import {
 } from "@/lib/api/inventory";
 import { PurchaseOrderReadOnlyLines } from "../../inventory/_components/PurchaseOrderReadOnlyLines";
 import { PurchaseOrdersEditModal } from "../../inventory/_components/PurchaseOrdersEditModal";
-import { ReceivePOModal } from "../../inventory/_components/PurchaseOrdersReceiveModal";
 import { SendPurchaseOrderDialog } from "../../inventory/_components/SendPurchaseOrderDialog";
 import { poStatusBadge } from "../../inventory/_components/PurchaseOrdersTab";
 import {
@@ -35,6 +35,7 @@ import {
   type Supplier,
 } from "../../inventory/_components/purchase-orders-shared";
 import { createBillAction, poActions } from "./po-detail-logic";
+import { PoReconciliation } from "./PoReconciliation";
 
 /** A product row as a PO line picker and the receive modal read it. A FAMILY is a container, never a line (B1215 C7);
  *  a variant reads "<Parent> - <Variant>". */
@@ -67,8 +68,17 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const pdf = usePurchaseOrderPdf();
   const [editing, setEditing] = React.useState(false);
   const [sending, setSending] = React.useState(false);
-  const [receiving, setReceiving] = React.useState(false);
-  const [justReceived, setJustReceived] = React.useState(false);
+  // Receive is its own page (W-1482 D); it lands back here with ?received=1 to offer the supplier bill.
+  const router = useRouter();
+  const justReceived = useSearchParams()?.get("received") === "1";
+  // The strip shows once: ?received=1 is cleared at once (reload and Back do not re-show it); Dismiss hides it.
+  const [stripOpen, setStripOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!justReceived) return;
+    setStripOpen(true);
+    router.replace(`/purchase-orders/${id}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [justReceived, id]);
 
   React.useEffect(() => {
     setTitle(po?.poNumber ?? "Purchase Order");
@@ -239,7 +249,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 size="sm"
                 variant="secondary"
                 leftIcon={<PackageCheck className="h-4 w-4" />}
-                onClick={() => setReceiving(true)}
+                onClick={() => router.push(`/purchase-orders/${po.id}/receive`)}
               >
                 Receive
               </Button>
@@ -334,7 +344,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         </div>
       </dl>
 
-      {justReceived && billAction && (
+      {stripOpen && billAction && (
         <div
           data-testid="po-received-strip"
           className="flex flex-wrap items-center gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
@@ -343,6 +353,14 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           <Link href={billAction.href} className="font-medium underline">
             {billAction.label}
           </Link>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setStripOpen(false)}
+            className="ml-auto inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-green-800 hover:bg-green-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -368,6 +386,8 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           status={po.status}
         />
       </section>
+
+      <PoReconciliation poId={po.id} nameById={catalogById} />
 
       <section aria-labelledby="po-receipts-h" className="space-y-2">
         <h3 id="po-receipts-h" className="text-base font-semibold text-navy">
@@ -449,14 +469,6 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
       )}
       {sending && (
         <SendPurchaseOrderDialog po={po} open={sending} onClose={() => setSending(false)} />
-      )}
-      {receiving && (
-        <ReceivePOModal
-          po={po}
-          products={products}
-          onReceived={() => setJustReceived(true)}
-          onClose={() => setReceiving(false)}
-        />
       )}
     </div>
   );

@@ -66,6 +66,7 @@ describe("uncategorisedLineWarnings", () => {
     // (L-205).
     expect(db.invoice.findMany.mock.calls[0][0].where).toEqual({
       status: { notIn: ["DRAFT", "VOID"] },
+      legacyDocumentId: null,
       issueDate: { gte: range.from, lt: range.toExclusive },
       items: {
         some: { productId: null, ...notNsfLineWhere },

@@ -157,9 +157,9 @@ describeDb(
     }
 
     const numberedCsv = (number: string, status = "Paid") =>
-      `Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n${number},QA Import Co,100,0,${status}\n`;
+      `Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${number},QA Import Co,2026-09-15,100,0,${status}\n`;
     const numberlessCsv = (ref: string, balance: string, status: string) =>
-      `Invoice ID,Customer Name,Total,Balance Due,Invoice Status\n${ref},QA Import Co,100,${balance},${status}\n`;
+      `Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${ref},QA Import Co,2026-09-15,100,${balance},${status}\n`;
 
     const importInvoices = (tenantId: string, csv: string) =>
       tenantCtx.run(tenantId, () => importService.importInvoices(Buffer.from(csv), "user-1"));
