@@ -9,6 +9,7 @@ import { emptyEditLine, type EditLine } from "./purchase-orders-edit";
 import { billLineUnit, unitWords } from "@routeflow/pricing";
 import type { StockPositionItem } from "@routeflow/types";
 import { POLineStock } from "./POLineStock";
+import { gridCell, useGridNav } from "@/lib/use-grid-nav";
 
 // U-3a: a PO line carries no per-product label yet, so this prints the default words.
 const UW = unitWords();
@@ -71,6 +72,7 @@ export function PurchaseOrderLinesTable({
     onRetry: () => void;
   };
 }) {
+  const gridNav = useGridNav();
   const productById = React.useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const unitsPerBoxFor = (productId: string) =>
     Number(productById.get(productId)?.unitsPerBox ?? 0);
@@ -101,7 +103,12 @@ export function PurchaseOrderLinesTable({
           a card (product, qty, cost, then subtotal + remove); from md up the same cells sit in
           columns under a header row. `min-w-0` on every cell and a floor on each input keep a
           readable width at every viewport, and nothing forces the page wider. */}
-      <div role="table" aria-label="Line items" className="rounded-lg border border-surface-border">
+      <div
+        role="table"
+        aria-label="Line items"
+        className="rounded-lg border border-surface-border"
+        {...gridNav}
+      >
         <div
           role="row"
           className={`${ROW_COLS} hidden bg-surface-raised px-3 py-2 text-xs text-navy/70 md:grid`}
@@ -127,7 +134,7 @@ export function PurchaseOrderLinesTable({
             const locked = received && !!line.id && line.received > 0;
             // A stored line that states its own unit keeps its product (the API answers 409 otherwise).
             const keepsProduct = !!line.id && billLineUnit({ unitLabel: line.unitLabel }).stated;
-            const { qty } = resolvePOLine(line, upb);
+            const { qty, unitCost } = resolvePOLine(line, upb);
             const subtotal = resolvePOLineAmounts(line, upb).totalCost;
             return (
               <div
@@ -162,6 +169,7 @@ export function PurchaseOrderLinesTable({
                       error={stock.error}
                       onRetry={stock.onRetry}
                       reservedComplete={stock.reservedComplete}
+                      thisCost={unitCost}
                     />
                   )}
                   {keepsProduct && (
@@ -189,6 +197,7 @@ export function PurchaseOrderLinesTable({
                         aria-label={UW.pack.other}
                         value={line.boxes}
                         onChange={(e) => updateLine(i, { boxes: e.target.value })}
+                        {...gridCell(i, 1)}
                         className={`${inputCls} ${NUM_MIN}`}
                       />
                       <span className="text-navy/30">+</span>
@@ -212,6 +221,7 @@ export function PurchaseOrderLinesTable({
                       aria-label="Quantity"
                       value={line.qty}
                       onChange={(e) => updateLine(i, { qty: e.target.value })}
+                      {...gridCell(i, 1)}
                       className={`${inputCls} ${NUM_MIN}`}
                     />
                   )}
@@ -234,6 +244,7 @@ export function PurchaseOrderLinesTable({
                     aria-label={`Cost per ${isBoxed ? UW.pack.lower : UW.base.lower}`}
                     value={line.unitCost}
                     onChange={(e) => updateLine(i, { unitCost: e.target.value })}
+                    {...gridCell(i, 2)}
                     className={`${inputCls} ${NUM_MIN}`}
                   />
                   <p className="mt-0.5 text-[10px] text-navy/50">

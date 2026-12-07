@@ -47,6 +47,21 @@ export function validateRows(rows, seedMap) {
       return typeof seedMap[key] === "string" ? seedMap[key] : `{seed.${key}}`;
     });
     if (!path.startsWith("/")) throw new Error(`row ${name}: path must start with /`);
+    const expect = row.expect ?? [];
+    if (!Array.isArray(expect) || expect.length > 3)
+      throw new Error(`row ${name}: expect must be an array of at most 3 entries`);
+    for (const x of expect)
+      if (
+        !["GET", "POST", "PUT", "PATCH", "DELETE"].includes(x?.method) ||
+        typeof x.path !== "string" ||
+        !x.path.startsWith("/") ||
+        !Number.isInteger(x.status) ||
+        x.status < 400 ||
+        x.status > 599
+      )
+        throw new Error(
+          `row ${name}: expect entry ${JSON.stringify(x)} needs method (GET/POST/PUT/PATCH/DELETE), path starting with /, integer status 400-599`,
+        );
     for (const step of row.steps ?? []) {
       const verbs = Object.keys(step);
       if (verbs.length !== 1 || !(verbs[0] in STEP_VERBS) || !STEP_VERBS[verbs[0]](step[verbs[0]]))

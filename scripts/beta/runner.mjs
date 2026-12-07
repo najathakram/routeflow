@@ -45,12 +45,37 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
       });
       const page = await ctx.newPage();
       const col = createCollector();
+      // a response matching a declared `expect` entry (method, path prefix, exact status) is not a failure,
+      // and neither is the console line the browser logs for it (matched by the message's location url, either event order)
+      const expects = row.expect ?? [];
+      const seen = new Set();
+      const okUrls = new Set();
+      const byUrl = new Map();
       page.on("console", (m) => {
-        if (m.type() === "error") col.consoleErrors.push(m.text().slice(0, 200));
+        if (m.type() !== "error") return;
+        const url = m.location?.()?.url ?? "";
+        if (okUrls.has(url)) return;
+        const text = m.text().slice(0, 200);
+        col.consoleErrors.push(text);
+        byUrl.set(url, [...(byUrl.get(url) ?? []), text]);
       });
       page.on("response", (r) => {
-        if (r.status() >= 400)
-          col.failedRequests.push({ status: r.status(), url: new URL(r.url()).pathname });
+        const u = new URL(r.url());
+        const hit = expects.findIndex(
+          (x) =>
+            x.method === r.request().method() &&
+            u.pathname.startsWith(x.path) &&
+            x.status === r.status(),
+        );
+        if (hit >= 0) {
+          seen.add(hit);
+          okUrls.add(r.url());
+          for (const t of byUrl.get(r.url()) ?? []) {
+            const i = col.consoleErrors.indexOf(t);
+            if (i >= 0) col.consoleErrors.splice(i, 1);
+          }
+        } else if (r.status() >= 400)
+          col.failedRequests.push({ status: r.status(), url: u.pathname });
       });
       const note = (step, ok, t0, error) =>
         appendFileSync(
@@ -99,6 +124,17 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
             rowOk = false;
             break;
           }
+        }
+        const missing = expects.filter((_, i) => !seen.has(i));
+        if (rowOk && missing.length) {
+          const x = missing[0];
+          note(
+            "expect",
+            false,
+            Date.now(),
+            `expected ${x.method} ${x.path} ${x.status} never arrived`,
+          );
+          rowOk = false;
         }
       } catch (e) {
         note("setup", false, Date.now(), setupError(e, [user, pass]));
