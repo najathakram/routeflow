@@ -914,6 +914,8 @@ export const API_ERROR_CODES = {
   PRODUCT_PARENT_INVALID: "PRODUCT_PARENT_INVALID",
   /** 400 from PATCH /settings and create-tenant: `timezone` is not an IANA zone (SA-738). Nothing was written. */
   INVALID_TIME_ZONE: "INVALID_TIME_ZONE",
+  /** 400 from PATCH /settings/invoice: `footerText` is over the line cap or the character limit (W-1486). Nothing was written. */
+  FOOTER_TEXT_TOO_LONG: "FOOTER_TEXT_TOO_LONG",
   /**
    * 422 from GET /invoices?isOverdue=true: more than 10 000 invoices owe a balance past their due day for the
    * tenant (or the customer asked for), so the list is refused rather than silently truncated (SA-770).

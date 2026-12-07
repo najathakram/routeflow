@@ -9,6 +9,7 @@ import {
   MaxLength,
 } from "class-validator";
 import { INVOICE_FOOTER_TEXT_MAX } from "../../invoices/invoice-layout";
+import { IsFooterTextWithinLimits } from "../../invoices/invoice-footer-text";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
@@ -77,6 +78,7 @@ export class UpdateInvoiceSettingsDto {
   @IsOptionalNotNull()
   @IsString()
   @MaxLength(INVOICE_FOOTER_TEXT_MAX)
+  @IsFooterTextWithinLimits() // W-1486: the line cap too; a coded 400 FOOTER_TEXT_TOO_LONG, only when the footer is sent
   footerText?: string;
 
   // IF-4b: SystemConfig `invoice.accountBalanceMode`. `owed` (default) prints the other unpaid invoices and the open balance;

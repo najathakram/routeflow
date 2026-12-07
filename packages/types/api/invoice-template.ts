@@ -63,6 +63,12 @@ export const INVOICE_TEMPLATE_TEXT_MAX = 5000;
 /** The footer text limit; the api pins its own copy (INVOICE_FOOTER_TEXT_MAX, invoice-layout.ts) equal in the parity spec. */
 export const INVOICE_FOOTER_TEXT_MAX = 500;
 
+/** The footer text's line cap; the api pins its own copy (INVOICE_FOOTER_MAX_LINES, invoice-layout.ts) equal in invoice-footer-text.spec.ts. */
+export const INVOICE_FOOTER_MAX_LINES = 18;
+
+/** The footer limits in plain words: the field's help line and the answer to a 400 FOOTER_TEXT_TOO_LONG. */
+export const INVOICE_FOOTER_LIMIT_WORDS = `Up to ${INVOICE_FOOTER_MAX_LINES} lines and ${INVOICE_FOOTER_TEXT_MAX} characters.`;
+
 export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
   // Branding
   {
@@ -250,7 +256,7 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     id: "footerText",
     group: "text",
     label: "Footer text",
-    help: "Plain text printed in the PDF footer and at the end of the invoice email. Leave empty to print nothing.",
+    help: `Plain text printed in the PDF footer and at the end of the invoice email. ${INVOICE_FOOTER_LIMIT_WORDS} Leave empty to print nothing.`,
     control: { kind: "text", field: "footerText", max: INVOICE_FOOTER_TEXT_MAX, store: "invoice" },
   },
   {
