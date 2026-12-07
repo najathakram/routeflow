@@ -38,9 +38,10 @@
 -- The folder STAYS recorded as applied in "_prisma_migrations" (do NOT delete its row): a deleted row lets a later `prod-migrate.mjs`
 -- re-apply this folder, possibly before the deploy that carries COUNTER is back, which recreates the P2023 fault. `prisma migrate
 -- resolve --rolled-back` is only for a FAILED apply (above), never for this.
--- The rollback UPDATE also strips every COUNTER deny written after this folder ran. On this base nothing writes COUNTER; once T0/T0m
--- land (SA-1550 point 5: until T3b, COUNTER is set from ORDERS), new code does, so run the rollback UPDATE ONCE MORE when the old
--- deploy reaches SUCCESS, to strip the values the new code wrote in between (otherwise P2023 at login).
+-- The rollback UPDATE also strips every COUNTER deny written after this folder ran. On this base nothing writes COUNTER: T0
+-- (operator-permissions-write.ts) keeps COUNTER's stored state and nothing derives it from ORDERS (#5171), so only T3b writes it. If a
+-- later deploy does write it, run the rollback UPDATE ONCE MORE when the old
+-- deploy reaches SUCCESS, to strip those values (otherwise P2023 at login).
 -- When the deploy that carries COUNTER is back after a rollback, run this folder's forward UPDATE (below) by hand, in the same
 -- BEGIN / SET LOCAL lock_timeout / COMMIT wrapper: `migrate deploy` will not run a folder recorded as applied. It is safe to repeat.
 
