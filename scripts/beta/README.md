@@ -12,6 +12,7 @@ Put one fenced block in the PR body. Rows run at 1440, 768 and 390 px on the `e2
     ```
 
 - Steps: `goto "/p"`, `click {role,name}`, `fill {label,value}`, `waitFor {text}` or `waitFor {role,name}` (exactly one shape; visible elements only), `press "Key"`. Nothing else.
+- Optional `"expect":[{"method":"GET","path":"/api/v1/products/barcode/","status":404}]` (max 3): a designed 4xx/5xx the row exercises. A response matching method, path prefix and exact status is not a failure (nor its console line); it must arrive at least once or the row fails. Any other 4xx/5xx still fails.
 - `{seed.*}` tokens are stable keys in `scripts/beta/seed-map.json` (path, search value, matching field). `searchParam:false` lists without `search` (the PO list has none); `purchaseOrder.receivable` is the SENT, nothing-received fixture PO. Ids are DB-generated, so after `local:seed` `seed-resolve.mjs` looks each key up through the local API as the e2e test user (localhost only, `assertTestTenant`). An unknown key is refused; a key that does not resolve fails the tick and names the key. `BETA_SEED_MAP` overrides the file.
 - At most 15 rows. A UI PR with no block is labelled `beta-rows-missing` and not queued.
 - A console error, a 4xx/5xx or a step timeout is a FAIL before any model call.
