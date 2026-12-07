@@ -122,139 +122,194 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
   });
 });
 
-describe("W-1437 PR-1 (B1577): one stray byte in a UTF-8 file", () => {
+describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing guessed silently", () => {
   const dash = "—";
-  const head = SAMPLE_HEADERS.map(csvCell).join(",") + "\r\n";
-  const body = (customer: Buffer) =>
-    Buffer.concat([
-      Buffer.from(head, "utf8"),
-      Buffer.from('enc-2,"', "utf8"),
-      customer,
-      Buffer.from(`",1/5/2025,"Widget ${dash} large",Acme Widget,2,5.00,10.00,\r\n`, "utf8"),
-    ]);
-  const withByte = (b: number) =>
-    body(Buffer.concat([Buffer.from("Acme"), Buffer.from([b]), Buffer.from("Foods")]));
-
-  it("one stray 0xA0 in a UTF-8 body is repaired per byte", async () => {
-    const h = harness(withByte(0xa0));
-    expect((await h.run()).failedFiles).toBe(0);
-    const input = h.stageFile.mock.calls[0]![0] as any;
-    expect(input.documents[0].customerKey).toBe("Acme Foods");
-    expect(JSON.stringify(input.documents)).toContain(dash);
-    expect(input.issues.some((i: any) => i.code === STAGE_ISSUE_CODES.FILE_ENCODING)).toBe(false);
-    expect(input.issues.filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")).toEqual([
-      expect.objectContaining({ severity: "WARNING", physicalLine: 2 }),
-    ]);
-  });
-
-  it("any other stray byte in a UTF-8 multibyte file refuses, naming the line", async () => {
-    const h = harness(withByte(0xe9));
-    expect((await h.run()).failedFiles).toBe(1);
-    const calls = h.stageFile.mock.calls.map((c) => c[0] as any);
-    expect(calls[0].documents).toEqual([]);
-    expect(calls[0].issues[0]).toMatchObject({
-      code: STAGE_ISSUE_CODES.FILE_REFUSED,
-      physicalLine: 2,
-    });
-  });
-});
-
-describe("W-1437 PR-1 review round: the UTF-8 or Windows-1252 call is made on evidence", () => {
-  const dash = "\u2014";
+  const BOM = [0xef, 0xbb, 0xbf];
   const head = Buffer.from(SAMPLE_HEADERS.map(csvCell).join(",") + "\r\n", "utf8");
-  const row = (id: string, customer: Buffer | number[], item = "Widget") =>
+  const row = (id: string, customer: Buffer | number[], item: Buffer | number[] = asc("Widget")) =>
     Buffer.concat([
       Buffer.from(`${id},"`),
       Buffer.from(customer),
-      Buffer.from(`",1/5/2025,"${item}",Acme Widget,2,5.00,10.00,\r\n`),
+      Buffer.from(`",1/5/2025,"`),
+      Buffer.from(item),
+      Buffer.from(`",Acme Widget,2,5.00,10.00,\r\n`),
     ]);
   const file = (...rows: Buffer[]) => Buffer.concat([head, ...rows]);
-  const asc = (s: string) => [...s].map((c) => c.charCodeAt(0));
-  const issueCodes = (input: any) => input.issues.map((i: any) => i.code);
+  const withBom = (b: Buffer) => Buffer.concat([Buffer.from(BOM), b]);
+  const u = (s: string) => [...Buffer.from(s, "utf8")];
+  function asc(s: string): number[] {
+    return [...s].map((c) => c.charCodeAt(0));
+  }
+  const codes = (input: any) => input.issues.map((i: any) => i.code);
+  const check = (input: any) => input.issues.find((i: any) => i.code === "ENCODING_CHECK");
+  const keys = (input: any) => input.documents.map((d: any) => d.customerKey);
+  async function stage(bytes: Buffer) {
+    const h = harness(bytes);
+    const totals = await h.run();
+    return { totals, input: h.stageFile.mock.calls[0]![0] as any };
+  }
 
-  it("a Windows-1252 file with one accidental UTF-8 pair and a stray 0xA0 stays Windows-1252", async () => {
-    // C9 92 is E-acute + right quote in Windows-1252 and also a valid 2-byte UTF-8 pair
-    const h = harness(
+  it("1252 file, ACME E-acute and right quote on 3 rows plus a stray 0xA0: stays Windows-1252 and shows the check", async () => {
+    const tacos = [...asc("ACM"), 0xc9, 0x92, ...asc("S TACOS")];
+    const { totals, input } = await stage(
       file(
-        row("w-1", [...asc("ACM"), 0xc9, 0x92, ...asc("S FOODS")]),
+        row("w-1", tacos),
+        row("w-2", tacos),
+        row("w-3", tacos),
+        row("w-4", [...asc("Acme"), 0xa0, ...asc("Foods")]),
+      ),
+    );
+    expect(totals.failedFiles).toBe(0);
+    expect(keys(input).slice(0, 3)).toEqual(Array(3).fill("ACMÉ’S TACOS"));
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(codes(input)).not.toContain("STRAY_BYTE_REPAIRED");
+    expect(check(input).message).toContain("ACMÉ’S TACOS");
+    expect(check(input).message).toContain("ACMɒS TACOS");
+  });
+
+  it("1252 item with an accidental 3-byte sequence plus a stray 0xA0 is not changed to a CJK character", async () => {
+    const { input } = await stage(
+      file(
+        row("w-1", asc("Acme Foods"), [...asc("Pat"), 0xe9, 0x85, 0x94]),
         row("w-2", [...asc("Acme"), 0xa0, ...asc("Foods")]),
       ),
     );
-    expect((await h.run()).failedFiles).toBe(0);
-    const input = h.stageFile.mock.calls[0]![0] as any;
-    expect(input.documents.map((d: any) => d.customerKey)).toEqual([
-      "ACM\u00c9\u2019S FOODS",
-      "Acme\u00a0Foods",
-    ]);
-    expect(issueCodes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
-    expect(issueCodes(input)).not.toContain("STRAY_BYTE_REPAIRED");
+    expect(JSON.stringify(input.documents)).toContain("Paté…”");
+    expect(JSON.stringify(input.documents)).not.toContain("酔");
+    expect(codes(input)).toContain("ENCODING_CHECK");
   });
 
-  it("a Windows-1252 file with e-acute and an accidental pair reads with the warning, never a refusal", async () => {
-    const h = harness(
-      file(
-        row("w-1", [...asc("Caf"), 0xe9, ...asc(" Acme")]),
-        row("w-2", [...asc("JOS"), 0xc9, 0x92, ...asc("S")]),
+  it("UTF-8 Cafe with one stray 0xA0 and no BOM reads as Windows-1252 and says both readings", async () => {
+    const { totals, input } = await stage(
+      file(row("u-1", u("Café Acme")), row("u-2", [...asc("Acme"), 0xa0, ...asc("Foods")])),
+    );
+    expect(totals.failedFiles).toBe(0);
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(check(input).physicalLine).toBe(2);
+    expect(check(input).message).toContain("Café Acme");
+    expect(check(input).message).toContain("CafÃ© Acme");
+  });
+
+  it("a UTF-8 BOM decides UTF-8: one stray 0xA0 is repaired per byte and named by line", async () => {
+    const { input } = await stage(
+      withBom(
+        file(
+          row("u-1", u("Café Acme"), u(`Widget ${dash} large`)),
+          row("u-2", [...asc("Acme"), 0xa0, ...asc("Foods")]),
+          row("u-3", [...asc("Acme"), 0xa0, ...asc("Bakery")]),
+        ),
       ),
     );
-    expect((await h.run()).failedFiles).toBe(0);
-    const input = h.stageFile.mock.calls[0]![0] as any;
-    expect(input.documents.map((d: any) => d.customerKey)).toEqual([
-      "Caf\u00e9 Acme",
-      "JOS\u00c9\u2019S",
-    ]);
-    expect(issueCodes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(keys(input)).toEqual(["Café Acme", "Acme Foods", "Acme Bakery"]);
+    expect(codes(input)).not.toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(codes(input)).not.toContain("ENCODING_CHECK");
+    expect(
+      input.issues
+        .filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")
+        .map((i: any) => i.physicalLine),
+    ).toEqual([3, 4]);
+  });
+
+  it("a Windows-1252 file with E-acute lines and accidental pairs is read, never refused", async () => {
+    const tacos = [...asc("ACM"), 0xc9, 0x92, ...asc("S")];
+    const { totals, input } = await stage(
+      file(
+        row("w-1", tacos),
+        row("w-2", tacos),
+        row("w-3", tacos),
+        row("w-4", [...asc("Caf"), 0xe9, ...asc(" Acme")]),
+      ),
+    );
+    expect(totals.failedFiles).toBe(0);
+    expect(keys(input)).toEqual(["ACMÉ’S", "ACMÉ’S", "ACMÉ’S", "Café Acme"]);
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(codes(input)).not.toContain("ENCODING_CHECK");
+  });
+
+  it("another bad byte in a UTF-8 file never says fix line N: it reads as Windows-1252 with the warning", async () => {
+    const { totals, input } = await stage(
+      file(
+        row("u-1", u("Acme Foods"), u(`Widget ${dash} large`)),
+        row("u-2", [...asc("Ac"), 0xe9]),
+      ),
+    );
+    expect(totals.failedFiles).toBe(0);
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
   });
 
   it("an ASCII-only UTF-16 file without a BOM is refused with the NUL message", async () => {
     const h = harness(Buffer.from("a,b\r\n1,2\r\n", "utf16le"));
     expect((await h.run()).failedFiles).toBe(1);
-    const call = h.stageFile.mock.calls[0]![0] as any;
-    expect(call.issues[0].message).toContain("NUL");
+    expect((h.stageFile.mock.calls[0]![0] as any).issues[0].message).toContain("NUL");
   });
 
-  it("a genuine UTF-8 file with a stray 0xA0 on a later line names that line (CRLF, quoted CRLF field)", async () => {
-    const h = harness(
-      file(
-        row("u-1", asc("Acme Foods"), `Widget ${dash} large`),
-        row("u-2", asc("Acme\r\nMarket"), `Widget ${dash} large`),
-        row("u-3", [...asc("Acme"), 0xa0, ...asc("Bakery")], `Widget ${dash} large`),
+  it("with a BOM, line numbers are right past a quoted CRLF field and a valid C2 A0 / E2 80 A0 is left alone", async () => {
+    const { input } = await stage(
+      withBom(
+        file(
+          row("u-1", [...asc("Acme"), 0xc2, 0xa0, ...asc("One")]),
+          row("u-2", [...asc("Acme"), 0xe2, 0x80, 0xa0, ...asc("Two")]),
+          row("u-3", asc("Acme\r\nMarket")),
+          row("u-4", [...asc("Acme"), 0xa0, ...asc("Three")]),
+        ),
       ),
     );
-    expect((await h.run()).failedFiles).toBe(0);
-    const input = h.stageFile.mock.calls[0]![0] as any;
-    expect(input.issues.filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")).toEqual([
-      expect.objectContaining({ physicalLine: 5 }),
+    expect(keys(input).map((k: string) => k.split(/[\r\n]+/).join(" "))).toEqual([
+      "Acme One",
+      "Acme†Two",
+      "Acme Market",
+      "Acme Three",
     ]);
+    expect(
+      input.issues
+        .filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")
+        .map((i: any) => i.physicalLine),
+    ).toEqual([6]);
   });
 
-  it("a valid C2 A0 and a valid E2 80 A0 are left alone; only the stray byte is repaired", async () => {
-    const h = harness(
+  it("a Windows-1252 file with an accented capital before a no-break space never turns CAFE-acute into a CJK-like letter", async () => {
+    const cafe = [...asc("CAF"), 0xc9, 0xa0, ...asc("ACME")];
+    const { totals, input } = await stage(
       file(
-        row("u-1", [...asc("Acme"), 0xc2, 0xa0, ...asc("One")], `Widget ${dash} large`),
-        row("u-2", [...asc("Acme"), 0xe2, 0x80, 0xa0, ...asc("Two")], `Widget ${dash} large`),
-        row("u-3", [...asc("Acme"), 0xa0, ...asc("Three")], `Widget ${dash} large`),
+        row("w-1", cafe),
+        row("w-2", cafe),
+        row("w-3", cafe),
+        row("w-4", [...asc("Acme"), 0xa0, ...asc("Foods")]),
       ),
     );
-    expect((await h.run()).failedFiles).toBe(0);
-    const input = h.stageFile.mock.calls[0]![0] as any;
-    expect(input.documents.map((d: any) => d.customerKey)).toEqual([
-      "Acme\u00a0One",
-      "Acme\u2020Two",
-      "Acme\u00a0Three",
-    ]);
-    expect(input.issues.filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")).toHaveLength(1);
+    expect(totals.failedFiles).toBe(0);
+    expect(keys(input).slice(0, 3)).toEqual(Array(3).fill("CAFÉ ACME"));
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
   });
 
-  it("an overlong or surrogate sequence in a genuine UTF-8 file refuses, naming the line", async () => {
-    const h = harness(
-      file(
-        row("u-1", asc("Acme Foods"), `Widget ${dash} ${dash} ${dash}`),
-        row("u-2", [...asc("Acme"), 0xed, 0xa0, 0x80], `Widget ${dash} ${dash} ${dash}`),
-      ),
+  it("a Windows-1252 file with ten accented lines and three accidental pairs stages, never refuses", async () => {
+    const accents = Array.from({ length: 10 }, (_, i) =>
+      row(`a-${i}`, [...asc("Caf"), 0xe9, ...asc(` ${i}`)]),
     );
-    expect((await h.run()).failedFiles).toBe(1);
-    const call = h.stageFile.mock.calls[0]![0] as any;
-    expect(call.issues[0]).toMatchObject({ code: STAGE_ISSUE_CODES.FILE_REFUSED, physicalLine: 3 });
+    const pairs = Array.from({ length: 3 }, (_, i) =>
+      row(`p-${i}`, [...asc("ACM"), 0xc9, 0x92, ...asc(`S${i}`)]),
+    );
+    const { totals, input } = await stage(file(...accents, ...pairs));
+    expect(totals.failedFiles).toBe(0);
+    expect(keys(input)[0]).toBe("Café 0");
+    expect(keys(input)[10]).toBe("ACMÉ’S0");
+  });
+
+  it("a UTF-8 file with one e-acute and one stray non-0xA0 byte reads as Windows-1252 with the warning", async () => {
+    const { totals, input } = await stage(
+      file(row("u-1", u("Café Acme")), row("u-2", [...asc("Acme"), 0x96, ...asc("Foods")])),
+    );
+    expect(totals.failedFiles).toBe(0);
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(codes(input)).not.toContain("STRAY_BYTE_REPAIRED");
+  });
+
+  it("an ENCODING_CHECK lists at most 10 lines", async () => {
+    const rows = Array.from({ length: 14 }, (_, i) =>
+      row(`w-${i}`, [...asc("Acme"), 0xc9, 0x92, ...asc(String(i))]),
+    );
+    rows.push(row("w-x", [...asc("Acme"), 0xa0, ...asc("Foods")]));
+    const { input } = await stage(file(...rows));
+    expect((check(input).message.match(/line \d+/g) ?? []).length).toBe(10);
   });
 });

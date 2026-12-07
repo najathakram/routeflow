@@ -229,3 +229,25 @@ describe("IF-3a open items: reconcile", () => {
     expect(out.overall.matches).toBe(true);
   });
 });
+
+describe("W-1437 PR-1: open items, the same rule", () => {
+  it("a Windows-1252 file with ACME E-acute right-quote and a stray 0xA0 keeps the name and shows the check", async () => {
+    const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
+    const bytes = Buffer.concat([
+      Buffer.from(HEADERS.map(csvCell).join(",") + "\r\n"),
+      Buffer.from([
+        ...text('"ACM'),
+        0xc9,
+        0x92,
+        ...text('S TACOS",2001,9/15/2026,10/15/2026,12.50,\r\n"Acme'),
+        0xa0,
+        ...text('Foods",2002,9/15/2026,10/15/2026,5.00,\r\n'),
+      ]),
+    ]);
+    const r = await readOpenItems(bytes, { cutoverDate: "2026-11-30" });
+    expect(r.items.map((i) => i.customer)).toEqual(["ACMÉ’S TACOS", "Acme Foods"]);
+    expect(r.issues.map((i) => i.code)).toEqual(
+      expect.arrayContaining(["FILE_ENCODING", "ENCODING_CHECK"]),
+    );
+  });
+});
