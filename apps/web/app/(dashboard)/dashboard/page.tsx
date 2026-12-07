@@ -6,22 +6,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  ShoppingCart,
-  MapPin,
   Truck,
   AlertTriangle,
   Clock,
   CheckCircle2,
   ArrowRight,
-  Package,
-  DollarSign,
   FileMinus,
   Plus,
-  ExternalLink,
-  Briefcase,
-  type LucideIcon,
 } from "lucide-react";
-import { StatCard, Badge, Table, Button, Card, cn, EmptyState } from "@routeflow/ui/web";
+import { Badge, Table, Button, Card, cn, EmptyState } from "@routeflow/ui/web";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
@@ -31,28 +24,19 @@ import { useOrders, type Order } from "@/lib/api/orders";
 import { useShipSlotReserve } from "@/lib/ship-caps-hint";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useTenantFeatures } from "@/lib/tenant-features";
-import {
-  TIME_ZONE_SETTINGS_HREF,
-  isZoneUnset,
-  useShippedWeekFrom,
-  useTenantToday,
-} from "@/lib/tenant-timezone";
-import { daysPastDue } from "@/lib/days-past-due";
+import { TIME_ZONE_SETTINGS_HREF, isZoneUnset, useShippedWeekFrom } from "@/lib/tenant-timezone";
 import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
 import { useDrivers, type Driver } from "@/lib/api/drivers";
 import { useProducts } from "@/lib/api/products";
-import { unitsLabel } from "@/lib/stock-label";
 import { useFinanceDashboard } from "@/lib/api/finance";
-import { usePlanFlag } from "@/lib/api/plan-flags";
-import { arAgingLink } from "@/lib/plan-gated-nav";
-import { useInvoices, type Invoice } from "@/lib/api/invoices";
+import { useInvoices } from "@/lib/api/invoices";
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
 import { OrderStatusBadge, useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { isUnsetCapabilities, useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly, newOrderEntry } from "@/lib/counter-sale";
 import { NewOrderButton } from "../orders/_components/NewOrderButton";
-import { ORDER_STATUS_VALUES, lowStockThreshold, staffMay } from "@routeflow/types";
+import { ORDER_STATUS_VALUES, staffMay } from "@routeflow/types";
 import type { OrderStatusValue } from "@routeflow/types";
 import { useLastKnownRoutesAccess } from "@/lib/last-known-routes-access";
 import { DRIVER_LANDING } from "@/lib/portal-routing";
@@ -64,6 +48,11 @@ import { BRAND_MARK_SRC } from "@/components/brand";
 import { GettingStartedBanner } from "./GettingStartedBanner";
 import { useTenantOnboarding } from "@/lib/api/onboarding";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { UNKNOWN_KPI, shipCount } from "./_widgets/shared";
+import type { Product } from "./_widgets/LowStockPanel";
+import type { DashboardWidgetCtx } from "./_widgets/ctx";
+import { MODE_STORAGE_KEY, type ViewMode } from "./_widgets/ModeSwitcher";
+import { DashboardWidgetSlot } from "./_widgets/registry";
 
 // ─── Column definitions (stable refs, defined outside component) ───────────────
 
@@ -181,42 +170,10 @@ function timeAgo(dateStr: string): string {
   return m > 0 ? `${h}h ${m}m ago` : `${h}h ago`;
 }
 
-function fmt(n: number): string {
-  return n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-}
-
-function fmtMoney(n: number | null | undefined): string {
-  const v = Number(n ?? 0);
-  if (!Number.isFinite(v)) return "$0";
-  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `$${(v / 1_000).toFixed(1)}k`;
-  return `$${v.toFixed(0)}`;
-}
-
-/** Shared by StatSkeleton and every loaded StatCard so a swap never changes the grid row height. */
-const STAT_CARD_MIN_H = "min-h-[104px]";
 /** Loading placeholders reserve the loaded (empty-state) height of each list region (PKG-8). */
 const URGENT_MIN_H = "min-h-[86px]";
-const OVERDUE_PANEL_MIN_H = "min-h-[176px]";
-const AR_AGING_MIN_H = "min-h-[226px]";
-const LOW_STOCK_MIN_H = "min-h-[127px]";
 const ROUTE_RUNS_MIN_H = "min-h-[455px]";
 const DRIVER_STATUS_MIN_H = "min-h-[116px]";
-
-function StatSkeleton({ testId = "stat-skeleton" }: { testId?: string }) {
-  return (
-    <div
-      data-testid={testId}
-      className={cn(
-        "animate-pulse rounded-card border border-line bg-paper p-4 shadow-card",
-        STAT_CARD_MIN_H,
-      )}
-    >
-      <div className="mb-3 h-4 w-24 rounded bg-navy/10" />
-      <div className="h-8 w-16 rounded bg-navy/10" />
-    </div>
-  );
-}
 
 function ErrorBanner({ message = "Failed to load data" }: { message?: string }) {
   return (
@@ -226,104 +183,6 @@ function ErrorBanner({ message = "Failed to load data" }: { message?: string }) 
     </div>
   );
 }
-
-// ─── AR Aging Widget ──────────────────────────────────────────────────────────
-
-interface AgingData {
-  total: number;
-  current: number;
-  days1_15: number;
-  days16_30: number;
-  days31_45: number;
-  days45plus: number;
-}
-
-function ArAgingWidget({ aging }: { aging: AgingData }) {
-  const arLink = arAgingLink(usePlanFlag("flag.reports"), "dashboard");
-  const num = (v: unknown) => {
-    const n = Number(v ?? 0);
-    return Number.isFinite(n) ? n : 0;
-  };
-  const totalValue = num(aging.total);
-  const total = totalValue || 1;
-  const buckets = [
-    { label: "Current", value: num(aging.current), color: "bg-success", textColor: "text-success" },
-    { label: "1–15d", value: num(aging.days1_15), color: "bg-warning", textColor: "text-warning" },
-    {
-      label: "16–30d",
-      value: num(aging.days16_30),
-      color: "bg-orange-400",
-      textColor: "text-orange-500",
-    },
-    { label: "31–45d", value: num(aging.days31_45), color: "bg-danger", textColor: "text-danger" },
-    {
-      label: "45d+",
-      value: num(aging.days45plus),
-      color: "bg-danger/80",
-      textColor: "text-danger",
-    },
-  ].filter((b) => b.value > 0);
-
-  return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-lg border border-surface-border bg-white shadow-card",
-        AR_AGING_MIN_H,
-      )}
-    >
-      <div className="flex items-center justify-between border-b border-surface-border px-5 py-3.5">
-        <h3 className="text-base font-semibold text-navy">AR aging</h3>
-        {arLink && (
-          <Link
-            href={arLink.href}
-            className="flex items-center gap-1 text-xs font-medium text-brand-500 hover:underline"
-          >
-            {arLink.label} <ArrowRight className="h-3 w-3" />
-          </Link>
-        )}
-      </div>
-
-      <div className="p-5 space-y-4">
-        {/* Total */}
-        <div className="flex items-baseline gap-2">
-          <span className="money text-2xl text-navy">
-            $
-            {totalValue.toLocaleString("en-US", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
-          </span>
-          <span className="text-xs text-navy/70">total outstanding</span>
-        </div>
-
-        {/* Stacked bar */}
-        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-sunken">
-          {buckets.map((b) => (
-            <div
-              key={b.label}
-              className={cn("h-full transition-all", b.color)}
-              style={{ width: `${(b.value / total) * 100}%` }}
-            />
-          ))}
-        </div>
-
-        {/* Legend */}
-        <div className="grid grid-cols-3 gap-x-4 gap-y-2.5">
-          {buckets.map((b) => (
-            <div key={b.label} className="flex flex-col gap-0.5">
-              <span className={cn("h-2.5 w-2.5 rounded-[3px]", b.color)} />
-              <p className="text-[11.5px] text-navy/70 truncate">{b.label}</p>
-              <p className="money text-xs text-navy">{fmtMoney(b.value)}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** An unknown KPI (failed or unanswered request) reads "—", never a zero that looks like data. */
-const UNKNOWN_KPI = "—";
 
 /** A placed order's lifecycle status (DRAFT is not an order yet, so it has no tile and no count). SA-1101: REFUSED has no
  *  tile yet either (a seventh tile changes the three-by-two phone grid W-1016 pins); the strip excludes it by name here,
@@ -357,306 +216,6 @@ const PIPELINE_TILES: Record<
 const PIPELINE_STATUSES = ORDER_STATUS_VALUES.filter(
   (st): st is PipelineStatus => st !== "DRAFT" && st !== "REFUSED",
 );
-
-/**
- * Layout for a KPI tile (CSS only; the shared StatCard is untouched): the label wraps instead of
- * truncating and the value is a size smaller on phones and may break rather than run under the icon.
- */
-const KPI_TILE =
-  "min-w-0 [&_p:first-child]:whitespace-normal [&_p:first-child]:overflow-visible [&_p:first-child]:leading-tight [&_p:nth-child(2)]:text-xl sm:[&_p:nth-child(2)]:text-2xl [&_p:nth-child(2)]:break-words";
-
-/** A panel whose OWN request failed: fixed copy and a retry, never the good-news empty state. */
-function PanelLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div className="flex items-center justify-between gap-3 px-5 py-5" role="alert">
-      <div className="flex items-center gap-3">
-        <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
-        <p className="text-sm font-semibold text-navy">{message}</p>
-      </div>
-      <Button size="sm" variant="secondary" onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  );
-}
-
-/** Exact server total for a count-only list query; null while loading, failed or unknown (never 0). */
-function shipCount(q: { data?: { meta?: { total?: number } } }): number | null {
-  const n = q.data?.meta?.total;
-  return typeof n === "number" && Number.isFinite(n) ? n : null;
-}
-
-// ─── Overdue Invoices Panel ───────────────────────────────────────────────────
-
-function OverdueInvoicesPanel({
-  invoices,
-  totalCount,
-  isLoading,
-  failed = false,
-  onRetry,
-}: {
-  invoices: Invoice[];
-  totalCount: number;
-  isLoading: boolean;
-  /** The request failed and there is no earlier good answer to show. */
-  failed?: boolean;
-  onRetry?: () => void;
-}) {
-  // BF-5: count on the business's own calendar day (same helper as the invoices list); no day until the zone is known.
-  const tenantDay = useTenantToday();
-  if (isLoading) {
-    return (
-      <div
-        key="skeleton"
-        data-testid="list-skeleton"
-        className={cn(
-          "overflow-hidden rounded-lg border border-surface-border bg-white shadow-card",
-          OVERDUE_PANEL_MIN_H,
-        )}
-      >
-        <div className="border-b border-surface-border px-5 py-3.5">
-          <div className="h-4 w-32 animate-pulse rounded bg-navy/10" />
-        </div>
-        <div className="p-5">
-          <div className="h-12 animate-pulse rounded bg-navy/10" />
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      key="loaded"
-      className={cn(
-        "overflow-hidden rounded-lg border border-surface-border bg-white shadow-card",
-        OVERDUE_PANEL_MIN_H,
-      )}
-    >
-      <div className="flex items-center justify-between border-b border-surface-border px-5 py-3.5">
-        <div className="flex items-center gap-2">
-          <h3 className="text-base font-semibold text-navy">Overdue invoices</h3>
-          {totalCount > 0 && <Badge variant="danger" label={`${totalCount}`} />}
-        </div>
-        <Link
-          href="/invoices?status=OVERDUE"
-          className="flex items-center gap-1 text-xs font-medium text-brand-500 hover:underline"
-        >
-          View all <ArrowRight className="h-3 w-3" />
-        </Link>
-      </div>
-
-      {failed ? (
-        <PanelLoadError
-          message="Couldn't load overdue invoices"
-          onRetry={onRetry ?? (() => undefined)}
-        />
-      ) : invoices.length === 0 ? (
-        <div className="flex items-center gap-3 px-5 py-5">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-success" />
-          <div>
-            <p className="text-sm font-semibold text-success">No overdue invoices</p>
-            <p className="mt-0.5 text-xs text-success/70">All invoices are up to date.</p>
-          </div>
-        </div>
-      ) : (
-        <ul className="divide-y divide-surface-border">
-          {invoices.map((inv) => {
-            const days = tenantDay ? daysPastDue(tenantDay, inv.dueDate) : null;
-            const balance = Number(inv.balanceDue ?? inv.total ?? 0);
-            return (
-              <li key={inv.id} className="flex items-center gap-3 px-5 py-3">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-navy">
-                    {inv.customer?.businessName ?? "Unknown"}
-                  </p>
-                  <p className="mono mt-0.5 text-xs text-navy/70">#{inv.invoiceNumber}</p>
-                </div>
-                <Badge variant="danger" label={days === null ? "Overdue" : `${days}d overdue`} />
-                <span className="money text-sm text-navy">
-                  $
-                  {(Number.isFinite(balance) ? balance : 0).toLocaleString("en-US", {
-                    minimumFractionDigits: 2,
-                  })}
-                </span>
-                <Link
-                  href={`/invoices/${inv.id}`}
-                  className="flex items-center gap-0.5 text-xs font-medium text-brand-500 hover:underline"
-                >
-                  View <ExternalLink className="h-2.5 w-2.5" />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-// ─── Low Stock Panel ─────────────────────────────────────────────────────────
-
-interface Product {
-  id: string;
-  name: string;
-  /** PIECES (system-wide stock unit) — label via `unitsLabel`, never next to `unit`. */
-  currentStock?: number | null;
-  /** The product's reorder point (the list sends it): the low-stock threshold is `lowStockThreshold(reorderPoint)`. */
-  reorderPoint?: number | null;
-  unit?: string;
-  unitsPerBox?: number | null;
-}
-
-function LowStockPanel({
-  products,
-  total,
-  isLoading,
-  failed = false,
-  onRetry,
-}: {
-  products: Product[];
-  total: number;
-  isLoading: boolean;
-  /** The request failed and there is no earlier good answer to show. */
-  failed?: boolean;
-  onRetry?: () => void;
-}) {
-  if (isLoading) {
-    return (
-      <div
-        key="skeleton"
-        data-testid="list-skeleton"
-        className={cn(
-          "overflow-hidden rounded-lg border border-surface-border bg-white shadow-card",
-          LOW_STOCK_MIN_H,
-        )}
-      >
-        <div className="border-b border-surface-border px-5 py-3.5">
-          <div className="h-4 w-32 animate-pulse rounded bg-navy/10" />
-        </div>
-        <div className="p-5">
-          <div className="h-10 animate-pulse rounded bg-navy/10" />
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      key="loaded"
-      className={cn(
-        "overflow-hidden rounded-lg border border-surface-border bg-white shadow-card",
-        LOW_STOCK_MIN_H,
-      )}
-    >
-      <div className="flex items-center justify-between border-b border-surface-border px-5 py-3.5">
-        <div className="flex items-center gap-2">
-          <h3 className="text-base font-semibold text-navy">Low stock</h3>
-          {total > 0 && <Badge variant="warning" label={fmt(total)} />}
-        </div>
-        <Link
-          href="/products?lowStock=true"
-          className="flex items-center gap-1 text-xs font-medium text-brand-500 hover:underline"
-        >
-          Inventory <ArrowRight className="h-3 w-3" />
-        </Link>
-      </div>
-
-      {failed ? (
-        <PanelLoadError
-          message="Couldn't load low stock items"
-          onRetry={onRetry ?? (() => undefined)}
-        />
-      ) : products.length === 0 ? (
-        <div className="flex items-center gap-3 px-5 py-5">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-success" />
-          <p className="text-sm font-semibold text-success">All stock levels healthy</p>
-        </div>
-      ) : (
-        <ul className="divide-y divide-surface-border">
-          {products.map((p) => {
-            const stockUnset = p.currentStock == null;
-            const qty = p.currentStock ?? 0;
-            const threshold = lowStockThreshold(p.reorderPoint);
-            const pct =
-              stockUnset || threshold <= 0
-                ? 0
-                : Math.min(100, Math.max(0, (qty / (threshold * 2)) * 100));
-            return (
-              <li key={p.id} className="px-5 py-3">
-                <p className="truncate text-sm font-semibold text-navy">{p.name}</p>
-                <div className="mt-1 flex items-center justify-between text-xs text-navy/70">
-                  <span
-                    className={cn(
-                      "font-medium",
-                      stockUnset ? "text-navy/70" : qty === 0 ? "text-danger" : "text-warning",
-                    )}
-                  >
-                    {stockUnset ? "Not set" : unitsLabel(qty, p.unitsPerBox, p.unit ?? "units")}
-                  </span>
-                  {!stockUnset && (
-                    <span className="mono text-navy/70">
-                      {qty}/{threshold}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-sunken">
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-all",
-                      stockUnset ? "bg-navy/20" : qty === 0 ? "bg-danger" : "bg-warning",
-                    )}
-                    style={{ width: stockUnset ? "100%" : `${pct}%` }}
-                  />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-// ─── Mode switcher (dual-role users) ──────────────────────────────────────────
-
-type ViewMode = "operator" | "driver";
-
-const MODE_STORAGE_KEY = "rf-dashboard-view-mode";
-
-function ModeSwitcher({ mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode) => void }) {
-  const segments: { key: ViewMode; label: string; icon: LucideIcon }[] = [
-    { key: "operator", label: "Operator", icon: Briefcase },
-    { key: "driver", label: "Driver", icon: Truck },
-  ];
-  return (
-    <div
-      role="tablist"
-      aria-label="Switch view mode"
-      className="inline-flex items-center rounded-full border border-surface-border bg-white p-0.5"
-    >
-      {segments.map((s) => {
-        const Icon = s.icon;
-        const active = mode === s.key;
-        return (
-          <button
-            key={s.key}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(s.key)}
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-              active ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
-            )}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            <span>{s.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -932,6 +491,42 @@ export default function DashboardPage() {
   // falls through to the ordinary render below (driverHasRunsAccess is false).
   if (driverHasRunsAccess) return null;
 
+  const ctx: DashboardWidgetCtx = {
+    isOperator,
+    isDriver,
+    isCustomer,
+    viewMode,
+    onViewModeChange: updateViewMode,
+    routesAccess,
+    reserveRoutesSlot,
+    capsLoading,
+    shippingAccount,
+    reserveShipSlots,
+    ordersLoading,
+    activeOrders,
+    readyToShipCount: shipCount(readyToShipQ),
+    noTrackingCount: shipCount(noTrackingQ),
+    weekStart,
+    shippedWeekCount: shipCount(shippedWeekQ),
+    runsLoading,
+    routesToday,
+    driversLoading,
+    driversOnRoad,
+    financeLoading,
+    todayRevenue,
+    arAging: financeData?.arAging,
+    overdueLoading,
+    overdueCount,
+    overdueInvoices,
+    overdueFailed: overdueError && !overdueData,
+    onRetryOverdue: () => void refetchOverdue(),
+    lowStockLoading,
+    lowStockTotal,
+    lowStockProducts,
+    lowStockFailed: lowStockError && !lowStockData,
+    onRetryLowStock: () => void refetchLowStock(),
+  };
+
   return (
     <div className="space-y-6 p-6">
       {/* ── Onboarding in progress (#2159 S4) ── */}
@@ -975,11 +570,7 @@ export default function DashboardPage() {
       )}
 
       {/* ── Mode switcher (dual-role users only) ── */}
-      {canActAsDriver && (
-        <div className="-mb-3 flex justify-end">
-          <ModeSwitcher mode={viewMode} onChange={updateViewMode} />
-        </div>
-      )}
+      {canActAsDriver && <DashboardWidgetSlot id="mode-switcher" ctx={ctx} />}
 
       {/* ── Greeting ── */}
       {isOperator && (
@@ -1021,169 +612,7 @@ export default function DashboardPage() {
       {/* REG-B1 (owner ruling): New order is a staff action, so a customer or driver has no quick-create row. */}
 
       {/* ── KPI stat cards ── */}
-      <div
-        data-testid="dashboard-stats"
-        className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6"
-      >
-        {isOperator &&
-          (financeLoading ? (
-            <StatSkeleton />
-          ) : (
-            <Link href="/finance" className="block">
-              <StatCard
-                label="Today's revenue"
-                value={
-                  todayRevenue === null
-                    ? UNKNOWN_KPI
-                    : `$${todayRevenue.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                }
-                icon={<DollarSign className="h-5 w-5 text-success" />}
-                className={cn(
-                  "cursor-pointer transition-shadow hover:shadow-md ring-1 ring-inset ring-success/20",
-                  KPI_TILE,
-                  STAT_CARD_MIN_H,
-                )}
-              />
-            </Link>
-          ))}
-        {(isOperator || isCustomer) &&
-          (overdueLoading ? (
-            <StatSkeleton />
-          ) : (
-            <Link href="/invoices?status=OVERDUE" className="block">
-              <StatCard
-                label="Overdue invoices"
-                value={overdueCount ?? UNKNOWN_KPI}
-                icon={
-                  <FileMinus
-                    className={cn("h-5 w-5", (overdueCount ?? 0) > 0 ? "text-danger" : "")}
-                  />
-                }
-                className={cn(
-                  "cursor-pointer transition-shadow hover:shadow-md",
-                  KPI_TILE,
-                  STAT_CARD_MIN_H,
-                  (overdueCount ?? 0) > 0 ? "ring-1 ring-inset ring-danger/20" : "",
-                )}
-              />
-            </Link>
-          ))}
-        {ordersLoading ? (
-          <StatSkeleton />
-        ) : (
-          <Link href="/orders" className="block">
-            <StatCard
-              label="Active orders"
-              value={activeOrders ?? UNKNOWN_KPI}
-              icon={<ShoppingCart className="h-5 w-5" />}
-              className={cn(
-                "cursor-pointer transition-shadow hover:shadow-md",
-                KPI_TILE,
-                STAT_CARD_MIN_H,
-              )}
-            />
-          </Link>
-        )}
-        {isOperator && reserveShipSlots && (
-          <>
-            <StatSkeleton testId="ship-stat-skeleton" />
-            <StatSkeleton testId="ship-stat-skeleton" />
-            <StatSkeleton testId="ship-stat-skeleton" />
-          </>
-        )}
-        {isOperator && !capsLoading && shippingAccount && (
-          <>
-            <Link href="/orders?status=CONFIRMED&fulfillPath=SHIP" className="block">
-              <StatCard
-                label="Ready to ship"
-                value={shipCount(readyToShipQ) ?? UNKNOWN_KPI}
-                icon={<Package className="h-5 w-5" />}
-                className={cn("cursor-pointer transition-shadow hover:shadow-md", STAT_CARD_MIN_H)}
-              />
-            </Link>
-            <Link
-              href="/orders?status=OUT_FOR_DELIVERY&fulfillPath=SHIP&shipView=no-tracking"
-              className="block"
-            >
-              <StatCard
-                label="Shipped, no tracking"
-                value={shipCount(noTrackingQ) ?? UNKNOWN_KPI}
-                icon={<AlertTriangle className="h-5 w-5" />}
-                className={cn("cursor-pointer transition-shadow hover:shadow-md", STAT_CARD_MIN_H)}
-              />
-            </Link>
-            <Link href="/orders?fulfillPath=SHIP&shipView=week" className="block">
-              <StatCard
-                label="Shipped this week"
-                value={weekStart ? (shipCount(shippedWeekQ) ?? UNKNOWN_KPI) : UNKNOWN_KPI}
-                icon={<Truck className="h-5 w-5" />}
-                className={cn("cursor-pointer transition-shadow hover:shadow-md", STAT_CARD_MIN_H)}
-              />
-            </Link>
-          </>
-        )}
-        {(isOperator || isDriver) &&
-          (routesAccess || reserveRoutesSlot) &&
-          (!routesAccess || runsLoading ? (
-            <StatSkeleton />
-          ) : (
-            <Link href="/routes" className="block">
-              <StatCard
-                label="Scheduled routes"
-                value={routesToday ?? UNKNOWN_KPI}
-                icon={<MapPin className="h-5 w-5" />}
-                className={cn(
-                  "cursor-pointer transition-shadow hover:shadow-md",
-                  KPI_TILE,
-                  STAT_CARD_MIN_H,
-                )}
-              />
-            </Link>
-          ))}
-        {isOperator &&
-          (routesAccess || reserveRoutesSlot) &&
-          (!routesAccess || driversLoading ? (
-            <StatSkeleton />
-          ) : (
-            <Link href="/drivers" className="block">
-              <StatCard
-                label="Active drivers"
-                value={driversOnRoad ?? UNKNOWN_KPI}
-                icon={
-                  <Truck className={cn("h-5 w-5", (driversOnRoad ?? 0) > 0 && "text-success")} />
-                }
-                className={cn(
-                  "cursor-pointer transition-shadow hover:shadow-md",
-                  KPI_TILE,
-                  STAT_CARD_MIN_H,
-                  (driversOnRoad ?? 0) > 0 ? "ring-1 ring-inset ring-success/20" : "",
-                )}
-              />
-            </Link>
-          ))}
-        {isOperator &&
-          (lowStockLoading ? (
-            <StatSkeleton />
-          ) : (
-            <Link href="/products?lowStock=true" className="block">
-              <StatCard
-                label="Low stock items"
-                value={lowStockTotal ?? UNKNOWN_KPI}
-                icon={
-                  <AlertTriangle
-                    className={cn("h-5 w-5", (lowStockTotal ?? 0) > 0 ? "text-warning" : "")}
-                  />
-                }
-                className={cn(
-                  "cursor-pointer transition-shadow hover:shadow-md",
-                  KPI_TILE,
-                  STAT_CARD_MIN_H,
-                  (lowStockTotal ?? 0) > 0 ? "ring-1 ring-inset ring-warning/20" : "",
-                )}
-              />
-            </Link>
-          ))}
-      </div>
+      <DashboardWidgetSlot id="stat-cards" ctx={ctx} />
 
       {/* ── Order pipeline strip (operator only) ── */}
       {isOperator && (
@@ -1237,30 +666,10 @@ export default function DashboardPage() {
       {isOperator && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* AR Aging */}
-          {financeLoading ? (
-            <div
-              key="ar-skeleton"
-              data-testid="list-skeleton"
-              className={cn(
-                "animate-pulse rounded-lg border border-surface-border bg-white p-5",
-                AR_AGING_MIN_H,
-              )}
-            >
-              <div className="h-4 w-24 rounded bg-navy/10 mb-4" />
-              <div className="h-24 rounded bg-navy/10" />
-            </div>
-          ) : financeData?.arAging ? (
-            <ArAgingWidget aging={financeData.arAging} />
-          ) : null}
+          <DashboardWidgetSlot id="ar-aging" ctx={ctx} />
 
           {/* Overdue invoices action list */}
-          <OverdueInvoicesPanel
-            invoices={overdueInvoices}
-            totalCount={overdueCount ?? 0}
-            isLoading={overdueLoading}
-            failed={overdueError && !overdueData}
-            onRetry={() => void refetchOverdue()}
-          />
+          <DashboardWidgetSlot id="overdue-invoices" ctx={ctx} />
         </div>
       )}
 
@@ -1414,13 +823,7 @@ export default function DashboardPage() {
               )}
 
               {/* Low stock items */}
-              <LowStockPanel
-                products={lowStockProducts}
-                total={lowStockTotal ?? 0}
-                isLoading={lowStockLoading}
-                failed={lowStockError && !lowStockData}
-                onRetry={() => void refetchLowStock()}
-              />
+              <DashboardWidgetSlot id="low-stock" ctx={ctx} />
             </div>
           )}
         </div>
