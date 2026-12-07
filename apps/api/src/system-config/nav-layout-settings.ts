@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import type { NavLayout, NavPreset } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -159,7 +160,11 @@ export async function writeNavLayout(
         entityType: "SystemConfig",
         entityId: NAV_LAYOUT_CONFIG_KEY,
         impersonatedBy: actor.impersonatedBy ?? null,
-        meta: { before, after, ...(undoOf !== null ? { undoOf } : {}) },
+        // NavLayout is an interface (optional `preset`), which Prisma's JSON input type does not take as is; the reader
+        // (shapeOf) checks every field it reads back, so the cast only names what is stored.
+        meta: (undoOf !== null
+          ? { before, after, undoOf }
+          : { before, after }) as unknown as Prisma.InputJsonObject,
       },
     });
   } catch (err: unknown) {
