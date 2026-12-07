@@ -1,13 +1,8 @@
 import { Prisma } from "@prisma/client";
+import { chunks } from "../../common/id-chunks";
 import { NOT_WALK_IN_WHERE } from "../../customers/walk-in-protected";
 import { resolveCustomerBinding } from "../bind";
 import type { OpeningPlanRow } from "./opening-post-plan";
-
-const IN_CHUNK = 1000;
-const chunks = <T>(list: T[]): T[][] =>
-  Array.from({ length: Math.ceil(list.length / IN_CHUNK) }, (_, i) =>
-    list.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK),
-  );
 
 /**
  * IF-3c PR 24a (R-2485): a staged row carries the customer id it was bound to at upload. Money may only go to that
