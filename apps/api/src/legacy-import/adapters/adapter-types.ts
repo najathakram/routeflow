@@ -1,4 +1,4 @@
-import type { DateOrder } from "../parse/parse-date";
+import { allowedDateOrder, type DateOrder } from "../parse/parse-date";
 import type { CanonicalLine } from "./canonical";
 
 export interface AdaptInput {
@@ -28,20 +28,29 @@ export interface SourceAdapter {
   adaptRecord(this: SourceAdapter, input: AdaptInput): { line: CanonicalLine | null };
 }
 
+/** Every required adapter field, once: its name and what a valid value is. */
+const REQUIRED_FIELDS: ReadonlyArray<readonly [keyof SourceAdapter, (v: unknown) => boolean]> = [
+  ["key", (v) => typeof v === "string" && v.trim() !== ""],
+  ["version", (v) => Number.isInteger(v) && (v as number) > 0],
+  ["fileKind", (v) => v === "SALES_LINES"],
+  ["linksKnown", (v) => typeof v === "boolean"],
+  ["dateOrder", (v) => allowedDateOrder(v) !== undefined],
+  ["dateColumn", (v) => Number.isInteger(v) && (v as number) >= 0],
+  ["matches", (v) => typeof v === "function"],
+  ["adaptRecord", (v) => typeof v === "function"],
+];
+
 /**
- * Validates every required adapter field at runtime, so a JS caller cannot leave one out. The date
- * order and its column are the one source the date-order check and the row reader both use.
+ * Validates every required adapter field at runtime, from the one list above, so a JS caller cannot
+ * leave one out. The date order and its column are the one source the date-order check and the row
+ * reader both use.
  */
 export function assertAdapter(def: SourceAdapter): void {
   const d = def as unknown as Record<string, unknown>;
-  if (typeof d.linksKnown !== "boolean") {
-    throw new Error(`Adapter "${def.key}" must state linksKnown (true or false).`);
-  }
-  if (d.dateOrder !== "MDY" && d.dateOrder !== "DMY") {
-    throw new Error(`Adapter "${def.key}" must declare dateOrder (MDY or DMY).`);
-  }
-  if (typeof d.dateColumn !== "number" || !Number.isInteger(d.dateColumn) || d.dateColumn < 0) {
-    throw new Error(`Adapter "${def.key}" must declare dateColumn (a non-negative integer).`);
+  for (const [field, valid] of REQUIRED_FIELDS) {
+    if (!valid(d[field])) {
+      throw new Error(`Adapter "${String(d.key)}" has no valid ${field}.`);
+    }
   }
 }
 

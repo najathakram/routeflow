@@ -7,7 +7,7 @@ import {
 import { createAdapterRegistry, defaultAdapterRegistry, defineAdapter } from "./adapter-registry";
 import type { SourceAdapter } from "./adapter-types";
 import { SALES_LINES_SAMPLE_ADAPTER } from "./sales-lines-sample";
-import { readSalesFile } from "./read-sales-file";
+import { fileBlockedMessage, readSalesFile } from "./read-sales-file";
 
 type Row = string[];
 const row = (over: Partial<Record<number, string>> = {}): Row => {
@@ -190,6 +190,40 @@ const dayFirstFile = () =>
     { lead: [0xa0] },
   );
 
+describe("defineAdapter validates every required field from one list (R-2571)", () => {
+  const FIELDS = [
+    "key",
+    "version",
+    "fileKind",
+    "linksKnown",
+    "dateOrder",
+    "dateColumn",
+    "matches",
+    "adaptRecord",
+  ] as const;
+
+  it.each(FIELDS)("an adapter with no %s is refused", (field) => {
+    const bad = { ...SALES_LINES_SAMPLE_ADAPTER, [field]: undefined } as unknown;
+    expect(() => defineAdapter(bad as Parameters<typeof defineAdapter>[0])).toThrow(
+      new RegExp(field),
+    );
+  });
+
+  it.each([
+    ["key", ""],
+    ["version", 1.5],
+    ["version", 0],
+    ["fileKind", "OTHER"],
+    ["matches", "yes"],
+    ["adaptRecord", {}],
+  ])("%s = %p is refused", (field, value) => {
+    const bad = { ...SALES_LINES_SAMPLE_ADAPTER, [field as string]: value } as unknown;
+    expect(() => defineAdapter(bad as Parameters<typeof defineAdapter>[0])).toThrow(
+      new RegExp(field as string),
+    );
+  });
+});
+
 describe("date order comes from the adapter, once (R-2569)", () => {
   const dayFirst = () =>
     salesCsv(
@@ -243,6 +277,21 @@ describe("date order comes from the adapter, once (R-2569)", () => {
     const out = await readSalesFile(bytes);
     expect(out.blocked).toBe(true);
     expect(out.blockReasons).toContain("DATE_ORDER");
+  });
+
+  it("a file that contradicts itself is not asked 'choose the order'; it says the dates contradict", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "03/25/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes, { dateOrder: "DMY" });
+    expect(out.blockReasons).toContain("DATE_ORDER_CONFLICT");
+    const m = fileBlockedMessage(out.blockReasons);
+    expect(m).toMatch(/contradict each other/);
+    expect(m).not.toMatch(/choose the order/);
   });
 
   it("a 2-digit year is refused but still counts for the order check", async () => {

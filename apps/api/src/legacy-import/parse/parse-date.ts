@@ -33,13 +33,23 @@ export function parseDate(raw: string, order: DateOrder): DateParse {
 }
 
 export interface DateOrderQuestion {
-  code: "DATE_ORDER";
+  /** DATE_ORDER: choosing can answer it. DATE_ORDER_CONFLICT: the file contradicts itself, choosing cannot help. */
+  code: "DATE_ORDER" | "DATE_ORDER_CONFLICT";
   declared: DateOrder;
   message: string;
 }
 
 /** The allow-list for a staff-chosen order (validated at the edge, never trusted as free text). */
 export const DATE_ORDERS = ["MDY", "DMY"] as const;
+
+/** Untrusted input (a request body, job data) is allow-listed again where it is used. */
+export function allowedDateOrder(v: unknown): DateOrder | undefined {
+  return (DATE_ORDERS as readonly unknown[]).includes(v) ? (v as DateOrder) : undefined;
+}
+
+/** A file that is day-first in some rows and month-first in others: no choice can fix it. */
+export const DATE_ORDER_CONFLICT_MESSAGE =
+  "The dates contradict each other: some can only be day-first and others only month-first; check the file. Nothing of this file was stored.";
 
 /** Why a file the data cannot settle is not read: the one sentence a staff member answers. */
 export const DATE_ORDER_ASK =
@@ -71,14 +81,14 @@ export function dateOrderQuestion(
   const order = chosen ?? declared;
   const against = order === "MDY" ? dayFirst : monthFirst;
   const agrees = order === "MDY" ? monthFirst : dayFirst;
+  if (against > 0 && agrees > 0) {
+    return { code: "DATE_ORDER_CONFLICT", declared, message: DATE_ORDER_CONFLICT_MESSAGE };
+  }
   if (against > 0) {
-    const mixed = agrees > 0;
     return {
       code: "DATE_ORDER",
       declared,
-      message: mixed
-        ? "The dates in this file mix day first and month first, so none were read. Ask which order the file uses."
-        : `This file's dates are written ${order === "MDY" ? "day first" : "month first"}, not ${order === "MDY" ? "month first" : "day first"} as expected, so none were read. Confirm the date order.`,
+      message: `This file's dates are written ${order === "MDY" ? "day first" : "month first"}, not ${order === "MDY" ? "month first" : "day first"} as expected, so none were read. Confirm the date order.`,
     };
   }
   if (!chosen && agrees === 0 && either > 0) {

@@ -82,6 +82,24 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     h.prisma.legacyImportIssue.findMany({ where: { batchId }, orderBy: { physicalLine: "asc" } });
   const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
+  it("a date-order block carries its own code, not the generic invalid-file code (R-2571 N2)", async () => {
+    const T = await tenant("do");
+    await expect(
+      h.as(T, () =>
+        svc.upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30" },
+          {
+            bytes: csv([["Acme Foods", "5001", "01/02/2026", "", "10.00", ""]]),
+            fileName: "a.csv",
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "LEGACY_IMPORT_DATE_ORDER" }),
+    });
+  });
+
   it("A has 1001 and 1002, B has credit CM-7 of 40.00, C has nothing: 2 INVOICE rows, 1 CREDIT_MEMO, reconciled", async () => {
     const T = await tenant("abc");
     const out = await upload(T, [A1001, A1002, BCM7]);

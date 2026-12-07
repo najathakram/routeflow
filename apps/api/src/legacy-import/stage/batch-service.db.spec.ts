@@ -146,10 +146,19 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
   });
 
   describe("start and the job (T34, SA-1507 rule 5)", () => {
+    it("with an order chosen, the job keys are exactly the ids, the token and dateOrder", async () => {
+      const b = await newBatch(A);
+      await upload(A, b.id, rowsFor("job-chosen"));
+      await h.as(A, () => svc.start(b.id, "DMY"));
+      const job = queued[queued.length - 1]!;
+      expect(Object.keys(job).sort()).toEqual(["batchId", "dateOrder", "tenantId", "token"]);
+      expect(job).toMatchObject({ dateOrder: "DMY" });
+    });
+
     it("start queues ids and a token only; the batch holds the token's hash and the view never shows it", async () => {
       const b = await newBatch(A);
       await upload(A, b.id, rowsFor("job-1"));
-      await h.as(A, () => svc.start(b.id, "MDY"));
+      await h.as(A, () => svc.start(b.id));
       const job = queued[queued.length - 1]!;
       expect(Object.keys(job).sort()).toEqual(["batchId", "tenantId", "token"]);
       expect(job).toMatchObject({ tenantId: A, batchId: b.id });
@@ -239,6 +248,57 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       await h.as(A, () => runner.run(queued[queued.length - 1]!));
       const row = await h.prisma.legacyImportBatch.findUniqueOrThrow({ where: { id: b.id } });
       expect([row.status, row.jobTokenHash]).toEqual(["FAILED", null]);
+    });
+  });
+
+  describe("a batch blocked for date order is answered by start with a chosen order (R-2570)", () => {
+    const ambiguous = (n: string) => [
+      acmeRow(`${n}-1`, "Acme Foods", "01/02/2025", "Widget", "2", "5.00", "10.00"),
+      acmeRow(`${n}-2`, "Acme Foods", "03/04/2025", "Widget", "2", "5.00", "10.00"),
+    ];
+
+    it("blocked, then start with DMY, then staged with day-first dates", async () => {
+      const b = await newBatch(A);
+      await upload(A, b.id, ambiguous("do"));
+      await h.as(A, () => svc.start(b.id));
+      await h.as(A, () => runner.run(queued[queued.length - 1]!));
+      expect((await view(A, b.id)).status).toBe("FAILED");
+      await h.as(A, () => svc.start(b.id, "DMY"));
+      await h.as(A, () => runner.run(queued[queued.length - 1]!));
+      expect((await view(A, b.id)).status).toBe("STAGED");
+      const docs = await h.prisma.legacySalesDocument.findMany({ where: { batchId: b.id } });
+      expect(docs.map((d: any) => d.docDate.toISOString().slice(0, 10)).sort()).toEqual([
+        "2025-02-01",
+        "2025-04-03",
+      ]);
+    });
+
+    it("a chosen order outside the allow-list in the job data is dropped at the worker", async () => {
+      const b = await newBatch(A);
+      await upload(A, b.id, ambiguous("do3"));
+      await h.as(A, () => svc.start(b.id));
+      const job = { ...queued[queued.length - 1]!, dateOrder: "YMD" } as any;
+      await h.as(A, () => runner.run(job));
+      expect((await view(A, b.id)).status).toBe("FAILED");
+    });
+
+    it("a FAILED batch with another reason, or with no order given, is still refused", async () => {
+      const b = await newBatch(A);
+      await upload(A, b.id, ambiguous("do2"));
+      await h.as(A, () => svc.start(b.id));
+      await h.as(A, () => runner.run(queued[queued.length - 1]!));
+      await expect(h.as(A, () => svc.start(b.id))).rejects.toMatchObject({
+        response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE }),
+      });
+      const bad = await newBatch(A);
+      const badPath = join(dir, `${randomUUID()}.csv`);
+      await writeFile(badPath, "Nope\r\nx\r\n");
+      await h.as(A, () => svc.addFile(bad.id, { path: badPath, originalname: "bad.csv", size: 9 }));
+      await h.as(A, () => svc.start(bad.id));
+      await h.as(A, () => runner.run(queued[queued.length - 1]!));
+      await expect(h.as(A, () => svc.start(bad.id, "DMY"))).rejects.toMatchObject({
+        response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE }),
+      });
     });
   });
 

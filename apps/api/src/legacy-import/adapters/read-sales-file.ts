@@ -1,6 +1,11 @@
 import { parseLegacyCsv } from "../parse/parse-legacy-csv";
 import type { DecodeOptions, LegacySource } from "../parse/decode-stream";
-import { DATE_ORDER_ASK, dateOrderQuestion, type DateOrder } from "../parse/parse-date";
+import {
+  DATE_ORDER_ASK,
+  DATE_ORDER_CONFLICT_MESSAGE,
+  dateOrderQuestion,
+  type DateOrder,
+} from "../parse/parse-date";
 import { assertAdapter } from "./adapter-types";
 import { LegacyParseError, type LegacyIssue, type LegacyIssueCode } from "../parse/legacy-issue";
 import {
@@ -29,6 +34,7 @@ export interface SalesFileResult {
 
 /** The one sentence a blocked file shows: a date-order block says so, not "a row names no document". */
 export function fileBlockedMessage(reasons: readonly LegacyIssueCode[]): string {
+  if (reasons.includes("DATE_ORDER_CONFLICT")) return DATE_ORDER_CONFLICT_MESSAGE;
   if (reasons.includes("DATE_ORDER")) {
     return DATE_ORDER_ASK;
   }
@@ -108,6 +114,7 @@ export async function readSalesFile(
           (i) =>
             i.severity === "ERROR" &&
             (i.code === "DATE_ORDER" ||
+              i.code === "DATE_ORDER_CONFLICT" ||
               i.code === "BLANK_DOCUMENT_NUMBER" ||
               ((i.code === "ROW_SHORT" || i.code === "ROW_LONG") && !i.sourceDocKey)),
         )

@@ -112,7 +112,9 @@ export class OpeningItemsService {
     } catch (e) {
       if (!(e instanceof LegacyParseError)) throw e;
       throw new BadRequestException({
-        code: API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
+        code: e.code.startsWith("DATE_ORDER")
+          ? API_ERROR_CODES.LEGACY_IMPORT_DATE_ORDER
+          : API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
         message: e.message,
       });
     }

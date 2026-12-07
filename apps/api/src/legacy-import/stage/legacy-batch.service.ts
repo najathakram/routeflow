@@ -224,6 +224,21 @@ export class LegacyBatchService {
     return { fileId };
   }
 
+  /** True when the batch failed with a date-order question among its issues and no file was refused. */
+  private async blockedForDateOrder(batchId: string): Promise<boolean> {
+    const rows = await this.prisma.forTenant().legacyImportIssue.findMany({
+      where: {
+        batchId,
+        code: { in: ["DATE_ORDER", STAGE_ISSUE_CODES.FILE_REFUSED] },
+      },
+      select: { code: true },
+    });
+    return (
+      rows.some((r: { code: string }) => r.code === "DATE_ORDER") &&
+      !rows.some((r: { code: string }) => r.code === STAGE_ISSUE_CODES.FILE_REFUSED)
+    );
+  }
+
   /** UPLOADED -> PARSING by compare-and-set, then the job is queued with the one-time token. */
   async start(
     batchId: string,
@@ -231,7 +246,14 @@ export class LegacyBatchService {
   ): Promise<{ batchId: string; status: string }> {
     const tenantId = this.requireTenant();
     const batch = await this.batchOrThrow(batchId);
-    if (batch.status !== "UPLOADED") throw wrongState("This import was already started.");
+    // A batch blocked only for date order is answered by a start that carries the chosen order (R-2570).
+    const from =
+      batch.status === "UPLOADED"
+        ? "UPLOADED"
+        : batch.status === "FAILED" && dateOrder && (await this.blockedForDateOrder(batchId))
+          ? "FAILED"
+          : null;
+    if (!from) throw wrongState("This import was already started.");
     const files = await this.prisma.forTenant().legacyImportFile.count({ where: { batchId } });
     if (files === 0) {
       throw new BadRequestException({
@@ -242,7 +264,7 @@ export class LegacyBatchService {
     const token = newJobToken();
     const claimed = await this.prisma.tenantTransaction<{ count: number }>((tx: any) =>
       tx.legacyImportBatch.updateMany({
-        where: { id: batchId, status: "UPLOADED" },
+        where: { id: batchId, status: from },
         data: { status: "PARSING", progress: 0, jobTokenHash: hashJobToken(token) },
       }),
     );
@@ -253,7 +275,7 @@ export class LegacyBatchService {
       await this.prisma.tenantTransaction((tx: any) =>
         tx.legacyImportBatch.updateMany({
           where: { id: batchId, status: "PARSING" },
-          data: { status: "UPLOADED", jobTokenHash: null },
+          data: { status: from, jobTokenHash: null },
         }),
       );
       throw e;

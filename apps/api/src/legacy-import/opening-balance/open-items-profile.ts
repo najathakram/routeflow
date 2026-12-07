@@ -248,7 +248,7 @@ export async function readOpenItems(
   }
   if (!col) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
   const question = dateOrderQuestion(OPEN_ITEMS_DATE_ORDER, dateCells, opts.dateOrder);
-  if (question) throw new LegacyParseError("DATE_ORDER", question.message);
+  if (question) throw new LegacyParseError(question.code, question.message);
 
   const seen = new Map<string, OpenItem[]>();
   for (const i of read) {

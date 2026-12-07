@@ -1,4 +1,4 @@
-import { dateOrderQuestion, parseDate } from "./parse-date";
+import { allowedDateOrder, dateOrderQuestion, parseDate } from "./parse-date";
 
 describe("parseDate (one date parser, the caller declares the order)", () => {
   it("reads month-first and day-first as the calendar day written", () => {
@@ -48,5 +48,21 @@ describe("dateOrderQuestion", () => {
   it("a staff-chosen order answers the question, unless the file's own days contradict it", () => {
     expect(dateOrderQuestion("MDY", ["01/02/2025", "03/04/2025"], "DMY")).toBeNull();
     expect(dateOrderQuestion("MDY", ["25/03/2025"], "MDY")).not.toBeNull();
+  });
+});
+
+describe("allowedDateOrder (untrusted job data is allow-listed at the point of use)", () => {
+  it("passes MDY and DMY and drops anything else", () => {
+    expect(allowedDateOrder("MDY")).toBe("MDY");
+    expect(allowedDateOrder("DMY")).toBe("DMY");
+    for (const bad of ["YMD", "mdy", "", 5, null, undefined, {}]) {
+      expect(allowedDateOrder(bad)).toBeUndefined();
+    }
+  });
+
+  it("a mixed file is a conflict, not a question choosing could answer", () => {
+    expect(dateOrderQuestion("MDY", ["13/01/2025", "01/13/2025"])).toMatchObject({
+      code: "DATE_ORDER_CONFLICT",
+    });
   });
 });
