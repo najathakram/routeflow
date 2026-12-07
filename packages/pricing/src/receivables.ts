@@ -44,7 +44,7 @@ export function agingBucketRanges(
 ): readonly AgingBucketRange[] {
   if (!Number.isInteger(intervalDays) || intervalDays < 1)
     throw new Error(
-      `agingBucketOf: interval ${intervalDays} must be a whole number of days, at least 1`,
+      `agingBucketRanges: interval ${intervalDays} must be a whole number of days, at least 1`,
     );
   return [
     { bucket: "current", fromDay: 0, toDay: 0 },

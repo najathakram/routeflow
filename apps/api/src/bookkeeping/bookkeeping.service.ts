@@ -1639,15 +1639,19 @@ export class BookkeepingService implements OnModuleInit {
     const names = await this.customerNames(rows.map((r) => r.customerId));
 
     // The wire keys as shipped (dynamic on the interval): current, days1_N, daysN+1_2N, days2N+1_3N, days3Nplus.
-    const keyOf: Record<AgingBucket, string> = {
-      current: "current",
-      b1: `days1_${interval}`,
-      b2: `days${interval + 1}_${interval * 2}`,
-      b3: `days${interval * 2 + 1}_${interval * 3}`,
-      b4: `days${interval * 3}plus`,
-    };
-    // W-1503 R2w: the columns, built beside the keys (day edges from pricing's `agingBucketRanges`), so no client rebuilds the ladder.
-    const columns: ArAgingColumnWire[] = agingBucketRanges(interval).map((r) => ({
+    // W-1503 R2w: each key is built from its pricing range (`agingBucketRanges`), so key and day edges cannot disagree.
+    const ranges = agingBucketRanges(interval);
+    const keyOf = Object.fromEntries(
+      ranges.map((r) => [
+        r.bucket,
+        r.bucket === "current"
+          ? "current"
+          : r.toDay === null
+            ? `days${r.fromDay - 1}plus`
+            : `days${r.fromDay}_${r.toDay}`,
+      ]),
+    ) as Record<AgingBucket, string>;
+    const columns: ArAgingColumnWire[] = ranges.map((r) => ({
       key: keyOf[r.bucket],
       fromDay: r.fromDay,
       toDay: r.toDay,

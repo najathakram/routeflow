@@ -296,6 +296,16 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
       expect(Math.round(sum * 100)).toBe(Math.round(report.totals.total * 100));
     });
 
+    it.each([
+      [15, ["current", "days1_15", "days16_30", "days31_45", "days45plus"]],
+      [30, ["current", "days1_30", "days31_60", "days61_90", "days90plus"]],
+      [60, ["current", "days1_60", "days61_120", "days121_180", "days180plus"]],
+    ])("shipped bucket key names are byte-identical at interval %i", async (n, names) => {
+      const report: any = await service.getArAgingInvoices(n as number);
+      expect(Object.keys(report.buckets)).toEqual(names);
+      expect(report.columns.map((c: { key: string }) => c.key)).toEqual(names);
+    });
+
     it("finance dashboard arAging", async () => {
       const { arAging } = await service.getFinanceDashboard();
       expect(Object.keys(arAging).sort()).toEqual(
