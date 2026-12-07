@@ -25,6 +25,8 @@ export const API_ERROR_CODES = {
   INVOICE_STALE: "INVOICE_STALE",
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
+  INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
@@ -725,7 +727,7 @@ export const API_ERROR_CODES = {
   OFFLINE_PAYMENT_ONLINE_ONLY: "OFFLINE_PAYMENT_ONLINE_ONLY",
   /** 400 from POST /orders: `offline: true` with `immediateDelivery` (SA-1124). Delivered-now is an online step. */
   OFFLINE_IMMEDIATE_DELIVERY_ONLINE_ONLY: "OFFLINE_IMMEDIATE_DELIVERY_ONLINE_ONLY",
-  /** 400 from POST /orders: `status: "DRAFT"` with `immediateDelivery` (SA-1158). Save it as an order first, then deliver it. */
+  /** 400 from POST /orders (`status: "DRAFT"` with `immediateDelivery`, SA-1158) and POST /orders/sell (`asDraft` with deliveredNow, IF-1S.7 7b). Finish the draft first, then deliver it. */
   ORDER_DRAFT_CANNOT_DELIVER_NOW: "ORDER_DRAFT_CANNOT_DELIVER_NOW",
   /** 400 from POST /orders: `offline: true` without a usable `offlineQuote` (SA-1124). Fails closed, nothing is written. */
   OFFLINE_QUOTE_REQUIRED: "OFFLINE_QUOTE_REQUIRED",
@@ -923,6 +925,11 @@ export const API_ERROR_CODES = {
    * credited but not marked PAID), so there is nothing to remind about. Nothing was sent (SA-770).
    */
   REMINDER_NO_BALANCE_DUE: "REMINDER_NO_BALANCE_DUE",
+  /**
+   * 400 from POST /invoices/:id/send-reminder: the invoice is an opening balance imported from the old system, and a
+   * reminder is refused for it by default (IF-3c). Nothing was sent. The tenant key to allow it is LATER.
+   */
+  REMINDER_OPENING_INVOICE: "REMINDER_OPENING_INVOICE",
   /**
    * 400 from POST /invoices/:id/send-reminder: the invoice is not an issued, unpaid one (a DRAFT that was never
    * sent, or a PAID, VOID or WRITTEN_OFF invoice), so a payment reminder makes no sense. Nothing was sent (row 318).

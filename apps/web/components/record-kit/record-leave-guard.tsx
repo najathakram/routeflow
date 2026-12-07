@@ -132,10 +132,16 @@ export function useRecordLeaveGuard({
   what,
   value,
   ready,
+  warning,
 }: {
   what: string;
   value: unknown;
   ready: boolean;
+  /**
+   * The record is held (a receipt whose save could not be confirmed): leaving always asks, with this fixed copy
+   * instead of "Discard your changes?", even if nothing was typed.
+   */
+  warning?: { title: string; description: string };
 }): RecordLeaveGuard {
   const now = JSON.stringify(value);
   const seed = React.useRef<string | null>(null);
@@ -143,11 +149,12 @@ export function useRecordLeaveGuard({
   else if (seed.current === null) seed.current = now;
   const dirty = ready && seed.current !== now;
 
-  const live = React.useRef({ dirty, now });
-  live.current = { dirty, now };
+  const live = React.useRef({ dirty, now, held: false });
+  live.current = { dirty, now, held: ready && !!warning };
   const leftAt = React.useRef<string | null>(null);
   const state = React.useRef<GuardState>({
-    shouldAsk: () => live.current.dirty && leftAt.current !== live.current.now,
+    shouldAsk: () =>
+      (live.current.dirty || live.current.held) && leftAt.current !== live.current.now,
     standDown: () => {
       leftAt.current = live.current.now;
     },
@@ -161,11 +168,19 @@ export function useRecordLeaveGuard({
   );
 
   const mounted = React.useContext(KitMounted);
-  const dialog = mounted ? <RecordLeaveDialog what={what} guard={state} /> : null;
+  const dialog = mounted ? <RecordLeaveDialog what={what} guard={state} warning={warning} /> : null;
   return { dirty, dialog, leaveWithoutAsking };
 }
 
-function RecordLeaveDialog({ what, guard }: { what: string; guard: GuardState }) {
+function RecordLeaveDialog({
+  what,
+  guard,
+  warning,
+}: {
+  what: string;
+  guard: GuardState;
+  warning?: { title: string; description: string };
+}) {
   const router = useRouter(); // inside the provider: the guarded router, which lets a stood-down guard through
   const nav = useNavigationGuard({ enabled: guard.shouldAsk });
   const [linkTo, setLinkTo] = React.useState<string | null>(null);
@@ -200,10 +215,13 @@ function RecordLeaveDialog({ what, guard }: { what: string; guard: GuardState })
           router.push(href);
         } else nav.accept();
       }}
-      title="Discard your changes?"
-      description={`You have unsaved edits to this ${what}. If you leave now they are lost.`}
-      confirmLabel="Discard"
-      cancelLabel="Keep editing"
+      title={warning?.title ?? "Discard your changes?"}
+      description={
+        warning?.description ??
+        `You have unsaved edits to this ${what}. If you leave now they are lost.`
+      }
+      confirmLabel={warning ? "Leave" : "Discard"}
+      cancelLabel={warning ? "Stay" : "Keep editing"}
       variant="danger"
     />
   );

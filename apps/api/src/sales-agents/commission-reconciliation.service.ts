@@ -3,6 +3,7 @@ import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { CommissionEngineService } from "./commission-engine.service";
 
 /**
@@ -44,6 +45,7 @@ export class CommissionReconciliationService {
         const invoices = await this.prisma.forTenant().invoice.findMany({
           where: {
             status: { not: "DRAFT" },
+            ...EXCLUDE_OPENING_INVOICES,
             updatedAt: { gte: new Date(Date.now() - 25 * 3600_000) },
           },
           select: { id: true },

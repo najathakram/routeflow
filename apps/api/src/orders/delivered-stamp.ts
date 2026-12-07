@@ -28,6 +28,7 @@ import { assertQtyNotBelowDelivered, isLiveDeliveredLine } from "./delivered-lin
 import { OrderStatus, type Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { saleOrderChangedConflict } from "./sale-replay-guard";
 import type { PrismaService } from "../prisma/prisma.service";
 
 const EPS = 0.0005;
@@ -311,17 +312,26 @@ export async function stampDeliveredAfterEdit(
 /**
  * The counter sale's DELIVERED write (createSale): status, `deliveredAt` and the stamp in ONE transaction.
  * It bypasses changeStatus on purpose (that fires a second draft invoice), so it books the stamp itself.
+ * `from` (IF-1S.7 7b, the invoice-first finalize): the status the caller expects. The write is then a compare-and-set on it,
+ * so a cancel that landed since is never written over with DELIVERED: 409, and nothing (the stamp included) is written.
  */
 export async function markSaleDelivered(
   prisma: Pick<PrismaService, "tenantTransaction">,
   orderId: string,
   deliveredAt: Date,
+  from?: OrderStatus,
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
-    await tx.order.update({
-      where: { id: orderId },
-      data: { status: OrderStatus.DELIVERED, deliveredAt },
-    });
+    // ONE status write (SA-1134 R-1): with `from` it is a compare-and-set, and no row matching is Prisma's P2025 (B1095).
+    try {
+      await tx.order.update({
+        where: { id: orderId, ...(from ? { status: from } : {}) },
+        data: { status: OrderStatus.DELIVERED, deliveredAt },
+      });
+    } catch (e) {
+      if (!from || (e as { code?: string } | null)?.code !== "P2025") throw e;
+      throw saleOrderChangedConflict();
+    }
     await stampDeliveredInFull(tx, orderId, "entry");
   });
 }
