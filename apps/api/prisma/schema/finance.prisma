@@ -1490,7 +1490,7 @@ model LegacySalesDocument {
   overlap            Boolean                 @default(false)
   contentHash        String
   // W-1437 PR-8: the batch that staged the opening-balance contribution to this row. Null on rows staged before
-  // PR-8 (read as single-batch). Composite (tenantId, openingBatchId) FK, NO ACTION (lead amendment 12-07, R-2578): the database refuses to delete a batch another batch's rows point at; no silent unlink, no cross-tenant pointer.
+  // PR-8 (read as single-batch). Composite (tenantId, openingBatchId) FK, NO ACTION, DEFERRABLE INITIALLY DEFERRED in SQL (checked at COMMIT; Prisma cannot express it; pinned by import-history-guard.pin.spec.ts, sitting-s1295-1-check.mjs and DB-10; lead amendment 12-07, R-2578 and ruling-pr8-line-fk).
   openingBatchId     String?
   createdAt          DateTime                @default(now())
 
@@ -1535,7 +1535,7 @@ model LegacySalesLine {
   unitKnown      Boolean               @default(false)
   unitLabel      String?
   docDate        DateTime              @db.Date
-  // W-1437 PR-8: the batch that staged this line. Null on lines staged before PR-8. Composite (tenantId, batchId) FK, NO ACTION (R-2578).
+  // W-1437 PR-8: the batch that staged this line. Null on lines staged before PR-8. Composite (tenantId, batchId) FK, NO ACTION, DEFERRABLE INITIALLY DEFERRED in SQL (checked at COMMIT; pinned, see openingBatchId).
   batchId        String?
   createdAt      DateTime              @default(now())
 

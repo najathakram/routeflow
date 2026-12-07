@@ -1600,8 +1600,8 @@ model LegacyImportIssue {
   message           String
   sourceDocKey      String?
   sourceCustomerKey String?
-  // W-1437 PR-8: the batch whose row caused this issue's skip. Composite (tenantId, heldByBatchId) FK, NO ACTION (lead
-  // amendment 12-07, R-2578): a batch another batch's issues point at cannot be deleted.
+  // W-1437 PR-8: the batch whose row caused this issue's skip. Composite (tenantId, heldByBatchId) FK, NO ACTION,
+  // DEFERRABLE INITIALLY DEFERRED in SQL (checked at COMMIT; Prisma cannot express it; pinned by the guard pin spec, the sitting check and DB-10).
   heldByBatchId     String?
   createdAt         DateTime                  @default(now())
 

@@ -663,14 +663,23 @@ describeDb("SA-1507 tenant guard: DB-1 to DB-11 (real Postgres)", () => {
   it("DB-10: the FK set, the triggers, the function bodies and the rules on the six are exactly the contract (A1-10)", async () => {
     const six = [...IMPORT_HISTORY_MODELS];
     const fks = await prisma.$queryRawUnsafe<
-      { table: string; ref: string; cols: string; refcols: string; del: string; upd: string }[]
+      {
+        table: string;
+        ref: string;
+        cols: string;
+        refcols: string;
+        del: string;
+        upd: string;
+        def: string;
+      }[]
     >(
       `SELECT c.conrelid::regclass::text AS "table", c.confrelid::regclass::text AS ref,
               (SELECT string_agg(a.attname, ',' ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord)
                  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS cols,
               (SELECT string_agg(a.attname, ',' ORDER BY k.ord) FROM unnest(c.confkey) WITH ORDINALITY k(attnum, ord)
                  JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum) AS refcols,
-              c.confdeltype::text AS del, c.confupdtype::text AS upd
+              c.confdeltype::text AS del, c.confupdtype::text AS upd,
+              CASE WHEN c.condeferred THEN ' def=d' WHEN c.condeferrable THEN ' def=i' ELSE '' END AS def
          FROM pg_constraint c
         WHERE c.contype = 'f'
           AND (c.conrelid::regclass::text = ANY($1) OR c.confrelid::regclass::text = ANY($1)
@@ -682,7 +691,7 @@ describeDb("SA-1507 tenant guard: DB-1 to DB-11 (real Postgres)", () => {
     const got = fks
       .map(
         (f) =>
-          `${norm(f.table)}(${f.cols}) -> ${norm(f.ref)}(${f.refcols}) del=${f.del} upd=${f.upd}`,
+          `${norm(f.table)}(${f.cols}) -> ${norm(f.ref)}(${f.refcols}) del=${f.del} upd=${f.upd}${f.def}`,
       )
       .sort();
     const want = [
@@ -696,9 +705,9 @@ describeDb("SA-1507 tenant guard: DB-1 to DB-11 (real Postgres)", () => {
       "LegacySalesLine(productId) -> Product(id) del=r upd=a",
       "SourceItemAlias(productId) -> Product(id) del=r upd=a",
       // W-1437 PR-8 (lead amendment 12-07, R-2578): composite batch pointers, ON DELETE NO ACTION.
-      "LegacySalesDocument(tenantId,openingBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
-      "LegacySalesLine(tenantId,batchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
-      "LegacyImportIssue(tenantId,heldByBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
+      "LegacySalesDocument(tenantId,openingBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a def=d",
+      "LegacySalesLine(tenantId,batchId) -> LegacyImportBatch(tenantId,id) del=a upd=a def=d",
+      "LegacyImportIssue(tenantId,heldByBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a def=d",
     ].sort();
     expect(got).toEqual(want);
 
@@ -730,6 +739,101 @@ describeDb("SA-1507 tenant guard: DB-1 to DB-11 (real Postgres)", () => {
     expect(n).toBe(0);
   });
 
+  // ── DB-13a-f (W-1437 PR-8, SA ruling-pr8-line-fk): the three batch pointers are NO ACTION DEFERRABLE INITIALLY
+  // DEFERRED. Every FK assertion runs in a COMMITTED transaction (withTenantTx), never rolledBack: a deferred check
+  // fires at COMMIT, and a rolled-back transaction checks nothing.
+  const FK_BY_COL: Record<string, [string, "doc" | "line" | "issue"]> = {
+    openingBatchId: ["LegacySalesDocument", "doc"],
+    batchId: ["LegacySalesLine", "line"],
+    heldByBatchId: ["LegacyImportIssue", "issue"],
+  };
+  const pointAt = (tx: any, w: World, col: string, target: string) => {
+    const [table, key] = FK_BY_COL[col]!;
+    return tx.$executeRawUnsafe(
+      `UPDATE "${table}" SET "${col}" = $1 WHERE "id" = $2`,
+      target,
+      w[key],
+    );
+  };
+  const childrenOf = async (batch: string): Promise<number> => {
+    const rows = await prisma.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT ((SELECT count(*) FROM "LegacyImportFile" WHERE "batchId" = $1)
+             + (SELECT count(*) FROM "LegacyImportIssue" WHERE "batchId" = $1)
+             + (SELECT count(*) FROM "LegacySalesDocument" WHERE "batchId" = $1)
+             + (SELECT count(*) FROM "LegacySalesLine" l JOIN "LegacySalesDocument" d
+                  ON d."id" = l."documentId" WHERE d."batchId" = $1))::int AS n`,
+      batch,
+    );
+    return rows[0]!.n;
+  };
+  const newWorld = (owner: Owner) =>
+    withTenantTx(prisma as any, owner.id, (tx) => writeWorld(tx, owner));
+  const deleteBatches = (owner: Owner, ids: string[]) =>
+    withTenantTx(prisma as any, owner.id, (tx) =>
+      tx.$executeRawUnsafe(
+        `DELETE FROM "LegacyImportBatch" WHERE "tenantId" = $1 AND "id" = ANY($2::text[])`,
+        owner.id,
+        ids,
+      ),
+    );
+
+  const selfCases: [string, string[]][] = [
+    ["DB-13a a batch whose own LINE carries batchId = itself", ["batchId"]],
+    ["DB-13b a batch whose own DOCUMENT carries openingBatchId = itself", ["openingBatchId"]],
+    ["DB-13c a batch whose own ISSUE carries heldByBatchId = itself", ["heldByBatchId"]],
+    ["DB-13d all three self-pointers at once", ["openingBatchId", "batchId", "heldByBatchId"]],
+  ];
+  for (const [tag, cols] of selfCases) {
+    it(`${tag} hard-deletes with no child left (S=A, committed)`, async () => {
+      const w = await newWorld(A);
+      await withTenantTx(prisma as any, A.id, async (tx) => {
+        for (const col of cols) await pointAt(tx, w, col, w.batch);
+      });
+      expect(await deleteBatches(A, [w.batch])).toBe(1);
+      expect(await exists("LegacyImportBatch", w.batch)).toBe(false);
+      expect(await childrenOf(w.batch)).toBe(0);
+    });
+  }
+
+  it("DB-13e cross-batch pointer, per column: deleting the pointed-at batch is refused at COMMIT with 23503 naming the FK; nothing is lost", async () => {
+    for (const col of ["openingBatchId", "batchId", "heldByBatchId"]) {
+      /* eslint-disable no-await-in-loop */
+      const w1 = await newWorld(A);
+      const w2 = await newWorld(A);
+      await withTenantTx(prisma as any, A.id, (tx) => pointAt(tx, w2, col, w1.batch));
+      const err = await deleteBatches(A, [w1.batch]).then(
+        () => undefined,
+        (e) => e,
+      );
+      expect(err).toBeDefined();
+      expect(sqlState(err)).toBe("23503");
+      // the commit-time error reaches us as Prisma's ForeignKeyConstraintViolation, without the constraint name:
+      // the same delete with SET CONSTRAINTS ALL IMMEDIATE names the FK.
+      const named = await refusedWith("23503", A.id, async (tx) => {
+        await tx.$executeRawUnsafe(`DELETE FROM "LegacyImportBatch" WHERE "id" = $1`, w1.batch);
+        await tx.$executeRawUnsafe("SET CONSTRAINTS ALL IMMEDIATE");
+      });
+      expect(pgText(named)).toContain(`_tenantId_${col}_fkey`);
+      expect(await exists("LegacyImportBatch", w1.batch)).toBe(true);
+      expect(await childrenOf(w1.batch)).toBeGreaterThan(0);
+      /* eslint-enable no-await-in-loop */
+    }
+  });
+
+  it("DB-13f two batches pointing at each other delete together in one statement (S=A, committed)", async () => {
+    const w1 = await newWorld(A);
+    const w2 = await newWorld(A);
+    await withTenantTx(prisma as any, A.id, async (tx) => {
+      for (const col of ["openingBatchId", "batchId", "heldByBatchId"]) {
+        await pointAt(tx, w1, col, w2.batch);
+        await pointAt(tx, w2, col, w1.batch);
+      }
+    });
+    expect(await deleteBatches(A, [w1.batch, w2.batch])).toBe(2);
+    expect(await childrenOf(w1.batch)).toBe(0);
+    expect(await childrenOf(w2.batch)).toBe(0);
+  });
+
   it("DB-10b (S=B, W-1437 PR-8, R-2578): a batch pointer to ANOTHER tenant's batch is refused with 23503 on all three columns; to its own batch it passes", async () => {
     const targets: [string, string, string][] = [
       ["LegacySalesDocument", worldB.doc, "openingBatchId"],
@@ -738,22 +842,25 @@ describeDb("SA-1507 tenant guard: DB-1 to DB-11 (real Postgres)", () => {
     ];
     for (const [table, id, col] of targets) {
       // eslint-disable-next-line no-await-in-loop
-      const err = await refusedWith("23503", B.id, (tx) =>
-        tx.$executeRawUnsafe(
+      const err = await refusedWith("23503", B.id, async (tx) => {
+        await tx.$executeRawUnsafe(
           `UPDATE "${table}" SET "${col}" = $1 WHERE "id" = $2`,
           worldA.batch,
           id,
-        ),
-      );
+        );
+        await tx.$executeRawUnsafe("SET CONSTRAINTS ALL IMMEDIATE");
+      });
       expect(pgText(err)).toContain(`${table}_tenantId_${col}_fkey`);
       // eslint-disable-next-line no-await-in-loop
-      const own = await rolledBack(B.id, async (tx) =>
-        tx.$executeRawUnsafe(
+      const own = await rolledBack(B.id, async (tx) => {
+        const n = await tx.$executeRawUnsafe(
           `UPDATE "${table}" SET "${col}" = $1 WHERE "id" = $2`,
           worldB.batch,
           id,
-        ),
-      );
+        );
+        await tx.$executeRawUnsafe("SET CONSTRAINTS ALL IMMEDIATE");
+        return n;
+      });
       expect(own).toBe(1);
     }
   });

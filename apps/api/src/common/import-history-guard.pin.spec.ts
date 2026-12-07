@@ -35,6 +35,8 @@ interface ExpectedFk {
   refTable: string;
   refCols: string;
   onDelete: string;
+  /** The three PR-8 batch pointers only (SA ruling-pr8-line-fk); the nine A1-1 FKs declare none. */
+  deferrable?: "INITIALLY DEFERRED";
 }
 
 /** SA-1507 A1-1, in full. Every one is ON UPDATE NO ACTION. */
@@ -109,6 +111,7 @@ export const EXPECTED_FKS: readonly ExpectedFk[] = [
     refTable: "LegacyImportBatch",
     refCols: "tenantId,id",
     onDelete: "NO ACTION",
+    deferrable: "INITIALLY DEFERRED",
   },
   {
     table: "LegacySalesLine",
@@ -116,6 +119,7 @@ export const EXPECTED_FKS: readonly ExpectedFk[] = [
     refTable: "LegacyImportBatch",
     refCols: "tenantId,id",
     onDelete: "NO ACTION",
+    deferrable: "INITIALLY DEFERRED",
   },
   {
     table: "LegacyImportIssue",
@@ -123,6 +127,7 @@ export const EXPECTED_FKS: readonly ExpectedFk[] = [
     refTable: "LegacyImportBatch",
     refCols: "tenantId,id",
     onDelete: "NO ACTION",
+    deferrable: "INITIALLY DEFERRED",
   },
 ];
 
@@ -177,10 +182,11 @@ interface FoundFk {
   refCols: string;
   onDelete: string;
   onUpdate: string;
+  deferrable: string;
 }
 
 const FK_RE =
-  /FOREIGN KEY \(([^)]*)\) REFERENCES "([A-Za-z0-9_]+)"\s*\(([^)]*)\)((?: ON (?:DELETE|UPDATE) (?:CASCADE|RESTRICT|NO ACTION|SET NULL|SET DEFAULT))*)/g;
+  /FOREIGN KEY \(([^)]*)\) REFERENCES "([A-Za-z0-9_]+)"\s*\(([^)]*)\)((?: ON (?:DELETE|UPDATE) (?:CASCADE|RESTRICT|NO ACTION|SET NULL|SET DEFAULT))*)((?: NOT DEFERRABLE| DEFERRABLE(?: INITIALLY (?:DEFERRED|IMMEDIATE))?))?/g;
 
 /** Every foreign key a statement declares, with the table that holds it (an inline CREATE TABLE one or an ALTER TABLE one). */
 function fksOf(stmt: string): FoundFk[] {
@@ -202,6 +208,11 @@ function fksOf(stmt: string): FoundFk[] {
       onUpdate:
         /ON UPDATE (CASCADE|RESTRICT|NO ACTION|SET NULL|SET DEFAULT)/.exec(actions)?.[1] ??
         "(none)",
+      deferrable:
+        (m[5] ?? "")
+          .trim()
+          .replace(/^DEFERRABLE INITIALLY /, "INITIALLY ")
+          .replace(/^DEFERRABLE$/, "DEFERRABLE") || "(none)",
     });
   }
   return out;
@@ -248,6 +259,10 @@ export function guardProblems(
     }
     if (hits[0]!.onUpdate !== "NO ACTION") {
       problems.push(`FK ${key(w)}: ON UPDATE ${hits[0]!.onUpdate}, expected NO ACTION`);
+    }
+    const wantDef = w.deferrable ?? "(none)";
+    if (hits[0]!.deferrable !== wantDef) {
+      problems.push(`FK ${key(w)}: deferrable ${hits[0]!.deferrable}, expected ${wantDef}`);
     }
   }
   for (const f of involved) {
@@ -371,7 +386,8 @@ describe("SA-1507 P6: tenant guard presence and the FK set of the guarded tables
       string
     >;
     const want = EXPECTED_FKS.map(
-      (f) => `${f.table}(${f.cols}) -> ${f.refTable}(${f.refCols}) del=${code[f.onDelete]} upd=a`,
+      (f) =>
+        `${f.table}(${f.cols}) -> ${f.refTable}(${f.refCols}) del=${code[f.onDelete]} upd=a${f.deferrable ? " def=d" : ""}`,
     ).sort();
     expect([...fks!].sort()).toEqual(want);
   });
@@ -432,6 +448,38 @@ describe("SA-1507 P6: tenant guard presence and the FK set of the guarded tables
       ).toEqual([
         "FK LegacyImportIssue(tenantId,batchId) -> LegacyImportBatch(tenantId,id): ON UPDATE CASCADE, expected NO ACTION",
       ]);
+    });
+
+    it("a PR-8 batch pointer without DEFERRABLE INITIALLY DEFERRED is red", () => {
+      expect(
+        guardProblems(
+          Object.fromEntries(
+            Object.entries(files).map(([k, v]) => [
+              k,
+              k.includes("legacy_import_provenance_alias_kind_control")
+                ? v.replaceAll(" DEFERRABLE INITIALLY DEFERRED;", ";")
+                : v,
+            ]),
+          ),
+          keys,
+        ).filter((p) => p.includes("deferrable")),
+      ).toEqual([
+        "FK LegacySalesDocument(tenantId,openingBatchId) -> LegacyImportBatch(tenantId,id): deferrable (none), expected INITIALLY DEFERRED",
+        "FK LegacySalesLine(tenantId,batchId) -> LegacyImportBatch(tenantId,id): deferrable (none), expected INITIALLY DEFERRED",
+        "FK LegacyImportIssue(tenantId,heldByBatchId) -> LegacyImportBatch(tenantId,id): deferrable (none), expected INITIALLY DEFERRED",
+      ]);
+    });
+
+    it("a second ADD of the same FK (a Prisma rewrite without the clause) is red", () => {
+      expect(
+        probe(
+          `
+ALTER TABLE "LegacySalesLine" ADD CONSTRAINT "LegacySalesLine_tenantId_batchId_fkey" FOREIGN KEY ("tenantId", "batchId") REFERENCES "LegacyImportBatch"("tenantId", "id") ON DELETE NO ACTION ON UPDATE NO ACTION;
+`,
+        ),
+      ).toContain(
+        "FK LegacySalesLine(tenantId,batchId) -> LegacyImportBatch(tenantId,id): expected exactly one, found 2",
+      );
     });
 
     it("an extra FK into a guarded table is red, from a new table or from an ALTER on an old one", () => {
