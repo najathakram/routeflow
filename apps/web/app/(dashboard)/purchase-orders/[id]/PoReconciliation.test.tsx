@@ -28,15 +28,16 @@ const recon = (over: Partial<PurchaseOrderReconciliation> = {}): PurchaseOrderRe
       poLineCount: 1,
       ordered: qv(100, 1100),
       received: qv(80, 880),
-      billed: qv(100, 1100),
-      variance: { ...qv(20, 220), valueWithinCent: false, qtyMatched: false },
+      billed: qv(90, 990),
+      variance: { ...qv(10, 110), valueWithinCent: false, qtyMatched: false },
     },
   ],
   notOnPo: [
     { productId: null, qty: 1, value: 15.5 },
-    { productId: "p1", qty: 2, value: 4.25 },
+    { productId: "p9", qty: 2, value: 4.25 },
   ],
-  totals: { ordered: 1100, received: 880, billed: 1115.5, variance: 235.5, roundingCents: 0 },
+  // rows + notOnPo add up: billed 990 + 15.50 + 4.25, variance 110 + 15.50 + 4.25.
+  totals: { ordered: 1100, received: 880, billed: 1009.75, variance: 129.75, roundingCents: 0 },
   ...over,
 });
 
@@ -47,23 +48,52 @@ beforeEach(() => {
 });
 
 describe("PoReconciliation", () => {
-  it("renders the variance and the totals row with exact values", () => {
+  const cellsOf = (row: HTMLElement) =>
+    within(row)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+
+  it("pins every value to its own column (ordered, received, billed, variance)", () => {
     render(<PoReconciliation poId="po1" nameById={names} />);
     const row = screen.getByRole("row", { name: /^Widget/ });
-    expect(within(row).getByText("+20")).toBeInTheDocument();
-    expect(within(row).getByText("+$220.00")).toBeInTheDocument();
-    expect(within(row).getByText("Over-billed")).toBeInTheDocument();
+    expect(cellsOf(row)).toEqual([
+      "Widget",
+      "100",
+      "$1,100.00",
+      "80",
+      "$880.00",
+      "90",
+      "$990.00",
+      "+10",
+      "+$110.00Over-billed",
+    ]);
+    const totals = screen.getByRole("row", { name: /Totals/ });
+    expect(cellsOf(totals)).toEqual([
+      "Totals",
+      "",
+      "$1,100.00",
+      "",
+      "$880.00",
+      "",
+      "$1,009.75",
+      "",
+      "+$129.75",
+    ]);
+  });
+
+  it("shows not-on-PO lines in the billed columns with a neutral label (the API sends ids, no names)", () => {
+    render(<PoReconciliation poId="po1" nameById={names} />);
     const notOn = screen.getAllByRole("row", { name: /Not on PO/ });
     expect(notOn).toHaveLength(2);
-    expect(within(notOn[0]).getByText("$15.50")).toBeInTheDocument();
-    expect(within(notOn[0]).getByText("+$15.50")).toBeInTheDocument();
-    expect(within(notOn[1]).getByText(/Widget/)).toBeInTheDocument();
-    expect(within(notOn[1]).getAllByText("$4.25")).toHaveLength(1);
-    expect(within(notOn[1]).getByText("+$4.25")).toBeInTheDocument();
-    const totals = screen.getByRole("row", { name: /Totals/ });
-    expect(within(totals).getByText("$880.00")).toBeInTheDocument();
-    expect(within(totals).getByText("$1,115.50")).toBeInTheDocument();
-    expect(within(totals).getByText("+$235.50")).toBeInTheDocument();
+    expect(cellsOf(notOn[0])).toEqual(["Not on PO", "", "1", "$15.50", "+1", "+$15.50"]);
+    expect(cellsOf(notOn[1])).toEqual([
+      "Not on PO: product not on this PO",
+      "",
+      "2",
+      "$4.25",
+      "+2",
+      "+$4.25",
+    ]);
   });
 
   it("shows a Rounding row only when roundingCents is non-zero", () => {
@@ -88,11 +118,16 @@ describe("PoReconciliation", () => {
   it("shows no variance text when within a cent and quantities match", () => {
     const r = recon();
     r.rows[0].variance = { ...qv(0, 0.01), valueWithinCent: true, qtyMatched: true };
+    r.totals = { ...r.totals, variance: 0.01 };
     queryState = { data: r, isError: false };
     render(<PoReconciliation poId="po1" nameById={names} />);
     const row = screen.getByRole("row", { name: /^Widget/ });
     expect(within(row).queryByText(/billed/i)).toBeNull();
     expect(within(row).queryByText(/\$0\.01/)).toBeNull();
+    // Pinned: the server's within-a-cent flag hides the row, but the Totals variance stays the raw server value.
+    expect(
+      within(screen.getByRole("row", { name: /Totals/ })).getByText("+$0.01"),
+    ).toBeInTheDocument();
   });
 
   it("is hidden with no live bill (none or voided)", () => {
@@ -109,9 +144,23 @@ describe("PoReconciliation", () => {
     expect(lastOpts?.enabled).toBe(false);
   });
 
+  it("does not fetch until the flag has loaded", () => {
+    planFlag = { enabled: true, resolved: false, failed: false };
+    queryState = { isError: false };
+    const { container } = render(<PoReconciliation poId="po1" nameById={names} />);
+    expect(container).toBeEmptyDOMElement();
+    expect(lastOpts?.enabled).toBe(false);
+  });
+
   it("shows nothing on a 403 (no FINANCE)", () => {
     queryState = { isError: true, error: { response: { status: 403 } } };
     const { container } = render(<PoReconciliation poId="po1" nameById={names} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("shows a could-not-load line on any other error", () => {
+    queryState = { isError: true, error: { response: { status: 500 } } };
+    render(<PoReconciliation poId="po1" nameById={names} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Cost reconciliation could not be loaded.");
   });
 });
