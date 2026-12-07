@@ -33,6 +33,7 @@ type LayoutKey =
   | "hidePerPiece"
   | "hideAmountPaid"
   | "hideBalanceDue"
+  | "showCategorySummary"
   | "showAccountBalance"
   | "hideDueTerms"
   | "showPaymentInstructions"

@@ -37,7 +37,10 @@ describe("buildOperatorStatement — autoApplyCredit (SA-998)", () => {
       tenantConfig: {
         findUnique: jest.fn().mockResolvedValue({ creditAutoApplyOnSend: flagOn }),
       },
-      return: { findFirst: jest.fn().mockResolvedValue(null) },
+      return: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
     };
     const prisma = { forTenant: () => db, getTenantId: () => "t1" };
     return (opts?: { includeExposure?: boolean }) =>

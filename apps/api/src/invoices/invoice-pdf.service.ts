@@ -268,7 +268,13 @@ export class InvoicePdfService {
     // the PDF payload so a customer-facing document respects it too.
     const { hideOriginalPrice } = layout;
     // Owner ruling 2026-11-04: the Per piece column's switch, read once per render. Absent = shown; only "true" hides.
-    const { hidePerPiece, hideAmountPaid, hideBalanceDue, hideSectionSubtotals } = layout; // R6a: the Paid / Balance Due lines; W-1485: the section subtotal rows
+    const {
+      hidePerPiece,
+      hideAmountPaid,
+      hideBalanceDue,
+      hideSectionSubtotals,
+      showCategorySummary,
+    } = layout; // R6a: the Paid / Balance Due lines; W-1485: the section subtotal rows
     // W-1486: the How to pay rows print only when the switch is on AND the invoice still asks for payment (howToPayApplies).
     const howToPay =
       layout.showPaymentInstructions && howToPayApplies(inv)
@@ -311,6 +317,7 @@ export class InvoicePdfService {
       hideOriginalPrice,
       hidePerPiece,
       hideSectionSubtotals, // W-1485 PR2c
+      showCategorySummary, // W-1367 PR-3
       hideAmountPaid,
       hideBalanceDue,
       hideDueTerms: layout.hideDueTerms, // W-1486

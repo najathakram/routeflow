@@ -35,6 +35,8 @@ describe('parseInvoiceLayout (T1, guard: master\'s `=== "true"` rule)', () => {
       showAccountBalance: "invoice.showAccountBalance",
       hideDueTerms: "invoice.hideDueTerms", // W-1486
       showPaymentInstructions: "invoice.showPaymentInstructions", // W-1486: a SHOW key, absent = off
+      // W-1367 PR-3: a SHOW key on the same parse, so absent = off (no document changes until a tenant turns it on)
+      showCategorySummary: "invoice.showCategorySummary",
     });
   });
 });
@@ -61,6 +63,7 @@ describe("readInvoiceLayout (T2)", () => {
       hideDueTerms: false, // W-1486
       showPaymentInstructions: false,
       footerText: "",
+      showCategorySummary: false,
       accountBalanceMode: "owed",
     });
   });

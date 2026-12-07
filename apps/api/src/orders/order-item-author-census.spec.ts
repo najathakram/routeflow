@@ -120,7 +120,7 @@ describe("OrderItem create-site census (authorChannel)", () => {
     expect(perFile(all)).toEqual({
       "apps/api/prisma/seed.ts": 1,
       "apps/api/scripts/demo-seed.js": 1,
-      "apps/api/scripts/e2e-seed.js": 1,
+      "apps/api/scripts/e2e-seed.js": 2,
       "apps/api/scripts/merge-pending-orders.js": 1,
       "apps/api/scripts/reset-and-seed.ts": 1,
       "apps/api/scripts/reset-seed.js": 1,

@@ -3,6 +3,7 @@ import { ItemStatus, OrderStatus, ProductKind, PurchaseOrderStatus } from "@pris
 import type { StockPositionItem, StockPositionResponse } from "@routeflow/types";
 import { toPieces } from "@routeflow/pricing";
 import { roundQty } from "../common/invoiced-sales";
+import { effectiveUnitCost } from "./effective-unit-cost";
 
 /** Most product ids one call reads. Mirrors @routeflow/types MAX_STOCK_POSITION_IDS (pinned by the spec). */
 export const MAX_STOCK_POSITION_IDS = 200;
@@ -37,6 +38,11 @@ interface StockProductRow {
   kind: ProductKind;
   /** The live pack: sizes a line that did not snapshot its own (an old-style boxed line). */
   unitsPerBox: unknown;
+  /** Cost columns: read only for a caller who may see cost (W-1479). */
+  averageCost?: unknown;
+  costingMethod?: string;
+  standardCost?: unknown;
+  pricePerUnit?: unknown;
 }
 interface StockOrderRow {
   lineItems: {
@@ -68,6 +74,65 @@ export interface StockPositionDb {
 /** Decimal(10,3) columns: Prisma.Decimal or string in, a 3 dp number out. */
 const num = (v: unknown): number => Math.round(Number(v ?? 0) * 1000) / 1000;
 
+/** POs whose received lines feed "Last PO price": a closed PO keeps its receipt, a partial one has already moved stock. */
+const PRICE_HISTORY_PO_STATUSES: PurchaseOrderStatus[] = [
+  PurchaseOrderStatus.PARTIAL,
+  PurchaseOrderStatus.RECEIVED,
+  PurchaseOrderStatus.CLOSED,
+];
+/** POs per page and pages per call: the read stops once every product has a price, or after 20 x 50 POs. */
+export const PRICE_HISTORY_PAGE = 50;
+export const PRICE_HISTORY_MAX_PAGES = 20;
+
+/**
+ * W-1479: per product, the `unitCost` (per piece) of its line on the newest PO that received it. This is the "Last
+ * PO price", a different fact from the ledger LAST_COST that costs a sale (sale-movement.ts), so it has its own name.
+ *  - Lines count when `qtyReceived > 0` on a PARTIAL, RECEIVED or CLOSED PO (a SENT PO closed unreceived has none).
+ *  - The PO being edited (`excludePoId`) is left out, so it is not compared with itself.
+ *  - Newest first by the PO's `createdAt`, then id: deterministic. LIMIT: the PO's receipt time
+ *    (PurchaseOrderReceipt.receivedAt) is not used because a legacy PO can be received with no receipt row and Prisma
+ *    cannot order by a child's max, so a PO placed early and received late can lose to a later-placed one.
+ *  - Several lines for one product on one PO: the highest unit cost.
+ *  - Bounded: pages of {@link PRICE_HISTORY_PAGE} POs by cursor, stopping when every product is priced or at
+ *    {@link PRICE_HISTORY_MAX_PAGES}; an old price past that window reads as null.
+ * Read THROUGH PurchaseOrder (tenantId always set): a line's own tenantId may be NULL on older rows (B929).
+ */
+async function readLastPoPrices(
+  db: any,
+  ids: string[],
+  excludePoId?: string,
+): Promise<Map<string, number>> {
+  const prices = new Map<string, number>();
+  const line = { productId: { in: ids }, qtyReceived: { gt: 0 } };
+  let cursor: string | undefined;
+  for (let page = 0; page < PRICE_HISTORY_MAX_PAGES; page++) {
+    const pos: { id: string; items: { productId: string; unitCost: unknown }[] }[] =
+      await db.purchaseOrder.findMany({
+        where: {
+          status: { in: PRICE_HISTORY_PO_STATUSES },
+          items: { some: line },
+          ...(excludePoId ? { id: { not: excludePoId } } : {}),
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: PRICE_HISTORY_PAGE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: { id: true, items: { where: line, select: { productId: true, unitCost: true } } },
+      });
+    for (const po of pos) {
+      const best = new Map<string, number>();
+      for (const l of po.items ?? []) {
+        const c = Number(l.unitCost);
+        if (!best.has(l.productId) || c > (best.get(l.productId) as number))
+          best.set(l.productId, c);
+      }
+      for (const [pid, c] of best) if (!prices.has(pid)) prices.set(pid, c);
+    }
+    if (prices.size >= ids.length || pos.length < PRICE_HISTORY_PAGE) break;
+    cursor = pos[pos.length - 1].id;
+  }
+  return prices;
+}
+
 /**
  * W-1478: where each product stands, in PIECES. Read-only; `db` is the tenant-scoped client
  * (`prisma.forTenant()`). Reserved is what placed orders still have to deliver from the building
@@ -79,14 +144,24 @@ export async function readStockPositions(
   tenantId: string,
   productIds: string[],
   opts: { excludePoId?: string } = {},
+  /** W-1479: the caller's `maySeeCost` answer (the service asks it). false: no cost key is read or returned. */
+  canSeeCost = false,
 ): Promise<StockPositionResponse> {
   const ids = [...new Set(productIds.filter(Boolean))].slice(0, MAX_STOCK_POSITION_IDS);
   if (ids.length === 0) return { items: [], reservedComplete: true };
 
-  const [productRows, orderRows, poRows] = await Promise.all([
+  const [productRows, orderRows, poRows, lastPoPrices] = await Promise.all([
     db.product.findMany({
       where: { id: { in: ids } },
-      select: { id: true, currentStock: true, kind: true, unitsPerBox: true },
+      select: {
+        id: true,
+        currentStock: true,
+        kind: true,
+        unitsPerBox: true,
+        ...(canSeeCost
+          ? { averageCost: true, costingMethod: true, standardCost: true, pricePerUnit: true }
+          : {}),
+      },
     }),
     db.order.findMany({
       where: {
@@ -129,6 +204,9 @@ export async function readStockPositions(
         },
       },
     }),
+    canSeeCost
+      ? readLastPoPrices(db, ids, opts.excludePoId)
+      : Promise.resolve(new Map<string, number>()),
   ]);
 
   const products = productRows as StockProductRow[];
@@ -179,6 +257,17 @@ export async function readStockPositions(
       incomingPieces: num(inc?.pieces),
       incomingPoCount: inc?.pos.size ?? 0,
       draftPieces: num(inc?.draft),
+      ...(canSeeCost
+        ? {
+            averageCost: effectiveUnitCost({
+              costingMethod: p.costingMethod ?? "",
+              averageCost: p.averageCost,
+              standardCost: p.standardCost,
+            }),
+            lastPoPrice: lastPoPrices.get(id) ?? null,
+            pricePerUnit: p.pricePerUnit != null ? Number(p.pricePerUnit) : null,
+          }
+        : {}),
     });
   }
   return { items, reservedComplete: orders.length < RESERVED_ORDER_CAP };

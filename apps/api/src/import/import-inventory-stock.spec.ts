@@ -28,6 +28,7 @@ describe("ImportService.importInventory — existing product stock sync is atomi
     $executeRaw: jest.Mock;
     product: { update: jest.Mock };
     stockMovement: { create: jest.Mock };
+    auditLog: { create: jest.Mock };
   };
   let txRejection: unknown;
   // SA-927: the locked read is the stock helper's own tenant-scoped read (a $queryRaw), served by this spy
@@ -61,6 +62,8 @@ describe("ImportService.importInventory — existing product stock sync is atomi
     order = [];
     txRejection = undefined;
     tx = {
+      // W-1504 PR2: the stock.adjusted row is written through the same tx
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
       $executeRaw: jest.fn(async () => {
         order.push("lock");
         return 0;

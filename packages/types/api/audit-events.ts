@@ -184,6 +184,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ["return.refund-recorded", "optional", "Refund recorded"],
   ]),
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
+  // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
+  ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),
   // People: never a credential in the stored meta (AUDIT_SECRET_WORDS).
   ...area("PEOPLE", "User", TENANT_ADMIN, [
     ["user.created", "none", "Staff member added"],

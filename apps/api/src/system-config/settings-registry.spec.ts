@@ -296,6 +296,7 @@ describe("settings registry — every SystemConfig key the settings writers writ
       hideBalanceDue: true,
       showAccountBalance: true,
       hideSectionSubtotals: true,
+      showCategorySummary: true,
       hideDueTerms: true,
       showPaymentInstructions: true,
       footerText: "Thank you",

@@ -26,7 +26,7 @@ export { footerTextForPrint, footerTextLineCount } from "./invoice-footer-text";
 import { PdfHowToPay } from "../common/pdf-how-to-pay";
 import type { HowToPayRow } from "../system-config/how-to-pay";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
-import { planPdfSections } from "./invoice-pdf-sections";
+import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
 
@@ -113,6 +113,8 @@ export interface InvoicePdfData {
   hidePerPiece?: boolean | null;
   /** W-1485 PR2b: true leaves the per-section subtotal rows off a grouped invoice (headings and lines still print). Absent = shown. */
   hideSectionSubtotals?: boolean | null;
+  /** W-1367 PR-3: the tenant's showCategorySummary (off by default): prints the Summary by category block. */
+  showCategorySummary?: boolean | null;
   notes?: string | null;
   terms?: string | null;
   shippingCarrier?: string | null;
@@ -494,6 +496,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   const taxAmount = taxSplit.tax;
   // W-1485: a grouped invoice prints each section's heading and (when the totals reconcile) its total.
   const sectionPlan = planPdfSections(invoice.items, invoice.lineGrouping, invoice.subtotal);
+  const categorySummary = categorySummaryRows(sectionPlan, !!invoice.showCategorySummary);
   const sectionedRows = (
     render: (item: InvoicePdfData["items"][number], idx: number) => React.ReactNode,
   ) => {
@@ -918,6 +921,23 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               <Text style={{ fontSize: 6.5, color: "#64748b", marginTop: 2 }}>
                 Scan to view this order
               </Text>
+            </View>
+          ) : null}
+
+          {/* W-1367: Summary by category, only when the section totals reconciled */}
+          {categorySummary ? (
+            <View style={styles.totalsWrapper} wrap={false}>
+              <View style={styles.totalsBox}>
+                <Text style={[styles.totalLabel, { fontFamily: "Helvetica-Bold" }]}>
+                  Summary by category
+                </Text>
+                {categorySummary.map((row) => (
+                  <View key={row.title} style={styles.totalRow}>
+                    <Text style={styles.totalLabel}>{row.title}</Text>
+                    <Text style={styles.totalValue}>{fmt(row.total)}</Text>
+                  </View>
+                ))}
+              </View>
             </View>
           ) : null}
 

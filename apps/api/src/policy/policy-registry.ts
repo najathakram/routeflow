@@ -17,7 +17,7 @@
  * `schema` validates stored JSON at read AND write. It is a zod v4 schema so `GET /policies` can
  * hand the admin UI a JSON-schema of it (`z.toJSONSchema`).
  */
-import { isWholeCents } from "@routeflow/pricing";
+import { isWholeCents, STATEMENT_GROUPINGS } from "@routeflow/pricing";
 import { z, type ZodType } from "zod/v4";
 import type { OperatorPermissionGroup, PolicyScopeType } from "@prisma/client";
 
@@ -99,6 +99,10 @@ export type IssuedEditBy = (typeof ISSUED_EDIT_BY_VALUES)[number];
 /** W-1490: the sizes of the daily Follow up batch a business may choose; `invoicing.followUpDailyBatch` defaults to 10. */
 export const FOLLOW_UP_DAILY_BATCH_VALUES = [5, 10, 20, 50] as const;
 export type FollowUpDailyBatch = (typeof FOLLOW_UP_DAILY_BATCH_VALUES)[number];
+
+/** W-1475: how a business groups the invoices on its customer statements; pricing's list, pinned to the shared one by its spec. */
+export const STATEMENT_GROUPING_MODES = STATEMENT_GROUPINGS;
+export type StatementGroupingMode = (typeof STATEMENT_GROUPING_MODES)[number];
 
 export const BUYER_OVERSELL_MODES = ["off", "backorder"] as const;
 export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
@@ -296,6 +300,22 @@ export const POLICY_REGISTRY = [
       "How many overdue invoices the Follow up list shows each day: 5, 10, 20 or 50. Every staff " +
       "member sees the same day's list.",
     added: "2026-12-05",
+  }),
+  entry<StatementGroupingMode>({
+    key: "invoicing.statementGrouping",
+    // W-1475: one business-wide choice, so every statement a business sends reads the same way.
+    group: "FINANCE",
+    area: "invoicing",
+    kind: "enum",
+    schema: z.enum(STATEMENT_GROUPING_MODES),
+    default: "status",
+    scopes: ["TENANT"],
+    // The office's own rule; the statement route carries the result, a client never renders the policy.
+    clientVisible: false,
+    description:
+      "How customer statements group invoices: 'status' = Unpaid, Partly paid, Paid (today); " +
+      "'aging' = by days late, with delivered-not-yet-invoiced orders apart.",
+    added: "2026-12-06",
   }),
 ] as const;
 
