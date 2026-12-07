@@ -1085,6 +1085,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_OPENING_BATCH: "LEGACY_IMPORT_OPENING_BATCH",
   /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
+  /** 400 from POST /import/invoices (B1405): before any write the file was judged against what the importer reads (a recognised Invoice Status or a Balance Due per invoice, one set of invoice-level values, lines that fit the Total, a Quantity above zero, a readable Invoice Date). The body names the invoice and column in `problems`. Nothing was written. */
+  IMPORT_INVOICE_FILE_REFUSED: "IMPORT_INVOICE_FILE_REFUSED",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */

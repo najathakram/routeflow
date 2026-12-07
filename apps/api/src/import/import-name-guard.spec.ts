@@ -130,7 +130,9 @@ describe("ImportService — formula-led customer names (B956)", () => {
 
   it("importInvoices rejects a formula-led auto-created customer name before any user or customer write", async () => {
     const res = await service.importInvoices(
-      Buffer.from("Invoice Number,Customer Name,Total\nINV-1,=EVIL(1),10\n"),
+      Buffer.from(
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total\nINV-1,=EVIL(1),2026-09-15,Open,10\n",
+      ),
       "user-1",
     );
 
