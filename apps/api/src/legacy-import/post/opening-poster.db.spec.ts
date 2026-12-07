@@ -334,39 +334,74 @@ describeDb("opening poster (real Postgres)", () => {
       });
     });
 
-    it("R-2518 B1: each call that posts writes its own run row: its actor, its acknowledgements, the customers it posted", async () => {
+    it("R-2533 B1: each customer's own transaction writes its audit row: callId, actor, acks, documents; a replay writes none", async () => {
       await wipe();
       staged = [row("pc-a"), row("pc-b", { sourceCustomerKey: "Beta Co", customerId: betaId })];
       const support = { userId: actorId, impersonatedBy: "support-1", via: "IMPORT" as const };
-      const one = await postOpeningChunk(
+      const first = await postOpeningChunk(
         deps(),
-        input({ maxCustomers: 1, acknowledgedCustomerIds: [] }),
+        input({ acknowledgedCustomerIds: [betaId], actor: support }),
       );
-      const two = await postOpeningChunk(
-        deps(),
-        input({
-          maxCustomers: 1,
-          acknowledgedCustomerIds: [betaId],
-          actor: support,
-          runState: one.runState,
-        }),
-      );
-      const three = await postOpeningChunk(deps(), input({ runState: two.runState }));
-      expect([one.invoicesPosted, two.invoicesPosted, three.invoicesPosted]).toEqual([1, 1, 0]);
+      expect(first).toMatchObject({ customersPosted: 2, invoicesPosted: 2 });
       const rows = await prisma.auditLog.findMany({
         where: { tenantId, action: "import.opening-posted" },
-        orderBy: { createdAt: "asc" },
       });
-      expect(rows).toHaveLength(2); // the third call posted nothing: no row
-      const [r1, r2] = rows.map((r) => ({ ...(r.meta as any).after, by: r.impersonatedBy }));
-      expect(r1).toMatchObject({ acknowledgedCustomerIds: [], by: null, status: "MORE" });
-      expect(r2).toMatchObject({
-        acknowledgedCustomerIds: [betaId],
-        customerIds: [betaId],
-        by: "support-1",
-        status: "DONE",
-      });
-      expect([...r1.customerIds, ...r2.customerIds].sort()).toEqual([betaId, customerId].sort());
+      expect(rows).toHaveLength(2);
+      const after = rows.map((r) => (r.meta as any).after);
+      expect(new Set(after.map((a) => a.callId)).size).toBe(1); // one call, one callId
+      expect(after.map((a) => a.customerId).sort()).toEqual([betaId, customerId].sort());
+      const beta = after.find((a) => a.customerId === betaId);
+      expect(beta).toMatchObject({ acknowledgedCustomerIds: [betaId], invoicesPosted: 1 });
+      expect(beta.documents).toEqual([
+        expect.objectContaining({ sourceNumber: "Q-pc-b", amountCents: 12345 }),
+      ]);
+      expect(rows.every((r) => r.impersonatedBy === "support-1")).toBe(true);
+      const again = await postOpeningChunk(deps(), input({ runState: first.runState }));
+      expect(again.invoicesPosted).toBe(0);
+      expect(
+        await prisma.auditLog.count({ where: { tenantId, action: "import.opening-posted" } }),
+      ).toBe(2);
+    });
+
+    it("R-2533 B1: a failing audit insert rolls the customer's posting back: no invoice, reported FAILED", async () => {
+      await wipe();
+      staged = [row("af-a")];
+      const d = deps();
+      const real = d.prisma.tenantTransaction.bind(d.prisma);
+      (d.prisma as any).tenantTransaction = (fn: any, opts: any) =>
+        real(
+          (tx: any) =>
+            fn(
+              new Proxy(tx, {
+                get: (t, k) =>
+                  k === "auditLog"
+                    ? new Proxy(t.auditLog, {
+                        get: (a, m) =>
+                          m === "create"
+                            ? async () => {
+                                throw new Error("audit insert failed");
+                              }
+                            : a[m],
+                      })
+                    : t[k],
+              }),
+            ),
+          opts,
+        );
+      const support = { userId: actorId, impersonatedBy: "support-1", via: "IMPORT" as const };
+      const r = await postOpeningChunk(
+        d,
+        input({ actor: support, acknowledgedCustomerIds: [customerId] }),
+      );
+      expect(r.invoicesPosted).toBe(0);
+      expect(r.failures).toEqual([expect.objectContaining({ customerId, code: "ERROR" })]);
+      expect(r.notPosted).toContainEqual(expect.objectContaining({ customerId, code: "FAILED" }));
+      expect(await prisma.invoice.count({ where: { tenantId } })).toBe(0);
+      expect(
+        await prisma.importExternalRef.count({
+          where: { tenantId, externalSource: "opening-post" },
+        }),
+      ).toBe(0);
     });
 
     it("R-2517 P2: a customer that times out on two consecutive calls is set aside with reason TIMEOUT, the next customer posts", async () => {
