@@ -50,6 +50,13 @@ export const saleChangedConflict = () =>
     message: "This sale was changed after it was rung — check with the office.",
   });
 
+/** The sale's order moved on to a status the till cannot resume (or a cancel won a race): 409, one owner (R-2413/R-2414). */
+export const saleOrderChangedConflict = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
+    message: "This sale's order was changed after it was created",
+  });
+
 export const saleVoidedConflict = () =>
   new ConflictException({
     code: API_ERROR_CODES.COUNTER_SALE_VOIDED,
@@ -67,12 +74,7 @@ export async function assertSaleReplayable(
   order: { id: string; status: string },
 ): Promise<void> {
   if (order.status === "CANCELLED") throw saleVoidedConflict();
-  if (!isResumable(order.status)) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
-      message: "This sale's order was changed after it was created",
-    });
-  }
+  if (!isResumable(order.status)) throw saleOrderChangedConflict();
   const rows = await db.invoice.findMany({
     where: { orderId: order.id },
     select: { status: true },

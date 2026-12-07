@@ -28,6 +28,7 @@ import { assertQtyNotBelowDelivered, isLiveDeliveredLine } from "./delivered-lin
 import { OrderStatus, type Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { saleOrderChangedConflict } from "./sale-replay-guard";
 import type { PrismaService } from "../prisma/prisma.service";
 
 const EPS = 0.0005;
@@ -329,10 +330,7 @@ export async function markSaleDelivered(
       });
     } catch (e) {
       if (!from || (e as { code?: string } | null)?.code !== "P2025") throw e;
-      throw new ConflictException({
-        code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
-        message: "This sale's order was changed after it was created",
-      });
+      throw saleOrderChangedConflict();
     }
     await stampDeliveredInFull(tx, orderId, "entry");
   });

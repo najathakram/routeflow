@@ -29,9 +29,13 @@ function fake(
     status?: string;
     invoiceStatus?: string;
     own?: Array<Record<string, unknown>>;
+    orderDate?: Date;
   } = {},
 ) {
-  const order = opts.status === "NONE" ? null : { id: "o1", status: opts.status ?? "DRAFT" };
+  const order =
+    opts.status === "NONE"
+      ? null
+      : { id: "o1", status: opts.status ?? "DRAFT", orderDate: opts.orderDate ?? null };
   const send = jest.fn(async (id: string) => {
     calls.push("send");
     return { id, status: "SENT" };
@@ -203,6 +207,19 @@ describe("finalizeInvoiceFirstSale", () => {
         paymentTermsLabel: "Net 15",
         dueDate: "2026-12-21", // 6 Dec + 15; the UTC day would give 22 Dec
       });
+    });
+
+    it("a backdated draft counts Net 15 from its order date, the day createInvoiceFromOrder issues on (not the send day)", async () => {
+      jest.useFakeTimers({
+        now: new Date("2026-12-06T15:00:00Z"),
+        doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],
+      });
+      const o = fake({
+        orderDate: new Date("2026-11-20T00:00:00Z"),
+        own: [{ status: "DRAFT", paymentTermsLabel: "Net 15", createdAt: new Date(1) }],
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(termsOf(o)).toEqual({ paymentTermsLabel: "Net 15", dueDate: "2026-12-05" }); // 20 Nov + 15
     });
 
     it("a due date the clerk typed (no label) is kept as typed", async () => {

@@ -304,6 +304,7 @@ import { assertNoWriteOffHistory } from "./invoice-write-off-history";
 import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
+import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import {
   isPostDeliveryOrderStatus,
   isTerminalOrderStatus,
@@ -656,7 +657,7 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone);
     let dueDate: Date;
     if (overrides?.dueDate) {
       dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
@@ -2274,7 +2275,7 @@ export class InvoicesService {
 
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantTimezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantTimezone);
     let dueDate: Date;
     if (overrides?.dueDate) {
       dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
@@ -2493,7 +2494,7 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone);
     let dueDate: Date;
     if (dto.dueDate) {
       dueDate = calendarFieldStamp(dto.dueDate, "dueDate"); // #2256

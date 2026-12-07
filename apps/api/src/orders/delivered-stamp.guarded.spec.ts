@@ -56,6 +56,13 @@ describe("markSaleDelivered with an expected status", () => {
     expect(tx.order.updateMany).not.toHaveBeenCalled();
   });
 
+  it("without an expected status a P2025 (the order is gone) passes through: it is not the 409", async () => {
+    const { tx, prisma } = fake(true);
+    const gone = Object.assign(new Error("Record to update not found."), { code: "P2025" });
+    tx.order.update.mockRejectedValueOnce(gone);
+    await expect(markSaleDelivered(prisma as never, "o1", at)).rejects.toBe(gone);
+  });
+
   it("any other error from the write passes through untouched (only P2025 is the 409)", async () => {
     const { tx, prisma } = fake(true);
     tx.order.update.mockRejectedValueOnce(new Error("connection lost"));

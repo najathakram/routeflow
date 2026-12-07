@@ -8,8 +8,8 @@ import { OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
-import { startOfCalendarDay } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { orderInvoiceIssueDate } from "../invoices/invoice-issue-date";
 import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-led";
 import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
@@ -103,7 +103,7 @@ export async function finalizeInvoiceFirstSale(
     const db = orders.prisma.forTenant();
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },
-      select: { id: true, status: true },
+      select: { id: true, status: true, orderDate: true },
     });
     if (!order) throw new NotFoundException("No sale was saved under this key");
     await assertSaleReplayable(db, order); // voided / moved on: the coded conflicts; a DRAFT is unfinished, not changed
@@ -116,13 +116,14 @@ export async function finalizeInvoiceFirstSale(
       );
     if (order.status !== OrderStatus.DELIVERED)
       await markSaleDelivered(orders.prisma, order.id, new Date(), OrderStatus.PENDING); // a cancel since the promote wins
-    // An invoice built here takes the draft's own terms, its due date counted from today (the send day): fix 3.
+    // An invoice built here takes the draft's own terms, its Net N counted from the day createInvoiceFromOrder issues it on
+    // (the order date of a backdated draft, else the tenant's today): fix 3, R-2413/R-2414.
     const own = await db.invoice.findMany({
       where: { orderId: order.id },
       select: { terms: true, paymentTermsLabel: true, dueDate: true, createdAt: true },
     });
-    const sendDay = startOfCalendarDay(
-      new Date(),
+    const issueDay = orderInvoiceIssueDate(
+      order.orderDate,
       await tenantTimeZone(orders.prisma, { tenantId }),
     );
     const invoices = await keepOrderOnInvoiceFailure(
@@ -131,7 +132,7 @@ export async function finalizeInvoiceFirstSale(
       orders.invoicesService.createInvoiceFromOrder(
         order.id,
         undefined,
-        draftTermsOverrides(own, sendDay),
+        draftTermsOverrides(own, issueDay),
       ),
     );
     let primary: unknown = null;

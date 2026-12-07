@@ -371,8 +371,18 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       if (dto.status === "PENDING") await real(id, { status: "CANCELLED" }, user, { silent: true });
       return done;
     }) as never);
-    await expect(t.finalize(key)).rejects.toMatchObject({ status: 409 });
-    expect((await t.orders(key))[0].status).toBe("CANCELLED");
+    await expect(t.finalize(key)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_ORDER_CHANGED" },
+    });
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("CANCELLED");
+    expect(order.deliveredAt).toBeNull(); // the guarded write wrote nothing
+    expect(await t.onHand()).toEqual([100, 100]); // the promote's stock came back with the cancel
+    const invoices = await t.invoicesOf(order.id);
+    expect(invoices.length).toBeGreaterThan(0);
+    expect(invoices.map((i) => i.status)).toEqual(invoices.map(() => "VOID")); // the draft's invoice voided, none sent
+    expect(invoices.map((i) => i.sentAt)).toEqual(invoices.map(() => null));
   }, 120_000);
 
   it("(10) 7b fix 1: a draft writes ONE order.invoice-first-draft audit row for its order (a replay no second); an ordinary sale none", async () => {
