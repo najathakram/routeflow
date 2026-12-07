@@ -116,6 +116,8 @@ export interface InvoiceEditFields {
   restampRate: number | null;
   /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
   issuedEditOn?: boolean;
+  /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
+  voidSaleOffered?: boolean;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -219,6 +221,12 @@ export interface InvoiceEditPreview {
 /** What happened to a shipped line the edit cuts or removes (the DTO's `shippedLines[].answer`). */
 export const SHIPPED_LINE_ANSWER_VALUES = ["KEPT", "CAME_BACK"] as const;
 export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number];
+
+/** IF-1S.5: the body of `POST /invoices/:id/void-sale` (the API's `VoidSaleDto`). An `Idempotency-Key` header is optional. */
+export interface VoidSaleRequest {
+  reason?: string;
+  shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+}
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
 export interface ShippedCut {
