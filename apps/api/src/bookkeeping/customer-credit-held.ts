@@ -1,5 +1,8 @@
 import { roundMoney } from "@routeflow/pricing";
-import { loadCreditHeldByCustomer, type AvailableCreditDb } from "../customers/available-credit";
+import {
+  loadCreditHeldByCustomer,
+  type AvailableCreditBatchDb,
+} from "../customers/available-credit";
 
 /**
  * W-1473 C7: the "Customer credit held" report. Money customers have paid in and not yet used, per customer: the
@@ -27,7 +30,7 @@ export interface CreditHeldReport {
 }
 
 /** The tenant-scoped client: pass `prisma.forTenant()`, never a bare client. */
-export type CreditHeldDb = AvailableCreditDb & {
+export type CreditHeldDb = AvailableCreditBatchDb & {
   customer: { findMany: (args: any) => Promise<any[]> };
 };
 
