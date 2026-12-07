@@ -1,4 +1,5 @@
 import type { MemoAutoApplyResult } from "@routeflow/types";
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { LIVE_RETURN_STATUS_WHERE, returnBackingNoteWhere } from "./return-backed-note";
 import { computeCreditNoteSummary } from "./credit-note-summary";
 import { numberYear } from "../common/number-year";
@@ -800,7 +801,7 @@ export class CreditNotesService {
                 if (
                   linked.count === 0 &&
                   (await tx.return.count({
-                    where: { id: internal.returnId, status: { in: ["CANCELLED", "REJECTED"] } },
+                    where: { id: internal.returnId, status: { in: DEAD_RETURN_STATUSES } },
                   })) > 0
                 )
                   throw new ConflictException(

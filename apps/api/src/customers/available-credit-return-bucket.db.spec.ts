@@ -100,4 +100,18 @@ describeDb("W-1473 PR-A return credit bucket (real Postgres)", () => {
       40, 17.5, 57.5, 57.5,
     ]);
   });
+
+  it("another tenant's live return on a note never reaches this tenant's tile", async () => {
+    const a = await world("xa");
+    const b = await world("xb");
+    const mine = await a.note(30);
+    const theirs = await b.note(20);
+    await b.ret(theirs.id, "APPROVED");
+    // a return of tenant B that (invalid data) points at tenant A's note must not count for A either
+    await b.ret(mine.id, "APPROVED");
+    const c = await a.credit();
+    expect([c.noteReturnCredit, c.noteOtherAdjustments]).toEqual([0, 30]);
+    const d = await b.credit();
+    expect([d.noteReturnCredit, d.noteOtherAdjustments]).toEqual([20, 0]);
+  });
 });

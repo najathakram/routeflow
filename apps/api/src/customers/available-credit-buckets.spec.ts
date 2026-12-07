@@ -125,6 +125,17 @@ describe("W-1473 C5: the three credit buckets (sumAvailableCredit)", () => {
     expectParity(c);
   });
 
+  it("PR-A: a return whose note is not one of the customer's notes changes nothing", () => {
+    const c = sumAvailableCredit({
+      notes: [note(80, 30)],
+      advances: [],
+      returnNoteIds: new Set(["cn-of-another-customer"]),
+      now: NOW,
+    });
+    expect([c.noteReturnCredit, c.noteOtherAdjustments]).toEqual([0, 50]);
+    expectParity(c);
+  });
+
   it("PR-A: with no return link known every note is an other adjustment", () => {
     const c = sumAvailableCredit({ notes: [note(80, 30)], advances: [], now: NOW });
     expect([c.noteReturnCredit, c.noteOtherAdjustments]).toEqual([0, 50]);

@@ -193,6 +193,9 @@ export interface AvailableCreditDb {
   return: { findMany: (args: any) => Promise<any[]> };
 }
 
+/** The batch loaders sum notes and advances only (no return split), so they need no `return` delegate. */
+export type AvailableCreditBatchDb = Omit<AvailableCreditDb, "return">;
+
 /**
  * W-1473 C1: which status speaks for a payment group that is not all PAID. VOID first (a bounced check becomes VOID and
  * never clears), then PENDING, then DRAFT (both can still clear). PAID only when every row is PAID.
@@ -349,7 +352,7 @@ function groupByCustomer<T extends { customerId: string }>(
  * advances, advance sources), never a query per customer. Every id gets an entry, zeros when it holds no credit.
  */
 export async function loadAvailableCreditByCustomer(
-  db: AvailableCreditDb,
+  db: AvailableCreditBatchDb,
   customerIds: ReadonlyArray<string>,
   now: Date = new Date(),
 ): Promise<Map<string, Pick<AvailableCredit, "notes" | "advances" | "total">>> {
@@ -391,7 +394,7 @@ export async function loadAvailableCreditByCustomer(
  * a customer whose credit sums to 0 (a used-up or expired note, a frozen or unconfirmed advance) is left out.
  */
 export async function loadCreditHeldByCustomer(
-  db: AvailableCreditDb,
+  db: AvailableCreditBatchDb,
   now: Date = new Date(),
 ): Promise<Map<string, Pick<AvailableCredit, "notes" | "advances" | "total">>> {
   const [noteHolders, advanceHolders] = await Promise.all([
