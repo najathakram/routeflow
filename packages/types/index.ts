@@ -179,6 +179,7 @@ export * from "./api/products";
 export * from "./api/stock-level";
 export * from "./api/product-prices-v2";
 export * from "./api/finance";
+export * from "./api/recurring-sale";
 export * from "./api/credit-notes";
 export * from "./api/returns";
 export * from "./api/buyer-order-edit";
