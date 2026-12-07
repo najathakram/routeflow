@@ -25,6 +25,8 @@ export const API_ERROR_CODES = {
   INVOICE_STALE: "INVOICE_STALE",
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
+  INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
@@ -484,6 +486,8 @@ export const API_ERROR_CODES = {
   STATEMENT_RANGE_TOO_LONG: "STATEMENT_RANGE_TOO_LONG",
   /** 400 from the customer statement routes (W-1475): a period (`from`/`to`) on an OPEN statement, or `asOf` on an ACTIVITY one. Nothing was read. */
   STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
+  /** 400 from the customer statement routes (W-1475): an option whose statement is not built yet (activity period, PDF or email options). Nothing was read. */
+  STATEMENT_OPTION_NOT_AVAILABLE: "STATEMENT_OPTION_NOT_AVAILABLE",
   /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
   STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
   /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
@@ -725,7 +729,7 @@ export const API_ERROR_CODES = {
   OFFLINE_PAYMENT_ONLINE_ONLY: "OFFLINE_PAYMENT_ONLINE_ONLY",
   /** 400 from POST /orders: `offline: true` with `immediateDelivery` (SA-1124). Delivered-now is an online step. */
   OFFLINE_IMMEDIATE_DELIVERY_ONLINE_ONLY: "OFFLINE_IMMEDIATE_DELIVERY_ONLINE_ONLY",
-  /** 400 from POST /orders: `status: "DRAFT"` with `immediateDelivery` (SA-1158). Save it as an order first, then deliver it. */
+  /** 400 from POST /orders (`status: "DRAFT"` with `immediateDelivery`, SA-1158) and POST /orders/sell (`asDraft` with deliveredNow, IF-1S.7 7b). Finish the draft first, then deliver it. */
   ORDER_DRAFT_CANNOT_DELIVER_NOW: "ORDER_DRAFT_CANNOT_DELIVER_NOW",
   /** 400 from POST /orders: `offline: true` without a usable `offlineQuote` (SA-1124). Fails closed, nothing is written. */
   OFFLINE_QUOTE_REQUIRED: "OFFLINE_QUOTE_REQUIRED",
@@ -897,6 +901,13 @@ export const API_ERROR_CODES = {
    */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
   /**
+   * 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders, until
+   * the Counter switch exists, W-1496 T3b). Nothing was written.
+   */
+  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
+  /** 400 from GET and PUT /users/:id/permissions: the person is not an operator, so they have no switches. */
+  PERMISSIONS_TARGET_NOT_OPERATOR: "PERMISSIONS_TARGET_NOT_OPERATOR",
+  /**
    * 400 from POST /products, PATCH /products/:id, the bulk group-as-variants action and the variant split: the
    * parent named for a product cannot be used. `reason`: NOT_FOUND (no such product in this tenant) | SELF |
    * VARIANT_PARENT (the parent is itself a variant) | INACTIVE | HAS_VARIANTS (the product being moved has
@@ -916,6 +927,11 @@ export const API_ERROR_CODES = {
    * credited but not marked PAID), so there is nothing to remind about. Nothing was sent (SA-770).
    */
   REMINDER_NO_BALANCE_DUE: "REMINDER_NO_BALANCE_DUE",
+  /**
+   * 400 from POST /invoices/:id/send-reminder: the invoice is an opening balance imported from the old system, and a
+   * reminder is refused for it by default (IF-3c). Nothing was sent. The tenant key to allow it is LATER.
+   */
+  REMINDER_OPENING_INVOICE: "REMINDER_OPENING_INVOICE",
   /**
    * 400 from POST /invoices/:id/send-reminder: the invoice is not an issued, unpaid one (a DRAFT that was never
    * sent, or a PAID, VOID or WRITTEN_OFF invoice), so a payment reminder makes no sense. Nothing was sent (row 318).

@@ -139,6 +139,7 @@ import {
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { VoidPaymentModal } from "./VoidPaymentModal";
+import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
@@ -1352,6 +1353,7 @@ export default function InvoiceDetailPage() {
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
+  const voidSaleUi = useVoidSaleMenu(invoice);
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
   const { duplicate: duplicateInvoice, dialog: duplicateDialog } = useDuplicateInvoiceAction();
@@ -1472,7 +1474,7 @@ export default function InvoiceDetailPage() {
     const its = invoice?.items ?? [];
     // W-1485 R8: a grouped invoice prints category headings over its stored order; its regulated heading is already in
     // the label, so the tracked-category sectioning below is skipped (no line twice).
-    const byCategory = invoiceLineSections(its, invoice?.lineGrouping);
+    const byCategory = invoiceLineSections(its, invoice?.lineGrouping, invoice?.subtotal);
     if (byCategory) return { rows: byCategory, grouped: true };
     const inline: typeof its = [];
     const sections = new Map<string, { name: string; items: typeof its }>();
@@ -2373,6 +2375,7 @@ export default function InvoiceDetailPage() {
                   danger: true,
                   disabled: !canVoid || readOnlyGate.readOnly,
                 },
+                ...voidSaleUi.items,
                 // SA-1050: moved here from the Record payment dropdown (a loss is not a way to be paid). Offered on
                 // an open invoice; read-only keeps it in the menu but disabled, like the other writes. The server
                 // still refuses anything that is not an open invoice.
@@ -2574,6 +2577,25 @@ export default function InvoiceDetailPage() {
                           >
                             {row.label}
                             {sectionedRows.grouped ? "" : " · regulated"}
+                          </td>
+                        </tr>
+                      );
+                    }
+                    if (row.kind === "subtotal") {
+                      return (
+                        <tr
+                          key={`subtotal-${rowIndex}-${row.label}`}
+                          className="border-t border-surface-border"
+                          data-testid="section-subtotal-row"
+                        >
+                          <td
+                            colSpan={showPerPiece ? 4 : 3}
+                            className="px-8 py-2 text-sm font-semibold text-navy"
+                          >
+                            {row.label} subtotal
+                          </td>
+                          <td className="px-8 py-2 text-right text-sm font-semibold tabular-nums text-navy">
+                            {fmt(row.total)}
                           </td>
                         </tr>
                       );
@@ -3105,6 +3127,7 @@ export default function InvoiceDetailPage() {
         loading={unapplyCreditNote.isPending}
       />
 
+      {voidSaleUi.dialog}
       <VoidConfirmModal
         isOpen={isVoidOpen}
         onClose={() => setIsVoidOpen(false)}

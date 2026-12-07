@@ -2054,6 +2054,37 @@ describe("BookkeepingService", () => {
     });
   });
 
+  // ─── IF-3c PR 23b: opening-balance invoices are receivables, not sales ──────
+
+  describe("IF-3c opening-balance invoices", () => {
+    const lastWhere = () => prisma.invoice.findMany.mock.calls.at(-1)![0].where;
+
+    it("sales by customer, sales by item, sales by driver and time to get paid ask for unmarked invoices only", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.invoice.groupBy.mockResolvedValue([]);
+      prisma.creditNote.groupBy.mockResolvedValue([]);
+      prisma.return.groupBy.mockResolvedValue([]);
+      prisma.customer.findMany.mockResolvedValue([]);
+      await service.getSalesByCustomer("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+      await service.getSalesByItem("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+      await service.getSalesByDriver("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+      await service.getTimeToGetPaid("2026-06-01", "2026-06-30");
+      expect(lastWhere().legacyDocumentId).toBeNull();
+    });
+
+    it("the receivable summary and the customer balances keep marked invoices (no predicate)", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.customer.findMany.mockResolvedValue([]);
+      await service.getReceivableSummary("2026-06-01", "2026-06-30");
+      expect(JSON.stringify(lastWhere())).not.toContain("legacyDocumentId");
+      await service.getCustomerBalanceSummary();
+      expect(JSON.stringify(lastWhere())).not.toContain("legacyDocumentId");
+    });
+  });
+
   // ─── getProfitAndLoss ───────────────────────────────────────────────────────
 
   describe("getProfitAndLoss", () => {

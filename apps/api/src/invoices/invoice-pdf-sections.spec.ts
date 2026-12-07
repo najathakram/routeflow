@@ -95,7 +95,7 @@ const MASTER_UNGROUPED = [
   "RouteFlow",
   "INVOICE",
   "INV-1",
-  "SENT",
+  "Sent",
   "Bill To",
   "Acme Foods",
   "Invoice Details",
@@ -185,6 +185,8 @@ describe("section row layout", () => {
     expect(on.some((x) => x.endsWith(" subtotal"))).toBe(false);
     expect(on).toEqual(expect.arrayContaining(["Snacks", "Drinks", "Other items", "Item a"]));
     expect(on).not.toContain("$15.00");
+    // the document totals still print with the subtotal rows off
+    expect(on[on.indexOf("Total") + 1]).toBe("$21.50");
     for (const off of [
       texts(),
       texts({ hideSectionSubtotals: false }),
@@ -201,4 +203,15 @@ describe("section row layout", () => {
     const text = row.props?.children as PdfEl;
     expect(flat(text.props?.style).flex).toBe(1);
   });
+});
+
+it("planPdfSections: a null, blank or negative stored subtotal prints headings and no section totals, even when the sections sum to zero", () => {
+  const zero = [line("a", "Snacks", 5), line("b", "Snacks", -5)];
+  for (const stored of [null, undefined, "", -1]) {
+    const plan = planPdfSections(zero, "category", stored);
+    expect(plan?.totalsPrinted).toBe(false);
+    expect(plan?.sections.every((s) => s.total === null)).toBe(true);
+    expect(plan?.sections).toHaveLength(1);
+  }
+  expect(planPdfSections(zero, "category", "0.00")?.totalsPrinted).toBe(true);
 });

@@ -327,6 +327,22 @@ describe("InvoicePdfService.generateAndUpload — hide-original-price setting (T
 
     expect(mockCapturedInvoice.hidePerPiece).toBe(false);
   });
+
+  // W-1485 PR2b/2c: invoice.hideSectionSubtotals rides the template payload from the one layout read.
+  it("passes invoice.hideSectionSubtotals through to the template; unset leaves the subtotals on", async () => {
+    const prisma = createMockPrisma();
+    prisma.invoice.findUnique.mockResolvedValue(baseInvoiceFixture() as any);
+    prisma.tenantConfig.findUnique.mockResolvedValue(TENANT_CONFIG as any);
+    const on = await makeService(prisma, makeStorage(), null, null, {
+      "invoice.hideSectionSubtotals": "true",
+    });
+    await on.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.hideSectionSubtotals).toBe(true);
+
+    const off = await makeService(prisma, makeStorage(), null);
+    await off.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.hideSectionSubtotals).toBe(false);
+  });
 });
 
 // R6a (T10b): the Paid / Balance Due switches ride the template props from the one layout read.
@@ -445,6 +461,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: true,
         statusBadge: true,
         paidDate: true,
+        paymentFact: true,
       },
       {
         amountPaidRow: false,
@@ -452,6 +469,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: false,
         statusBadge: true,
         paidDate: false,
+        paymentFact: false,
       },
       {
         amountPaidRow: true,
@@ -459,6 +477,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: true,
         statusBadge: true,
         paidDate: true,
+        paymentFact: true,
       },
       {
         amountPaidRow: false,
@@ -466,6 +485,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: false,
         statusBadge: true,
         paidDate: false,
+        paymentFact: false,
       },
     ]);
   });

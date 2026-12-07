@@ -22,6 +22,7 @@ const TX_MARKER = /withAfterCommit\(|InTx\(|tenantTransaction\(|\$transaction\(/
  */
 const TX_FILES = [
   "apps/api/src/invoices/correction/testing/invoice-led-db-harness.ts",
+  "apps/api/src/invoices/correction/void-sale.ts", // IF-1S.5: the void sale joins the cancel and invoice void in one tenantTransaction
   "apps/api/src/invoices/delivered-reconcile.ts",
   "apps/api/src/invoices/delivery-payment-writer.ts",
   "apps/api/src/invoices/draft-order-restrictions.ts",

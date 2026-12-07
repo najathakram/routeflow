@@ -1,0 +1,147 @@
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { OrderStatus } from "@prisma/client";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
+import { tenantTimeZone } from "../common/tenant-time-zone";
+import { orderInvoiceIssueDate } from "../invoices/invoice-issue-date";
+import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-led";
+import { markSaleDelivered } from "./delivered-stamp";
+import type { CreateSaleDto } from "./dto/create-sale.dto";
+import type { OrdersService } from "./orders.service";
+import { draftTermsOverrides } from "./invoice-first-terms";
+import { oldestFirst } from "./sale-options";
+import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
+
+/**
+ * IF-1S.7 7a (money, API only): the invoice-first sale of an invoice-led business (`isInvoiceLed`; never the web's start mode).
+ *  1. draft: `createSale` saves a DRAFT order + DRAFT invoice and moves NO stock (create() takes none for a draft);
+ *  2. finalize, keyed by the draft's Idempotency-Key: the DRAFT -> PENDING promote of `changeStatus` (the one compare-and-set;
+ *     stock is taken there), then `markSaleDelivered`, then the invoice is sent. Each step is skipped when already done, so a
+ *     retry after a crash resumes (`assertSaleReplayable` reads a DRAFT order as unfinished, not changed).
+ * Both run under ONE advisory lock, family `invoice-first-sale`, keyed `<tenantId>:<key>` (db-locks.ts), so two parallel first
+ * submits of one key never both resume the sale. Send stays INSIDE it: markSent is once-only for the status, but the
+ * INVOICE_SENT notice is decided from a pre-transaction read, so two parallel sends would tell the customer twice.
+ * A business that is not invoice-led is refused (400 FEATURE_MODE) before anything is written; a route or counter sale never comes here.
+ */
+export interface FinalizeAck {
+  restrictionOverrides?: Array<{ lineKey: string; reason: string }>;
+  warningHash?: string;
+}
+
+const FAMILY = "invoice-first-sale";
+
+/** `run` under the (tenant, key) lock; no key, no lock (nothing can replay). A busy or unavailable lock is a retryable 409 / 503. */
+async function underKey<T>(
+  tenantId: string | null,
+  key: string | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (!key) return run();
+  try {
+    const held = await withAdvisoryLock(
+      { family: FAMILY, key: `${tenantId}:${key}`, mode: "wait" },
+      run,
+    );
+    if (held.acquired) return held.value;
+  } catch (e) {
+    if (e instanceof LockTimeoutError && e.family === FAMILY)
+      throw new ConflictException({
+        code: API_ERROR_CODES.CONCURRENT_UPDATE,
+        message: "This sale is being saved by another request. Please retry.",
+      });
+    if (!(e instanceof LockUnavailableError)) throw e;
+  }
+  throw new ServiceUnavailableException({
+    code: API_ERROR_CODES.LOCK_UNAVAILABLE,
+    message: "The sale lock is unavailable. Please retry.",
+  });
+}
+
+/** 400 FEATURE_MODE `{ key, mode, allowed }` (the shape route-dispatch-mode.ts uses): the switch is off, so nothing is written. */
+const notInvoiceLed = () =>
+  new BadRequestException({
+    code: API_ERROR_CODES.FEATURE_MODE,
+    key: INVOICE_EDIT_MOVES_STOCK_KEY,
+    mode: "off",
+    allowed: ["on"],
+    message: "Saving a sale as a draft applies to invoice-led businesses only",
+  });
+
+const tenantOf = (orders: OrdersService, user: JwtPayload) =>
+  user.tenantId ?? orders.prisma.getTenantId() ?? null;
+
+/** POST /orders/sell with `asDraft`: the draft sale of an invoice-led business; any other business rings as before. */
+export async function draftInvoiceFirstSale(
+  orders: OrdersService,
+  dto: CreateSaleDto,
+  user: JwtPayload,
+) {
+  const tenantId = tenantOf(orders, user);
+  if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
+  const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
+  return underKey(tenantId, dto.idempotencyKey, () =>
+    orders.createSale(draft, user, { invoiceFirstDraft: true }),
+  );
+}
+
+/** Finalize the draft sale stored under `key`: promote (stock), deliver now, send. Returns the primary invoice. */
+export async function finalizeInvoiceFirstSale(
+  orders: OrdersService,
+  user: JwtPayload,
+  key: string,
+  ack: FinalizeAck = {},
+) {
+  const tenantId = tenantOf(orders, user);
+  if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
+  return underKey(tenantId, key, async () => {
+    const db = orders.prisma.forTenant();
+    const order = await db.order.findFirst({
+      where: { idempotencyKey: key },
+      select: { id: true, status: true, orderDate: true },
+    });
+    if (!order) throw new NotFoundException("No sale was saved under this key");
+    await assertSaleReplayable(db, order); // voided / moved on: the coded conflicts; a DRAFT is unfinished, not changed
+    if (order.status === OrderStatus.DRAFT)
+      await orders.changeStatus(
+        order.id,
+        { status: OrderStatus.PENDING, ...ack },
+        user,
+        { silent: true }, // the draft's customer is told by the invoice, not by an order-confirmed push
+      );
+    if (order.status !== OrderStatus.DELIVERED)
+      await markSaleDelivered(orders.prisma, order.id, new Date(), OrderStatus.PENDING); // a cancel since the promote wins
+    // An invoice built here takes the draft's own terms, its Net N counted from the day createInvoiceFromOrder issues it on
+    // (the order date of a backdated draft, else the tenant's today): fix 3, R-2413/R-2414.
+    const own = await db.invoice.findMany({
+      where: { orderId: order.id },
+      select: { terms: true, paymentTermsLabel: true, dueDate: true, createdAt: true },
+    });
+    const issueDay = orderInvoiceIssueDate(
+      order.orderDate,
+      await tenantTimeZone(orders.prisma, { tenantId }),
+    );
+    const invoices = await keepOrderOnInvoiceFailure(
+      order.id,
+      // returns the existing ones; builds one a crash left out
+      orders.invoicesService.createInvoiceFromOrder(
+        order.id,
+        undefined,
+        draftTermsOverrides(own, issueDay),
+      ),
+    );
+    let primary: unknown = null;
+    for (const inv of oldestFirst(
+      invoices as Array<{ id: string; status?: string; createdAt?: Date }>,
+    )) {
+      const sent = await sendSale(orders.invoicesService, inv, order.id, true);
+      if (primary === null) primary = sent;
+    }
+    return primary;
+  });
+}
