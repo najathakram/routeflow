@@ -155,7 +155,8 @@ export async function writeNavLayout(
 // ── IF-7a 7a-2: "Undo last change" reads the layout the latest save replaced ──────────────────────────────────
 
 export interface NavLayoutHistoryDeps {
-  auditLog: { findFirst(args: Record<string, unknown>): Promise<{ meta?: unknown } | null> };
+  // `any` args: PrismaService's generic delegate and the spec's fake both fit (as configuredTaxRatePercent does)
+  auditLog: { findFirst(args: any): Promise<{ meta?: unknown } | null> };
 }
 
 /**
