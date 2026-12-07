@@ -3,6 +3,7 @@
  * one LegacySalesDocument each (staging only: nothing posts, no customer is made) with a reconcile and issue rows. Every
  * row is synthetic (`acme`); tenants are throwaway `qa-a3-*` tenants. Each case names its wrong value.
  */
+import { createHash } from "crypto";
 import { describeDb } from "../../common/testing/db-spec";
 import { makeStageHarness, type StageHarness } from "../testing/stage-db-harness";
 import { csvCell } from "../testing/synthetic-sales-file";
@@ -202,6 +203,44 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     const dup = (await issues(out.batchId)).filter((i) => i.code === "OPEN_ITEM_DUPLICATE");
     expect(dup.map((i) => i.severity)).toEqual(["ERROR", "ERROR"]);
     expect(out.reconcile.overall.matches).toBe(false);
+  });
+
+  describe("W-1437 live holder: a file another current import holds is refused (SA-1338 guard 3)", () => {
+    const sha = (rows: string[][]) => createHash("sha256").update(csv(rows)).digest("hex");
+
+    it("refuses a file whose sha a live import of the tenant holds, naming that import, and stages nothing", async () => {
+      const T = await tenant("holder");
+      const other = await h.seedBatch(T, { status: "STAGED" });
+      await h.seedFile(T, other, { sha: sha([A1001, A1002]) });
+      await expect(upload(T, [A1001, A1002])).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: "LEGACY_IMPORT_DUPLICATE_FILE",
+          batchId: other,
+        }),
+      });
+      expect(await docs(T)).toEqual([]);
+      expect(await h.prisma.legacyImportBatch.count({ where: { tenantId: T } })).toBe(1);
+    });
+
+    it("a discarded or failed holder does not refuse, and neither does another tenant's file", async () => {
+      const T = await tenant("holder-dead");
+      for (const status of ["DISCARDED", "FAILED"]) {
+        // eslint-disable-next-line no-await-in-loop
+        const b = await h.seedBatch(T, { status });
+        // eslint-disable-next-line no-await-in-loop
+        await h.seedFile(T, b, { sha: sha([A1001]) });
+      }
+      const U = await tenant("holder-other");
+      const ub = await h.seedBatch(U, { status: "STAGED" });
+      await h.seedFile(U, ub, { sha: sha([A1001]) });
+      expect((await upload(T, [A1001])).staged).toBe(1);
+    });
+
+    it("the same file again into the tenant's own opening batch is a re-upload, not a holder", async () => {
+      const T = await tenant("holder-self");
+      await upload(T, [A1001]);
+      expect((await upload(T, [A1001])).staged).toBe(1);
+    });
   });
 
   it("R-793 F1: held rows with money stay a gap after the stored read-back (blank customer, bad Original Amount)", async () => {

@@ -69,6 +69,33 @@ export function hashFileOnDisk(path: string): Promise<string> {
   });
 }
 
+/**
+ * SA-1338 guard 3, the one copy: no other live batch of this tenant holds a file with this SHA-256. The caller holds
+ * the per-(tenant, sha) advisory lock in the same transaction. `exceptBatchId` is the batch asking (a restart, or the
+ * tenant's own opening batch taking the same file again). The opening-items upload calls this same function.
+ */
+export async function assertNoLiveHolder(
+  tx: any,
+  sha: string,
+  exceptBatchId?: string,
+): Promise<void> {
+  const held = await tx.legacyImportFile.findFirst({
+    where: {
+      fileSha256: sha,
+      batch: { status: { notIn: dead } },
+      ...(exceptBatchId ? { batchId: { not: exceptBatchId } } : {}),
+    },
+    select: { batchId: true },
+  });
+  if (held) {
+    throw new ConflictException({
+      code: API_ERROR_CODES.LEGACY_IMPORT_DUPLICATE_FILE,
+      message: "This file is already in a current import. Remove that import first.",
+      batchId: held.batchId,
+    });
+  }
+}
+
 export interface BatchView {
   id: string;
   status: string;
@@ -171,28 +198,6 @@ export class LegacyBatchService {
     };
   }
 
-  /**
-   * SA-1338 guard 3, the one copy: no other live batch of this tenant holds a file with this SHA-256. The caller holds
-   * the per-(tenant, sha) advisory lock in the same transaction. `exceptBatchId` is the batch asking (a restart).
-   */
-  private async assertNoLiveHolder(tx: any, sha: string, exceptBatchId?: string): Promise<void> {
-    const held = await tx.legacyImportFile.findFirst({
-      where: {
-        fileSha256: sha,
-        batch: { status: { notIn: dead } },
-        ...(exceptBatchId ? { batchId: { not: exceptBatchId } } : {}),
-      },
-      select: { batchId: true },
-    });
-    if (held) {
-      throw new ConflictException({
-        code: API_ERROR_CODES.LEGACY_IMPORT_DUPLICATE_FILE,
-        message: "This file is already in a current import. Remove that import first.",
-        batchId: held.batchId,
-      });
-    }
-  }
-
   /** Adds an uploaded file (already on disk) to an UPLOADED batch. Refuses a live duplicate by SHA-256 (guard 3). */
   async addFile(
     batchId: string,
@@ -224,7 +229,7 @@ export class LegacyBatchService {
       if (held0.count !== 1) {
         throw wrongState("Files can only be added before the import is started.");
       }
-      await this.assertNoLiveHolder(tx, sha);
+      await assertNoLiveHolder(tx, sha);
       const count = await tx.legacyImportFile.count({ where: { batchId } });
       if (count >= MAX_FILES_PER_BATCH) {
         throw new BadRequestException({
@@ -308,7 +313,7 @@ export class LegacyBatchService {
     const claimed = await this.prisma.tenantTransaction<{ count: number }>(async (tx: any) => {
       for (const sha of shas)
         await advisoryXactLock(tx, "legacy-import-file", `${tenantId}:${sha}`);
-      for (const sha of shas) await this.assertNoLiveHolder(tx, sha, batchId);
+      for (const sha of shas) await assertNoLiveHolder(tx, sha, batchId);
       return tx.legacyImportBatch.updateMany({
         where: { id: batchId, status: from },
         data: { status: "PARSING", progress: 0, jobTokenHash: hashJobToken(token) },

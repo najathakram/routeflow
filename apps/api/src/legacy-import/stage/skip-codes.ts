@@ -50,6 +50,11 @@ export const OWN_ISSUE_CODES: readonly string[] = [
   OPEN_ITEM_ISSUE_CODES.UNKNOWN_CUSTOMER,
   OPEN_ITEM_ISSUE_CODES.CANDIDATE_EXACT,
   OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_CHANGED,
+  // PR-5: a report's Total row that disagrees with its rows, or has no rows to check (a file-level check), and a
+  // blank-Num payment held on its own customer's row; none says another batch holds the document
+  OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_MISMATCH,
+  OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_UNMATCHED,
+  OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_UNNUMBERED_PAYMENT,
   "LEADING_BYTE_STRIPPED",
   "STRAY_BYTE_REPAIRED",
   "ENCODING_CHECK",
