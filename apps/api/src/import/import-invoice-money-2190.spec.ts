@@ -19,6 +19,7 @@ import { ExternalRefService } from "./external-ref.service";
 const HEAD = [
   "Invoice Number",
   "Customer Name",
+  "Invoice Date",
   "Total",
   "SubTotal",
   "Entity Discount Amount",
@@ -37,6 +38,7 @@ function csv(over: Record<string, string> = {}, extraRows: Array<Record<string, 
   const base: Record<string, string> = {
     "Invoice Number": "INV-9001",
     "Customer Name": "Acme Corp",
+    "Invoice Date": "2026-09-15",
     Total: "100.00",
     SubTotal: "100.00",
     "Entity Discount Amount": "0",
@@ -175,10 +177,16 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
     expect(prisma.invoice.create).not.toHaveBeenCalled();
   });
 
-  it("(b) blank cells keep today's defaults", async () => {
+  it("(b) a blank Total is refused before any write: the importer never imports a stated-nothing invoice at $0", async () => {
+    await expect(run(csv({ Total: "" }))).rejects.toMatchObject({
+      response: { code: "IMPORT_INVOICE_FILE_REFUSED" },
+    });
+    expect(prisma.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("(b) every other blank money cell keeps today's defaults", async () => {
     const r = await run(
       csv({
-        Total: "",
         SubTotal: "",
         "Entity Discount Amount": "",
         "Shipping Charge": "",
@@ -191,7 +199,7 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
     expect(r.errors).toEqual([]);
     expect(r.imported).toBe(1);
     const d = created[0];
-    expect([d.total, d.subtotal, d.discount, d.shippingFee]).toEqual([0, 0, 0, 0]);
+    expect([d.total, d.subtotal, d.discount, d.shippingFee]).toEqual([100, 100, 0, 0]);
     expect(d.items.create[0]).toMatchObject({ unitPrice: 0, discount: 0, subtotal: 0 });
   });
 
@@ -204,11 +212,22 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
 
   it("W-924: a stated Item Total of 0.00 imports the line at 0.00; an empty cell keeps the qty*price fallback", async () => {
     // qty 2 x 5.00: master re-prices the stated 0.00 to 10.00 (and a 100.00 line total here)
-    const stated = await run(csv({ Quantity: "2", "Item Price": "5.00", "Item Total": "0.00" }));
+    const stated = await run(
+      csv({ Quantity: "2", "Item Price": "5.00", SubTotal: "0", "Item Total": "0.00" }),
+    );
     expect(stated.errors).toEqual([]);
     expect(created[0].items.create[0].subtotal).toBe(0);
     created.length = 0;
-    const absent = await run(csv({ Quantity: "2", "Item Price": "5.00", "Item Total": "" }));
+    const absent = await run(
+      csv({
+        Quantity: "2",
+        "Item Price": "5.00",
+        SubTotal: "10",
+        Total: "10",
+        "Balance Due": "10",
+        "Item Total": "",
+      }),
+    );
     expect(absent.errors).toEqual([]);
     expect(created[0].items.create[0].subtotal).toBe(10);
   });
@@ -240,7 +259,9 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
   });
 
   it("(c) a NEGATIVE money cell is legitimate (credit-like) and imports", async () => {
-    const r = await run(csv({ "Entity Discount Amount": "-5.00", "Item Total": "-20" }));
+    const r = await run(
+      csv({ "Entity Discount Amount": "-5.00", SubTotal: "-20", "Item Total": "-20" }),
+    );
     expect(r.errors).toEqual([]);
     expect(r.imported).toBe(1);
     expect(created[0].discount).toBe(-5);
@@ -249,7 +270,14 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
 
   it("a good invoice in the same file still imports when another is skipped", async () => {
     const text = csv({ "Invoice Number": "INV-1", Total: "abc" }, [
-      { "Invoice Number": "INV-2", Total: "50" },
+      {
+        "Invoice Number": "INV-2",
+        Total: "50",
+        SubTotal: "50",
+        "Balance Due": "50",
+        "Item Price": "25",
+        "Item Total": "50",
+      },
     ]);
     const r = await run(text);
     expect(r.skipped).toBe(1);

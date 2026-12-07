@@ -153,15 +153,15 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       const csv =
-        "Invoice Number,Customer Name,Total,SubTotal,Entity Discount Amount,Shipping Charge,Item Name,Quantity,Item Price,Item Total\n" +
-        'INV-2001,Acme Corp,"1,234.56","$2,000.00","$34.56","$15.00",Widget,"1,200","$500.25","$1,000.50"\n';
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Entity Discount Amount,Shipping Charge,Item Name,Quantity,Item Price,Item Total\n" +
+        'INV-2001,Acme Corp,2026-09-15,Open,"1,234.56","$1,000.50","$34.56","$15.00",Widget,"1,200","$500.25","$1,000.50"\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
       expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
       const data = (prisma.invoice.create.mock.calls[0][0] as any).data;
       expect(data.total).toBe(1234.56);
-      expect(data.subtotal).toBe(2000);
+      expect(data.subtotal).toBe(1000.5);
       expect(data.discount).toBe(34.56);
       expect(data.shippingFee).toBe(15);
       const item = data.items.create[0];
@@ -180,8 +180,8 @@ describe("ImportService — import robustness (F17)", () => {
       // `qty * unitPrice - itemDiscount` fallback — the only path that reads
       // the line-level discount at all.
       const csv =
-        "Invoice Number,Customer Name,Total,Item Name,Quantity,Item Price,Discount Amount\n" +
-        'INV-6001,Acme Corp,"3,000.00",Widget,3,"$1,000.00","$1,250.75"\n';
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Item Name,Quantity,Item Price,Discount Amount\n" +
+        'INV-6001,Acme Corp,2026-09-15,Open,"3,000.00",Widget,3,"$1,000.00","$1,250.75"\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -359,10 +359,10 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       const csv =
-        "Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n" +
-        'INV-5001,Acme Corp,"2,000.00","$0.00",\n' +
-        'INV-5002,Acme Corp,"2,000.00","$772.50",\n' +
-        'INV-5003,Acme Corp,"2,000.00",,Overdue\n';
+        "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+        'INV-5001,Acme Corp,2026-09-15,"2,000.00","$0.00",Paid\n' +
+        'INV-5002,Acme Corp,2026-09-15,"2,000.00","$772.50",Partially Paid\n' +
+        'INV-5003,Acme Corp,2026-09-15,"2,000.00",,Overdue\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -388,8 +388,8 @@ describe("ImportService — import robustness (F17)", () => {
       // both operands are already individually cent-rounded by parseImportMoney,
       // so this artifact comes ONLY from the subtraction itself.
       const csv =
-        "Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n" +
-        "INV-7791,Acme Corp,100.10,55.33,Overdue\n";
+        "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+        "INV-7791,Acme Corp,2026-09-15,100.10,55.33,Partially Paid\n";
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -1130,7 +1130,8 @@ describe("ImportService — import robustness (F17)", () => {
       numbering.reserveNext.mockRejectedValue(new ConflictException("could not reserve"));
 
       // No "Invoice Number" column at all — the fallback branch, keyed on "Invoice ID".
-      const csv = "Invoice ID,Customer Name,Total,Invoice Status\nA1,Acme Corp,100,Open\n";
+      const csv =
+        "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\nA1,Acme Corp,2026-09-15,100,Open\n";
 
       const result = await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -1162,7 +1163,8 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       // A single space in the "Invoice ID" column — truthy before `.trim()`.
-      const csv = 'Invoice ID,Customer Name,Total,Invoice Status\n" ",Acme Corp,100,Open\n';
+      const csv =
+        'Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" ",Acme Corp,2026-09-15,100,Open\n';
 
       const first = await service.importInvoices(Buffer.from(csv), "user-1");
       expect(first.imported).toBe(0);
@@ -1192,7 +1194,7 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.invoice.create.mockResolvedValue({ id: "inv-1" });
 
       const csv =
-        'Invoice Number,Invoice ID,Customer Name,Total,Invoice Status\nINV-9001," ",Acme Corp,100,Open\n';
+        'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\nINV-9001," ",Acme Corp,2026-09-15,100,Open\n';
 
       const result = await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -1209,7 +1211,7 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       const csv =
-        'Invoice Number,Invoice ID,Customer Name,Total,Invoice Status\n" "," ",Acme Corp,100,Open\n';
+        'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" "," ",Acme Corp,2026-09-15,100,Open\n';
 
       const result = await service.importInvoices(Buffer.from(csv), "user-1");
 
