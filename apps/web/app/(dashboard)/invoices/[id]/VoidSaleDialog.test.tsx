@@ -112,9 +112,12 @@ describe("VoidSaleDialog", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /Apples 10kg.*came back/i }));
     fireEvent.click(screen.getByRole("radio", { name: /Pears 5kg.*came back/i }));
     fireEvent.click(voidBtn());
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A driver recorded this delivery, so it cannot be undone from the invoice.",
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "A driver recorded this delivery, so it can't be taken back here. Choose Kept.",
     );
+    // B986: the server's own text is never rendered
+    expect(alert).not.toHaveTextContent("so it cannot be undone from the invoice");
     expect(screen.getByRole("radio", { name: /Apples 10kg.*came back/i })).toBeDisabled();
     expect(screen.getByRole("radio", { name: /Apples 10kg.*came back/i })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: /Pears 5kg.*came back/i })).toBeEnabled();
@@ -152,13 +155,18 @@ describe("VoidSaleDialog", () => {
     expect(voidBtn()).toBeEnabled();
   });
 
-  it("shows the server's own message for a refusal (a paid sale), and stays open", async () => {
+  it("shows fixed copy, never the server's message, for a refusal (a paid sale), and stays open", async () => {
     post.mockRejectedValueOnce(
       refusal(400, { message: "This sale has a payment. Refund or void the payment first." }),
     );
     const { onVoided, onClose } = open();
     fireEvent.click(voidBtn());
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void.",
+    );
+    // B986: the server's own text is never rendered
+    expect(alert).not.toHaveTextContent(
       "This sale has a payment. Refund or void the payment first.",
     );
     expect(onVoided).not.toHaveBeenCalled();

@@ -12,7 +12,7 @@ import { useDeniedGroups } from "@/lib/api/my-permissions";
 
 const REASON_MAX = 500; // the API's AUDIT_REASON_MAX; the server still judges it
 
-type Err = { response?: { data?: { code?: unknown; message?: unknown; orderItemIds?: unknown } } };
+type Err = { response?: { data?: { code?: unknown; orderItemIds?: unknown } } };
 const bodyOf = (err: unknown) => (err as Err | null)?.response?.data;
 
 export function VoidSaleDialog({
@@ -86,15 +86,13 @@ export function VoidSaleDialog({
             Object.entries(a).filter(([id, v]) => !(ids.includes(id) && v === "CAME_BACK")),
           ),
         );
-        setError(
-          typeof body.message === "string" && body.message
-            ? body.message
-            : "A driver recorded this delivery, so it can't be taken back here. Choose Kept.",
-        );
+        setError("A driver recorded this delivery, so it can't be taken back here. Choose Kept.");
       } else {
+        // B986: never the server's text. The common refusal is a payment on the invoice (cancelBlockers);
+        // its invoice numbers and amounts come back as a coded refusal in W-1810.
         setError(
-          typeof body?.message === "string" && body.message
-            ? body.message
+          body
+            ? "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void."
             : "Couldn't void this sale. Try again.",
         );
       }
