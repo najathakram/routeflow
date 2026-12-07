@@ -1251,7 +1251,7 @@ export class ImportService {
     restrictedLines: ImportRestrictedLine[];
   }> {
     const rows = this.parseCsv(buffer);
-    refuseQuickBooksSalesFile(rows); // B1405: a QuickBooks sales file would post history as open balances
+    refuseQuickBooksSalesFile(buffer); // B1405: a QuickBooks sales file would post history as open balances
     let imported = 0,
       updated = 0,
       skipped = 0;

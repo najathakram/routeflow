@@ -13,7 +13,7 @@ import type { CanonicalLine, LineDefect } from "./canonical";
 // spelling is NOT verified here (the design records it only as "misspelled"), so any name that is
 // not one of the other eight is accepted there.
 
-const NAMES = [
+export const SALES_LINES_SAMPLE_NAMES = [
   "Invoice Number",
   "Customer Name",
   "Invoice Date",
@@ -60,9 +60,9 @@ export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
   linksKnown: false,
 
   matches(headers) {
-    if (headers.length !== NAMES.length) return false;
-    const fixed = NAMES.filter((n): n is NonNullable<typeof n> => n !== null);
-    return NAMES.every((name, i) =>
+    if (headers.length !== SALES_LINES_SAMPLE_NAMES.length) return false;
+    const fixed = SALES_LINES_SAMPLE_NAMES.filter((n): n is NonNullable<typeof n> => n !== null);
+    return SALES_LINES_SAMPLE_NAMES.every((name, i) =>
       name === null
         ? headers[i] !== "" && !fixed.includes(headers[i] as (typeof fixed)[number])
         : headers[i] === name,

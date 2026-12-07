@@ -5,7 +5,7 @@
  */
 import { BadRequestException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
-import { salesCsv } from "../legacy-import/testing/synthetic-sales-file";
+import { SAMPLE_HEADERS, salesCsv } from "../legacy-import/testing/synthetic-sales-file";
 import { ImportService } from "./import.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
@@ -106,7 +106,7 @@ describe("ImportService.importInvoices: a QuickBooks-shaped file is refused (B14
     );
     expect(err).toBeInstanceOf(BadRequestException);
     expect(err.getResponse()).toMatchObject({ code: "IMPORT_QUICKBOOKS_FILE" });
-    expect(err.getResponse().message).toContain("Import from QuickBooks");
+    expect(err.getResponse().message).toContain("QuickBooks");
     expect(writes()).toBe(0);
   });
 
@@ -119,6 +119,87 @@ describe("ImportService.importInvoices: a QuickBooks-shaped file is refused (B14
       BadRequestException,
     );
     expect(writes()).toBe(0);
+  });
+
+  it("a QuickBooks file whose first data row is short is still refused (the header decides, not row 1)", async () => {
+    const file = salesCsv([
+      ["1001", "Acme Foods", "9/15/2026", "Acme Widget", "", "2", "5.00", "10.00"], // 8 cells: no SKU cell
+      ["1001", "Acme Foods", "9/15/2026", "Acme Gadget", "", "1", "7.50", "7.50", "AG-1"],
+    ]);
+    await expect(service.importInvoices(file, "user-1")).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(writes()).toBe(0);
+  });
+
+  it("a QuickBooks file with a no-break space before a later header is still refused", async () => {
+    const headers = [...SAMPLE_HEADERS];
+    headers[2] = " " + headers[2];
+    const file = salesCsv(
+      [["1001", "Acme Foods", "9/15/2026", "Acme Widget", "", "2", "5.00", "10.00", "AW-1"]],
+      { headers },
+    );
+    await expect(service.importInvoices(file, "user-1")).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(writes()).toBe(0);
+  });
+
+  it("the refusal says plainly that QuickBooks files cannot be imported on this page", async () => {
+    const err: any = await service.importInvoices(ACME_QB_FILE(), "user-1").then(
+      () => null,
+      (e) => e,
+    );
+    expect(err.getResponse().message).toBe(
+      "QuickBooks files can't be imported on this page. Nothing was imported. Contact support to bring in QuickBooks history.",
+    );
+  });
+
+  // Seat B (R-2498): the guard decides on a header SIGNATURE, not the exact 9-column order.
+  const CELL: Record<string, string> = {
+    "Invoice Number": "1001",
+    "Customer Name": "Acme Foods",
+    "Invoice Date": "9/15/2026",
+    "Item Name": "Acme Widget",
+    "Item Descripton": "",
+    Quantity: "2",
+    "Item Price": "5.00",
+    Total: "10.00",
+    SKU: "AW-1",
+  };
+  const fileOf = (headers: string[]) => salesCsv([headers.map((h) => CELL[h] ?? "")], { headers });
+  const base = [...SAMPLE_HEADERS];
+  const variants: [string, string[]][] = [
+    ["an empty first column", ["", ...base]],
+    ["a trailing empty column", [...base, ""]],
+    ["an extra column", [...base, "Memo"]],
+    ["reordered columns", [base[1]!, base[0]!, ...base.slice(2)]],
+    ["a renamed SKU", base.map((h) => (h === "SKU" ? "Item Code" : h))],
+    ["a lower-case header row", base.map((h) => h.toLowerCase())],
+  ];
+  it.each(variants)("a QuickBooks file with %s is still refused", async (_n, headers) => {
+    await expect(service.importInvoices(fileOf(headers), "user-1")).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(writes()).toBe(0);
+  });
+
+  it("the page's own 8 key columns (no description column) still import", async () => {
+    const headers = base.filter((h) => h !== "Item Descripton");
+    const res: any = await service.importInvoices(fileOf(headers), "user-1");
+    expect(res.imported).toBe(1);
+  });
+
+  it("a Zoho-shaped file with an item description and a status column still imports", async () => {
+    const headers = [...base, "Invoice Status"];
+    const file = salesCsv(
+      [headers.map((h) => (h === "Invoice Status" ? "Paid" : (CELL[h] ?? "")))],
+      {
+        headers,
+      },
+    );
+    const res: any = await service.importInvoices(file, "user-1");
+    expect(res.imported).toBe(1);
   });
 
   it("a RouteFlow-shaped invoice CSV still imports", async () => {
