@@ -538,11 +538,13 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(out.saleEdit?.byAnswer.KEPT).toMatchObject({
       route: "in_place",
       wouldRefuse: null,
+      taxDifference: expect.any(Number),
       stock: [],
     });
     expect(out.saleEdit?.byAnswer.CAME_BACK).toMatchObject({
       route: "in_place",
       wouldRefuse: null,
+      taxDifference: expect.any(Number),
       stock: [{ productId: s.pA.id, pieces: 2 }],
     });
     expect(await newRows(s)).toEqual([]);

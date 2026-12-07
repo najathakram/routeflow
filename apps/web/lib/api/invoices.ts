@@ -23,6 +23,7 @@ import {
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   AcceptLineTotal,
+  ShippedLineAnswerValue,
   InvoiceEditAction,
   InvoiceEditBlocked,
   FulfillPath,
@@ -533,6 +534,8 @@ export function useUpdateInvoice() {
         acceptLineTotal?: AcceptLineTotal;
         /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
         revisionReason?: string;
+        /** IF-1S.4 PR 4b: on an invoice-led sale, what happened to each shipped line the edit cuts (the DTO's enum). */
+        shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
     meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
