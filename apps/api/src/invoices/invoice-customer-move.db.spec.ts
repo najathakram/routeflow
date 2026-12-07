@@ -8,7 +8,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { ConflictException } from "@nestjs/common";
-import { describeDb } from "../common/testing/db-spec";
+import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -523,6 +523,40 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     ).rejects.toMatchObject({ response: { code: "ADVANCE_CUSTOMER_MISMATCH" } });
     expect(await customerIdOf(s)).toBe(b.id);
   });
+
+  it("a payment that commits after the pre-read, before the lock, is refused on the LOCKED row (mutation probe c2)", async () => {
+    const s = await draft("lockedre");
+    const b = await customerOf(s);
+    let held!: () => void;
+    const inTx = new Promise<void>((r) => (held = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    // A second session holds the invoice row; the move passes its pre-read, then waits on the lock.
+    const holder = (prisma as any).$transaction(async (tx: any) => {
+      await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${s.inv.id} FOR UPDATE`;
+      held();
+      await gate;
+      await tx.invoicePayment.create({
+        data: {
+          invoiceId: s.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: s.tenantId,
+        },
+      });
+    });
+    await inTx;
+    const racing = move(s, b.id).catch((e: unknown) => e);
+    await waitForBlockedSession(prisma as never); // the move really waits on the row lock
+    release();
+    await holder;
+    expect(await racing).toMatchObject({
+      response: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "PAYMENT_RECORDED" },
+    });
+    expect(await customerIdOf(s)).toBe(s.customerId);
+    expect(await auditRows(s)).toBe(0);
+  }, 60_000);
 
   it("the commission sync runs after the customer write: no accrual stamped with the old customer survives", async () => {
     const s = await draft("accr");
