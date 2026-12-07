@@ -1,9 +1,6 @@
 import { resolveCustomerBinding, type CustomerBindResult, type CustomerBindingRow } from "../bind";
 import { OPEN_ITEM_ISSUE_CODES } from "./open-items-profile";
 
-/** W-1437 PR-4 (C8): an exact name is a candidate for a person to confirm, never a binding. */
-export const CANDIDATE_EXACT_CODE = "CANDIDATE_EXACT";
-
 /** What the opening stage records for one source customer name. `customerId` is set only for a confirmed binding. */
 export interface OpeningBinding {
   customerId: string | null;
@@ -36,8 +33,8 @@ function toBinding(name: string, r: CustomerBindResult): OpeningBinding {
     return {
       customerId: null,
       issue: {
-        code: CANDIDATE_EXACT_CODE,
-        message: `One customer of this business is named ${name}; the item is staged without one until a person confirms it.`,
+        code: OPEN_ITEM_ISSUE_CODES.CANDIDATE_EXACT,
+        message: `One customer of this business is named ${r.parent}; the item is staged without one until a person confirms it.`,
       },
     };
   }
@@ -47,7 +44,9 @@ function toBinding(name: string, r: CustomerBindResult): OpeningBinding {
       code: OPEN_ITEM_ISSUE_CODES.UNKNOWN_CUSTOMER,
       message:
         r.status === "SUGGESTED"
-          ? `No customer of this business is confirmed for ${name} (similar names exist); the item is staged without one and no customer was made.`
+          ? r.candidates.some((c) => c.basis === "EXACT")
+            ? `${r.candidates.length} customers of this business are named ${r.parent}; the item is staged without one until a person picks.`
+            : `No customer of this business is confirmed for ${name} (similar names exist); the item is staged without one and no customer was made.`
           : `No customer of this business is named ${name}; the item is staged without one and no customer was made.`,
     },
   };

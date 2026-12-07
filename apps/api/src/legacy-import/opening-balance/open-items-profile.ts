@@ -17,6 +17,8 @@ export const OPEN_ITEM_ISSUE_CODES = {
   OPEN_ITEM_DUPLICATE: "OPEN_ITEM_DUPLICATE",
   /** No business customer carries this name: staged unbound, never created. */
   UNKNOWN_CUSTOMER: "UNKNOWN_CUSTOMER",
+  /** One live customer has exactly this name: staged unbound until a person confirms the binding. */
+  CANDIDATE_EXACT: "CANDIDATE_EXACT",
   /** A re-upload changed a staged item: the new content replaces it. */
   OPEN_ITEM_CHANGED: "OPEN_ITEM_CHANGED",
   /** The document's key or transaction id is already staged by another import: held. */

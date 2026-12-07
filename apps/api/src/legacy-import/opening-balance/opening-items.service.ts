@@ -6,6 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { NOT_WALK_IN_WHERE } from "../../customers/walk-in-protected";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { tenantTodayDay } from "../../common/calendar-date";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
@@ -116,34 +117,34 @@ export class OpeningItemsService {
         message: e.message,
       });
     }
-    // C8: only a CONFIRMED binding to a live, non-walk-in customer binds (bind/resolve-customer.ts); never a name match.
-    const t = this.prisma.forTenant();
-    const customers = await t.customer.findMany({
-      // isWalkIn is null on ordinary rows, and SQL `NOT (null = true)` drops them: name both live values
-      where: { deletedAt: null, OR: [{ isWalkIn: null }, { isWalkIn: false }] },
-      select: { id: true, businessName: true },
-    });
-    const refs = await t.importExternalRef.findMany({
-      where: {
-        entityType: "CUSTOMER",
-        externalSource: source.toLowerCase(),
-        confirmedAt: { not: null },
-      },
-      select: { externalId: true, entityId: true },
-    });
-    const bindings = bindOpeningCustomers(
-      read.items.map((i) => i.customer),
-      customers,
-      refs.map((r) => ({
-        sourceCustomerKey: r.externalId,
-        customerId: r.entityId,
-        confirmed: true,
-      })),
-    );
     const sha = createHash("sha256").update(file.bytes).digest("hex");
 
     const batchId = await this.prisma.tenantTransaction<string>(async (tx: any) => {
       await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
+      // C8: only a CONFIRMED binding to a live, non-walk-in customer binds (bind/resolve-customer.ts); never a name match.
+      // Read inside the lock, so a binding confirmed or removed while this upload waits is the one it sees.
+      const customers = await tx.customer.findMany({
+        where: { tenantId, deletedAt: null, ...NOT_WALK_IN_WHERE },
+        select: { id: true, businessName: true },
+      });
+      const refs = await tx.importExternalRef.findMany({
+        where: {
+          tenantId,
+          entityType: "CUSTOMER",
+          externalSource: source.toLowerCase(),
+          confirmedAt: { not: null },
+        },
+        select: { externalId: true, entityId: true, confirmedAt: true },
+      });
+      const bindings = bindOpeningCustomers(
+        read.items.map((i) => i.customer),
+        customers,
+        refs.map((r: any) => ({
+          sourceCustomerKey: r.externalId,
+          customerId: r.entityId,
+          confirmed: r.confirmedAt !== null, // the one rule lives in bind/resolve-customer.ts
+        })),
+      );
       const live = await tx.legacyImportBatch.findFirst({
         where: { tenantId, status: { notIn: dead }, files: { some: { kind: "OPEN_ITEMS" } } },
         select: { id: true, status: true },
