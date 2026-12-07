@@ -57,3 +57,29 @@ describe("decode-bytes: a file with no newline at all", () => {
     expect(r.issues[0]).toMatchObject({ code: "ENCODING_CHECK", physicalLine: 1 });
   });
 });
+
+describe("decode-bytes: opens", () => {
+  it.each([
+    [
+      "a BOM file with a stray byte",
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from("aéb"),
+        Buffer.from([0xa0, 0x0a]),
+      ]),
+      2,
+    ],
+    ["a file with no BOM", Buffer.concat([Buffer.from("aéb"), Buffer.from([0xa0, 0x0a])]), 2],
+    ["clean UTF-8", Buffer.from("aéb\n"), 1],
+  ])("%s opens the file the expected number of times", async (_name, bytes, opens) => {
+    let n = 0;
+    await readWithEncodingFallback(
+      async () => {
+        n++;
+        return bytes;
+      },
+      (source, encoding) => textOf(source as never, encoding),
+    );
+    expect(n).toBe(opens);
+  });
+});

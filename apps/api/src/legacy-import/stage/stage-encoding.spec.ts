@@ -399,6 +399,84 @@ describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing gue
     expect(check(bom.input).physicalLine).toBe(3);
   });
 
+  it("round 5: valid UTF-8 plus one C1 control and no BOM counts and names ALL the lines that changed", async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => row(`u-${i}`, u(`Café Acme ${i}`)));
+    rows.push(row("u-c", [...asc("Acm"), 0xc2, 0x92, ...asc("s")]));
+    const { input } = await stage(file(...rows));
+    expect(check(input).message).toContain("13 lines read differently; first 10 shown");
+    expect(check(input).physicalLine).toBe(2);
+    expect(check(input).message).not.toMatch(/[\r\n]/);
+  });
+
+  it("round 5: with a BOM, a C1 control and a stray byte on another line are both named", async () => {
+    const { input } = await stage(
+      withBom(
+        file(
+          row("b-1", [...asc("Acm"), 0xc2, 0x92, ...asc("s")]),
+          row("b-2", [...asc("Acme"), 0xa0, ...asc("Foods")]),
+        ),
+      ),
+    );
+    expect(check(input).physicalLine).toBe(2);
+    expect(
+      input.issues
+        .filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")
+        .map((i: any) => i.physicalLine),
+    ).toEqual([3]);
+  });
+
+  it("round 5: Windows-1252 bytes 81/8D/8F/90/9D name their line, whatever else the file holds", async () => {
+    const mixed = await stage(
+      file(row("w-1", [...asc("Caf"), 0xe9, ...asc(" Acme")]), row("w-2", [...asc("Acme"), 0x81])),
+    );
+    expect(codes(mixed.input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(check(mixed.input).physicalLine).toBe(3);
+    const bom = await stage(withBom(file(row("w-1", [...asc("Acme"), 0x9d, ...asc("s")]))));
+    expect(check(bom.input).physicalLine).toBe(2);
+    const plain = await stage(file(row("w-1", [...asc("Acme"), 0x8d, ...asc("s")])));
+    expect(check(plain.input).physicalLine).toBe(2);
+  });
+
+  it("round 5: the control warning shows the control itself, not the first accent", async () => {
+    const { input } = await stage(
+      withBom(
+        file(
+          row("x-1", [
+            ...u("Café "),
+            ...asc("y".repeat(100)),
+            ...asc(" Acm"),
+            0xc2,
+            0x92,
+            ...asc("s"),
+          ]),
+        ),
+      ),
+    );
+    expect(check(input).message).toContain("<U+0092>");
+  });
+
+  it("round 5: a Cafe line and a C1 control line without a BOM are both named, count 2", async () => {
+    const { input } = await stage(
+      file(row("a-1", u("Café Acme")), row("a-2", [...asc("Acme"), 0xc2, 0x92, ...asc("s")])),
+    );
+    expect(check(input).message).toContain("2 lines read differently");
+    expect(check(input).message).toContain("line 2:");
+    expect(check(input).message).toContain("line 3:");
+  });
+
+  it("round 5: 15 Cafe lines plus one C1 line without a BOM count 16 and name the first 10", async () => {
+    const rows = Array.from({ length: 15 }, (_, i) => row(`a-${i}`, u(`Café ${i}`)));
+    rows.push(row("a-c", [...asc("Acme"), 0xc2, 0x92, ...asc("s")]));
+    const { input } = await stage(file(...rows));
+    expect(check(input).message).toContain("16 lines read differently; first 10 shown");
+    expect((check(input).message.match(/line \d+:/g) ?? []).length).toBe(10);
+  });
+
+  it("round 5: a quote inside an excerpt cannot be mistaken for the end of the excerpt", async () => {
+    const { input } = await stage(file(row("q-1", u("Café")), row("q-2", [...asc("A"), 0xa0])));
+    expect(check(input).message).toContain('\\"');
+  });
+
   it("an ENCODING_CHECK lists at most 10 lines", async () => {
     const rows = Array.from({ length: 14 }, (_, i) =>
       row(`w-${i}`, [...asc("Acme"), 0xc9, 0x92, ...asc(String(i))]),
