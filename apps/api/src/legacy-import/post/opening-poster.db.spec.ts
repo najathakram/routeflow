@@ -334,21 +334,68 @@ describeDb("opening poster (real Postgres)", () => {
       });
     });
 
-    it("B1: a run of several calls writes ONE run row for the batch, carrying the acknowledgements the plan used", async () => {
+    it("R-2518 B1: each call that posts writes its own run row: its actor, its acknowledgements, the customers it posted", async () => {
       await wipe();
-      loaderAcks = [customerId];
-      staged = [row("run-a"), row("run-b", { sourceCustomerKey: "Beta Co", customerId: betaId })];
-      const one = await postOpeningChunk(deps(), input({ maxCustomers: 1 }));
-      const two = await postOpeningChunk(deps(), input({ maxCustomers: 1 }));
-      await postOpeningChunk(deps(), input({ maxCustomers: 1 }));
-      expect(one.invoicesPosted + two.invoicesPosted).toBe(2);
+      staged = [row("pc-a"), row("pc-b", { sourceCustomerKey: "Beta Co", customerId: betaId })];
+      const support = { userId: actorId, impersonatedBy: "support-1", via: "IMPORT" as const };
+      const one = await postOpeningChunk(
+        deps(),
+        input({ maxCustomers: 1, acknowledgedCustomerIds: [] }),
+      );
+      const two = await postOpeningChunk(
+        deps(),
+        input({
+          maxCustomers: 1,
+          acknowledgedCustomerIds: [betaId],
+          actor: support,
+          runState: one.runState,
+        }),
+      );
+      const three = await postOpeningChunk(deps(), input({ runState: two.runState }));
+      expect([one.invoicesPosted, two.invoicesPosted, three.invoicesPosted]).toEqual([1, 1, 0]);
       const rows = await prisma.auditLog.findMany({
         where: { tenantId, action: "import.opening-posted" },
+        orderBy: { createdAt: "asc" },
       });
-      expect(rows).toHaveLength(1);
-      expect((rows[0].meta as any).after.acknowledgedCustomerIds).toEqual([customerId]);
-      loaderAcks = undefined;
+      expect(rows).toHaveLength(2); // the third call posted nothing: no row
+      const [r1, r2] = rows.map((r) => ({ ...(r.meta as any).after, by: r.impersonatedBy }));
+      expect(r1).toMatchObject({ acknowledgedCustomerIds: [], by: null, status: "MORE" });
+      expect(r2).toMatchObject({
+        acknowledgedCustomerIds: [betaId],
+        customerIds: [betaId],
+        by: "support-1",
+        status: "DONE",
+      });
+      expect([...r1.customerIds, ...r2.customerIds].sort()).toEqual([betaId, customerId].sort());
     });
+
+    it("R-2517 P2: a customer that times out on two consecutive calls is set aside with reason TIMEOUT, the next customer posts", async () => {
+      await wipe();
+      staged = [row("to-a"), row("to-b", { sourceCustomerKey: "Beta Co", customerId: betaId })];
+      const slowFirst = () => {
+        const d = deps();
+        const reserve = d.reserveInvoiceNumber;
+        let first = true;
+        d.reserveInvoiceNumber = async (tx: any) => {
+          if (first) {
+            first = false;
+            await new Promise((r) => setTimeout(r, 5600)); // past the 5 s budget of the first customer
+          }
+          return reserve(tx);
+        };
+        return d;
+      };
+      const one = await postOpeningChunk(slowFirst(), input());
+      expect(one).toMatchObject({ status: "TIMEOUT", invoicesPosted: 0 });
+      const two = await postOpeningChunk(slowFirst(), input({ runState: one.runState }));
+      expect(two.status).not.toBe("TIMEOUT");
+      expect(two.invoicesPosted).toBe(1);
+      expect(two.runState.failedCustomerIds).toHaveLength(1);
+      expect(Object.values(two.runState.failedReasons ?? {})).toEqual(["TIMEOUT"]);
+      expect(
+        await prisma.invoice.count({ where: { tenantId, legacyDocumentId: { not: null } } }),
+      ).toBe(1);
+    }, 40000);
 
     it("M2: a customer of 30 items is one transaction: a failure on the 28th rolls all 30 back, the rerun posts all 30", async () => {
       await wipe();

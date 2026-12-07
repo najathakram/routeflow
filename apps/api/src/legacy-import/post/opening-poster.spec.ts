@@ -371,7 +371,7 @@ describe("postOpeningChunk", () => {
     );
     expect(OPENING_POST_CHUNK_ITEMS).toBe(25);
     expect(OPENING_POST_TX_OPTIONS).toEqual({ timeout: 5000, maxWait: 2000 });
-    expect(s.txOptions).toHaveLength(1 + 1); // the plan read, then the customer whole
+    expect(s.txOptions).toHaveLength(1 + 1 + 1); // the plan read, the customer whole, the run row
     expect(s.txOptions[0]).toBe(OPENING_POST_TX_OPTIONS);
     expect(s.txOptions[1]).toEqual({ maxWait: 2000, timeout: 5000 + 250 * 35 });
     expect(openingTxOptions(25)).toEqual(OPENING_POST_TX_OPTIONS);
@@ -385,11 +385,20 @@ describe("postOpeningChunk", () => {
     expect(r.customersPosted).toBe(2);
     expect(r.failures).toEqual([expect.objectContaining({ customerId: "c-2", code: "ERROR" })]);
     expect(markersOf(s.committed.invoice)).toEqual(["QUICKBOOKS:k1", "QUICKBOOKS:k3"]);
-    expect(r.runState).toEqual({ failedCustomerIds: ["c-2"] });
+    expect(r.runState).toMatchObject({
+      failedCustomerIds: ["c-2"],
+      failedReasons: { "c-2": "ERROR" },
+    });
+    expect(r.notPosted).toContainEqual(
+      expect.objectContaining({ customerId: "c-2", code: "FAILED", reason: "ERROR" }),
+    );
     // N3: the run state carries the failure, so the re-call ends on its own and never loops on c-2.
     const again = await postOpeningChunk(s.deps(), run({ runState: r.runState }));
     expect(again).toMatchObject({ customersPosted: 0, customersRemaining: 0, status: "DONE" });
-    expect(again.runState).toEqual({ failedCustomerIds: ["c-2"] });
+    expect(again.runState.failedCustomerIds).toEqual(["c-2"]);
+    expect(again.notPosted).toContainEqual(
+      expect.objectContaining({ customerId: "c-2", code: "FAILED" }),
+    );
   });
 
   describe("a timeout ends the call (M1)", () => {
@@ -414,6 +423,26 @@ describe("postOpeningChunk", () => {
         "QUICKBOOKS:k2",
         "QUICKBOOKS:k3",
       ]);
+    });
+
+    it("R-2517 P2: a customer that times out on two consecutive calls is set aside as TIMEOUT: the next customer posts, the run ends", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1"), row("c-2")];
+      s.failOn.set("QUICKBOOKS:k1", timeout()); // c-1 always times out
+      const one = await postOpeningChunk(s.deps(), run());
+      expect(one).toMatchObject({ status: "TIMEOUT", customersPosted: 0 });
+      const two = await postOpeningChunk(s.deps(), run({ runState: one.runState }));
+      expect(two).toMatchObject({ status: "DONE", customersPosted: 1, customersRemaining: 0 });
+      expect(two.runState).toMatchObject({
+        failedCustomerIds: ["c-1"],
+        failedReasons: { "c-1": "TIMEOUT" },
+      });
+      expect(two.notPosted).toEqual([
+        expect.objectContaining({ customerId: "c-1", code: "FAILED", reason: "TIMEOUT" }),
+      ]);
+      const three = await postOpeningChunk(s.deps(), run({ runState: two.runState }));
+      expect(three).toMatchObject({ status: "DONE", customersPosted: 0 });
+      expect(markersOf(s.committed.invoice)).toEqual(["QUICKBOOKS:k2"]);
     });
 
     it("a P2028 reading the plan ends the call as TIMEOUT with nothing written, and a re-call resumes", async () => {
@@ -654,6 +683,45 @@ describe("postOpeningChunk", () => {
     });
   });
 
+  describe("the result says why a customer was not posted (R-2518 M1)", () => {
+    it("ALREADY_POSTED for a replayed customer, never a bare DONE", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1")];
+      await postOpeningChunk(s.deps(), run());
+      const again = await postOpeningChunk(s.deps(), run());
+      expect(again).toMatchObject({ status: "DONE", invoicesPosted: 0 });
+      expect(again.notPosted).toEqual([
+        expect.objectContaining({ customerId: "c-1", code: "ALREADY_POSTED" }),
+      ]);
+    });
+
+    it("the plan's holds are listed: a customer held for money since the cutover, one removed", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1"), row("c-2"), row("c-3")];
+      s.staged.moneySince = [{ customerId: "c-2", unappliedCents: 5000, appliedCents: 0 }];
+      s.staged.removed = ["c-3"];
+      const r = await postOpeningChunk(s.deps(), run());
+      expect(r.customersPosted).toBe(1);
+      expect(
+        r.notPosted
+          .map((n) => [n.customerId, n.code])
+          .sort((a, b) => ((a[0] as string) < (b[0] as string) ? -1 : 1)),
+      ).toEqual([
+        ["c-2", "MONEY_SINCE_CUTOVER"],
+        ["c-3", "CUSTOMER_REMOVED"],
+      ]);
+    });
+
+    it("an empty plan (a batch of another business, or none) says NOT_IN_BATCH", async () => {
+      const s = makeStore();
+      s.staged.rows = [];
+      const r = await postOpeningChunk(s.deps(), run());
+      expect(r.notPosted).toEqual([
+        expect.objectContaining({ customerId: null, code: "NOT_IN_BATCH" }),
+      ]);
+    });
+  });
+
   describe("zero and negative amounts", () => {
     it("a 0.00 item is skipped with its reason in the result: no invoice, no number burned", async () => {
       const s = makeStore();
@@ -697,27 +765,48 @@ describe("postOpeningChunk", () => {
       });
     });
 
-    it("B1: a run of several calls writes ONE run row for the batch, with the acknowledgements the plan used", async () => {
+    it("R-2518 B1: each call that posts writes its own row with its actor, its acknowledgements and the customers it posted", async () => {
       const s = makeStore();
       s.staged.rows = [row("c-1"), row("c-2"), row("c-3")];
-      s.staged.acks = ["c-3"]; // the batch carries them; the caller passes none
-      let state: any;
-      for (let i = 0; i < 3; i++) {
-        const r = await postOpeningChunk(s.deps(), run({ maxCustomers: 1, runState: state }));
-        state = r.runState;
-      }
-      const calls = (writeAuditEvent as jest.Mock).mock.calls;
-      expect(calls).toHaveLength(1);
-      expect(calls[0][1].after).toMatchObject({ batchId: BATCH, acknowledgedCustomerIds: ["c-3"] });
+      const support = { userId: "owner-1", impersonatedBy: "support-9", via: "IMPORT" as const };
+      const one = await postOpeningChunk(
+        s.deps(),
+        run({ maxCustomers: 1, acknowledgedCustomerIds: [] }),
+      );
+      const two = await postOpeningChunk(
+        s.deps(),
+        run({
+          maxCustomers: 1,
+          acknowledgedCustomerIds: ["c-2"],
+          actor: support,
+          runState: one.runState,
+        }),
+      );
+      await postOpeningChunk(s.deps(), run({ runState: two.runState }));
+      await postOpeningChunk(s.deps(), run({ runState: two.runState })); // nothing left: no row
+      const calls = (writeAuditEvent as jest.Mock).mock.calls.map((c) => c[1]);
+      expect(calls).toHaveLength(3);
+      expect(calls[0].after).toMatchObject({
+        acknowledgedCustomerIds: [],
+        customerIds: ["c-1"],
+        status: "MORE",
+      });
+      expect(calls[1]).toMatchObject({ actor: support });
+      expect(calls[1].after).toMatchObject({
+        acknowledgedCustomerIds: ["c-2"],
+        customerIds: ["c-2"],
+      });
+      expect(calls[2].after).toMatchObject({ customerIds: ["c-3"], status: "DONE" });
     });
 
-    it("B1: a customer rolled back writes no run row, the next one that writes does", async () => {
+    it("a customer rolled back is not on the call's row: the customers that posted are", async () => {
       const s = makeStore();
       s.staged.rows = [row("c-1"), row("c-2")];
       s.failOn.set("QUICKBOOKS:k1", new Error("boom"));
       await postOpeningChunk(s.deps(), run());
       expect((writeAuditEvent as jest.Mock).mock.calls).toHaveLength(1);
       expect(s.committed.audit).toHaveLength(1);
+      expect(s.committed.audit[0].after.customerIds).toEqual(["c-2"]);
     });
 
     it("B2: the actor is the request identity: the impersonating support admin lands on the credit row and the run row", async () => {

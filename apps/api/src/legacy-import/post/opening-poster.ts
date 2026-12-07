@@ -46,7 +46,9 @@ import {
  * - "Posted" is also recorded durably: an `ImportExternalRef` per posted item, written in the same transaction (see
  *   `OPENING_POSTED_SOURCE`). A ref for an item's marker means ALREADY_POSTED (counted, never re-posted), also after
  *   the invoice or credit was deleted.
- * - The run-level audit row (`import.opening-posted`) is written once per batch, check-then-write under the lock.
+ * - Audit: ONE `import.opening-posted` row per call that posts anything, written when the call ends: that call's actor
+ *   (and impersonator), the acknowledgements it applied, the customers it posted and its status. A call that posts
+ *   nothing (a replay) writes none.
  * - The reconcile gate reads back what THIS transaction wrote and compares each row with its item, to the cent.
  * - One batch only: any opening row the live plan does not name refuses the run.
  */
@@ -84,7 +86,8 @@ export interface OpeningPosterDeps {
   /**
    * Reads the batch's staged rows, source amounts, removed customers, existing markers (`posted`), unapplied money since
    * the cutover and error items on `tx`. `customerId` is a hint: a loader may narrow the read to that customer
-   * (a loader of a big business should, or each customer's transaction re-reads the whole batch).
+   * (a loader MUST narrow when `customerId` is given: each customer's transaction re-reads what it returns, inside the
+   * 5 s budget, so a loader that returns the whole batch makes a big business time out; the entry-point PR pins this).
    */
   loadPlanInput: (
     tx: any,
@@ -118,6 +121,8 @@ export interface PostOpeningResult {
   failures: OpeningPostFailure[];
   /** Customers not tried yet after this call; 0 with status DONE ends the run. */
   customersRemaining: number;
+  /** Every customer of the plan this call did not post, with the reason (never a bare DONE). */
+  notPosted: OpeningNotPosted[];
   /** MORE: call again with `runState`; DONE: the run is over; TIMEOUT: stopped on a timeout, progress kept, call again later. */
   status: "MORE" | "DONE" | "TIMEOUT";
   /** The run so far: pass it back unchanged on the next call, so a customer that failed is never tried again in this run. */
@@ -127,6 +132,20 @@ export interface PostOpeningResult {
 /** What a run carries between calls: the customers that failed or were held live. A re-call never loops on them. */
 export interface OpeningRunState {
   failedCustomerIds: string[];
+  /** Why each failed customer was set aside (TIMEOUT after two consecutive timeouts, else the failure code). */
+  failedReasons?: Record<string, string>;
+  /** Timeouts per customer so far in this run; the second one in a row sets the customer aside. */
+  timeouts?: Record<string, number>;
+}
+
+/** A customer of the plan that this call did not post, and why. */
+export interface OpeningNotPosted {
+  customerId: string | null;
+  /** ALREADY_POSTED, NOT_IN_BATCH, ZERO_AMOUNT, FAILED, or the plan's hold code (NO_CUSTOMER, MONEY_SINCE_CUTOVER ...). */
+  code: string;
+  /** For FAILED: the failure code or TIMEOUT. */
+  reason?: string;
+  message: string;
 }
 
 export interface PostOpeningInput {
@@ -286,7 +305,7 @@ type ChunkOutcome =
 /**
  * One WHOLE customer: proves the customer belongs to the business, then in one transaction (under the business's
  * opening lock) share-locks the customer's row, re-plans live, writes every WILL_POST item, reserves their numbers,
- * reconciles what it wrote, and writes the batch's run row if none exists yet. Any failure rolls the customer back whole.
+ * reconciles what it wrote. Any failure rolls the customer back whole.
  */
 async function postCustomerChunk(
   deps: OpeningPosterDeps,
@@ -302,7 +321,7 @@ async function postCustomerChunk(
     // M3: live and not walk-in, under a share lock held to the end of this transaction.
     if (!(await lockLiveCustomer(tx, tenantId, customerId)))
       return { kind: "HELD", code: "NO_CUSTOMER" };
-    const { plan, acknowledged } = await replan(deps, tx, input, customerId);
+    const { plan } = await replan(deps, tx, input, customerId);
     const customer = plan.customers.find((c) => c.customerId === customerId);
     if (!customer) return { kind: "HELD", code: "NO_CUSTOMER" }; // its binding no longer holds (R-2485)
     if (!isPostingCustomer(customer))
@@ -374,31 +393,6 @@ async function postCustomerChunk(
       invoices += 1;
     }
     await reconcileWrittenInTx(tx, tenantId, customerId, all);
-    // B1: ONE run row per batch, whatever the number of calls: written by the first chunk that writes, found by the rest
-    // (the check is under the same business lock, so two runs cannot both miss it).
-    const written = await tx.auditLog.findFirst({
-      where: {
-        tenantId,
-        action: "import.opening-posted",
-        entityId: tenantId,
-        meta: { path: ["after", "batchId"], equals: plan.batchId },
-      },
-      select: { id: true },
-    });
-    if (!written)
-      await writeAuditEvent(tx, {
-        tenantId,
-        action: "import.opening-posted",
-        entity: { type: "tenant", id: tenantId },
-        actor,
-        before: null,
-        after: {
-          batchId: plan.batchId,
-          cutoverDate: plan.cutoverDate,
-          acknowledgedCustomerIds: acknowledged,
-        },
-        refs: [],
-      });
     return { kind: "WROTE", invoices, credits };
   }, openingTxOptions(itemCount));
 }
@@ -435,6 +429,8 @@ export async function postOpeningChunk(
   input: PostOpeningInput,
 ): Promise<PostOpeningResult> {
   const failed = new Set(input.runState?.failedCustomerIds ?? []);
+  const reasons: Record<string, string> = { ...(input.runState?.failedReasons ?? {}) };
+  const timeouts: Record<string, number> = { ...(input.runState?.timeouts ?? {}) };
   const result: PostOpeningResult = {
     customersPosted: 0,
     invoicesPosted: 0,
@@ -444,16 +440,20 @@ export async function postOpeningChunk(
     customersRaced: 0,
     failures: [],
     customersRemaining: 0,
+    notPosted: [],
     status: "DONE",
-    runState: { failedCustomerIds: [...failed] },
+    runState: { failedCustomerIds: [...failed], failedReasons: reasons, timeouts },
   };
   let plan: OpeningPlan;
+  let acknowledged: string[];
   try {
-    plan = await deps.prisma.tenantTransaction(async (tx: any) => {
+    const read = await deps.prisma.tenantTransaction(async (tx: any) => {
       const live = await replan(deps, tx, input);
       await assertOneBatch(tx, input.tenantId, live.plan);
-      return live.plan;
+      return live;
     }, OPENING_POST_TX_OPTIONS);
+    plan = read.plan;
+    acknowledged = read.acknowledged;
   } catch (err: any) {
     // M1: a timeout reading the plan ends the call with a coded result; nothing was written, a re-call resumes.
     if (err?.code === "P2028") {
@@ -473,7 +473,42 @@ export async function postOpeningChunk(
   result.itemsSkipped = plan.customers
     .flatMap((c) => c.items)
     .filter((i) => i.state === "POSTED").length;
+  // R-2518 M1: every customer of the plan this call will not post says why.
+  if (plan.customers.length === 0)
+    result.notPosted.push({
+      customerId: null,
+      code: "NOT_IN_BATCH",
+      message: "No staged opening items were found for this business and batch.",
+    });
+  for (const c of plan.customers) {
+    if (isPostingCustomer(c)) {
+      if (failed.has(c.customerId as string))
+        result.notPosted.push({
+          customerId: c.customerId,
+          code: "FAILED",
+          reason: reasons[c.customerId as string] ?? "FAILED",
+          message: "Set aside earlier in this run.",
+        });
+      continue;
+    }
+    const code = c.hold
+      ? c.hold.code
+      : c.items.some((i) => i.state === "POSTED" || i.state === "REVERSED")
+        ? "ALREADY_POSTED"
+        : c.items.some((i) => i.state === "ZERO_AMOUNT")
+          ? "ZERO_AMOUNT"
+          : "NOTHING_TO_POST";
+    result.notPosted.push({
+      customerId: c.customerId,
+      code,
+      message:
+        code === "ALREADY_POSTED"
+          ? "Every item of this customer is already posted."
+          : `Not posted: ${code}.`,
+    });
+  }
 
+  const postedIds: string[] = [];
   let tried = 0;
   for (const planned of chunk) {
     const customerId = planned.customerId as string;
@@ -487,11 +522,25 @@ export async function postOpeningChunk(
         const f = failureOf(customerId, err);
         result.failures.push(f);
         if (f.code === "TRANSACTION_TIMEOUT") {
-          // M1: stop here. This customer is NOT marked failed (a re-call resumes it); the earlier ones stay posted.
-          result.status = "TIMEOUT";
-          break;
+          timeouts[customerId] = (timeouts[customerId] ?? 0) + 1;
+          if (timeouts[customerId] < 2) {
+            // M1: the first timeout ends the call. The customer is NOT set aside (a re-call resumes it); the earlier
+            // ones stay posted.
+            result.status = "TIMEOUT";
+            break;
+          }
+          // R-2517 P2: the second timeout in a row sets this customer aside so the ones after it can post.
+          reasons[customerId] = "TIMEOUT";
+        } else {
+          reasons[customerId] = f.code;
         }
         failed.add(customerId);
+        result.notPosted.push({
+          customerId,
+          code: "FAILED",
+          reason: reasons[customerId],
+          message: f.message,
+        });
       }
       tried += 1;
       continue;
@@ -503,15 +552,55 @@ export async function postOpeningChunk(
         code: out.code,
         message: "Held when re-checked live; nothing was posted for this customer.",
       });
+      reasons[customerId] = out.code;
       failed.add(customerId);
+      result.notPosted.push({
+        customerId,
+        code: out.code,
+        message: "Held when re-checked live.",
+      });
     } else if (out.kind === "WROTE") {
       result.customersPosted += 1;
       result.invoicesPosted += out.invoices;
       result.creditsPosted += out.credits;
+      postedIds.push(customerId);
     }
   }
-  result.runState = { failedCustomerIds: [...failed] };
-  result.customersRemaining = todo.length - tried;
+  result.runState = { failedCustomerIds: [...failed], failedReasons: reasons, timeouts };
+  result.customersRemaining = todo.filter(
+    (c) => !failed.has(c.customerId as string) && !postedIds.includes(c.customerId as string),
+  ).length;
   if (result.status !== "TIMEOUT") result.status = result.customersRemaining > 0 ? "MORE" : "DONE";
+  // R-2518 B1: one audit row per call that posted anything, naming THIS call's actor, the acknowledgements it applied
+  // (those of the customers it posted) and its status.
+  if (postedIds.length > 0) {
+    try {
+      await deps.prisma.tenantTransaction(async (tx: any) => {
+        await writeAuditEvent(tx, {
+          tenantId: input.tenantId,
+          action: "import.opening-posted",
+          entity: { type: "tenant", id: input.tenantId },
+          actor: input.actor,
+          before: null,
+          after: {
+            batchId: plan.batchId,
+            cutoverDate: plan.cutoverDate,
+            acknowledgedCustomerIds: acknowledged.filter((id) => postedIds.includes(id)),
+            customerIds: postedIds,
+            invoicesPosted: result.invoicesPosted,
+            creditsPosted: result.creditsPosted,
+            status: result.status,
+          },
+          refs: [],
+        });
+      }, OPENING_POST_TX_OPTIONS);
+    } catch (err: any) {
+      result.failures.push({
+        customerId: "",
+        code: "AUDIT_ROW_FAILED",
+        message: String(err?.message ?? err).slice(0, 300),
+      });
+    }
+  }
   return result;
 }
