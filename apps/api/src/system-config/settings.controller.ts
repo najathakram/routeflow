@@ -42,6 +42,7 @@ import { requestAuditActor } from "../audit/request-actor";
 import {
   NAV_LAYOUT_CONFIG_KEY,
   parseNavLayoutSettings,
+  readPreviousNavLayout,
   writeNavLayout,
 } from "./nav-layout-settings";
 
@@ -905,11 +906,24 @@ export class SettingsController {
       );
     }
     // W-1499 S1: the one writer (shape check, store, one audit row with before and after; a reset is its own action).
-    return writeNavLayout({ svc: this.svc, auditLog: this.prisma.auditLog }, dto, {
+    return writeNavLayout({ svc: this.svc, db: this.prisma }, dto, {
       tenantId,
       userId: user?.sub ?? null,
       impersonatedBy: user?.impersonatedBy ?? null,
     });
+  }
+
+  /** IF-7a 7a-2: the layout before the latest save, for "Undo last change". Same TENANT_ADMIN role check as the save. */
+  @Get("nav-layout/previous")
+  @Roles(UserRole.TENANT_ADMIN)
+  async getPreviousNavLayout() {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) {
+      throw new ForbiddenException(
+        "The sidebar layout is saved per business; no business is selected",
+      );
+    }
+    return readPreviousNavLayout({ svc: this.svc, db: this.prisma }, tenantId);
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ────────────────────────────────
