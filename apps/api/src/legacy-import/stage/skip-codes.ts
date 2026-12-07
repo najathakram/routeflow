@@ -62,6 +62,8 @@ export const OWN_ISSUE_CODES: readonly string[] = [
   "CUSTOMER_CONFLICT",
   "DOCUMENT_DATE_CONFLICT",
   "MISSING_DATE",
+  "DATE_ORDER",
+  "DATE_ORDER_CONFLICT",
   "VOIDED_NOT_ADDED",
 ];
 
