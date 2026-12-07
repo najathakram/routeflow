@@ -212,3 +212,93 @@ test("waitFor {role,name} uses getByRole and the visible match", async () => {
   assert.equal(r.failed, 0);
   assert.deepEqual(calls[0].arg, { r: "dialog", o: { name: "Edit" } });
 });
+
+// A page that records its listeners; goto fires the scripted events, as the browser would.
+const evPage = (events) => {
+  const h = {};
+  return {
+    on: (n, f) => (h[n] = f),
+    goto: async (u) => {
+      if (u === "/x") for (const e of events) h[e.t]?.(e.ev);
+    },
+    screenshot: async () => {},
+    getByLabel: () => ({ fill: async () => {} }),
+    getByPlaceholder: () => ({ fill: async () => {} }),
+    getByRole: () => ({ click: async () => {} }),
+    waitForURL: async () => {},
+  };
+};
+const resp = (method, status, p = "/api/v1/products/barcode/123") => ({
+  t: "response",
+  ev: {
+    status: () => status,
+    url: () => `http://localhost:3000${p}`,
+    request: () => ({ method: () => method }),
+  },
+});
+const cons = (p = "/api/v1/products/barcode/123") => ({
+  t: "console",
+  ev: {
+    type: () => "error",
+    text: () => "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    location: () => ({ url: `http://localhost:3000${p}` }),
+  },
+});
+const expRun = async (
+  events,
+  expect = [{ method: "GET", path: "/api/v1/products/barcode/", status: 404 }],
+) => {
+  const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+  delete process.env.BETA_LOGIN_TENANT;
+  const ch = {
+    launch: async () => ({
+      close: async () => {},
+      newContext: async () => ({ close: async () => {}, newPage: async () => evPage(events) }),
+    }),
+  };
+  const r = await run(
+    {
+      rows: [{ name: "r", path: "/x", steps: [], expect }],
+      outDir,
+      baseUrl: "http://localhost:3001",
+      slug: "e2e-routeflow",
+      user: USER,
+      pass: PASS,
+    },
+    { chromium: ch },
+  );
+  const lines = readFileSync(path.join(outDir, "flow.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  return { r, last: lines.at(-1), lines };
+};
+test("expect: the matching 404 and its console line are not recorded, in either event order", async () => {
+  for (const evs of [
+    [resp("GET", 404), cons()],
+    [cons(), resp("GET", 404)],
+  ]) {
+    const { r, last } = await expRun(evs);
+    assert.equal(r.failed, 0);
+    assert.deepEqual(last.failedRequests, []);
+    assert.deepEqual(last.consoleErrors, []);
+  }
+});
+test("expect: the same path at 500, another path's 404 and another method are still recorded", async () => {
+  for (const evs of [
+    [resp("GET", 404), resp("GET", 500)],
+    [resp("GET", 404), resp("GET", 404, "/api/v1/orders/9"), cons("/api/v1/orders/9")],
+    [resp("GET", 404), resp("POST", 404)],
+  ]) {
+    const { last } = await expRun(evs);
+    assert.equal(last.failedRequests.length, 1, JSON.stringify(last));
+  }
+  const { last } = await expRun([resp("GET", 404), cons(), cons("/api/v1/orders/9")]);
+  assert.equal(last.consoleErrors.length, 1);
+});
+test("expect: a declared response that never arrives fails the row with a clear message", async () => {
+  const { r, last } = await expRun([resp("GET", 200)]);
+  assert.ok(r.failed > 0);
+  assert.equal(last.ok, false);
+  assert.match(last.error, /expected GET \/api\/v1\/products\/barcode\/ 404 never arrived/);
+});
