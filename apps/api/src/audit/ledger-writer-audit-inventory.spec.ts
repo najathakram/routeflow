@@ -64,25 +64,16 @@ const NOT_LEDGER_EVENTS: Record<string, [number, string]> = {
 
 /** Today's ledger writers with no v1 audit envelope (some write a legacy auditLog row). Shrink-only. */
 const UNAUDITED: Record<string, [number, string]> = {
-  // W-1504 PR2 (PC) adds the audit row and removes this entry
-  "src/inventory/inventory.service.ts": [
-    9,
-    "recordAdjustment (applyStockMovements, ~:553) is the stock adjust; replayProduct stockMovement.create is the cost correction",
-  ],
   // Its tenant-reset payment deletes have no ledger audit row (its writeAuditEvent calls are settings audits)
   "src/system-config/settings.controller.ts": [
     7,
-    "payment/invoicePayment.deleteMany: tenant data reset",
+    "tenant data reset: deleteMany on payment, invoicePayment, creditNote, orderCreditNote, billPayment, vendorBill and vendorBillItem",
   ],
   "src/credit-notes/sourced-credit-guard.ts": [
     1,
     "creditNote.updateMany: sourced-credit guard flag",
   ],
   "src/invoices/kept-invoice-lines.ts": [1, "creditNoteItem.updateMany: kept-line relink"],
-  "src/import/import.service.ts": [
-    4,
-    "invoicePayment.create/deleteMany: bulk import and re-import",
-  ],
   "src/orders/orders.service.ts": [2, "payment/invoicePayment.deleteMany: order delete teardown"],
   "src/payment-requests/connect-charge-review.service.ts": [
     1,
@@ -90,7 +81,7 @@ const UNAUDITED: Record<string, [number, string]> = {
   ],
   "src/returns/inline-returns.service.ts": [
     3,
-    "orderCreditNote.create/deleteMany: inline return link",
+    "orderCreditNote.create/deleteMany: inline return link; applyStockMovements (~:2126) restocks the return",
   ],
   "src/returns/return-undo.ts": [1, "orderCreditNote.deleteMany: return undo link"],
   "src/inventory/stock-movements.ts": [
@@ -98,10 +89,6 @@ const UNAUDITED: Record<string, [number, string]> = {
     "applyStockMovements itself: the shared stock-movement writer (createManyAndReturn)",
   ],
   "src/inventory/b562-repair/d2-runner.ts": [1, "calls applyD2InTx (d2-repair cost-basis writer)"],
-  "src/import/inventory-import.ts": [
-    1,
-    "inventory import: stock movements via applyStockMovements",
-  ],
   "src/orders/order-stock.ts": [
     2,
     "order stock settle/decrement: stock movements via applyStockMovements",
@@ -113,7 +100,7 @@ const UNAUDITED: Record<string, [number, string]> = {
   "src/products/pack-intro-apply.ts": [1, "pack intro: stock movements via applyStockMovements"],
   "src/products/products.service.ts": [
     1,
-    "product stock opening/adjust: stock movements via applyStockMovements",
+    "importFromZoho: the opening PURCHASE stock movement via applyStockMovements",
   ],
   "src/returns/returns-restock.util.ts": [
     1,
@@ -286,9 +273,8 @@ describe("ledger writers write an audit row (W-1504 PR3)", () => {
       ]),
     );
     expect(helperHome.get("applyStockMovements")).toBe("src/inventory/stock-movements.ts");
-    expect(wrapperNames).not.toEqual(
-      expect.arrayContaining(["roundMoneyOrNull", "lockCheckBounceInTx"]),
-    );
+    expect(wrapperNames).not.toContain("roundMoneyOrNull");
+    expect(wrapperNames).not.toContain("lockCheckBounceInTx");
   });
 
   it("every writer not on a list calls writeAuditEvent or a wrapper", () => {
