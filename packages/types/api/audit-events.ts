@@ -198,6 +198,8 @@ export const AUDIT_EVENT_REGISTRY = {
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
     ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
+    // IF-3c PR 24a: one row per opening-balance post run, with the acknowledged customers; the run's own entity is the business.
+    ["import.opening-posted", "none", "Opening balances posted", { entityType: "tenant" }],
     // W-1504 PR-5b: W-1499 S1 (#4660) writes these two itself, never-throw as built (SA-Q2); registered so the reader
     // renders them. Same stored strings, same entity type.
     ["settings.navLayout.update", "none", "Sidebar layout changed"],
