@@ -3,6 +3,7 @@
  * that compares what the file says with what would be staged, per customer and overall, per sign, to the cent. Pure: no
  * database. Synthetic `acme` rows only.
  */
+import type { StageIssueInput } from "../stage/stage-types";
 import { csvCell } from "../testing/synthetic-sales-file";
 import { readOpenItems } from "./open-items-profile";
 import { reconcileOpenItems } from "./open-items-reconcile";
@@ -290,7 +291,7 @@ describe("W-1437 PR-1: open items, last line without a newline", () => {
 
 // W-1437 PR-5 (decision rows :80, :210): C7 duplicate check, S1 Total rows, S2 unnumbered payments.
 describe("W-1437 PR-5: opening parse", () => {
-  const codes = (r: { issues: { code: string }[] }, code: string) =>
+  const codes = (r: { issues: StageIssueInput[] }, code: string): StageIssueInput[] =>
     r.issues.filter((i) => i.code === code);
 
   it("one number with a debit and a credit is two rows", async () => {
@@ -382,6 +383,8 @@ describe("W-1437 PR-5: opening parse", () => {
   });
 
   describe("a blank-number payment is held with a release", () => {
+    const PAY_TEXT =
+      "This payment of 25.00 from Acme Foods dated 3/25/2026 has no reference number, so it is held. Give it a reference number in QuickBooks and upload the file again.";
     const pay = (date = "3/25/2026", amount = "-25.00") => ["Acme Foods", "", date, "", amount, ""];
 
     it("is an ERROR issue that asks for a reference, never staged and never given a key", async () => {
@@ -391,7 +394,7 @@ describe("W-1437 PR-5: opening parse", () => {
       const held = codes(r, "OPEN_ITEM_UNNUMBERED_PAYMENT");
       expect(held).toHaveLength(1);
       expect(held[0]).toMatchObject({ severity: "ERROR" });
-      expect(held[0]!.message).toMatch(/reference/i);
+      expect(held[0]!.message).toBe(PAY_TEXT);
       expect(held[0]!.message).toContain("Acme Foods");
       expect(r.sourceRows.map((s) => s.balance)).toEqual([-25]);
     });
@@ -408,6 +411,82 @@ describe("W-1437 PR-5: opening parse", () => {
       const r = await read([pay("3/25/2026", "25.00")]);
       expect(codes(r, "BLANK_DOCUMENT_NUMBER")).toHaveLength(1);
       expect(codes(r, "OPEN_ITEM_UNNUMBERED_PAYMENT")).toEqual([]);
+    });
+
+    it("a payment dated after the cutover day carries the same text", async () => {
+      const r = await read([pay("12/25/2026")]);
+      const held = codes(r, "OPEN_ITEM_UNNUMBERED_PAYMENT");
+      expect(held).toHaveLength(1);
+      expect(held[0]!.message).toBe(PAY_TEXT.replace("3/25/2026", "12/25/2026"));
+    });
+
+    it("the occurrence key reads the calendar day, so 03/25/2026 and 3/25/2026 are one group of two", async () => {
+      const r = await read([pay("03/25/2026"), pay("3/25/2026"), pay("3/26/2026")]);
+      const keys = codes(r, "OPEN_ITEM_UNNUMBERED_PAYMENT").map((h) => h.sourceDocKey!);
+      expect(keys).toHaveLength(3);
+      const [a, b, c] = keys.map((k) => k.split("|"));
+      expect(a!.slice(0, -1)).toEqual(b!.slice(0, -1));
+      expect([a!.at(-1), b!.at(-1)]).toEqual(["1", "2"]);
+      expect(a!.slice(0, -1)).not.toEqual(c!.slice(0, -1));
+      expect(a!.join("|")).toContain("2026-03-25");
+    });
+  });
+
+  describe("what is a Total row (decision :47, lead ruling)", () => {
+    it("a customer named Total ... with a date is data: held and still on the source side", async () => {
+      const r = await read([["Total Acme Payments", "", "3/25/2026", "", "-25.00", ""]]);
+      expect(codes(r, "OPEN_ITEM_UNNUMBERED_PAYMENT")).toHaveLength(1);
+      expect(codes(r, "OPEN_ITEM_TOTAL_MISMATCH")).toEqual([]);
+      expect(r.sourceRows.map((s) => s.balance)).toEqual([-25]);
+    });
+
+    it("a Total row whose section was never opened above is data, as on master", async () => {
+      const r = await read([
+        ["Acme Foods", "1001", "9/15/2026", "", "75.00", ""],
+        ["Total Acme Market", "", "", "", "75.00", ""],
+      ]);
+      expect(codes(r, "BLANK_DOCUMENT_NUMBER")).toHaveLength(1);
+      expect(r.sourceRows.map((s) => s.balance)).toEqual([75, 75]);
+    });
+
+    it("a second Total for a section already closed is data", async () => {
+      const r = await read([
+        ["Acme Foods", "1001", "9/15/2026", "", "75.00", ""],
+        ["Total Acme Foods", "", "", "", "75.00", ""],
+        ["Total Acme Foods", "", "", "", "75.00", ""],
+      ]);
+      expect(r.sourceRows.map((s) => s.balance)).toEqual([75, 75]);
+      expect(codes(r, "BLANK_DOCUMENT_NUMBER")).toHaveLength(1);
+    });
+
+    it("Total Acme Foods adds up the Parent:Job rows under it, with no false 0.00", async () => {
+      const rows = (t: string) => [
+        ["Acme Foods:Job 1", "1001", "9/15/2026", "", "30.00", ""],
+        ["Acme Foods:Job 2", "1002", "9/16/2026", "", "20.00", ""],
+        ["Acme Foods", "1003", "9/17/2026", "", "5.00", ""],
+        ["Acme Market", "1004", "9/17/2026", "", "7.00", ""],
+        ["Total Acme Foods", "", "", "", t, ""],
+      ];
+      const ok = await read(rows("55.00"));
+      expect(ok.issues.map((i) => i.code)).not.toContain("OPEN_ITEM_TOTAL_MISMATCH");
+      expect(ok.issues.map((i) => i.code)).not.toContain("OPEN_ITEM_TOTAL_UNMATCHED");
+      const bad = await read(rows("56.00"));
+      const mm = codes(bad, "OPEN_ITEM_TOTAL_MISMATCH");
+      expect(mm).toHaveLength(1);
+      expect(mm[0]!.message).toContain("55.00");
+      expect(bad.sourceRows).toHaveLength(4);
+    });
+
+    it("a section the rows cannot be matched to is skipped with a WARNING, never an ERROR", async () => {
+      const r = await read([
+        ["Acme Foods", "", "", "", "", ""],
+        ["Total Acme Foods", "", "", "", "10.00", ""],
+      ]);
+      expect(codes(r, "OPEN_ITEM_TOTAL_MISMATCH")).toEqual([]);
+      const w = codes(r, "OPEN_ITEM_TOTAL_UNMATCHED");
+      expect(w).toHaveLength(1);
+      expect(w[0]).toMatchObject({ severity: "WARNING" });
+      expect(r.sourceRows).toEqual([]);
     });
   });
 });

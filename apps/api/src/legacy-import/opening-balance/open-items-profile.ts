@@ -1,3 +1,4 @@
+import { fromCents, roundMoney } from "@routeflow/pricing";
 import { normaliseDocNumber } from "../adapters/sign-class";
 import { normalizeCustomerName } from "../bind/customer-score";
 import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
@@ -5,6 +6,7 @@ import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode
 import { LegacyParseError } from "../parse/legacy-issue";
 import { dateOrderQuestion, parseDate, type DateOrder } from "../parse/parse-date";
 import { parseMoney } from "../parse/parse-money";
+import { signedCents } from "./open-items-reconcile";
 import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
 
 /** IF-3a: the issue codes the open-items profile and its stage add. Free text in the table, a closed list here. */
@@ -24,6 +26,8 @@ export const OPEN_ITEM_ISSUE_CODES = {
   CANDIDATE_EXACT: "CANDIDATE_EXACT",
   /** A report's own Total row did not equal the rows it totals: the Total is a checksum, never data. */
   OPEN_ITEM_TOTAL_MISMATCH: "OPEN_ITEM_TOTAL_MISMATCH",
+  /** A Total row whose section holds no rows to check it against: skipped, never an error. */
+  OPEN_ITEM_TOTAL_UNMATCHED: "OPEN_ITEM_TOTAL_UNMATCHED",
   /** A payment (a negative balance) with a blank Num: held, never keyed; staff type a reference to release it. */
   OPEN_ITEM_UNNUMBERED_PAYMENT: "OPEN_ITEM_UNNUMBERED_PAYMENT",
   /** A re-upload changed a staged item: the new content replaces it. */
@@ -96,9 +100,11 @@ export async function readOpenItems(
   const read: OpenItem[] = [];
   const order = opts.dateOrder ?? OPEN_ITEMS_DATE_ORDER;
   const dateCells: string[] = [];
-  // S1: the file's own rows summed in whole cents, per customer and overall, for a report's Total rows to be checked against.
-  const sumByCustomer = new Map<string, number>();
+  // S1: the file's own rows summed in whole cents, per open section (a customer and each Parent: of it) and overall, for a
+  // report's Total rows to be checked against. A section closes when its Total row is read.
+  const sections = new Map<string, { cents: number; rows: number }>();
   let sumAll = 0;
+  let anyRow = false;
   const unnumbered = new Map<string, number>();
   const err = (
     severity: "ERROR" | "WARNING",
@@ -156,51 +162,79 @@ export async function readOpenItems(
       const customer = cell("customer");
       const number = cell("number");
       const bal = parseMoney(cell("balance"));
-      // S1: a report's "Total" / "Total <customer>" row has no number. It is a checksum over the rows above it, never source.
-      const totalOf = !number ? /^total(?:\s+(.*))?$/i.exec(customer) : null;
-      if (totalOf) {
-        const cell0 = cell("balance");
-        if (cell0 !== "" && !bal.ok) {
+      // S1: a Total row is exactly "Total <X>" (X a section opened by a row above and not yet closed) or "Total" after rows,
+      // with no number, no date and no transaction id. Anything else is data, as on master. It is a checksum, never source.
+      const label = /^total(?:\s+(.*\S))?$/i.exec(customer);
+      const segs = (name: string) => name.split(":").map((x) => normalizeCustomerName(x));
+      const sectionKey = label?.[1] ? segs(label[1]).join(":") : null;
+      const isTotal =
+        !!label &&
+        !number &&
+        cell("date") === "" &&
+        cell("txnId") === "" &&
+        (sectionKey === null ? anyRow : sections.has(sectionKey));
+      if (isTotal) {
+        const stated = cell("balance") === "" ? null : bal;
+        const open =
+          sectionKey === null ? { cents: sumAll, rows: anyRow ? 1 : 0 } : sections.get(sectionKey)!;
+        if (stated === null) {
+          // a Total with no figure checks nothing
+        } else if (!stated.ok) {
           err(
             "ERROR",
             OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_MISMATCH,
-            `The ${customer} row could not be read as a total (${bal.reason}).`,
+            `The ${customer} row could not be read as a total (${stated.reason}).`,
             at,
           );
-        } else if (bal.ok) {
-          const name = (totalOf[1] ?? "").trim();
-          const rows = name ? (sumByCustomer.get(normalizeCustomerName(name)) ?? 0) : sumAll;
-          const stated = Math.round(bal.value * 100);
-          if (stated !== rows) {
-            err(
-              "ERROR",
-              OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_MISMATCH,
-              `The ${customer} row says ${bal.value.toFixed(2)}, but the rows above it add up to ${(rows / 100).toFixed(2)}. The file may be missing rows or damaged.`,
-              at,
-            );
-          }
+        } else if (open.rows === 0 && stated.value !== 0) {
+          err(
+            "WARNING",
+            OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_UNMATCHED,
+            `The ${customer} row could not be checked: no rows of the file belong to it.`,
+            at,
+          );
+        } else if (signedCents(stated.value) !== open.cents) {
+          err(
+            "ERROR",
+            OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_MISMATCH,
+            `The ${customer} row says ${roundMoney(stated.value).toFixed(2)}, but the rows above it add up to ${roundMoney(fromCents(open.cents)).toFixed(2)}. The file may be missing rows or damaged.`,
+            at,
+          );
         }
+        if (sectionKey === null) {
+          sumAll = 0;
+          anyRow = false;
+        } else sections.delete(sectionKey);
         continue;
       }
       // R-793 F1: a non-zero balance is money the file states, so the source side counts it before any hold below.
-      if (bal.ok && bal.value !== 0) {
-        out.sourceRows.push({ customer, balance: bal.value });
-        const cents = Math.round(bal.value * 100);
-        const k = normalizeCustomerName(customer);
-        sumByCustomer.set(k, (sumByCustomer.get(k) ?? 0) + cents);
-        sumAll += cents;
+      const cs = customer ? segs(customer) : [];
+      const hasMoney = bal.ok && bal.value !== 0;
+      if (hasMoney) out.sourceRows.push({ customer, balance: bal.value });
+      if (customer || hasMoney) anyRow = true;
+      if (hasMoney) sumAll += signedCents(bal.value);
+      for (let n = 1; n <= cs.length; n++) {
+        const k = cs.slice(0, n).join(":");
+        const e = sections.get(k) ?? { cents: 0, rows: 0 };
+        if (hasMoney) {
+          e.cents += signedCents(bal.value);
+          e.rows += 1;
+        }
+        sections.set(k, e);
       }
       if (!number && customer && bal.ok && bal.value < 0) {
         // S2: an unapplied payment with a blank Num never gets an invented key. It is held as an issue row; the key names the
         // occurrence, so two same-day same-amount payments are two rows and are never merged.
         const dateCell = cell("date");
-        const same = `${normalizeCustomerName(customer)}|${dateCell}|${bal.value.toFixed(2)}`;
+        // the key reads the calendar day (ISO), so 03/25/2026 and 3/25/2026 are one group; the ordinal counts the group
+        const day = readCalendarDay(dateCell, order) ?? `unread:${dateCell}`;
+        const same = `${normalizeCustomerName(customer)}|${day}|${signedCents(bal.value)}`;
         const n = (unnumbered.get(same) ?? 0) + 1;
         unnumbered.set(same, n);
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_UNNUMBERED_PAYMENT,
-          `A payment of ${(-bal.value).toFixed(2)} from ${customer} dated ${dateCell || "(no date)"} has no number, so it was held. Type a reference for it to release it.`,
+          `This payment of ${roundMoney(-bal.value).toFixed(2)} from ${customer} dated ${dateCell || "(no date)"} has no reference number, so it is held. Give it a reference number in QuickBooks and upload the file again.`,
           at,
           `unnumbered:${same}|${n}`,
         );
@@ -309,8 +343,9 @@ export async function readOpenItems(
   const question = dateOrderQuestion(OPEN_ITEMS_DATE_ORDER, dateCells, opts.dateOrder);
   if (question) throw new LegacyParseError(question.code, question.message);
 
-  // C7: one document number is one document per sign and customer. A debit and a credit under one customer are two rows;
-  // one number under two customers, or one sign twice for a customer, holds every row of the number it touches.
+  // C7: one document number is one document per sign and customer. A debit and a credit under one customer are two rows.
+  // One number under two customers holds every row of that number. Under one customer, a sign that repeats holds only its
+  // own repeated rows; the other sign still reads.
   const seen = new Map<string, OpenItem[]>();
   for (const i of read) {
     const k = normaliseDocNumber(i.number);
