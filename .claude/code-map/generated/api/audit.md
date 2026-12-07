@@ -16,3 +16,4 @@
 - `apps/api/src/audit/audit.service.ts`: `interface CreateAuditLogDto`, `AuditService{log(dto)}`
 - `apps/api/src/audit/dto/audit-history-query.dto.ts`: `AuditHistoryQueryDto`, `AuditActivityQueryDto`
 - `apps/api/src/audit/request-actor.ts`: `type AuditActor`, `requestAuditActor()`, `auditActorOf(user, via)`, `auditIdentity(sub, role, impersonatedBy)`
+- `apps/api/src/audit/stock-ledger-fields.ts`: `qty3(v)`, `stockLedgerFields(m)`
