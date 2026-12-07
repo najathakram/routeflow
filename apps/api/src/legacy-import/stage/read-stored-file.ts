@@ -1,4 +1,5 @@
 import { readSalesFile, type SalesFileResult } from "../adapters/read-sales-file";
+import type { DateOrder } from "../parse/parse-date";
 import { readWithEncodingFallback } from "../parse/decode-bytes";
 import type { LegacySource } from "../parse/decode-stream";
 
@@ -15,9 +16,10 @@ export interface StoredFileRead {
  */
 export async function readStoredSalesFile(
   open: () => Promise<LegacySource>,
+  opts: { dateOrder?: DateOrder } = {},
 ): Promise<StoredFileRead> {
   const { value, encoding, issues } = await readWithEncodingFallback(open, (source, enc) =>
-    readSalesFile(source, { encoding: enc }),
+    readSalesFile(source, { encoding: enc, dateOrder: opts.dateOrder }),
   );
   return { read: { ...value, issues: [...issues, ...value.issues] }, encoding };
 }
