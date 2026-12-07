@@ -250,8 +250,11 @@ describe("finalizeInvoiceFirstSale", () => {
   });
 
   describe("the draft's own invoices at finalize (W-1806: one clock, restamped before the send)", () => {
-    const FAKE = ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"];
-    const clockAt = (iso: string) => jest.useFakeTimers({ now: new Date(iso), doNotFake: FAKE });
+    const clockAt = (iso: string) =>
+      jest.useFakeTimers({
+        now: new Date(iso),
+        doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],
+      });
     const saved = new Date("2026-12-07T00:00:00Z"); // the day the draft was saved: its invoice was issued on it
     const draft = (extra: Record<string, unknown> = {}) => ({
       id: "inv-1",
