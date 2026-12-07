@@ -114,10 +114,13 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
   });
 
   it("T16 two documents with one key and different content in one batch: both held, neither stored", async () => {
-    const b = await h.seedBatch(A);
-    await stage(A, b, [acmeRow("3001", "Acme Foods", "3/1/2025", "Widget", "1", "10.00", "10.00")]);
+    // R-2573: the guarded delete keeps rows while another live batch holds a deferring issue, and the shared
+    // business A carries one (the DOCUMENT_CHANGED case above), so this case runs in a business of its own
+    const T = await h.tenant(`w${Math.random().toString(36).slice(2, 8)}`);
+    const b = await h.seedBatch(T);
+    await stage(T, b, [acmeRow("3001", "Acme Foods", "3/1/2025", "Widget", "1", "10.00", "10.00")]);
     expect(await docsIn(b)).toBe(1);
-    const second = await stage(A, b, [
+    const second = await stage(T, b, [
       acmeRow("3001", "Acme Foods", "3/1/2025", "Widget", "1", "11.00", "11.00"),
     ]);
     expect(await docsIn(b)).toBe(0);
@@ -137,17 +140,20 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
   });
 
   it("re-running a file (a stalled job) replaces its own rows: same row set, no duplicates, no stale issues", async () => {
-    const b = await h.seedBatch(A);
-    const fileId = await h.seedFile(A, b);
+    // R-2573: the guarded delete keeps rows while another live batch holds a deferring issue, and the shared
+    // business A carries one (the DOCUMENT_CHANGED case above), so this case runs in a business of its own
+    const T = await h.tenant(`w${Math.random().toString(36).slice(2, 8)}`);
+    const b = await h.seedBatch(T);
+    const fileId = await h.seedFile(T, b);
     const read = await readRows([
       ...twoDocs(),
       acmeRow("1003", "", "1/7/2025", "Widget", "1", "5.00", "5.00"),
     ]);
-    const input = stageInput({ tenantId: A, batchId: b, fileId }, read);
-    await h.as(A, () => writer.stageFile(input));
+    const input = stageInput({ tenantId: T, batchId: b, fileId }, read);
+    await h.as(T, () => writer.stageFile(input));
     const first = [await docsIn(b), await linesIn(b)];
     const issues1 = await issueCount(b);
-    await h.as(A, () => writer.stageFile(input));
+    await h.as(T, () => writer.stageFile(input));
     expect([await docsIn(b), await linesIn(b)]).toEqual(first);
     expect(await issueCount(b)).toBe(issues1);
     expect(issues1).toBeGreaterThan(0); // the blank-customer document is held with a row error

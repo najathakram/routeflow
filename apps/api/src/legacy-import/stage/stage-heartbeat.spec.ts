@@ -18,6 +18,9 @@ function harness(stageFile: jest.Mock) {
     legacyImportFile: { updateMany: jest.fn(async () => ({ count: 1 })) },
     legacyImportBatch: { updateMany: jest.fn(async () => ({ count: 1 })) },
     legacySalesDocument: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    // the guarded delete (R-2573) takes the business lock and looks for another batch's deferring issue
+    legacyImportIssue: { findFirst: jest.fn(async () => null) },
+    $executeRaw: jest.fn(async () => 0),
   };
   const prisma = {
     getTenantId: () => "t-a",

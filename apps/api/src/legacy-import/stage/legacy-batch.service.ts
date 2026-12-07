@@ -25,7 +25,7 @@ import { summarizeBatchFiles } from "./stage-summary";
 import { STAGE_ISSUE_CODES, type FileSummary } from "./stage-types";
 import { dateOnly } from "./stage-rows";
 import { issueCsvHeaderLine, issueCsvLine } from "./issues-csv";
-import { documentKeptForOthers, nothingPosted } from "./batch-removal";
+import { deleteStagedRowsGuarded, documentKeptForOthers, nothingPosted } from "./batch-removal";
 
 const dead: LegacyImportBatchStatus[] = [...DEAD_BATCH_STATUSES];
 
@@ -460,8 +460,11 @@ export class LegacyBatchService {
         select: { storageKey: true },
       });
       for (const f of files) if (f.storageKey) keys.push(f.storageKey);
-      await tx.legacySalesDocument.deleteMany({ where: { batchId } });
-      await tx.legacyImportIssue.deleteMany({ where: { batchId } });
+      if (
+        !(await deleteStagedRowsGuarded(tx, tenantId, { batchId }, { batchId }, { issues: true }))
+      ) {
+        throw wrongState("This import changed while it was being removed. Try again.");
+      }
       await tx.legacyImportFile.updateMany({ where: { batchId }, data: { storageKey: null } });
       return true;
     });

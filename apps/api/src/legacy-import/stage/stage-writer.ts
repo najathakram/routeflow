@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { advisoryXactLock } from "../../common/db-locks";
-import { documentKeptForOthers } from "./batch-removal";
+import { deleteStagedRowsGuarded } from "./batch-removal";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
 import { describeChange, documentLinesTotal } from "./document-hash";
@@ -107,8 +107,8 @@ export class StageWriter {
         select: { id: true },
       });
       if (!file) throw refused();
-      await tx.legacyImportIssue.deleteMany({ where: { fileId: at.fileId } });
-      await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
+      // a re-run clears this file's earlier rows, unless another live batch skipped documents for them (then they stay)
+      await deleteStagedRowsGuarded(tx, at.tenantId, at, { fileId: at.fileId }, { issues: true });
       await this.writeIssues(
         tx,
         at,
@@ -240,9 +240,7 @@ export class StageWriter {
       // file still reads as failed (the issue below), but a document is never taken from a batch that depends on it.
       await advisoryXactLock(tx, "legacy-import-file", `opening-items:${at.tenantId}`);
       await this.touch(tx, at, heartbeat);
-      if (!(await documentKeptForOthers(tx, at.tenantId, at.batchId))) {
-        await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
-      }
+      await deleteStagedRowsGuarded(tx, at.tenantId, at, { fileId: at.fileId });
       await this.writeIssues(tx, at, [
         {
           fileId: at.fileId,
@@ -350,9 +348,15 @@ export class StageWriter {
 
     const opening = await this.openingItemsOfOtherSources(tx, at, chunk);
     // This chunk is about to skip a document another batch may hold: do it under the business lock (see `storeChunk`).
+    const sameBatchConflict = chunk.some((d) => {
+      const st = existingByKey.get(d.sourceKey);
+      return st?.batchId === at.batchId && st.contentHash !== toDocumentRow(d, at).contentHash;
+    });
     if (
       !locked &&
-      (opening.size > 0 || existingRows.some((r: { batchId: string }) => r.batchId !== at.batchId))
+      (opening.size > 0 ||
+        sameBatchConflict ||
+        existingRows.some((r: { batchId: string }) => r.batchId !== at.batchId))
     ) {
       throw new ChunkNeedsLock();
     }
@@ -408,7 +412,7 @@ export class StageWriter {
       } else if (staged.batchId === at.batchId) {
         // one key, two contents, one batch: neither can be trusted. The staged one goes and both are held.
         // eslint-disable-next-line no-await-in-loop
-        await tx.legacySalesDocument.deleteMany({ where: { id: staged.id } });
+        await deleteStagedRowsGuarded(tx, at.tenantId, at, { id: staged.id });
         outcome.held += 1;
         const message = `Two files of this import carry document ${d.docNumber} with different content. Neither was stored.`;
         issues.push(

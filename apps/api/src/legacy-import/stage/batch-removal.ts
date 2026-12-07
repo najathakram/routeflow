@@ -3,6 +3,7 @@ import {
   OPENING_POSTED_ENTITY_TYPES,
   OPENING_POSTED_SOURCE,
 } from "../post/opening-marker";
+import { advisoryXactLock } from "../../common/db-locks";
 import { DEAD_BATCH_STATUSES } from "./stage-constants";
 import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
 
@@ -123,4 +124,28 @@ export async function documentKeptForOthers(
     })),
     documents: skipped.map((d) => numberOf(d.sourceDocKey as string)),
   };
+}
+
+/** Which staged rows a delete takes: a whole batch, one file, or one document. */
+export type StagedScope = { batchId: string } | { fileId: string } | { id: string };
+
+/**
+ * THE ONE place legacy staged rows are deleted (R-2573; `legacy-delete.pin.spec.ts` fails on any other `deleteMany` of
+ * them). It takes the business `opening-items` lock, then applies the tenant-wide defer check for the batch `owner`: when
+ * another live batch holds a defer-class issue the rows are KEPT and false is returned (the caller's status change still
+ * happens, so a failed file or batch still reads failed). `issues` also deletes the scope's issues (a batch or file scope).
+ * Returns true when it deleted.
+ */
+export async function deleteStagedRowsGuarded(
+  tx: any,
+  tenantId: string,
+  owner: { batchId: string },
+  scope: StagedScope,
+  what: { issues?: boolean } = {},
+): Promise<boolean> {
+  await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
+  if (await documentKeptForOthers(tx, tenantId, owner.batchId)) return false;
+  await tx.legacySalesDocument.deleteMany({ where: scope });
+  if (what.issues && !("id" in scope)) await tx.legacyImportIssue.deleteMany({ where: scope });
+  return true;
 }

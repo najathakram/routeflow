@@ -12,6 +12,7 @@ import { acmeRow, readRows, stageInput } from "../testing/stage-fixtures";
 import { csvCell } from "../testing/synthetic-sales-file";
 import { OpeningItemsService } from "../opening-balance/opening-items.service";
 import { LegacyBatchService } from "./legacy-batch.service";
+import { StageRunner } from "./stage-runner";
 import { StageWriter } from "./stage-writer";
 
 const HEADERS = ["Customer", "Number", "Date", "Due Date", "Open Balance", "Original Amount"];
@@ -179,6 +180,54 @@ describeDb(
       expect(outcome.failed).toBe(true);
       expect(await rowsOf(T, "untyped+:7001")).toBe(1);
       expect(await issueCodes(A)).toContain("DOCUMENT_STAGED_CONCURRENTLY");
+    });
+
+    it("finish(FAILED): a failed batch keeps the rows another live batch skipped for, and still reads FAILED", async () => {
+      const T = await h.tenant("k");
+      const A = await history(T, row("8001"));
+      await history(T, row("8001")); // C: DUPLICATE_DOCUMENT against A
+      await h.as(T, () =>
+        h.svc.tenantTransaction((tx: any) =>
+          tx.legacyImportBatch.updateMany({ where: { id: A }, data: { status: "PARSING" } }),
+        ),
+      );
+      await h.as(T, () =>
+        (new StageRunner(h.svc, {} as any, writer) as any).finish(A, "FAILED", {}),
+      );
+      expect(
+        (await h.prisma.legacyImportBatch.findUniqueOrThrow({ where: { id: A } })).status,
+      ).toBe("FAILED");
+      expect(await rowsOf(T, "untyped+:8001")).toBe(1);
+    });
+
+    it("stageFile re-run: clearing the file's earlier rows keeps those another live batch skipped for", async () => {
+      const T = await h.tenant("l");
+      const A = await history(T, row("9001"));
+      await history(T, row("9001")); // C: DUPLICATE_DOCUMENT against A
+      const fileId = (await h.prisma.legacyImportFile.findFirstOrThrow({ where: { batchId: A } }))
+        .id;
+      await h.as(T, () =>
+        writer.stageFile(
+          stageInput({ tenantId: T, batchId: A, fileId }, { documents: [], issues: [] }),
+        ),
+      );
+      expect(await rowsOf(T, "untyped+:9001")).toBe(1);
+    });
+
+    it("same-batch DUPLICATE_KEY_CONFLICT: the staged copy another live batch skipped for is kept", async () => {
+      const T = await h.tenant("m");
+      const A = await history(T, row("9101"));
+      await history(T, row("9101")); // C: DUPLICATE_DOCUMENT against A
+      const fileId = (await h.prisma.legacyImportFile.findFirstOrThrow({ where: { batchId: A } }))
+        .id;
+      // A's second file carries 9101 with other content: the conflict deletes the staged copy unless a batch depends on it
+      const file2 = await h.seedFile(T, A);
+      const read2 = await readRows(row("9101", "6.00", "12.00"));
+      await h.as(T, () =>
+        writer.stageFile(stageInput({ tenantId: T, batchId: A, fileId: file2 }, read2)),
+      );
+      void fileId;
+      expect(await rowsOf(T, "untyped+:9101")).toBe(1);
     });
 
     it("a removal of a batch no one skipped for still goes through (the allow-list does not over-refuse)", async () => {
