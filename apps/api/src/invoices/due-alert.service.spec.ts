@@ -63,7 +63,7 @@ function make(
             data.tenants ?? [
               {
                 id: "t1",
-                config: { timezone: "America/New_York", businessName: "Acme Wholesale" },
+                config: { businessName: "Acme Wholesale" },
               },
             ],
           ),
@@ -71,6 +71,11 @@ function make(
       }),
     ),
     forTenant: jest.fn(() => tdb),
+    // the ONE zone reader (tenantTimeZone): the tenant's own config row, read per tenant
+    getTenantId: jest.fn(() => null),
+    tenantConfig: {
+      findUnique: jest.fn().mockResolvedValue({ timezone: "America/New_York" }),
+    },
   } as any;
   const tenantCtx = { run: jest.fn((_id: string, fn: () => unknown) => fn()) } as any;
   const policies = { resolve: jest.fn().mockResolvedValue(data.preset ?? "standard") } as any;
@@ -227,8 +232,8 @@ describe("DueAlertService", () => {
   it("one tenant failing never stops the next tenant", async () => {
     const { svc, email, policies } = make({
       tenants: [
-        { id: "t1", config: { timezone: "America/New_York", businessName: "Acme" } },
-        { id: "t2", config: { timezone: "America/New_York", businessName: "Acme Two" } },
+        { id: "t1", config: { businessName: "Acme" } },
+        { id: "t2", config: { businessName: "Acme Two" } },
       ],
     });
     policies.resolve.mockRejectedValueOnce(new Error("boom"));

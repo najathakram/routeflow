@@ -49,11 +49,11 @@ export function buildInvoiceDueDigestEmail(params: {
       )
       .join("") +
     (overflow > 0
-      ? `<tr><td colspan="4" style="padding:8px 12px;font-size:13px;color:#9ca3af;font-style:italic;">...and ${overflow} more</td></tr>`
+      ? `<tr><td colspan="4" style="padding:8px 12px;font-size:13px;color:#9ca3af;font-style:italic;">...and ${escapeHtml(String(overflow))} more</td></tr>`
       : "");
   const bodyHtml = `
           <p style="margin:0 0 24px;font-size:15px;color:#374151;">
-            ${params.rows.length} unpaid invoice${params.rows.length === 1 ? " is" : "s are"} coming due or late today:
+            ${escapeHtml(String(params.rows.length))} unpaid invoice${params.rows.length === 1 ? " is" : "s are"} coming due or late today:
           </p>
           <table width="100%" cellpadding="0" cellspacing="0">${rowsHtml}</table>
           <p style="margin:24px 0 0;font-size:13px;color:#9ca3af;">

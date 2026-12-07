@@ -3,7 +3,7 @@ import { CronExpression } from "@nestjs/schedule";
 import { LeaderCron } from "../common/cron-lock";
 import { tenantTodayDay } from "../common/calendar-date";
 import { sellerDisplayName } from "../common/seller-display-name";
-import { TENANT_ZONE_SELECT, zoneFromConfig } from "../common/tenant-time-zone";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { localHourOf } from "../billing/dunning-time";
 import { EmailService } from "../email/email.service";
 import { PolicyService } from "../policy/policy.service";
@@ -52,7 +52,7 @@ export class DueAlertService {
     const tenants = await this.prisma.forSystem("due alerts: cross-tenant scan", (db) =>
       db.tenant.findMany({
         where: { deletedAt: null, status: { notIn: [...RECORD_KEEPING_EXCLUDED_STATUSES] } },
-        select: { id: true, config: { select: { ...TENANT_ZONE_SELECT, businessName: true } } },
+        select: { id: true, config: { select: { businessName: true } } },
       }),
     );
     for (const t of tenants) {
@@ -69,10 +69,11 @@ export class DueAlertService {
 
   private async processTenant(
     tenantId: string,
-    config: { timezone?: string | null; businessName: string | null } | null,
+    config: { businessName: string | null } | null,
     now: Date,
   ): Promise<void> {
-    const { zone } = zoneFromConfig(config, { tenantId });
+    // the ONE zone reader, per tenant inside its own context (SA-738r), never the raw config column
+    const zone = await tenantTimeZone(this.prisma, { tenantId });
     if (localHourOf(now, zone) !== DIGEST_LOCAL_HOUR) return;
 
     const preset: unknown = await this.policies.resolve(tenantId, "invoicing.dueAlertOffsets");
