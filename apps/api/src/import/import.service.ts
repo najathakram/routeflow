@@ -134,6 +134,7 @@ import {
   type ImportRestrictedLine,
 } from "./import-restriction-marker";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { INVOICE_BALANCE_KEYS, INVOICE_STATUS_KEY } from "./invoice-status-keys";
 import { refuseQuickBooksSalesFile } from "./quickbooks-shape-guard";
 import { packCostAbovePieceCount, withImportPackReading } from "./import-pack-reading";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
@@ -246,7 +247,7 @@ function readInvoiceMoney(invoiceRows: Record<string, string>[]): InvoiceMoney {
   const subtotal = read(first, ["SubTotal", "Sub Total"], 0);
   const discount = read(first, ["Entity Discount Amount", "Discount Amount"], 0);
   const shippingFee = read(first, ["Shipping Charge"], 0);
-  const balanceDue = read(first, ["Balance Due", "Balance", "Outstanding Amount"], NaN);
+  const balanceDue = read(first, [...INVOICE_BALANCE_KEYS], NaN);
   const lines: Map<
     Record<string, string>,
     { unitPrice: number; discount: number; itemTotal: number | null }
@@ -1251,7 +1252,7 @@ export class ImportService {
     restrictedLines: ImportRestrictedLine[];
   }> {
     const rows = this.parseCsv(buffer);
-    refuseQuickBooksSalesFile(buffer); // B1405: a QuickBooks sales file would post history as open balances
+    refuseQuickBooksSalesFile(buffer, rows); // B1405: a QuickBooks sales file would post history as open balances
     let imported = 0,
       updated = 0,
       skipped = 0;
@@ -1483,7 +1484,7 @@ export class ImportService {
 
       // Determine status using Zoho's "Balance Due" field, which is more reliable
       // than the status label (Zoho may show "Overdue" for invoices paid in cash outside the system)
-      const zohoStatus = this.mapInvoiceStatus(first["Invoice Status"]);
+      const zohoStatus = this.mapInvoiceStatus(first[INVOICE_STATUS_KEY]);
       const balanceDue = money.balanceDue;
 
       let status: InvoiceStatus;

@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { parse } from "csv-parse/sync";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { INVOICE_BALANCE_KEYS, INVOICE_STATUS_KEY } from "./invoice-status-keys";
 import { looksLikeQuickBooksSalesExport } from "../legacy-import/adapters/qb-sales-signature";
 
 export const QUICKBOOKS_FILE_MESSAGE =
@@ -38,9 +39,35 @@ export function looksLikeQuickBooksSalesFile(headers: readonly string[]): boolea
   return looksLikeQuickBooksSalesExport(cleaned);
 }
 
+const filled = (v: unknown): boolean => String(v ?? "").trim() !== "";
+
+/**
+ * True only when importInvoices will READ a status or a balance from every invoice (its own keys, exact case, a
+ * non-blank cell on the invoice's first row). A column the importer ignores, or a blank one, never exempts a file.
+ * The bare "Balance" key is left out on purpose: QuickBooks reports carry a running balance under that name, and
+ * the importer would take it for a balance due.
+ */
+function importerReadsStatus(rows: readonly Record<string, unknown>[]): boolean {
+  const keys = [INVOICE_STATUS_KEY, ...INVOICE_BALANCE_KEYS.filter((k) => k !== "Balance")];
+  const seen = new Set<string>();
+  let groups = 0;
+  for (const row of rows) {
+    const id = String(row["Invoice ID"] ?? "").trim() || String(row["Invoice Number"] ?? "").trim();
+    if (!id || seen.has(id)) continue; // the importer groups by this id and reads the first row
+    seen.add(id);
+    groups++;
+    if (!keys.some((k) => filled(row[k]))) return false;
+  }
+  return groups > 0;
+}
+
 /** Throws the coded 400 before any write when the file's header row is a QuickBooks sales-export header. */
-export function refuseQuickBooksSalesFile(buffer: Buffer): void {
+export function refuseQuickBooksSalesFile(
+  buffer: Buffer,
+  rows: readonly Record<string, unknown>[],
+): void {
   if (!looksLikeQuickBooksSalesFile(readHeaderRecord(buffer))) return;
+  if (importerReadsStatus(rows)) return;
   throw new BadRequestException({
     code: API_ERROR_CODES.IMPORT_QUICKBOOKS_FILE,
     message: QUICKBOOKS_FILE_MESSAGE,

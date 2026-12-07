@@ -202,6 +202,53 @@ describe("ImportService.importInvoices: a QuickBooks-shaped file is refused (B14
     expect(res.imported).toBe(1);
   });
 
+  // R-2510: only what the importer actually reads exempts a file; QuickBooks' own money-column names still count.
+  const withCols = (extra: Record<string, string>, rename: Record<string, string> = {}) => {
+    const headers = [...base.map((h) => rename[h] ?? h), ...Object.keys(extra)];
+    const cell = (h: string) =>
+      extra[h] ?? CELL[Object.keys(rename).find((k) => rename[k] === h) ?? h] ?? "";
+    return salesCsv([headers.map(cell)], { headers });
+  };
+  const refusedCases: [string, () => Buffer][] = [
+    ["a Status column the importer ignores", () => withCols({ Status: "Paid" })],
+    ["a lower-case balance due column", () => withCols({ "balance due": "0.00" })],
+    ["a Balance column with blank cells", () => withCols({ Balance: "" })],
+    ["a QuickBooks running Balance column", () => withCols({ Balance: "10.00" })],
+    ["a lower-case invoice status column", () => withCols({ "invoice status": "Paid" })],
+    ["a blank Invoice Status column", () => withCols({ "Invoice Status": "" })],
+    ["Sales Price instead of Item Price", () => withCols({}, { "Item Price": "Sales Price" })],
+    ["Rate instead of Item Price", () => withCols({}, { "Item Price": "Rate" })],
+    ["Amount instead of Total", () => withCols({}, { Total: "Amount" })],
+    ["Qty instead of Quantity", () => withCols({}, { Quantity: "Qty" })],
+  ];
+  it.each(refusedCases)("a QuickBooks file with %s is still refused", async (_n, mk) => {
+    await expect(service.importInvoices(mk(), "user-1")).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(writes()).toBe(0);
+  });
+
+  it("a file with a non-blank Invoice Status or Balance Due on every invoice still imports", async () => {
+    for (const extra of [{ "Invoice Status": "Paid" }, { "Balance Due": "0.00" }]) {
+      const res: any = await service.importInvoices(withCols(extra), "user-1");
+      expect(res.imported).toBe(1);
+    }
+  });
+
+  it("a title row above the header and a semicolon file write nothing (pinned, not guarded)", async () => {
+    const title = Buffer.from(
+      ["Acme Foods,,,,,,,,", ...base.map(() => "")].join(String.fromCharCode(10)),
+    );
+    const semi = Buffer.from(
+      [base.join(";"), base.map((h) => CELL[h] ?? "").join(";")].join(String.fromCharCode(10)),
+    );
+    for (const f of [title, semi]) {
+      const res: any = await service.importInvoices(f, "user-1");
+      expect(res.imported).toBe(0);
+    }
+    expect(writes()).toBe(0);
+  });
+
   it("a RouteFlow-shaped invoice CSV still imports", async () => {
     const res: any = await service.importInvoices(
       Buffer.from(
