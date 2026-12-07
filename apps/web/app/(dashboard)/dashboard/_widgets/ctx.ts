@@ -17,6 +17,10 @@ export interface DashboardWidgetCtx {
   capsLoading: boolean;
   shippingAccount: boolean;
   reserveShipSlots: boolean;
+  // key figures that share a data source with a panel: the same gate as that panel (tileState), hidden when false
+  showRevenueFigure: boolean;
+  showOverdueFigure: boolean;
+  showLowStockFigure: boolean;
   // stat cards
   ordersLoading: boolean;
   activeOrders: number | null;
