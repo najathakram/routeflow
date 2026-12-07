@@ -3,58 +3,50 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import { StalePaymentLinkNotice } from "./StalePaymentLinkNotice";
 
 let mockQuery = "";
-let mockSub: Record<string, unknown> | undefined;
-let mockDue: Record<string, unknown> | undefined;
-let dueEnabled: boolean | undefined;
-jest.mock("@/lib/api/billing", () => ({ useSubscription: () => ({ data: mockSub }) }));
-jest.mock("@/lib/api/payment-due", () => ({
-  usePaymentDue: (o?: { enabled?: boolean }) => {
-    dueEnabled = o?.enabled;
-    return { data: mockDue };
+let mockStatus: { state: string } | undefined;
+let statusEnabled: boolean | undefined;
+jest.mock("@/lib/api/billing", () => ({
+  useBillingStatus: (o?: { enabled?: boolean }) => {
+    statusEnabled = o?.enabled;
+    return { data: mockStatus };
   },
 }));
 jest.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(mockQuery) }));
 
 const PAID_UP = "You're all paid up. Nothing is due right now.";
+// the real server shape (BillingStatusView): state, amount, dueOn, action
+const status = (state: string) => ({ state, amount: null, dueOn: null, action: null });
 
 describe("StalePaymentLinkNotice (W-1812)", () => {
   beforeEach(() => {
     mockQuery = "from=payment-notice";
-    mockSub = { billingState: "current", pastDueInvoiceId: null };
-    mockDue = { due: false, cardNeeded: false, amountCents: 0 };
-    dueEnabled = undefined;
+    mockStatus = status("paid_up");
+    statusEnabled = undefined;
   });
 
-  it("says all paid up when the notice link is opened and nothing is due", () => {
+  it("says all paid up when the notice link is opened and the server says paid_up", () => {
     renderWithProviders(<StalePaymentLinkNotice />);
     expect(screen.getByRole("status")).toHaveTextContent(PAID_UP);
   });
 
-  it("says nothing without from=payment-notice, and does not read the payment-due view", () => {
+  it("says nothing without from=payment-notice, and does not read the status", () => {
     mockQuery = "";
     renderWithProviders(<StalePaymentLinkNotice />);
-    expect(screen.queryByRole("status")).toBeNull();
-    expect(dueEnabled).toBe(false);
+    expect(screen.queryByText(PAID_UP)).toBeNull();
+    expect(statusEnabled).toBe(false);
   });
 
-  it.each([
-    ["a payment is due", { due: true, cardNeeded: false, amountCents: 5000 }, undefined],
-    ["a card is needed", { due: false, cardNeeded: true, amountCents: 0 }, undefined],
-    ["the read has not answered", undefined, undefined],
-    [
-      "a subscription invoice is past due",
-      undefined,
-      { billingState: "overdue", pastDueInvoiceId: "in_1" },
-    ],
-    [
-      "a payment is still processing",
-      { due: false, cardNeeded: false },
-      { billingState: "processing", paymentProcessing: true },
-    ],
-  ])("says nothing while %s", (_n, due, sub) => {
-    mockDue = due as typeof mockDue;
-    if (sub) mockSub = sub;
-    if (!due && !sub) mockDue = undefined;
+  it.each(["due", "failed", "read_only", "processing", "trial", "trial_ended", "none"])(
+    "says nothing while the server state is %s",
+    (state) => {
+      mockStatus = status(state);
+      renderWithProviders(<StalePaymentLinkNotice />);
+      expect(screen.queryByText(PAID_UP)).toBeNull();
+    },
+  );
+
+  it("says nothing while the status has not answered", () => {
+    mockStatus = undefined;
     renderWithProviders(<StalePaymentLinkNotice />);
     expect(screen.queryByText(PAID_UP)).toBeNull();
   });

@@ -3,26 +3,18 @@
 import * as React from "react";
 import { CheckCircle2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useSubscription } from "@/lib/api/billing";
-import { usePaymentDue } from "@/lib/api/payment-due";
+import { useBillingStatus } from "@/lib/api/billing";
 
 /**
  * W-1812: the payment email's "Pay now" link carries `?from=payment-notice`. Opened after the bill is already paid, the
- * Billing page would show nothing; this is the one calm line. It needs BOTH server reads to say nothing is owed (the
- * payment-due read and the subscription's own state: no past-due invoice, not processing); an unanswered read stays quiet.
+ * Billing page would show nothing; this is the one calm line. The SERVER decides "paid up" (`GET /billing/status`,
+ * billing-status.ts, state `paid_up`); this component never rebuilds that rule from the raw reads. No answer, or any
+ * other state, says nothing.
  */
 export function StalePaymentLinkNotice() {
   const fromNotice = useSearchParams()?.get("from") === "payment-notice";
-  const { data: due } = usePaymentDue({ enabled: fromNotice });
-  const { data: sub } = useSubscription();
-  const clear =
-    fromNotice &&
-    due?.due === false &&
-    due.cardNeeded === false &&
-    sub?.billingState === "current" &&
-    !sub.pastDueInvoiceId &&
-    sub.paymentProcessing !== true;
-  if (!clear) return null;
+  const { data } = useBillingStatus({ enabled: fromNotice });
+  if (!fromNotice || data?.state !== "paid_up") return null;
   return (
     <div
       role="status"
