@@ -24,6 +24,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { awaitBlockedWrite } from "../common/testing/await-blocked-write";
+import { waitUntilBlocked } from "../common/testing/blocked-wait";
 import { InvoicesService } from "./invoices.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -152,9 +153,13 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
   type Seed = Awaited<ReturnType<typeof seed>>;
 
   /** The holder voids `invoiceId` (lock + write, uncommitted); `writers` start and must all block; then it commits. */
-  async function voidWhile(invoiceId: string, writers: Array<() => Promise<unknown>>) {
+  async function voidWhile(
+    invoiceId: string,
+    writers: Array<() => Promise<unknown>>,
+    alsoLock: string = invoiceId,
+  ) {
     await holder.query("BEGIN");
-    await holder.query(`SELECT id FROM "Invoice" WHERE id = $1 FOR UPDATE`, [invoiceId]);
+    await holder.query(`SELECT id FROM "Invoice" WHERE id = $1 FOR UPDATE`, [alsoLock]);
     await holder.query(`UPDATE "Invoice" SET status = 'VOID', "updatedAt" = now() WHERE id = $1`, [
       invoiceId,
     ]);
@@ -164,6 +169,7 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
     return Promise.all(running);
   }
 
+  /** The invoice as the database holds it: status and EVERY payment row, voided ones included. */
   const state = async (id: string) => {
     const inv = await prisma.invoice.findUniqueOrThrow({
       where: { id },
@@ -171,13 +177,17 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
     });
     return {
       status: inv.status as string,
-      live: inv.payments
-        .filter((p) => p.status !== "VOID")
-        .map((p) => `${p.method} ${Number(p.amount)}`),
+      rows: inv.payments.map((p) => `${p.method} ${Number(p.amount)} ${p.status}`).sort(),
     };
   };
+  const bodyOf = (o: Outcome) => (o.ok ? undefined : o.e?.getResponse?.());
+  const NOT_PAYABLE_VOID = { code: "INVOICE_NOT_PAYABLE", reason: "VOID" };
 
-  const pay = (s: Seed, rows: Array<{ invoiceId: string; amount: number }>, hand = false) =>
+  const pay = (
+    s: Seed,
+    rows: Array<{ invoiceId: string; amount: number }>,
+    hand?: { principal: unknown; scope: string[] },
+  ) =>
     tenantCtx.run(s.tenantId, () =>
       invoices.recordStandalonePayment(
         {
@@ -186,12 +196,12 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
           method: "CASH",
           status: "PAID",
           allocations: hand ? rows.map((r) => ({ ...r, handSet: true })) : rows,
-          ...(hand ? { scopeInvoiceIds: rows.map((r) => r.invoiceId) } : {}),
+          ...(hand ? { scopeInvoiceIds: hand.scope } : {}),
         } as any,
         {
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
-          ...(hand ? { handSplit: { principal: s.principal, mode: "live" as const } } : {}),
+          ...(hand ? { handSplit: { principal: hand.principal, mode: "live" as const } } : {}),
         } as any,
       ),
     );
@@ -206,8 +216,9 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
         ]),
     ]);
     expect(statusOf(out)).toBe(400);
-    expect(await state(s.a)).toEqual({ status: "SENT", live: [] });
-    expect(await state(s.b)).toEqual({ status: "VOID", live: [] });
+    expect(bodyOf(out)).toMatchObject(NOT_PAYABLE_VOID);
+    expect(await state(s.a)).toEqual({ status: "SENT", rows: [] });
+    expect(await state(s.b)).toEqual({ status: "VOID", rows: [] });
   });
 
   it("P1 control: nothing interleaves, the same payment lands $60 on A and $40 on B", async () => {
@@ -216,26 +227,31 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
       { invoiceId: s.a, amount: 60 },
       { invoiceId: s.b, amount: 40 },
     ]);
-    expect((await state(s.a)).live).toEqual(["CASH 60"]);
-    expect((await state(s.b)).live).toEqual(["CASH 40"]);
+    expect((await state(s.a)).rows).toEqual(["CASH 60 PAID"]);
+    expect((await state(s.b)).rows).toEqual(["CASH 40 PAID"]);
   });
 
-  it("P2 memo apply vs void: the void commits first, the queued apply is refused, the memo is untouched", async () => {
-    const s = await seed("p2");
-    const cn = await prisma.creditNote.create({
+  async function memoFor(s: Seed, suffix: string) {
+    return prisma.creditNote.create({
       data: {
         tenantId: s.tenantId,
         customerId: s.customerId,
-        creditNoteNumber: `CN-W1505-${RUN}-${seq}`,
+        creditNoteNumber: `CN-W1505-${RUN}-${seq}${suffix}`,
         amount: 40,
         status: "ISSUED",
       },
     });
+  }
+
+  it("P2 memo apply vs void: the void commits first, the queued apply is refused, the memo is untouched", async () => {
+    const s = await seed("p2");
+    const cn = await memoFor(s, "");
     const [out] = await voidWhile(s.a, [
       () => tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(cn.id, s.a, 40)),
     ]);
     expect(statusOf(out)).toBe(400);
-    expect(await state(s.a)).toEqual({ status: "VOID", live: [] });
+    expect(bodyOf(out)).toMatchObject({ code: "CREDIT_NOTE_INVOICE_NOT_APPLICABLE" });
+    expect(await state(s.a)).toEqual({ status: "VOID", rows: [] });
     const after = await prisma.creditNote.findUniqueOrThrow({ where: { id: cn.id } });
     expect({ used: Number(after.amountUsed), status: after.status }).toEqual({
       used: 0,
@@ -243,17 +259,9 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
     });
   });
 
-  it("P2 both queued behind a held lock: apply and void serialize, and the memo's amountUsed always equals the live credit rows", async () => {
+  it("P2 both queued behind a held lock: in either order the void succeeds, the invoice ends VOID and no credit stays on it", async () => {
     const s = await seed("p2q");
-    const cn = await prisma.creditNote.create({
-      data: {
-        tenantId: s.tenantId,
-        customerId: s.customerId,
-        creditNoteNumber: `CN-W1505-${RUN}-${seq}q`,
-        amount: 40,
-        status: "ISSUED",
-      },
-    });
+    const cn = await memoFor(s, "q");
     // The holder only holds the lock (no write); both writers queue behind it and run in whatever order Postgres grants.
     await holder.query("BEGIN");
     await holder.query(`SELECT id FROM "Invoice" WHERE id = $1 FOR UPDATE`, [s.a]);
@@ -263,13 +271,17 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
     const voiding = settle(
       tenantCtx.run(s.tenantId, () => invoices.voidInvoice(s.a, s.principal, undefined)),
     );
-    await awaitBlockedWrite(
-      obs,
-      Promise.race([apply, voiding]).then(() => undefined),
-    );
+    // Both must be waiting on the holder before it lets go, or the race did not happen.
+    const blocked = await waitUntilBlocked(obs, { atLeast: 2, timeoutMs: 60_000 });
+    expect(blocked.length).toBeGreaterThanOrEqual(2);
     await holder.query("COMMIT");
-    await Promise.all([apply, voiding]);
+    const [applied, voided] = await Promise.all([apply, voiding]);
 
+    expect(voided.ok).toBe(true);
+    if (!applied.ok) {
+      expect(statusOf(applied)).toBe(400);
+      expect(bodyOf(applied)).toMatchObject({ code: "CREDIT_NOTE_INVOICE_NOT_APPLICABLE" });
+    }
     const inv = await prisma.invoice.findUniqueOrThrow({
       where: { id: s.a },
       include: { payments: true },
@@ -278,26 +290,49 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
     const liveCredit = inv.payments
       .filter((p) => p.method === "CREDIT_NOTE" && p.status !== "VOID")
       .reduce((t, p) => t + Number(p.amount), 0);
-    // Whichever order won: a credit never stays booked against a VOID invoice, and the memo agrees with its rows.
-    expect(Number(memo.amountUsed)).toBe(liveCredit);
-    if (inv.status === "VOID") expect(liveCredit).toBe(0);
+    expect(inv.status).toBe("VOID");
+    expect(liveCredit).toBe(0);
+    expect(Number(memo.amountUsed)).toBe(0);
   });
 
-  it("P3 hand-split vs void: B voided while a staff hand-split of $70 / $30 over A and B waits, nothing is written", async () => {
+  // P3: the hand-split check runs AFTER the row status check, so the voided invoice must be one the list does NOT name
+  // but the scope does: A (older, in scope) is voided while a hand list pays only B. The plan the check compares with
+  // is read under the lock, so it must see A gone. Without that void the same list differs from the plan (A first).
+  const handList = (s: Seed) => ({
+    rows: [{ invoiceId: s.b, amount: 60 }],
+    scope: [s.a, s.b],
+  });
+  const driverOf = (s: Seed) => ({ sub: s.principal.sub, role: "DRIVER", tenantId: s.tenantId });
+
+  it("P3 control: a person without the hand-split grant, no void: the list skips the older A and is refused 403, nothing written", async () => {
+    const s = await seed("p3c");
+    const { rows, scope } = handList(s);
+    const out = await settle(pay(s, rows, { principal: driverOf(s), scope }));
+    expect(statusOf(out)).toBe(403);
+    expect(bodyOf(out)).toMatchObject({ code: "HAND_ALLOCATION_NOT_ALLOWED" });
+    expect(await state(s.a)).toEqual({ status: "SENT", rows: [] });
+    expect(await state(s.b)).toEqual({ status: "SENT", rows: [] });
+  });
+
+  it("P3 control: a person with the grant, no void: the hand-split writes $60 on B", async () => {
+    const s = await seed("p3g");
+    const { rows, scope } = handList(s);
+    await pay(s, rows, { principal: s.principal, scope });
+    expect(await state(s.a)).toEqual({ status: "SENT", rows: [] });
+    expect((await state(s.b)).rows).toEqual(["CASH 60 PAID"]);
+  });
+
+  it("P3 hand-split vs void: A voided while the same hand-split waits, the check reads the plan under the lock (A gone) and writes $60 on B only", async () => {
     const s = await seed("p3");
-    const [out] = await voidWhile(s.b, [
-      () =>
-        pay(
-          s,
-          [
-            { invoiceId: s.a, amount: 70 },
-            { invoiceId: s.b, amount: 30 },
-          ],
-          true,
-        ),
-    ]);
-    expect(statusOf(out)).toBe(400);
-    expect(await state(s.a)).toEqual({ status: "SENT", live: [] });
-    expect(await state(s.b)).toEqual({ status: "VOID", live: [] });
+    const { rows, scope } = handList(s);
+    // The writer locks only the invoices its list names (B), so the holder also holds B: the writer queues on B while A is voided.
+    const [out] = await voidWhile(
+      s.a,
+      [() => pay(s, rows, { principal: driverOf(s), scope })],
+      s.b,
+    );
+    expect(out.ok).toBe(true);
+    expect(await state(s.a)).toEqual({ status: "VOID", rows: [] });
+    expect((await state(s.b)).rows).toEqual(["CASH 60 PAID"]);
   });
 });
