@@ -54,3 +54,14 @@ export function invoiceEditHint(reason: string | null | undefined, status: strin
     return "This invoice covers only part of its order. Give credit instead.";
   return invoiceEditRefusalCopy(reason);
 }
+
+/** W-1761: the visible line under a disabled Void item (so it reads on touch too); undefined while Void is on. */
+export function voidMenuHint(
+  canVoid: boolean,
+  status: string,
+  readOnlyGate: { readOnly: boolean; line?: string | null },
+): string | undefined {
+  if (!canVoid) return voidDisabledReason(status) ?? undefined;
+  if (readOnlyGate.readOnly) return readOnlyGate.line ?? "This workspace is read-only.";
+  return undefined;
+}
