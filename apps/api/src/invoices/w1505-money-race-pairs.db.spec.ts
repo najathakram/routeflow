@@ -45,7 +45,7 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
   let creditNotes: CreditNotesService;
   let invoices: InvoicesService;
   let holder: Client; // holds the invoice lock and writes the void, as the void's own first statements do
-  let obs: Client; // watches pg_blocking_pids
+  let obs: Client; // the blocked-wait probe connection
   const tenantIds: string[] = [];
   let seq = 0;
 
