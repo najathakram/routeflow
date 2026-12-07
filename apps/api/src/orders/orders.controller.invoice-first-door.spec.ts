@@ -154,21 +154,21 @@ describe("OrdersController: the invoice-first door (7b)", () => {
   });
 
   it("finalizeSell: needs the Idempotency-Key, then finalizes under it with the ack from the body", async () => {
-    await expect(controller.finalizeSell({}, billing, undefined)).rejects.toMatchObject({
+    await expect(controller.finalizeSell(undefined, billing, {})).rejects.toMatchObject({
       status: 400,
     });
     const ack = {
       warningHash: "h",
       restrictionOverrides: [{ lineKey: "l:1", reason: "Licensed buyer" }],
     };
-    const res = await controller.finalizeSell(ack, billing, " k1 ");
+    const res = await controller.finalizeSell(" k1 ", billing, ack);
     expect(res).toMatchObject({ id: "inv-1" });
     expect(finalizeInvoiceFirstSale).toHaveBeenCalledWith(expect.anything(), billing, "k1", ack);
   });
 
   it("finalizeSell: a billing operator is refused 403 while invoice-first is off", async () => {
     led = false;
-    await expect(controller.finalizeSell({}, billing, "k1")).rejects.toMatchObject({ status: 403 });
+    await expect(controller.finalizeSell("k1", billing, {})).rejects.toMatchObject({ status: 403 });
     expect(finalizeInvoiceFirstSale).not.toHaveBeenCalled();
   });
 });

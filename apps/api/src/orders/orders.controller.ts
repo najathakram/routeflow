@@ -559,9 +559,9 @@ export class OrdersController {
   @Roles(UserRole.OPERATOR)
   @ApiHeader({ name: "Idempotency-Key", required: true })
   async finalizeSell(
-    @Body() ack: RestrictionAckDto,
+    @Headers("Idempotency-Key") rawIdempotencyKey: string | undefined,
     @CurrentUser() user: JwtPayload,
-    @Headers("Idempotency-Key") rawIdempotencyKey?: string,
+    @Body() ack: RestrictionAckDto,
   ) {
     const key = requireIdempotencyKey(rawIdempotencyKey, "finalize a sale");
     await assertInvoiceFirstSaleDoor(this.saleDoor(), user);
