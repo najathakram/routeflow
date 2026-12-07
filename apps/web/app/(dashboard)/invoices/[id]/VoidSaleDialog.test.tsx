@@ -224,11 +224,18 @@ describe("VoidSaleDialog", () => {
   });
 
   it.each([
-    "INVOICE_VOID_SALE_NOT_A_SALE",
-    "INVOICE_SALE_HAS_SIBLINGS",
-    "INVOICE_ALREADY_WRITTEN_OFF",
-  ])("%s shows its own fixed copy", async (code) => {
+    [
+      "INVOICE_VOID_SALE_NOT_A_SALE",
+      "This invoice can't be voided as a sale. Open its order to see why, or use Void invoice if it has no order.",
+    ],
+    [
+      "INVOICE_SALE_HAS_SIBLINGS",
+      "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
+    ],
+    ["INVOICE_ALREADY_WRITTEN_OFF", "This invoice is written off, so it can't be changed."],
+  ])("%s shows its own fixed copy", async (code, copy) => {
     const alert = await attempt(refusal(409, { code, message: "Raw server sentence here." }));
+    expect(alert).toHaveTextContent(copy);
     expect(alert).not.toHaveTextContent(PAYMENTS);
     expect(alert).not.toHaveTextContent(GENERIC);
     expect(alert).not.toHaveTextContent("Raw server sentence here.");
