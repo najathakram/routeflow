@@ -80,18 +80,23 @@ export function resolveSaleDelivery(
   return { deliveredNow, deliveredAt, requestedDeliveryDate };
 }
 
-/** IF-1S.7 7b: a draft sale (`asDraft`) is never delivered on the spot: 400, the code POST /orders gives a DRAFT with immediateDelivery. */
-function assertDraftNotDelivered(asDraft: boolean | undefined, deliveredNow: boolean): void {
-  if (asDraft && deliveredNow)
+/**
+ * A draft is never delivered on the spot: 400 ORDER_DRAFT_CANNOT_DELIVER_NOW, refused before anything is written. ONE owner
+ * (R-2413/R-2414): POST /orders (SA-1158, a DRAFT with immediateDelivery) and the draft sale (IF-1S.7 7b, asDraft with
+ * deliveredNow) both call it.
+ */
+export function assertDraftNotDelivered(isDraft: boolean | undefined, deliveredNow: boolean): void {
+  if (isDraft && deliveredNow)
     throw new BadRequestException({
       code: API_ERROR_CODES.ORDER_DRAFT_CANNOT_DELIVER_NOW,
-      message:
-        "A draft sale can't be delivered on the spot. Finalize it, or ring it as a normal sale.",
+      message: "A draft can't be delivered on the spot. Finish the draft first, then deliver it.",
     });
 }
 
 /** The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first). */
-export function oldestFirst<T extends { createdAt?: Date | string }>(invoices: T[]): T[] {
+export function oldestFirst<T extends { createdAt?: Date | string | null }>(
+  invoices: readonly T[],
+): T[] {
   return [...invoices].sort((a, b) => +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0));
 }
 

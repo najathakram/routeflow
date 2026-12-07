@@ -28,6 +28,7 @@ import { assertQtyNotBelowDelivered, isLiveDeliveredLine } from "./delivered-lin
 import { OrderStatus, type Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { saleOrderChangedConflict } from "./sale-replay-guard";
 import type { PrismaService } from "../prisma/prisma.service";
 
 const EPS = 0.0005;
@@ -321,21 +322,15 @@ export async function markSaleDelivered(
   from?: OrderStatus,
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
-    if (from) {
-      const claimed = await tx.order.updateMany({
-        where: { id: orderId, status: from },
-        data: { status: OrderStatus.DELIVERED, deliveredAt },
-      });
-      if (claimed.count === 0)
-        throw new ConflictException({
-          code: API_ERROR_CODES.COUNTER_SALE_ORDER_CHANGED,
-          message: "This sale's order was changed after it was created",
-        });
-    } else {
+    // ONE status write (SA-1134 R-1): with `from` it is a compare-and-set, and no row matching is Prisma's P2025 (B1095).
+    try {
       await tx.order.update({
-        where: { id: orderId },
+        where: { id: orderId, ...(from ? { status: from } : {}) },
         data: { status: OrderStatus.DELIVERED, deliveredAt },
       });
+    } catch (e) {
+      if (!from || (e as { code?: string } | null)?.code !== "P2025") throw e;
+      throw saleOrderChangedConflict();
     }
     await stampDeliveredInFull(tx, orderId, "entry");
   });
