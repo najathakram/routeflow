@@ -1,5 +1,6 @@
 import { POLICY_REGISTRY } from "../policy/policy-registry";
 import { buildStatementView, statementGroupingOf, StatementViewService } from "./statement-view";
+import { summarizeReceivables } from "@routeflow/pricing";
 import { readReceivables } from "../receivables/receivables-reader";
 
 jest.mock("../receivables/receivables-reader", () => ({ readReceivables: jest.fn() }));
@@ -94,18 +95,39 @@ describe("buildStatementView", () => {
     expect(aging.sections[0].key).not.toBe("partly_paid");
   });
 
-  it("an activity period puts an older open invoice in open_before, with its window", async () => {
-    read.mockResolvedValue({ rows: [row()], summary: {} });
+  it("an activity statement is refused with a coded 400 before any read (until PR-A2)", async () => {
+    await expect(
+      buildStatementView(
+        { db: {} as any, tenantContext: ctx },
+        {
+          ...base,
+          opts: { kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" },
+          grouping: "status",
+        },
+      ),
+    ).rejects.toMatchObject({ response: { code: "STATEMENT_OPTION_NOT_AVAILABLE" } });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("never lists an undelivered draft, and today's totalDue is the reader's open balance", async () => {
+    const rows = [
+      row(),
+      row({ invoiceId: "inv-2", kind: "DELIVERED_NOT_INVOICED", balance: 25, total: 25 }),
+      row({ invoiceId: "inv-3", kind: "OTHER_DRAFT", balance: 70, total: 70 }),
+    ];
+    read.mockResolvedValue({ rows, summary: {} });
     const view = await buildStatementView(
       { db: {} as any, tenantContext: ctx },
       {
         ...base,
-        opts: { kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" },
-        grouping: "status",
+        opts: {},
+        grouping: "aging",
       },
     );
-    expect(view).toMatchObject({ kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" });
-    expect(view.sections.map((s) => s.key)).toEqual(["open_before"]);
+    const ids = view.sections.flatMap((s) => s.rows.map((r) => r.invoiceId));
+    expect(ids.sort()).toEqual(["inv-1", "inv-2"]);
+    expect(view.totalDue).toBe(summarizeReceivables(rows as any).openBalance);
+    expect(view.totalDue).toBe(125);
   });
 
   it("refuses options of the other kind with a coded 400 before any read", async () => {
@@ -130,6 +152,16 @@ describe("StatementViewService", () => {
       policiesOf("status") as any,
     );
     await expect(svc.forCustomer("cust-1", {})).rejects.toThrow(/tenant/i);
+  });
+
+  it("refuses any option on the pdf, with a coded 400", () => {
+    const svc = new StatementViewService({ getTenantId: () => "tenant-a" } as any, {} as any);
+    expect(() => svc.refuseUntilRendered({})).not.toThrow();
+    expect(() => svc.refuseUntilRendered({ kind: "OPEN" })).toThrow(
+      expect.objectContaining({
+        response: expect.objectContaining({ code: "STATEMENT_OPTION_NOT_AVAILABLE" }),
+      }),
+    );
   });
 
   it("resolves the grouping for the request's tenant and reads that tenant only", async () => {

@@ -226,10 +226,11 @@ export class CustomersController {
   @Get(":id/account-statement")
   @Roles(UserRole.OPERATOR)
   async getAccountStatement(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
-    const doc = await this.customersService.getAccountStatement(id, { staff: true });
+    const now = new Date(); // one clock for the document and the view
+    const doc = await this.customersService.getAccountStatement(id, { staff: true, now });
     // W-1475: the document is unchanged; any option adds the grouped `statement` (sections by the business's policy).
     return Object.values(query).some((v) => v !== undefined)
-      ? { ...doc, statement: await this.statementView.forCustomer(id, query) }
+      ? { ...doc, statement: await this.statementView.forCustomer(id, query, now) }
       : doc;
   }
 
@@ -238,8 +239,8 @@ export class CustomersController {
   @Get(":id/account-statement/pdf")
   @Roles(UserRole.OPERATOR)
   async getAccountStatementPdf(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
-    // W-1475 PR-A: the options are checked (the coded 400s) here; the PDF prints them in PR-B.
-    await this.statementView.check(query);
+    // W-1475 PR-A: the PDF does not print options until PR-B, so any option is a coded 400 (never a silent default).
+    this.statementView.refuseUntilRendered(query);
     const url = await this.statementPdfService.generateCurrent(id);
     return { url };
   }
@@ -249,8 +250,7 @@ export class CustomersController {
   @Post(":id/account-statement/email")
   @HttpCode(200)
   @Roles(UserRole.OPERATOR)
-  async sendAccountStatementEmail(@Param("id") id: string, @Body() dto: SendStatementEmailDto) {
-    await this.statementView.check(dto ?? {}); // W-1475 PR-A: checked here, printed in PR-B
+  sendAccountStatementEmail(@Param("id") id: string, @Body() dto: SendStatementEmailDto) {
     return this.statementEmail.send(id, dto?.email);
   }
 

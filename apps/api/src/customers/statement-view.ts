@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable } from "@nestjs/common";
 import {
   roundMoney,
   STATEMENT_GROUPINGS,
@@ -7,6 +7,8 @@ import {
   type StatementSection,
 } from "@routeflow/pricing";
 import type { StatementGrouping, StatementOptions } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { calendarDateFromIso } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -24,9 +26,9 @@ import { resolveStatementWindow } from "./statement-window";
  * past day with `at`), pricing owns the grouping, the section totals and `totalDue`; this file maps rows and picks the
  * body. The window (days to instants, the 400s) is `resolveStatementWindow`; the grouping is the tenant's policy.
  *
- * Open rows only: an `OPEN` statement lists what is owed as of a day; an `ACTIVITY` one lists what is still owed at the
- * period's end, its older invoices in "Open from before". The period's settled invoices and the dated ledger lines
- * (`buildStatementLedger`) need event reads that come with the PDF slice (PR-B).
+ * Only the `OPEN` statement is built: what is owed as of a day, open rows only (so no Paid section appears and
+ * `overpaid` is 0 by construction). The `ACTIVITY` period (settled invoices, dated ledger via `buildStatementLedger`)
+ * is refused with a coded 400 until PR-A2.
  */
 
 /** A statement row as the sections carry it: pricing's fields plus what a screen prints. */
@@ -39,12 +41,9 @@ export interface StatementViewRow extends StatementRow {
 export type StatementViewSection = StatementSection<StatementViewRow>;
 
 export interface StatementView {
-  kind: "OPEN" | "ACTIVITY";
-  /** OPEN: the day the figures are at. */
-  asOf?: string;
-  /** ACTIVITY: the period, both days included. */
-  from?: string;
-  to?: string;
+  kind: "OPEN";
+  /** The day the figures are at. */
+  asOf: string;
   grouping: StatementGrouping;
   sections: StatementViewSection[];
   totalDue: number;
@@ -63,20 +62,22 @@ export async function statementGroupingOf(
     : "status";
 }
 
-const dayOf = (d: Date): string => d.toISOString().slice(0, 10);
-
 function viewRow(r: ReceivableRow): StatementViewRow {
   return {
     invoiceId: r.invoiceId,
     invoiceNumber: r.invoiceNumber,
     kind: r.kind,
-    issueDay: dayOf(r.issueDate),
-    dueDay: r.dueDate ? dayOf(r.dueDate) : null,
+    issueDay: calendarDateFromIso(r.issueDate),
+    dueDay: r.dueDate ? calendarDateFromIso(r.dueDate) : null,
     total: roundMoney(r.total),
     paid: roundMoney(r.confirmedPaid),
     balance: roundMoney(r.balance),
     daysPastDue: r.daysPastDue,
   };
+}
+
+function refuseNotAvailable(message: string): never {
+  throw new BadRequestException({ code: API_ERROR_CODES.STATEMENT_OPTION_NOT_AVAILABLE, message });
 }
 
 export async function buildStatementView(
@@ -92,6 +93,8 @@ export async function buildStatementView(
 ): Promise<StatementView> {
   const { tenantId, customerId, zone, grouping, now } = input;
   const win = resolveStatementWindow(zone, input.opts, now);
+  // PR-A2 builds the period statement (its settled invoices and ledger); until then it is refused, never half built.
+  if (win.kind === "ACTIVITY") refuseNotAvailable("An activity statement is not available yet.");
   const { rows } = await readReceivables(deps.db, {
     tenantId,
     now,
@@ -101,13 +104,12 @@ export async function buildStatementView(
     // today's figures never come from the historical body (reader S1): `at` only for a window that ended before now
     ...(win.current ? {} : { at: win.end }),
   });
-  const sections = statementSections(rows.map(viewRow), grouping, {
-    kind: win.kind,
-    ...(win.kind === "ACTIVITY" ? { fromDay: win.from } : {}),
-  });
+  // The reader also returns undelivered drafts (OTHER_DRAFT); a statement never lists them (statementSections throws on one).
+  const listed = rows.filter((r) => r.kind === "OWED" || r.kind === "DELIVERED_NOT_INVOICED");
+  const sections = statementSections(listed.map(viewRow), grouping, { kind: "OPEN" });
   return {
     kind: win.kind,
-    ...(win.kind === "OPEN" ? { asOf: win.asOf } : { from: win.from, to: win.to }),
+    asOf: win.asOf,
     grouping,
     sections: sections.sections,
     totalDue: sections.totalDue,
@@ -124,7 +126,11 @@ export class StatementViewService {
   ) {}
 
   /** The caller has already proved the customer is this tenant's (`getAccountStatement`'s lookup). */
-  async forCustomer(customerId: string, opts: StatementOptions): Promise<StatementView> {
+  async forCustomer(
+    customerId: string,
+    opts: StatementOptions,
+    now: Date = new Date(),
+  ): Promise<StatementView> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new ForbiddenException("a statement needs a tenant context");
     return buildStatementView(
@@ -135,13 +141,14 @@ export class StatementViewService {
         zone: await tenantTimeZone(this.prisma),
         opts,
         grouping: await statementGroupingOf(this.policies, tenantId),
-        now: new Date(),
+        now,
       },
     );
   }
 
-  /** The 400s of an options object (a day after today, an inverted or long period, the other kind's fields), no read. */
-  async check(opts: StatementOptions): Promise<void> {
-    resolveStatementWindow(await tenantTimeZone(this.prisma), opts, new Date());
+  /** The PDF does not print options until PR-B: any option is a coded 400, so a request never gets a silent default. */
+  refuseUntilRendered(opts: StatementOptions): void {
+    if (Object.values(opts).some((v) => v !== undefined))
+      refuseNotAvailable("Statement options are not available on this download yet.");
   }
 }
