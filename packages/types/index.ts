@@ -179,6 +179,7 @@ export * from "./api/products";
 export * from "./api/stock-level";
 export * from "./api/product-prices-v2";
 export * from "./api/finance";
+export * from "./api/recurring-sale";
 export * from "./api/credit-notes";
 export * from "./api/returns";
 export * from "./api/buyer-order-edit";
@@ -252,6 +253,8 @@ export * from "./api/staff-capabilities";
 export * from "./api/payment-preview";
 export * from "./payment-terms";
 export * from "./api/surface-access";
+export * from "./api/dashboard-layout";
+export * from "./api/dashboard-tiles";
 
 // ─── Developer mode (hidden dispatch/driver/route addon) ──────────────────────
 

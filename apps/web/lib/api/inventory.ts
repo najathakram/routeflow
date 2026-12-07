@@ -453,6 +453,7 @@ export function useReceivePurchaseOrder() {
         .then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["vendor-bills", "po-reconciliation"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
       // The PO page's On hand reads the products cache (useProductsByIds), which a receipt just changed.
@@ -500,6 +501,7 @@ export function useUpdatePurchaseOrder() {
       apiClient.patch(`/inventory/purchase-orders/${id}`, data).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["vendor-bills", "po-reconciliation"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       // a re-apply moves stock + average cost, so the stock overview goes stale too
       qc.invalidateQueries({ queryKey: ["inventory"] });

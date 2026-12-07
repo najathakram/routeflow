@@ -251,6 +251,7 @@ export const LEGACY_IMPORT_KEY_COLUMNS = {
     "Item Price",
     "Total",
     "SKU",
+    "Invoice Status",
   ],
   payments: ["Invoice Number", "Amount", "Mode", "Date"],
   expenses: ["Expense Category", "Total", "Expense Date"],

@@ -70,6 +70,7 @@ export async function* decodeLegacyBytes(
   if (tail) yield tail;
 }
 
+/** The leading-0xA0 rule lives here; parse/decode-bytes.ts (Utf8Sanitizer) skips byte 0 because of it. Change both together. */
 function stripHead(head: Buffer, opts: DecodeOptions): Buffer {
   if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) return head.subarray(3);
   if (head[0] === 0xa0) {

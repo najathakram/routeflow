@@ -10,7 +10,7 @@ import type { CommissionEngineService } from "../sales-agents/commission-engine.
 import { writeAuditEvent } from "../audit/audit-event";
 import type { AuditActor } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
+import { returnBackingNotesWhere } from "../credit-notes/return-backed-note";
 import { invoiceAuditSnapshot } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 
@@ -178,7 +178,7 @@ export async function assertNoLiveReturnCreditCut(
   const cutIds = notes.filter((cn) => noteVoidOutcome(cn).cut > 0.001).map((cn) => cn.id);
   if (cutIds.length === 0) return notes;
   const live = await tx.return.findFirst({
-    where: { creditNoteId: { in: cutIds }, status: { notIn: DEAD_RETURN_STATUSES } },
+    where: returnBackingNotesWhere(cutIds),
     select: { id: true },
     orderBy: { id: "asc" },
   });

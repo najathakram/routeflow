@@ -131,8 +131,8 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
 
   it("importInvoices: a NEW PAID invoice and its synthetic payment are written in one tx", async () => {
     const csv =
-      "Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n" +
-      "INV-8801,Acme Corp,100.00,0,Paid\n";
+      "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+      "INV-8801,Acme Corp,2026-09-15,100.00,0,Paid\n";
     await service.importInvoices(Buffer.from(csv), "user-1");
     expectPaymentsWithTheirInvoice();
   });
@@ -149,8 +149,8 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
     });
     prisma.invoicePayment.findFirst.mockResolvedValue(null);
     const csv =
-      "Invoice ID,Customer Name,Total,Balance Due,Invoice Status\n" +
-      "zoho-77,Acme Corp,100.00,0,Paid\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+      "zoho-77,Acme Corp,2026-09-15,100.00,0,Paid\n";
     await service.importInvoices(Buffer.from(csv), "user-1");
     expectPaymentsWithTheirInvoice();
   });

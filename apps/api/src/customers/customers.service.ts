@@ -951,7 +951,7 @@ export class CustomersService {
   }
 
   /** SA-1078: the account statement read; `staff` adds emailOnFile + toCollect (the buyer's own view omits them). */
-  async getAccountStatement(customerId: string, opts: { staff: boolean }) {
+  async getAccountStatement(customerId: string, opts: { staff: boolean; now?: Date }) {
     return buildAccountStatement(this.prisma, await this.findCustomerOrThrow(customerId), opts);
   }
 

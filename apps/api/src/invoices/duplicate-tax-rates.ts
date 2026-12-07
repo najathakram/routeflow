@@ -22,7 +22,7 @@ import {
   sameRateAtLegacyPrecision,
   type DiscountTaxBase,
 } from "@routeflow/pricing";
-import { inferredGoodsRateForCopy } from "./stored-tax-state";
+import { inferredGoodsRateForCopy } from "./stored-tax-state"; // discount-source: exempt (takes the SOURCE discountBase from its caller; loads no document)
 
 const EPS = 1e-9;
 const to6 = (n: number) => Math.round(n * 1_000_000) / 1_000_000;

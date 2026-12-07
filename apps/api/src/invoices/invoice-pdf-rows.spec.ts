@@ -22,7 +22,9 @@ function loadTemplate() {
   });
   const load = (id: string) =>
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require(id.startsWith(".") ? path.resolve(__dirname, id) : id);
+    id.endsWith("pdf-how-to-pay") // Jest has no .tsx transform: the shared block is stubbed (not under test here)
+      ? { PdfHowToPay: () => null }
+      : require(id.startsWith(".") ? path.resolve(__dirname, id) : id);
   const mod = { exports: {} as Record<string, any> };
   new Function("require", "module", "exports", outputText)(load, mod, mod.exports);
   return mod.exports;
@@ -285,7 +287,7 @@ describe("the invoice PDF's Amount Paid / Balance Due switches (R6a)", () => {
   });
 });
 
-// Owner 2026-11-18 (box 02:22Z 11-19): Paid off also hides the PAID / PARTIAL stamp and the "Paid: {date}" line.
+// Owner 2026-11-18 (box 02:22Z 11-19): Paid off also hides the PAID stamp (a part-paid invoice prints its non-payment words, W-1470 PR-B) and the "Paid: {date}" line.
 describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a)", () => {
   const isBadge = (el: El) =>
     typeof el.type === "function" && (el.type as { name?: string }).name === "StatusBadge";
@@ -299,10 +301,12 @@ describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a
     return {
       stamp: tree.filter(isBadge).map((el) => el.props?.status),
       paidDate: textsOf(tree).some((x) => x.startsWith("Paid:")),
+      // the printed word: the badge's own label (this walker does not expand template components)
+      words: tree.filter(isBadge).map((el) => (el.props?.badge as { label: string }).label),
     };
   };
 
-  it.each(["PAID", "PARTIAL"])("%s: stamp shown with Paid on, gone with Paid off", (status) => {
+  it.each(["PAID"])("%s: stamp shown with Paid on, gone with Paid off", (status) => {
     expect(view(status, false).stamp).toEqual([status]);
     expect(view(status, true).stamp).toEqual([]);
   });
@@ -318,6 +322,13 @@ describe("the invoice PDF's paid stamp and paid date follow the Paid switch (R6a
       expect(view(status, true).stamp).toEqual([status]);
     },
   );
+
+  // Lead ruling (R-2355): a stored PARTIAL with Paid off prints the two-fact "Sent", never the paid amount's word.
+  it("PARTIAL: with Paid off the stamp prints Sent, with Paid on it prints Partial", () => {
+    expect(view("PARTIAL", true).stamp).toEqual(["PARTIAL"]);
+    expect(view("PARTIAL", true).words).toEqual(["Sent"]);
+    expect(view("PARTIAL", false).words).toEqual(["Partial"]);
+  });
 });
 
 // SA-1209 D3: the "Generated" stamp prints in the tenant's zone through asOfText, with the zone named; no server zone.

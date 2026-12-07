@@ -68,7 +68,8 @@ export interface DayWindow {
   end: Date;
 }
 
-const DEAD_INVOICE_STATUSES = [InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF];
+/** VOID and WRITTEN_OFF: the invoices that no longer bill the sale. Exported so the invoice-first finalize reads the same set (W-1806). */
+export const DEAD_INVOICE_STATUSES = [InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF];
 /** Returns that moved no money and never will; shared with the invoice void guard (`CASH_REFUNDED_RETURN_WHERE`). */
 export { DEAD_RETURN_STATUSES };
 

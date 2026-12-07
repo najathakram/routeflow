@@ -104,8 +104,6 @@ apps/api/src/sales-agents/commission-statements.service.ts | CommissionStatement
 apps/api/src/selling-restrictions/selling-restrictions.core.ts | UserRole | 1 | pending:B7 | array {SUPER_ADMIN,TENANT_ADMIN,OPERATOR,DRIVER}
 apps/api/src/settings-fulfilment/testing/fulfilment-world.ts | FulfillPath | 1 | pending:B7 | union {ROUTE,SHIP,PICKUP}
 apps/api/src/supplier-statements/supplier-statements.service.ts | SupplierStatementScanStatus | 1 | pending:B7 | array {SCANNED,APPLIED,DISCARDED}
-apps/api/src/tobacco/tobacco-report.service.ts | InvoiceStatus | 1 | pending:B7 | array {DRAFT,VOID,WRITTEN_OFF}
-apps/api/src/tobacco/tobacco.service.ts | InvoiceStatus | 1 | pending:B7 | array {DRAFT,VOID,WRITTEN_OFF}
 apps/api/src/trips/dto/create-trip.dto.ts | RouteOriginKind | 1 | pending:B7 | enum {TENANT,DRIVER,ADDRESS}
 apps/api/src/trips/dto/route-planning.dto.ts | RouteEndKind | 1 | pending:B7 | enum {NONE,RETURN_TO_START,DRIVER_HOME,ADDRESS}
 apps/api/src/vendor-bills/vendor-bills.service.ts | InvoiceScanStatus | 1 | pending:B7 | array {SCANNED,POSTED,DISCARDED,DUPLICATE}

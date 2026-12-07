@@ -18,6 +18,7 @@ import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { AppliedCreditNoteDto, OrderItemDto } from "./create-order.dto";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
+import { IsPaymentTerm } from "../../invoices/payment-terms";
 import type { InlineReturnLinesDto } from "../../returns/dto/capture-inline-return.dto";
 
 /**
@@ -77,6 +78,12 @@ export class CreateSaleDto extends RestrictionAckDto {
   /** Only used when deliveredNow=false: issue (send) the draft invoice now instead of leaving it DRAFT. */
   @IsOptional() @IsBoolean() send?: boolean;
 
+  /**
+   * IF-1S.7 7a: an invoice-led business saves the sale as a DRAFT order + DRAFT invoice with NO stock moved; the finalize
+   * (invoice-first-sale.ts) takes the stock, delivers and sends. Ignored for any other business (the sale rings as before).
+   */
+  @IsOptional() @IsBoolean() asDraft?: boolean;
+
   /** Explicit invoice due date (ISO). Omitted → tenant default term (e.g. Net 30) applies. */
   @IsOptional() @IsDateString() dueDate?: string;
   /** Long-form Terms & Conditions text for the invoice. Omitted → tenant default applies. */
@@ -88,7 +95,8 @@ export class CreateSaleDto extends RestrictionAckDto {
    * never disagree. Omitted → the invoice is labeled with the resolved default
    * term (customer override, else tenant default).
    */
-  @IsOptional() @IsString() @MaxLength(40) paymentTermsLabel?: string;
+  // R-2543: only a label termDays reads (IsPaymentTerm: a preset or a custom Net N); the web posts a preset or `netLabel`.
+  @IsOptional() @IsPaymentTerm() paymentTermsLabel?: string;
 
   /** Credit notes to apply to this order's invoice(s). undefined = leave untouched;
    *  [] = remove all; otherwise the FULL desired set (server diffs). */

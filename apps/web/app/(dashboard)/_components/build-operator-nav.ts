@@ -7,6 +7,7 @@ import {
   CUSTOMER_NAV,
   DRIVER_NAV,
   INSIGHTS_LEAF,
+  invoiceLedNav,
   OPERATOR_NAV,
   SALES_FIRST_NAV,
   type NavEntry,
@@ -42,9 +43,8 @@ const isSalesGroup = (e: NavEntry): boolean =>
 
 /** W-1500: the base menu a preset picks; a missing or unknown preset is classic. */
 function staffBase(preset: NavPreset | undefined): NavEntry[] {
-  return preset === "sales-purchasing-finance" || preset === "invoice-led"
-    ? SALES_FIRST_NAV
-    : OPERATOR_NAV;
+  if (preset === "invoice-led") return invoiceLedNav();
+  return preset === "sales-purchasing-finance" ? SALES_FIRST_NAV : OPERATOR_NAV;
 }
 
 function getNavForRole(
