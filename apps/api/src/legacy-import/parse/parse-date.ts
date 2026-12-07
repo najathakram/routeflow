@@ -7,6 +7,7 @@ export type DateRefusal = "EMPTY" | "NOT_A_DATE" | "TWO_DIGIT_YEAR" | "IMPOSSIBL
 export type DateParse = { ok: true; iso: string } | { ok: false; reason: DateRefusal };
 
 const SLASH = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+const SLASH_ANY_YEAR = /^(\d{1,2})\/(\d{1,2})\/(?:\d{4}|\d{2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/;
 const SLASH_SHORT = /^\d{1,2}\/\d{1,2}\/\d{2}$/;
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -50,7 +51,7 @@ export function dateOrderQuestion(
   let dayFirst = 0;
   let monthFirst = 0;
   for (const raw of cells) {
-    const m = SLASH.exec(raw.trim());
+    const m = SLASH_ANY_YEAR.exec(raw.trim());
     if (!m) continue;
     if (Number(m[1]) > 12) dayFirst += 1;
     else if (Number(m[2]) > 12) monthFirst += 1;

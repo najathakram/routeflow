@@ -4,6 +4,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { StorageService } from "../../storage/storage.service";
 import { FILE_ENCODING_MESSAGE } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
+import { fileBlockedMessage } from "../adapters/read-sales-file";
 import { readStoredSalesFile } from "./read-stored-file";
 import { jobTokenMatches, type StageJobData } from "./stage-job";
 import {
@@ -155,7 +156,7 @@ export class StageRunner {
       issues.push({
         severity: "ERROR",
         code: STAGE_ISSUE_CODES.FILE_BLOCKED,
-        message: `A row names no document (${read.blockReasons.join(", ")}), so nothing of this file was stored.`,
+        message: fileBlockedMessage(read.blockReasons),
         recordNo: null,
         physicalLine: null,
       });

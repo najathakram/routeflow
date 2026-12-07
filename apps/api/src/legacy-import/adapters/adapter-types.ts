@@ -23,16 +23,27 @@ export interface SourceAdapter {
   readonly dateColumn: number;
   /** True only for the exact header signature this adapter was verified against. */
   matches(headers: readonly string[]): boolean;
-  adaptRecord(input: AdaptInput): { line: CanonicalLine | null };
+  adaptRecord(this: SourceAdapter, input: AdaptInput): { line: CanonicalLine | null };
 }
 
-/** Validates an adapter at definition time, so a JS caller cannot leave linksKnown out. */
-export function defineAdapter(def: SourceAdapter): SourceAdapter {
-  if (typeof (def as { linksKnown?: unknown }).linksKnown !== "boolean") {
+/**
+ * Validates every required adapter field at runtime, so a JS caller cannot leave one out. The date
+ * order and its column are the one source the date-order check and the row reader both use.
+ */
+export function assertAdapter(def: SourceAdapter): void {
+  const d = def as unknown as Record<string, unknown>;
+  if (typeof d.linksKnown !== "boolean") {
     throw new Error(`Adapter "${def.key}" must state linksKnown (true or false).`);
   }
-  if ((def as { dateOrder?: unknown }).dateOrder !== "MDY" && def.dateOrder !== "DMY") {
+  if (d.dateOrder !== "MDY" && d.dateOrder !== "DMY") {
     throw new Error(`Adapter "${def.key}" must declare dateOrder (MDY or DMY).`);
   }
+  if (typeof d.dateColumn !== "number" || !Number.isInteger(d.dateColumn) || d.dateColumn < 0) {
+    throw new Error(`Adapter "${def.key}" must declare dateColumn (a non-negative integer).`);
+  }
+}
+
+export function defineAdapter(def: SourceAdapter): SourceAdapter {
+  assertAdapter(def);
   return Object.freeze({ ...def });
 }

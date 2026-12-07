@@ -57,6 +57,7 @@ export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
   },
 
   adaptRecord({ headers, cells, recordNo, physicalLine }: AdaptInput) {
+    const dateOrder = this.dateOrder;
     const defects: LineDefect[] = [];
     const cell = (i: number) => cells[i] ?? "";
 
@@ -75,13 +76,13 @@ export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
     };
 
     const rawDate = cell(COL.date);
-    const date = parseDate(rawDate, "MDY");
+    const date = parseDate(rawDate, dateOrder);
     const issueDate = date.ok ? date.iso : null;
     if (!date.ok && date.reason !== "EMPTY") {
       defects.push({
         code: "BAD_DATE",
         column: headers[COL.date],
-        message: `"${rawDate.trim()}" is not a month/day/year date (${date.reason}).`,
+        message: `"${rawDate.trim()}" is not a date in the declared order (${date.reason}).`,
       });
     }
 

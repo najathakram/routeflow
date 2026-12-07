@@ -2,7 +2,7 @@ import { normaliseDocNumber } from "../adapters/sign-class";
 import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
 import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
-import { parseDate } from "../parse/parse-date";
+import { parseDate, type DateOrder } from "../parse/parse-date";
 import { parseMoney } from "../parse/parse-money";
 import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
 
@@ -63,9 +63,12 @@ const COLUMNS = {
 } as const;
 const REQUIRED = ["customer", "number", "date", "due", "balance"] as const;
 
+/** The one declared order of an open-items file. */
+export const OPEN_ITEMS_DATE_ORDER: DateOrder = "MDY";
+
 /** m/d/yyyy or yyyy-mm-dd as the calendar day written (month first, declared); anything else is null. */
 export function readCalendarDay(raw: string): string | null {
-  const r = parseDate(raw, "MDY");
+  const r = parseDate(raw, OPEN_ITEMS_DATE_ORDER);
   return r.ok ? r.iso : null;
 }
 

@@ -1,6 +1,7 @@
 import { parseLegacyCsv } from "../parse/parse-legacy-csv";
 import type { DecodeOptions, LegacySource } from "../parse/decode-stream";
 import { dateOrderQuestion } from "../parse/parse-date";
+import { assertAdapter } from "./adapter-types";
 import { LegacyParseError, type LegacyIssue, type LegacyIssueCode } from "../parse/legacy-issue";
 import {
   defaultAdapterRegistry,
@@ -24,6 +25,14 @@ export interface SalesFileResult {
   blocked: boolean;
   blockReasons: LegacyIssueCode[];
   issues: LegacyIssue[];
+}
+
+/** The one sentence a blocked file shows: a date-order block says so, not "a row names no document". */
+export function fileBlockedMessage(reasons: readonly LegacyIssueCode[]): string {
+  if (reasons.includes("DATE_ORDER")) {
+    return "The dates could be day-first or month-first; choose the order. Nothing of this file was stored.";
+  }
+  return `A row names no document (${reasons.join(", ")}), so nothing of this file was stored.`;
 }
 
 function droppedRowOf(i: LegacyIssue): DroppedRow | null {
@@ -56,6 +65,7 @@ export async function readSalesFile(
     } else if (ev.type === "header") {
       const resolved = registry.resolve(ev.headers);
       if (!resolved.ok) throw new LegacyParseError("UNKNOWN_SHAPE", resolved.message, 1);
+      assertAdapter(resolved.adapter);
       adapter = resolved.adapter;
       headers = ev.headers;
     } else if (adapter) {

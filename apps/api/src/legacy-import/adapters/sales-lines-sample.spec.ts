@@ -5,6 +5,7 @@ import {
   salesCsv,
 } from "../testing/synthetic-sales-file";
 import { createAdapterRegistry, defaultAdapterRegistry, defineAdapter } from "./adapter-registry";
+import type { SourceAdapter } from "./adapter-types";
 import { SALES_LINES_SAMPLE_ADAPTER } from "./sales-lines-sample";
 import { readSalesFile } from "./read-sales-file";
 
@@ -177,6 +178,74 @@ describe("readSalesFile date order", () => {
     expect(out.blocked).toBe(true);
     expect(out.blockReasons).toContain("DATE_ORDER");
     expect(out.documents).toEqual([]);
+  });
+});
+
+describe("date order comes from the adapter, once (R-2569)", () => {
+  const dayFirst = () =>
+    salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+
+  it("defineAdapter refuses an adapter with no dateColumn", () => {
+    const bad = { ...SALES_LINES_SAMPLE_ADAPTER, dateColumn: undefined } as unknown;
+    expect(() => defineAdapter(bad as Parameters<typeof defineAdapter>[0])).toThrow(/dateColumn/);
+    const neg = { ...SALES_LINES_SAMPLE_ADAPTER, dateColumn: -1 } as unknown;
+    expect(() => defineAdapter(neg as Parameters<typeof defineAdapter>[0])).toThrow(/dateColumn/);
+  });
+
+  it("an adapter object with no dateColumn never stages a day-first file", async () => {
+    const broken = {
+      ...SALES_LINES_SAMPLE_ADAPTER,
+      dateColumn: undefined,
+    } as unknown as SourceAdapter;
+    const registry = {
+      adapters: [broken],
+      resolve: () => ({ ok: true as const, adapter: broken }),
+    };
+    const out = await readSalesFile(dayFirst(), { registry }).catch((e: Error) => e);
+    const staged = out instanceof Error ? [] : out.documents.map((d) => d.issueDate);
+    expect(staged).not.toContain("2025-04-05");
+  });
+
+  it("adaptRecord reads the order the adapter declares", () => {
+    const dmy = defineAdapter({ ...SALES_LINES_SAMPLE_ADAPTER, key: "dmy", dateOrder: "DMY" });
+    const line = dmy.adaptRecord({
+      headers: [...SAMPLE_HEADERS],
+      cells: row({ 2: "25/03/2025" }),
+      recordNo: 2,
+      physicalLine: 2,
+    }).line;
+    expect(line?.issueDate).toBe("2025-03-25");
+  });
+
+  it("a trailing time does not hide the order: 25/03/2025 00:00 plus 04/05/2025 is blocked", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025 00:00", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes);
+    expect(out.blocked).toBe(true);
+    expect(out.blockReasons).toContain("DATE_ORDER");
+  });
+
+  it("a 2-digit year is refused but still counts for the order check", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/25", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes);
+    expect(out.blockReasons).toContain("DATE_ORDER");
   });
 });
 
