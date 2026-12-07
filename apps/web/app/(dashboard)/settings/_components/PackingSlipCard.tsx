@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import {
-  PACKING_SLIP_POLICY_KEY,
   usePackingSlipMode,
   useSetPackingSlipMode,
   type PackingSlipMode,
@@ -13,7 +12,7 @@ import { SettingsCardLoadState } from "./SettingsCardLoadState";
 /**
  * Settings -> Packing slips. Which orders get a packing slip: every order (the default) or carrier
  * orders only. One choice over the tenant policy `orders.packingSlipAllPaths`; a TENANT_ADMIN
- * edits, anyone else reads. The help text is the registry's own description. Toasts are fixed
+ * edits, anyone else reads. The help text and toasts are are fixed
  * copy, never the server's text.
  */
 export const PACKING_SLIP_COPY = {
@@ -31,11 +30,8 @@ export const PACKING_SLIP_COPY = {
 
 export function PackingSlipCard({ canEdit }: { canEdit: boolean }) {
   const { toast } = useToast();
-  const { data, mode, isLoading, isError, refetch } = usePackingSlipMode();
+  const { mode, isLoading, isError, refetch } = usePackingSlipMode();
   const save = useSetPackingSlipMode();
-  const help =
-    data?.policies?.find((p) => p.key === PACKING_SLIP_POLICY_KEY)?.description ??
-    PACKING_SLIP_COPY.fallbackHelp;
 
   function choose(next: PackingSlipMode) {
     if (!canEdit || next === mode) return;
@@ -61,7 +57,7 @@ export function PackingSlipCard({ canEdit }: { canEdit: boolean }) {
     >
       <fieldset className="space-y-2" disabled={!canEdit || save.isPending}>
         <legend className="sr-only">{PACKING_SLIP_COPY.title}</legend>
-        <p className="text-xs text-navy/55">{help}</p>
+        <p className="text-xs text-navy/55">{PACKING_SLIP_COPY.fallbackHelp}</p>
         {(
           [
             ["all_paths", PACKING_SLIP_COPY.every],

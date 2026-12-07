@@ -41,16 +41,27 @@ export function PackingSlipButton({
         invoiceId ? { invoiceIds: [invoiceId] } : { orderIds: [orderId as string] },
       );
       if (!res.blob) {
-        // I-213: only a business admin can change the setting (PUT /policies is TENANT_ADMIN), so only
-        // an admin gets the link; everyone else is told who to ask.
+        // I-213: the setting is the reason only for NOT_CARRIER_ORDER. A cancelled order or void
+        // invoice (NOT_CONFIRMED) has no slip under any setting, so it gets no settings link. Only a
+        // business admin can change the setting (PUT /policies is TENANT_ADMIN).
+        const outcome = res.skipped[0]?.outcome;
         const isAdmin = perms.data?.role === "TENANT_ADMIN";
+        const bySetting = outcome === "NOT_CARRIER_ORDER";
+        let description: string;
+        if (bySetting) {
+          description = isAdmin
+            ? `This ${what} has no slip: packing slips are set to carrier orders only.`
+            : `This ${what} has no slip: packing slips are set to carrier orders only. Ask a business admin to turn on packing slips for every order in Settings.`;
+        } else if (outcome === "NOT_CONFIRMED") {
+          description = `This ${what} has no slip because the order is cancelled or the invoice is void.`;
+        } else {
+          description = `This ${what} has no slip to print.`;
+        }
         toast({
           title: "No packing slip to print",
-          description: isAdmin
-            ? `This ${what} has no slip: packing slips are set to carrier orders only.`
-            : `This ${what} has no slip: packing slips are set to carrier orders only. Ask a business admin to turn on packing slips for every order in Settings.`,
+          description,
           variant: "error",
-          ...(isAdmin
+          ...(bySetting && isAdmin
             ? {
                 action: {
                   label: "Turn on packing slips for every order",
