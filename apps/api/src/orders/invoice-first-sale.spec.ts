@@ -184,7 +184,7 @@ describe("finalizeInvoiceFirstSale", () => {
       (o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[] | undefined)?.[2];
     afterEach(() => jest.useRealTimers());
 
-    it("Net 15 is due 15 days after the send day IN THE TENANT'S ZONE (21:00 in New York is already the next UTC day), with the draft's own T&C", async () => {
+    it("an undated draft: Net 15 is due 15 days after the tenant's today (its issue day) IN THE TENANT'S ZONE (21:00 in New York is already the next UTC day), with the draft's own T&C", async () => {
       jest.useFakeTimers({
         now: new Date("2026-12-07T02:00:00Z"), // 6 Dec 21:00 in New York, 7 Dec in UTC
         doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],

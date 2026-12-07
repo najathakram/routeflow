@@ -42,6 +42,8 @@ describe("W-1188: one order-date writer, one gate", () => {
     // resumed sale still goes through the one writer and its gate (resolveOrderDate) at Complete.
     // customer-price-history-query.ts (n3, reviewed 2026-12-06): the last-price read ranks orders by their sale day: the
     // dated/undated split `where`, the `orderBy` and the `select` (3 keys). All reads; it never writes Order.orderDate.
+    // invoice-first-sale.ts (IF-1S.7 7b, reviewed 2026-12-07): the finalize SELECTS the order's day to count a built
+    // invoice's Net N from the same issue day createInvoiceFromOrder uses (orderInvoiceIssueDate). A read; it never writes.
     // order-date.ts holds the gate (resolve/drift/audit meta). A hit outside this list, or one more in a listed file,
     // fails here so a second writer (or an update path) cannot slip in beside the one reviewed writer.
     const reviewed: Record<string, number> = {
@@ -51,6 +53,7 @@ describe("W-1188: one order-date writer, one gate", () => {
       "documents/receipt.fixtures.ts": 1,
       "documents/receipt.service.ts": 1,
       "orders/customer-price-history-query.ts": 3,
+      "orders/invoice-first-sale.ts": 1,
       "orders/counter-sale/counter-park.fixtures.ts": 1,
       "orders/counter-sale/counter-park.service.ts": 1,
       "orders/counter-sale/counter-sale-today.ts": 1,

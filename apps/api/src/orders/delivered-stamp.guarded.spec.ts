@@ -15,7 +15,6 @@ function fake(matches: boolean) {
           throw Object.assign(new Error("Record to update not found."), { code: "P2025" });
         return {};
       }),
-      updateMany: jest.fn(async () => ({ count: 0 })),
       findFirst: jest.fn(async () => null), // the stamp finds nothing to do
     },
   };
@@ -33,10 +32,9 @@ describe("markSaleDelivered with an expected status", () => {
       where: { id: "o1", status: OrderStatus.PENDING },
       data: { status: OrderStatus.DELIVERED, deliveredAt: at },
     });
-    expect(tx.order.updateMany).not.toHaveBeenCalled();
   });
 
-  it("a cancel that landed first (count 0) is a 409 and the order is not written over", async () => {
+  it("a cancel that landed first (no row in that status: P2025) is a 409 and the order is not written over", async () => {
     const { tx, prisma } = fake(false);
     await expect(
       markSaleDelivered(prisma as never, "o1", at, OrderStatus.PENDING),
@@ -53,7 +51,6 @@ describe("markSaleDelivered with an expected status", () => {
       where: { id: "o1" },
       data: { status: OrderStatus.DELIVERED, deliveredAt: at },
     });
-    expect(tx.order.updateMany).not.toHaveBeenCalled();
   });
 
   it("without an expected status a P2025 (the order is gone) passes through: it is not the 409", async () => {
