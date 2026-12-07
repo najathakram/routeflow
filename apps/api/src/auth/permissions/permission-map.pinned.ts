@@ -420,6 +420,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "InventoryController.upsertStockCountLine": "CATALOG",
   "InventoryController.voidPoCharge": "ADMIN",
   "InvoicesController.applyPriceAdjustment": "FINANCE",
+  "InvoicesController.changeCustomer": "FINANCE",
   "InvoicesController.create": "FINANCE",
   "InvoicesController.createFromOrder": "FINANCE|ORDERS",
   "InvoicesController.createPartialFromOrder": "FINANCE|ORDERS|DISPATCH",
