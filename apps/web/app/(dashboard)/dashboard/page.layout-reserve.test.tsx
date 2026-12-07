@@ -41,6 +41,7 @@ jest.mock("@/lib/api/plan-flags", () => ({ usePlanFlag: () => reports }));
 let counterButton = false;
 jest.mock("@/lib/api/counter-sale", () => ({
   useCounterSaleGate: () => ({
+    deniedGroups: [],
     showButton: counterButton,
     mayUseTill: true,
     permsKnown: true,

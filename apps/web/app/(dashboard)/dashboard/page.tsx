@@ -52,7 +52,7 @@ import { UNKNOWN_KPI, shipCount } from "./_widgets/shared";
 import type { Product } from "./_widgets/LowStockPanel";
 import type { DashboardWidgetCtx } from "./_widgets/ctx";
 import { MODE_STORAGE_KEY, ModeSwitcher, type ViewMode } from "./_widgets/ModeSwitcher";
-import { DashboardWidgetSlot } from "./_widgets/registry";
+import { DashboardWidgetSlot, tileState, type PermsState } from "./_widgets/registry";
 
 // ─── Column definitions (stable refs, defined outside component) ───────────────
 
@@ -496,6 +496,16 @@ export default function DashboardPage() {
     role: user?.role,
     deniedGroups: counterGate.permsKnown ? counterGate.deniedGroups : undefined,
   };
+  // The operator's groups: known, still loading, or the read failed. Each gated panel, its key figure and its wrapper read
+  // the same tileState, so they never disagree.
+  const permsState: PermsState = counterGate.permsKnown
+    ? "known"
+    : counterGate.permsFailed
+      ? "failed"
+      : "loading";
+  const arState = tileState("ar-aging", principal, permsState);
+  const overdueState = tileState("overdue-invoices", principal, permsState);
+  const lowStockState = tileState("low-stock", principal, permsState);
   const ctx: DashboardWidgetCtx = {
     isOperator,
     isDriver,
@@ -515,15 +525,18 @@ export default function DashboardPage() {
     routesToday,
     driversLoading,
     driversOnRoad,
-    financeLoading,
+    financeLoading: financeLoading || arState === "loading",
+    showRevenueFigure: arState === "show" || arState === "loading",
+    showOverdueFigure: overdueState === "show" || overdueState === "loading",
+    showLowStockFigure: lowStockState === "show" || lowStockState === "loading",
     todayRevenue,
     arAging: financeData?.arAging,
-    overdueLoading,
+    overdueLoading: overdueLoading || overdueState === "loading",
     overdueCount,
     overdueInvoices,
     overdueFailed: overdueError && !overdueData,
     onRetryOverdue: () => void refetchOverdue(),
-    lowStockLoading,
+    lowStockLoading: lowStockLoading || lowStockState === "loading",
     lowStockTotal,
     lowStockProducts,
     lowStockFailed: lowStockError && !lowStockData,
@@ -670,13 +683,23 @@ export default function DashboardPage() {
       )}
 
       {/* ── Finance insights row (operator only) ── */}
-      {isOperator && (
+      {isOperator && (arState !== "hide" || overdueState !== "hide") && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* AR Aging */}
-          <DashboardWidgetSlot id="ar-aging" ctx={ctx} principal={principal} />
+          <DashboardWidgetSlot
+            id="ar-aging"
+            ctx={ctx}
+            principal={principal}
+            permsState={permsState}
+          />
 
           {/* Overdue invoices action list */}
-          <DashboardWidgetSlot id="overdue-invoices" ctx={ctx} principal={principal} />
+          <DashboardWidgetSlot
+            id="overdue-invoices"
+            ctx={ctx}
+            principal={principal}
+            permsState={permsState}
+          />
         </div>
       )}
 
@@ -787,7 +810,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Right 1/3: Driver Status + Low Stock */}
-          {isOperator && (
+          {isOperator && (routesAccess || reserveRoutesSlot || lowStockState !== "hide") && (
             <div className="flex flex-col gap-6">
               {(routesAccess || reserveRoutesSlot) && (
                 <Card
@@ -830,7 +853,12 @@ export default function DashboardPage() {
               )}
 
               {/* Low stock items */}
-              <DashboardWidgetSlot id="low-stock" ctx={ctx} principal={principal} />
+              <DashboardWidgetSlot
+                id="low-stock"
+                ctx={ctx}
+                principal={principal}
+                permsState={permsState}
+              />
             </div>
           )}
         </div>
