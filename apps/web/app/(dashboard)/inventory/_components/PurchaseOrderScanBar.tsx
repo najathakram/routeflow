@@ -240,7 +240,7 @@ function PoCreateProduct({
     open?.(request.code, "scanBox");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request.n]);
-  // Outside the order's <form> in the DOM, and its submit stops here: React bubbles a portal's events to the
+  // Outside the order's form element in the DOM, and its submit stops here: React bubbles a portal's events to the
   // React parent, so the window's Save would otherwise reach the order form's onSubmit (creating or saving the PO).
   if (typeof document === "undefined" || !item.modal) return null;
   return createPortal(<div onSubmit={(e) => e.stopPropagation()}>{item.modal}</div>, document.body);
