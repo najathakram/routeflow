@@ -27,23 +27,46 @@ export type AgingBucket = (typeof AGING_BUCKETS)[number];
 export const RECEIVABLE_KINDS = ["OWED", "DELIVERED_NOT_INVOICED", "OTHER_DRAFT"] as const;
 export type ReceivableKind = (typeof RECEIVABLE_KINDS)[number];
 
+/** One aging bucket's day edges: `fromDay..toDay` whole days late (`toDay: null` = over the last edge). */
+export interface AgingBucketRange {
+  bucket: AgingBucket;
+  fromDay: number;
+  toDay: number | null;
+}
+
+/**
+ * The ONE statement of the aging ladder's day edges: `current` = 0 (no due date, due today or not yet due: the due day
+ * is grace, RF-202), then 1..N, N+1..2N, 2N+1..3N and over 3N, N = the interval. `agingBucketOf` reads it, and the API
+ * builds its report columns from it, so the two cannot disagree.
+ */
+export function agingBucketRanges(
+  intervalDays: number = AGING_INTERVAL_DAYS,
+): readonly AgingBucketRange[] {
+  if (!Number.isInteger(intervalDays) || intervalDays < 1)
+    throw new Error(
+      `agingBucketOf: interval ${intervalDays} must be a whole number of days, at least 1`,
+    );
+  return [
+    { bucket: "current", fromDay: 0, toDay: 0 },
+    { bucket: "b1", fromDay: 1, toDay: intervalDays },
+    { bucket: "b2", fromDay: intervalDays + 1, toDay: intervalDays * 2 },
+    { bucket: "b3", fromDay: intervalDays * 2 + 1, toDay: intervalDays * 3 },
+    { bucket: "b4", fromDay: intervalDays * 3 + 1, toDay: null },
+  ];
+}
+
 /**
  * The bucket of an owed balance `daysPastDue` whole tenant days late. `null` (no due date) and 0 (due today or not
- * yet due: the due day is grace, RF-202) are `current`; then 1..N, N+1..2N, 2N+1..3N and over 3N.
+ * yet due) are `current`; the edges are `agingBucketRanges`.
  */
 export function agingBucketOf(
   daysPastDue: number | null,
   intervalDays: number = AGING_INTERVAL_DAYS,
 ): AgingBucket {
-  if (!Number.isInteger(intervalDays) || intervalDays < 1)
-    throw new Error(
-      `agingBucketOf: interval ${intervalDays} must be a whole number of days, at least 1`,
-    );
+  const ranges = agingBucketRanges(intervalDays);
   if (daysPastDue == null || !(daysPastDue > 0)) return "current";
-  if (daysPastDue <= intervalDays) return "b1";
-  if (daysPastDue <= intervalDays * 2) return "b2";
-  if (daysPastDue <= intervalDays * 3) return "b3";
-  return "b4";
+  const hit = ranges.find((r) => r.toDay === null || daysPastDue <= r.toDay);
+  return (hit ?? ranges[ranges.length - 1]).bucket;
 }
 
 /** The fields of one reader row that the money needs. */
@@ -79,7 +102,7 @@ interface CentsTotals {
 
 /** W-1503 R2w: a list of money figures summed in integer cents (0.10 + 0.20 is exactly 0.30). For report footers. */
 export function sumMoney(values: readonly number[]): number {
-  return fromCents(values.reduce((cents, v) => cents + Math.round(roundMoney(v) * 100), 0));
+  return fromCents(values.reduce((cents, v) => cents + toCents(v), 0));
 }
 
 const zero = (): CentsTotals => ({ owed: 0, overdue: 0, delivered: 0 });

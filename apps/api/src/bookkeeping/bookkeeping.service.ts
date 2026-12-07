@@ -31,6 +31,7 @@ import {
   AGING_BUCKETS,
   AGING_INTERVAL_DAYS,
   agingBucketOf,
+  agingBucketRanges,
   roundMoney,
   summarizeReceivables,
   sumMoney,
@@ -1645,14 +1646,12 @@ export class BookkeepingService implements OnModuleInit {
       b3: `days${interval * 2 + 1}_${interval * 3}`,
       b4: `days${interval * 3}plus`,
     };
-    // W-1503 R2w: the columns, built beside the keys (day bounds of `agingBucketOf`), so no client rebuilds the ladder.
-    const columns: ArAgingColumnWire[] = [
-      { key: keyOf.current, fromDay: 0, toDay: 0 },
-      { key: keyOf.b1, fromDay: 1, toDay: interval },
-      { key: keyOf.b2, fromDay: interval + 1, toDay: interval * 2 },
-      { key: keyOf.b3, fromDay: interval * 2 + 1, toDay: interval * 3 },
-      { key: keyOf.b4, fromDay: interval * 3 + 1, toDay: null },
-    ];
+    // W-1503 R2w: the columns, built beside the keys (day edges from pricing's `agingBucketRanges`), so no client rebuilds the ladder.
+    const columns: ArAgingColumnWire[] = agingBucketRanges(interval).map((r) => ({
+      key: keyOf[r.bucket],
+      fromDay: r.fromDay,
+      toDay: r.toDay,
+    }));
     const buckets: Record<string, any[]> = {};
     const totals: Record<string, number> = {};
     for (const b of AGING_BUCKETS) {

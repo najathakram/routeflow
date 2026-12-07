@@ -4,6 +4,7 @@ import {
   AGING_INTERVAL_DAYS,
   RECEIVABLE_KINDS,
   agingBucketOf,
+  agingBucketRanges,
   summarizeReceivables,
   sumMoney,
   type ReceivableMoneyRow,
@@ -125,6 +126,20 @@ describe("summarizeReceivables (sections 3 and 4)", () => {
       byCustomerBucket: {},
     });
   });
+
+  it.each([15, 30, 60])(
+    "W-1503 R2w: agingBucketRanges and agingBucketOf agree at interval %i (every edge day)",
+    (n) => {
+      const ranges = agingBucketRanges(n);
+      expect(ranges.map((r) => r.bucket)).toEqual([...AGING_BUCKETS]);
+      for (const r of ranges) {
+        expect(agingBucketOf(r.fromDay, n)).toBe(r.bucket);
+        if (r.toDay !== null) expect(agingBucketOf(r.toDay, n)).toBe(r.bucket);
+        else expect(agingBucketOf(r.fromDay + 400, n)).toBe(r.bucket);
+      }
+      expect(agingBucketOf(null, n)).toBe("current");
+    },
+  );
 
   it("W-1503 R2w: sumMoney adds in integer cents, empty is 0", () => {
     expect(sumMoney([0.1, 0.2])).toBe(0.3);
