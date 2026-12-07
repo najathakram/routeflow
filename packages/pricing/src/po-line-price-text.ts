@@ -36,9 +36,15 @@ function percent(fraction: number, signed: boolean): string {
 }
 
 export function poLinePriceText(f: PoLineCostFigures): string | null {
-  if (!known(f.lastPoPrice) && !known(f.averageCost) && !known(f.pricePerUnit)) return null;
+  // Absent (undefined) = the viewer may not see cost: hide the line. A cost viewer's read always carries the
+  // keys, null when unknown, and an unknown last PO price reads "—" (never 0, never blank).
+  if (f.lastPoPrice === undefined && f.averageCost === undefined && f.pricePerUnit === undefined) {
+    return null;
+  }
   const parts: string[] = [];
-  if (known(f.lastPoPrice)) parts.push(`last PO price ${money(f.lastPoPrice)}`);
+  if (f.lastPoPrice !== undefined) {
+    parts.push(`last PO price ${known(f.lastPoPrice) ? money(f.lastPoPrice) : "\u2014"}`);
+  }
   if (known(f.averageCost)) parts.push(`average ${money(f.averageCost)}`);
   const hasThis = known(f.thisCost) && f.thisCost > 0;
   if (hasThis) parts.push(`this order ${money(f.thisCost as number)}`);

@@ -57,7 +57,11 @@ export function POLineStock({
           ))}
         </p>
         {cost && (
-          <p className={TEXT} data-testid="po-line-cost">
+          <p
+            className={TEXT}
+            data-testid="po-line-cost"
+            title="Last PO price: from the most recently placed PO that was received."
+          >
             {cost}
           </p>
         )}

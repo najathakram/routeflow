@@ -34,12 +34,24 @@ describe("POLineStock cost line (W-1479)", () => {
     );
   });
 
-  it("is hidden entirely when the read carries no cost (a viewer without cost access)", () => {
+  it("is hidden entirely when the cost keys are absent (a viewer without cost access)", () => {
     render(<POLineStock {...base} thisCost={4.4} item={item()} />);
     expect(screen.queryByTestId("po-line-cost")).toBeNull();
-    const nulls = item({ lastPoPrice: null, averageCost: null, pricePerUnit: null });
-    render(<POLineStock {...base} thisCost={4.4} item={nulls} />);
-    expect(screen.queryByTestId("po-line-cost")).toBeNull();
+  });
+
+  it("a cost viewer with a null last PO price sees a dash, never 0 or blank", () => {
+    const nulls = item({ lastPoPrice: null, averageCost: 4.25, pricePerUnit: null });
+    render(<POLineStock {...base} livePack={1} thisCost={4.25} item={nulls} />);
+    expect(screen.getByTestId("po-line-cost").textContent).toBe(
+      "Last PO price \u2014, average 4.25, this order 4.25, 0.0%",
+    );
+  });
+
+  it("states what the last PO price means in its hint", () => {
+    render(<POLineStock {...base} item={item({ lastPoPrice: 4.1 })} />);
+    expect(screen.getByTestId("po-line-cost").getAttribute("title")).toBe(
+      "Last PO price: from the most recently placed PO that was received.",
+    );
   });
 
   it("leaves the stock line as it was", () => {

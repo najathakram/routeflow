@@ -58,11 +58,15 @@ describe("poLinePriceText (W-1479)", () => {
     );
   });
 
-  it("returns null when every cost is unknown (the viewer may not see cost)", () => {
+  it("returns null when the keys are absent (the viewer may not see cost)", () => {
     expect(poLinePriceText({})).toBeNull();
+    expect(poLinePriceText({ thisCost: 4.4 })).toBeNull();
+  });
+
+  it("a cost viewer with no history reads a dash for the last PO price, never 0 or blank", () => {
     expect(
       poLinePriceText({ lastPoPrice: null, averageCost: null, thisCost: 4.4, pricePerUnit: null }),
-    ).toBeNull();
+    ).toBe("Last PO price \u2014, this order 4.40");
   });
 
   it("shows this order and margin for a visible viewer with no history (price known)", () => {
