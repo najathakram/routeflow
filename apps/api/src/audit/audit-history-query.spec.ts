@@ -231,6 +231,25 @@ describe("COST-area rows follow the caller's cost access", () => {
       entity: product,
       costVisible: true,
     });
-    expect(hiddenOf(calls[0].where)).toEqual([]);
+    expect(hiddenOf(calls[0].where)).toEqual(["stock.adjusted"]);
+  });
+
+  it("W-1504 PR2: a product's history leaves out stock.adjusted (the ledger lines are its stock trail); the feed keeps it", async () => {
+    const one = db();
+    await readAuditHistory(one.db, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      entity: product,
+      costVisible: true,
+    });
+    expect(hiddenOf(one.calls[0].where)).toContain("stock.adjusted");
+    const feed = db();
+    await readAuditHistory(feed.db, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      area: "STOCK",
+      costVisible: true,
+    });
+    expect(hiddenOf(feed.calls[0].where)).toEqual([]);
   });
 });

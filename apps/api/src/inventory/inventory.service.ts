@@ -83,6 +83,7 @@ import {
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
+import { writeStockAdjusted } from "./stock-audit";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
@@ -497,7 +498,12 @@ export class InventoryService {
    * B1415 M1b: `idempotencyKey` (the route's `Idempotency-Key` header) makes a retried adjustment apply once. The key is
    * locked, read and saved INSIDE the stock tx (see adjustment-idempotency.ts); no header applies as before, with a warn.
    */
-  async recordAdjustment(dto: RecordAdjustmentDto, performedById: string, idempotencyKey?: string) {
+  async recordAdjustment(
+    dto: RecordAdjustmentDto,
+    performedById: string,
+    idempotencyKey?: string,
+    impersonatedBy: string | null = null,
+  ) {
     const key = normalizeAdjustmentKey(idempotencyKey); // R2: over 200 characters is a 400, before anything runs
     assertStockReferenceFree(dto.reference); // B640
     const product = await this.prisma
@@ -576,6 +582,17 @@ export class InventoryService {
         );
         const locked = { averageCost: lockedAverage as Prisma.Decimal | null };
         const movement = await tx.stockMovement.findUniqueOrThrow({ where: { id: applied.id } });
+        // W-1504 PR2: the audit row commits with the movement; a replay returned above and writes none.
+        await writeStockAdjusted(tx, {
+          tenantId: this.stockTenantId(),
+          productId: dto.productId,
+          movementId: movement.id,
+          delta: qty,
+          stockAfter: movement.stockAfter,
+          reason: dto.reason ?? null,
+          reasonNote: dto.reasonNote?.trim() || null,
+          actor: { userId: performedById, impersonatedBy },
+        });
 
         // If positive adjustment, add to lots
         if (qty.gt(0)) {
@@ -634,6 +651,7 @@ export class InventoryService {
     productId: string,
     dto: ProductCountDto,
     performedById: string,
+    impersonatedBy: string | null = null,
   ): Promise<ProductCountResult> {
     const db = this.prisma.forTenant();
     const product = await db.product.findUnique({ where: { id: productId } });
@@ -699,6 +717,7 @@ export class InventoryService {
           effectiveDate,
           notes: note,
           performedById,
+          impersonatedBy,
           restockedProductIds,
           reason: {
             reason: dto.reason as AdjustmentReason,
@@ -1235,7 +1254,11 @@ export class InventoryService {
 
   // ─── Stock count / audit session ─────────────────────────────────────────────
 
-  async commitStockCount(dto: CommitStockCountDto, performedById: string) {
+  async commitStockCount(
+    dto: CommitStockCountDto,
+    performedById: string,
+    impersonatedBy: string | null = null,
+  ) {
     await assertNotDurableCountId(this.prisma.forTenant(), dto.sessionId); // B640
     const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
     const products = await this.prisma
@@ -1299,6 +1322,7 @@ export class InventoryService {
           effectiveDate,
           notes: dto.notes,
           performedById,
+          impersonatedBy,
           restockedProductIds,
         });
 
@@ -1353,6 +1377,8 @@ export class InventoryService {
       effectiveDate: Date;
       notes?: string;
       performedById: string;
+      /** W-1504 PR2: the support operator of a session, named on each `stock.adjusted` row. */
+      impersonatedBy: string | null;
       restockedProductIds: string[];
       /**
        * Costs corrected earlier in THIS transaction (session commits apply
@@ -1463,6 +1489,22 @@ export class InventoryService {
         },
       });
       args.restockedProductIds.push(lot.productId);
+    }
+
+    // W-1504 PR2: one `stock.adjusted` row per applied movement, in this tx (a zero delta never reached here).
+    const tenantId = this.stockTenantId();
+    for (const [i, line] of lines.entries()) {
+      // eslint-disable-next-line no-await-in-loop -- one tx client, sequential by design
+      await writeStockAdjusted(tx, {
+        tenantId,
+        productId: line.productId,
+        movementId: line.movementId,
+        delta: line.delta,
+        stockAfter: line.stockAfter,
+        reason: stockRows[i].reason ?? null,
+        reasonNote: stockRows[i].reasonNote ?? null,
+        actor: { userId: performedById, impersonatedBy: args.impersonatedBy },
+      });
     }
 
     return { movementIds, skipped, lines };
@@ -4098,6 +4140,7 @@ export class InventoryService {
             effectiveDate: ctx.effectiveDate,
             notes: ctx.notes,
             performedById: ctx.userId,
+            impersonatedBy: ctx.impersonatedBy,
             restockedProductIds,
             correctedCosts,
           });

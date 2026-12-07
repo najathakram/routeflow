@@ -225,7 +225,12 @@ export async function readAuditHistory(
   const cursor = scope.cursor ? decodeAuditCursor(scope.cursor) : null;
   const take = limit + 1;
   const lines: Line[] = [];
-  const hidden = scope.costVisible ? [] : auditReadableActions("COST");
+  // W-1504 PR2: a product's own History shows the stock ledger lines (SA-Q10), so its `stock.adjusted` row would repeat
+  // them; the Activity feed has no ledger lines and keeps the row.
+  const hidden = [
+    ...(scope.costVisible ? [] : auditReadableActions("COST")),
+    ...(scope.entity?.type === "Product" ? ["stock.adjusted"] : []),
+  ];
   const audit = async (where: Prisma.AuditLogWhereInput) => {
     const rows = await db.auditLog.findMany({
       where: {

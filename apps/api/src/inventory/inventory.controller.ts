@@ -118,11 +118,16 @@ export class InventoryController {
   @Post("movements/adjustment")
   recordAdjustment(
     @Body() dto: RecordAdjustmentDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
     // B1415 M1b: a retried adjustment with the same key applies once (see adjustment-idempotency.ts).
-    return this.inventoryService.recordAdjustment(dto, user.id, idempotencyKey);
+    return this.inventoryService.recordAdjustment(
+      dto,
+      user.id,
+      idempotencyKey,
+      user.impersonatedBy ?? null,
+    );
   }
 
   // SA-828 (row 657): set a product's stock to a count, or adjust it, in one of its units.
@@ -131,15 +136,18 @@ export class InventoryController {
   countProduct(
     @Param("id") id: string,
     @Body() dto: ProductCountDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
   ) {
-    return this.inventoryService.countProduct(id, dto, user.id);
+    return this.inventoryService.countProduct(id, dto, user.id, user.impersonatedBy ?? null);
   }
 
   @Post("stock-count/commit")
   @Roles(UserRole.OPERATOR)
-  commitStockCount(@Body() dto: CommitStockCountDto, @CurrentUser() user: { id: string }) {
-    return this.inventoryService.commitStockCount(dto, user.id);
+  commitStockCount(
+    @Body() dto: CommitStockCountDto,
+    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
+  ) {
+    return this.inventoryService.commitStockCount(dto, user.id, user.impersonatedBy ?? null);
   }
 
   // ── Variant assignment (PR-D): generic → variants, one transaction ──
