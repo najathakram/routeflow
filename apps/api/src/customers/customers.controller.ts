@@ -35,6 +35,8 @@ import { StatementService } from "../buyer/statement.service";
 import { StatementPdfService } from "../buyer/statement-pdf.service";
 import { CustomerStatementEmailService } from "./customer-statement-email";
 import { SendStatementEmailDto } from "./dto/send-statement-email.dto";
+import { StatementQueryDto } from "./dto/statement-query.dto";
+import { StatementViewService } from "./statement-view";
 import { PortalInviteDto } from "../buyer/dto/portal-invite.dto";
 import { CreateCustomerDto } from "./dto/create-customer.dto";
 import { UpdateCustomerDto } from "./dto/update-customer.dto";
@@ -58,6 +60,7 @@ export class CustomersController {
     private readonly statementService: StatementService,
     private readonly statementPdfService: StatementPdfService,
     private readonly statementEmail: CustomerStatementEmailService,
+    private readonly statementView: StatementViewService,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -222,15 +225,21 @@ export class CustomersController {
   @RequirePermission("FINANCE", "CUSTOMERS")
   @Get(":id/account-statement")
   @Roles(UserRole.OPERATOR)
-  getAccountStatement(@Param("id") id: string) {
-    return this.customersService.getAccountStatement(id, { staff: true });
+  async getAccountStatement(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
+    const doc = await this.customersService.getAccountStatement(id, { staff: true });
+    // W-1475: the document is unchanged; any option adds the grouped `statement` (sections by the business's policy).
+    return Object.values(query).some((v) => v !== undefined)
+      ? { ...doc, statement: await this.statementView.forCustomer(id, query) }
+      : doc;
   }
 
   // SA-1078 PR-3: the same statement as a PDF. Returns a signed URL (no JWT needed to download), like the monthly one.
   @RequirePermission("FINANCE", "CUSTOMERS")
   @Get(":id/account-statement/pdf")
   @Roles(UserRole.OPERATOR)
-  async getAccountStatementPdf(@Param("id") id: string) {
+  async getAccountStatementPdf(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
+    // W-1475 PR-A: the options are checked (the coded 400s) here; the PDF prints them in PR-B.
+    await this.statementView.check(query);
     const url = await this.statementPdfService.generateCurrent(id);
     return { url };
   }
@@ -240,7 +249,8 @@ export class CustomersController {
   @Post(":id/account-statement/email")
   @HttpCode(200)
   @Roles(UserRole.OPERATOR)
-  sendAccountStatementEmail(@Param("id") id: string, @Body() dto: SendStatementEmailDto) {
+  async sendAccountStatementEmail(@Param("id") id: string, @Body() dto: SendStatementEmailDto) {
+    await this.statementView.check(dto ?? {}); // W-1475 PR-A: checked here, printed in PR-B
     return this.statementEmail.send(id, dto?.email);
   }
 
