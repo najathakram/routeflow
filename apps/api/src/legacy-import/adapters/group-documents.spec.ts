@@ -271,3 +271,36 @@ describe("REG-IF3B PR2 history groups by the normalised number", () => {
     expect(documents[0].lines).toHaveLength(2);
   });
 });
+
+// W-1437 PR-3 (C11): a document QuickBooks itself marks void is listed, never stored.
+describe("groupDocuments (void documents)", () => {
+  it("a voided invoice is not stored", () => {
+    const { documents, issues } = groupDocuments([
+      line({
+        docNumber: "V1",
+        description: "VOID: duplicate",
+        quantity: 1,
+        unitPrice: 0,
+        total: 0,
+      }),
+    ]);
+    expect(documents).toHaveLength(0);
+    expect(issues).toEqual([
+      expect.objectContaining({ code: "VOIDED_NOT_ADDED", sourceDocKey: "V1" }),
+    ]);
+  });
+
+  it("an item named Void Fill Bags is not a void document", () => {
+    const { documents } = groupDocuments([
+      line({ docNumber: "V2", itemName: "Void Fill Bags", total: 8 }),
+    ]);
+    expect(documents).toHaveLength(1);
+  });
+
+  it("a VOID memo on a document with a non-zero net is not a void", () => {
+    const { documents } = groupDocuments([
+      line({ docNumber: "V3", description: "VOID?", total: 4 }),
+    ]);
+    expect(documents).toHaveLength(1);
+  });
+});

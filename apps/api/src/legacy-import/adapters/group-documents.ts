@@ -53,6 +53,9 @@ export interface DroppedRow {
   code: "ROW_SHORT" | "ROW_LONG";
 }
 
+/** A document memo (never an item name) that starts with VOID. */
+const VOID_MEMO = /^\s*void\b/i;
+
 function isBlankRow(l: CanonicalLine): boolean {
   return (
     l.docNumber === "" &&
@@ -179,6 +182,18 @@ export function groupDocuments(
 
     const totals = docLines.map((l) => l.total).filter((t): t is number => t !== null);
     const netTotal = totals.length ? totals.reduce((a, t) => roundMoney(a + t), 0) : null;
+    // C11: void only when the document's own memo starts with VOID and the net is 0.00.
+    if (netTotal === 0 && docLines.some((l) => VOID_MEMO.test(l.description ?? ""))) {
+      issues.push({
+        severity: "WARNING",
+        code: "VOIDED_NOT_ADDED",
+        message: "The document is marked void in the file: voided, not added.",
+        recordNo: first.recordNo,
+        physicalLine: first.physicalLine,
+        sourceDocKey: docNumber,
+      });
+      continue;
+    }
     const signClass = signClassOf(netTotal);
     const sourceKey = buildFallbackSourceKey(signClass, docNumber);
     const kind: DocumentKind = signClass === "untyped-" ? "NEGATIVE_UNKNOWN" : "INVOICE";
