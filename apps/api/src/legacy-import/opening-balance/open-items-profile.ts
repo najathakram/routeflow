@@ -1,4 +1,5 @@
 import { normaliseDocNumber } from "../adapters/sign-class";
+import { normalizeCustomerName } from "../bind/customer-score";
 import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
 import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
@@ -21,6 +22,10 @@ export const OPEN_ITEM_ISSUE_CODES = {
   UNKNOWN_CUSTOMER: "UNKNOWN_CUSTOMER",
   /** One live customer has exactly this name: staged unbound until a person confirms the binding. */
   CANDIDATE_EXACT: "CANDIDATE_EXACT",
+  /** A report's own Total row did not equal the rows it totals: the Total is a checksum, never data. */
+  OPEN_ITEM_TOTAL_MISMATCH: "OPEN_ITEM_TOTAL_MISMATCH",
+  /** A payment (a negative balance) with a blank Num: held, never keyed; staff type a reference to release it. */
+  OPEN_ITEM_UNNUMBERED_PAYMENT: "OPEN_ITEM_UNNUMBERED_PAYMENT",
   /** A re-upload changed a staged item: the new content replaces it. */
   OPEN_ITEM_CHANGED: "OPEN_ITEM_CHANGED",
   /** The document's key or transaction id is already staged by another import: held. */
@@ -91,6 +96,10 @@ export async function readOpenItems(
   const read: OpenItem[] = [];
   const order = opts.dateOrder ?? OPEN_ITEMS_DATE_ORDER;
   const dateCells: string[] = [];
+  // S1: the file's own rows summed in whole cents, per customer and overall, for a report's Total rows to be checked against.
+  const sumByCustomer = new Map<string, number>();
+  let sumAll = 0;
+  const unnumbered = new Map<string, number>();
   const err = (
     severity: "ERROR" | "WARNING",
     code: string,
@@ -147,8 +156,56 @@ export async function readOpenItems(
       const customer = cell("customer");
       const number = cell("number");
       const bal = parseMoney(cell("balance"));
+      // S1: a report's "Total" / "Total <customer>" row has no number. It is a checksum over the rows above it, never source.
+      const totalOf = !number ? /^total(?:\s+(.*))?$/i.exec(customer) : null;
+      if (totalOf) {
+        const cell0 = cell("balance");
+        if (cell0 !== "" && !bal.ok) {
+          err(
+            "ERROR",
+            OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_MISMATCH,
+            `The ${customer} row could not be read as a total (${bal.reason}).`,
+            at,
+          );
+        } else if (bal.ok) {
+          const name = (totalOf[1] ?? "").trim();
+          const rows = name ? (sumByCustomer.get(normalizeCustomerName(name)) ?? 0) : sumAll;
+          const stated = Math.round(bal.value * 100);
+          if (stated !== rows) {
+            err(
+              "ERROR",
+              OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_TOTAL_MISMATCH,
+              `The ${customer} row says ${bal.value.toFixed(2)}, but the rows above it add up to ${(rows / 100).toFixed(2)}. The file may be missing rows or damaged.`,
+              at,
+            );
+          }
+        }
+        continue;
+      }
       // R-793 F1: a non-zero balance is money the file states, so the source side counts it before any hold below.
-      if (bal.ok && bal.value !== 0) out.sourceRows.push({ customer, balance: bal.value });
+      if (bal.ok && bal.value !== 0) {
+        out.sourceRows.push({ customer, balance: bal.value });
+        const cents = Math.round(bal.value * 100);
+        const k = normalizeCustomerName(customer);
+        sumByCustomer.set(k, (sumByCustomer.get(k) ?? 0) + cents);
+        sumAll += cents;
+      }
+      if (!number && customer && bal.ok && bal.value < 0) {
+        // S2: an unapplied payment with a blank Num never gets an invented key. It is held as an issue row; the key names the
+        // occurrence, so two same-day same-amount payments are two rows and are never merged.
+        const dateCell = cell("date");
+        const same = `${normalizeCustomerName(customer)}|${dateCell}|${bal.value.toFixed(2)}`;
+        const n = (unnumbered.get(same) ?? 0) + 1;
+        unnumbered.set(same, n);
+        err(
+          "ERROR",
+          OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_UNNUMBERED_PAYMENT,
+          `A payment of ${(-bal.value).toFixed(2)} from ${customer} dated ${dateCell || "(no date)"} has no number, so it was held. Type a reference for it to release it.`,
+          at,
+          `unnumbered:${same}|${n}`,
+        );
+        continue;
+      }
       if (!number) {
         err(
           "ERROR",
@@ -252,24 +309,45 @@ export async function readOpenItems(
   const question = dateOrderQuestion(OPEN_ITEMS_DATE_ORDER, dateCells, opts.dateOrder);
   if (question) throw new LegacyParseError(question.code, question.message);
 
+  // C7: one document number is one document per sign and customer. A debit and a credit under one customer are two rows;
+  // one number under two customers, or one sign twice for a customer, holds every row of the number it touches.
   const seen = new Map<string, OpenItem[]>();
   for (const i of read) {
     const k = normaliseDocNumber(i.number);
     seen.set(k, [...(seen.get(k) ?? []), i]);
   }
+  const duplicate = (i: OpenItem, message: string) =>
+    err("ERROR", OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_DUPLICATE, message, i, i.number);
   for (const group of seen.values()) {
     if (group.length === 1) {
       out.items.push(group[0]!);
       continue;
     }
+    const names = new Map<string, string>();
     for (const i of group) {
-      err(
-        "ERROR",
-        OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_DUPLICATE,
-        `Document ${i.number} appears ${group.length} times in this file. None of them was staged.`,
-        i,
-        i.number,
-      );
+      const k = normalizeCustomerName(i.customer);
+      if (!names.has(k)) names.set(k, i.customer);
+    }
+    if (names.size > 1) {
+      const all = [...names.values()].join(" and ");
+      for (const i of group) {
+        duplicate(
+          i,
+          `Document ${i.number} appears under more than one customer (${all}). None of them was staged.`,
+        );
+      }
+      continue;
+    }
+    for (const sign of [(i: OpenItem) => i.balance > 0, (i: OpenItem) => i.balance < 0]) {
+      const same = group.filter(sign);
+      if (same.length === 1) out.items.push(same[0]!);
+      else
+        for (const i of same) {
+          duplicate(
+            i,
+            `Document ${i.number} appears ${same.length} times in this file. None of them was staged.`,
+          );
+        }
     }
   }
   out.items.sort((a, b) => a.physicalLine - b.physicalLine);

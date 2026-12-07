@@ -16,7 +16,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { docNumberProbe, normaliseDocNumber } from "../adapters/sign-class";
 import { normalizeCustomerName } from "../bind";
 import { LegacyParseError } from "../parse/legacy-issue";
-import { cleanFileName } from "../stage/legacy-batch.service";
+import { assertNoLiveHolder, cleanFileName } from "../stage/legacy-batch.service";
 import { legacyImportEnabled } from "../stage/legacy-import-switch";
 import { DEAD_BATCH_STATUSES, LEGACY_SOURCE } from "../stage/stage-constants";
 import type { DateOrder } from "../parse/parse-date";
@@ -127,6 +127,9 @@ export class OpeningItemsService {
     const sha = createHash("sha256").update(file.bytes).digest("hex");
 
     const batchId = await this.prisma.tenantTransaction<string>(async (tx: any) => {
+      // W-1437: the same per-(tenant, sha) lock addFile takes, first, so a history upload of this file and this upload queue
+      // behind each other; then the opening lock, then the batch row below (lock, then batch row).
+      await advisoryXactLock(tx, "legacy-import-file", `${tenantId}:${sha}`);
       await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
       // C8: only a CONFIRMED binding to a live, non-walk-in customer binds (bind/resolve-customer.ts); never a name match.
       // Read inside the lock, so a binding confirmed or removed while this upload waits is the one it sees.
@@ -156,6 +159,8 @@ export class OpeningItemsService {
         where: { tenantId, status: { notIn: dead }, files: { some: { kind: "OPEN_ITEMS" } } },
         select: { id: true, status: true },
       });
+      // the one SA-1338 guard 3 copy (stage/legacy-batch.service.ts); the tenant's own opening batch re-taking the same file is no holder
+      await assertNoLiveHolder(tx, sha, live?.id);
       if (live?.status === "CONFIRMED") {
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE,
