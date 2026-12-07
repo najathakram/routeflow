@@ -10,11 +10,33 @@ export type { ExpenseCategory } from "@routeflow/types";
 export interface FinanceDashboard {
   arAging: {
     total: number;
+    /** The server's overdue total (every non-current bucket); the web never sums buckets itself. */
+    overdue: number;
+    /** The server's "more than 30 days late" total. */
+    over30: number;
     current: number;
-    days1_15: number;
-    days16_30: number;
-    days31_45: number;
-    days45plus: number;
+    days1_30: number;
+    days31_60: number;
+    days61_90: number;
+    days90plus: number;
+    /** Delivered orders not invoiced yet: its own line, not part of `total`. */
+    deliveredNotInvoiced: number;
+    topOwers: Array<{
+      customerId: string;
+      customerName: string;
+      owed: number;
+      overdue: number;
+      deliveredNotInvoiced: number;
+    }>;
+    oldestOverdue: Array<{
+      invoiceId: string;
+      invoiceNumber: string;
+      customerId: string;
+      customerName: string;
+      balance: number;
+      dueDate: string | null;
+      daysPastDue: number;
+    }>;
   };
   monthlySales: {
     data: Array<{ month: string; sales: number; receipts: number; expenses: number }>;
