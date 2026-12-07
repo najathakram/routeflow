@@ -4,6 +4,7 @@ import {
   OPENING_POSTED_SOURCE,
 } from "../post/opening-marker";
 import { DEAD_BATCH_STATUSES } from "./stage-constants";
+import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
 import { STAGE_ISSUE_CODES } from "./stage-types";
 
 /**
@@ -68,17 +69,36 @@ export async function nothingPosted(tx: any, tenantId: string, batchId: string):
   return true;
 }
 
-/** The id of another live batch that deduplicated a document against this one, or null. */
+/** `<signClass>:<normalised number>`: the number part, the one thing another source's key shares with this one. */
+const numberOf = (key: string) => key.slice(key.indexOf(":") + 1);
+const SIGN_PREFIXES = ["untyped+", "untyped-"] as const;
+
+/**
+ * The id of another live batch that skipped a document because this batch holds it, or null. "Skipped because held" is
+ * the allow-list `DEFER_TO_HELD_DOCUMENT_CODES` (`skip-codes.ts`), the only thing read here. An issue names the skipped
+ * document by its own key: for the codes that match by key that is this batch's key. `OPENING_ITEM_MATCH` also matches
+ * across sources and sign classes (same normalised number and customer), so it is looked up by number under both sign
+ * classes: it can refuse a removal the exact customer match would not (safe: refuse, never lose).
+ */
 export async function documentKeptForOthers(tx: any, batchId: string): Promise<string | null> {
+  const live = {
+    batchId: { not: batchId },
+    batch: { status: { notIn: [...DEAD_BATCH_STATUSES] } },
+  };
   for await (const docs of documentPages<{ id: string; sourceKey: string }>(tx, batchId, {
     sourceKey: true,
   })) {
+    const keys = docs.map((d) => d.sourceKey);
+    const byNumber = [
+      ...new Set(keys.flatMap((k) => SIGN_PREFIXES.map((p) => `${p}:${numberOf(k)}`))),
+    ];
     const hit = await tx.legacyImportIssue.findFirst({
       where: {
-        batchId: { not: batchId },
-        code: STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT,
-        sourceDocKey: { in: docs.map((d) => d.sourceKey) },
-        batch: { status: { notIn: [...DEAD_BATCH_STATUSES] } },
+        ...live,
+        OR: [
+          { code: { in: [...DEFER_TO_HELD_DOCUMENT_CODES] }, sourceDocKey: { in: keys } },
+          { code: STAGE_ISSUE_CODES.OPENING_ITEM_MATCH, sourceDocKey: { in: byNumber } },
+        ],
       },
       select: { batchId: true },
     });

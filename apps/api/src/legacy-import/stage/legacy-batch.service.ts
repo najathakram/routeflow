@@ -422,7 +422,7 @@ export class LegacyBatchService {
     const claimed = await this.prisma.tenantTransaction(async (tx: any) => {
       // the poster's own lock (L-301): a post and a removal of the same business never interleave.
       await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
-      if (batch.status === "CONFIRMED" && !(await nothingPosted(tx, tenantId, batchId))) {
+      if (!(await nothingPosted(tx, tenantId, batchId))) {
         throw wrongState("Part of this import is already posted, so it cannot be removed.");
       }
       const keptFor = await documentKeptForOthers(tx, batchId);
