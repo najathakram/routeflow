@@ -25,6 +25,7 @@ type LayoutKey =
   | "hidePerPiece"
   | "hideAmountPaid"
   | "hideBalanceDue"
+  | "showCategorySummary"
   | "showAccountBalance";
 type LayoutSettings = Pick<InvoiceSettings, LayoutKey | "accountBalanceMode">;
 

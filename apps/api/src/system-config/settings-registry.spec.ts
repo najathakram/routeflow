@@ -508,6 +508,7 @@ describe("settings registry — structural source scan of every SystemConfig wri
       "INVOICE_LAYOUT_KEYS.hideOriginalPrice": [INVOICE_LAYOUT_KEYS.hideOriginalPrice],
       "INVOICE_LAYOUT_KEYS.hidePerPiece": [INVOICE_LAYOUT_KEYS.hidePerPiece],
       "INVOICE_LAYOUT_KEYS.hideSectionSubtotals": [INVOICE_LAYOUT_KEYS.hideSectionSubtotals],
+      "INVOICE_LAYOUT_KEYS.showCategorySummary": [INVOICE_LAYOUT_KEYS.showCategorySummary],
       "INVOICE_LAYOUT_KEYS.hideAmountPaid": [INVOICE_LAYOUT_KEYS.hideAmountPaid],
       // IF-8b: the business CC list and its automatic-sends switch (constants from ./invoice-cc)
       INVOICE_CC_RECIPIENTS_CONFIG_KEY: [INVOICE_CC_RECIPIENTS_CONFIG_KEY],
