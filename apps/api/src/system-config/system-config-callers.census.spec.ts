@@ -122,8 +122,8 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "system-config/nav-layout-settings.ts": R(
-    2,
-    "SettingsController PATCH /settings/nav-layout via writeNavLayout (tenant JWT; refuses with no tenant)",
+    3, // IF-7a 7a-2: +1, the undo check reads the stored menu (latestUndoableSave)
+    "SettingsController PATCH /settings/nav-layout and GET /settings/nav-layout/previous via writeNavLayout and readPreviousNavLayout (tenant JWT; refuse with no tenant)",
     "REQUEST",
   ),
   "tobacco/tobacco.service.ts": R(
