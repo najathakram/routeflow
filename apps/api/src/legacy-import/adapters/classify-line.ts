@@ -36,7 +36,7 @@ export function classifyLine(input: ClassifierInput): ClassifiedLine {
   }
   if (quantity === null && unitPrice === null && total !== null) {
     const text = description ?? "";
-    if (TAX_WORD.test(text) || (total > 0 && FEE_WORD.test(text))) {
+    if (TAX_WORD.test(text) || (total > 0 && FEE_WORD.test(text) && !SHIPPING_WORD.test(text))) {
       return { kind: "OTHER", ...numbers };
     }
     if (DISCOUNT_WORD.test(text)) return { kind: "DISCOUNT", ...numbers };

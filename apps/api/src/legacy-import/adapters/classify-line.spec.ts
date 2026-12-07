@@ -80,10 +80,17 @@ describe("classifyLine (line kinds)", () => {
     expect(classifyLine({ ...base, description: "Store credit", total: -5 }).kind).toBe("DISCOUNT");
   });
 
+  it("guard: description-only Delivery fee and Fuel surcharge stay SHIPPING", () => {
+    expect(classifyLine({ ...base, description: "Delivery fee", total: 6 }).kind).toBe("SHIPPING");
+    expect(classifyLine({ ...base, description: "Fuel surcharge", total: 6 }).kind).toBe(
+      "SHIPPING",
+    );
+  });
+
   it("an item-named shipping line is excluded from product uses", () => {
     const l = { ...base, itemName: "Shipping", quantity: 1, unitPrice: 9, total: 9 };
     const r = classifyLine(l);
     expect(r.kind).toBe("PRODUCT");
-    expect(isProductUseLine({ ...l, ...r })).toBe(false);
+    expect(isProductUseLine({ ...l, ...r, voided: false, documentKind: "INVOICE" })).toBe(false);
   });
 });

@@ -6,6 +6,8 @@ const ok = {
   description: null,
   quantity: 2,
   total: 10,
+  voided: false,
+  documentKind: "INVOICE" as const,
 };
 
 describe("isProductUseLine", () => {
@@ -32,5 +34,27 @@ describe("isProductUseLine", () => {
     expect(isProductUseLine({ ...ok, quantity: -1 })).toBe(false);
     expect(isProductUseLine({ ...ok, documentKind: "NEGATIVE_UNKNOWN" })).toBe(false);
     expect(isProductUseLine({ ...ok, documentKind: "CREDIT_MEMO" })).toBe(false);
+  });
+
+  it("a REFUND_RECEIPT line is excluded; invoices and sales receipts count", () => {
+    expect(isProductUseLine({ ...ok, documentKind: "REFUND_RECEIPT" })).toBe(false);
+    expect(isProductUseLine({ ...ok, documentKind: "SALES_RECEIPT" })).toBe(true);
+  });
+
+  it("a PRODUCT mark wins over a tax-word OTHER, but never over a void or credit document", () => {
+    const vat = { ...ok, itemName: "VAT Pack 6", kind: "OTHER" as const };
+    expect(isProductUseLine(vat)).toBe(false);
+    expect(isProductUseLine(vat, "PRODUCT")).toBe(true);
+    expect(isProductUseLine({ ...vat, documentKind: "CREDIT_MEMO" }, "PRODUCT")).toBe(false);
+    expect(isProductUseLine({ ...vat, voided: true }, "PRODUCT")).toBe(false);
+  });
+
+  it("documentKind and voided are required inputs", () => {
+    const { documentKind: _k, ...noKind } = ok;
+    // @ts-expect-error documentKind is required
+    isProductUseLine(noKind);
+    const { voided: _v, ...noVoid } = ok;
+    // @ts-expect-error voided is required
+    isProductUseLine(noVoid);
   });
 });

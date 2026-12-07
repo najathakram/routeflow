@@ -53,8 +53,12 @@ export interface DroppedRow {
   code: "ROW_SHORT" | "ROW_LONG";
 }
 
-/** A document memo (never an item name) that starts with VOID. */
-const VOID_MEMO = /^\s*void\b/i;
+/** QuickBooks' own marker on a memo line (a line with no item name); case-sensitive. */
+const VOID_MEMO = /^VOID\b/;
+
+function isVoidMemoLine(l: CanonicalLine): boolean {
+  return (l.itemName === null || l.itemName.trim() === "") && VOID_MEMO.test(l.description ?? "");
+}
 
 function isBlankRow(l: CanonicalLine): boolean {
   return (
@@ -182,8 +186,9 @@ export function groupDocuments(
 
     const totals = docLines.map((l) => l.total).filter((t): t is number => t !== null);
     const netTotal = totals.length ? totals.reduce((a, t) => roundMoney(a + t), 0) : null;
-    // C11: void only when the document's own memo starts with VOID and the net is 0.00.
-    if (netTotal === 0 && docLines.some((l) => VOID_MEMO.test(l.description ?? ""))) {
+    const keyFinal = !droppedCode && !docLines.some(lacksUsableTotal);
+    // C11: void only when the net is complete and 0.00 and a memo line (no item) starts with VOID.
+    if (keyFinal && netTotal === 0 && docLines.some(isVoidMemoLine)) {
       issues.push({
         severity: "WARNING",
         code: "VOIDED_NOT_ADDED",
@@ -197,7 +202,6 @@ export function groupDocuments(
     const signClass = signClassOf(netTotal);
     const sourceKey = buildFallbackSourceKey(signClass, docNumber);
     const kind: DocumentKind = signClass === "untyped-" ? "NEGATIVE_UNKNOWN" : "INVOICE";
-    const keyFinal = !droppedCode && !docLines.some(lacksUsableTotal);
 
     documents.push({
       sourceKey,
