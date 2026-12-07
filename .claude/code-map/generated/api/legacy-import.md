@@ -5,7 +5,7 @@
 - `apps/api/src/legacy-import/adapters/adapter-registry.ts`: `{defineAdapter}`, `{SourceAdapter, AdaptInput} from ./adapter-types`, `type ResolveResult`, `UNKNOWN_SHAPE_MESSAGE`, `interface AdapterRegistry`, `createAdapterRegistry(adapters)`, `defaultAdapterRegistry`
 - `apps/api/src/legacy-import/adapters/adapter-types.ts`: `interface AdaptInput`, `interface SourceAdapter`, `defineAdapter(def)`
 - `apps/api/src/legacy-import/adapters/canonical.ts`: `type LineDefectCode`, `interface LineDefect`, `interface CanonicalLine`, `type LineKind`
-- `apps/api/src/legacy-import/adapters/classify-line.ts`: `interface ClassifierInput`, `interface ClassifiedLine`, `classifyLine(input)`
+- `apps/api/src/legacy-import/adapters/classify-line.ts`: `interface ClassifierInput`, `interface ClassifiedLine`, `SHIPPING_WORD`, `TAX_WORD`, `FEE_WORD`, `classifyLine(input)`
 - `apps/api/src/legacy-import/adapters/group-documents.ts`: `interface GroupedLine`, `type DocumentKind`, `interface GroupedDocument`, `interface GroupResult`, `interface DroppedRow`, `groupDocuments(lines, opts)`
 - `apps/api/src/legacy-import/adapters/read-sales-file.ts`: `interface SalesFileResult`, `readSalesFile(source, opts)`
 - `apps/api/src/legacy-import/adapters/sales-lines-sample.ts`: `SALES_LINES_SAMPLE_ADAPTER`
@@ -17,6 +17,7 @@
 - `apps/api/src/legacy-import/bind/types.ts`: `interface RfCustomerRow`, `interface CustomerBindingRow`, `type CustomerMatchBasis`, `interface CustomerCandidate`, `BIND_ROW_ERROR_CODES`, `type BindRowErrorCode`, `interface BindRowError`, `interface ParsedCustomerName`, `type CustomerBindStatus`, `interface CustomerBindResult`
 - `apps/api/src/legacy-import/import-history-models.ts`: `IMPORT_HISTORY_MODELS`, `type ImportHistoryModel`
 - `apps/api/src/legacy-import/legacy-import.module.ts`: `LegacyImportModule`
+- `apps/api/src/legacy-import/legacy-predicates.ts`: `interface ProductUseInput`, `isProductUseLine(line, markedKind?)`
 - `apps/api/src/legacy-import/match/index.ts`: `* from ./types`, `{normalizeItemName, itemSourceKey} from ./normalize-item-name`, `{groupNearNames, suggestNearNames, nearNameScore, NEAR_NAME_THRESHOLD} from ./near-names`, `{resolveItem} from ./resolve-item`
 - `apps/api/src/legacy-import/match/near-names.ts`: `NEAR_NAME_THRESHOLD`, `gatesPass(a, b)`, `nearNameScore(a, b)`, `compareCodePoint(a, b)`, `groupNearNames(names)`, `suggestNearNames(name, catalog, limit)`
 - `apps/api/src/legacy-import/match/normalize-item-name.ts`: `normalizeItemName(raw)`, `itemSourceKey(raw)`
@@ -28,6 +29,7 @@
 - `apps/api/src/legacy-import/opening-balance/opening-items.controller.ts`: `MAX_OPEN_ITEMS_BYTES`, `UploadOpeningItemsDto`, `OpeningItemsController{upload(dto, file, user), current(), get(id)}`
   - routes: `POST /legacy-import/opening-items upload`, `GET /legacy-import/opening-items/current current`, `GET /legacy-import/opening-items/:id get`
 - `apps/api/src/legacy-import/opening-balance/opening-items.service.ts`: `OPENING_BALANCES_FEATURE`, `OPENING_ITEMS_NOTICE`, `interface OpeningItemsView`, `OpeningItemsService{upload(userId, input, file), summary(batchId), current()}`
+- `apps/api/src/legacy-import/parse/decode-bytes.ts`: `FILE_ENCODING_MESSAGE`, `type LegacyEncoding`, `interface EncodedRead`, `interface LineDifference`, `type LegacyReading`, `chooseLegacyReading(scan)`, `readWithEncodingFallback(open, read)`
 - `apps/api/src/legacy-import/parse/decode-stream.ts`: `type LegacySource`, `interface DecodeOptions`, `decodeLegacyBytes(source, opts)`
 - `apps/api/src/legacy-import/parse/legacy-issue.ts`: `type LegacyIssueCode`, `interface LegacyIssue`, `type LegacyParseErrorCode`, `LegacyParseError`
 - `apps/api/src/legacy-import/parse/parse-legacy-csv.ts`: `interface CsvRecord`, `type CsvEvent`, `parseLegacyCsv(source, opts)`, `interface CollectedCsv`, `collectLegacyCsv(source, opts)`
