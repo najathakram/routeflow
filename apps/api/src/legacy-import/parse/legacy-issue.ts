@@ -3,6 +3,8 @@
 
 export type LegacyIssueCode =
   | "LEADING_BYTE_STRIPPED"
+  | "STRAY_BYTE_REPAIRED"
+  | "ENCODING_CHECK"
   | "ROW_SHORT"
   | "ROW_LONG"
   | "BAD_MONEY"
