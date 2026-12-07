@@ -58,6 +58,12 @@ describe("invoice e-mail footer text (W-1486 PR-B+C)", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
+  it("a payment reminder leaves the footer text out", () => {
+    const { html, text } = build({ footerText: "Thank you, Acme.", isReminder: true });
+    expect(html).not.toContain("Thank you, Acme.");
+    expect(text).not.toContain("Thank you, Acme.");
+  });
+
   it("empty or absent prints nothing extra", () => {
     const base = build();
     expect(build({ footerText: "" })).toEqual(base);

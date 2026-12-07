@@ -62,7 +62,7 @@ export class UpdateInvoiceSettingsDto {
   @IsBoolean()
   showAccountBalance?: boolean;
 
-  // W-1486: SystemConfig `invoice.hideDueTerms`. When true the invoice PDF leaves the Due Date and Terms lines off. Absent = shown.
+  // W-1486: SystemConfig `invoice.hideDueTerms`. When true the invoice PDF and the invoice email leave the Due Date and Terms lines off. Absent = shown.
   @IsOptional()
   @IsBoolean()
   hideDueTerms?: boolean;
@@ -74,7 +74,7 @@ export class UpdateInvoiceSettingsDto {
   showPaymentInstructions?: boolean;
 
   // W-1486: SystemConfig `invoice.footerText`. Plain text printed in the PDF footer and at the end of the invoice email; "" clears it.
-  @IsOptional()
+  @IsOptionalNotNull()
   @IsString()
   @MaxLength(INVOICE_FOOTER_TEXT_MAX)
   footerText?: string;

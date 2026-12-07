@@ -23,7 +23,11 @@ import { UpdateInvoiceSettingsDto } from "../system-config/dto/update-invoice-se
 import { createMockPrisma } from "../testing/prisma-mock";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { INVOICE_FOOTER_TEXT_MAX, parseInvoiceLayout } from "./invoice-layout";
-import { pdfTexts, renderInvoicePdfTree } from "./testing/invoice-pdf-template-tree";
+import {
+  loadInvoicePdfTemplate,
+  pdfTexts,
+  renderInvoicePdfTree,
+} from "./testing/invoice-pdf-template-tree";
 
 const INVOICE = {
   id: "inv-1",
@@ -103,7 +107,6 @@ describe("footerText", () => {
 
   it("prints in the PDF footer when set and nothing when empty", () => {
     expect(treeOf({ footerText: "Thank you, Acme." })).toContain("Thank you, Acme.");
-    expect(treeOf({ footerText: "" })).not.toContain("");
     const base = treeOf({});
     expect(treeOf({ footerText: "" })).toEqual(base);
   });
@@ -190,5 +193,54 @@ describe("defaults", () => {
     const props = await render({}, {});
     expect(props.footerText).toBe("");
     expect(props.howToPay).toBeUndefined();
+  });
+});
+
+describe("footerText page space (W-1486 fix round)", () => {
+  type Tpl = {
+    pageBottomSpace: (t?: string | null) => number;
+    footerTextLineCount: (t?: string | null) => number;
+  };
+  const tpl = () => loadInvoicePdfTemplate() as unknown as Tpl;
+  const pageBottom = (footerText?: string) => {
+    const page = renderInvoicePdfTree({
+      ...INVOICE,
+      customer: { businessName: "Acme Buyer", addresses: [] },
+      tenantZone: "UTC",
+      generatedAt: new Date("2026-11-02T00:00:00.000Z"),
+      ...(footerText === undefined ? {} : { footerText }),
+    }).find((el) => (el.props?.style as { paddingBottom?: number } | undefined)?.paddingBottom);
+    return (page?.props?.style as { paddingBottom: number }).paddingBottom;
+  };
+  // The footer text block sits at bottom 38 and is lines * 7pt * 1.2 tall; the page must clear all of it.
+  const blockTop = (lines: number) => 38 + lines * 7 * 1.2;
+
+  it("no footer text: the bottom space stays exactly 50", () => {
+    expect(pageBottom()).toBe(50);
+    expect(pageBottom("")).toBe(50);
+    expect(pageBottom("   ")).toBe(50);
+  });
+
+  it("one line: clears the block", () => {
+    expect(tpl().footerTextLineCount("Thank you, Acme.")).toBe(1);
+    expect(pageBottom("Thank you, Acme.")).toBeGreaterThanOrEqual(blockTop(1));
+    expect(pageBottom("Thank you, Acme.")).toBeGreaterThan(50);
+  });
+
+  it("a max-length multi-line text clears its block, and over-length text is clamped to the limit", () => {
+    const text = Array.from({ length: 5 }, () => "y".repeat(99)).join("\n"); // 5 * 99 + 4 newlines = 499
+    const lines = tpl().footerTextLineCount(text);
+    expect(lines).toBeGreaterThanOrEqual(5);
+    expect(pageBottom(text)).toBeGreaterThanOrEqual(blockTop(lines));
+    const wide = "w".repeat(INVOICE_FOOTER_TEXT_MAX);
+    expect(pageBottom(wide)).toBeGreaterThanOrEqual(blockTop(tpl().footerTextLineCount(wide)));
+    expect(pageBottom("w".repeat(INVOICE_FOOTER_TEXT_MAX * 4))).toBe(pageBottom(wide));
+  });
+});
+
+describe("footerText null (DTO)", () => {
+  it("is refused with a 400-class validation error before any write", async () => {
+    const dto = plainToInstance(UpdateInvoiceSettingsDto, { footerText: null });
+    expect((await validate(dto)).map((e) => e.property)).toEqual(["footerText"]);
   });
 });

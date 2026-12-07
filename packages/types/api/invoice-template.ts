@@ -215,7 +215,7 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     id: "hideDueTerms",
     group: "payment",
     label: "Show due date and terms",
-    help: "Prints the Due Date and Terms lines on the PDF. Invoices paid at the counter never print them.",
+    help: "Prints the Due Date and Terms lines on the invoice PDF and the invoice email. Invoices paid at the counter never print them.",
     control: { kind: "switch", field: "hideDueTerms", shownWhenAbsent: true },
   },
   // Notes and terms
@@ -284,7 +284,7 @@ export interface InvoiceSettingsDto {
   showAccountBalance?: boolean;
   /** IF-4b: `account` = the open balance block prints the statement's own figures, credit available and balance after credit included. Absent = `owed` (today). */
   accountBalanceMode?: "owed" | "account";
-  /** W-1486: true = the invoice PDF prints no Due Date or Terms line. Absent/false = shown. */
+  /** W-1486: true = the invoice PDF and email print no Due Date or Terms line. Absent/false = shown. */
   hideDueTerms?: boolean;
   /** W-1486: true = an invoice that still asks for payment prints the How to pay block on its PDF. Absent/false = off. */
   showPaymentInstructions?: boolean;

@@ -258,7 +258,37 @@ function darken(hex: string, factor = 0.55): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
-function buildStyles(primary: string, navy: string) {
+// W-1486: the tenant footer text is a `fixed` block at FOOTER_TEXT_BOTTOM that grows upward, so the page's bottom space
+// must grow with it or a long text prints over the line items and totals. Widths are the template's own: A4 is 595.28pt
+// wide, the page pads 44pt a side, the text is 7pt Helvetica (0.55em is a deliberately wide average, so lines are
+// over-counted rather than under-counted) at 1.2 line height.
+const PAGE_BOTTOM_BASE = 50;
+const FOOTER_TEXT_BOTTOM = 38;
+const FOOTER_TEXT_SIZE = 7;
+const FOOTER_TEXT_CHARS_PER_LINE = Math.floor((595.28 - 2 * 44) / (FOOTER_TEXT_SIZE * 0.55));
+const FOOTER_TEXT_LINE_HEIGHT = FOOTER_TEXT_SIZE * 1.2;
+const FOOTER_TEXT_MAX_CHARS = 500; // = INVOICE_FOOTER_TEXT_MAX (the api does not value-import it here)
+
+/** Printed lines of the footer text: newline-separated, each wrapped at the page width. 0 for no text. */
+export function footerTextLineCount(text: string | null | undefined): number {
+  const t = (text ?? "").trim().slice(0, FOOTER_TEXT_MAX_CHARS);
+  if (!t) return 0;
+  return t
+    .split(/\r?\n/)
+    .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / FOOTER_TEXT_CHARS_PER_LINE)), 0);
+}
+
+/** The page's bottom space: 50 as before with no footer text, else enough to clear the text block (never less than 50). */
+export function pageBottomSpace(footerText: string | null | undefined): number {
+  const lines = footerTextLineCount(footerText);
+  if (lines === 0) return PAGE_BOTTOM_BASE;
+  return Math.max(
+    PAGE_BOTTOM_BASE,
+    Math.ceil(FOOTER_TEXT_BOTTOM + lines * FOOTER_TEXT_LINE_HEIGHT + 4),
+  );
+}
+
+function buildStyles(primary: string, navy: string, bottomSpace: number) {
   return StyleSheet.create({
     page: {
       fontFamily: "Helvetica",
@@ -267,7 +297,7 @@ function buildStyles(primary: string, navy: string) {
       paddingTop: 40,
       // Extra room at the bottom so the fixed footer + the floating Terms
       // block both fit without colliding with line items or totals.
-      paddingBottom: 50,
+      paddingBottom: bottomSpace,
       paddingHorizontal: 44,
       backgroundColor: "#ffffff",
       // Column flex lets `marginTop: "auto"` on the Terms wrapper push it
@@ -581,7 +611,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
       ? tenant.primaryColor
       : DEFAULT_BRAND;
   const navy = primary === DEFAULT_BRAND ? DEFAULT_NAVY : darken(primary);
-  const styles = buildStyles(primary, navy);
+  const styles = buildStyles(primary, navy, pageBottomSpace(invoice.footerText));
 
   const variant = invoice.variant;
   const generatedAt = invoice.generatedAt ?? new Date();
@@ -1121,7 +1151,10 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
 
         {/* Footer */}
         {invoice.footerText?.trim() ? (
-          <View style={{ position: "absolute", bottom: 38, left: 44, right: 44 }} fixed>
+          <View
+            style={{ position: "absolute", bottom: FOOTER_TEXT_BOTTOM, left: 44, right: 44 }}
+            fixed
+          >
             <Text style={styles.footerText}>{invoice.footerText.trim()}</Text>
           </View>
         ) : null}

@@ -833,38 +833,10 @@ export class SettingsController {
     if (dto.defaultTerms !== undefined) {
       await this.svc.set("invoice.defaultTerms", dto.defaultTerms);
     }
-    if (dto.hideOriginalPrice !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideOriginalPrice, String(dto.hideOriginalPrice));
-    }
-    if (dto.hideBarcodes !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideBarcodes, String(dto.hideBarcodes));
-    }
-    if (dto.hidePerPiece !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hidePerPiece, String(dto.hidePerPiece));
-    }
-    if (dto.hideSectionSubtotals !== undefined) {
-      await this.svc.set(
-        INVOICE_LAYOUT_KEYS.hideSectionSubtotals,
-        String(dto.hideSectionSubtotals),
-      );
-    }
-    if (dto.hideAmountPaid !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideAmountPaid, String(dto.hideAmountPaid));
-    }
-    if (dto.hideBalanceDue !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideBalanceDue, String(dto.hideBalanceDue));
-    }
-    if (dto.showAccountBalance !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.showAccountBalance, String(dto.showAccountBalance));
-    }
-    if (dto.hideDueTerms !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideDueTerms, String(dto.hideDueTerms));
-    }
-    if (dto.showPaymentInstructions !== undefined) {
-      await this.svc.set(
-        INVOICE_LAYOUT_KEYS.showPaymentInstructions,
-        String(dto.showPaymentInstructions),
-      );
+    // Every invoice layout switch is a "true"/"false" string under its INVOICE_LAYOUT_KEYS key; one loop, not a copy per switch.
+    for (const name of Object.keys(INVOICE_LAYOUT_KEYS) as (keyof typeof INVOICE_LAYOUT_KEYS)[]) {
+      const value = dto[name];
+      if (value !== undefined) await this.svc.set(INVOICE_LAYOUT_KEYS[name], String(value));
     }
     if (dto.footerText !== undefined) {
       await this.svc.set(INVOICE_TEXT_KEYS.footerText, dto.footerText.trim());

@@ -295,6 +295,10 @@ describe("settings registry — every SystemConfig key the settings writers writ
       hideAmountPaid: true,
       hideBalanceDue: true,
       showAccountBalance: true,
+      hideSectionSubtotals: true,
+      hideDueTerms: true,
+      showPaymentInstructions: true,
+      footerText: "Thank you",
       depositDefaultPercent: 10,
       depositCollectAtOrder: true,
     } as any);
@@ -305,6 +309,14 @@ describe("settings registry — every SystemConfig key the settings writers writ
     });
     await controller.updateRemittanceConfig({ payToName: "x" } as any);
     await controller.updatePricingTierLabels({ tier1: "Retail" } as any);
+  });
+
+  it("writes EVERY invoice layout key and the footer text (a key the controller loop misses fails here)", () => {
+    for (const k of Object.values(INVOICE_LAYOUT_KEYS)) {
+      expect(isRegisteredSettingKey(k)).toBe(true);
+      expect(written).toContain(k);
+    }
+    expect(written).toContain(INVOICE_TEXT_KEYS.footerText);
   });
 
   it("drove the writers (guard against a silent no-op harness)", () => {
@@ -508,18 +520,11 @@ describe("settings registry — structural source scan of every SystemConfig wri
     "system-config/nav-layout-settings.ts": { NAV_LAYOUT_CONFIG_KEY: [NAV_LAYOUT_CONFIG_KEY] },
     // the invoice display switches are written by PATCH /settings/invoice under the one layout key map
     "system-config/settings.controller.ts": {
-      "INVOICE_LAYOUT_KEYS.hideBarcodes": [INVOICE_LAYOUT_KEYS.hideBarcodes],
-      "INVOICE_LAYOUT_KEYS.hideOriginalPrice": [INVOICE_LAYOUT_KEYS.hideOriginalPrice],
-      "INVOICE_LAYOUT_KEYS.hidePerPiece": [INVOICE_LAYOUT_KEYS.hidePerPiece],
-      "INVOICE_LAYOUT_KEYS.hideSectionSubtotals": [INVOICE_LAYOUT_KEYS.hideSectionSubtotals],
-      "INVOICE_LAYOUT_KEYS.hideAmountPaid": [INVOICE_LAYOUT_KEYS.hideAmountPaid],
+      // one loop in the controller writes every layout switch; the per-key proof is the "writes EVERY invoice layout key" test
+      "INVOICE_LAYOUT_KEYS[name]": Object.values(INVOICE_LAYOUT_KEYS),
       // IF-8b: the business CC list and its automatic-sends switch (constants from ./invoice-cc)
       INVOICE_CC_RECIPIENTS_CONFIG_KEY: [INVOICE_CC_RECIPIENTS_CONFIG_KEY],
       INVOICE_CC_AUTOMATIC_CONFIG_KEY: [INVOICE_CC_AUTOMATIC_CONFIG_KEY],
-      "INVOICE_LAYOUT_KEYS.hideBalanceDue": [INVOICE_LAYOUT_KEYS.hideBalanceDue],
-      "INVOICE_LAYOUT_KEYS.showAccountBalance": [INVOICE_LAYOUT_KEYS.showAccountBalance],
-      "INVOICE_LAYOUT_KEYS.hideDueTerms": [INVOICE_LAYOUT_KEYS.hideDueTerms], // W-1486
-      "INVOICE_LAYOUT_KEYS.showPaymentInstructions": [INVOICE_LAYOUT_KEYS.showPaymentInstructions],
       "INVOICE_TEXT_KEYS.footerText": [INVOICE_TEXT_KEYS.footerText],
       // IF-4b: how the account block reads
       ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
