@@ -21,8 +21,9 @@ export interface EncodedRead<T> {
   issues: LegacyIssue[];
 }
 
+class NulRefusal extends LegacyParseError {}
 const nulRefusal = () =>
-  new LegacyParseError(
+  new NulRefusal(
     "INVALID_UTF8",
     "The file contains NUL bytes (UTF-16 or a binary file), so it was not read. Save it as CSV (UTF-8 or the Windows code page) and upload it again.",
   );
@@ -43,6 +44,12 @@ class Utf8Walk {
   private pos = 0;
   line = 1;
   multibyte = 0;
+  /** Evidence of real UTF-8: a 2-byte pair counts 1 (Windows-1252 makes them by accident), a 3- or 4-byte one counts 3. */
+  evidence = 0;
+  private seqLen = 0;
+  private first = false;
+  private lo = 0x80;
+  private hi = 0xbf;
   nul = false;
   otherLine: number | null = null;
   strayLines: number[] = [];
@@ -52,8 +59,13 @@ class Utf8Walk {
       const b = chunk[i]!;
       if (b === 0) this.nul = true;
       if (this.need > 0) {
-        if ((b & 0xc0) === 0x80) {
-          if (--this.need === 0) this.multibyte++;
+        const ok = this.first ? b >= this.lo && b <= this.hi : (b & 0xc0) === 0x80;
+        this.first = false;
+        if (ok) {
+          if (--this.need === 0) {
+            this.multibyte++;
+            this.evidence += this.seqLen >= 3 ? 3 : 1;
+          }
           continue;
         }
         this.otherLine ??= this.line; // a lead byte without its continuation bytes
@@ -61,14 +73,32 @@ class Utf8Walk {
       }
       if (b < 0x80) {
         if (b === 0x0a) this.line++;
-      } else if (b >= 0xc2 && b <= 0xdf) this.need = 1;
-      else if (b >= 0xe0 && b <= 0xef) this.need = 2;
-      else if (b >= 0xf0 && b <= 0xf4) this.need = 3;
-      else if (b === 0xa0 && this.pos > 0) {
-        this.strayLines.push(this.line); // position 0 is the decoder's own leading-byte strip
+      } else if (b >= 0xc2 && b <= 0xf4) {
+        this.seqLen = b <= 0xdf ? 2 : b <= 0xef ? 3 : 4;
+        this.need = this.seqLen - 1;
+        this.first = true;
+        // WHATWG second-byte ranges: no overlong (E0, F0), no surrogate (ED), nothing above U+10FFFF (F4)
+        [this.lo, this.hi] =
+          b === 0xe0
+            ? [0xa0, 0xbf]
+            : b === 0xed
+              ? [0x80, 0x9f]
+              : b === 0xf0
+                ? [0x90, 0xbf]
+                : b === 0xf4
+                  ? [0x80, 0x8f]
+                  : [0x80, 0xbf];
+      } else if (b === 0xa0 && this.pos > 0) {
+        // Position 0 is decode-stream.ts stripHead's own leading-0xA0 rule (it owns that byte; keep the two in step).
+        this.strayLines.push(this.line);
         onStray?.(i);
       } else if (b !== 0xa0) this.otherLine ??= this.line;
     }
+  }
+
+  /** Bytes that are not valid UTF-8 where UTF-8 is expected: stray 0xA0 plus every other bad byte. */
+  get badBytes(): number {
+    return this.strayLines.length + (this.otherLine === null ? 0 : 1);
   }
 
   finish(): void {
@@ -97,6 +127,17 @@ async function* repairStrays(source: LegacySource): AsyncGenerator<Buffer> {
   }
 }
 
+/**
+ * THE decision rule (W-1437 PR-1, B1577): a file that failed strict UTF-8 is read as UTF-8 (stray 0xA0 repaired,
+ * any other bad byte refused) ONLY when its valid UTF-8 evidence outweighs its bad bytes twice over. Evidence:
+ * a 3- or 4-byte sequence counts 3, a 2-byte pair counts 1, because Windows-1252 makes 2-byte pairs by accident
+ * (an accented capital followed by a curly quote, such as C9 92). Everything else, including a file with no UTF-8
+ * text and a file where the evidence is thin, is Windows-1252 with a FILE_ENCODING warning, never a refusal.
+ */
+export function isUtf8WithStrays(w: { evidence: number; badBytes: number }): boolean {
+  return w.evidence > 2 * w.badBytes;
+}
+
 export async function readWithEncodingFallback<T>(
   open: () => Promise<LegacySource>,
   read: (source: LegacySource, encoding: LegacyEncoding) => Promise<T>,
@@ -119,8 +160,7 @@ export async function readWithEncodingFallback<T>(
     try {
       value = await read(guarded, encoding);
     } catch (e) {
-      if (seen.nul && e instanceof LegacyParseError && e.code === "INVALID_UTF8")
-        throw nulRefusal();
+      if (seen.nul && e instanceof LegacyParseError) throw nulRefusal();
       throw e;
     }
     if (seen.nul) throw nulRefusal();
@@ -129,14 +169,17 @@ export async function readWithEncodingFallback<T>(
   try {
     return { value: await attempt("utf-8"), encoding: "utf-8", issues: [] };
   } catch (e) {
+    if (e instanceof NulRefusal) throw e;
     if (!(e instanceof LegacyParseError) || e.code !== "INVALID_UTF8") throw e;
-    if (e.message.includes("NUL")) throw e;
   }
   // The Windows-1252 read doubles as the one scan pass over the whole file (no extra open).
   const w = new Utf8Walk();
-  const cp = await attempt("windows-1252", { walk: w });
+  let cp: T | undefined = await attempt("windows-1252", { walk: w });
   w.finish();
-  if (w.multibyte === 0) return { value: cp, encoding: "windows-1252", issues: [] };
+  if (!isUtf8WithStrays(w)) {
+    return { value: cp as T, encoding: "windows-1252", issues: [] };
+  }
+  cp = undefined; // release the discarded result before the repair read holds its own
   if (w.otherLine !== null) {
     throw new LegacyParseError(
       "INVALID_UTF8",
