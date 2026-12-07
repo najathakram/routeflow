@@ -134,7 +134,7 @@ export function PurchaseOrderLinesTable({
             const locked = received && !!line.id && line.received > 0;
             // A stored line that states its own unit keeps its product (the API answers 409 otherwise).
             const keepsProduct = !!line.id && billLineUnit({ unitLabel: line.unitLabel }).stated;
-            const { qty } = resolvePOLine(line, upb);
+            const { qty, unitCost } = resolvePOLine(line, upb);
             const subtotal = resolvePOLineAmounts(line, upb).totalCost;
             return (
               <div
@@ -169,6 +169,7 @@ export function PurchaseOrderLinesTable({
                       error={stock.error}
                       onRetry={stock.onRetry}
                       reservedComplete={stock.reservedComplete}
+                      thisCost={unitCost}
                     />
                   )}
                   {keepsProduct && (
