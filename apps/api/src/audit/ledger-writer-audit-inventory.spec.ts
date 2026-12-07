@@ -7,7 +7,9 @@
  * create/createMany/update/updateMany/upsert/delete/deleteMany call on a ledger model accessor (LEDGER_MODELS, from
  * the prisma schema; there is no Refund model, a refund is a credit note or a payment). A WRAPPER is an export whose
  * body calls `writeAuditEvent(`, found by scanning every file. A writer is AUDITED when it calls `writeAuditEvent(` or
- * a wrapper. The grain is the file: it cannot see a second write in the same file that skips the audit.
+ * a wrapper. KNOWN LIMIT (lead ruling): the grain is the file, so a new unaudited write in a file that already has an
+ * audit call is not caught; per-function scanning is a later step. A direct `writeAuditEvent(` in a non-ledger audit
+ * domain (NON_LEDGER_AUDIT) does not count either.
  *
  * Shrink-only (as `payment-delete-inventory.spec.ts`): UNAUDITED lists today's writers with no audit call. A new
  * unaudited writer fails; a listed writer that gains the audit must leave the list; a listed path that no longer
@@ -35,16 +37,27 @@ const LEDGER_MODELS = [
 /** Audit helpers of non-ledger domains: calling one is not an audit of a ledger write (cost, people, settings). */
 const NON_LEDGER_AUDIT = ["src/products/", "src/users/", "src/system-config/"];
 
-/** Today's writers with no audit call. Shrink-only. */
+/**
+ * Writers whose writes are NOT money events. May only grow with a lead GO. Each entry must still exist and still write.
+ */
+const NOT_LEDGER_EVENTS: Record<string, string> = {
+  "src/invoices/payment-image.ts":
+    "invoicePayment.update/updateMany: attaches a proof image, no money moves",
+  "src/suppliers/suppliers.service.ts":
+    "stockMovement.updateMany: supplier re-link on movements, no quantity or cost change",
+  "src/inventory/b562-repair/d2-repair.ts": "stockMovement.create: one-off B562 repair script",
+};
+
+/** Today's money-event writers with no audit call. Shrink-only. */
 const UNAUDITED: Record<string, string> = {
   // W-1504 PR2 (PC) adds the audit row and removes this entry
   "src/inventory/inventory.service.ts":
     "stockMovement.create: the stock adjust (a cost-audit helper is not a stock audit)",
-  "src/inventory/b562-repair/d2-repair.ts": "stockMovement.create: one-off B562 repair script",
-  "src/suppliers/suppliers.service.ts": "stockMovement.updateMany: supplier re-link on movements",
+  // Its tenant-reset payment deletes have no ledger audit row (its writeAuditEvent calls are settings audits)
+  "src/system-config/settings.controller.ts":
+    "payment/invoicePayment.deleteMany: tenant data reset",
   "src/credit-notes/sourced-credit-guard.ts": "creditNote.updateMany: sourced-credit guard flag",
   "src/invoices/kept-invoice-lines.ts": "creditNoteItem.updateMany: kept-line relink",
-  "src/invoices/payment-image.ts": "invoicePayment.update/updateMany: proof image attach",
   "src/import/import.service.ts": "invoicePayment.create/deleteMany: bulk import and re-import",
   "src/orders/orders.service.ts": "payment/invoicePayment.deleteMany: order delete teardown",
   "src/payment-requests/connect-charge-review.service.ts":
@@ -52,6 +65,7 @@ const UNAUDITED: Record<string, string> = {
   "src/returns/inline-returns.service.ts": "orderCreditNote.create/deleteMany: inline return link",
   "src/returns/return-undo.ts": "orderCreditNote.deleteMany: return undo link",
 };
+const LISTED = { ...NOT_LEDGER_EVENTS, ...UNAUDITED };
 
 const stripComments = (src: string) =>
   src
@@ -64,7 +78,9 @@ const WRITE = new RegExp(
   "g",
 );
 const writes = (src: string) => (stripComments(src).match(WRITE) ?? []).length;
-const callsAudit = (src: string) => /\bwriteAuditEvent\s*\(/.test(stripComments(src));
+const callsAudit = (rel: string, src: string) =>
+  !NON_LEDGER_AUDIT.some((p) => rel.startsWith(p)) &&
+  /\bwriteAuditEvent\s*\(/.test(stripComments(src));
 
 /**
  * Exported names whose body calls `writeAuditEvent(`, or (to a fixpoint) a wrapper: another export, or a local helper
@@ -128,9 +144,9 @@ describe("ledger writers write an audit row (W-1504 PR3)", () => {
     src: fs.readFileSync(f, "utf8"),
   }));
   const wrapperNames = [...wrapperMap(all).keys()];
-  const audited = (src: string) =>
-    callsAudit(src) ||
-    wrapperNames.some((n) => new RegExp(`\\b${n}\\s*\\(`).test(stripComments(src)));
+  const audited = (f: { rel: string; src: string }) =>
+    callsAudit(f.rel, f.src) ||
+    wrapperNames.some((n) => new RegExp(`\\b${n}\\s*\\(`).test(stripComments(f.src)));
   const writers = all.filter((f) => writes(f.src) > 0);
 
   it("discovery sees the known audited writers and wrappers", () => {
@@ -146,10 +162,8 @@ describe("ledger writers write an audit row (W-1504 PR3)", () => {
     );
   });
 
-  it("every writer not on UNAUDITED calls writeAuditEvent or a wrapper", () => {
-    const missing = writers
-      .filter((w) => !audited(w.src) && !(w.rel in UNAUDITED))
-      .map((w) => w.rel);
+  it("every writer not on a list calls writeAuditEvent or a wrapper", () => {
+    const missing = writers.filter((w) => !audited(w) && !(w.rel in LISTED)).map((w) => w.rel);
     expect({
       "writes a ledger row, no audit call (audit it, or list it in UNAUDITED)": missing,
     }).toEqual({
@@ -157,14 +171,21 @@ describe("ledger writers write an audit row (W-1504 PR3)", () => {
     });
   });
 
-  it("an UNAUDITED writer that now audits is removed from the list (shrink-only)", () => {
-    const stale = writers.filter((w) => w.rel in UNAUDITED && audited(w.src)).map((w) => w.rel);
+  it("a listed writer that now audits is removed from its list (shrink-only)", () => {
+    const stale = writers.filter((w) => w.rel in LISTED && audited(w)).map((w) => w.rel);
     expect(stale).toEqual([]);
   });
 
-  it("every UNAUDITED path still exists and still writes a ledger row", () => {
+  it("a file is on one list only", () => {
+    expect(Object.keys(NOT_LEDGER_EVENTS).filter((p) => p in UNAUDITED)).toEqual([]);
+  });
+
+  it.each([
+    ["NOT_LEDGER_EVENTS", NOT_LEDGER_EVENTS],
+    ["UNAUDITED", UNAUDITED],
+  ])("every %s path still exists and still writes a ledger row", (_name, list) => {
     const live = new Set(writers.map((w) => w.rel));
-    expect(Object.keys(UNAUDITED).filter((p) => !live.has(p))).toEqual([]);
+    expect(Object.keys(list).filter((p) => !live.has(p))).toEqual([]);
   });
 
   it("probe: the scanner sees each write shape, skips comments, and finds wrappers (L-377)", () => {
