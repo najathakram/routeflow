@@ -16,6 +16,7 @@ import { unitsLabel } from "@/lib/stock-label";
 import { PurchaseOrderScanBar } from "../../../inventory/_components/PurchaseOrderScanBar";
 import type { PurchaseOrder } from "../../../inventory/_components/purchase-orders-shared";
 import { poActions } from "../po-detail-logic";
+import { ExpectedCharges } from "./ExpectedCharges";
 import {
   buildReceiveBody,
   confirmBlock,
@@ -470,6 +471,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           </label>
         </div>
       </fieldset>
+
+      <ExpectedCharges charges={po.charges ?? []} />
 
       {unsure && (
         <p role="status" className="text-right text-xs text-navy/70">
