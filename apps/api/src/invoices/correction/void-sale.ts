@@ -121,7 +121,8 @@ const readSale = async (reader: any, orderId: string) => ({
  * through delivery, an unanswered or unknown shipped line, external payments, a cash refund. Throws the route's own refusal.
  * The route runs it, and `voidSaleAccepts` (the Void sale menu item's flag) runs the same code, so the offer and the route
  * cannot disagree. A refusal decided only under the lock (a payment or delivery that landed in between, a driver-recorded
- * delivery, the carrier) is still the route's alone and reaches the screen as its message.
+ * delivery, the carrier) is still the route's alone. The web never shows this message: it picks fixed copy by the refusal's
+ * code (B986), and the uncoded payments refusal gets its own fixed sentence.
  */
 export async function assertVoidSaleAcceptable(
   featureConfig: InvoiceLedConfig,

@@ -174,6 +174,62 @@ describe("VoidSaleDialog", () => {
     expect(voidBtn()).toBeEnabled();
   });
 
+  const PAYMENTS = /can't be voided while its invoice has payments/i;
+  const GENERIC = "Couldn't void this sale. Try again.";
+  const attempt = async (err: unknown) => {
+    post.mockRejectedValueOnce(err);
+    const { onVoided, onClose } = open();
+    fireEvent.click(voidBtn());
+    const alert = await screen.findByRole("alert");
+    expect(onVoided).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    return alert;
+  };
+
+  it("a refusal with no response body says the generic sentence, not the payments one", async () => {
+    const alert = await attempt(Object.assign(new Error("boom"), { response: { status: 502 } }));
+    expect(alert).toHaveTextContent(GENERIC);
+    expect(alert).not.toHaveTextContent(PAYMENTS);
+  });
+
+  it("a coded non-payment refusal shows its table copy, never the payments sentence or the server text", async () => {
+    const alert = await attempt(
+      refusal(409, {
+        code: "ORDER_HAS_CASH_REFUND",
+        message: "Server wording about a cash refund that must not render.",
+      }),
+    );
+    expect(alert).toHaveTextContent("Part of this order was refunded in cash.");
+    expect(alert).not.toHaveTextContent(PAYMENTS);
+    expect(alert).not.toHaveTextContent("Server wording about a cash refund");
+  });
+
+  it.each([
+    "INVOICE_VOID_SALE_NOT_A_SALE",
+    "INVOICE_SALE_HAS_SIBLINGS",
+    "INVOICE_ALREADY_WRITTEN_OFF",
+  ])("%s shows its own fixed copy", async (code) => {
+    const alert = await attempt(refusal(409, { code, message: "Raw server sentence here." }));
+    expect(alert).not.toHaveTextContent(PAYMENTS);
+    expect(alert).not.toHaveTextContent(GENERIC);
+    expect(alert).not.toHaveTextContent("Raw server sentence here.");
+  });
+
+  it("a 500 whose body carries a message shows the generic sentence", async () => {
+    const alert = await attempt(refusal(500, { message: "Internal: deadlock on invoices." }));
+    expect(alert).toHaveTextContent(GENERIC);
+    expect(alert).not.toHaveTextContent(PAYMENTS);
+    expect(alert).not.toHaveTextContent("deadlock");
+  });
+
+  it("an uncoded 400 (the payments refusal) shows the payments sentence", async () => {
+    const alert = await attempt(
+      refusal(400, { message: "Invoice INV-0014 has a $40.00 payment." }),
+    );
+    expect(alert).toHaveTextContent(PAYMENTS);
+    expect(alert).not.toHaveTextContent("$40.00");
+  });
+
   it("a double click sends one request", async () => {
     let resolve!: (v: unknown) => void;
     post.mockReturnValue(new Promise((r) => (resolve = r)));

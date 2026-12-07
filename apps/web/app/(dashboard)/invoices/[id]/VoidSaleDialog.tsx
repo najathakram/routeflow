@@ -9,11 +9,19 @@ import { API_ERROR_CODES, type ShippedLineAnswerValue } from "@routeflow/types";
 import { useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { codedToastCopy } from "@/lib/generic-toast-copy";
 
 const REASON_MAX = 500; // the API's AUDIT_REASON_MAX; the server still judges it
 
-type Err = { response?: { data?: { code?: unknown; orderItemIds?: unknown } } };
+type Err = {
+  response?: { status?: unknown; data?: { code?: unknown; orderItemIds?: unknown } };
+};
 const bodyOf = (err: unknown) => (err as Err | null)?.response?.data;
+const statusOf = (err: unknown) => (err as Err | null)?.response?.status;
+
+const PAYMENTS_COPY =
+  "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void.";
+const GENERIC_COPY = "Couldn't void this sale. Try again.";
 
 export function VoidSaleDialog({
   open,
@@ -88,12 +96,12 @@ export function VoidSaleDialog({
         );
         setError("A driver recorded this delivery, so it can't be taken back here. Choose Kept.");
       } else {
-        // B986: never the server's text. The common refusal is a payment on the invoice (cancelBlockers);
-        // its invoice numbers and amounts come back as a coded refusal in W-1810.
+        // B986: never the server's text. The payments refusal (cancelBlockers) is the one UNCODED 400; every coded
+        // refusal reads the shared code table (generic-toast-copy.ts), and anything else is the generic line.
         setError(
-          body
-            ? "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void."
-            : "Couldn't void this sale. Try again.",
+          !body?.code && statusOf(err) === 400
+            ? PAYMENTS_COPY
+            : (codedToastCopy(err) ?? GENERIC_COPY),
         );
       }
     } finally {
