@@ -10,6 +10,7 @@ export type LegacyIssueCode =
   | "BAD_MONEY"
   | "BAD_QUANTITY"
   | "BAD_DATE"
+  | "DATE_ORDER"
   | "MISSING_TOTAL"
   | "BLANK_ROW"
   | "BLANK_DOCUMENT_NUMBER"

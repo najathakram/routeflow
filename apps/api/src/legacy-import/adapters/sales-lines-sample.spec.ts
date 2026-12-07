@@ -109,11 +109,27 @@ describe("sample-signature adapter: money (T4)", () => {
     expect(adapt(row({ 5: "" }))?.quantity).toBeNull();
   });
 
-  it("records a refused money cell as a defect, never as a rounded or zero value", () => {
-    const line = adapt(row({ 6: "12.345" }));
+  it("accepts a 4-decimal unit price exactly", () => {
+    const three = adapt(row({ 5: "3", 6: "0.333", 7: "1.00" }));
+    expect(three?.unitPrice).toBe(0.333);
+    expect(three?.total).toBe(1);
+    expect(three?.defects).toEqual([]);
+    expect(adapt(row({ 6: "0.3333" }))?.unitPrice).toBe(0.3333);
+  });
+
+  it("refuses a 5-decimal unit price, never rounds", () => {
+    const line = adapt(row({ 6: "12.34567" }));
     expect(line?.unitPrice).toBeNull();
     expect(line?.defects).toEqual([
       expect.objectContaining({ code: "BAD_MONEY", column: "Item Price" }),
+    ]);
+  });
+
+  it("guard: a 3-decimal Total is still refused", () => {
+    const line = adapt(row({ 7: "10.005" }));
+    expect(line?.total).toBeNull();
+    expect(line?.defects).toEqual([
+      expect.objectContaining({ code: "BAD_MONEY", column: "Total" }),
     ]);
   });
 
@@ -148,6 +164,22 @@ describe("sample-signature adapter: money (T4)", () => {
 });
 
 // T7, adapter half: an all-negative document that matches nothing is history only.
+describe("readSalesFile date order", () => {
+  it("a day-first file is blocked with a date-order question, never read month-first", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes);
+    expect(out.blocked).toBe(true);
+    expect(out.blockReasons).toContain("DATE_ORDER");
+    expect(out.documents).toEqual([]);
+  });
+});
+
 describe("readSalesFile (T7 adapter half, end to end)", () => {
   it("stages an all-negative document as NEGATIVE_UNKNOWN, history only, never a credit", async () => {
     const bytes = salesCsv(

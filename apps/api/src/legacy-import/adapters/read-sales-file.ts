@@ -1,5 +1,6 @@
 import { parseLegacyCsv } from "../parse/parse-legacy-csv";
 import type { DecodeOptions, LegacySource } from "../parse/decode-stream";
+import { dateOrderQuestion } from "../parse/parse-date";
 import { LegacyParseError, type LegacyIssue, type LegacyIssueCode } from "../parse/legacy-issue";
 import {
   defaultAdapterRegistry,
@@ -47,6 +48,7 @@ export async function readSalesFile(
   const lines: CanonicalLine[] = [];
   let adapter: SourceAdapter | null = null;
   let headers: string[] = [];
+  const dateCells: string[] = [];
 
   for await (const ev of parseLegacyCsv(source, { encoding: opts.encoding })) {
     if (ev.type === "issue") {
@@ -57,6 +59,7 @@ export async function readSalesFile(
       adapter = resolved.adapter;
       headers = ev.headers;
     } else if (adapter) {
+      dateCells.push(ev.cells[adapter.dateColumn] ?? "");
       const { line } = adapter.adaptRecord({
         headers,
         cells: ev.cells,
@@ -68,6 +71,17 @@ export async function readSalesFile(
   }
   if (!adapter) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
 
+  const question = dateOrderQuestion(adapter.dateOrder, dateCells);
+  if (question) {
+    issues.push({
+      severity: "ERROR",
+      code: question.code,
+      message: question.message,
+      recordNo: null,
+      physicalLine: null,
+    });
+  }
+
   const dropped = issues.map(droppedRowOf).filter((d): d is DroppedRow => d !== null);
   const grouped = groupDocuments(lines, { dropped });
   const all = [...issues, ...grouped.issues];
@@ -78,7 +92,8 @@ export async function readSalesFile(
         .filter(
           (i) =>
             i.severity === "ERROR" &&
-            (i.code === "BLANK_DOCUMENT_NUMBER" ||
+            (i.code === "DATE_ORDER" ||
+              i.code === "BLANK_DOCUMENT_NUMBER" ||
               ((i.code === "ROW_SHORT" || i.code === "ROW_LONG") && !i.sourceDocKey)),
         )
         .map((i) => i.code),

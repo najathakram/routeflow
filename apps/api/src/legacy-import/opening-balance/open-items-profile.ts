@@ -2,6 +2,7 @@ import { normaliseDocNumber } from "../adapters/sign-class";
 import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
 import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
+import { parseDate } from "../parse/parse-date";
 import { parseMoney } from "../parse/parse-money";
 import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
 
@@ -62,16 +63,10 @@ const COLUMNS = {
 } as const;
 const REQUIRED = ["customer", "number", "date", "due", "balance"] as const;
 
-/** m/d/yyyy or yyyy-mm-dd as the calendar day written; anything else (or an impossible day) is null. */
+/** m/d/yyyy or yyyy-mm-dd as the calendar day written (month first, declared); anything else is null. */
 export function readCalendarDay(raw: string): string | null {
-  const s = raw.trim();
-  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  const [y, m, d] = us ? [us[3], us[1], us[2]] : iso ? [iso[1], iso[2], iso[3]] : [];
-  if (!y) return null;
-  const day = `${y}-${m!.padStart(2, "0")}-${d!.padStart(2, "0")}`;
-  const t = new Date(`${day}T00:00:00.000Z`);
-  return Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== day ? null : day;
+  const r = parseDate(raw, "MDY");
+  return r.ok ? r.iso : null;
 }
 
 /**
