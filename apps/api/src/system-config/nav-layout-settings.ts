@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
 import type { NavLayout, NavPreset } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { SystemConfigService } from "./system-config.service";
 
@@ -138,7 +139,7 @@ export async function writeNavLayout(
       !sameMenu(parseNavLayoutSettings(JSON.stringify(layout)), save.before)
     ) {
       throw new ConflictException({
-        code: "NAV_LAYOUT_CHANGED",
+        code: API_ERROR_CODES.NAV_LAYOUT_CHANGED,
         message: "The menu changed since you opened this page. Reload to see the latest.",
       });
     }
