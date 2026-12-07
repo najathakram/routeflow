@@ -186,10 +186,29 @@ describe("VoidSaleDialog", () => {
     return alert;
   };
 
-  it("a refusal with no response body says the generic sentence, not the payments one", async () => {
+  it("a 502 with no response body says the shared server-side sentence, not the payments one", async () => {
     const alert = await attempt(Object.assign(new Error("boom"), { response: { status: 502 } }));
+    expect(alert).toHaveTextContent("Something went wrong on our side. Please try again.");
+    expect(alert).not.toHaveTextContent(PAYMENTS);
+  });
+
+  it("a timeout (no response at all) says the void may have gone through, never the payments one", async () => {
+    const alert = await attempt(
+      Object.assign(new Error("timeout of 30000ms exceeded"), {
+        code: "ECONNABORTED",
+        request: {},
+      }),
+    );
+    expect(alert).toHaveTextContent("We couldn't confirm whether this went through.");
+    expect(alert).not.toHaveTextContent(PAYMENTS);
+    expect(alert).not.toHaveTextContent("timeout of");
+  });
+
+  it("an uncoded 409 shows this dialog's own line, never the payments sentence", async () => {
+    const alert = await attempt(refusal(409, { message: "Server wording that must not render." }));
     expect(alert).toHaveTextContent(GENERIC);
     expect(alert).not.toHaveTextContent(PAYMENTS);
+    expect(alert).not.toHaveTextContent("must not render");
   });
 
   it("a coded non-payment refusal shows its table copy, never the payments sentence or the server text", async () => {
@@ -215,9 +234,9 @@ describe("VoidSaleDialog", () => {
     expect(alert).not.toHaveTextContent("Raw server sentence here.");
   });
 
-  it("a 500 whose body carries a message shows the generic sentence", async () => {
+  it("a 500 whose body carries a message shows the shared server-side sentence", async () => {
     const alert = await attempt(refusal(500, { message: "Internal: deadlock on invoices." }));
-    expect(alert).toHaveTextContent(GENERIC);
+    expect(alert).toHaveTextContent("Something went wrong on our side. Please try again.");
     expect(alert).not.toHaveTextContent(PAYMENTS);
     expect(alert).not.toHaveTextContent("deadlock");
   });

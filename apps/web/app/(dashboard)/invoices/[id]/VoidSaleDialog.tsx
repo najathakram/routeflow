@@ -9,7 +9,7 @@ import { API_ERROR_CODES, type ShippedLineAnswerValue } from "@routeflow/types";
 import { useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
-import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 
 const REASON_MAX = 500; // the API's AUDIT_REASON_MAX; the server still judges it
 
@@ -96,12 +96,13 @@ export function VoidSaleDialog({
         );
         setError("A driver recorded this delivery, so it can't be taken back here. Choose Kept.");
       } else {
-        // B986: never the server's text. The payments refusal (cancelBlockers) is the one UNCODED 400; every coded
-        // refusal reads the shared code table (generic-toast-copy.ts), and anything else is the generic line.
+        // B986: never the server's text. The payments refusal (cancelBlockers) is the one UNCODED 400; everything
+        // else goes through the shared genericToastCopy (code table, key conflicts, status lines), with this
+        // dialog's line for any other uncoded refusal.
         setError(
           !body?.code && statusOf(err) === 400
             ? PAYMENTS_COPY
-            : (codedToastCopy(err) ?? GENERIC_COPY),
+            : genericToastCopy(err, GENERIC_COPY),
         );
       }
     } finally {
