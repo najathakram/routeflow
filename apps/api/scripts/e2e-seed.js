@@ -570,8 +570,8 @@ async function ensureCommerceFixtures(tenantId) {
 
 // W-1816: fixtures in the states the BETA captures need (scripts/beta/seed-map.json keys order.deliveredLine, invoice.paid,
 // invoice.shippedLine, purchaseOrder.billed). Create-only upserts found by a fixed E2E-FIX-* number (`update: {}`), so a re-seed
-// duplicates nothing and never rewrites a row a spec changed. Same e2e-routeflow tenant as every write above. Whole units and
-// integer cents, written through the same cents() helper as the fixtures above. Order numbers are deliberately not ORD-<digits>
+// duplicates nothing; ensureDeliveredOrder then restores the two fixture orders and their invoices to the seeded
+// values. Same e2e-routeflow tenant as every write above. Whole units and integer cents, written through the same cents() helper as the fixtures above. Order numbers are deliberately not ORD-<digits>
 // (see FIXTURE_ORDER_KEY: a conforming number would skew the tenant's sequence).
 const BETA_DELIVERED_ORDER = { number: "E2E-FIX-ORD-DELIVERED", qty: 3, unitCents: WIDGET_A_CENTS };
 const BETA_SHIPPED_ORDER = { number: "E2E-FIX-ORD-SHIPPED", qty: 2, unitCents: WIDGET_A_CENTS };
@@ -619,7 +619,7 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
   });
   const order = await prisma.order.findFirst({
     where: { tenantId, orderNumber: spec.number },
-    include: { lineItems: true },
+    include: { lineItems: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
   });
   await prisma.invoice.upsert({
     where: { tenantId_invoiceNumber: { tenantId, invoiceNumber } },
@@ -649,6 +649,42 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
     },
     update: {},
   });
+  // W-1816b: the volume persists across BETA ticks, so write the seeded values back onto the fixture (a capture that saved an
+  // edit must not drift it for the next PR) and drop lines a capture added. Found by the E2E-FIX-* number + tenant id; the ids
+  // are asserted first because Prisma drops an undefined where key and a many-write would widen.
+  const invoice = await prisma.invoice.findFirst({
+    where: { tenantId, invoiceNumber },
+    include: { items: { orderBy: [{ position: "asc" }, { id: "asc" }] } },
+  });
+  if ([tenantId, order.id, invoice.id].some((v) => !v)) throw new Error("beta fixture ids missing");
+  const extraLineIds = order.lineItems.slice(1).map((l) => l.id);
+  const extraItemIds = invoice.items.slice(1).map((i) => i.id);
+  const money = { subtotal: cents(totalCents), total: cents(totalCents) };
+  await prisma.$transaction([
+    prisma.invoiceItem.deleteMany({
+      where: { tenantId, invoiceId: invoice.id, id: { in: extraItemIds } },
+    }),
+    prisma.orderItem.deleteMany({
+      where: { tenantId, orderId: order.id, id: { in: extraLineIds } },
+    }),
+    prisma.orderItem.update({
+      where: { id: order.lineItems[0].id },
+      data: {
+        status: "DELIVERED",
+        qty: spec.qty,
+        deliveredQty: spec.qty,
+        invoicedQty: spec.qty,
+        unitPrice: cents(spec.unitCents),
+        subtotal: cents(totalCents),
+      },
+    }),
+    prisma.invoiceItem.update({
+      where: { id: invoice.items[0].id },
+      data: { qty: spec.qty, unitPrice: cents(spec.unitCents), subtotal: cents(totalCents) },
+    }),
+    prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED", ...money } }),
+    prisma.invoice.update({ where: { id: invoice.id }, data: { status: "SENT", ...money } }),
+  ]);
   return order;
 }
 

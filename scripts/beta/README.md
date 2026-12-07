@@ -18,6 +18,11 @@ Put one fenced block in the PR body. Rows run at 1440, 768 and 390 px on the `e2
 - A console error, a 4xx/5xx or a step timeout is a FAIL before any model call.
 
 Run: `node scripts/beta/queue.mjs ensure-labels` once; then a host runs `node scripts/beta/run-next.mjs --host <mac-mini|r2-a>`.
+
+- Fixtures are restored each tick: the seed writes the `E2E-FIX-ORD-DELIVERED` / `-ORD-SHIPPED` orders and their invoices back to the seeded values and drops lines a capture added (e2e-routeflow only).
+- Opt-in build-cache cap: with `BETA_PRUNE_RESERVED` set (digits + b/kb/mb/gb, e.g. `4gb`) each tick runs `docker builder prune -f --reserved-space <v>` (`--keep-storage` on an older Docker) after `local:down`. Unset: nothing runs. A prune failure is logged, never fails the tick.
+- Opt-in serial image build: with `BETA_SERIAL_BUILD=1` the tick builds `api`, `migrate`, `web` one at a time (`node scripts/local-env.mjs --build-sha -- "docker compose --profile app build <svc>"`) before `local:up`, so its `up --build` hits the cache. `COMPOSE_PARALLEL_LIMIT=1` does not serialize `docker compose build`. Unset: unchanged; any other value is refused and logged; a failed build fails the tick like `local:up`.
+
 Host env: `BETA_LOGIN_USER`, `BETA_LOGIN_PASS` (`e2e_admin`, made by `apps/api/scripts/e2e-seed.js`, which the tick runs after `local:seed`: `local:seed` alone seeds only the `test` tenant). `BETA_LOGIN_TENANT` is the Workspace ID the runner types on the login page (the runner uses `BETA_LOGIN_TENANT` if set, else the tick's spec slug, which `run-next.mjs` fixes at `e2e-routeflow`, the tenant `e2e-seed.js` makes; `DEFAULT_LOGIN_TENANT` in `capture.mjs` is the same value and applies only if both are empty); it must be an approved test tenant (`assertTestTenant`) or the run is refused before the browser starts, and it is also sent as `x-tenant-slug`. A setup failure writes its first error line (credentials masked) to `flow.log`. The MacBook is refused in code.
 Dry run: `run-next.mjs --host <h> --dry-run --pr <N>` prints the would-be comment and posts nothing. A PR that already has a BETA PASS is carried; add `--no-carry` (dry runs only) to seed, resolve and capture for real.
 
