@@ -471,6 +471,8 @@ export const NOT_A_COPIER: Record<string, string> = {
     "consumes C5's builder (buildManualInvoiceLines)",
   "invoices/invoices.service.ts::reconcileOrderDraftInvoiceLocked": "consumes C1's output",
   "invoices/invoices.service.ts::rebuildSiblingDrafts": "consumes C1's output",
+  "legacy-import/post/opening-poster.ts::postCustomerChunk":
+    "IF-3c PR 24a: builds one synthetic 'Balance brought forward' line per staged item; it copies no source line",
   "invoices/update-from-order.ts::write":
     "consumes C1's output (deps.build is buildInvoiceItemData); a kept row is never re-copied",
   // hygiene C1b: moved to invoice-payments.ts (InvoicesService.setCheckStatus is now a delegate that writes nothing)
