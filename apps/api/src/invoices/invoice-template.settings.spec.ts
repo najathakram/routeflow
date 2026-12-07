@@ -78,7 +78,10 @@ async function render(over: Record<string, unknown>, config: Record<string, stri
     ],
   }).compile();
   await module.get(InvoicePdfService).getOrGenerate("inv-1");
-  return mockCapturedInvoice as Record<string, any>;
+  // TS narrows the module `let` to null after the reset above; widen it back, then require a capture.
+  const captured = mockCapturedInvoice as Record<string, any> | null;
+  if (!captured) throw new Error("the template was not rendered with an invoice");
+  return captured;
 }
 
 const treeOf = (props: Record<string, unknown>) =>
