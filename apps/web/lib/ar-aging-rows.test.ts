@@ -5,41 +5,57 @@
  * outstanding}`. Buckets and totals are untouched — the marker never moves an amount.
  */
 import * as agingRows from "./ar-aging-rows";
-import { depositOverdueLine, groupArAgingByCustomer } from "./ar-aging-rows";
+import {
+  agingCaption,
+  agingColumnLabel,
+  agingCustomerRows,
+  deliveredLine,
+  depositOverdueLine,
+} from "./ar-aging-rows";
 
-const row = (id: string, customerId: string, balance: number, depositOverdue?: boolean) => ({
-  id,
-  invoiceNumber: id.toUpperCase(),
-  customer: { id: customerId, businessName: `Acme ${customerId}` },
-  total: balance,
-  balance,
-  status: "SENT",
-  ...(depositOverdue === undefined ? {} : { depositOverdue }),
+describe("column labels, caption and delivered line (W-1503 R2w)", () => {
+  const money = (n: number) => `$${n.toFixed(2)}`;
+  it("labels come from the server's day bounds", () => {
+    expect(agingColumnLabel({ key: "current", fromDay: 0, toDay: 0 })).toBe("Current");
+    expect(agingColumnLabel({ key: "days1_15", fromDay: 1, toDay: 15 })).toBe("1–15 days");
+    expect(agingColumnLabel({ key: "days45plus", fromDay: 46, toDay: null })).toBe("46+ days");
+  });
+  it("caption and delivered line", () => {
+    expect(agingCaption(15)).toBe("Grouped by 15 days. Totals match the dashboard.");
+    expect(deliveredLine(50, 2, money)).toBe(
+      "Delivered, not yet invoiced: $50.00 on 2 invoices (not in the total)",
+    );
+    expect(deliveredLine(0, 0, money)).toBeNull();
+    expect(deliveredLine(undefined, undefined, money)).toBeNull();
+  });
 });
 
-describe("groupArAgingByCustomer (#1529)", () => {
-  it("sums each customer's balance per bucket, exactly as before", () => {
-    const grouped = groupArAgingByCustomer({
-      current: [row("i1", "c1", 100), row("i2", "c1", 50), row("i3", "c2", 20)],
-      days1_30: [row("i4", "c1", 5)],
-    });
+const wire = (customerId: string, owed: number, depositOverdue?: boolean) => ({
+  customerId,
+  businessName: `Acme ${customerId}`,
+  buckets: { current: owed - 5, days1_30: 5 },
+  owed,
+  depositOverdue: depositOverdue ?? false,
+});
+
+describe("agingCustomerRows (W-1503 R2w)", () => {
+  it("re-keys the server's amounts and sums nothing", () => {
+    const grouped = agingCustomerRows([wire("c1", 155), wire("c2", 25)]);
     expect(grouped.c1.buckets).toEqual({ current: 150, days1_30: 5 });
-    expect(grouped.c2.buckets).toEqual({ current: 20 });
+    expect(grouped.c1.owed).toBe(155);
+    expect(grouped.c2.owed).toBe(25);
     expect(grouped.c1.name).toBe("Acme c1");
   });
 
-  it("marks a customer when ANY of its invoices has an overdue deposit, in any bucket", () => {
-    const grouped = groupArAgingByCustomer({
-      current: [row("i1", "c1", 100, false), row("i2", "c2", 50, true)],
-      days1_30: [row("i3", "c1", 5, true)],
-    });
+  it("carries the server's deposit-overdue flag (#1529); a missing flag marks nobody", () => {
+    const grouped = agingCustomerRows([wire("c1", 100, true), wire("c2", 50)]);
     expect(grouped.c1.depositOverdue).toBe(true);
-    expect(grouped.c2.depositOverdue).toBe(true);
+    expect(grouped.c2.depositOverdue).toBe(false);
   });
 
-  it("an API without the deposit fields (older response) marks nobody", () => {
-    const grouped = groupArAgingByCustomer({ current: [row("i1", "c1", 100)] });
-    expect(grouped.c1.depositOverdue).toBe(false);
+  it("an older API without the list (or null) yields no rows", () => {
+    expect(agingCustomerRows(undefined)).toEqual({});
+    expect(agingCustomerRows(null)).toEqual({});
   });
 });
 

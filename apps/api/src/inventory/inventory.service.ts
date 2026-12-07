@@ -83,6 +83,9 @@ import {
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
+import { writeStockAdjusted } from "./stock-audit";
+import { auditIdentity } from "../audit/request-actor";
+import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
@@ -261,10 +264,19 @@ export class InventoryService {
       : { unitCost: null, value: null };
   }
 
-  getStockPositions(ids: string[], opts: { excludePoId?: string }) {
+  /**
+   * W-1479: with a `viewer`, the cost figures ride on each item only when `maySeeCost` admits them (the one
+   * cost-access rule, common/cost-fields.ts). No viewer: none. Stays non-async up to the tenant check so a
+   * missing tenant throws at once.
+   */
+  getStockPositions(ids: string[], opts: { excludePoId?: string }, viewer?: PermissionPrincipal) {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
-    return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
+    const db = this.prisma.forTenant();
+    if (!viewer) return readStockPositions(db, tenantId, ids, opts);
+    return operatorDeniedGroups(this.prisma, viewer).then((deniedGroups) =>
+      readStockPositions(db, tenantId, ids, opts, maySeeCost({ role: viewer.role, deniedGroups })),
+    );
   }
 
   /**
@@ -576,6 +588,13 @@ export class InventoryService {
         );
         const locked = { averageCost: lockedAverage as Prisma.Decimal | null };
         const movement = await tx.stockMovement.findUniqueOrThrow({ where: { id: applied.id } });
+        // W-1504 PR2: the audit row commits with the movement; a replay returned above and writes none.
+        await writeStockAdjusted(tx, {
+          tenantId: this.stockTenantId(),
+          planned: [movement],
+          applied: [movement],
+          performedById,
+        });
 
         // If positive adjustment, add to lots
         if (qty.gt(0)) {
@@ -1209,6 +1228,13 @@ export class InventoryService {
 
           const applied = await applyStockMovements(tx, this.stockTenantId(), stockRows);
           const movementIds = applied.map((m) => m.id);
+          // W-1504 PR2: both legs of the transfer are stock changes a person made; one row each, in this tx.
+          await writeStockAdjusted(tx, {
+            tenantId: this.stockTenantId(),
+            planned: stockRows,
+            applied,
+            performedById,
+          });
 
           return {
             reference,
@@ -1464,6 +1490,14 @@ export class InventoryService {
       });
       args.restockedProductIds.push(lot.productId);
     }
+
+    // W-1504 PR2: one `stock.adjusted` row per applied movement, in this tx (a zero delta never reached here).
+    await writeStockAdjusted(tx, {
+      tenantId: this.stockTenantId(),
+      planned: stockRows.map((r, i) => ({ ...r, quantity: rowDeltas[i] })),
+      applied,
+      performedById,
+    });
 
     return { movementIds, skipped, lines };
   }
@@ -3255,7 +3289,10 @@ export class InventoryService {
         productId: product.id,
         before: product.standardCost,
         after: unitCost,
-        actor: { userId: actor.userId, impersonatedBy: actor.impersonatedBy, via: "STAFF" },
+        actor: {
+          ...auditIdentity(actor.userId, currentRequestRole(), actor.impersonatedBy),
+          via: "STAFF",
+        },
       });
     }
 

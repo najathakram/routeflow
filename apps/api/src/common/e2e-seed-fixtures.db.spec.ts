@@ -119,6 +119,44 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(second.products).toBe(first.products);
   }, 300_000);
 
+  // W-1816: the beta state fixtures, each found by a fixed number and created exactly once.
+  it("W-1816: seeds each beta state fixture once, linked as the app would, and a re-run adds nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const snapshot = async () => {
+      const where = { tenantId: tenant.id };
+      const [orders, invoices, pos, bills, payments] = await Promise.all([
+        prisma.order.count({
+          where: {
+            ...where,
+            orderNumber: { in: ["E2E-FIX-ORD-DELIVERED", "E2E-FIX-ORD-SHIPPED"] },
+          },
+        }),
+        prisma.invoice.count({
+          where: {
+            ...where,
+            invoiceNumber: {
+              in: ["E2E-FIX-INV-PAID", "E2E-FIX-INV-SHIPPED", "E2E-FIX-INV-DELIVERED"],
+            },
+          },
+        }),
+        prisma.purchaseOrder.count({ where: { ...where, poNumber: "E2E-FIX-PO-BILLED" } }),
+        prisma.vendorBill.count({
+          where: {
+            ...where,
+            billNumber: "E2E-FIX-BILL-001",
+            purchaseOrder: { poNumber: "E2E-FIX-PO-BILLED" },
+          },
+        }),
+        prisma.invoicePayment.count({ where: { paymentNumber: "E2E-FIX-PAY-001" } }),
+      ]);
+      return { orders, invoices, pos, bills, payments };
+    };
+    runSeed(dbUrl);
+    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    runSeed(dbUrl);
+    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+  }, 300_000);
+
   // W-1526: 02-operator OP-09c/OP-11b look up "E2E Espresso Beans 1kg" by name on e2e-routeflow and
   // edit its tier prices; the seed never created it, so a fresh tenant failed both.
   it("W-1526: seeds the standalone 'E2E Espresso Beans 1kg' tier-editor product once, and a reseed restores its prices", async () => {
