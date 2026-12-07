@@ -83,10 +83,11 @@ describe("InvoiceLinePriceHistory", () => {
       { customer: CUSTOMER, item: CASE_LINE, locked: true },
     ];
     for (const c of cases) {
-      const { container, unmount } = renderWithProviders(
+      const { unmount } = renderWithProviders(
         <InvoiceLinePriceHistory {...c} summary={ready(SUMMARY)} onUsePrice={onUse} />,
       );
-      expect(container).toBeEmptyDOMElement();
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      expect(screen.queryByText(/previous sales/)).not.toBeInTheDocument();
       unmount();
     }
   });

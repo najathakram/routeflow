@@ -148,6 +148,10 @@ import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { MarginHint } from "@/components/MarginHint";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
+import {
+  InvoiceLinePriceHistory,
+  useInvoiceLineSummary,
+} from "./_components/InvoiceLinePriceHistory";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
@@ -1059,6 +1063,7 @@ export default function NewInvoicePage() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- layerLevelLine reads the current layer; items is the trigger
   }, [items, priceLayer.ready, priceLayer.enabled]);
+  const priceSummary = useInvoiceLineSummary(customer?.id, items);
   /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
   const pendingUnitOf = (it: LineItemState) => {
     const status = statusFor(toUnitLine(it));
@@ -2854,6 +2859,13 @@ export default function NewInvoicePage() {
                         aria-disabled={!!pendingUnitOf(item) || undefined}
                         aria-label="Unit price"
                         className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                      />
+                      <InvoiceLinePriceHistory
+                        item={item}
+                        customer={customer}
+                        summary={priceSummary}
+                        locked={!!pendingUnitOf(item)}
+                        onUsePrice={setLinePrice}
                       />
                       {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
