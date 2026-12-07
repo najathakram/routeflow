@@ -101,12 +101,7 @@ import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
-import {
-  CHECK_TRANSITIONS,
-  PAYMENT_NO_LONGER_FITS_COPY,
-  checkBodyFields,
-  withRecordAnyway,
-} from "@routeflow/types";
+import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
@@ -122,7 +117,7 @@ import {
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
-import { PaymentMethodPicker } from "@/components/PaymentMethodPicker";
+import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPicker";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -490,6 +485,7 @@ function RecordPaymentModal({
           onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
           check={form.check ?? {}}
           onCheckChange={(check) => setForm((f) => ({ ...f, check }))}
+          storedMethod={prefill?.method}
           applyDefault={!prefill?.method}
         />
 
@@ -532,18 +528,20 @@ function RecordPaymentModal({
           <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
         </div>
 
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Reference # (optional)
-          </label>
-          <input
-            type="text"
-            placeholder="Check number, ACH ID…"
-            value={form.reference}
-            onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
+        {form.method !== "CHECK" && (
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy/80">
+              Reference # (optional)
+            </label>
+            <input
+              type="text"
+              placeholder="ACH ID, transaction ID…"
+              value={form.reference}
+              onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
+              className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+          </div>
+        )}
 
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Notes (optional)</label>
@@ -1807,7 +1805,8 @@ export default function InvoiceDetailPage() {
         amount: parseFloat(data.amount),
         paidAt: data.paidAt || undefined,
         settledAt: data.settledAt || undefined,
-        ...checkBodyFields(data.method, data.check, data.reference.trim() || undefined),
+        ...checkFieldsOf(data.check),
+        reference: data.method === "CHECK" ? undefined : data.reference.trim() || undefined,
         notes: data.notes.trim() || undefined,
         submitKey: paymentKey,
         ...(recordAnyway ? { recordAnyway: true } : {}),
@@ -2908,7 +2907,11 @@ export default function InvoiceDetailPage() {
                               setPaymentPrefill({
                                 method: pmt.method as SelectablePaymentMethod,
                                 amount,
-                                reference: pmt.reference ?? "",
+                                // The server writes a check's number into reference; the form shows it as Check number.
+                                reference: pmt.method === "CHECK" ? "" : (pmt.reference ?? ""),
+                                ...(pmt.method === "CHECK"
+                                  ? { check: { checkNumber: pmt.reference ?? "" } }
+                                  : {}),
                                 notes: pmt.notes ?? "",
                               });
                               setIsPaymentOpen(true);

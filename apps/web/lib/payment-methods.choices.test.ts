@@ -17,25 +17,23 @@ describe("paymentMethodChoices", () => {
   });
 });
 
-import { checkBodyFields } from "@routeflow/types";
+import { newPaymentMethod } from "@routeflow/types";
 
-describe("checkBodyFields", () => {
-  it("sends no check details for another method", () => {
-    expect(checkBodyFields("CASH", { checkNumber: "1" }, "R-9")).toEqual({ reference: "R-9" });
-  });
-  it("drops the reference when the check number is given (it is the reference)", () => {
+describe("newPaymentMethod", () => {
+  it("is the default when there is one", () => {
     expect(
-      checkBodyFields(
-        "CHECK",
-        { checkNumber: " 1042 ", bankName: "", checkDate: "2026-12-20" },
-        "R-9",
+      newPaymentMethod(
+        resolvePaymentMethods({ paymentMethods: ["CASH", "CHECK"], defaultPaymentMethod: "CHECK" }),
       ),
-    ).toEqual({ reference: undefined, checkNumber: "1042", checkDate: "2026-12-20" });
+    ).toBe("CHECK");
   });
-  it("keeps the typed reference when there is no check number", () => {
-    expect(checkBodyFields("CHECK", { bankName: "First Bank" }, "R-9")).toEqual({
-      reference: "R-9",
-      bankName: "First Bank",
-    });
+  it("is the first enabled method when there is no default, never a switched-off one", () => {
+    expect(newPaymentMethod(resolvePaymentMethods({ paymentMethods: ["CHECK", "ZELLE"] }))).toBe(
+      "CHECK",
+    );
+    expect(newPaymentMethod(resolvePaymentMethods({ paymentMethods: ["ZELLE"] }))).toBe("ZELLE");
+  });
+  it("is Cash for an unset list", () => {
+    expect(newPaymentMethod(resolvePaymentMethods())).toBe("CASH");
   });
 });

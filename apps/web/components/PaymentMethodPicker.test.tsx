@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen, fireEvent, waitFor } from "@/test-utils/render";
+import { renderWithProviders, screen, fireEvent, waitFor, act } from "@/test-utils/render";
 import { PaymentMethodPicker } from "./PaymentMethodPicker";
 import { usePaymentMethods } from "@/lib/api/payment-methods";
 import type { SelectablePaymentMethod } from "@/lib/payment-methods";
@@ -60,7 +60,12 @@ describe("PaymentMethodPicker", () => {
   it("falls back to all six while the list loads or fails", async () => {
     mockGet.mockRejectedValue(new Error("down"));
     renderWithProviders(<Harness />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
     expect(options()).toHaveLength(6);
+    expect((screen.getByLabelText("Payment method *") as HTMLSelectElement).value).toBe("CASH");
   });
 
   it("keeps a stored method that was switched off", async () => {
@@ -102,6 +107,31 @@ describe("PaymentMethodPicker", () => {
     renderWithProviders(<Harness stored="CASH" />);
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     expect((screen.getByLabelText("Payment method *") as HTMLSelectElement).value).toBe("CASH");
+  });
+
+  it("a new payment never lists or keeps a switched-off starting method", async () => {
+    mockGet.mockResolvedValue({ data: { methods: ["CHECK", "OTHER"], defaultMethod: null } });
+    renderWithProviders(<Harness applyDefault />);
+    await waitFor(() => expect(options()).toEqual(["Check", "Other"]));
+    expect((screen.getByLabelText("Payment method *") as HTMLSelectElement).value).toBe("CHECK");
+  });
+
+  it("clears the check fields when the method leaves Check", async () => {
+    mockGet.mockResolvedValue({
+      data: { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: null },
+    });
+    const onCheck = jest.fn();
+    renderWithProviders(<Harness initial="CHECK" onCheck={onCheck} />);
+    fireEvent.change(await screen.findByLabelText("Check number"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Payment method *"), { target: { value: "CASH" } });
+    expect(onCheck).toHaveBeenLastCalledWith({});
+  });
+
+  it("limits the check number and bank to the shared lengths", async () => {
+    mockGet.mockResolvedValue({ data: { methods: ["CHECK", "OTHER"], defaultMethod: null } });
+    renderWithProviders(<Harness initial="CHECK" />);
+    expect((await screen.findByLabelText("Check number")).getAttribute("maxlength")).toBe("64");
+    expect(screen.getByLabelText("Bank").getAttribute("maxlength")).toBe("120");
   });
 
   it("shows no check fields on a form that does not carry them", () => {

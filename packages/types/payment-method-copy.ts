@@ -97,22 +97,14 @@ export interface PaymentCheckFields {
   checkDate?: string;
 }
 
+/** A check's number and bank length limits: the API DTOs' `@MaxLength` literals are pinned to these (payment-method-rules.parity.spec.ts). */
+export const CHECK_NUMBER_MAX_LENGTH = 64;
+export const CHECK_BANK_MAX_LENGTH = 120;
+
 /**
- * The check part of a record-payment body: only for CHECK, only non-blank values. When a check number is given it IS
- * the reference (the server refuses a different one), so `reference` is dropped; spread the result over the body.
+ * The method a NEW payment form opens on: the business's default, else the first enabled method. Never a method the
+ * business switched off, so a form's own starting value is replaced by this once the list is known.
  */
-export function checkBodyFields(
-  method: string,
-  check: PaymentCheckFields | undefined,
-  reference: string | undefined,
-): PaymentCheckFields & { reference?: string } {
-  const t = (v?: string) => v?.trim() || undefined;
-  if (method !== "CHECK") return { reference };
-  const checkNumber = t(check?.checkNumber);
-  return {
-    reference: checkNumber ? undefined : reference,
-    ...(checkNumber ? { checkNumber } : {}),
-    ...(t(check?.bankName) ? { bankName: t(check?.bankName) } : {}),
-    ...(t(check?.checkDate) ? { checkDate: t(check?.checkDate) } : {}),
-  };
+export function newPaymentMethod(resolved: ResolvedPaymentMethods): SelectablePaymentMethod {
+  return resolved.defaultMethod ?? resolved.methods[0] ?? ALWAYS_ON_PAYMENT_METHOD;
 }

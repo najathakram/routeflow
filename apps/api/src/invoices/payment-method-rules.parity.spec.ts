@@ -4,6 +4,8 @@
  */
 import {
   ALWAYS_ON_PAYMENT_METHOD as SHARED_ALWAYS_ON,
+  CHECK_BANK_MAX_LENGTH,
+  CHECK_NUMBER_MAX_LENGTH,
   NO_DEFAULT_PAYMENT_METHOD,
   SELECTABLE_PAYMENT_METHODS,
   resolvePaymentMethods as sharedResolve,
@@ -66,5 +68,26 @@ describe("W-1474 R3: the shared method list and the server copy", () => {
         expect([p, serverResolve(p)]).toEqual([p, sharedResolve(p)]);
       }
     }
+  });
+});
+
+describe("W-1474 R4w: a check's number and bank limits in the DTOs are the shared constants", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const src: string = require("fs").readFileSync(
+    require("path").join(__dirname, "dto", "create-invoice.dto.ts"),
+    "utf8",
+  );
+  const limits = (field: string) =>
+    [...src.matchAll(new RegExp("@MaxLength[(]([0-9]+)[)] +" + field + "[?]:", "g"))].map((m) =>
+      Number(m[1]),
+    );
+
+  it("every checkNumber and bankName DTO field carries the shared limit", () => {
+    const numbers = limits("checkNumber");
+    const banks = limits("bankName");
+    expect(numbers.length).toBeGreaterThanOrEqual(3);
+    expect(banks.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(numbers)).toEqual(new Set([CHECK_NUMBER_MAX_LENGTH]));
+    expect(new Set(banks)).toEqual(new Set([CHECK_BANK_MAX_LENGTH]));
   });
 });

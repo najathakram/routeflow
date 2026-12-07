@@ -44,7 +44,7 @@ import {
   type PaymentCheckFields,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
-import { PaymentMethodPicker } from "@/components/PaymentMethodPicker";
+import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPicker";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import {
   PAYMENT_PHOTO_LATER_COPY,
@@ -56,7 +56,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
-import { staffMay, checkBodyFields, type PaymentStatus } from "@routeflow/types";
+import { staffMay, type PaymentStatus } from "@routeflow/types";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
@@ -164,7 +164,8 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       paidAt,
       settledAt: settledAt || undefined,
       bankCharges: bankCharges ? parseFloat(bankCharges) : undefined,
-      ...checkBodyFields(method, check, reference || undefined),
+      ...checkFieldsOf(check),
+      reference: method === "CHECK" ? undefined : reference || undefined,
       notes: notes || undefined,
       status,
       ...(recordAnyway ? { recordAnyway: true } : {}),
@@ -306,16 +307,18 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
               onCheckChange={setCheck}
               applyDefault
             />
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
-              <input
-                type="text"
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                placeholder="Check #, transaction ID…"
-                className={fieldCls}
-              />
-            </div>
+            {method !== "CHECK" && (
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
+                <input
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="Transaction ID…"
+                  className={fieldCls}
+                />
+              </div>
+            )}
             <div className="col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
               <textarea

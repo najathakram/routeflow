@@ -51,9 +51,6 @@ describe("CustomerRecordPaymentModal method picker (W-1474 R4w)", () => {
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "100" } });
     fireEvent.change(screen.getByLabelText("Check number"), { target: { value: "1042" } });
     fireEvent.change(screen.getByLabelText("Bank"), { target: { value: "First Bank" } });
-    fireEvent.change(screen.getByPlaceholderText(/Check #, transaction ID/), {
-      target: { value: "REF-1" },
-    });
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /save as paid/i })).not.toBeDisabled(),
     );
@@ -62,5 +59,6 @@ describe("CustomerRecordPaymentModal method picker (W-1474 R4w)", () => {
     const body = mockRecord.mock.calls[0][1];
     expect(body).toMatchObject({ method: "CHECK", checkNumber: "1042", bankName: "First Bank" });
     expect(body.reference).toBeUndefined();
+    expect(screen.queryByText("Reference #")).toBeNull();
   });
 });
