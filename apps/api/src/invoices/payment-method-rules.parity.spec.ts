@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 /**
  * W-1474 R3: the server's payment-method list and resolver are a literal copy of the shared file
  * (packages/types/payment-method-copy.ts), which the API cannot import at runtime. This pins them equal.
@@ -72,11 +74,7 @@ describe("W-1474 R3: the shared method list and the server copy", () => {
 });
 
 describe("W-1474 R4w: a check's number and bank limits in the DTOs are the shared constants", () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const src: string = require("fs").readFileSync(
-    require("path").join(__dirname, "dto", "create-invoice.dto.ts"),
-    "utf8",
-  );
+  const src = readFileSync(join(__dirname, "dto", "create-invoice.dto.ts"), "utf8");
   const limits = (field: string) =>
     [...src.matchAll(new RegExp("@MaxLength[(]([0-9]+)[)] +" + field + "[?]:", "g"))].map((m) =>
       Number(m[1]),
