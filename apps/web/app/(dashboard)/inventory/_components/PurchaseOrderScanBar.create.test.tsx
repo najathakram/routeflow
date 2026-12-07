@@ -41,6 +41,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
             p.onCreated({ id: "n1", name: "Fresh", sku: p.initialSku });
           }}
         >
+          <input aria-label="field" />
           <button type="submit">save</button>
         </form>
       </div>
@@ -51,7 +52,12 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 const bar = () => screen.getByLabelText("Scan or type to add items") as HTMLInputElement;
 const outerSubmit = jest.fn((e: React.FormEvent) => e.preventDefault());
 const barEl = (onAdd: jest.Mock, canCreateProduct = true) => (
-  <form onSubmit={outerSubmit}>
+  <form
+    onSubmit={outerSubmit}
+    onKeyDown={(e) => {
+      if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
+    }}
+  >
     <PurchaseOrderScanBar
       onAdd={onAdd}
       hasLine={() => false}
@@ -143,4 +149,46 @@ it("the counter path (useCounterNewItem default) still requires a price; the PO 
   render(<Probe requirePrice={false} />);
   await screen.findByRole("dialog");
   expect(mockModal.mock.calls.at(-1)?.[0].requirePrice).toBe(false);
+});
+
+it("Escape on the regulated question closes only the question, not a parent window", async () => {
+  mockTracked = { data: [{ name: "Beer", active: true }], isSuccess: true, isError: false };
+  const parentClose = jest.fn();
+  const onDoc = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !e.defaultPrevented) parentClose();
+  };
+  document.addEventListener("keydown", onDoc);
+  try {
+    await scanUnknown(jest.fn());
+    fireEvent.click(screen.getByRole("button", { name: "Create product" }));
+    await screen.findByText("Is this a licensed or regulated item?");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByText("Is this a licensed or regulated item?")).toBeNull(),
+    );
+    expect(parentClose).not.toHaveBeenCalled();
+  } finally {
+    document.removeEventListener("keydown", onDoc);
+  }
+});
+
+it("Enter in a new-product field is not blocked by the order form's Enter guard", async () => {
+  await scanUnknown(jest.fn());
+  fireEvent.click(screen.getByRole("button", { name: "Create product" }));
+  const input = await screen.findByLabelText("field");
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true); // false would mean preventDefault ran
+});
+
+it("says it is checking categories while the read loads", async () => {
+  mockTracked = { isSuccess: false, isError: false };
+  await scanUnknown(jest.fn());
+  fireEvent.click(screen.getByRole("button", { name: "Create product" }));
+  expect(await screen.findByText("Checking categories…")).toBeTruthy();
+});
+
+it("a failed categories read still asks the regulated question (fails closed)", async () => {
+  mockTracked = { isSuccess: false, isError: true };
+  await scanUnknown(jest.fn());
+  fireEvent.click(screen.getByRole("button", { name: "Create product" }));
+  expect(await screen.findByText("Is this a licensed or regulated item?")).toBeTruthy();
 });

@@ -109,7 +109,14 @@ export function useCounterNewItem({
   const prefill = request ? newProductPrefill(request.text, request.from) : null;
   const step = request?.step === "wait" && settled ? (asks ? "ask" : "form") : request?.step;
   const modal =
-    request && step !== "wait" ? (
+    request && step === "wait" ? (
+      <p
+        role="status"
+        className="fixed bottom-4 left-1/2 z-[200] -translate-x-1/2 rounded bg-navy px-3 py-2 text-xs text-white"
+      >
+        Checking categories…
+      </p>
+    ) : request ? (
       step === "form" ? (
         <InlineCreateProductModal
           isOpen
@@ -158,7 +165,13 @@ function RegulatedQuestion({
   }, [stopped]);
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        // Capture phase + marked handled: a window around the till (Edit purchase order reads Escape at the document)
+        // must not close with the question and lose its edits.
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
       if (e.key !== "Tab") return;
       // Tab stays inside the window (it is modal): cycle its own buttons, never the till behind it.
       const box = boxRef.current;
@@ -178,8 +191,8 @@ function RegulatedQuestion({
         first.focus();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
   return (
     <div
