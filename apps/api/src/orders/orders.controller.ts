@@ -22,6 +22,7 @@ import {
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
+import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
@@ -562,8 +563,7 @@ export class OrdersController {
     @CurrentUser() user: JwtPayload,
     @Headers("Idempotency-Key") rawIdempotencyKey?: string,
   ) {
-    const key = this.normalizeIdempotencyKey(rawIdempotencyKey);
-    if (!key) throw new BadRequestException("Idempotency-Key header is required");
+    const key = requireIdempotencyKey(rawIdempotencyKey, "finalize a sale");
     await assertInvoiceFirstSaleDoor(this.saleDoor(), user);
     return finalizeInvoiceFirstSale(this.ordersService, user, key, ack);
   }
