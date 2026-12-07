@@ -174,7 +174,7 @@ describe("ImportService — import robustness (F17)", () => {
       expect(item.qty).toBe(1200);
     });
 
-    it("REG-B98 (T-B98): a comma/currency line-level Discount Amount is applied cent-exact and drives the derived line subtotal", async () => {
+    it("REG-B98 (T-B98): a comma/currency Discount Amount is read cent-exact and applied once on the invoice, never on the line", async () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       // No "Item Total" column, so the line subtotal must come from the

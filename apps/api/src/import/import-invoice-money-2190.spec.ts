@@ -1,8 +1,8 @@
 /**
  * #2190 - the INVOICE importer no longer coerces a present-but-unparseable money cell to $0.
  * Contract (same as the products/customers path, #2185): a blank cell keeps today's default; a
- * non-blank cell that is not a number skips the WHOLE invoice group before any write, with the
- * reason `<Column header>: not a number`. Negative money is legitimate on an invoice (credits).
+ * non-blank cell that is not a plain number refuses the whole file before any write, naming the cell.
+ * Negative money is legitimate on a line (credits).
  */
 import { Test } from "@nestjs/testing";
 import { ImportService } from "./import.service";
@@ -57,7 +57,7 @@ function csv(over: Record<string, string> = {}, extraRows: Array<Record<string, 
   return lines.join("\n");
 }
 
-describe("#2190 invoice importer: a bad money cell skips the invoice, never imports $0", () => {
+describe("#2190 invoice importer: a bad money cell refuses the file, never imports $0", () => {
   let service: ImportService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let numbering: { reserveNext: jest.Mock };
@@ -263,7 +263,7 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
   });
 
   it("(c) a NEGATIVE money cell is legitimate (credit-like) and imports", async () => {
-    const r = await run(csv({ SubTotal: "-20", "Item Total": "-20" }));
+    const r = await run(csv({ SubTotal: "", "Item Total": "-20" }));
     expect(r.errors).toEqual([]);
     expect(r.imported).toBe(1);
     expect(created[0].items.create[0].subtotal).toBe(-20);

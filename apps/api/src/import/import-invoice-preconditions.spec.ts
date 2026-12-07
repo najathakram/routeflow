@@ -7,7 +7,11 @@ import { BadRequestException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import * as fs from "fs";
 import * as path from "path";
-import { INVOICE_READ_COLUMNS, recogniseInvoiceStatus } from "./invoice-import-preconditions";
+import {
+  INVOICE_COLUMN_PARSERS,
+  INVOICE_READ_COLUMNS,
+  recogniseInvoiceStatus,
+} from "./invoice-import-preconditions";
 import { ImportService } from "./import.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
@@ -179,6 +183,20 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
       created: [],
       writes: 0,
     });
+    // a refused file writes nothing at all: no create, update, upsert or delete on any model (audit rows included)
+    const wrote: string[] = [];
+    for (const [model, delegate] of Object.entries(prisma as Record<string, any>))
+      for (const m of [
+        "create",
+        "createMany",
+        "update",
+        "updateMany",
+        "upsert",
+        "delete",
+        "deleteMany",
+      ])
+        if (delegate?.[m]?.mock?.calls?.length) wrote.push(model + "." + m);
+    expect(wrote).toEqual([]);
     for (const p of parts) expect(r.message).toContain(p);
     expect(r.message).not.toMatch(/QuickBooks/i);
     return r;
@@ -654,6 +672,176 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
   });
 
   // --- round 7 (R-2535, R-2536): allow-list, agreeing sources, strict money, discount once ----------------------------
+  // --- round 8 (R-2544): repeated headers, date columns, every write, parsers per column ------------------------------
+  describe("round 8", () => {
+    const raw = (headers: string[], cells: string[]) =>
+      Buffer.from([headers.join(","), cells.join(",")].join(NL) + NL);
+    const base = ["1001", "Acme Foods", "2026-09-15", "Acme Widget", "2", "5.00", "10.00", "AW-1"];
+    const baseH = [...H8];
+    const paid8 = (extra: Record<string, string> = {}) =>
+      line("1001", { "Invoice Status": "Paid", ...extra });
+
+    it.each([
+      ["Total twice (10.00, then 99.00)", [...baseH, "Total"], [...base, "99.00"], "Total"],
+      [
+        "Invoice Status twice (Open, then Void)",
+        [...baseH, "Invoice Status", "Invoice Status"],
+        [...base, "Open", "Void"],
+        "Invoice Status",
+      ],
+      [
+        "Balance Due twice (10.00, then 0.00)",
+        [...baseH, "Invoice Status", "Balance Due", "Balance Due"],
+        [...base, "Paid", "10.00", "0.00"],
+        "Balance Due",
+      ],
+      [
+        "Total and a TOTAL with a zero-width space",
+        [...baseH, "TOTAL\u200B"],
+        [...base, "99.00"],
+        "Total",
+      ],
+      ["an unread column twice", [...baseH, "Foo", "Foo"], [...base, "1", "2"], "Foo"],
+    ])("repeated header: %s refuses the file, 0 writes", async (_n, headers, cells, name) => {
+      const r = await expectRefused(raw(headers as string[], cells as string[]), name as string);
+      expect(r.message).toMatch(/more than once|columns we don't read/);
+    });
+
+    it("repeated header: Invoice Status Void then a second Invoice Status Paid is refused, never PAID", async () => {
+      await expectRefused(
+        raw([...baseH, "Invoice Status", "Invoice Status"], [...base, "Void", "Paid"]),
+        "Invoice Status",
+      );
+      expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
+    });
+
+    it("rows: a data row with more cells than the header refuses the file, never drops the cell", async () => {
+      await expectRefused(
+        raw([...baseH, "Invoice Status"], [...base, "Paid", "10.00", "owed"]),
+        "Row 1 has more cells",
+      );
+    });
+
+    it("rows: a trailing comma on every line (empty extra cell) is still read", async () => {
+      const r = await run(
+        Buffer.from(
+          [[...baseH, "Invoice Status", ""].join(","), [...base, "Open", ""].join(",")].join(NL) +
+            NL,
+        ),
+      );
+      expect(r.refused).toBe(false);
+    });
+
+    it("lines: a line subtotal the Decimal(10,2) column cannot hold is refused before any write", async () => {
+      await expectRefused(
+        csv(
+          [...H8S, "Item Total"],
+          [
+            withStatus({
+              Quantity: "3",
+              "Item Price": "40000000.00",
+              "Item Total": "",
+              Total: "99999999.99",
+            }),
+            withStatus({
+              Quantity: "1",
+              "Item Price": "",
+              "Item Total": "-20000000.01",
+              Total: "99999999.99",
+            }),
+          ],
+        ),
+        "row 1",
+      );
+    });
+
+    it("repeated header: the refusal says the column appears more than once", async () => {
+      await expectRefused(
+        raw([...baseH, "Invoice Status", "Invoice Status"], [...base, "Open", "Void"]),
+        "This file has the column Invoice Status more than once. Keep one and import again.",
+      );
+    });
+
+    const dateCols = ["Due Date", "Payment Date", "Last Payment Date"];
+    it.each(
+      dateCols.flatMap((c) => ["45678", "2026-02-30", "abc", "15/09/2026"].map((v) => [c, v])),
+    )("dates: %s = %s refuses the file, 0 writes, no customer", async (col, v) => {
+      const r = await expectRefused(csv([...H8S, col!], [paid8({ [col!]: v! })]), col!, v!);
+      expect(r.problems!.some((p) => p.reason === "DATE_INVALID")).toBe(true);
+      expect(prisma.customer.create).not.toHaveBeenCalled();
+    });
+
+    it("dates: rows of one invoice that give different Payment Dates are refused", async () => {
+      await expectRefused(
+        csv(
+          [...H8S, "Payment Date"],
+          [
+            paid8({ "Payment Date": "2026-09-20", Quantity: "1", "Item Price": "5.00" }),
+            paid8({ "Payment Date": "2027-01-01", Quantity: "1", "Item Price": "5.00" }),
+          ],
+        ),
+        "Payment Date",
+      );
+    });
+
+    it("dates: Payment Date and Last Payment Date that disagree are refused", async () => {
+      await expectRefused(
+        csv(
+          [...H8S, "Payment Date", "Last Payment Date"],
+          [paid8({ "Payment Date": "2026-09-20", "Last Payment Date": "2026-10-20" })],
+        ),
+        "row 1",
+      );
+    });
+
+    it("dates: real Due Date and Payment Date are read as calendar days", async () => {
+      const r = await run(
+        csv(
+          [...H8S, "Due Date", "Payment Date"],
+          [paid8({ "Due Date": "2026-10-15", "Payment Date": "09/20/2026" })],
+        ),
+      );
+      expect(r.refused).toBe(false);
+      const data = prisma.invoice.create.mock.calls[0][0].data;
+      expect(data.dueDate.toISOString().slice(0, 10)).toBe("2026-10-15");
+      expect(data.paidAt.toISOString().slice(0, 10)).toBe("2026-09-20");
+    });
+
+    it("SubTotal: a negative SubTotal under a positive Total is refused", async () => {
+      await expectRefused(
+        csv(
+          [...H8S, "SubTotal", "Item Total"],
+          [withStatus({ SubTotal: "$-10.00", "Item Total": "-$10.00" })],
+        ),
+        "SubTotal",
+      );
+    });
+
+    it("pin: every allowed column names its parser, and no parser names a column that is not allowed", () => {
+      expect(Object.keys(INVOICE_COLUMN_PARSERS).sort()).toEqual([...INVOICE_READ_COLUMNS].sort());
+      for (const c of INVOICE_READ_COLUMNS)
+        expect(["id", "text", "money", "date", "quantity", "status"]).toContain(
+          INVOICE_COLUMN_PARSERS[c],
+        );
+      for (const c of ["Due Date", "Payment Date", "Last Payment Date", "Invoice Date"])
+        expect(INVOICE_COLUMN_PARSERS[c]).toBe("date");
+    });
+
+    it("pin: every writer read in importInvoices is on the list, in any index form", () => {
+      const svc = fs.readFileSync(path.join(__dirname, "import.service.ts"), "utf8");
+      const start = svc.indexOf("async importInvoices(");
+      const body = svc.slice(start, svc.indexOf("\n  async ", start + 10));
+      const pre = fs.readFileSync(path.join(__dirname, "invoice-import-preconditions.ts"), "utf8");
+      const found = new Set<string>();
+      // every property read written as x["Column"] (first, row, rows[0], invoiceRows[0], r, ...) and cellOf(x, "Column")
+      for (const m of body.matchAll(/\["([A-Z][^"\]]*)"\]/g)) found.add(m[1]!);
+      for (const m of pre.matchAll(/(?:\brow|\br|\bfirst|\bm\.row)\["([A-Z][^"\]]*)"\]/g))
+        found.add(m[1]!);
+      for (const m of pre.matchAll(/cellOf\(\s*[\w.]+,\s*"([^"]+)"/g)) found.add(m[1]!);
+      for (const c of found) expect(INVOICE_READ_COLUMNS).toContain(c);
+    });
+  });
+
   describe("round 7", () => {
     const paid = (extra: Record<string, string> = {}) =>
       line("1001", { "Invoice Status": "Paid", ...extra });
@@ -768,7 +956,11 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
       ],
     ])("agreeing sources: %s is refused naming the row", async (_n, st, bal) => {
       const cells = { ...st, ...bal };
-      await expectRefused(csv([...H8, ...Object.keys(cells)], [line("1001", cells)]), "row 1");
+      await expectRefused(
+        csv([...H8, ...Object.keys(cells)], [line("1001", cells)]),
+        // the same header twice, however it is cased, is judged before any cell is read
+        (_n as string).includes("BALANCE DUE") ? "more than once" : "row 1",
+      );
     });
 
     it("agreeing sources: two columns that state the same value are fine", async () => {

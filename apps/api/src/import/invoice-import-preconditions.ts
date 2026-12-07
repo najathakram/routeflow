@@ -26,39 +26,48 @@ export const normaliseHeader = (h: string): string => h.replace(/\s+/g, " ").tri
  * it is never silently ignored. "Status" is the alias of "Invoice Status". The pin in the spec asserts this list equals
  * the columns importInvoices and its helpers read.
  */
-export const INVOICE_READ_COLUMNS: readonly string[] = [
-  "Invoice ID",
-  "Invoice Number",
-  "Customer Name",
-  "Company Name",
-  "Billing Address",
-  "Billing Street",
-  "Billing City",
-  "Billing State",
-  "Billing Code",
-  "Billing Phone",
-  "Notes",
-  "Terms & Conditions",
-  "Invoice Date",
-  "Due Date",
-  "Payment Date",
-  "Last Payment Date",
-  "Invoice Status",
-  "Status",
-  "Balance Due",
-  "Outstanding Amount",
-  "Item Name",
-  "Quantity",
-  "Item Price",
-  "Item Total",
-  "SKU",
-  "Total",
-  "SubTotal",
-  "Sub Total",
-  "Entity Discount Amount",
-  "Discount Amount",
-  "Shipping Charge",
-];
+export type InvoiceColumnParser = "id" | "text" | "money" | "date" | "quantity" | "status";
+
+/**
+ * Every column the importer reads, with the rule its cell is judged by: id and text (any text), money (a plain number,
+ * readInvoiceMoney), date (a real calendar day, parseImportInvoiceDate), quantity (parseImportQuantity), status
+ * (recogniseInvoiceStatus). A pin in the spec fails when an allowed column has no parser.
+ */
+export const INVOICE_COLUMN_PARSERS: Readonly<Record<string, InvoiceColumnParser>> = {
+  "Invoice ID": "id",
+  "Invoice Number": "id",
+  "Customer Name": "text",
+  "Company Name": "text",
+  "Billing Address": "text",
+  "Billing Street": "text",
+  "Billing City": "text",
+  "Billing State": "text",
+  "Billing Code": "text",
+  "Billing Phone": "text",
+  Notes: "text",
+  "Terms & Conditions": "text",
+  "Invoice Date": "date",
+  "Due Date": "date",
+  "Payment Date": "date",
+  "Last Payment Date": "date",
+  "Invoice Status": "status",
+  Status: "status",
+  "Balance Due": "money",
+  "Outstanding Amount": "money",
+  "Item Name": "text",
+  Quantity: "quantity",
+  "Item Price": "money",
+  "Item Total": "money",
+  SKU: "text",
+  Total: "money",
+  SubTotal: "money",
+  "Sub Total": "money",
+  "Entity Discount Amount": "money",
+  "Discount Amount": "money",
+  "Shipping Charge": "money",
+};
+
+export const INVOICE_READ_COLUMNS: readonly string[] = Object.keys(INVOICE_COLUMN_PARSERS);
 
 const CANONICAL_BY_KEY = new Map(
   INVOICE_READ_COLUMNS.map((c) => [normaliseHeader(c), c === "Status" ? "Invoice Status" : c]),
@@ -68,6 +77,7 @@ const CANONICAL_BY_KEY = new Map(
 const SAME_FIELD: readonly (readonly [string, string])[] = [
   ["Balance Due", "Outstanding Amount"],
   ["SubTotal", "Sub Total"],
+  ["Payment Date", "Last Payment Date"],
 ];
 
 export interface ColumnConflict {
@@ -325,6 +335,9 @@ export type InvoiceProblemReason =
   | "DATE_INVALID"
   | "NUMBER_DIFFERENT_IDS"
   | "COLUMNS_NOT_READ"
+  | "COLUMNS_REPEATED"
+  | "ROW_TOO_LONG"
+  | "LINE_TOO_LARGE"
   | "COLUMNS_DISAGREE"
   | "MONEY_INVALID"
   | "NEGATIVE_ADJUSTMENT"
@@ -343,6 +356,8 @@ export interface InvoiceProblem {
 }
 
 const MAX_PROBLEMS = 20;
+/** InvoiceItem.subtotal is Decimal(10,2). */
+const MAX_LINE_SUBTOTAL = 99_999_999.99;
 const REMEDY_STATUS =
   "Add an Invoice Status column, such as Paid, Open or Partially Paid, to every invoice, then upload the file again.";
 
@@ -356,6 +371,8 @@ const INVOICE_LEVEL = [
   "Company Name",
   "Invoice Date",
   "Due Date",
+  "Payment Date",
+  "Last Payment Date",
   "Invoice Status",
   "Total",
   "SubTotal",
@@ -426,6 +443,13 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
       );
       continue;
     }
+    if (money.subtotal < 0 && money.total > 0)
+      add(
+        firstN,
+        filled(first["SubTotal"]) ? "SubTotal" : "Sub Total",
+        "NEGATIVE_ADJUSTMENT",
+        cellOf(first, filled(first["SubTotal"]) ? "SubTotal" : "Sub Total"),
+      );
     // an invoice-level adjustment is never negative: it would widen the bound the lines are checked against
     if (money.shippingFee < 0)
       add(firstN, "Shipping Charge", "NEGATIVE_ADJUSTMENT", cellOf(first, "Shipping Charge"));
@@ -442,9 +466,15 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
         if (filled(m.row[k]) && cellOf(m.row, k) !== cellOf(first, k)) add(m.n, k, "VALUE_DIFFERS");
       }
     }
-    // P6 date
+    // P6 dates: Invoice Date is required; every other date column, when filled, must be a real calendar day too
     if (!parseImportInvoiceDate(first["Invoice Date"]))
       add(firstN, "Invoice Date", "DATE_INVALID", cellOf(first, "Invoice Date"));
+    for (const m of members) {
+      for (const [col, kind] of Object.entries(INVOICE_COLUMN_PARSERS)) {
+        if (kind !== "date" || col === "Invoice Date" || !filled(m.row[col])) continue;
+        if (!parseImportInvoiceDate(m.row[col])) add(m.n, col, "DATE_INVALID", cellOf(m.row, col));
+      }
+    }
     // P4 total
     if (!filled(first["Total"])) add(firstN, "Total", "TOTAL_MISSING");
     else if (money.total < 0) add(firstN, "Total", "TOTAL_NEGATIVE", cellOf(first, "Total"));
@@ -492,6 +522,10 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
         const line = { ...money.lines.get(r)!, discount: 0 };
         return { subtotal: importLineSubtotal(q, line) };
       });
+      subs.forEach((s, i) => {
+        if (Math.abs(s.subtotal) > MAX_LINE_SUBTOTAL)
+          add(members[i]!.n, "Item Total", "LINE_TOO_LARGE", String(s.subtotal));
+      });
       const sum = sumInvoiceTotalsStrict(subs, { discountBase: "LEGACY_POST_TAX" }).subtotal;
       if (statedSub && Math.abs(sum - money.subtotal) > 0.01) {
         add(firstN, subCol, "LINES_DIFFER_SUBTOTAL");
@@ -522,6 +556,11 @@ const SENTENCE: Record<InvoiceProblemReason, (p: InvoiceProblem) => string> = {
     `Invoice ${p.invoice} has the Quantity "${p.value}" on row ${p.row}, which isn't a number above zero`,
   LINES_UNREADABLE: (p) =>
     `Invoice ${p.invoice} has no line price we can read on row ${p.row} (every row of a multi-row invoice needs an Item Price or Item Total), so we can't check the lines add up to the total`,
+  ROW_TOO_LONG: (p) =>
+    `Row ${p.row} has more cells than the file has column names, so some of its values can't be read`,
+  LINE_TOO_LARGE: (p) =>
+    `Invoice ${p.invoice} has a line on row ${p.row} that works out to ${p.value}, which is larger than an invoice line can hold`,
+  COLUMNS_REPEATED: (p) => `This file has the column ${p.column} more than once`,
   COLUMNS_NOT_READ: (p) => `This file has columns we don't read: ${p.column}`,
   COLUMNS_DISAGREE: (p) =>
     `Invoice ${p.invoice} gives two different answers on row ${p.row}: ${p.column} say ${p.value}`,
@@ -536,7 +575,7 @@ const SENTENCE: Record<InvoiceProblemReason, (p: InvoiceProblem) => string> = {
     `Invoice number ${p.invoice} appears with different ids, so we can't tell which invoice each row belongs to`,
   DATE_INVALID: (p) =>
     p.value
-      ? `Invoice ${p.invoice} has the Invoice Date "${p.value}", which isn't a date we can read`
+      ? `Invoice ${p.invoice} has the ${p.column} "${p.value}" on row ${p.row}, which isn't a date we can read`
       : `Invoice ${p.invoice} has no Invoice Date`,
 };
 
@@ -553,6 +592,9 @@ const REMEDY: Record<InvoiceProblemReason, string> = {
   DATE_INVALID:
     "Use a date such as 2026-09-15, 09/15/2026 or 15 Sep 2026 for the Invoice Date, then upload the file again.",
   COLUMNS_NOT_READ: "Remove them and import again.",
+  COLUMNS_REPEATED: "Keep one and import again.",
+  ROW_TOO_LONG: "Remove the extra cells or name their columns, then upload the file again.",
+  LINE_TOO_LARGE: "Fix the Quantity or the line price, then upload the file again.",
   COLUMNS_DISAGREE:
     "Make the two columns say the same thing on that row, then upload the file again.",
   MONEY_INVALID: "Write the amount as a plain number, such as 1234.50, then upload the file again.",
@@ -576,6 +618,24 @@ export function invoiceFileMessage(problems: readonly InvoiceProblem[]): string 
   return `Nothing was imported. ${SENTENCE[first.reason](first)}${also}. ${REMEDY[first.reason]}`;
 }
 
+/** A header for the repeat check: BOM, zero-width and soft-hyphen marks dropped, NBSP as a space, then the normal matching. */
+const repeatKey = (h: string): string =>
+  normaliseHeader(h.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, ""));
+
+/** Every header name that appears more than once in the raw header row (after repeatKey), as the file spells its first copy. */
+export function repeatedHeaders(headerRow: readonly string[]): string[] {
+  const first = new Map<string, string>();
+  const out: string[] = [];
+  for (const h of headerRow) {
+    const k = repeatKey(h);
+    if (k === "") continue;
+    const seen = first.get(k);
+    if (seen === undefined) first.set(k, h.trim());
+    else if (!out.includes(seen)) out.push(seen);
+  }
+  return out;
+}
+
 export interface InvoiceFileRefusal {
   message: string;
   problems: InvoiceProblem[];
@@ -585,10 +645,42 @@ export interface InvoiceFileRefusal {
  * The file as the writer must read it (payment headers under their canonical names) and its refusal: null when it is
  * safe to post, otherwise the message naming the first problem and up to 20 problems. The writer uses `rows` only.
  */
-export function checkInvoiceFile(rawRows: readonly Row[]): {
+export function checkInvoiceFile(
+  rawRows: readonly Row[],
+  /** The file's raw header row. The keyed rows keep only the last of a repeated name, so the repeat is judged here. */
+  headerRow: readonly string[] = [],
+  /** 1-based data rows that carry a non-blank cell beyond the header's last column. */
+  overlongRows: readonly number[] = [],
+): {
   rows: Row[];
   refusal: InvoiceFileRefusal | null;
 } {
+  if (overlongRows.length > 0) {
+    const problems: InvoiceProblem[] = overlongRows.map((row) => ({
+      invoice: "",
+      row,
+      column: "",
+      reason: "ROW_TOO_LONG",
+    }));
+    return {
+      rows: [...rawRows],
+      refusal: {
+        message: `Nothing was imported. ${SENTENCE.ROW_TOO_LONG(problems[0]!)}. ${REMEDY.ROW_TOO_LONG}`,
+        problems: problems.slice(0, MAX_PROBLEMS),
+      },
+    };
+  }
+  const repeated = repeatedHeaders(headerRow);
+  if (repeated.length > 0) {
+    const problems: InvoiceProblem[] = repeated.map((column) => ({
+      invoice: "",
+      row: 0,
+      column,
+      reason: "COLUMNS_REPEATED",
+    }));
+    const message = `This file has the column ${repeated.join(", ")} more than once. Keep one and import again.`;
+    return { rows: [...rawRows], refusal: { message, problems: problems.slice(0, MAX_PROBLEMS) } };
+  }
   const { rows, notRead, conflicts } = normaliseInvoiceRows(rawRows);
   if (notRead.length > 0) {
     // an unread column refuses the file on its own: nothing else about the rows is judged

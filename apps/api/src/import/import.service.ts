@@ -260,6 +260,32 @@ export class ImportService {
   }
 
   /**
+   * The file's raw shape: its header row (the keyed rows from parseCsv keep only the last copy of a repeated name) and the
+   * 1-based data rows that carry a non-blank cell beyond the header (relax_column_count would drop them silently).
+   */
+  private csvShape(buffer: Buffer): [string[], number[]] {
+    try {
+      const all: string[][] = parse(buffer.toString("utf8"), {
+        columns: false,
+        skip_empty_lines: true,
+        relax_column_count: true,
+        relax_quotes: true,
+        trim: true,
+        bom: true,
+      });
+      const header = all[0] ?? [];
+      const overlong: number[] = [];
+      all.slice(1).forEach((r, i) => {
+        if (r.length > header.length && r.slice(header.length).some((c) => c.trim() !== ""))
+          overlong.push(i + 1);
+      });
+      return [header, overlong];
+    } catch {
+      return [[], []];
+    }
+  }
+
+  /**
    * F8-003: record a per-row import failure without leaking DB/exception
    * internals (Prisma error text discloses table/column names). The real error
    * is logged server-side; the client sees a generic, row-scoped message.
@@ -1189,7 +1215,7 @@ export class ImportService {
   }> {
     // B1405: judge the decoded rows against what this importer reads, before any write (invoice-import-preconditions.ts);
     // `rows` carries the payment headers under their canonical names, the only form the writer reads.
-    const { rows, refusal } = checkInvoiceFile(this.parseCsv(buffer));
+    const { rows, refusal } = checkInvoiceFile(this.parseCsv(buffer), ...this.csvShape(buffer));
     if (refusal) {
       throw new BadRequestException({
         code: API_ERROR_CODES.IMPORT_INVOICE_FILE_REFUSED,
@@ -1279,7 +1305,7 @@ export class ImportService {
         continue;
       }
 
-      // #2190: a present-but-unparseable money cell skips the WHOLE invoice group before any write
+      // #2190: a money cell that is not a plain number refuses the file before any write (checkInvoiceFile); this guards only a group the check never judged
       // (never a silent $0). Blank/absent cells keep today's defaults.
       const money = readInvoiceMoney(invoiceRows);
       if (!money.ok) {
@@ -1413,13 +1439,9 @@ export class ImportService {
       let paidDate: Date | null = null;
       // #2493: the literal calendar day the CSV names, never `new Date(raw)` (whose offset or
       // server zone can move the day); see importCalendarDay.
-      if (first["Due Date"]) dueDate = importCalendarDay(first["Due Date"]);
-      try {
-        const pd = first["Payment Date"] || first["Last Payment Date"];
-        if (pd) paidDate = new Date(pd);
-      } catch (_e) {
-        /* ignore */
-      }
+      // round 8: the check has already refused any date that is not a real calendar day; the writer reads through the same helper
+      dueDate = parseImportInvoiceDate(first["Due Date"]);
+      paidDate = parseImportInvoiceDate(first["Payment Date"] || first["Last Payment Date"]);
 
       // Status: the file's word, overruled by a stated balance (Zoho may show "Overdue" for invoices paid in cash outside the system)
       const balanceDue = money.balanceDue;
