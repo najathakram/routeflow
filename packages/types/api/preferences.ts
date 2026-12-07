@@ -1,3 +1,5 @@
+import { LIST_SCREEN_IDS, listPrefKey } from "./list-screens";
+
 /**
  * Per-user preference keys — the ONE declaration shared by api (allow-list), web and mobile.
  * `PATCH /users/me/preferences` rejects any key not listed here (SA-602a); a client writes
@@ -26,6 +28,8 @@ export const PREF = {
   customerInvoicesPageSize: "list.customerInvoices.pageSize",
 } as const;
 
+type ListPrefKey = `list.${(typeof LIST_SCREEN_IDS)[number]}`;
+
 export const PREFERENCE_KEYS = [
   PREF.lowStockDigestEnabled,
   PREF.pushEnabled,
@@ -40,6 +44,8 @@ export const PREFERENCE_KEYS = [
   PREF.invoicesPageSize,
   PREF.productsPageSize,
   PREF.customerInvoicesPageSize,
+  /** W-1374 P-61c: `list.<screenId>` holds that list's JSON `ListPrefV1` (checkListPrefWrite), one key per kit screen. */
+  ...(LIST_SCREEN_IDS.map(listPrefKey) as ListPrefKey[]),
 ] as const;
 
 export type PreferenceKey = (typeof PREFERENCE_KEYS)[number];

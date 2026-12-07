@@ -1,4 +1,5 @@
 import {
+  buildEditedPOLine,
   buildPOLine,
   derivedCaseCost,
   formatQtySplit,
@@ -6,6 +7,7 @@ import {
   normalizeBoxesPieces,
   roundMoney,
   type POLineAmounts,
+  type StoredPOLineRow,
 } from "@routeflow/pricing";
 import { unitsLabel } from "@/lib/stock-label";
 import { displayProductName } from "@/lib/product-display";
@@ -95,6 +97,8 @@ export interface POLineItem {
   boxes: string;
   /** Loose pieces beyond whole boxes — only used when boxed. */
   pieces: string;
+  /** W-1756: an edited line's stored row (with its product), so the preview is what the server saves. */
+  stored?: (StoredPOLineRow & { productId: string }) | null;
 }
 
 export const emptyPOLine = (): POLineItem => ({
@@ -127,13 +131,13 @@ export function resolvePOLineAmounts(line: POLineItem, unitsPerBox: number): POL
       const split = normalizeBoxesPieces({ boxes, pieces, unitsPerBox });
       const cases = split.boxes ?? 0;
       const loosePieces = split.pieces ?? 0;
+      // W-1756 (R-2388): the server's own kept-line rule; the stored row only while the product is the stored one
+      const stored = line.stored && line.stored.productId === line.productId ? line.stored : null;
       return {
-        ...buildPOLine({
-          packSize: unitsPerBox,
-          caseCost: Number(line.unitCost) || 0,
-          cases,
-          loosePieces,
-        }),
+        ...buildEditedPOLine(
+          { packSize: unitsPerBox, caseCost: Number(line.unitCost) || 0, cases, loosePieces },
+          stored,
+        ),
         cases,
         loosePieces,
       };
@@ -213,8 +217,7 @@ export function resolveStoredPOLineAmounts(
 
 /**
  * Resolve one line to a piece-total `qty` and a per-piece `unitCost` (validation and display of the piece
- * quantity; `qtyOrdered` lands in PIECES to match `qtyReceived` after a receive, ReceivePOModal keeps that
- * piece contract). The MONEY of a line is `resolvePOLineAmounts(...).totalCost`, never `qty * unitCost`.
+ * quantity; `qtyOrdered` lands in PIECES to match `qtyReceived` after a receive). The MONEY of a line is `resolvePOLineAmounts(...).totalCost`, never `qty * unitCost`.
  * Non-boxed lines pass through as typed.
  */
 export function resolvePOLine(

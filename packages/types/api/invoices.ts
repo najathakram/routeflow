@@ -195,6 +195,22 @@ export interface InvoiceEditPreview {
     applied: false;
   }>;
   /**
+   * W-1722 (IF-2f): set only on route `credit_note` (an invoice with no order). DISPLAY rows for the credit memo's text, not
+   * memo lines: the memo is an amount (`excess`). One row per stored line the edit cuts or removes. `qty` is the cut in the
+   * stored line's own unit (pieces on a line stored with a box split, boxes on a boxed line stored without one);
+   * `boxes` / `pieces` split that cut by `unitsPerBox` and are null for a line with no stored split. Empty on a price-only
+   * or line-discount cut (excess still > 0).
+   */
+  reductionLines?: Array<{
+    sourceLineId: string;
+    productId: string | null;
+    description: string;
+    qty: number;
+    boxes: number | null;
+    pieces: number | null;
+    unitsPerBox: number | null;
+  }>;
+  /**
    * IF-1S.4 PR 4a: set only for an invoice-led sale edit (the order-linked route). The dry run of the order edit is rolled
    * back, once per answer to a shipped cut. The figures and `route` above are the KEPT answer's (the preselected one);
    * `saleEdit.byAnswer` holds each answer's own result, and `route` is `in_place` for an answer only when it passes.

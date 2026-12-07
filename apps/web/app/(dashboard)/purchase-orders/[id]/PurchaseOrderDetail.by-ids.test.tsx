@@ -58,10 +58,9 @@ jest.mock("../../inventory/_components/PurchaseOrdersEditModal", () => ({
     <div data-testid="edit-modal">{products.map((p) => p.id).join(",")}</div>
   ),
 }));
-jest.mock("../../inventory/_components/PurchaseOrdersReceiveModal", () => ({
-  ReceivePOModal: ({ products }: { products: { id: string }[] }) => (
-    <div data-testid="receive-modal">{products.map((p) => p.id).join(",")}</div>
-  ),
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn() }),
+  useSearchParams: () => new URLSearchParams(""),
 }));
 
 const mockedGet = apiClient.get as jest.Mock;
@@ -95,14 +94,6 @@ describe("PurchaseOrderDetail reads products by ids (I8)", () => {
     mount();
     await waitFor(() => expect(productsCalls().length).toBeGreaterThan(0));
     expect(productsCalls()).toEqual([{ ids: `${P1},${P2}` }]);
-  });
-
-  it("the receive modal gets exactly the lines' products", async () => {
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Receive" }));
-    await waitFor(() =>
-      expect(screen.getByTestId("receive-modal").textContent).toBe(`${P1},${P2}`),
-    );
   });
 
   it("the whole catalog is read only once Edit is opened, for the add-line picker", async () => {

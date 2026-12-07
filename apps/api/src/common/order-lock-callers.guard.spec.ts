@@ -119,6 +119,8 @@ const INVOICE_CREATE_CALLERS: Record<string, string> = {
   "invoices/invoices.controller.ts#createFromOrder": "own-tx: office from-order route",
   "invoices/invoices.service.ts#createInvoiceFromOrder": "own-tx or the caller's: see below",
   "invoices/invoices.service.ts#createInvoiceFromOrderWithTenant": "own-tx: fire-and-forget path",
+  "orders/invoice-first-sale.ts#finalizeInvoiceFirstSale":
+    "own-tx: no tx argument (createInvoiceFromOrder(id)), under the invoice-first-sale session lock",
   "orders/orders.service.ts#createSale":
     "own-tx: no tx argument (createInvoiceFromOrder(id, undefined, ...))",
   "invoices/delivered-reconcile.ts#reconcileDeliveredOrdersInTx":
