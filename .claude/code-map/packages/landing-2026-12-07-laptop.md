@@ -1,0 +1,8 @@
+# Packages landing, laptop lane 2026-12-07 (master `0ecc005dd`, PRs #5246, #5250, #5254, #5214)
+
+- **`packages/types/api/dashboard-layout.ts` (#5246, new).** `DASHBOARD_WIDGET_ID_VALUES` and `DashboardLayoutWidgetId`, `LayoutDoc` (the shape of `SurfaceLayout.doc`, carrying `version`), `defaultLayoutFor(roleScopeId)`, `resolveLayoutDoc(saved, roleScopeId, rowVersion = 0)` (pure; the api does not import it, L-261). Ids pinned to the widget table in `layout-doc.test.ts`.
+- **`packages/types/api/dashboard-tiles.ts` (#5246, new).** `DASHBOARD_TILE_SOURCES` (tile id to the controller method whose pinned permission it follows), `DashboardTileSource`, `DashboardGatedTileId`, `tileMayUse(principal, id)`. The api spec `dashboard-tile-sources.spec.ts` fails when a row disagrees with `PERMISSION_MAP`.
+- **`packages/types/api/surface-access.ts` (#5246).** New exported `accessAllows(principal, access)` (role plus groups half of every staff verdict; TENANT_ADMIN and SUPER_ADMIN served any known access); `mayUse` calls it. SUPER_ADMIN now counts as staff.
+- **`packages/types/api/recurring-sale.ts` (#5254, new, re-exported from `packages/types/index.ts`).** `RECURRING_SALE_REASON_VALUES` and `RecurringSaleReasonCode`, `RECURRING_SALE_RUN_KEY_VALUES` and `RecurringSaleRunKey`, `RecurringSaleShape` (L-072 const-array style; the api imports the types only).
+- **`packages/types/api/error-codes.ts` (#5250).** New code `NAV_LAYOUT_CHANGED`, mirrored in `apps/api/src/common/api-error-codes.ts` and the mobile jest stub `apps/mobile/__tests__/__mocks__/@routeflow/types.js`.
+- **`packages/types/api/order-suggestions.ts` (#5214).** Doc comment only: `orderLineCount` counts order lines and plain-invoice lines.

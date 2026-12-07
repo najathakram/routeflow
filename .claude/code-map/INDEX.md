@@ -88,8 +88,6 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Payment receipts: idempotency key, ref dedupe, edit | [`api`](api/codemap-refresh-2026-11-22.md#payment-receipts) → `invoices/payment-idempotency.ts`, `payment-ref-dedupe.ts` |
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
 | Landed windows w38 to w54 (11-21 to 11-29), one note per window and area | TOC tables in [`api`](api.md), [`web`](web.md), [`packages`](packages.md) |
-| Never-billed return split (truck returns, billed part only) | [`api`](api/landing-2026-11-30-w55.md) → `src/returns/never-billed-split.ts` |
-| Invoice line grouping seed, frozen category label | [`api`](api/landing-2026-11-30-w55.md) → `src/invoices/invoice-line-grouping.ts` |
 | Invoice lines grouped into category sections | [`packages`](packages/landing-2026-11-30-w55.md) → `pricing/src/invoice-line-groups.ts` |
 | Customer Money card (balance, dues, credit, terms) | [`web`](web/landing-2026-11-30-w55.md) → `app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx` |
 | Standalone payment writer (own file) | [`api`](api/landing-2026-11-30-w55.md) → `src/invoices/standalone-payment-writer.ts` |
@@ -141,6 +139,8 @@ Every row here is a pointer, not a description — open the linked file for the 
 | INV-1 writer rows and the AST pin (B1659 P3) | [`api`](api/landing-2026-12-05-w60.md) → `src/invoices/testing/inv1-paths.ts` |
 | Payment plan form on the finance payments page (W-1503 a5c) | [`web`](web/landing-2026-12-05-w60.md) → `components/PaymentPlanSection.tsx` |
 | Invoice and credit-note History panel (W-1504) | [`web`](web/landing-2026-12-05-w60.md) → `components/audit/AuditHistoryPanel.tsx` |
+| Recurring template sale shape, dark (IF-1S.R PR 1) | [`api`](api/landing-2026-12-07-laptop.md) → `recurring-invoices/recurring-sale.ts` |
+| Undo last change on the sidebar editor (IF-7a 7a-2) | [`web`](web/landing-2026-12-07-laptop.md) → `settings/_components/UndoLastNavChange.tsx` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →

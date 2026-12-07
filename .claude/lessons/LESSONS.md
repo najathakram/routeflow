@@ -200,6 +200,27 @@
 - **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
 - **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
 
+### L-437 · 2026-12-07 · testing · a green targeted jest run is not a type check; the workspace check-types is the gate (#5250, W-1806)
+
+- **Symptom:** two PRs passed their targeted jest runs and then failed the full `apps/api` check-types with TS2322: a typed `meta` object in #5250 and a spec fixture in W-1806.
+- **Root cause:** a jest run answers for the files it loads and does not walk the whole project the way `tsc --noEmit` does, so an assignment mismatch in typed code or a spec fixture was invisible until the full check.
+- **Lesson:** **Run the workspace check-types (`npm run check-types -w apps/api`) before every push that touches typed code or specs, and name its result in the PR body. A passing jest line is evidence about behaviour only.**
+- **Guard:** the `npm run verify` chain runs check-types; a push that skips it needs `SKIP_VERIFY_REASON`, audited in `.git/skip-verify.log`.
+
+### L-438 · 2026-12-07 · testing · jest reads a path argument as a regex, so a route-group path silently matches nothing; name exact files with `--runTestsByPath`
+
+- **Symptom:** a jest run given a path under `app/(dashboard)/...` found no suite and the spec went unrun, with no error.
+- **Root cause:** jest treats each positional path argument as a regular expression; the parentheses of a route group form a regex group and never match the literal path (the same holds for `[id]` and `+`).
+- **Lesson:** **Run an exact spec file with `--runTestsByPath <file>`, never a bare positional argument, whenever the path holds regex characters. Read the suite and test counts in the output: "no tests found" or zero suites is not a pass.**
+- **Guard:** none automatic; the PR body names the suite and test counts of each targeted run.
+
+### L-439 · 2026-12-07 · testing · a class scan keyed on a common word over-matches; each file that only carries the word needs a named, reasoned exemption (#5250)
+
+- **Symptom:** the record-kit leave-guard class pin matched a component only because one of its props was named `dirty`.
+- **Root cause:** the pin treats any identifier containing "dirty" as dirty state, so a file that only reads or forwards the word looks the same as one that owns an edit that can be lost.
+- **Lesson:** **When a scan decides "this file has the thing" from a common word, expect it to catch files that only carry the word. Resolve each hit by a named exemption row with its reason, or rename the prop; never weaken the pattern to pass. Feed the scan's own spec a file that has the word without the thing.**
+- **Guard:** `apps/web/components/record-kit/record-kit.pins.test.ts` (the class pin and its reasoned exemption list).
+
 ## domain
 
 ### L-436 · 2026-12-04 · domain · an integrity check that flags a state keys on when the row was written against the state change; an undated row gets its own visible check (#5048, B1665)
@@ -257,13 +278,6 @@
 - **Root cause:** each payload entry was checked against the PO lines read before the loop, so both entries passed the outstanding check, and the line write set `qtyReceived` to the stale read plus this entry, overwriting the first entry's write while the stock post ran twice.
 - **Lesson:** **Before any write, resolve every request entry to exactly one target row with a pure helper (an id wins; a non-unique fallback key is a 400), refuse a row named twice rather than summing it, and write counters as `{ increment }`, never as a value derived from an earlier read. Test the repeat by id, by mixed keys and in either order, and assert nothing was written.**
 - **Guard:** `apps/api/src/inventory/po-receive-resolve.ts` and its spec; `inventory.po-receive-repeat.spec.ts`, `b1520-po-receive-repeat.db.spec.ts` (REG-B1520). Cf. [[L-301]] (read the guard value under the lock).
-
-### L-404 · 2026-11-24 · domain · the year in every document number is the tenant's calendar year through one helper, and a repo-truth scan fails a minting file that reads the server clock (#4475, W-1199)
-
-- **Symptom:** at 23:30 on 31 December in New York a UTC server minted 2027 for estimates, credit notes, returns, POs and bills while invoices said 2026.
-- **Root cause:** the earlier fix moved the invoice year only; every other minting site read the server clock itself, and no list of the sites existed, so the fix reached the one named caller and left the other series on the old clock.
-- **Lesson:** **When one number series moves to a rule, sweep every site that mints any series, route all of them through one helper that reads through the caller's own tx, and pin the class with a scan that fails a minting file that reads `getFullYear()`. A per-site fix leaves the next series on the old clock. Cf. [[L-223]].**
-- **Guard:** `common/number-year.ts`; `common/no-server-clock-number-year.spec.ts` (repo-truth lane); `common/document-number-year.spec.ts` (the New York cases were red on master with 2027).
 
 ### L-406 · 2026-11-24 · domain · a refusal added to one write path is added to every write method of that entity, and a pin lists the methods; the check sits where the effect happens (#4479, W-1318)
 
@@ -348,13 +362,6 @@
 
 ## web
 
-### L-415 · 2026-11-27 · web · a rename that deletes CSS custom properties leaves every `var()` that named them invalid, and an invalid background computes to transparent while the text stays white; a static test resolves every `var()` of a shared shell (#4566)
-
-- **Symptom:** on `/signup` and every auth-shell page the submit button rendered white text on a white card. It was in the accessibility tree, so every role-based test passed, and no new trial could start.
-- **Root cause:** `auth-shell.css` styled `.rf-auth .rf-btn` with `background: var(--b700)`. The site rename (#4531) removed the `--b700`, `--b800`, `--b500`, `--ink-2`, `--ink-3` and `--tint` aliases, and two more tokens had never been defined. An unresolved `var()` makes the declaration invalid at computed time, so the background became `rgba(0,0,0,0)`; the build and the type check do not read CSS.
-- **Lesson:** **A change that renames or removes a design token greps every stylesheet for the old names, and a shared shell has a static test that every `var()` in it resolves against the token files and that a button's background resolves to a colour different from its text. A screenshot or a visibility check at the end of the sign-up path, not an accessibility-tree check, is what shows a button nobody can see.**
-- **Guard:** `apps/web/components/auth/auth-shell-tokens.static.test.ts` (red on the old CSS, listing the eight dead tokens) and `signup/page.submit-visible.test.tsx`, both from #4566. Cf. [[L-400]].
-
 ### L-416 · 2026-11-27 · web · a popup its page keeps mounted while closed runs its data hook on every page load; the hook takes `enabled: isOpen`, and a census pins the whole-catalog readers (#4565)
 
 - **Symptom:** the staff New order draft and invoice pages were stuck for a long time after New product was opened on a tablet. Measured on a seeded test business, the page load read the whole catalog once (about 2.9 MB at 2,534 products, one signed thumbnail each) before anyone opened a popup.
@@ -368,13 +375,6 @@
 - **Root cause:** the guard pushes a sentinel history entry while dirty and calls `history.back()` when the form goes clean. If the form went dirty again before that step landed, the landing arrived as a `popstate` and was read as a real Back. The first tests only cleaned once.
 - **Lesson:** **A guard that writes to history tags its own steps, ignores their `popstate`, and puts its sentinel back so a real Back is still asked. Test clean-then-dirty-again before the step lands, not only one clean transition.**
 - **Guard:** `apps/web/app/(dashboard)/orders/[id]/edit-leave-guard.redirty.test.tsx` and `products/[id]/page.leave-guard.test.tsx` (#4516).
-
-### L-408 · 2026-11-24 · web · a quantity box a scanner can type into holds its text until Enter, Tab or blur, then judges the whole text as one number (#4481, W-1336)
-
-- **Symptom:** a 12-digit barcode scanned into a focused counter quantity box left a 4 or 5 digit quantity with no message.
-- **Root cause:** the box committed on every keystroke and a scanner types digits as keys, so each prefix was a valid quantity and the last one accepted stayed.
-- **Lesson:** **Where a scanner can type into a focused box, hold the text and commit once on a boundary through the screen's own commit path, refuse an out-of-range whole with one sentence, and clear the held ref before the commit so the blur after an Enter refocus finds nothing. Make the mode opt-in per screen; the order builder keeps per-keystroke commit. Cf. [[L-385]].**
-- **Guard:** `use-held-qty.ts`; `CounterSaleScreen.qty-hold.test.tsx`, `CounterLineRow.qty-refusal.test.tsx` (a scanned code, Esc, Undo merge).
 
 ## deploy
 
