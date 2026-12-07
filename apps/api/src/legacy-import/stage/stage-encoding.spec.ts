@@ -223,7 +223,7 @@ describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing gue
     expect(totals.failedFiles).toBe(0);
     expect(keys(input)).toEqual(["ACMÉ’S", "ACMÉ’S", "ACMÉ’S", "Café Acme"]);
     expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
-    expect(codes(input)).not.toContain("ENCODING_CHECK");
+    expect(codes(input)).toContain("ENCODING_CHECK");
   });
 
   it("another bad byte in a UTF-8 file never says fix line N: it reads as Windows-1252 with the warning", async () => {
@@ -235,6 +235,8 @@ describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing gue
     );
     expect(totals.failedFiles).toBe(0);
     expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(keys(input)).toEqual(["Acme Foods", "Acé"]);
+    expect(check(input).physicalLine).toBe(2);
   });
 
   it("an ASCII-only UTF-16 file without a BOM is refused with the NUL message", async () => {
@@ -302,6 +304,99 @@ describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing gue
     expect(totals.failedFiles).toBe(0);
     expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
     expect(codes(input)).not.toContain("STRAY_BYTE_REPAIRED");
+    expect(keys(input)).toEqual(["CafÃ© Acme", "Acme–Foods"]);
+    expect(check(input).physicalLine).toBe(2);
+  });
+
+  const BEST = "Café Acme’s “Best”";
+  const bestUtf8 = () => u(BEST);
+  const best1252 = () => [
+    ...asc("Caf"),
+    0xe9,
+    0xa0,
+    ...asc("Acme"),
+    0x92,
+    ...asc("s "),
+    0x93,
+    ...asc("Best"),
+    0x94,
+  ];
+
+  it("round 4: a UTF-8 file with one stray 0x92 and no BOM names the lines instead of staging mojibake silently", async () => {
+    const { input } = await stage(
+      file(row("u-1", bestUtf8()), row("u-2", [...asc("Acme"), 0x92, ...asc("s")])),
+    );
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(check(input).physicalLine).toBe(2);
+    expect(check(input).message).toContain(BEST);
+  });
+
+  it("round 4: with a BOM the same file is UTF-8, the stray byte is repaired and its line named", async () => {
+    const { input } = await stage(
+      withBom(file(row("u-1", bestUtf8()), row("u-2", [...asc("Acme"), 0x92, ...asc("s")]))),
+    );
+    expect(keys(input)).toEqual([BEST, "Acme’s"]);
+    expect(codes(input)).not.toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(
+      input.issues
+        .filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")
+        .map((i: any) => i.physicalLine),
+    ).toEqual([3]);
+  });
+
+  it("round 4: a mixed file (a UTF-8 row, then a 1252 row of the same name) names the UTF-8 line", async () => {
+    const { input } = await stage(file(row("m-1", bestUtf8()), row("m-2", best1252())));
+    expect(check(input).physicalLine).toBe(2);
+    expect(keys(input)[1]).toBe(BEST);
+  });
+
+  it("round 4: a line longer than 2000 bytes still shows its difference", async () => {
+    const long = row("l-1", asc("Acme"), [...asc("x".repeat(2100)), ...u(" Café")]);
+    const { input } = await stage(file(long, row("l-2", [...asc("Acme"), 0xa0, ...asc("Foods")])));
+    expect(check(input).physicalLine).toBe(2);
+  });
+
+  it("round 4: the check says how many lines differ in total, and shows 10", async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => row(`u-${i}`, u(`Café Acme ${i}`)));
+    rows.push(row("u-x", [...asc("Acme"), 0xa0, ...asc("Foods")]));
+    const { input } = await stage(file(...rows));
+    expect(check(input).message).toContain("12 lines read differently; first 10 shown");
+    expect((check(input).message.match(/line \d+:/g) ?? []).length).toBe(10);
+  });
+
+  it("round 4: three stray bytes on one line are one STRAY_BYTE_REPAIRED, and more than 10 lines are capped with a total", async () => {
+    const three = row("s-1", [...asc("A"), 0xa0, ...asc("B"), 0xa0, ...asc("C"), 0xa0]);
+    const one = await stage(withBom(file(row("s-0", u("Café")), three)));
+    expect(codes(one.input).filter((c: string) => c === "STRAY_BYTE_REPAIRED")).toHaveLength(1);
+    const many = Array.from({ length: 12 }, (_, i) =>
+      row(`s-${i}`, [...asc("A"), 0xa0, ...asc("B")]),
+    );
+    const { input } = await stage(withBom(file(row("s-c", u("Café")), ...many)));
+    const repaired = input.issues.filter((i: any) => i.code === "STRAY_BYTE_REPAIRED");
+    expect(repaired).toHaveLength(11);
+    expect(repaired[10].message).toContain("2 more lines");
+  });
+
+  it("round 4: the last line without a trailing newline is named by its own number", async () => {
+    const last = row("e-3", u("Café Acme"));
+    const noEol = last.subarray(0, last.length - 2);
+    const { input } = await stage(
+      file(row("e-1", asc("Acme")), row("e-2", [...asc("Acme"), 0xa0, ...asc("Foods")]), noEol),
+    );
+    expect(check(input).physicalLine).toBe(4);
+  });
+
+  it("round 4: valid UTF-8 holding a hidden control character (C2 92) is checked, not trusted", async () => {
+    const rows = () => [
+      row("c-1", asc("Acme")),
+      row("c-2", [...asc("Acme"), 0xc2, 0x92, ...asc("s")]),
+    ];
+    const { input } = await stage(file(...rows()));
+    expect(codes(input)).toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(check(input).physicalLine).toBe(3);
+    const bom = await stage(withBom(file(...rows())));
+    expect(codes(bom.input)).not.toContain(STAGE_ISSUE_CODES.FILE_ENCODING);
+    expect(check(bom.input).physicalLine).toBe(3);
   });
 
   it("an ENCODING_CHECK lists at most 10 lines", async () => {

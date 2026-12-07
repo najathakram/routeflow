@@ -8,10 +8,10 @@ export interface StoredFileRead {
 }
 
 /**
- * SA-1343 (f), W-1437 PR-1: reads one stored sales file through the one shared decoder (`parse/decode-bytes.ts`):
- * UTF-8 strict, then Windows-1252 for a file with no UTF-8 text in it, a per-byte repair of stray 0xA0 in a UTF-8
- * file, and a refusal of NUL bytes or any other stray byte. `open` is called once per read, so a UTF-8 file is
- * opened exactly once.
+ * SA-1343 (f), W-1437 PR-1: reads one stored sales file through the one shared decoder (`parse/decode-bytes.ts`).
+ * Strict UTF-8 is read once. Anything else is read as Windows-1252, or as UTF-8 with each bad byte repaired when a
+ * BOM says UTF-8, and the issues name every line where the two readings differ. Nothing is refused for its
+ * encoding except NUL bytes. `open` is called once per read, so a clean UTF-8 file is opened exactly once.
  */
 export async function readStoredSalesFile(
   open: () => Promise<LegacySource>,

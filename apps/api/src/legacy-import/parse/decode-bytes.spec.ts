@@ -49,3 +49,11 @@ describe("decode-bytes: chunk boundaries", () => {
     },
   );
 });
+
+describe("decode-bytes: a file with no newline at all", () => {
+  it("names line 1", async () => {
+    const r = await run(Buffer.from([...Buffer.from("Acme"), 0xa0, ...Buffer.from("Café")]), 0);
+    expect(r.encoding).toBe("windows-1252");
+    expect(r.issues[0]).toMatchObject({ code: "ENCODING_CHECK", physicalLine: 1 });
+  });
+});

@@ -3,9 +3,10 @@ import { LegacyParseError, type LegacyIssue } from "./legacy-issue";
 
 /**
  * W-1437 PR-1 (B1577, C6): the ONE encoding decision for every legacy reader (sales lines and open items).
- * Strict UTF-8 first (a BOM is stripped by the decoder). When that fails the rule is `chooseLegacyReading`; no
- * threshold, no counting: nothing is guessed silently. NUL bytes (UTF-16 or binary) are refused on every path.
- * Pure: the caller supplies `open` and the reader.
+ * A file that is strictly valid UTF-8 with no hidden C1 control character is UTF-8, no warning (a BOM is stripped
+ * by the decoder). Any other file is read two ways and `chooseLegacyReading` picks; nothing is guessed silently:
+ * either the two readings are identical, or one of them is shown. NUL bytes (UTF-16, binary) are refused on every
+ * path. Pure: the caller supplies `open` and the reader.
  */
 export const FILE_ENCODING_MESSAGE =
   "The file is not UTF-8, so it was read as Windows-1252 (the Windows code page).";
@@ -15,7 +16,7 @@ export type LegacyEncoding = "utf-8" | "windows-1252";
 export interface EncodedRead<T> {
   value: T;
   encoding: LegacyEncoding;
-  /** STRAY_BYTE_REPAIRED per repaired byte, or one ENCODING_CHECK; empty when UTF-8 was clean or only 1252 fits. */
+  /** STRAY_BYTE_REPAIRED per line and/or one ENCODING_CHECK; empty when nothing is in doubt. */
   issues: LegacyIssue[];
 }
 
@@ -36,8 +37,17 @@ async function* chunksOf(source: LegacySource): AsyncGenerator<Buffer> {
   }
 }
 
-const MAX_CHECK_LINES = 10;
-const MAX_LINE_BYTES = 2000;
+const MAX_SHOWN_LINES = 10;
+const ROLL_BEFORE = 40;
+const ROLL_AFTER = 30;
+const CP1252 = new TextDecoder("windows-1252");
+const asUtf8 = new Map<number, Buffer>();
+/** One invalid byte, read as its Windows-1252 character, in UTF-8. */
+const repairedByte = (b: number): Buffer => {
+  let r = asUtf8.get(b);
+  if (!r) asUtf8.set(b, (r = Buffer.from(CP1252.decode(Uint8Array.of(b)), "utf8")));
+  return r;
+};
 
 export interface LineDifference {
   line: number;
@@ -45,53 +55,82 @@ export interface LineDifference {
   utf8: string;
 }
 
+interface LineSet {
+  total: number;
+  shown: LineDifference[];
+}
+
 /**
- * Walks UTF-8 bytes across chunks: finds lone 0xA0 bytes and any other invalid byte, notes a BOM, and for each
- * line with a byte above 0x7F records how the two readings (Windows-1252, UTF-8 with the lone 0xA0 repaired)
- * differ, up to MAX_CHECK_LINES lines.
+ * Streams UTF-8 bytes across chunks. Every invalid byte (a lone continuation byte, an overlong or surrogate
+ * sequence, a lead byte without its continuations) is decoded on its own as Windows-1252: that is reading (b),
+ * UTF-8 repaired per byte. It also records, per line, what differs between reading (a), Windows-1252, and (b):
+ * a line differs exactly when it holds a valid multibyte sequence (invalid bytes read the same in both). Compare
+ * is by line over the whole line; only the DISPLAYED window around the first sequence is bounded.
  */
-class Utf8Walk {
-  private need = 0;
-  private pos = 0;
-  private first = false;
+class Utf8Sanitizer {
+  private pending: number[] = [];
   private lo = 0x80;
   private hi = 0xbf;
-  private head: number[] = [];
-  private lineBytes: number[] = [];
-  private lineStrays: number[] = [];
-  private lineHigh = false;
+  private pos = 0;
+  private roll: number[] = [];
+  private snap: number[] | null = null;
+  private after = 0;
+  private lineLen = 0;
+  private lineInvalid = 0;
+  private lineSeq = false;
+  private lineC1 = false;
   line = 1;
+  bom = false;
   nul = false;
-  otherLine: number | null = null;
-  strayLines: number[] = [];
-  differences: LineDifference[] = [];
+  /** Lines holding a valid multibyte sequence (the lines where reading (a) and (b) differ). */
+  differing: LineSet = { total: 0, shown: [] };
+  /** Lines holding a valid C1 control character (U+0080-U+009F), even in strictly valid UTF-8. */
+  controls: LineSet = { total: 0, shown: [] };
+  /** Lines holding at least one invalid byte, with the count of bytes. */
+  invalidLines: { total: number; shown: { line: number; count: number }[] } = {
+    total: 0,
+    shown: [],
+  };
 
-  get bom(): boolean {
-    return this.head[0] === 0xef && this.head[1] === 0xbb && this.head[2] === 0xbf;
-  }
+  constructor(
+    private readonly collect: boolean,
+    private readonly track = true,
+  ) {}
 
-  walk(chunk: Buffer, onStray?: (index: number) => void): void {
+  push(chunk: Buffer): Buffer {
+    const out = this.collect ? Buffer.allocUnsafe(chunk.length * 3 + 8) : null;
+    let o = 0;
+    const emit = (b: number) => {
+      if (out) out[o++] = b;
+    };
+    const emitInvalid = (b: number) => {
+      this.lineInvalid++;
+      if (out) o += repairedByte(b).copy(out, o);
+    };
     for (let i = 0; i < chunk.length; i++, this.pos++) {
       const b = chunk[i]!;
-      if (this.pos < 3) this.head.push(b);
+      this.lineLen++;
+      this.rollIn(b);
       if (b === 0) this.nul = true;
-      if (this.need > 0) {
-        const ok = this.first ? b >= this.lo && b <= this.hi : (b & 0xc0) === 0x80;
-        this.first = false;
+      if (this.pending.length > 0) {
+        const ok = this.pending.length === 1 ? b >= this.lo && b <= this.hi : (b & 0xc0) === 0x80;
         if (ok) {
-          this.need--;
-          this.keep(b);
+          this.pending.push(b);
+          if (this.pending.length === this.need(this.pending[0]!)) {
+            this.complete(this.pending, emit);
+            this.pending = [];
+          }
           continue;
         }
-        this.otherLine ??= this.line; // a lead byte without its continuation bytes
-        this.need = 0;
+        // the lead byte and any continuation bytes read so far were never a sequence: each is invalid alone
+        for (const p of this.pending) emitInvalid(p);
+        this.pending = [];
       }
       if (b < 0x80) {
-        this.keep(b);
-        if (b === 0x0a) this.endLine();
+        emit(b);
+        if (b === 0x0a) this.endLine(false);
       } else if (b >= 0xc2 && b <= 0xf4) {
-        this.need = b <= 0xdf ? 1 : b <= 0xef ? 2 : 3;
-        this.first = true;
+        this.pending = [b];
         // WHATWG second-byte ranges: no overlong (E0, F0), no surrogate (ED), nothing above U+10FFFF (F4)
         [this.lo, this.hi] =
           b === 0xe0
@@ -103,99 +142,118 @@ class Utf8Walk {
                 : b === 0xf4
                   ? [0x80, 0x8f]
                   : [0x80, 0xbf];
-        this.keep(b);
-      } else if (b === 0xa0 && this.pos > 0) {
-        // Position 0 is decode-stream.ts stripHead's own leading-0xA0 rule (it owns that byte; keep the two in step).
-        this.strayLines.push(this.line);
-        this.lineStrays.push(this.lineBytes.length);
-        this.keep(b);
-        onStray?.(i);
+      } else if (b === 0xa0 && this.pos === 0) {
+        // decode-stream.ts stripHead owns a leading 0xA0 (it removes it); keep the two in step.
+        emit(b);
       } else {
-        if (b !== 0xa0) this.otherLine ??= this.line;
-        this.keep(b);
+        emitInvalid(b);
       }
     }
+    return out ? out.subarray(0, o) : Buffer.alloc(0);
   }
 
-  private keep(b: number): void {
-    if (b >= 0x80) this.lineHigh = true;
-    if (this.lineBytes.length < MAX_LINE_BYTES) this.lineBytes.push(b);
+  /** Ends the file: a lead byte left without its continuation bytes is invalid, and the last line closes. */
+  finish(): Buffer {
+    const out = Buffer.alloc(this.pending.length * 3);
+    let o = 0;
+    for (const p of this.pending) {
+      this.lineInvalid++;
+      if (this.collect) o += repairedByte(p).copy(out, o);
+    }
+    this.pending = [];
+    if (this.lineLen > 0) this.endLine(true);
+    return out.subarray(0, o);
   }
 
-  /** Compares the two readings of the line just finished (only while fewer than MAX_CHECK_LINES are known). */
-  private endLine(): void {
-    if (this.lineHigh && this.differences.length < MAX_CHECK_LINES) {
-      const raw = Buffer.from(this.lineBytes);
-      const parts: Buffer[] = [];
-      let from = 0;
-      for (const at of this.lineStrays) {
-        parts.push(raw.subarray(from, at), Buffer.from([0xc2]));
-        from = at;
+  private need(lead: number): number {
+    return lead <= 0xdf ? 2 : lead <= 0xef ? 3 : 4;
+  }
+
+  private complete(bytes: number[], emit: (b: number) => void): void {
+    for (const b of bytes) emit(b);
+    if (
+      this.pos - (bytes.length - 1) === 0 &&
+      bytes[0] === 0xef &&
+      bytes[1] === 0xbb &&
+      bytes[2] === 0xbf
+    ) {
+      this.bom = true; // the BOM is not text: it differs in no line
+      return;
+    }
+    if (!this.lineSeq) {
+      this.lineSeq = true;
+      this.snap = this.roll.slice();
+      this.after = ROLL_AFTER;
+    }
+    if (bytes[0] === 0xc2 && bytes[1]! <= 0x9f) this.lineC1 = true;
+  }
+
+  private rollIn(b: number): void {
+    this.roll.push(b);
+    if (this.roll.length > ROLL_BEFORE) this.roll.shift();
+    if (this.snap && this.after > 0) {
+      this.snap.push(b); // bytes after the first sequence join the display window
+      this.after--;
+    }
+  }
+
+  private show(set: LineSet, line: number): void {
+    set.total++;
+    if (set.shown.length >= MAX_SHOWN_LINES || !this.snap) return;
+    const raw = Buffer.from(this.snap);
+    const repair = new Utf8Sanitizer(true, false);
+    const utf8 = Buffer.concat([repair.push(raw), repair.finish()]).toString("utf8");
+    set.shown.push({ line, windows1252: CP1252.decode(raw), utf8 });
+  }
+
+  private endLine(last: boolean): void {
+    if (!this.track) {
+      this.line += last ? 0 : 1;
+      return;
+    }
+    if (this.lineSeq) this.show(this.differing, this.line);
+    if (this.lineC1) this.show(this.controls, this.line);
+    if (this.lineInvalid > 0) {
+      this.invalidLines.total++;
+      if (this.invalidLines.shown.length < MAX_SHOWN_LINES) {
+        this.invalidLines.shown.push({ line: this.line, count: this.lineInvalid });
       }
-      parts.push(raw.subarray(from));
-      const utf8 = Buffer.concat(parts).toString("utf8").trim();
-      const windows1252 = new TextDecoder("windows-1252").decode(raw).trim();
-      if (utf8 !== windows1252) this.differences.push({ line: this.line, windows1252, utf8 });
     }
-    this.lineBytes = [];
-    this.lineStrays = [];
-    this.lineHigh = false;
-    this.line++;
-  }
-
-  finish(): void {
-    if (this.need > 0) this.otherLine ??= this.line;
-    if (this.lineBytes.length > 0) {
-      this.line--; // the last line has no newline: endLine counts it under its own number
-      this.endLine();
-    }
-  }
-
-  /** The only bytes that are not valid UTF-8 are lone 0xA0 (a no-break space typed in Windows-1252). */
-  get onlyLoneA0(): boolean {
-    return this.otherLine === null && this.strayLines.length > 0;
+    this.roll = [];
+    this.snap = null;
+    this.after = 0;
+    this.lineLen = 0;
+    this.lineInvalid = 0;
+    this.lineSeq = false;
+    this.lineC1 = false;
+    if (!last) this.line++;
   }
 }
 
-/** Each stray 0xA0 becomes the UTF-8 no-break space (C2 A0); every other byte passes through untouched. */
-async function* repairStrays(source: LegacySource): AsyncGenerator<Buffer> {
-  const w = new Utf8Walk();
+/** The reading (b) as a byte stream: each invalid byte becomes its Windows-1252 character, in UTF-8. */
+async function* repairInvalid(source: LegacySource): AsyncGenerator<Buffer> {
+  const s = new Utf8Sanitizer(true);
   for await (const c of chunksOf(source)) {
-    const at: number[] = [];
-    w.walk(c, (i) => at.push(i));
-    if (at.length === 0) {
-      yield c;
-      continue;
-    }
-    const parts: Buffer[] = [];
-    let from = 0;
-    for (const i of at) {
-      parts.push(c.subarray(from, i), Buffer.from([0xc2, 0xa0]));
-      from = i + 1;
-    }
-    parts.push(c.subarray(from));
-    yield Buffer.concat(parts);
+    const out = s.push(c);
+    if (out.length > 0) yield out;
   }
+  const tail = s.finish();
+  if (tail.length > 0) yield tail;
 }
 
 export type LegacyReading = "windows-1252" | "windows-1252-with-check" | "utf-8-repaired";
 
 /**
- * THE rule for a file that is not strictly valid UTF-8 (owner-ruled, W-1437 PR-1). Strict UTF-8 never gets here.
- *  - Only a Windows-1252 reading exists (any invalid byte other than a lone 0xA0): "windows-1252", FILE_ENCODING,
- *    never a refusal.
- *  - Both exist (the ONLY invalid bytes are lone 0xA0): a UTF-8 BOM decides "utf-8-repaired" (STRAY_BYTE_REPAIRED
- *    naming each line). Without a BOM the file is read as Windows-1252 and an ENCODING_CHECK issue shows up to
- *    10 lines where the two readings differ, each value in both readings; when no line differs, no check is needed.
+ * THE rule for a file that is not strictly valid UTF-8 (owner-ruled, W-1437 PR-1). Two readings are built:
+ * (a) Windows-1252 and (b) UTF-8 with every invalid byte decoded alone as Windows-1252.
+ *  - Identical on every line (no line holds a valid multibyte sequence): "windows-1252", FILE_ENCODING only.
+ *  - They differ: a UTF-8 BOM picks (b), "utf-8-repaired" (STRAY_BYTE_REPAIRED, one per line); with no BOM the
+ *    file is read as (a) and one ENCODING_CHECK shows the differing lines in both readings.
+ * No reading is refused, and no count or threshold decides anything.
  */
-export function chooseLegacyReading(scan: {
-  onlyLoneA0: boolean;
-  bom: boolean;
-  differences: readonly LineDifference[];
-}): LegacyReading {
-  if (!scan.onlyLoneA0) return "windows-1252";
-  if (scan.bom) return "utf-8-repaired";
-  return scan.differences.length > 0 ? "windows-1252-with-check" : "windows-1252";
+export function chooseLegacyReading(scan: { bom: boolean; differingLines: number }): LegacyReading {
+  if (scan.differingLines === 0) return "windows-1252";
+  return scan.bom ? "utf-8-repaired" : "windows-1252-with-check";
 }
 
 const snippet = (a: string, b: string): [string, string] => {
@@ -205,18 +263,48 @@ const snippet = (a: string, b: string): [string, string] => {
   return [a.slice(from, i + 24), b.slice(from, i + 24)];
 };
 
-function encodingCheckIssue(diffs: readonly LineDifference[]): LegacyIssue {
-  const shown = diffs.map((d) => {
+function encodingCheckIssue(set: LineSet, why: string): LegacyIssue {
+  const shown = set.shown.map((d) => {
     const [w, u] = snippet(d.windows1252, d.utf8);
     return `line ${d.line}: "${w}" as Windows-1252, "${u}" as UTF-8`;
   });
+  const count =
+    set.total > set.shown.length
+      ? `${set.total} lines read differently; first ${set.shown.length} shown`
+      : `${set.total} line${set.total === 1 ? "" : "s"} read differently`;
   return {
     severity: "WARNING",
     code: "ENCODING_CHECK",
-    message: `This file is not valid UTF-8 and could be read two ways. It was read as Windows-1252. Check these lines (up to ${MAX_CHECK_LINES}) that differ between the two readings: ${shown.join("; ")}.`,
+    message: `${why} ${count}: ${shown.join("; ")}.`,
     recordNo: null,
-    physicalLine: diffs[0]!.line,
+    physicalLine: set.shown[0]?.line ?? null,
   };
+}
+
+const NOT_UTF8 =
+  "This file is not valid UTF-8 and could be read two ways. It was read as Windows-1252.";
+const CONTROLS =
+  "This UTF-8 file holds hidden control characters (U+0080 to U+009F), which are almost always Windows-1252 punctuation.";
+
+function strayIssues(w: Utf8Sanitizer): LegacyIssue[] {
+  const issues: LegacyIssue[] = w.invalidLines.shown.map(({ line, count }) => ({
+    severity: "WARNING",
+    code: "STRAY_BYTE_REPAIRED",
+    message: `${count} stray byte${count === 1 ? "" : "s"} on line ${line} of this UTF-8 file ${count === 1 ? "was" : "were"} kept as ${count === 1 ? "its" : "their"} Windows-1252 character${count === 1 ? "" : "s"}.`,
+    recordNo: null,
+    physicalLine: line,
+  }));
+  const more = w.invalidLines.total - w.invalidLines.shown.length;
+  if (more > 0) {
+    issues.push({
+      severity: "WARNING",
+      code: "STRAY_BYTE_REPAIRED",
+      message: `${more} more lines of this UTF-8 file had stray bytes kept as their Windows-1252 characters; first ${w.invalidLines.shown.length} shown.`,
+      recordNo: null,
+      physicalLine: null,
+    });
+  }
+  return issues;
 }
 
 export async function readWithEncodingFallback<T>(
@@ -225,15 +313,15 @@ export async function readWithEncodingFallback<T>(
 ): Promise<EncodedRead<T>> {
   const attempt = async (
     encoding: LegacyEncoding,
-    opts: { repair?: boolean; walk?: Utf8Walk } = {},
+    opts: { repair?: boolean; scan?: Utf8Sanitizer } = {},
   ): Promise<T> => {
     const seen = { nul: false };
     const raw = await open();
-    const source = opts.repair ? repairStrays(raw) : raw;
+    const source = opts.repair ? repairInvalid(raw) : raw;
     const guarded = (async function* () {
       for await (const c of chunksOf(source)) {
         if (c.includes(0)) seen.nul = true;
-        opts.walk?.walk(c);
+        opts.scan?.push(c);
         yield c;
       }
     })();
@@ -247,28 +335,37 @@ export async function readWithEncodingFallback<T>(
     if (seen.nul) throw nulRefusal();
     return value;
   };
+  const first = new Utf8Sanitizer(false);
   try {
-    return { value: await attempt("utf-8"), encoding: "utf-8", issues: [] };
+    const value = await attempt("utf-8", { scan: first });
+    first.finish();
+    if (first.controls.total === 0) return { value, encoding: "utf-8", issues: [] };
+    // Strictly valid UTF-8 that holds a C1 control character is not plain text: a BOM keeps UTF-8, otherwise
+    // the Windows-1252 reading is used; either way the lines are shown.
+    const issue = encodingCheckIssue(first.controls, CONTROLS);
+    if (first.bom) return { value, encoding: "utf-8", issues: [issue] };
+    return { value: await attempt("windows-1252"), encoding: "windows-1252", issues: [issue] };
   } catch (e) {
     if (e instanceof NulRefusal) throw e;
     if (!(e instanceof LegacyParseError) || e.code !== "INVALID_UTF8") throw e;
   }
   // The Windows-1252 reading (master's behaviour) doubles as the one scan pass over the whole file.
-  const w = new Utf8Walk();
-  let cp: T | undefined = await attempt("windows-1252", { walk: w });
+  const w = new Utf8Sanitizer(false);
+  let cp: T | undefined = await attempt("windows-1252", { scan: w });
   w.finish();
-  const reading = chooseLegacyReading(w);
+  const reading = chooseLegacyReading({ bom: w.bom, differingLines: w.differing.total });
   if (reading === "windows-1252") return { value: cp, encoding: "windows-1252", issues: [] };
   if (reading === "windows-1252-with-check") {
-    return { value: cp, encoding: "windows-1252", issues: [encodingCheckIssue(w.differences)] };
+    return {
+      value: cp,
+      encoding: "windows-1252",
+      issues: [encodingCheckIssue(w.differing, NOT_UTF8)],
+    };
   }
   cp = undefined; // release the discarded result before the repair read holds its own
-  const issues: LegacyIssue[] = w.strayLines.map((line) => ({
-    severity: "WARNING",
-    code: "STRAY_BYTE_REPAIRED",
-    message: `A stray byte (0xA0, a Windows-1252 no-break space) on line ${line} of this UTF-8 file was kept as a no-break space.`,
-    recordNo: null,
-    physicalLine: line,
-  }));
-  return { value: await attempt("utf-8", { repair: true }), encoding: "utf-8", issues };
+  return {
+    value: await attempt("utf-8", { repair: true }),
+    encoding: "utf-8",
+    issues: strayIssues(w),
+  };
 }

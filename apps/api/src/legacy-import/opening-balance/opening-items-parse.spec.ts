@@ -251,3 +251,18 @@ describe("W-1437 PR-1: open items, the same rule", () => {
     );
   });
 });
+
+describe("W-1437 PR-1: open items, last line without a newline", () => {
+  it("names the last line by its own number", async () => {
+    const bytes = Buffer.concat([
+      Buffer.from(HEADERS.map(csvCell).join(",") + "\r\n"),
+      Buffer.from('"Acme', "latin1"),
+      Buffer.from([0xa0]),
+      Buffer.from('Foods",2001,9/15/2026,10/15/2026,5.00,\r\n', "latin1"),
+      Buffer.from('"Café Acme",2002,9/15/2026,10/15/2026,6.00,', "utf8"),
+    ]);
+    const r = await readOpenItems(bytes, { cutoverDate: "2026-11-30" });
+    const check = r.issues.find((i) => i.code === "ENCODING_CHECK");
+    expect(check?.physicalLine).toBe(3);
+  });
+});
