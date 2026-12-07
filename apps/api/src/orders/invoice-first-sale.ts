@@ -8,10 +8,13 @@ import { OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
+import { tenantTimeZone } from "../common/tenant-time-zone";
+import { orderInvoiceIssueDate } from "../invoices/invoice-issue-date";
 import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-led";
 import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
 import type { OrdersService } from "./orders.service";
+import { draftTermsOverrides } from "./invoice-first-terms";
 import { oldestFirst } from "./sale-options";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
 
@@ -81,8 +84,10 @@ export async function draftInvoiceFirstSale(
 ) {
   const tenantId = tenantOf(orders, user);
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
-  const draft = { ...dto, asDraft: true, deliveredNow: false, deliveredOn: undefined, send: false };
-  return underKey(tenantId, dto.idempotencyKey, () => orders.createSale(draft, user));
+  const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
+  return underKey(tenantId, dto.idempotencyKey, () =>
+    orders.createSale(draft, user, { invoiceFirstDraft: true }),
+  );
 }
 
 /** Finalize the draft sale stored under `key`: promote (stock), deliver now, send. Returns the primary invoice. */
@@ -98,7 +103,7 @@ export async function finalizeInvoiceFirstSale(
     const db = orders.prisma.forTenant();
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },
-      select: { id: true, status: true },
+      select: { id: true, status: true, orderDate: true },
     });
     if (!order) throw new NotFoundException("No sale was saved under this key");
     await assertSaleReplayable(db, order); // voided / moved on: the coded conflicts; a DRAFT is unfinished, not changed
@@ -110,10 +115,25 @@ export async function finalizeInvoiceFirstSale(
         { silent: true }, // the draft's customer is told by the invoice, not by an order-confirmed push
       );
     if (order.status !== OrderStatus.DELIVERED)
-      await markSaleDelivered(orders.prisma, order.id, new Date());
+      await markSaleDelivered(orders.prisma, order.id, new Date(), OrderStatus.PENDING); // a cancel since the promote wins
+    // An invoice built here takes the draft's own terms, its Net N counted from the day createInvoiceFromOrder issues it on
+    // (the order date of a backdated draft, else the tenant's today): fix 3, R-2413/R-2414.
+    const own = await db.invoice.findMany({
+      where: { orderId: order.id },
+      select: { terms: true, paymentTermsLabel: true, dueDate: true, createdAt: true },
+    });
+    const issueDay = orderInvoiceIssueDate(
+      order.orderDate,
+      await tenantTimeZone(orders.prisma, { tenantId }),
+    );
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
-      orders.invoicesService.createInvoiceFromOrder(order.id), // returns the existing ones; builds one a crash left out
+      // returns the existing ones; builds one a crash left out
+      orders.invoicesService.createInvoiceFromOrder(
+        order.id,
+        undefined,
+        draftTermsOverrides(own, issueDay),
+      ),
     );
     let primary: unknown = null;
     for (const inv of oldestFirst(

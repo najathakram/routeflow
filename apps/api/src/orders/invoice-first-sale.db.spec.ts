@@ -133,7 +133,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       ({
         customerId: customer.id,
         items,
-        deliveredNow: true,
+        deliveredNow: false,
         idempotencyKey: key,
         asDraft: true,
         ...extra,
@@ -208,7 +208,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.onHand()).toEqual([97, 98]);
   }, 120_000);
 
-  it("(2) a draft moves no stock: DRAFT order, DRAFT invoice billing every line, deliveredNow ignored", async () => {
+  it("(2) a draft moves no stock: DRAFT order, DRAFT invoice billing every line; asDraft with deliveredNow is a 400", async () => {
     const t = await seed();
     const key = `if1s7a-${randomUUID()}`;
     const invoice: any = await t.draft(key);
@@ -224,6 +224,13 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.onHand()).toEqual([100, 100]);
     const lines = await h.prisma.orderItem.findMany({ where: { orderId: order.id } });
     expect(lines.map((l) => Number(l.invoicedQty)).sort()).toEqual([2, 3]);
+    // 7b fix 4: a draft is never delivered on the spot: the pair is a 400 and writes nothing.
+    const bad = `if1s7b-${randomUUID()}`;
+    await expect(t.draft(bad, { deliveredNow: true })).rejects.toMatchObject({
+      status: 400,
+      response: { code: "ORDER_DRAFT_CANNOT_DELIVER_NOW" },
+    });
+    expect(await t.orders(bad)).toHaveLength(0);
   }, 60_000);
 
   it("(3) finalize promotes once (stock there), delivers, sends; the same key again resumes with no second row or send", async () => {
@@ -351,6 +358,57 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(done.status).toBe("SENT");
     expect(seen.at(-1)).toMatchObject({ warningHash: "h1" });
     expect(await t.moves()).toHaveLength(2);
+  }, 120_000);
+
+  it("(9) 7b fix 2: a cancel that lands between the promote and the delivery wins: 409, the order stays CANCELLED", async () => {
+    const t = await seed();
+    const key = `if1s7b-${randomUUID()}`;
+    await t.draft(key);
+    const real = h.orders.changeStatus.bind(h.orders) as (...a: unknown[]) => Promise<unknown>;
+    jest.spyOn(h.orders, "changeStatus").mockImplementation((async (...a: unknown[]) => {
+      const done = await real(...a);
+      const [id, dto, user] = a as [string, { status: string }, unknown];
+      if (dto.status === "PENDING") await real(id, { status: "CANCELLED" }, user, { silent: true });
+      return done;
+    }) as never);
+    await expect(t.finalize(key)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_ORDER_CHANGED" },
+    });
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("CANCELLED");
+    expect(order.deliveredAt).toBeNull(); // the guarded write wrote nothing
+    expect(await t.onHand()).toEqual([100, 100]); // the promote's stock came back with the cancel
+    const invoices = await t.invoicesOf(order.id);
+    expect(invoices.length).toBeGreaterThan(0);
+    expect(invoices.map((i) => i.status)).toEqual(invoices.map(() => "VOID")); // the draft's invoice voided, none sent
+    expect(invoices.map((i) => i.sentAt)).toEqual(invoices.map(() => null));
+  }, 120_000);
+
+  it("(10) 7b fix 1: a draft writes ONE order.invoice-first-draft audit row for its order (a replay no second); an ordinary sale none", async () => {
+    const t = await seed();
+    const marker = () =>
+      h.prisma.auditLog.findMany({
+        where: { tenantId: t.tenantId, action: "order.invoice-first-draft" },
+      });
+    const key = `if1s7b-${randomUUID()}`;
+    await t.draft(key);
+    await t.draft(key); // a replay of the same key
+    const [order] = await t.orders(key);
+    expect((await marker()).map((r) => [r.entityType, r.entityId])).toEqual([["Order", order.id]]);
+    const plain = `if1s7b-${randomUUID()}`;
+    await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: plain,
+        } as never,
+        t.user,
+      ),
+    );
+    expect(await marker()).toHaveLength(1); // the ordinary sale left no marker
   }, 120_000);
 
   it("(7) finalize refuses an unknown key (404) and a business that is not invoice-led (nothing delivered)", async () => {
