@@ -486,6 +486,8 @@ export const API_ERROR_CODES = {
   STATEMENT_RANGE_TOO_LONG: "STATEMENT_RANGE_TOO_LONG",
   /** 400 from the customer statement routes (W-1475): a period (`from`/`to`) on an OPEN statement, or `asOf` on an ACTIVITY one. Nothing was read. */
   STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
+  /** 400 from the customer statement routes (W-1475): an option whose statement is not built yet (activity period, PDF or email options). Nothing was read. */
+  STATEMENT_OPTION_NOT_AVAILABLE: "STATEMENT_OPTION_NOT_AVAILABLE",
   /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
   STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
   /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
@@ -914,6 +916,8 @@ export const API_ERROR_CODES = {
   PRODUCT_PARENT_INVALID: "PRODUCT_PARENT_INVALID",
   /** 400 from PATCH /settings and create-tenant: `timezone` is not an IANA zone (SA-738). Nothing was written. */
   INVALID_TIME_ZONE: "INVALID_TIME_ZONE",
+  /** 400 from PATCH /settings/invoice: `footerText` is over the line cap or the character limit (W-1486). Nothing was written. */
+  FOOTER_TEXT_TOO_LONG: "FOOTER_TEXT_TOO_LONG",
   /**
    * 422 from GET /invoices?isOverdue=true: more than 10 000 invoices owe a balance past their due day for the
    * tenant (or the customer asked for), so the list is refused rather than silently truncated (SA-770).

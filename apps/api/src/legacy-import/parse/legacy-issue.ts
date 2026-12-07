@@ -3,6 +3,8 @@
 
 export type LegacyIssueCode =
   | "LEADING_BYTE_STRIPPED"
+  | "STRAY_BYTE_REPAIRED"
+  | "ENCODING_CHECK"
   | "ROW_SHORT"
   | "ROW_LONG"
   | "BAD_MONEY"
@@ -15,7 +17,8 @@ export type LegacyIssueCode =
   | "BLANK_CUSTOMER_INHERITED"
   | "CUSTOMER_CONFLICT"
   | "DOCUMENT_DATE_CONFLICT"
-  | "MISSING_DATE";
+  | "MISSING_DATE"
+  | "VOIDED_NOT_ADDED";
 
 export interface LegacyIssue {
   severity: "ERROR" | "WARNING";

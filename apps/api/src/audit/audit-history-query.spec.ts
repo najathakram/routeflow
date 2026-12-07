@@ -1,4 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
+import { AUDIT_SUPPORT_ACTOR_NAME } from "./audit-event-registry";
+import { auditReadableActions } from "./audit-history-fields";
+import { stockAdjustedEvent } from "../inventory/stock-audit";
+import { Prisma } from "@prisma/client";
 import { decodeAuditCursor, encodeAuditCursor, readAuditHistory } from "./audit-history-query";
 
 /**
@@ -231,6 +235,96 @@ describe("COST-area rows follow the caller's cost access", () => {
       entity: product,
       costVisible: true,
     });
-    expect(hiddenOf(calls[0].where)).toEqual([]);
+    expect(hiddenOf(calls[0].where)).toEqual(auditReadableActions("STOCK"));
+  });
+
+  it("W-1504 PR2: a product's history leaves out stock.adjusted (the ledger lines are its stock trail); the feed keeps it", async () => {
+    const one = db();
+    await readAuditHistory(one.db, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      entity: product,
+      costVisible: true,
+    });
+    expect(hiddenOf(one.calls[0].where)).toEqual(auditReadableActions("STOCK"));
+    const feed = db();
+    await readAuditHistory(feed.db, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      area: "STOCK",
+      costVisible: true,
+    });
+    expect(hiddenOf(feed.calls[0].where)).toEqual([]);
+  });
+});
+
+/**
+ * W-1504 PR2 (R-2472 F1, F3): a product's History reads the ledger. The ledger line and the `stock.adjusted` row of one
+ * movement say the same before, after and reason (one rule), and the line names who really acted (the row's actor),
+ * not the JWT user a support token carries.
+ */
+describe("a product's ledger line and its stock.adjusted row", () => {
+  const move = {
+    id: "mv1",
+    createdAt: new Date("2026-12-07T10:00:00.000Z"),
+    type: "ADJUSTMENT",
+    quantity: new Prisma.Decimal("-2.0004"),
+    stockAfter: new Prisma.Decimal("98"),
+    performedById: "tenant-user",
+    reason: "DAMAGED",
+    reasonNote: " two broken ",
+    reference: null,
+  };
+  const dbWith = (auditRows: unknown[]) => {
+    const audit = jest.fn(async (a: { where: { OR?: unknown } }) => (a.where.OR ? auditRows : []));
+    return {
+      db: {
+        auditLog: { findMany: audit },
+        stockMovement: { findMany: jest.fn(async () => [move]) },
+        invoicePayment: { findMany: jest.fn(async () => []) },
+        user: { findMany: jest.fn(async () => [{ id: "tenant-user", username: "acme-op" }]) },
+      } as never,
+      audit,
+    };
+  };
+  const read = (d: never) =>
+    readAuditHistory(d, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      entity: { type: "Product", id: "p1" },
+      costVisible: true,
+    });
+
+  it("say the same before, after and reason", async () => {
+    const ev = stockAdjustedEvent({
+      tenantId: "t1",
+      planned: move,
+      applied: { id: "mv1", productId: "p1", stockAfter: move.stockAfter },
+      performedById: "tenant-user",
+    });
+    const { entries } = await read(dbWith([]).db);
+    expect([entries[0].before, entries[0].after, entries[0].reason]).toEqual([
+      ev.before,
+      ev.after,
+      ev.reason,
+    ]);
+    expect(entries[0].before).toEqual({ stock: 100 });
+  });
+
+  it("with no audit row (an older movement) names the ledger's user", async () => {
+    const { entries } = await read(dbWith([]).db);
+    expect(entries[0].actor).toEqual({ id: "tenant-user", name: "acme-op" });
+    expect(entries[0].bySupport).toBe(false);
+  });
+
+  it("with a support-made row, shows Support and not the tenant user", async () => {
+    const row = {
+      userId: "tenant-user",
+      impersonatedBy: "sa-operator-1",
+      meta: { refs: [{ type: "StockMovement", id: "mv1" }] },
+    };
+    const { entries } = await read(dbWith([row]).db);
+    expect(entries[0].bySupport).toBe(true);
+    expect(entries[0].actor).toEqual({ id: null, name: AUDIT_SUPPORT_ACTOR_NAME });
   });
 });
