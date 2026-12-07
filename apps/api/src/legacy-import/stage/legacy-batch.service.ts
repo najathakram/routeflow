@@ -25,6 +25,7 @@ import { summarizeBatchFiles } from "./stage-summary";
 import { STAGE_ISSUE_CODES, type FileSummary } from "./stage-types";
 import { dateOnly } from "./stage-rows";
 import { issueCsvHeaderLine, issueCsvLine } from "./issues-csv";
+import { documentKeptForOthers, nothingPosted } from "./batch-removal";
 
 const dead: LegacyImportBatchStatus[] = [...DEAD_BATCH_STATUSES];
 
@@ -109,16 +110,31 @@ export class LegacyBatchService {
 
   async create(userId: string, input: { cutoverDate?: string }): Promise<BatchView> {
     this.requireTenant();
-    const batch = await this.prisma.tenantTransaction<{ id: string }>((tx: any) =>
-      tx.legacyImportBatch.create({
+    const batch = await this.prisma.tenantTransaction<{ id: string }>(async (tx: any) => {
+      // S3: one cutover day per business, the live opening batch's. A batch with none takes it (so a document dated
+      // after it is held, never stored); a different day is refused.
+      const opening = await tx.legacyImportBatch.findFirst({
+        where: {
+          status: { notIn: dead },
+          cutoverDate: { not: null },
+          files: { some: { kind: "OPEN_ITEMS" } },
+        },
+        select: { cutoverDate: true },
+      });
+      const tenantDay: string | null = opening?.cutoverDate?.toISOString().slice(0, 10) ?? null;
+      if (tenantDay && input.cutoverDate && input.cutoverDate !== tenantDay) {
+        throw wrongState(`This business's cutover day is ${tenantDay}. Use that day.`);
+      }
+      const day = input.cutoverDate ?? tenantDay;
+      return tx.legacyImportBatch.create({
         data: {
           source: LEGACY_SOURCE,
           status: "UPLOADED",
           createdById: userId,
-          cutoverDate: input.cutoverDate ? dateOnly(input.cutoverDate) : null,
+          cutoverDate: day ? dateOnly(day) : null,
         },
-      }),
-    );
+      });
+    });
     return this.view(batch.id);
   }
 
@@ -317,8 +333,8 @@ export class LegacyBatchService {
   }
 
   /**
-   * STAGED -> CONFIRMED by compare-and-set. Refused (nothing changed) when no document was stored, and when a document
-   * of this batch is also staged in ANOTHER live batch (T33 file half: confirming would count it twice).
+   * STAGED -> CONFIRMED by compare-and-set. Refused (nothing changed) when no document was stored. An overlapping
+   * re-export confirms: its duplicates are stored in the earlier batch, not here (C5).
    */
   async confirm(batchId: string): Promise<BatchView> {
     const batch = await this.batchOrThrow(batchId);
@@ -338,31 +354,8 @@ export class LegacyBatchService {
         message: "Nothing was staged, so there is nothing to confirm.",
       });
     }
-    const dup = await t.legacyImportIssue.findMany({
-      where: { batchId, code: STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT, sourceDocKey: { not: null } },
-      select: { sourceDocKey: true },
-      distinct: ["sourceDocKey"],
-    });
-    const keys = dup.map((d) => d.sourceDocKey as string);
-    for (let i = 0; i < keys.length; i += 1000) {
-      // eslint-disable-next-line no-await-in-loop
-      const elsewhere = await t.legacySalesDocument.findFirst({
-        where: {
-          sourceKey: { in: keys.slice(i, i + 1000) },
-          batchId: { not: batchId },
-          batch: { status: { notIn: dead } },
-        },
-        select: { batchId: true },
-      });
-      if (elsewhere) {
-        throw new ConflictException({
-          code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
-          message:
-            "Some documents of this import are also in another current import. Remove one of the two first.",
-          batchId: elsewhere.batchId, // SA-1343 (c): names the other batch
-        });
-      }
-    }
+    // C5: a duplicate this batch skipped is stored in the OTHER batch, not here, so it counts once and the confirm
+    // goes through. A key is unique per business, so a document is never stored in two batches.
     await this.refuseConfirmedHistory(batchId);
     const claimed = await this.prisma.tenantTransaction<{ count: number }>((tx: any) =>
       tx.legacyImportBatch.updateMany({
@@ -415,20 +408,32 @@ export class LegacyBatchService {
 
   /**
    * Removes a batch that is not confirmed: its staged documents, lines and issues go, its files' stored objects go, and
-   * the batch reads DISCARDED (its files stop counting as live, guard 3). A confirmed batch is undone, never removed
-   * here; a batch that is parsing waits for the job (or 30 minutes without its heartbeat, for a lost one). Removing a removed batch is a no-op.
+   * the batch reads DISCARDED (its files stop counting as live, guard 3). A confirmed batch is removed too while nothing
+   * of it is posted (C4: `batch-removal.ts`); a batch that is parsing waits for the job (or 30 minutes without its heartbeat, for a lost one). Removing a removed batch is a no-op.
    */
   async remove(batchId: string): Promise<{ id: string; status: string }> {
     const batch = await this.batchOrThrow(batchId);
     if (batch.status === "DISCARDED") return { id: batchId, status: "DISCARDED" };
-    if (batch.status === "CONFIRMED") {
-      throw wrongState("A confirmed import cannot be removed.");
-    }
     if (batch.status === "PARSING" && Date.now() - batch.updatedAt.getTime() < STALE_PARSING_MS) {
       throw wrongState("This import is still being read. Try again when it has finished.");
     }
     const keys: string[] = [];
+    const tenantId = this.requireTenant();
     const claimed = await this.prisma.tenantTransaction(async (tx: any) => {
+      // the poster's own lock (L-301): a post and a removal of the same business never interleave.
+      await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
+      if (batch.status === "CONFIRMED" && !(await nothingPosted(tx, tenantId, batchId))) {
+        throw wrongState("Part of this import is already posted, so it cannot be removed.");
+      }
+      const keptFor = await documentKeptForOthers(tx, batchId);
+      if (keptFor) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
+          message:
+            "Another import skipped documents because this one holds them. Remove that one first.",
+          batchId: keptFor,
+        });
+      }
       const flipped = await tx.legacyImportBatch.updateMany({
         // SA-1343 (g): a PARSING batch is flipped only while its job is still silent. The job touches updatedAt in every
         // writer transaction, so a heartbeat that lands after the read above makes this match nothing.
