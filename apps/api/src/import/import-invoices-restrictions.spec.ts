@@ -27,8 +27,8 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
 
   const csv = (invNo: string) =>
     Buffer.from(
-      "Invoice Number,Customer Name,Total,SubTotal,Item Name,SKU,Quantity,Item Price\n" +
-        `${invNo},Acme Co,10,10,Widget,SKU-TOB,1,10\n`,
+      "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Item Name,SKU,Quantity,Item Price\n" +
+        `${invNo},Acme Co,2026-09-15,Open,10,10,Widget,SKU-TOB,1,10\n`,
     );
   const allow = { outcome: "ALLOW", reasons: [], breaches: [], basis: "CUSTOMER" };
   const block = {
@@ -208,9 +208,9 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
       .mockImplementationOnce((args: any) => Promise.resolve({ id: "inv-2", ...args.data }));
 
     const twoRows = Buffer.from(
-      "Invoice Number,Customer Name,Total,SubTotal,Item Name,SKU,Quantity,Item Price\n" +
-        "INV-300,Acme Co,10,10,Widget,SKU-TOB,1,10\n" +
-        "INV-301,Acme Co,10,10,Widget,SKU-TOB,1,10\n",
+      "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Item Name,SKU,Quantity,Item Price\n" +
+        "INV-300,Acme Co,2026-09-15,Open,10,10,Widget,SKU-TOB,1,10\n" +
+        "INV-301,Acme Co,2026-09-15,Open,10,10,Widget,SKU-TOB,1,10\n",
     );
 
     const result = await service.importInvoices(twoRows, "user-1");

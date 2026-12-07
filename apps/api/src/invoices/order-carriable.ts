@@ -1,0 +1,53 @@
+import { roundMoney } from "@routeflow/pricing";
+
+/**
+ * IF-1S.R PR 1: the ONE list of figures an order line cannot carry, moved out of the sale-edit translator
+ * (`correction/invoice-line-to-order-edit.ts` `assertCarriable`) so the recurring sale shape asks the same question.
+ * An order line holds a quantity, a price and (for a boxed product) boxes and pieces. It has no line discount, no tax
+ * rate of its own, no free units, no selling unit, and its text is the product's (`orderLineInvoiceDescription`).
+ * Pure: no read, no lock, no transaction.
+ */
+export type UncarriedFigure = "discount" | "tax rate" | "free units" | "unit" | "description";
+
+/** A line as someone typed it (an invoice save's line, a recurring template's line). A key left off is not asked about. */
+export interface CarriableLine {
+  discount?: unknown;
+  taxRate?: unknown;
+  promoFreeUnits?: number | null;
+  unitLabel?: string | null;
+  description?: string | null;
+}
+
+/** What the order line (or the stored invoice row) holds for the same figures. */
+export type CarriableReference = CarriableLine;
+
+const num = (v: unknown) => Number(v ?? 0);
+const money = (v: unknown) => roundMoney(num(v));
+const text = (v: string | null | undefined) => (v ?? "").trim();
+
+/**
+ * The figures `line` carries that `reference` does not, in a fixed order (discount, tax rate, free units, unit,
+ * description); empty when the order line can carry it all. With no `reference` (a line that is not on the sale yet) only
+ * the figures an order line can never have are asked: a tax rate and a description have nothing to differ from.
+ */
+export function uncarriedFigures(
+  line: CarriableLine,
+  reference: CarriableReference | null,
+): UncarriedFigure[] {
+  const changed: UncarriedFigure[] = [];
+  if (line.discount != null && money(line.discount) !== money(reference?.discount))
+    changed.push("discount");
+  if (line.taxRate != null && reference && num(line.taxRate) !== num(reference.taxRate))
+    changed.push("tax rate");
+  if (line.promoFreeUnits != null && num(line.promoFreeUnits) !== num(reference?.promoFreeUnits))
+    changed.push("free units");
+  if (line.unitLabel !== undefined && text(line.unitLabel) !== text(reference?.unitLabel))
+    changed.push("unit");
+  if (
+    reference &&
+    line.description != null &&
+    text(line.description) !== text(reference.description)
+  )
+    changed.push("description");
+  return changed;
+}

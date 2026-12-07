@@ -189,7 +189,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     const { tenantId } = await seed("atomic-inv");
     breakNextTx("invoicePayment", "create");
     const number = `INV-${YEAR}-7101`;
-    const csv = `Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n${number},QA Import Co,100,0,Paid\n`;
+    const csv = `Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${number},QA Import Co,2026-09-15,100,0,Paid\n`;
     const result = await tenantCtx.run(tenantId, () =>
       importService.importInvoices(Buffer.from(csv), "user-1"),
     );

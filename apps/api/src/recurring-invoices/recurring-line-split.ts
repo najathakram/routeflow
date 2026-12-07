@@ -33,3 +33,21 @@ export function recurringLineSplit(
   });
   return { boxes: boxes ?? 0, pieces: pieces ?? 0 };
 }
+
+/**
+ * IF-1S.R PR 1: a boxed pack-count line whose qty is not a whole number of pieces of the live pack. It has no split, so a
+ * run stores its qty in the pieces column as today (`boxedSplitOrWarn` logs it); a sale cannot carry that. The ONE test:
+ * the run's warning and the recurring sale shape (PARTIAL_BOX) both ask it.
+ */
+export function isPartialBoxLine(
+  line: { productId: string | null; qty: unknown; unitLabel?: string | null },
+  livePack: number | null | undefined,
+): boolean {
+  return (
+    !recurringLineSplit(line, livePack) &&
+    !!line.productId &&
+    !line.unitLabel &&
+    Number(livePack ?? 0) > 1 &&
+    Number(line.qty) > 0
+  );
+}

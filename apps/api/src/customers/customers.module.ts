@@ -36,6 +36,8 @@ import { EmailModule } from "../email/email.module";
 // the order save runs (the engine behind checkLinesSellable).
 import { SellingRestrictionsModule } from "../selling-restrictions/selling-restrictions.module";
 import { SystemConfigModule } from "../system-config/system-config.module";
+import { PolicyModule } from "../policy/policy.module";
+import { StatementViewService } from "./statement-view";
 
 @Module({
   imports: [
@@ -50,6 +52,8 @@ import { SystemConfigModule } from "../system-config/system-config.module";
     // W-1475 S4a: StatementPdfService reads the remittance tab for the "How to pay" rows. SystemConfigModule imports
     // only Prisma, Config and EmailModule, none of which import this module back.
     SystemConfigModule,
+    // W-1475 PR-A: StatementViewService resolves `invoicing.statementGrouping`. PolicyModule imports nothing back.
+    PolicyModule,
   ],
   controllers: [
     CustomersController,
@@ -64,6 +68,7 @@ import { SystemConfigModule } from "../system-config/system-config.module";
     StatementService,
     StatementPdfService,
     CustomerStatementEmailService,
+    StatementViewService,
     CustomerAddressStateService,
   ],
   exports: [CustomersService],

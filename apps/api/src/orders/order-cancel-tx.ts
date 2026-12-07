@@ -72,6 +72,27 @@ export interface CancelOrderTxOptions {
 }
 
 /**
+ * IF-1S.5: a came-back line must have no driver-recorded delivery left after the office rows were restated. The 409 names
+ * the refused lines (`orderItemIds`) so the screen can refuse Came back on those lines only.
+ */
+export async function assertCameBackRestated(
+  tx: any,
+  orderId: string,
+  cameBackLines: ReadonlyMap<string, number>,
+): Promise<void> {
+  const left = await deliveredBasisByLine(tx, orderId);
+  const stuck = [...cameBackLines.keys()].filter(
+    (lineId) => (left.byLineId.get(lineId) ?? 0) > 0.001,
+  );
+  if (stuck.length > 0)
+    throw new ConflictException({
+      code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
+      message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
+      orderItemIds: stuck,
+    });
+}
+
+/**
  * SA-814h: the delivery-state refusals, decided from lines/evidence read UNDER the Order lock. The pre-checks
  * (`assertCancellableOrThrow` / `cancelImpact`) read the same facts before the lock and stay for the early,
  * friendly message; they are advisory. A route stop that delivered between the pre-check and the lock moves the
@@ -153,14 +174,7 @@ export async function cancelOrderInTx(
   }
   for (const [lineId, delivered] of keptLines ?? [])
     await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: delivered } });
-  if (cameBackLines && cameBackLines.size > 0) {
-    const left = await deliveredBasisByLine(tx, id);
-    if ([...cameBackLines.keys()].some((lineId) => (left.byLineId.get(lineId) ?? 0) > 0.001))
-      throw new ConflictException({
-        code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
-        message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
-      });
-  }
+  if (cameBackLines && cameBackLines.size > 0) await assertCameBackRestated(tx, id, cameBackLines);
   const cancelReturnsStock = lockedStatus !== OrderStatus.DRAFT;
   const lockedOrder = { ...order, status: lockedStatus };
   // SA-404f F2: compare-and-set on the cancellable set the pre-check used (`fromStatuses`) — a retry after

@@ -310,6 +310,13 @@ const CODE_COPY: Record<string, string> = {
     COUNTER_VOID_ERROR_COPY[API_ERROR_CODES.COUNTER_SALE_VOID_NOT_TODAY],
   [API_ERROR_CODES.COUNTER_SALE_VOID_BUSY]:
     COUNTER_VOID_ERROR_COPY[API_ERROR_CODES.COUNTER_SALE_VOID_BUSY],
+  // IF-1S.5 5b (B986): the invoice "Void sale" dialog's refusals, by code (it reads this table, never the server's text).
+  [API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE]:
+    "This invoice can't be voided as a sale. Open its order to see why, or use Void invoice if it has no order.",
+  [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
+    "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
+  [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
+    "An invoice for this order was written off, so the order can't be changed.",
   // SA-750r3: the end-of-day close refusals. The FALLBACK for any dialog with no copy of its own (a void-payment, a bookkeeping
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,

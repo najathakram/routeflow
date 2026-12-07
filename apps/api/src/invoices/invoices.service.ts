@@ -224,6 +224,7 @@ import { handFeeIds, loadResyncInputs } from "./resync-plan";
 import { bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
+import { resolvePartialInvoiceTerms } from "./partial-invoice-terms"; // W-1790
 import {
   newInvoiceText,
   orderDepositFields,
@@ -304,6 +305,7 @@ import { assertNoWriteOffHistory } from "./invoice-write-off-history";
 import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
+import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import {
   isPostDeliveryOrderStatus,
   isTerminalOrderStatus,
@@ -601,6 +603,7 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
+    now: Date = new Date(), // W-1806: the invoice-first finalize passes the one instant it read for its own issue day
   ) {
     const db = txClient ?? this.prisma;
 
@@ -656,7 +659,7 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone, now);
     let dueDate: Date;
     if (overrides?.dueDate) {
       dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
@@ -2274,7 +2277,7 @@ export class InvoicesService {
 
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantTimezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantTimezone);
     let dueDate: Date;
     if (overrides?.dueDate) {
       dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
@@ -2493,25 +2496,16 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
-    let dueDate: Date;
-    if (dto.dueDate) {
-      dueDate = calendarFieldStamp(dto.dueDate, "dueDate"); // #2256
-    } else if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone);
+    // W-1790: the due date and the stored label (the label always describes the arithmetic that set the date).
+    const { dueDate, paymentTermsLabel } = resolvePartialInvoiceTerms({
+      postedDueDate: dto.dueDate || overrides?.dueDate,
+      postedLabel: dto.paymentTermsLabel?.trim() || overrides?.paymentTermsLabel?.trim(),
+      issueDate,
+      defaultTerms,
+      defaultDays: dueDays,
+    });
     const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: see createInvoiceFromOrder — persist whichever string drove the
-    // dueDate math. The split-invoice UI posts the Net-N it picked as
-    // `paymentTermsLabel` alongside the date it derived from it; only an explicit
-    // dueDate from EITHER source with NO accompanying label persists null, since
-    // the label must never describe arithmetic that never ran.
-    const paymentTermsLabel =
-      dto.paymentTermsLabel?.trim() ||
-      overrides?.paymentTermsLabel?.trim() ||
-      (dto.dueDate || overrides?.dueDate ? null : defaultTerms);
     // Deposit default — see createInvoiceFromOrder for the full rationale. An explicit
     // deposit (dto.depositPercent, or a caller override) wins and is never clobbered;
     // otherwise the EFFECTIVE percent applies (customer override when set, else the
@@ -2757,6 +2751,7 @@ export class InvoicesService {
       payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
       hideOriginalPrice: layout.hideOriginalPrice,
       hidePerPiece: layout.hidePerPiece,
+      showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
       accountBlock: await acct.detailAccountBlock(this.prisma, inv, layout), // SA-1197: staff only until PR-2
       ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
       pendingMirror: await resolvePendingMirror(this.featureConfig, inv.tenantId, inv, inv.order),

@@ -120,11 +120,11 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
   });
 
   const numberless = (status = "Paid", balance = "0") =>
-    "Invoice ID,Customer Name,Total,Balance Due,Invoice Status\n" +
-    `zoho-77,Acme Corp,100.00,${balance},${status}\n`;
+    "Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+    `zoho-77,Acme Corp,2026-09-15,100.00,${balance},${status}\n`;
   const numbered = (status = "Paid", balance = "0") =>
-    "Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n" +
-    `INV-8801,Acme Corp,100.00,${balance},${status}\n`;
+    "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+    `INV-8801,Acme Corp,2026-09-15,100.00,${balance},${status}\n`;
   const prior = (status: InvoiceStatus) => ({
     id: "inv-prior",
     invoiceNumber: "INV-8801",
