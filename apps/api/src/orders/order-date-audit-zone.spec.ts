@@ -1,11 +1,11 @@
-import { recordOrderDated } from "./order-date";
+import { recordOrderDatedAndOrigin } from "./order-date";
 
 /**
  * W-1188 review SHOULD (reader B, M1): the `order.dated` audit row judges the entry day on the TENANT zone.
  * An order entered at 23:30 Chicago on Nov 9 is already Nov 10 in UTC; a zone dropped from the audit call would
  * log enteredDay 2026-11-10 and days -4.
  */
-describe("recordOrderDated: entry day on the tenant calendar", () => {
+describe("recordOrderDatedAndOrigin: entry day on the tenant calendar", () => {
   const user = { role: "OPERATOR", sub: "u1", tenantId: "t-1" };
   const created = {
     id: "ord-1",
@@ -14,7 +14,7 @@ describe("recordOrderDated: entry day on the tenant calendar", () => {
   };
   const run = async (zone: string | null) => {
     const create = jest.fn().mockResolvedValue({});
-    await recordOrderDated({ auditLog: { create } }, user, created, {
+    await recordOrderDatedAndOrigin({ auditLog: { create } }, user, created, {
       orderDate: new Date("2026-11-06T00:00:00.000Z"),
       zone,
       options: { counterSale: true },

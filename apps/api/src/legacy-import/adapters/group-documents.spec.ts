@@ -271,3 +271,82 @@ describe("REG-IF3B PR2 history groups by the normalised number", () => {
     expect(documents[0].lines).toHaveLength(2);
   });
 });
+
+// W-1437 PR-3 (C11): a document QuickBooks itself marks void is listed, never stored.
+describe("groupDocuments (void documents)", () => {
+  it("a voided invoice is not stored", () => {
+    const { documents, issues } = groupDocuments([
+      line({
+        docNumber: "V1",
+        itemName: null,
+        description: "VOID: duplicate",
+        quantity: 1,
+        unitPrice: 0,
+        total: 0,
+      }),
+    ]);
+    expect(documents).toHaveLength(0);
+    expect(issues).toEqual([
+      expect.objectContaining({ code: "VOIDED_NOT_ADDED", sourceDocKey: "V1" }),
+    ]);
+  });
+
+  it("an item named Void Fill Bags is not a void document", () => {
+    const { documents } = groupDocuments([
+      line({ docNumber: "V2", itemName: "Void Fill Bags", total: 8 }),
+    ]);
+    expect(documents).toHaveLength(1);
+  });
+
+  it("a VOID memo on a document with a non-zero net is not a void", () => {
+    const { documents } = groupDocuments([
+      line({ docNumber: "V3", description: "VOID?", total: 4 }),
+    ]);
+    expect(documents).toHaveLength(1);
+  });
+
+  it("a document with an incomplete net is not judged void: it is held and stored", () => {
+    const { documents, issues } = groupDocuments([
+      line({
+        docNumber: "V4",
+        itemName: null,
+        description: "VOID: dup",
+        quantity: 1,
+        unitPrice: 0,
+        total: 0,
+      }),
+      line({ docNumber: "V4", quantity: 2, unitPrice: 3, total: null }),
+    ]);
+    expect(issues.some((i) => i.code === "VOIDED_NOT_ADDED")).toBe(false);
+    expect(documents).toHaveLength(1);
+    expect(documents[0]).toMatchObject({ held: true, keyFinal: false });
+  });
+
+  it("a 0.00 no-charge invoice whose product line says 'Void fill bags' is still stored", () => {
+    const { documents, issues } = groupDocuments([
+      line({
+        docNumber: "V5",
+        itemName: "Void Fill Bags",
+        description: "Void fill bags",
+        total: 4,
+      }),
+      line({ docNumber: "V5", itemName: "Free Sample", description: "VOID fill", total: -4 }),
+    ]);
+    expect(issues.some((i) => i.code === "VOIDED_NOT_ADDED")).toBe(false);
+    expect(documents).toHaveLength(1);
+  });
+
+  it("a lower-case 'void:' memo does not trigger", () => {
+    const { documents } = groupDocuments([
+      line({
+        docNumber: "V6",
+        itemName: null,
+        description: "void: dup",
+        unitPrice: null,
+        quantity: null,
+        total: 0,
+      }),
+    ]);
+    expect(documents).toHaveLength(1);
+  });
+});

@@ -107,7 +107,7 @@ describe("ImportService.importInvoices: the walk-in customer is never matched", 
   it("a row naming the walk-in is skipped with a row error and writes no invoice", async () => {
     const res: any = await service.importInvoices(
       Buffer.from(
-        "Invoice Number,Customer Name,Total\nINV-1,counter  sales,10\nINV-2,Acme Supply,20\n",
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total\nINV-1,counter  sales,2026-09-15,Open,10\nINV-2,Acme Supply,2026-09-15,Open,20\n",
       ),
       "user-1",
     );

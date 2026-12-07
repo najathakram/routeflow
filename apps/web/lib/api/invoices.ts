@@ -23,6 +23,7 @@ import {
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   AcceptLineTotal,
+  ShippedLineAnswerValue,
   InvoiceEditAction,
   InvoiceEditBlocked,
   FulfillPath,
@@ -271,6 +272,8 @@ export interface Invoice {
   hideOriginalPrice?: boolean;
   /** The business's "Show price per piece on invoices" switch: true = the Per piece column is off (owner ruling 2026-11-04). */
   hidePerPiece?: boolean;
+  /** W-1367 PR-3: the business's "Show a summary by category" switch (off by default): the page prints the summary only when true. */
+  showCategorySummary?: boolean;
   pdfUrl?: string;
   writeOffReason?: string;
   writtenOffAt?: string;
@@ -531,6 +534,8 @@ export function useUpdateInvoice() {
         acceptLineTotal?: AcceptLineTotal;
         /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
         revisionReason?: string;
+        /** IF-1S.4 PR 4b: on an invoice-led sale, what happened to each shipped line the edit cuts (the DTO's enum). */
+        shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
     meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself

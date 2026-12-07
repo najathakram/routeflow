@@ -21,6 +21,19 @@ const ABC = [
 ];
 
 describe("IF-3a open items: read", () => {
+  it("reads a Windows-1252 open-items file with a FILE_ENCODING warning", async () => {
+    const text = [HEADERS, ["Café Acme", "2001", "9/15/2026", "10/15/2026", "12.50", ""]]
+      .map((r) => r.map(csvCell).join(","))
+      .join("\r\n");
+    const r = await readOpenItems(Buffer.from(text, "latin1"), { cutoverDate: "2026-11-30" });
+    expect(r.items.map((i) => [i.customer, i.number, i.balance])).toEqual([
+      ["Café Acme", "2001", 12.5],
+    ]);
+    expect(r.issues.filter((i) => i.code === "FILE_ENCODING")).toEqual([
+      expect.objectContaining({ severity: "WARNING" }),
+    ]);
+  });
+
   it("A has 1001 and 1002, B has credit CM-7: two INVOICE rows and one CREDIT_MEMO, each date as written", async () => {
     const r = await read(ABC);
     expect(r.items.map((i) => [i.customer, i.number, i.docDate, i.dueDate, i.balance])).toEqual([
@@ -214,5 +227,42 @@ describe("IF-3a open items: reconcile", () => {
     const out = reconcileOpenItems(rows, [{ customer: "Acme Foods", balance: 0.07 }]);
     expect(out.overall.source.debit).toBe(0.07);
     expect(out.overall.matches).toBe(true);
+  });
+});
+
+describe("W-1437 PR-1: open items, the same rule", () => {
+  it("a Windows-1252 file with ACME E-acute right-quote and a stray 0xA0 keeps the name and shows the check", async () => {
+    const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
+    const bytes = Buffer.concat([
+      Buffer.from(HEADERS.map(csvCell).join(",") + "\r\n"),
+      Buffer.from([
+        ...text('"ACM'),
+        0xc9,
+        0x92,
+        ...text('S TACOS",2001,9/15/2026,10/15/2026,12.50,\r\n"Acme'),
+        0xa0,
+        ...text('Foods",2002,9/15/2026,10/15/2026,5.00,\r\n'),
+      ]),
+    ]);
+    const r = await readOpenItems(bytes, { cutoverDate: "2026-11-30" });
+    expect(r.items.map((i) => i.customer)).toEqual(["ACMÉ’S TACOS", "Acme Foods"]);
+    expect(r.issues.map((i) => i.code)).toEqual(
+      expect.arrayContaining(["FILE_ENCODING", "ENCODING_CHECK"]),
+    );
+  });
+});
+
+describe("W-1437 PR-1: open items, last line without a newline", () => {
+  it("names the last line by its own number", async () => {
+    const bytes = Buffer.concat([
+      Buffer.from(HEADERS.map(csvCell).join(",") + "\r\n"),
+      Buffer.from('"Acme', "latin1"),
+      Buffer.from([0xa0]),
+      Buffer.from('Foods",2001,9/15/2026,10/15/2026,5.00,\r\n', "latin1"),
+      Buffer.from('"Café Acme",2002,9/15/2026,10/15/2026,6.00,', "utf8"),
+    ]);
+    const r = await readOpenItems(bytes, { cutoverDate: "2026-11-30" });
+    const check = r.issues.find((i) => i.code === "ENCODING_CHECK");
+    expect(check?.physicalLine).toBe(3);
   });
 });

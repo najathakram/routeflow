@@ -43,3 +43,38 @@ test("waitFor accepts exactly {text} or {role,name}; any other shape is refused"
   ])
     assert.throws(() => v(bad), /w/, JSON.stringify(bad));
 });
+
+test("W-1816: a row's login must name a known beta login; the row keeps it", () => {
+  const ok = validateRows([{ name: "pd", path: "/dashboard", login: "pastdue" }], SEED);
+  assert.equal(ok[0].login, "pastdue");
+  assert.equal(validateRows([{ name: "plain", path: "/x" }], SEED)[0].login, undefined);
+  assert.throws(
+    () => validateRows([{ name: "bad", path: "/x", login: "acme-live" }], SEED),
+    /row bad: unknown login "acme-live"/,
+  );
+  assert.throws(() => validateRows([{ name: "num", path: "/x", login: 7 }], SEED), /row num/);
+});
+
+const E = { method: "GET", path: "/api/v1/products/barcode/", status: 404 };
+const ex = (expect) => () => validateRows([{ name: "exp", path: "/x", expect }], SEED);
+test("expect: a valid declaration passes and is kept on the row", () => {
+  assert.deepEqual(ex([E])()[0].expect, [E]);
+  assert.doesNotThrow(ex([E, { ...E, method: "POST", status: 500 }, { ...E, status: 400 }]));
+});
+test("expect: every malformed declaration is refused with the row name", () => {
+  for (const bad of [
+    "GET",
+    { ...E },
+    [{ path: E.path, status: 404 }],
+    [{ method: "GET", status: 404 }],
+    [{ method: "GET", path: E.path }],
+    [{ ...E, status: 399 }],
+    [{ ...E, status: 600 }],
+    [{ ...E, status: 404.5 }],
+    [{ ...E, status: "404" }],
+    [{ ...E, method: "HEAD" }],
+    [{ ...E, path: "api/v1" }],
+    [E, E, E, E],
+  ])
+    assert.throws(ex(bad), /row exp/, JSON.stringify(bad));
+});

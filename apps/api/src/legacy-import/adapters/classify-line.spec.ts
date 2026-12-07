@@ -1,3 +1,4 @@
+import { isProductUseLine } from "../legacy-predicates";
 import { classifyLine } from "./classify-line";
 
 const base = {
@@ -56,5 +57,40 @@ describe("classifyLine (T3)", () => {
   it("never rebuilds a missing total from quantity x price", () => {
     const r = classifyLine({ ...base, itemName: "Acme Widget", quantity: 3, unitPrice: 2 });
     expect(r.total).toBeNull();
+  });
+});
+
+// W-1437 PR-3 (C9, C10, B1576): kinds the file states, never retyped by item name for products.
+describe("classifyLine (line kinds)", () => {
+  it("an item-named Sales Tax line is not PRODUCT", () => {
+    const r = classifyLine({ ...base, itemName: "Sales Tax", quantity: 1, unitPrice: 2, total: 2 });
+    expect(r.kind).toBe("OTHER");
+  });
+
+  it("a positive card surcharge is OTHER", () => {
+    expect(classifyLine({ ...base, description: "Credit card surcharge", total: 3 }).kind).toBe(
+      "OTHER",
+    );
+  });
+
+  it("guards: Void Fill Bags stays PRODUCT, a negative Store credit stays DISCOUNT", () => {
+    expect(classifyLine({ ...base, itemName: "Void Fill Bags", quantity: 2, total: 8 }).kind).toBe(
+      "PRODUCT",
+    );
+    expect(classifyLine({ ...base, description: "Store credit", total: -5 }).kind).toBe("DISCOUNT");
+  });
+
+  it("guard: description-only Delivery fee and Fuel surcharge stay SHIPPING", () => {
+    expect(classifyLine({ ...base, description: "Delivery fee", total: 6 }).kind).toBe("SHIPPING");
+    expect(classifyLine({ ...base, description: "Fuel surcharge", total: 6 }).kind).toBe(
+      "SHIPPING",
+    );
+  });
+
+  it("an item-named shipping line is excluded from product uses", () => {
+    const l = { ...base, itemName: "Shipping", quantity: 1, unitPrice: 9, total: 9 };
+    const r = classifyLine(l);
+    expect(r.kind).toBe("PRODUCT");
+    expect(isProductUseLine({ ...l, ...r, voided: false, documentKind: "INVOICE" })).toBe(false);
   });
 });

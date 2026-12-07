@@ -5,7 +5,7 @@
  *   I    include: the customer owes it (receivables, statements, aging, the account block, lists, open balances).
  *   X    exclude: it is not a sale (sales, tax, commission, analytics): EVERY read in the file spreads
  *        EXCLUDE_OPENING_INVOICES(_SQL) inside its own call expression (an import alone does not pass).
- *   N/A  order-bound or by-id: a marked invoice has no order and no lines, and these reads act on one known invoice or
+ *   N/A  order-bound or by-id: a marked invoice has no order (one "Balance brought forward" line, no product), and these reads act on one known invoice or
  *        on an order's invoices, so it can never be reached. A reason is required.
  *   per-site  a file that mixes: every call site carries `// census: I|X|N/A <why>` within 6 lines above it, and an X
  *        site must spread the predicate inside its own call.

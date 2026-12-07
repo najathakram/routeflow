@@ -346,7 +346,9 @@ describe("ImportService — formula-led addresses and license numbers (B964-1)",
 
   it("importInvoices rejects an invoice group whose auto-created customer's street/city/ZIP is formula-led, before any write", async () => {
     const res = await service.importInvoices(
-      Buffer.from("Invoice Number,Customer Name,Total,Billing City\nINV-1,Acme,10,=EVIL(1)\n"),
+      Buffer.from(
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Billing City\nINV-1,Acme,2026-09-15,Open,10,=EVIL(1)\n",
+      ),
       "user-1",
     );
     expect(res.errors.some((e: string) => e.endsWith(CITY_MSG))).toBe(true);

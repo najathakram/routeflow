@@ -1,8 +1,9 @@
 import { normaliseDocNumber } from "../adapters/sign-class";
-import { parseLegacyCsv } from "../parse/parse-legacy-csv";
+import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
+import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
 import { parseMoney } from "../parse/parse-money";
-import type { StageIssueInput } from "../stage/stage-types";
+import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
 
 /** IF-3a: the issue codes the open-items profile and its stage add. Free text in the table, a closed list here. */
 export const OPEN_ITEM_ISSUE_CODES = {
@@ -96,7 +97,26 @@ export async function readOpenItems(
   ) =>
     out.issues.push({ severity, code, message, ...at, ...(sourceDocKey ? { sourceDocKey } : {}) });
 
-  for await (const ev of parseLegacyCsv(bytes)) {
+  const decoded = await readWithEncodingFallback(
+    async () => bytes,
+    async (source, encoding) => {
+      const events: CsvEvent[] = [];
+      for await (const ev of parseLegacyCsv(source, { encoding })) events.push(ev);
+      return events;
+    },
+  );
+  out.issues.push(...decoded.issues);
+  if (decoded.encoding === "windows-1252") {
+    out.issues.push({
+      severity: "WARNING",
+      code: STAGE_ISSUE_CODES.FILE_ENCODING,
+      message: FILE_ENCODING_MESSAGE,
+      recordNo: null,
+      physicalLine: null,
+    });
+  }
+
+  for (const ev of decoded.value) {
     if (ev.type === "issue") {
       out.issues.push(ev.issue);
     } else if (ev.type === "header") {
