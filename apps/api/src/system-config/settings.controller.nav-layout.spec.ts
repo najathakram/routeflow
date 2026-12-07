@@ -7,7 +7,7 @@ import { RolesGuard } from "../auth/guards/roles.guard";
 import { EmailService } from "../email/email.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
-import { withAdvisoryLock } from "../common/db-locks";
+import { LockTimeoutError, withAdvisoryLock } from "../common/db-locks";
 import { NAV_LAYOUT_CONFIG_KEY } from "./nav-layout-settings";
 import { QuickKeysRankCache } from "./quick-keys-rank.cache";
 import { QuickKeysSettingsService } from "./quick-keys-settings.service";
@@ -48,6 +48,7 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
   let tenant: string;
   let store: Map<string, string>;
   let prisma: ReturnType<typeof createMockPrisma>;
+  let svcMock: { get: jest.Mock; set: jest.Mock };
   const k = (key: string) => `${tenant}:${key}`;
 
   beforeEach(async () => {
@@ -66,6 +67,7 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
         ),
       ),
     };
+    svcMock = svc;
     const mod = await Test.createTestingModule({
       controllers: [SettingsController],
       providers: [
@@ -417,6 +419,22 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
     // whichever won, the stored menu is exactly the last row's after (no interleave left them apart)
     const last = rows[rows.length - 1].meta as { after: unknown };
     expect(JSON.parse(store.get(k(NAV_LAYOUT_CONFIG_KEY))!)).toEqual(last.after);
+  });
+
+  it("a lock that times out is a 409 CONCURRENT_UPDATE and nothing is read or written", async () => {
+    liveAudit();
+    (withAdvisoryLock as jest.Mock).mockRejectedValueOnce(
+      new LockTimeoutError("nav-layout", "acme", 10_000),
+    );
+    await expect(controller.updateNavLayout(A, admin)).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({ code: "CONCURRENT_UPDATE" }),
+    });
+    expect(svcMock.get).not.toHaveBeenCalled();
+    expect(svcMock.set).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(prisma.auditLog.findFirst).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
   });
 
   it("undoOf from another business's row is refused, and a non-text undoOf is a 400", async () => {
