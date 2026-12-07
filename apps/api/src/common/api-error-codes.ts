@@ -486,6 +486,8 @@ export const API_ERROR_CODES = {
   STATEMENT_RANGE_TOO_LONG: "STATEMENT_RANGE_TOO_LONG",
   /** 400 from the customer statement routes (W-1475): a period (`from`/`to`) on an OPEN statement, or `asOf` on an ACTIVITY one. Nothing was read. */
   STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
+  /** 400 from the customer statement routes (W-1475): an option whose statement is not built yet (activity period, PDF or email options). Nothing was read. */
+  STATEMENT_OPTION_NOT_AVAILABLE: "STATEMENT_OPTION_NOT_AVAILABLE",
   /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
   STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
   /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
