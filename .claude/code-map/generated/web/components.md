@@ -59,6 +59,7 @@
 - `apps/web/components/PackSizeUnknownModal.tsx`: `LOOSE_PIECES_CONSEQUENCE`, `PackSizeUnknownModal({…})`
 - `apps/web/components/PackingSlipButton.tsx`: `PackingSlipButton({…})`
 - `apps/web/components/PaymentDueBanner.tsx`: `PaymentDueBanner({…})`
+- `apps/web/components/PaymentPlanSection.tsx`: `NO_HAND_SPLIT_COPY`, `usePaymentPlanForm({…})`, `type PaymentPlanForm`, `planBlocked(form)`, `shownPlan(form)`, `handlePlanSaveError(form, err, toast)`, `PaymentPlanSection({…})`
 - `apps/web/components/PaymentPlanTable.tsx`: `interface PaymentPlanTableProps`, `PaymentPlanTable({…})`
 - `apps/web/components/PaymentStatusCheck.tsx`: `PaymentStatusCheck({…})`
 - `apps/web/components/PaymentTermsSelect.tsx`: `interface PaymentTermsSelectProps`, `PaymentTermsSelect({…})`
