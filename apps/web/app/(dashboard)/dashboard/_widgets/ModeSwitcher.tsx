@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Briefcase, Truck, type LucideIcon } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
-import type { DashboardWidgetCtx } from "./ctx";
 
 // ─── Mode switcher (dual-role users) ──────────────────────────────────────────
 
@@ -46,14 +45,6 @@ export function ModeSwitcher({
           </button>
         );
       })}
-    </div>
-  );
-}
-
-export function ModeSwitcherSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
-  return (
-    <div className="-mb-3 flex justify-end">
-      <ModeSwitcher mode={ctx.viewMode} onChange={ctx.onViewModeChange} />
     </div>
   );
 }

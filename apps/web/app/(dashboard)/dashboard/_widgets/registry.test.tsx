@@ -1,7 +1,8 @@
 import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import DashboardPage from "../page";
-import { DASHBOARD_WIDGETS } from "./registry";
+import type { SurfacePrincipal } from "@routeflow/types";
+import { DASHBOARD_WIDGETS, DashboardWidgetSlot } from "./registry";
 
 /**
  * W-1497 PR1: the widget table lists every widget the dashboard renders, in the order it renders
@@ -13,11 +14,15 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), prefetch: jest.fn() }),
   usePathname: () => "/dashboard",
 }));
+let authUser: { id: string; role: string; tenantSlug: string; canActAsDriver?: boolean } = {
+  id: "u1",
+  role: "OPERATOR",
+  tenantSlug: "acme",
+  canActAsDriver: true,
+};
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
-  useAuth: () => ({
-    user: { id: "u1", role: "OPERATOR", tenantSlug: "acme", canActAsDriver: true },
-  }),
+  useAuth: () => ({ user: authUser }),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/api/addons", () => ({
@@ -53,12 +58,13 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 const FIND: Record<string, () => HTMLElement> = {
-  "mode-switcher": () => screen.getByRole("tablist", { name: "Switch view mode" }),
   "stat-cards": () => screen.getByTestId("dashboard-stats"),
   "ar-aging": () => screen.getByRole("heading", { name: "AR aging" }),
   "overdue-invoices": () => screen.getByRole("heading", { name: "Overdue invoices" }),
   "low-stock": () => screen.getByRole("heading", { name: "Low stock" }),
 };
+
+const principal: SurfacePrincipal = { role: "OPERATOR", deniedGroups: [] };
 
 describe("dashboard widget table", () => {
   it("lists every widget the page renders, in the page's DOM order", () => {
@@ -73,11 +79,69 @@ describe("dashboard widget table", () => {
     }
   });
 
-  it("every entry has a title, a component and a permissive placeholder gate", () => {
+  it("the mode switcher is page chrome: still rendered, not in the table", () => {
+    renderWithProviders(<DashboardPage />);
+    expect(DASHBOARD_WIDGETS.map((w) => w.id)).not.toContain("mode-switcher");
+    expect(screen.getByRole("tablist", { name: "Switch view mode" })).toBeTruthy();
+  });
+
+  it("a customer view renders only the widgets the page gates in, in table order", () => {
+    authUser = { id: "u2", role: "CUSTOMER", tenantSlug: "acme" };
+    try {
+      renderWithProviders(<DashboardPage />);
+      const shown = DASHBOARD_WIDGETS.filter((w) => {
+        try {
+          FIND[w.id]();
+          return true;
+        } catch {
+          return false;
+        }
+      }).map((w) => w.id);
+      expect(shown).toEqual(["stat-cards"]);
+    } finally {
+      authUser = { id: "u1", role: "OPERATOR", tenantSlug: "acme", canActAsDriver: true };
+    }
+  });
+
+  it("every entry has a title, a component and a placeholder gate that allows the principal", () => {
     for (const w of DASHBOARD_WIDGETS) {
       expect(w.title.length).toBeGreaterThan(0);
       expect(typeof w.component).toBe("function");
-      expect(w.mayUse({} as never)).toBe(true);
+      expect(w.mayUse(principal)).toBe(true);
     }
+  });
+});
+
+describe("DashboardWidgetSlot", () => {
+  const ctx = {} as never;
+
+  it("asks the widget's mayUse with the surface principal", () => {
+    const spy = jest.spyOn(DASHBOARD_WIDGETS[0], "mayUse").mockReturnValue(false);
+    try {
+      renderWithProviders(<DashboardWidgetSlot id="stat-cards" ctx={ctx} principal={principal} />);
+      expect(spy).toHaveBeenCalledWith(principal);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("renders nothing when mayUse is false", () => {
+    const spy = jest.spyOn(DASHBOARD_WIDGETS[0], "mayUse").mockReturnValue(false);
+    try {
+      const { container } = renderWithProviders(
+        <DashboardWidgetSlot id="stat-cards" ctx={ctx} principal={principal} />,
+      );
+      expect(container.querySelector("[data-testid]")).toBeNull();
+      expect(container.textContent).toBe("");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("ignores an unknown id", () => {
+    const { container } = renderWithProviders(
+      <DashboardWidgetSlot id="nope" ctx={ctx} principal={principal} />,
+    );
+    expect(container.textContent).toBe("");
   });
 });

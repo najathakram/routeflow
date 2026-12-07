@@ -37,7 +37,7 @@ import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly, newOrderEntry } from "@/lib/counter-sale";
 import { NewOrderButton } from "../orders/_components/NewOrderButton";
 import { ORDER_STATUS_VALUES, staffMay } from "@routeflow/types";
-import type { OrderStatusValue } from "@routeflow/types";
+import type { OrderStatusValue, SurfacePrincipal } from "@routeflow/types";
 import { useLastKnownRoutesAccess } from "@/lib/last-known-routes-access";
 import { DRIVER_LANDING } from "@/lib/portal-routing";
 import { GetTheAppStrip } from "./GetTheAppStrip";
@@ -51,7 +51,7 @@ import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { UNKNOWN_KPI, shipCount } from "./_widgets/shared";
 import type { Product } from "./_widgets/LowStockPanel";
 import type { DashboardWidgetCtx } from "./_widgets/ctx";
-import { MODE_STORAGE_KEY, type ViewMode } from "./_widgets/ModeSwitcher";
+import { MODE_STORAGE_KEY, ModeSwitcher, type ViewMode } from "./_widgets/ModeSwitcher";
 import { DashboardWidgetSlot } from "./_widgets/registry";
 
 // ─── Column definitions (stable refs, defined outside component) ───────────────
@@ -491,12 +491,15 @@ export default function DashboardPage() {
   // falls through to the ordinary render below (driverHasRunsAccess is false).
   if (driverHasRunsAccess) return null;
 
+  // The surface principal from what the page already reads (the counter-sale gate's permission read); no new hook.
+  const principal: SurfacePrincipal = {
+    role: user?.role,
+    deniedGroups: counterGate.permsKnown ? counterGate.deniedGroups : undefined,
+  };
   const ctx: DashboardWidgetCtx = {
     isOperator,
     isDriver,
     isCustomer,
-    viewMode,
-    onViewModeChange: updateViewMode,
     routesAccess,
     reserveRoutesSlot,
     capsLoading,
@@ -570,7 +573,11 @@ export default function DashboardPage() {
       )}
 
       {/* ── Mode switcher (dual-role users only) ── */}
-      {canActAsDriver && <DashboardWidgetSlot id="mode-switcher" ctx={ctx} />}
+      {canActAsDriver && (
+        <div className="-mb-3 flex justify-end">
+          <ModeSwitcher mode={viewMode} onChange={updateViewMode} />
+        </div>
+      )}
 
       {/* ── Greeting ── */}
       {isOperator && (
@@ -612,7 +619,7 @@ export default function DashboardPage() {
       {/* REG-B1 (owner ruling): New order is a staff action, so a customer or driver has no quick-create row. */}
 
       {/* ── KPI stat cards ── */}
-      <DashboardWidgetSlot id="stat-cards" ctx={ctx} />
+      <DashboardWidgetSlot id="stat-cards" ctx={ctx} principal={principal} />
 
       {/* ── Order pipeline strip (operator only) ── */}
       {isOperator && (
@@ -666,10 +673,10 @@ export default function DashboardPage() {
       {isOperator && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* AR Aging */}
-          <DashboardWidgetSlot id="ar-aging" ctx={ctx} />
+          <DashboardWidgetSlot id="ar-aging" ctx={ctx} principal={principal} />
 
           {/* Overdue invoices action list */}
-          <DashboardWidgetSlot id="overdue-invoices" ctx={ctx} />
+          <DashboardWidgetSlot id="overdue-invoices" ctx={ctx} principal={principal} />
         </div>
       )}
 
@@ -823,7 +830,7 @@ export default function DashboardPage() {
               )}
 
               {/* Low stock items */}
-              <DashboardWidgetSlot id="low-stock" ctx={ctx} />
+              <DashboardWidgetSlot id="low-stock" ctx={ctx} principal={principal} />
             </div>
           )}
         </div>

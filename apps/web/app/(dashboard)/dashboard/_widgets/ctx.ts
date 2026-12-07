@@ -1,7 +1,6 @@
 import type { Invoice } from "@/lib/api/invoices";
 import type { AgingData } from "./ArAgingWidget";
 import type { Product } from "./LowStockPanel";
-import type { ViewMode } from "./ModeSwitcher";
 
 /**
  * Everything the dashboard widgets read. The page owns every data hook (same hooks, same options,
@@ -12,8 +11,6 @@ export interface DashboardWidgetCtx {
   isOperator: boolean;
   isDriver: boolean;
   isCustomer: boolean;
-  viewMode: ViewMode;
-  onViewModeChange: (m: ViewMode) => void;
   // add-on and fulfilment gates
   routesAccess: boolean;
   reserveRoutesSlot: boolean;

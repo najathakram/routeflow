@@ -1,8 +1,8 @@
 import * as React from "react";
+import type { SurfacePrincipal } from "@routeflow/types";
 import type { DashboardWidgetCtx } from "./ctx";
 import { ArAgingSlot } from "./ArAgingWidget";
 import { LowStockSlot } from "./LowStockPanel";
-import { ModeSwitcherSlot } from "./ModeSwitcher";
 import { OverdueInvoicesSlot } from "./OverdueInvoicesPanel";
 import { StatCardsSlot } from "./StatCards";
 
@@ -14,14 +14,13 @@ export interface DashboardWidget {
   title: string;
   component: React.ComponentType<{ ctx: DashboardWidgetCtx }>;
   /** Placeholder (W-1497 PR1): every widget is allowed. The page's own role gates still decide. */
-  mayUse: (ctx: DashboardWidgetCtx) => boolean;
+  mayUse: (principal: SurfacePrincipal) => boolean;
 }
 
 const always = () => true;
 
 /** Every dashboard widget, in the order the page renders them. */
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
-  { id: "mode-switcher", title: "View mode", component: ModeSwitcherSlot, mayUse: always },
   { id: "stat-cards", title: "Key figures", component: StatCardsSlot, mayUse: always },
   { id: "ar-aging", title: "AR aging", component: ArAgingSlot, mayUse: always },
   {
@@ -37,12 +36,15 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
 export function DashboardWidgetSlot({
   id,
   ctx,
+  principal,
 }: {
-  id: DashboardWidgetId;
+  /** A string, not the union: an id the table does not know renders nothing. */
+  id: string;
   ctx: DashboardWidgetCtx;
+  principal: SurfacePrincipal;
 }) {
   const widget = DASHBOARD_WIDGETS.find((w) => w.id === id);
-  if (!widget || !widget.mayUse(ctx)) return null;
+  if (!widget || !widget.mayUse(principal)) return null;
   const Component = widget.component;
   return <Component ctx={ctx} />;
 }
