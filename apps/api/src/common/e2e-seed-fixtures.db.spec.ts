@@ -157,6 +157,47 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
   }, 300_000);
 
+  // W-1816: the past-due manual-invoice business the beta runner signs in to (the W-1812 banner needs a past-due
+  // tenant). Found by fixed keys; a reseed adds nothing and moves pastDueSince back to "3 days ago".
+  it("W-1816: seeds e2e-pastdue once: manual subscription past due, one open invoice it points at, one admin login", async () => {
+    runSeed(dbUrl);
+    const load = async () => {
+      const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: "e2e-pastdue" } });
+      const sub = await prisma.tenantSubscription.findUniqueOrThrow({
+        where: { tenantId: tenant.id },
+      });
+      const invoices = await prisma.rfInvoice.findMany({ where: { tenantId: tenant.id } });
+      const admins = await prisma.user.findMany({
+        where: { tenantId: tenant.id, username: "e2e_admin", role: "TENANT_ADMIN" },
+      });
+      return { tenant, sub, invoices, admins };
+    };
+    const first = await load();
+    expect(first.tenant.status).toBe("ACTIVE");
+    expect(first.sub).toMatchObject({
+      externalPayment: true,
+      stripeCustomerId: null,
+      stripeSubId: null,
+      pausedAt: null,
+    });
+    expect(first.invoices).toHaveLength(1);
+    expect(first.invoices[0]).toMatchObject({ number: "RF-E2E-PASTDUE-001", status: "OPEN" });
+    // the banner's trigger: the dunning marker points at the open invoice, clocked days (not weeks) back
+    expect(first.sub.pastDueInvoiceId).toBe(first.invoices[0].id);
+    const days = (Date.now() - (first.sub.pastDueSince as Date).getTime()) / 86_400_000;
+    expect(days).toBeGreaterThan(2.9);
+    expect(days).toBeLessThan(3.1);
+    expect(first.admins).toHaveLength(1);
+
+    runSeed(dbUrl);
+    const again = await load();
+    expect(again.tenant.id).toBe(first.tenant.id);
+    expect(again.invoices.map((i) => i.id)).toEqual(first.invoices.map((i) => i.id));
+    expect(again.admins).toHaveLength(1);
+    // approved test-tenant pattern only; no other tenant got the invoice
+    expect(await prisma.rfInvoice.count({ where: { number: "RF-E2E-PASTDUE-001" } })).toBe(1);
+  }, 300_000);
+
   // W-1526: 02-operator OP-09c/OP-11b look up "E2E Espresso Beans 1kg" by name on e2e-routeflow and
   // edit its tier prices; the seed never created it, so a fresh tenant failed both.
   it("W-1526: seeds the standalone 'E2E Espresso Beans 1kg' tier-editor product once, and a reseed restores its prices", async () => {

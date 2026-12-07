@@ -43,3 +43,14 @@ test("waitFor accepts exactly {text} or {role,name}; any other shape is refused"
   ])
     assert.throws(() => v(bad), /w/, JSON.stringify(bad));
 });
+
+test("W-1816: a row's login must name a known beta login; the row keeps it", () => {
+  const ok = validateRows([{ name: "pd", path: "/dashboard", login: "pastdue" }], SEED);
+  assert.equal(ok[0].login, "pastdue");
+  assert.equal(validateRows([{ name: "plain", path: "/x" }], SEED)[0].login, undefined);
+  assert.throws(
+    () => validateRows([{ name: "bad", path: "/x", login: "acme-live" }], SEED),
+    /row bad: unknown login "acme-live"/,
+  );
+  assert.throws(() => validateRows([{ name: "num", path: "/x", login: 7 }], SEED), /row num/);
+});

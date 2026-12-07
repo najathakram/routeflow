@@ -13,6 +13,7 @@ Put one fenced block in the PR body. Rows run at 1440, 768 and 390 px on the `e2
 
 - Steps: `goto "/p"`, `click {role,name}`, `fill {label,value}`, `waitFor {text}` or `waitFor {role,name}` (exactly one shape; visible elements only), `press "Key"`. Nothing else.
 - `{seed.*}` tokens are stable keys in `scripts/beta/seed-map.json` (path, search value, matching field). `searchParam:false` lists without `search` (the PO list has none); `purchaseOrder.receivable` is the SENT, nothing-received fixture PO. Ids are DB-generated, so after `local:seed` `seed-resolve.mjs` looks each key up through the local API as the e2e test user (localhost only, `assertTestTenant`). An unknown key is refused; a key that does not resolve fails the tick and names the key. `BETA_SEED_MAP` overrides the file.
+- `"login": "pastdue"` on a row signs that row in to the `e2e-pastdue` workspace (same `BETA_LOGIN_USER`/`BETA_LOGIN_PASS`, the `e2e_admin` that `e2e-seed.js` also creates there) instead of the default one; any other value is refused naming the row. `e2e-pastdue` is a manual-invoice business past due 3 days with one open `RF-E2E-PASTDUE-001` invoice, so the W-1812 payment-due banner shows on `/dashboard` (no Stripe ids, so the second "Pay $X" button, which needs a Stripe hosted-invoice URL, does not render).
 - At most 15 rows. A UI PR with no block is labelled `beta-rows-missing` and not queued.
 - A console error, a 4xx/5xx or a step timeout is a FAIL before any model call.
 

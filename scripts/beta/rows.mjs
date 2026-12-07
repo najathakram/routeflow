@@ -1,5 +1,5 @@
 // The capture-row contract: a ```beta-captures JSON block in a PR body. No arbitrary code: five step verbs only.
-import { BETA_MAX_ROWS } from "./config.mjs";
+import { BETA_LOGINS, BETA_MAX_ROWS } from "./config.mjs";
 
 /** One exhaustive map: verb -> shape check on its argument. A new verb is one entry here. */
 export const STEP_VERBS = {
@@ -37,6 +37,10 @@ export function validateRows(rows, seedMap) {
       throw new Error(`row ${name}: needs a name and a path`);
     if ((row.surface ?? "web") !== "web")
       throw new Error(`row ${name}: surface ${row.surface} is not supported yet`);
+    if (row.login !== undefined && !Object.hasOwn(BETA_LOGINS, row.login))
+      throw new Error(
+        `row ${name}: unknown login ${JSON.stringify(row.login)} (${Object.keys(BETA_LOGINS).join(", ")})`,
+      );
     const path = row.path.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
       if (!(key in seedMap)) throw new Error(`row ${name}: unknown seed token {seed.${key}}`);
       // A string value is a literal; an object entry (scripts/beta/seed-map.json) is looked up after the seed, so the token stays.
