@@ -1,14 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { Loader2 } from "lucide-react";
-import { Button, Card, useToast } from "@routeflow/ui/web";
+import { useToast } from "@routeflow/ui/web";
 import {
   PACKING_SLIP_POLICY_KEY,
   usePackingSlipMode,
   useSetPackingSlipMode,
   type PackingSlipMode,
 } from "@/lib/api/packing-slip-setting";
+import { SettingsCardLoadState } from "./SettingsCardLoadState";
 
 /**
  * Settings -> Packing slips. Which orders get a packing slip: every order (the default) or carrier
@@ -53,45 +53,37 @@ export function PackingSlipCard({ canEdit }: { canEdit: boolean }) {
   }
 
   return (
-    <Card title={PACKING_SLIP_COPY.title}>
-      {isLoading ? (
-        <div className="flex items-center gap-2 text-sm text-navy/60">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
-      ) : isError || !mode ? (
-        <div className="flex items-center justify-between gap-3 text-sm text-navy/70">
-          <span>{PACKING_SLIP_COPY.loadFailed}</span>
-          <Button variant="secondary" size="sm" onClick={() => refetch()}>
-            Retry
-          </Button>
-        </div>
-      ) : (
-        <fieldset className="space-y-2" disabled={!canEdit || save.isPending}>
-          <legend className="sr-only">{PACKING_SLIP_COPY.title}</legend>
-          <p className="text-xs text-navy/55">{help}</p>
-          {(
-            [
-              ["all_paths", PACKING_SLIP_COPY.every],
-              ["ship_only", PACKING_SLIP_COPY.carrierOnly],
-            ] as const
-          ).map(([value, label]) => (
-            <label
-              key={value}
-              className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-navy"
-            >
-              <input
-                type="radio"
-                name="packing-slip-mode"
-                value={value}
-                checked={mode === value}
-                onChange={() => choose(value)}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
-          {!canEdit && <p className="text-xs text-navy/55">{PACKING_SLIP_COPY.readOnly}</p>}
-        </fieldset>
-      )}
-    </Card>
+    <SettingsCardLoadState
+      title={PACKING_SLIP_COPY.title}
+      query={{ isLoading, isError, refetch }}
+      ready={!!mode}
+      failedText={PACKING_SLIP_COPY.loadFailed}
+    >
+      <fieldset className="space-y-2" disabled={!canEdit || save.isPending}>
+        <legend className="sr-only">{PACKING_SLIP_COPY.title}</legend>
+        <p className="text-xs text-navy/55">{help}</p>
+        {(
+          [
+            ["all_paths", PACKING_SLIP_COPY.every],
+            ["ship_only", PACKING_SLIP_COPY.carrierOnly],
+          ] as const
+        ).map(([value, label]) => (
+          <label
+            key={value}
+            className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-navy"
+          >
+            <input
+              type="radio"
+              name="packing-slip-mode"
+              value={value}
+              checked={mode === value}
+              onChange={() => choose(value)}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+        {!canEdit && <p className="text-xs text-navy/55">{PACKING_SLIP_COPY.readOnly}</p>}
+      </fieldset>
+    </SettingsCardLoadState>
   );
 }
