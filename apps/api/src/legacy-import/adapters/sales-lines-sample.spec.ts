@@ -59,6 +59,11 @@ describe("sample-signature adapter: registry", () => {
     );
   });
 
+  it("refuses to register an adapter object that was never checked", () => {
+    const unchecked = { ...SALES_LINES_SAMPLE_ADAPTER, dateColumn: undefined } as unknown;
+    expect(() => createAdapterRegistry([unchecked as SourceAdapter])).toThrow(/dateColumn/);
+  });
+
   it("refuses a registry with a duplicate key", () => {
     expect(() =>
       createAdapterRegistry([SALES_LINES_SAMPLE_ADAPTER, SALES_LINES_SAMPLE_ADAPTER]),

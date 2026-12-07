@@ -273,6 +273,24 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       ]);
     });
 
+    it("a restart runs guard 3 too: the same file in another live batch is a 409 and the batch stays FAILED", async () => {
+      const rows = ambiguous("do4");
+      const x = await newBatch(A);
+      await upload(A, x.id, rows);
+      await h.as(A, () => svc.start(x.id));
+      await h.as(A, () => runner.run(queued[queued.length - 1]!));
+      expect((await view(A, x.id)).status).toBe("FAILED");
+      const y = await newBatch(A);
+      await upload(A, y.id, rows); // X is FAILED, so it no longer holds the hash
+      await expect(h.as(A, () => svc.start(x.id, "DMY"))).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: API_ERROR_CODES.LEGACY_IMPORT_DUPLICATE_FILE,
+          batchId: y.id,
+        }),
+      });
+      expect((await view(A, x.id)).status).toBe("FAILED");
+    });
+
     it("a chosen order outside the allow-list in the job data is dropped at the worker", async () => {
       const b = await newBatch(A);
       await upload(A, b.id, ambiguous("do3"));

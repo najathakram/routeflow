@@ -80,6 +80,12 @@ function compactSource(rows: readonly SourceAmount[]): SourceAmount[] {
  * advisory lock, so two uploads at once queue. Every read goes through the tenant-scoped client (another business's id is a
  * 404). Off (404) unless LEGACY_IMPORT_ENABLED is "true" AND the tenant's `import_opening_balances` mode is "on".
  */
+/** Each parse failure maps to its own code, by exact match (no prefix test). */
+const PARSE_ERROR_CODES: Partial<Record<LegacyParseError["code"], string>> = {
+  DATE_ORDER: API_ERROR_CODES.LEGACY_IMPORT_DATE_ORDER,
+  DATE_ORDER_CONFLICT: API_ERROR_CODES.LEGACY_IMPORT_DATE_CONFLICT,
+};
+
 @Injectable()
 export class OpeningItemsService {
   constructor(
@@ -112,9 +118,7 @@ export class OpeningItemsService {
     } catch (e) {
       if (!(e instanceof LegacyParseError)) throw e;
       throw new BadRequestException({
-        code: e.code.startsWith("DATE_ORDER")
-          ? API_ERROR_CODES.LEGACY_IMPORT_DATE_ORDER
-          : API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
+        code: PARSE_ERROR_CODES[e.code] ?? API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
         message: e.message,
       });
     }
