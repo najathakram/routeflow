@@ -1538,6 +1538,9 @@ model LegacyImportBatch {
   controlAsOfDate               DateTime?               @db.Date
   receivablesFrozenAttestedAt   DateTime?
   receivablesFrozenAttestedById String?
+  // W-1437 PR-8: staff-entered A/R Aging control figures (null until entered). Money as given, never derived.
+  controlArTotal                Decimal?                @db.Decimal(12, 2)
+  controlCustomerCount          Int?
   counts                        Json                    @default("{}")
   progress                      Int                     @default(0)
   createdById                   String
@@ -1549,6 +1552,10 @@ model LegacyImportBatch {
   files     LegacyImportFile[]
   issues    LegacyImportIssue[]
   documents LegacySalesDocument[]
+  // W-1437 PR-8: back-relations for the SET NULL provenance and holder columns.
+  openingDocuments LegacySalesDocument[] @relation("LegacySalesDocumentOpeningBatch")
+  contributedLines LegacySalesLine[]     @relation("LegacySalesLineBatch")
+  heldIssues       LegacyImportIssue[]   @relation("LegacyImportIssueHeldBy")
 
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
@@ -1593,14 +1600,20 @@ model LegacyImportIssue {
   message           String
   sourceDocKey      String?
   sourceCustomerKey String?
+  // W-1437 PR-8: the batch whose row caused this issue's skip. Plain FK, SET NULL (a composite SET NULL would null
+  // tenantId). An issue outlives its holder batch: the holder is context, not ownership.
+  heldByBatchId     String?
   createdAt         DateTime                  @default(now())
 
   batch LegacyImportBatch @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
   file  LegacyImportFile  @relation(fields: [tenantId, fileId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  heldBy LegacyImportBatch? @relation("LegacyImportIssueHeldBy", fields: [heldByBatchId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([tenantId, batchId, severity])
   // Surrogate id leads: serves the (tenantId, fileId) cascade delete, which a tenant-first index would not.
   @@index([fileId, physicalLine])
+  // FK-leading: the SET NULL action on a batch delete runs WHERE "heldByBatchId" = $1 with no tenantId.
+  @@index([heldByBatchId])
 }
 
 // ─── Saved layouts (W-1496 T3a, SA-1548 D4) ───────────────────────────────────

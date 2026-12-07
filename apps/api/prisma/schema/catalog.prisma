@@ -1098,6 +1098,10 @@ model SourceItemAlias {
   sourceItemText String
   productId      String?
   ignore         Boolean         @default(false)
+  // W-1437 PR-8: the kind and unit a person confirmed for this source item (OD-3, OD-4). Null until marked;
+  // unmarked reads "unit unknown" and excludes word-list hits. Fail-closed.
+  kind           LegacySalesLineKind?
+  unitLabel      String?
   createdById    String
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
