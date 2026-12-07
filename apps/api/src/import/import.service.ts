@@ -134,6 +134,7 @@ import {
   type ImportRestrictedLine,
 } from "./import-restriction-marker";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { refuseQuickBooksSalesFile } from "./quickbooks-shape-guard";
 import { packCostAbovePieceCount, withImportPackReading } from "./import-pack-reading";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
 import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
@@ -1250,6 +1251,7 @@ export class ImportService {
     restrictedLines: ImportRestrictedLine[];
   }> {
     const rows = this.parseCsv(buffer);
+    refuseQuickBooksSalesFile(rows); // B1405: a QuickBooks sales file would post history as open balances
     let imported = 0,
       updated = 0,
       skipped = 0;

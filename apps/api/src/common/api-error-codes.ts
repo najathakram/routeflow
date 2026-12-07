@@ -1081,6 +1081,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_OPENING_BATCH: "LEGACY_IMPORT_OPENING_BATCH",
   /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
+  /** 400 from POST /import/invoices (B1405): the file has the QuickBooks sales-export layout, which would post every historical invoice as an open balance. Nothing was written; use Import from QuickBooks. */
+  IMPORT_QUICKBOOKS_FILE: "IMPORT_QUICKBOOKS_FILE",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
