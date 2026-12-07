@@ -19,11 +19,6 @@ import {
   main as reviewPackMain,
   sliceH2Section,
 } from "../../.claude/skills/dev-pipeline/scripts/review-pack.mjs";
-import {
-  checkMove,
-  functionBodies,
-  readSource as realReadSource,
-} from "../verbatim-move-check.mjs";
 
 const SOURCE_RE = /\.(?:ts|tsx|mjs|js|cjs)$/;
 
@@ -32,7 +27,7 @@ export function defaultOut(cwd, pr, sha) {
 }
 
 /** Functions that left one file and arrived in another between since and head, each checked for a verbatim move. */
-export function detectMoves({ files, since, head, readSource }) {
+export function detectMoves({ files, since, head, readSource, checkMove, functionBodies }) {
   const read = (spec) => {
     try {
       return readSource(spec) ?? "";
@@ -105,11 +100,13 @@ function parseArgs(argv) {
 const realGh = (args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 << 20 });
 const realGit = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
 
-export function main(argv, deps = {}) {
+export async function main(argv, deps = {}) {
   const cwd = deps.cwd ?? process.cwd();
   const gh = deps.gh ?? realGh;
   const git = deps.git ?? realGit;
-  const readSource = deps.readSource ?? ((s) => realReadSource(s, { cwd }));
+  let moveCheck = null; // verbatim-move-check pulls in typescript: load it only when a delta read needs it
+  const loadMoveCheck = async () => (moveCheck ??= await import("../verbatim-move-check.mjs"));
+  const readSource = deps.readSource ?? ((s) => moveCheck.readSource(s, { cwd }));
   const reviewPack = deps.reviewPack ?? reviewPackMain;
   let o;
   try {
@@ -163,7 +160,15 @@ export function main(argv, deps = {}) {
     ]);
     if (res.code !== 0) return res;
     if (o.since) {
-      const moves = detectMoves({ files, since: o.since, head, readSource });
+      const mc = deps.moveCheck ?? (await loadMoveCheck());
+      const moves = detectMoves({
+        files,
+        since: o.since,
+        head,
+        readSource,
+        checkMove: mc.checkMove,
+        functionBodies: mc.functionBodies,
+      });
       if (moves.length) fs.appendFileSync(out, renderMoves(moves));
     }
     return { code: 0, stdout: [out, ...res.stdout], stderr: res.stderr };
@@ -175,7 +180,7 @@ export function main(argv, deps = {}) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const r = main(process.argv.slice(2));
+  const r = await main(process.argv.slice(2));
   for (const l of r.stdout) console.log(l);
   for (const l of r.stderr) console.error(l);
   process.exitCode = r.code;
