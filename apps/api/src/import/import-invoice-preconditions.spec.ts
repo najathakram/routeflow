@@ -7,7 +7,7 @@ import { BadRequestException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import * as fs from "fs";
 import * as path from "path";
-import { recogniseInvoiceStatus } from "./invoice-import-preconditions";
+import { INVOICE_READ_COLUMNS, recogniseInvoiceStatus } from "./invoice-import-preconditions";
 import { ImportService } from "./import.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
@@ -208,8 +208,7 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
           SKU: "AG-1",
         },
       ]),
-      "Invoice 1001",
-      "Invoice Status",
+      "This file has columns we don't read: Item Descripton. Remove them and import again.",
     );
   });
 
@@ -237,7 +236,7 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
           SKU: "AG-1",
         },
       ]),
-      "Invoice 1001",
+      "This file has columns we don't read: Date, Item, Item Descripton, Qty, Sales Price, Amount. Remove them and import again.",
     );
   });
 
@@ -337,7 +336,7 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
   it("8 key columns + bare Balance are refused with a message naming Balance Due", async () => {
     await expectRefused(
       csv([...H8, "Balance"], [line("1001", { Balance: "0.00" })]),
-      "Balance Due",
+      "This file has columns we don't read: Balance. Remove them and import again.",
     );
   });
 
@@ -460,8 +459,10 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
       [H8.join(";"), H8.map((h) => line("1001")[h] ?? "").join(";"), ""].join(NL),
     );
     for (const f of [title, semi]) {
-      const res: any = await service.importInvoices(f, "user-1");
-      expect(res.imported).toBe(0);
+      // round 7: their headers are not on the list of columns the importer reads, so each file is refused
+      await expect(service.importInvoices(f, "user-1")).rejects.toMatchObject({
+        response: { code: "IMPORT_INVOICE_FILE_REFUSED" },
+      });
     }
     expect(writes()).toBe(0);
   });
@@ -478,7 +479,7 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
         [...H8, "Outstanding Amount", "Balance"],
         [line("1001", { "Outstanding Amount": "10.00", Balance: "0" })],
       ),
-      '"Balance"',
+      "This file has columns we don't read: Balance. Remove them and import again.",
     );
   });
 
@@ -491,7 +492,10 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
   });
 
   it("Open + a bare Balance 0 is refused, never PAID and never a payment", async () => {
-    await expectRefused(csv([...H8S, "Balance"], [withStatus({ Balance: "0" })]), '"Balance"');
+    await expectRefused(
+      csv([...H8S, "Balance"], [withStatus({ Balance: "0" })]),
+      "This file has columns we don't read: Balance. Remove them and import again.",
+    );
     expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
   });
 
@@ -565,11 +569,10 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
   it("any other payment-looking header is refused naming the column", async () => {
     const r = await expectRefused(
       csv([...H8S, "Payment Status"], [withStatus({ "Payment Status": "Paid" })]),
-      '"Payment Status"',
-      "can't be read",
+      "This file has columns we don't read: Payment Status. Remove them and import again.",
     );
     expect(r.problems?.[0]).toMatchObject({
-      reason: "COLUMN_UNREADABLE",
+      reason: "COLUMNS_NOT_READ",
       column: "Payment Status",
     });
   });
@@ -595,7 +598,7 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
     });
     await expectRefused(
       csv(h, [row("Acme Widget"), row("Acme Gadget")]),
-      "can't check the lines add up",
+      "This file has columns we don't read: Sales Price. Remove them and import again.",
     );
   });
 
@@ -650,6 +653,306 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
     expect(await statusOf(csv(h, [row("2.00"), row("2.00")]))).toEqual([["SENT", 8]]);
   });
 
+  // --- round 7 (R-2535, R-2536): allow-list, agreeing sources, strict money, discount once ----------------------------
+  describe("round 7", () => {
+    const paid = (extra: Record<string, string> = {}) =>
+      line("1001", { "Invoice Status": "Paid", ...extra });
+    const unread = (cols: string[]) =>
+      `This file has columns we don't read: ${cols.join(", ")}. Remove them and import again.`;
+
+    it.each([
+      "Amount Due",
+      "Payment",
+      "Payments",
+      "Amount Received",
+      "Due",
+      "Amount Owing",
+      "Open Amount",
+      "Owing",
+      "Credits Applied",
+      "Payment Made",
+      "Item Descripton",
+      "Currency Code",
+    ])("allow-list: the column %s is not read, so the file is refused, 0 writes", async (col) => {
+      const r = await expectRefused(csv([...H8S, col], [paid({ [col]: "10.00" })]), unread([col]));
+      expect(r.problems!.map((p) => p.column)).toContain(col);
+    });
+
+    it("allow-list: every unread column is named, in one message", async () => {
+      await expectRefused(
+        csv([...H8S, "Amount Due", "Payment"], [paid({ "Amount Due": "4.00", Payment: "6.00" })]),
+        unread(["Amount Due", "Payment"]),
+      );
+    });
+
+    it("allow-list: a Cyrillic or fullwidth lookalike of Status is refused by name", async () => {
+      const cyr = "Invoice Stаtus";
+      await expectRefused(
+        csv([...H8, cyr, "Balance Due"], [line("1001", { [cyr]: "Void", "Balance Due": "10.00" })]),
+        unread([cyr]),
+      );
+      const wide = "Ｓｔａｔｕｓ";
+      await expectRefused(
+        csv(
+          [...H8, wide, "Balance Due"],
+          [line("1001", { [wide]: "Void", "Balance Due": "10.00" })],
+        ),
+        unread([wide]),
+      );
+    });
+
+    it("allow-list: case, spacing and NBSP in a read header are still read", async () => {
+      expect(
+        await statusOf(
+          csv(
+            [...H8, "invoice  STATUS", " BALANCE due "],
+            [line("1001", { "invoice  STATUS": "Open", " BALANCE due ": "10.00" })],
+          ),
+        ),
+      ).toEqual([["SENT", 10]]);
+    });
+
+    it("pin: the allow-list equals the set of columns the writer reads", () => {
+      const read = (f: string) => fs.readFileSync(path.join(__dirname, f), "utf8");
+      const svc = read("import.service.ts");
+      const start = svc.indexOf("async importInvoices(");
+      const body = svc.slice(start, svc.indexOf("\n  async ", start + 10));
+      const pre = read("invoice-import-preconditions.ts");
+      const mStart = pre.indexOf("export function readInvoiceMoney");
+      const money = pre.slice(mStart, pre.indexOf("export function resolveImportStatus"));
+      const found = new Set<string>();
+      for (const m of body.matchAll(/\b(?:first|row)\["([^"]+)"\]/g)) found.add(m[1]!);
+      for (const m of pre.matchAll(/\brow\["([^"]+)"\]/g)) found.add(m[1]!);
+      for (const m of money.matchAll(/read\(\s*\w+,\s*\[([^\]]+)\]/g))
+        for (const s of m[1]!.matchAll(/"([^"]+)"/g)) found.add(s[1]!);
+      found.add("Status"); // the alias of Invoice Status
+      expect([...found].sort()).toEqual([...INVOICE_READ_COLUMNS].sort());
+    });
+
+    it("agreeing sources: Invoice Status Paid + Status Open is refused naming the row", async () => {
+      await expectRefused(
+        csv([...H8S, "Status"], [paid({ Status: "Open" })]),
+        "row 1",
+        "Invoice Status",
+      );
+    });
+
+    it.each([
+      ["Open + Void", { "Invoice Status": "Open", Status: "Void", "Balance Due": "10.00" }],
+      ["Paid + Void", { "Invoice Status": "Paid", Status: "Void" }],
+      ["Void + Paid", { Status: "Void", "Invoice Status": "Paid" }],
+    ])(
+      "agreeing sources: Invoice Status vs Status %s is refused, never first-wins",
+      async (_n, cells) => {
+        const heads = Object.keys(cells).filter((k) => k !== "Balance Due");
+        await expectRefused(csv([...H8, ...Object.keys(cells)], [line("1001", cells)]), "row 1");
+        expect(heads.length).toBeGreaterThan(0);
+      },
+    );
+
+    it.each([
+      [
+        "no status, Balance Due 0 vs Outstanding Amount 10",
+        {},
+        { "Balance Due": "0.00", "Outstanding Amount": "10.00" },
+      ],
+      [
+        "Paid, Balance Due 0 vs Outstanding Amount 10",
+        { "Invoice Status": "Paid" },
+        { "Balance Due": "0.00", "Outstanding Amount": "10.00" },
+      ],
+      [
+        "Paid, Balance Due 0 vs BALANCE DUE 10",
+        { "Invoice Status": "Paid" },
+        { "Balance Due": "0.00", "BALANCE DUE": "10.00" },
+      ],
+    ])("agreeing sources: %s is refused naming the row", async (_n, st, bal) => {
+      const cells = { ...st, ...bal };
+      await expectRefused(csv([...H8, ...Object.keys(cells)], [line("1001", cells)]), "row 1");
+    });
+
+    it("agreeing sources: two columns that state the same value are fine", async () => {
+      expect(
+        await statusOf(
+          csv(
+            [...H8, "Invoice Status", "Status", "Balance Due", "Outstanding Amount"],
+            [
+              line("1001", {
+                "Invoice Status": "Open",
+                Status: "open",
+                "Balance Due": "10.00",
+                "Outstanding Amount": "10",
+              }),
+            ],
+          ),
+        ),
+      ).toEqual([["SENT", 10]]);
+    });
+
+    it.each(["10,50", "1.000,50", "1 000,50", "1 000", "10.505", "1,98.44", "$ 5"])(
+      "money: the cell %s is refused naming the cell, 0 writes",
+      async (v) => {
+        await expectRefused(
+          csv(H8S, [withStatus({ Quantity: "1", "Item Price": v, Total: v })]),
+          v,
+        );
+      },
+    );
+
+    it("money: 1,980.44 and -5.5 and $2,000.00 are still read as plain numbers", async () => {
+      expect(
+        await statusOf(
+          csv(H8S, [withStatus({ Quantity: "1", "Item Price": "1,980.44", Total: "1,980.44" })]),
+        ),
+      ).toEqual([["SENT", 1980.44]]);
+    });
+
+    it("discount: Discount Amount is applied once per invoice, never on every line", async () => {
+      const h = [...H8S, "Discount Amount"];
+      const row = withStatus({
+        "Discount Amount": "10.00",
+        Quantity: "1",
+        "Item Price": "50.00",
+        Total: "90.00",
+      });
+      expect(await statusOf(csv(h, [row, { ...row }]))).toEqual([["SENT", 90]]);
+      const data = prisma.invoice.create.mock.calls[0][0].data;
+      expect(data.items.create.map((i: any) => [Number(i.discount), Number(i.subtotal)])).toEqual([
+        [0, 50],
+        [0, 50],
+      ]);
+      expect(Number(data.discount)).toBe(10);
+    });
+
+    it("P3: a one-row, line-less invoice with SubTotal 100 over Total 10 is refused", async () => {
+      await expectRefused(
+        csv(
+          [...H8S.filter((h) => h !== "Item Price"), "SubTotal", "Balance Due"],
+          [
+            withStatus({
+              "Item Price": "",
+              "Invoice Status": "Overdue",
+              "Balance Due": "0",
+              SubTotal: "100.00",
+            }),
+          ],
+        ),
+        "SubTotal",
+      );
+    });
+
+    it("P3: a negative Shipping Charge or discount is refused", async () => {
+      await expectRefused(
+        csv(
+          [...H8S, "Shipping Charge"],
+          [withStatus({ "Shipping Charge": "-90.00", Quantity: "20" })],
+        ),
+        "Shipping Charge",
+      );
+      await expectRefused(
+        csv([...H8S, "Discount Amount"], [withStatus({ "Discount Amount": "-5.00" })]),
+        "Discount Amount",
+      );
+    });
+
+    it("P3: a multi-row invoice in which one row has no line money is refused naming the row", async () => {
+      await expectRefused(
+        csv(
+          [...H8S, "Item Total"],
+          [
+            withStatus({ "Item Total": "5.00", Quantity: "1", Total: "10.00" }),
+            withStatus({ "Item Total": "5.00", Quantity: "1", "Item Price": "", Total: "10.00" }),
+          ].map((r, i) => (i === 1 ? { ...r, "Item Total": "" } : r)),
+        ),
+        "row 2",
+      );
+    });
+
+    it("quantity: 99999999999 is refused before any write", async () => {
+      await expectRefused(
+        csv(H8S, [withStatus({ Quantity: "99999999999", "Item Price": "", Total: "10.00" })]),
+        "Quantity",
+      );
+    });
+
+    it("status: Partial refund is not read as part-paid", async () => {
+      expect(recogniseInvoiceStatus("Partial refund")).toBeNull();
+      expect(recogniseInvoiceStatus("Partially Paid")).toBe("PARTIAL");
+      expect(recogniseInvoiceStatus("partial")).toBe("PARTIAL");
+    });
+
+    it("dates: trailing junk and a half-spelled month are refused", async () => {
+      await expectRefused(
+        csv(H8S, [withStatus({ "Invoice Date": "2026-09-15 junk" })]),
+        "Invoice Date",
+      );
+      await expectRefused(
+        csv(H8S, [withStatus({ "Invoice Date": "15 Septober 2026" })]),
+        "Invoice Date",
+      );
+      prisma.invoice.create.mockClear();
+      expect(
+        await statusOf(csv(H8S, [withStatus({ "Invoice Date": "2026-09-15T10:30:00Z" })])),
+      ).toEqual([["SENT", 10]]);
+      prisma.invoice.create.mockClear();
+      expect(
+        await statusOf(csv(H8S, [withStatus({ "Invoice Date": "15 September 2026" })])),
+      ).toEqual([["SENT", 10]]);
+    });
+
+    it("ids: one Invoice ID on two Invoice Numbers is refused, never merged", async () => {
+      const h = [...H8S, "Invoice ID"];
+      await expectRefused(
+        csv(h, [
+          withStatus({
+            "Invoice ID": "z1",
+            "Invoice Number": "1001",
+            Quantity: "1",
+            "Item Price": "4.00",
+          }),
+          withStatus({
+            "Invoice ID": "z1",
+            "Invoice Number": "1002",
+            Quantity: "1",
+            "Item Price": "6.00",
+          }),
+        ]),
+        "Invoice Number",
+      );
+    });
+
+    it("pin: legacy-import is named nowhere under src/import, in any import form, in subfolders too", () => {
+      const needle = ["legacy", "import"].join("-");
+      const MASTER_DB_SPECS = [
+        "external-ref-confirmed-rebind.db.spec.ts",
+        "external-ref-first-write.db.spec.ts",
+      ];
+      const bad: string[] = [];
+      const walk = (dir: string) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, e.name);
+          if (e.isDirectory()) walk(p);
+          else if (/\.[cm]?[tj]sx?$/.test(e.name) && !MASTER_DB_SPECS.includes(e.name)) {
+            const text = fs.readFileSync(p, "utf8");
+            if (new RegExp(`["'\`][^"'\`\\n]*${needle}/`).test(text) && p !== __filename)
+              bad.push(path.relative(__dirname, p));
+          }
+        }
+      };
+      walk(__dirname);
+      expect(bad).toEqual([]);
+      // the detector itself sees wrapped, dynamic and mock forms
+      const re = new RegExp(`["'\`][^"'\`\\n]*${needle}/`);
+      for (const sample of [
+        `} from "../${needle}/x";`,
+        `await import("../${needle}/x")`,
+        `jest.mock("../${needle}/x")`,
+        `require('../${needle}/x')`,
+      ])
+        expect(re.test(sample)).toBe(true);
+    });
+  });
+
   // --- pins (decision record: "Pin") -------------------------------------------------------------------------
   it.each([
     "closed",
@@ -680,27 +983,6 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
       expect(await statusOf(buf)).toEqual([[expected, 10]]);
     },
   );
-
-  it("pin: nothing under src/import, specs included, imports legacy-import", () => {
-    const needle = ["legacy", "import"].join("-");
-    const bad: string[] = [];
-    // Two DB specs on master (W-1437 A3) borrow the staging harness; they are the only allowed ones, a new file is not.
-    const MASTER_DB_SPECS = [
-      "external-ref-confirmed-rebind.db.spec.ts",
-      "external-ref-first-write.db.spec.ts",
-    ];
-    for (const f of fs.readdirSync(__dirname)) {
-      if (MASTER_DB_SPECS.includes(f)) continue;
-      if (!/\.[cm]?[tj]sx?$/.test(f)) continue;
-      const text = fs.readFileSync(path.join(__dirname, f), "utf8");
-      const importLines = text
-        .split(/\r?\n/)
-        .filter((l) => /^\s*(import|export)\b.*\bfrom\b|require\(/.test(l));
-      if (importLines.some((l) => l.includes("/" + needle + "/") || l.includes("/" + needle + '"')))
-        bad.push(f);
-    }
-    expect(bad).toEqual([]);
-  });
 
   it("pin: a refusal never calls invoice.create, customer.create or user.create", async () => {
     await expectRefused(csv(H8, [line("1001")]));

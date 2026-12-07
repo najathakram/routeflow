@@ -190,9 +190,9 @@ describe("ImportService — import robustness (F17)", () => {
       const data = (prisma.invoice.create.mock.calls[0][0] as any).data;
       const item = data.items.create[0];
       expect(item.unitPrice).toBe(1000);
-      expect(item.discount).toBe(1250.75);
-      expect(item.subtotal).toBe(1749.25); // 3 × 1000 − 1250.75
-      // "Discount Amount" doubles as the invoice-level discount fallback.
+      // round 7: Discount Amount is invoice-level, applied once on the invoice and never on a line
+      expect(item.discount).toBe(0);
+      expect(item.subtotal).toBe(3000); // 3 × 1000
       expect(data.discount).toBe(1250.75);
     });
 

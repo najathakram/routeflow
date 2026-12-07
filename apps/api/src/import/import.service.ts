@@ -139,6 +139,7 @@ import {
   importPaidAmount,
   invoiceGroupId,
   parseImportInvoiceDate,
+  parseImportQuantity,
   readInvoiceMoney,
   resolveImportStatus,
 } from "./invoice-import-preconditions";
@@ -1430,7 +1431,7 @@ export class ImportService {
       const itemsData: any[] = [];
       for (const row of invoiceRows) {
         const description = (row["Item Name"] || "").replace(/[\n\r]+/g, " ").trim() || "Item";
-        const qty = parseImportNumber(row["Quantity"] || "1") || 1;
+        const qty = parseImportQuantity(row["Quantity"]) ?? 1; // the same reader the check judges with
         if (qty <= 0) continue;
         const line = money.lines.get(row)!;
         const unitPrice = line.unitPrice;

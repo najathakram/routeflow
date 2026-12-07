@@ -6,7 +6,7 @@ import { parseStrictMoneyCell } from "./import-columns";
 // B1405 (panel 2026-12-07, option O5). The one place that says what the old invoice importer READS and when a file is
 // safe to post. importInvoices calls `checkInvoiceFile(rows)` straight after parsing and before any write, and the writer
 // uses the same helpers below (status, paid amount, line subtotal, date, grouping, money cells), so the check and the
-// write cannot drift. Pure: no Prisma, no Nest.
+// write cannot drift. No Nest and no database: only the Prisma enum, the pricing package and one money util.
 
 type Row = Record<string, string>;
 
@@ -20,34 +20,127 @@ export function invoiceGroupId(row: Row): string {
 /** A header as the importer matches it: trimmed, NBSP and other spaces as one space, any case. */
 export const normaliseHeader = (h: string): string => h.replace(/\s+/g, " ").trim().toLowerCase();
 
-const STATUS_HEADERS = new Set(["invoice status", "status"]);
-const PAYMENT_LOOKING = ["status", "balance", "paid", "outstanding"];
+/**
+ * The ONE list of columns the invoice importer reads (round 7). A header that is not on it refuses the file before any
+ * write: whatever else a file carries (a payment column under another name, a description, a currency) is never read, so
+ * it is never silently ignored. "Status" is the alias of "Invoice Status". The pin in the spec asserts this list equals
+ * the columns importInvoices and its helpers read.
+ */
+export const INVOICE_READ_COLUMNS: readonly string[] = [
+  "Invoice ID",
+  "Invoice Number",
+  "Customer Name",
+  "Company Name",
+  "Billing Address",
+  "Billing Street",
+  "Billing City",
+  "Billing State",
+  "Billing Code",
+  "Billing Phone",
+  "Notes",
+  "Terms & Conditions",
+  "Invoice Date",
+  "Due Date",
+  "Payment Date",
+  "Last Payment Date",
+  "Invoice Status",
+  "Status",
+  "Balance Due",
+  "Outstanding Amount",
+  "Item Name",
+  "Quantity",
+  "Item Price",
+  "Item Total",
+  "SKU",
+  "Total",
+  "SubTotal",
+  "Sub Total",
+  "Entity Discount Amount",
+  "Discount Amount",
+  "Shipping Charge",
+];
+
+const CANONICAL_BY_KEY = new Map(
+  INVOICE_READ_COLUMNS.map((c) => [normaliseHeader(c), c === "Status" ? "Invoice Status" : c]),
+);
+
+/** Columns that feed one field: their filled cells must agree on every row. */
+const SAME_FIELD: readonly (readonly [string, string])[] = [
+  ["Balance Due", "Outstanding Amount"],
+  ["SubTotal", "Sub Total"],
+];
+
+export interface ColumnConflict {
+  /** 1-based data row. */
+  row: number;
+  columns: [string, string];
+  values: [string, string];
+}
+
+const filledCell = (v: string | null | undefined): boolean => (v ?? "").trim() !== "";
+
+/** Do two filled cells say the same thing? Status words by meaning, numbers by value, anything else by text. */
+function cellsAgree(canonical: string, a: string, b: string): boolean {
+  const x = a.trim();
+  const y = b.trim();
+  if (canonical === "Invoice Status") {
+    const ra = recogniseInvoiceStatus(x);
+    const rb = recogniseInvoiceStatus(y);
+    return ra !== null && rb !== null ? ra === rb : x.toLowerCase() === y.toLowerCase();
+  }
+  const nx = Number(x.replace(/[$,\s]/g, ""));
+  const ny = Number(y.replace(/[$,\s]/g, ""));
+  if (x !== "" && y !== "" && Number.isFinite(nx) && Number.isFinite(ny))
+    return Math.abs(nx - ny) < 0.005;
+  return x.toLowerCase() === y.toLowerCase();
+}
 
 /**
- * The rows with the payment headers under their canonical names: "Invoice Status" / "Status" -> Invoice Status,
- * "Balance Due" and "Outstanding Amount" (each matched case-insensitively, NBSP and spacing ignored). Any other header
- * that looks like a payment column (status, balance, paid, outstanding) is returned in `unreadable`: it is never read.
+ * The rows with every read header under its canonical name (case, trim, NBSP and spacing ignored; "Status" is "Invoice
+ * Status"). `notRead` names every header that is NOT on INVOICE_READ_COLUMNS. `conflicts` lists each row where two
+ * columns that feed the same field are both filled and differ: the first non-blank cell never silently wins.
  */
-export function normaliseInvoiceRows(rows: readonly Row[]): { rows: Row[]; unreadable: string[] } {
-  const unreadable: string[] = [];
-  const out = rows.map((row) => {
+export function normaliseInvoiceRows(rows: readonly Row[]): {
+  rows: Row[];
+  notRead: string[];
+  conflicts: ColumnConflict[];
+} {
+  const notRead: string[] = [];
+  const conflicts: ColumnConflict[] = [];
+  const seen = new Set<string>();
+  const out = rows.map((row, i) => {
     const next: Row = {};
+    const source: Record<string, string> = {};
     for (const [key, value] of Object.entries(row)) {
-      const n = normaliseHeader(key);
-      let target = key;
-      if (STATUS_HEADERS.has(n)) target = "Invoice Status";
-      else if (n === "balance due") target = "Balance Due";
-      else if (n === "outstanding amount") target = "Outstanding Amount";
-      else if (PAYMENT_LOOKING.some((w) => n.includes(w))) {
-        if (!unreadable.includes(key.trim())) unreadable.push(key.trim());
+      const canonical = CANONICAL_BY_KEY.get(normaliseHeader(key));
+      if (canonical === undefined) {
+        const name = key.trim() || "(a column with no name)";
+        // a nameless header with nothing under it (a trailing comma) is not a column of data
+        if (!seen.has(name) && (key.trim() !== "" || filledCell(value))) {
+          seen.add(name);
+          notRead.push(name);
+        }
+        continue;
       }
-      // a canonical column keeps its first non-blank cell ("Invoice Status" before "Status")
-      if (target in next && (next[target] ?? "").trim() !== "") continue;
-      next[target] = value;
+      if (canonical in next && filledCell(next[canonical])) {
+        if (filledCell(value) && !cellsAgree(canonical, next[canonical]!, value))
+          conflicts.push({
+            row: i + 1,
+            columns: [source[canonical]!.trim(), key.trim()],
+            values: [next[canonical]!.trim(), value.trim()],
+          });
+        continue;
+      }
+      next[canonical] = value;
+      source[canonical] = key;
+    }
+    for (const [a, b] of SAME_FIELD) {
+      if (filledCell(next[a]) && filledCell(next[b]) && !cellsAgree(a, next[a]!, next[b]!))
+        conflicts.push({ row: i + 1, columns: [a, b], values: [next[a]!.trim(), next[b]!.trim()] });
     }
     return next;
   });
-  return { rows: out, unreadable };
+  return { rows: out, notRead, conflicts };
 }
 
 /** The ONE status recogniser. Null = a word the importer does not know (blank is the caller's case). */
@@ -56,7 +149,7 @@ export function recogniseInvoiceStatus(word: string | null | undefined): Invoice
   if (s === "closed" || s === "paid") return InvoiceStatus.PAID;
   if (s === "overdue") return InvoiceStatus.OVERDUE;
   if (s === "draft") return InvoiceStatus.DRAFT;
-  if (s.includes("partial")) return InvoiceStatus.PARTIAL;
+  if (s === "partial" || s === "partially paid") return InvoiceStatus.PARTIAL;
   if (s === "void" || s === "voided") return InvoiceStatus.VOID;
   if (s === "write off" || s === "write-off" || s === "written off" || s === "written-off")
     return InvoiceStatus.WRITTEN_OFF;
@@ -75,7 +168,12 @@ export type InvoiceMoney =
       balanceDue: number;
       lines: Map<Row, { unitPrice: number; discount: number; itemTotal: number | null }>;
     }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; row: Row; column: string; value: string };
+
+type BadCell = { reason: string; row: Row; column: string; value: string };
+
+/** A plain money number: optional "-", digits with optional "," groups of exactly 3, optional "." and 1-2 decimals; a "$" prefix is stripped. */
+const PLAIN_MONEY = /^(?:-?\$?|\$-)(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/;
 
 /**
  * #2190: read every money cell of one invoice group with the strict cell check shared with the
@@ -84,14 +182,18 @@ export type InvoiceMoney =
  * naming the column header as it was read. Negative values are legitimate on an invoice.
  */
 export function readInvoiceMoney(invoiceRows: Row[]): InvoiceMoney {
-  let reason: string | null = null;
+  let bad: BadCell | null = null;
   const read = (row: Row, headers: string[], absent: number): number => {
     for (const header of headers) {
       const raw = row[header];
       if (raw == null || String(raw).trim() === "") continue;
-      const r = parseStrictMoneyCell(String(raw), { allowNegative: true });
+      const text = String(raw).trim();
+      // round 7: "10,50", "1.000,50", "1 000" and "10.505" are not plain numbers; they refuse, never post a wrong amount
+      const r = PLAIN_MONEY.test(text)
+        ? parseStrictMoneyCell(text, { allowNegative: true })
+        : ({ ok: false, reason: "not a plain number" } as const);
       if (r.ok) return r.value;
-      reason ??= `${header}: ${r.reason}`;
+      bad ??= { reason: `${header}: ${r.reason}`, row, column: header, value: text };
       return absent;
     }
     return absent;
@@ -107,13 +209,14 @@ export function readInvoiceMoney(invoiceRows: Row[]): InvoiceMoney {
   for (const row of invoiceRows) {
     // W-924: an absent Item Total (null) is not a stated 0.00; only the absent cell falls back to qty x price.
     const itemTotal = read(row, ["Item Total"], NaN);
+    read(row, ["Discount Amount"], 0); // not a line value, but every row's cell must still be a plain number
     lines.set(row, {
       unitPrice: read(row, ["Item Price"], 0),
-      discount: read(row, ["Discount Amount"], 0),
+      discount: 0, // Discount Amount is invoice-level: applied once on the invoice, never on a line
       itemTotal: Number.isNaN(itemTotal) ? null : itemTotal,
     });
   }
-  if (reason) return { ok: false, reason };
+  if (bad) return { ok: false, ...(bad as BadCell) };
   return { ok: true, total, subtotal, discount, shippingFee, balanceDue, lines };
 }
 
@@ -150,6 +253,20 @@ export function importLineSubtotal(
   return roundMoney(line.itemTotal ?? qty * line.unitPrice - line.discount);
 }
 
+const MONTH_NAMES = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** UTC midnight of y-m-d, or null when that is not a real calendar day (2026-02-30). */
@@ -169,13 +286,17 @@ function calendarDay(y: number, m: number, d: number): Date | null {
 export function parseImportInvoiceDate(raw: string | null | undefined): Date | null {
   const v = (raw ?? "").trim();
   if (!v) return null;
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\S*)?$/.exec(v);
+  const iso =
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(
+      v,
+    );
   if (iso) return calendarDay(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v);
   if (us) return calendarDay(Number(us[3]), Number(us[1]), Number(us[2]));
   const dmy = /^(\d{1,2}) ([A-Za-z]{3,9}) (\d{4})$/.exec(v);
   if (dmy) {
-    const m = MONTHS.indexOf(dmy[2]!.slice(0, 3).toLowerCase()) + 1;
+    const word = dmy[2]!.toLowerCase();
+    const m = word.length === 3 ? MONTHS.indexOf(word) + 1 : MONTH_NAMES.indexOf(word) + 1;
     return m > 0 ? calendarDay(Number(dmy[3]), m, Number(dmy[1])) : null;
   }
   return null;
@@ -186,7 +307,7 @@ export function parseImportQuantity(raw: string | null | undefined): number | nu
   const v = (raw ?? "").trim();
   if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$|^\.\d+$/.test(v)) return null;
   const n = Number(v.replace(/,/g, ""));
-  return Number.isFinite(n) && n > 0 ? n : null;
+  return Number.isFinite(n) && n > 0 && n <= 9999999.999 ? n : null; // InvoiceItem.qty is Decimal(10,3)
 }
 
 // ---- the check -------------------------------------------------------------------------------------------------------
@@ -203,7 +324,11 @@ export type InvoiceProblemReason =
   | "QUANTITY_INVALID"
   | "DATE_INVALID"
   | "NUMBER_DIFFERENT_IDS"
-  | "COLUMN_UNREADABLE"
+  | "COLUMNS_NOT_READ"
+  | "COLUMNS_DISAGREE"
+  | "MONEY_INVALID"
+  | "NEGATIVE_ADJUSTMENT"
+  | "SUBTOTAL_EXCEEDS_TOTAL"
   | "LINES_UNREADABLE"
   | "TOTAL_NEGATIVE";
 
@@ -226,6 +351,7 @@ const cellOf = (row: Row, key: string): string => String(row[key] ?? "").trim();
 
 /** Every cell the importer reads from an invoice's FIRST row; a later row of the same invoice may not state another value. */
 const INVOICE_LEVEL = [
+  "Invoice Number",
   "Customer Name",
   "Company Name",
   "Invoice Date",
@@ -288,9 +414,27 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
     const firstN = members[0]!.n;
     if (!cellOf(first, "Customer Name") && !cellOf(first, "Company Name")) continue; // the writer skips it
     const money = readInvoiceMoney(invoiceRows);
-    if (!money.ok) continue; // the writer skips the whole invoice and reports the cell
     const add = (n: number, column: string, reason: InvoiceProblemReason, value?: string) =>
       out.push({ invoice, row: n, column, reason, ...(value ? { value } : {}) });
+    if (!money.ok) {
+      // round 7: a money cell that is not a plain number refuses the file, naming the cell
+      add(
+        members.find((m) => m.row === money.row)?.n ?? firstN,
+        money.column,
+        "MONEY_INVALID",
+        money.value,
+      );
+      continue;
+    }
+    // an invoice-level adjustment is never negative: it would widen the bound the lines are checked against
+    if (money.shippingFee < 0)
+      add(firstN, "Shipping Charge", "NEGATIVE_ADJUSTMENT", cellOf(first, "Shipping Charge"));
+    if (money.discount < 0) {
+      const col = filled(first["Entity Discount Amount"])
+        ? "Entity Discount Amount"
+        : "Discount Amount";
+      add(firstN, col, "NEGATIVE_ADJUSTMENT", cellOf(first, col));
+    }
 
     // P2 one invoice, one set of invoice-level values
     for (const m of members.slice(1)) {
@@ -331,11 +475,16 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
       }
     }
     // P3 the header covers its lines (a single-row, line-less invoice has nothing to compare, as on master)
-    const hasLineMoney = invoiceRows.some(
-      (r) => filled(r["Item Price"]) || filled(r["Item Total"]),
-    );
-    if (!hasLineMoney) {
-      if (invoiceRows.length > 1) add(firstN, "Item Price", "LINES_UNREADABLE");
+    const hasMoney = (r: Row) => filled(r["Item Price"]) || filled(r["Item Total"]);
+    const statedSub = filled(first["SubTotal"]) || filled(first["Sub Total"]);
+    const subCol = filled(first["SubTotal"]) ? "SubTotal" : "Sub Total";
+    if (invoiceRows.length > 1 && !invoiceRows.every(hasMoney)) {
+      // every row of a multi-row invoice must carry a line price we can read
+      for (const m of members) if (!hasMoney(m.row)) add(m.n, "Item Price", "LINES_UNREADABLE");
+    } else if (!invoiceRows.some(hasMoney)) {
+      // a single, line-less row: its SubTotal, when stated, still has to fit under the Total
+      if (statedSub && money.total - money.shippingFee + money.discount + 0.01 < money.subtotal)
+        add(firstN, subCol, "SUBTOTAL_EXCEEDS_TOTAL");
     } else {
       const subs = invoiceRows.map((r) => {
         const q = parseImportQuantity(r["Quantity"]) ?? 1;
@@ -344,9 +493,8 @@ export function findInvoiceProblems(rows: readonly Row[]): InvoiceProblem[] {
         return { subtotal: importLineSubtotal(q, line) };
       });
       const sum = sumInvoiceTotalsStrict(subs, { discountBase: "LEGACY_POST_TAX" }).subtotal;
-      const statedSub = filled(first["SubTotal"]) || filled(first["Sub Total"]);
       if (statedSub && Math.abs(sum - money.subtotal) > 0.01) {
-        add(firstN, filled(first["SubTotal"]) ? "SubTotal" : "Sub Total", "LINES_DIFFER_SUBTOTAL");
+        add(firstN, subCol, "LINES_DIFFER_SUBTOTAL");
       } else if (money.total - money.shippingFee + money.discount + 0.01 < sum) {
         add(firstN, "Total", "LINES_EXCEED_TOTAL");
       }
@@ -372,10 +520,16 @@ const SENTENCE: Record<InvoiceProblemReason, (p: InvoiceProblem) => string> = {
   TOTAL_MISSING: (p) => `Invoice ${p.invoice} has no Total`,
   QUANTITY_INVALID: (p) =>
     `Invoice ${p.invoice} has the Quantity "${p.value}" on row ${p.row}, which isn't a number above zero`,
-  COLUMN_UNREADABLE: (p) =>
-    `The column "${p.column}" looks like a payment column but can't be read`,
   LINES_UNREADABLE: (p) =>
-    `Invoice ${p.invoice} has several rows but no line prices we can read, so we can't check the lines add up to the total`,
+    `Invoice ${p.invoice} has no line price we can read on row ${p.row} (every row of a multi-row invoice needs an Item Price or Item Total), so we can't check the lines add up to the total`,
+  COLUMNS_NOT_READ: (p) => `This file has columns we don't read: ${p.column}`,
+  COLUMNS_DISAGREE: (p) =>
+    `Invoice ${p.invoice} gives two different answers on row ${p.row}: ${p.column} say ${p.value}`,
+  MONEY_INVALID: (p) =>
+    `Invoice ${p.invoice} has the amount "${p.value}" in ${p.column} on row ${p.row}, which isn't a plain number such as 1234.50 or 1,234.50`,
+  NEGATIVE_ADJUSTMENT: (p) =>
+    `Invoice ${p.invoice} has a negative ${p.column} ("${p.value}"), which can't be imported`,
+  SUBTOTAL_EXCEEDS_TOTAL: (p) => `Invoice ${p.invoice}'s ${p.column} is more than its Total allows`,
   TOTAL_NEGATIVE: (p) =>
     `Invoice ${p.invoice} has a negative Total, and credits can't be imported here`,
   NUMBER_DIFFERENT_IDS: (p) =>
@@ -398,8 +552,12 @@ const REMEDY: Record<InvoiceProblemReason, string> = {
   QUANTITY_INVALID: "Fix the Quantity (or leave it blank for 1), then upload the file again.",
   DATE_INVALID:
     "Use a date such as 2026-09-15, 09/15/2026 or 15 Sep 2026 for the Invoice Date, then upload the file again.",
-  COLUMN_UNREADABLE:
-    "Name it Invoice Status, Balance Due or Outstanding Amount, or remove it, then upload the file again.",
+  COLUMNS_NOT_READ: "Remove them and import again.",
+  COLUMNS_DISAGREE:
+    "Make the two columns say the same thing on that row, then upload the file again.",
+  MONEY_INVALID: "Write the amount as a plain number, such as 1234.50, then upload the file again.",
+  NEGATIVE_ADJUSTMENT: "Remove the minus sign, then upload the file again.",
+  SUBTOTAL_EXCEEDS_TOTAL: "Fix the SubTotal or the Total, then upload the file again.",
   LINES_UNREADABLE:
     "Name the line columns Item Name, Quantity, Item Price and Item Total, then upload the file again.",
   TOTAL_NEGATIVE: "Remove the invoice or fix its Total, then upload the file again.",
@@ -431,18 +589,26 @@ export function checkInvoiceFile(rawRows: readonly Row[]): {
   rows: Row[];
   refusal: InvoiceFileRefusal | null;
 } {
-  const { rows, unreadable } = normaliseInvoiceRows(rawRows);
-  if (unreadable.length > 0) {
-    const problems: InvoiceProblem[] = unreadable.map((column) => ({
+  const { rows, notRead, conflicts } = normaliseInvoiceRows(rawRows);
+  if (notRead.length > 0) {
+    // an unread column refuses the file on its own: nothing else about the rows is judged
+    const problems: InvoiceProblem[] = notRead.map((column) => ({
       invoice: "",
       row: 0,
       column,
-      reason: "COLUMN_UNREADABLE",
+      reason: "COLUMNS_NOT_READ",
     }));
-    const message = `Nothing was imported. ${SENTENCE.COLUMN_UNREADABLE(problems[0]!)}. ${REMEDY.COLUMN_UNREADABLE}`;
+    const message = `This file has columns we don't read: ${notRead.join(", ")}. Remove them and import again.`;
     return { rows, refusal: { message, problems: problems.slice(0, MAX_PROBLEMS) } };
   }
-  const all = findInvoiceProblems(rows);
+  const all: InvoiceProblem[] = conflicts.map((c) => ({
+    invoice: invoiceGroupId(rows[c.row - 1]!),
+    row: c.row,
+    column: `${c.columns[0]} and ${c.columns[1]}`,
+    reason: "COLUMNS_DISAGREE" as const,
+    value: `"${c.values[0]}" and "${c.values[1]}"`,
+  }));
+  all.push(...findInvoiceProblems(rows));
   if (all.length === 0) return { rows, refusal: null };
   return {
     rows,
