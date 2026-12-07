@@ -121,3 +121,40 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     expect(input.issues.some((i: any) => i.code === STAGE_ISSUE_CODES.FILE_ENCODING)).toBe(false);
   });
 });
+
+describe("W-1437 PR-1 (B1577): one stray byte in a UTF-8 file", () => {
+  const dash = "—";
+  const head = SAMPLE_HEADERS.map(csvCell).join(",") + "\r\n";
+  const body = (customer: Buffer) =>
+    Buffer.concat([
+      Buffer.from(head, "utf8"),
+      Buffer.from('enc-2,"', "utf8"),
+      customer,
+      Buffer.from(`",1/5/2025,"Widget ${dash} large",Acme Widget,2,5.00,10.00,\r\n`, "utf8"),
+    ]);
+  const withByte = (b: number) =>
+    body(Buffer.concat([Buffer.from("Acme"), Buffer.from([b]), Buffer.from("Foods")]));
+
+  it("one stray 0xA0 in a UTF-8 body is repaired per byte", async () => {
+    const h = harness(withByte(0xa0));
+    expect((await h.run()).failedFiles).toBe(0);
+    const input = h.stageFile.mock.calls[0]![0] as any;
+    expect(input.documents[0].customerKey).toBe("Acme Foods");
+    expect(JSON.stringify(input.documents)).toContain(dash);
+    expect(input.issues.some((i: any) => i.code === STAGE_ISSUE_CODES.FILE_ENCODING)).toBe(false);
+    expect(input.issues.filter((i: any) => i.code === "STRAY_BYTE_REPAIRED")).toEqual([
+      expect.objectContaining({ severity: "WARNING", physicalLine: 2 }),
+    ]);
+  });
+
+  it("any other stray byte in a UTF-8 multibyte file refuses, naming the line", async () => {
+    const h = harness(withByte(0xe9));
+    expect((await h.run()).failedFiles).toBe(1);
+    const calls = h.stageFile.mock.calls.map((c) => c[0] as any);
+    expect(calls[0].documents).toEqual([]);
+    expect(calls[0].issues[0]).toMatchObject({
+      code: STAGE_ISSUE_CODES.FILE_REFUSED,
+      physicalLine: 2,
+    });
+  });
+});

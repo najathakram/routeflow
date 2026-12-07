@@ -21,6 +21,19 @@ const ABC = [
 ];
 
 describe("IF-3a open items: read", () => {
+  it("reads a Windows-1252 open-items file with a FILE_ENCODING warning", async () => {
+    const text = [HEADERS, ["Café Acme", "2001", "9/15/2026", "10/15/2026", "12.50", ""]]
+      .map((r) => r.map(csvCell).join(","))
+      .join("\r\n");
+    const r = await readOpenItems(Buffer.from(text, "latin1"), { cutoverDate: "2026-11-30" });
+    expect(r.items.map((i) => [i.customer, i.number, i.balance])).toEqual([
+      ["Café Acme", "2001", 12.5],
+    ]);
+    expect(r.issues.filter((i) => i.code === "FILE_ENCODING")).toEqual([
+      expect.objectContaining({ severity: "WARNING" }),
+    ]);
+  });
+
   it("A has 1001 and 1002, B has credit CM-7: two INVOICE rows and one CREDIT_MEMO, each date as written", async () => {
     const r = await read(ABC);
     expect(r.items.map((i) => [i.customer, i.number, i.docDate, i.dueDate, i.balance])).toEqual([
