@@ -24,6 +24,7 @@ import { StageJobService } from "./stage-job.service";
 import { summarizeBatchFiles } from "./stage-summary";
 import { STAGE_ISSUE_CODES, type FileSummary } from "./stage-types";
 import { dateOnly } from "./stage-rows";
+import type { DateOrder } from "../parse/parse-date";
 import { issueCsvHeaderLine, issueCsvLine } from "./issues-csv";
 import {
   deleteStagedRowsGuarded,
@@ -170,6 +171,28 @@ export class LegacyBatchService {
     };
   }
 
+  /**
+   * SA-1338 guard 3, the one copy: no other live batch of this tenant holds a file with this SHA-256. The caller holds
+   * the per-(tenant, sha) advisory lock in the same transaction. `exceptBatchId` is the batch asking (a restart).
+   */
+  private async assertNoLiveHolder(tx: any, sha: string, exceptBatchId?: string): Promise<void> {
+    const held = await tx.legacyImportFile.findFirst({
+      where: {
+        fileSha256: sha,
+        batch: { status: { notIn: dead } },
+        ...(exceptBatchId ? { batchId: { not: exceptBatchId } } : {}),
+      },
+      select: { batchId: true },
+    });
+    if (held) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.LEGACY_IMPORT_DUPLICATE_FILE,
+        message: "This file is already in a current import. Remove that import first.",
+        batchId: held.batchId,
+      });
+    }
+  }
+
   /** Adds an uploaded file (already on disk) to an UPLOADED batch. Refuses a live duplicate by SHA-256 (guard 3). */
   async addFile(
     batchId: string,
@@ -201,17 +224,7 @@ export class LegacyBatchService {
       if (held0.count !== 1) {
         throw wrongState("Files can only be added before the import is started.");
       }
-      const held = await tx.legacyImportFile.findFirst({
-        where: { fileSha256: sha, batch: { status: { notIn: dead } } },
-        select: { batchId: true },
-      });
-      if (held) {
-        throw new ConflictException({
-          code: API_ERROR_CODES.LEGACY_IMPORT_DUPLICATE_FILE,
-          message: "This file is already in a current import. Remove that import first.",
-          batchId: held.batchId,
-        });
-      }
+      await this.assertNoLiveHolder(tx, sha);
       const count = await tx.legacyImportFile.count({ where: { batchId } });
       if (count >= MAX_FILES_PER_BATCH) {
         throw new BadRequestException({
@@ -244,33 +257,71 @@ export class LegacyBatchService {
     return { fileId };
   }
 
+  /** True when the batch failed with a date-order question among its issues and no file was refused. */
+  private async blockedForDateOrder(batchId: string): Promise<boolean> {
+    const rows = await this.prisma.forTenant().legacyImportIssue.findMany({
+      where: {
+        batchId,
+        code: { in: ["DATE_ORDER", STAGE_ISSUE_CODES.FILE_REFUSED] },
+      },
+      select: { code: true },
+    });
+    return (
+      rows.some((r: { code: string }) => r.code === "DATE_ORDER") &&
+      !rows.some((r: { code: string }) => r.code === STAGE_ISSUE_CODES.FILE_REFUSED)
+    );
+  }
+
   /** UPLOADED -> PARSING by compare-and-set, then the job is queued with the one-time token. */
-  async start(batchId: string): Promise<{ batchId: string; status: string }> {
+  async start(
+    batchId: string,
+    dateOrder?: DateOrder,
+  ): Promise<{ batchId: string; status: string }> {
     const tenantId = this.requireTenant();
     const batch = await this.batchOrThrow(batchId);
-    if (batch.status !== "UPLOADED") throw wrongState("This import was already started.");
-    const files = await this.prisma.forTenant().legacyImportFile.count({ where: { batchId } });
-    if (files === 0) {
+    // A batch blocked only for date order is answered by a start that carries the chosen order (R-2570).
+    const from =
+      batch.status === "UPLOADED"
+        ? "UPLOADED"
+        : batch.status === "FAILED" && dateOrder && (await this.blockedForDateOrder(batchId))
+          ? "FAILED"
+          : null;
+    if (!from) throw wrongState("This import was already started.");
+    const shas = [
+      ...new Set(
+        (
+          await this.prisma
+            .forTenant()
+            .legacyImportFile.findMany({ where: { batchId }, select: { fileSha256: true } })
+        ).map((f: { fileSha256: string }) => f.fileSha256),
+      ),
+    ].sort();
+    if (shas.length === 0) {
       throw new BadRequestException({
         code: API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
         message: "Add a file before starting.",
       });
     }
     const token = newJobToken();
-    const claimed = await this.prisma.tenantTransaction<{ count: number }>((tx: any) =>
-      tx.legacyImportBatch.updateMany({
-        where: { id: batchId, status: "UPLOADED" },
+    // Every start, first or restart, takes the per-(tenant, sha) locks in sorted order and runs guard 3 in the same
+    // transaction as the claim, so a restart can never make two live batches hold one file.
+    const claimed = await this.prisma.tenantTransaction<{ count: number }>(async (tx: any) => {
+      for (const sha of shas)
+        await advisoryXactLock(tx, "legacy-import-file", `${tenantId}:${sha}`);
+      for (const sha of shas) await this.assertNoLiveHolder(tx, sha, batchId);
+      return tx.legacyImportBatch.updateMany({
+        where: { id: batchId, status: from },
         data: { status: "PARSING", progress: 0, jobTokenHash: hashJobToken(token) },
-      }),
-    );
+      });
+    });
     if (claimed.count !== 1) throw wrongState("This import was already started.");
     try {
-      await this.jobs.enqueue({ tenantId, batchId, token });
+      await this.jobs.enqueue({ tenantId, batchId, token, ...(dateOrder ? { dateOrder } : {}) });
     } catch (e) {
       await this.prisma.tenantTransaction((tx: any) =>
         tx.legacyImportBatch.updateMany({
           where: { id: batchId, status: "PARSING" },
-          data: { status: "UPLOADED", jobTokenHash: null },
+          data: { status: from, jobTokenHash: null },
         }),
       );
       throw e;

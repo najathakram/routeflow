@@ -82,7 +82,7 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     h.as(T, () =>
       svc.upload(
         "acme-user",
-        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source },
+        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source, dateOrder: "MDY" },
         {
           bytes: csv(rows),
           fileName: "acme-open-items.csv",
@@ -97,6 +97,45 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
   const issues = (batchId: string) =>
     h.prisma.legacyImportIssue.findMany({ where: { batchId }, orderBy: { physicalLine: "asc" } });
   const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+  it("a contradicting file carries the conflict code, not the ask code (R-2577 B2)", async () => {
+    const T = await tenant("dc");
+    await expect(
+      h.as(T, () =>
+        svc.upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30" },
+          {
+            bytes: csv([
+              ["Acme Foods", "5101", "25/03/2026", "", "10.00", ""],
+              ["Acme Foods", "5102", "03/25/2026", "", "10.00", ""],
+            ]),
+            fileName: "a.csv",
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "LEGACY_IMPORT_DATE_CONFLICT" }),
+    });
+  });
+
+  it("a date-order block carries its own code, not the generic invalid-file code (R-2571 N2)", async () => {
+    const T = await tenant("do");
+    await expect(
+      h.as(T, () =>
+        svc.upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30" },
+          {
+            bytes: csv([["Acme Foods", "5001", "01/02/2026", "", "10.00", ""]]),
+            fileName: "a.csv",
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "LEGACY_IMPORT_DATE_ORDER" }),
+    });
+  });
 
   it("A has 1001 and 1002, B has credit CM-7 of 40.00, C has nothing: 2 INVOICE rows, 1 CREDIT_MEMO, reconciled", async () => {
     const T = await tenant("abc");

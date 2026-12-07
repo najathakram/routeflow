@@ -22,7 +22,7 @@ const csvText = (rows: string[][]) =>
   [SAMPLE_HEADERS.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))].join(
     "\r\n",
   ) + "\r\n";
-const rows = [acmeRow("enc-1", "Café Acme’s", "1/5/2025", "Widget", "2", "5.00", "10.00")];
+const rows = [acmeRow("enc-1", "Café Acme’s", "1/15/2025", "Widget", "2", "5.00", "10.00")];
 
 function harness(bytes: Buffer) {
   const stageFile = jest.fn(async (input: any) => ({
@@ -130,7 +130,7 @@ describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing gue
     Buffer.concat([
       Buffer.from(`${id},"`),
       Buffer.from(customer),
-      Buffer.from(`",1/5/2025,"`),
+      Buffer.from(`",1/15/2025,"`),
       Buffer.from(item),
       Buffer.from(`",Acme Widget,2,5.00,10.00,\r\n`),
     ]);
