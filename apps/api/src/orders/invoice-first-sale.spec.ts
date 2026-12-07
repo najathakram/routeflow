@@ -11,6 +11,7 @@ jest.mock("./delivered-stamp", () => ({
   markSaleDelivered: jest.fn(async () => undefined),
 }));
 
+import { ConflictException } from "@nestjs/common";
 import { withAdvisoryLock } from "../common/db-locks";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { markSaleDelivered } from "./delivered-stamp";
@@ -30,6 +31,8 @@ function fake(
     invoiceStatus?: string;
     own?: Array<Record<string, unknown>>;
     orderDate?: Date;
+    /** invoice id -> soldAt of its regulated SALE ledger row (W-1806: an invoice holding one is not restamped) */
+    saleRows?: Record<string, Date>;
   } = {},
 ) {
   const order =
@@ -46,14 +49,25 @@ function fake(
       (r) => !args?.where?.status?.notIn?.includes(String(r.status ?? "DRAFT")),
     ),
   );
+  // honours the where like the database does: the SALE rows of the invoices asked about
+  const ledgerFindMany = jest.fn(
+    async (args?: { where?: { invoiceId?: { in?: string[] }; entryType?: string } }) =>
+      Object.entries(opts.saleRows ?? {})
+        .filter(
+          ([id]) => args?.where?.invoiceId?.in?.includes(id) && args.where.entryType === "SALE",
+        )
+        .map(([invoiceId, soldAt]) => ({ invoiceId, soldAt })),
+  );
   const orders = {
     invoiceFindMany,
+    ledgerFindMany,
     featureConfig: { getEffectiveMode: async () => (opts.led === false ? "off" : "on") },
     prisma: {
       getTenantId: () => "t1",
       forTenant: () => ({
         order: { findFirst: jest.fn(async () => order) },
         invoice: { findMany: invoiceFindMany },
+        regulatedSalesLedger: { findMany: ledgerFindMany },
       }),
     },
     createSale: jest.fn(async (dto: unknown, _user?: unknown, _sale?: unknown) => {
@@ -306,17 +320,68 @@ describe("finalizeInvoiceFirstSale", () => {
       expect(o.invoicesService.update).not.toHaveBeenCalled();
     });
 
-    it("a due date the clerk typed (no label) is kept as typed; only the issue date moves", async () => {
+    it("a due date the clerk typed (no label) keeps its typed gap from the issue day (R-2514 item 2)", async () => {
       clockAt("2026-12-27T15:00:00Z");
+      // typed due 8 days after the day the draft was saved: finalized 20 days later it must still be 8 days after the issue
       const o = fake({
-        own: [draft({ paymentTermsLabel: null, dueDate: new Date("2027-02-01T00:00:00Z") })],
+        own: [draft({ paymentTermsLabel: null, dueDate: new Date("2026-12-15T00:00:00Z") })],
       });
       await finalizeInvoiceFirstSale(o as never, user, "k1");
       expect(o.invoicesService.update).toHaveBeenCalledWith(
         "inv-1",
-        expect.objectContaining({ issueDate: "2026-12-27", dueDate: "2027-02-01" }),
+        expect.objectContaining({ issueDate: "2026-12-27", dueDate: "2027-01-04" }),
         user,
       );
+    });
+
+    it("a typed deposit due date keeps its gap too (R-2513 minor 5)", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({
+        own: [draft({ depositDueDate: new Date("2026-12-10T00:00:00Z") })], // 3 days after the saved day
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(o.invoicesService.update).toHaveBeenCalledWith(
+        "inv-1",
+        expect.objectContaining({ depositDueDate: "2026-12-30" }),
+        user,
+      );
+    });
+
+    it("W-1806 item 1: a draft holding regulated SALE rows is not restamped (issue date == ledger soldAt); its non-regulated sibling is", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({
+        own: [
+          draft({ id: "reg", createdAt: new Date(1) }),
+          draft({ id: "std", createdAt: new Date(2) }),
+        ],
+        saleRows: { reg: saved }, // the excise row was booked on the draft day (invoices.service.ts:1227)
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      const patches = new Map(
+        (o.invoicesService.update as jest.Mock).mock.calls.map((c) => [c[0], c[1]]),
+      );
+      const issueDayOf = (id: string) => patches.get(id)?.issueDate ?? "2026-12-07"; // no patch: still the saved day
+      expect(issueDayOf("reg")).toBe("2026-12-07"); // = the ledger's soldAt day
+      expect(issueDayOf("std")).toBe("2026-12-27");
+      expect([...patches.keys()]).toEqual(["std"]);
+      expect(o.ledgerFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ invoiceId: { in: ["reg", "std"] }, entryType: "SALE" }),
+        }),
+      );
+    });
+
+    it("W-1806 item 4: a failure of the restamp carries the order (R-2513 minor 3)", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({ own: [draft()] });
+      (o.invoicesService.update as jest.Mock).mockRejectedValueOnce(
+        new ConflictException({ code: "INVOICE_CHANGED", message: "stale" }),
+      );
+      await expect(finalizeInvoiceFirstSale(o as never, user, "k1")).rejects.toMatchObject({
+        status: 409,
+        response: { code: "INVOICE_CHANGED", orderId: "o1" },
+      });
+      expect(o.invoicesService.createInvoiceFromOrder).not.toHaveBeenCalled();
     });
 
     it("a deposit due on the old issue day moves with it", async () => {
@@ -362,13 +427,18 @@ describe("finalizeInvoiceFirstSale", () => {
       );
     });
 
-    it("equal createdAt: the lower id is the terms source", async () => {
+    it("equal createdAt: the lower invoice NUMBER is the terms source, whatever the (random) ids say", async () => {
       clockAt("2026-12-27T15:00:00Z");
       const same = new Date(5);
       const o = fake({
         own: [
-          draft({ id: "b", paymentTermsLabel: "Net 60", createdAt: same }),
-          draft({ id: "a", paymentTermsLabel: "Net 7", createdAt: same }),
+          draft({
+            id: "a",
+            invoiceNumber: "INV-9-R1",
+            paymentTermsLabel: "Net 60",
+            createdAt: same,
+          }),
+          draft({ id: "b", invoiceNumber: "INV-9", paymentTermsLabel: "Net 7", createdAt: same }),
         ],
       });
       await finalizeInvoiceFirstSale(o as never, user, "k1");

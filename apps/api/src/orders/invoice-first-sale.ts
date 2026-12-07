@@ -91,6 +91,35 @@ export async function draftInvoiceFirstSale(
   );
 }
 
+/**
+ * W-1806: a draft saved days ago must not go out dated the day it was saved, so each still-DRAFT invoice is restamped onto
+ * `issueDay` before the send. NOT an invoice that already holds a regulated SALE row: the excise ledger booked it with
+ * `soldAt` = its issue date (invoices.service.ts:1227, writeSaleEntries) and the ledger is append-only (no function
+ * re-dates a row), so moving only the invoice would leave its date and its ledger row on different days. Those drafts keep
+ * the dates they were saved with, exactly as on master; which date a re-dated regulated invoice should file under is a
+ * separate ruling (see the PR body). The ledger is read only when something would move.
+ */
+async function restampDrafts(
+  orders: OrdersService,
+  db: ReturnType<OrdersService["prisma"]["forTenant"]>,
+  user: JwtPayload,
+  own: ReadonlyArray<Parameters<typeof restampPatch>[0] & { id: string }>,
+  issueDay: Date,
+): Promise<void> {
+  const patches = own.flatMap((row) => {
+    const patch = restampPatch(row, issueDay);
+    return patch ? [{ id: row.id, patch }] : [];
+  });
+  if (patches.length === 0) return;
+  const held: Array<{ invoiceId: string | null }> = await db.regulatedSalesLedger.findMany({
+    where: { invoiceId: { in: patches.map((p) => p.id) }, entryType: "SALE" },
+    select: { invoiceId: true },
+  });
+  const regulated = new Set(held.map((r) => r.invoiceId));
+  for (const { id, patch } of patches)
+    if (!regulated.has(id)) await orders.invoicesService.update(id, patch, user);
+}
+
 /** Finalize the draft sale stored under `key`: promote (stock), deliver now, send. Returns the primary invoice. */
 export async function finalizeInvoiceFirstSale(
   orders: OrdersService,
@@ -126,6 +155,7 @@ export async function finalizeInvoiceFirstSale(
         where: { orderId: order.id, status: { notIn: DEAD_INVOICE_STATUSES } },
         select: {
           id: true,
+          invoiceNumber: true,
           status: true,
           terms: true,
           paymentTermsLabel: true,
@@ -142,19 +172,20 @@ export async function finalizeInvoiceFirstSale(
       await tenantTimeZone(orders.prisma, { tenantId }),
       now,
     );
-    for (const row of own) {
-      const patch = restampPatch(row, issueDay); // a draft saved days ago must not go out dated the day it was saved
-      if (patch) await orders.invoicesService.update(row.id, patch, user);
-    }
+    // The restamp and the build are ONE step that can fail after the order is committed: a failure of either carries the
+    // order, so the till opens it instead of retrying into a duplicate sale (R-2513 minor 3, row 466).
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
-      // returns the existing ones; builds one a crash left out
-      orders.invoicesService.createInvoiceFromOrder(
-        order.id,
-        undefined,
-        draftTermsOverrides(own, issueDay),
-        now,
-      ),
+      (async () => {
+        await restampDrafts(orders, db, user, own, issueDay);
+        // returns the existing ones; builds one a crash left out
+        return orders.invoicesService.createInvoiceFromOrder(
+          order.id,
+          undefined,
+          draftTermsOverrides(own, issueDay),
+          now,
+        );
+      })(),
     );
     let primary: unknown = null;
     for (const inv of oldestFirst(
