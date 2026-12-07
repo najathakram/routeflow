@@ -102,6 +102,28 @@ export const EXPECTED_FKS: readonly ExpectedFk[] = [
     refCols: "id",
     onDelete: "RESTRICT",
   },
+  // W-1437 PR-8: three plain SET NULL batch pointers (provenance and issue holder), added after the nine.
+  {
+    table: "LegacySalesDocument",
+    cols: "openingBatchId",
+    refTable: "LegacyImportBatch",
+    refCols: "id",
+    onDelete: "SET NULL",
+  },
+  {
+    table: "LegacySalesLine",
+    cols: "batchId",
+    refTable: "LegacyImportBatch",
+    refCols: "id",
+    onDelete: "SET NULL",
+  },
+  {
+    table: "LegacyImportIssue",
+    cols: "heldByBatchId",
+    refTable: "LegacyImportBatch",
+    refCols: "id",
+    onDelete: "SET NULL",
+  },
 ];
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
