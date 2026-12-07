@@ -33,8 +33,10 @@ import {
   agingBucketOf,
   roundMoney,
   summarizeReceivables,
+  sumMoney,
   type AgingBucket,
 } from "@routeflow/pricing";
+import type { ArAgingColumnWire, ArAgingCustomerRowWire } from "@routeflow/types";
 import { buildRefundHistory, voidDatedIn } from "./refund-history";
 import {
   readReceivables,
@@ -1643,6 +1645,14 @@ export class BookkeepingService implements OnModuleInit {
       b3: `days${interval * 2 + 1}_${interval * 3}`,
       b4: `days${interval * 3}plus`,
     };
+    // W-1503 R2w: the columns, built beside the keys (day bounds of `agingBucketOf`), so no client rebuilds the ladder.
+    const columns: ArAgingColumnWire[] = [
+      { key: keyOf.current, fromDay: 0, toDay: 0 },
+      { key: keyOf.b1, fromDay: 1, toDay: interval },
+      { key: keyOf.b2, fromDay: interval + 1, toDay: interval * 2 },
+      { key: keyOf.b3, fromDay: interval * 2 + 1, toDay: interval * 3 },
+      { key: keyOf.b4, fromDay: interval * 3 + 1, toDay: null },
+    ];
     const buckets: Record<string, any[]> = {};
     const totals: Record<string, number> = {};
     for (const b of AGING_BUCKETS) {
@@ -1696,11 +1706,9 @@ export class BookkeepingService implements OnModuleInit {
 
     // W-1503 R2w: the Summary's per-customer rows come from the reader (`byCustomerBucket`, `byCustomer`), so no client
     // sums invoice balances. The deposit marker is a flag on the rows, never an amount.
-    const depositCustomers = new Set(
-      rows.filter((r) => r.kind === "OWED" && r.depositOverdue).map((r) => r.customerId),
-    );
-    const customerRows = Object.entries(summary.byCustomerBucket).map(
-      ([customerId, perBucket]) => ({
+    const depositCustomers = new Set(rows.filter((r) => r.depositOverdue).map((r) => r.customerId));
+    const customerRows: ArAgingCustomerRowWire[] = Object.entries(summary.byCustomerBucket)
+      .map(([customerId, perBucket]) => ({
         customerId,
         businessName: names.get(customerId) ?? "",
         buckets: Object.fromEntries(
@@ -1711,8 +1719,8 @@ export class BookkeepingService implements OnModuleInit {
         ),
         owed: summary.byCustomer[customerId]?.owed ?? 0,
         depositOverdue: depositCustomers.has(customerId),
-      }),
-    );
+      }))
+      .sort((a, b) => b.owed - a.owed || a.businessName.localeCompare(b.businessName));
 
     // #1529: `depositOverdue` is its own top-level key, never a `totals` key (totals stay the owed buckets, the finance
     // dashboard's aging to the cent). SA-1026: the To collect column, per customer (staff only).
@@ -1726,6 +1734,7 @@ export class BookkeepingService implements OnModuleInit {
       deliveredInvoices,
       byCustomer: summary.byCustomer,
       customerRows,
+      columns,
     };
   }
 
@@ -1900,7 +1909,11 @@ export class BookkeepingService implements OnModuleInit {
       else cust.indicator = "\u2014";
     }
 
-    return { data: Object.values(byCustomer).sort((a, b) => b.balance - a.balance) };
+    // W-1503 R2w: the footer's figures, summed by the reader (pricing), never in the browser.
+    return {
+      data: Object.values(byCustomer).sort((a, b) => b.balance - a.balance),
+      totals: { balance: receivables.summary.openBalance, overdue: receivables.summary.overdue },
+    };
   }
 
   async getInvoiceDetailsReport(from?: string, to?: string, status?: string, customerId?: string) {
@@ -2294,7 +2307,14 @@ export class BookkeepingService implements OnModuleInit {
       toCollect: toCollectState(r), // SA-1026: staff only
     }));
 
-    return { data };
+    // W-1503 R2w: the footer's figures for the rows shown (window and customer filter applied), summed in cents.
+    return {
+      data,
+      totals: {
+        amount: sumMoney(data.map((d) => d.amount)),
+        balance: sumMoney(data.map((d) => d.balance)),
+      },
+    };
   }
 
   // ── Estimate Details Report ──

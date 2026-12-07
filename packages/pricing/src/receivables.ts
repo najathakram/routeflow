@@ -77,6 +77,11 @@ interface CentsTotals {
   delivered: number;
 }
 
+/** W-1503 R2w: a list of money figures summed in integer cents (0.10 + 0.20 is exactly 0.30). For report footers. */
+export function sumMoney(values: readonly number[]): number {
+  return fromCents(values.reduce((cents, v) => cents + Math.round(roundMoney(v) * 100), 0));
+}
+
 const zero = (): CentsTotals => ({ owed: 0, overdue: 0, delivered: 0 });
 
 function toTotals(c: CentsTotals): ReceivablesTotals {

@@ -1,4 +1,4 @@
-import type { ArAgingCustomerRowWire } from "./api/finance";
+import type { ArAgingColumnWire, ArAgingCustomerRowWire } from "@routeflow/types";
 
 export interface ArAgingCustomerRow {
   name: string;
@@ -28,6 +28,30 @@ export function agingCustomerRows(
     };
   }
   return out;
+}
+
+/** W-1503 R2w: a column's header from the server's day bounds ("Current", "1–30 days", "91+ days"). */
+export function agingColumnLabel(c: ArAgingColumnWire): string {
+  if (c.fromDay === 0 && c.toDay === 0) return "Current";
+  return c.toDay === null ? `${c.fromDay}+ days` : `${c.fromDay}–${c.toDay} days`;
+}
+
+/**
+ * The ruling's caption under the interval buttons (SA-1551 R2w section 2).
+ */
+export function agingCaption(intervalDays: number): string {
+  return `Grouped by ${intervalDays} days. Totals match the dashboard.`;
+}
+
+/** The delivered, not yet invoiced line (SA-1164), or null when there is none. Its own line, never in the total. */
+export function deliveredLine(
+  amount: number | undefined | null,
+  count: number | undefined,
+  fmt: (n: number) => string,
+): string | null {
+  if (!amount || amount <= 0) return null;
+  const n = count ?? 0;
+  return `Delivered, not yet invoiced: ${fmt(amount)}${n > 0 ? ` on ${n} ${n === 1 ? "invoice" : "invoices"}` : ""} (not in the total)`;
 }
 
 /**

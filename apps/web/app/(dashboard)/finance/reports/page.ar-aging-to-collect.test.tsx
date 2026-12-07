@@ -7,6 +7,7 @@ import FinanceReportsPage from "./page";
  * invoices, as the server computed it with the one rule. The buckets and totals are unchanged.
  */
 let mockAging: Record<string, unknown>;
+let mockDetailsTotals: { amount: number; balance: number } | undefined;
 let mockSearch = "report=ar-aging";
 let mockDetails: Record<string, unknown>[] = [];
 jest.mock("next/navigation", () => ({
@@ -22,7 +23,7 @@ jest.mock("@/lib/api/addons", () => ({
 jest.mock("@/lib/api/finance", () => ({
   ...jest.requireActual("@/lib/api/finance"),
   useArAgingDetails: () => ({
-    data: { data: mockDetails },
+    data: { data: mockDetails, totals: mockDetailsTotals },
     isLoading: false,
     isFetching: false,
     isError: false,
@@ -58,10 +59,19 @@ const bucketRow = (id: string, customerId: string, name: string, balance: number
 beforeEach(() => {
   mockSearch = "report=ar-aging";
   mockDetails = [];
+  mockDetailsTotals = undefined;
   mockAging = {
     buckets: {
       current: [bucketRow("i1", "c1", "Acme Co", 1000), bucketRow("i2", "c2", "Beta Co", 500)],
     },
+    intervalDays: 30,
+    columns: [
+      { key: "current", fromDay: 0, toDay: 0 },
+      { key: "days1_30", fromDay: 1, toDay: 30 },
+      { key: "days31_60", fromDay: 31, toDay: 60 },
+      { key: "days61_90", fromDay: 61, toDay: 90 },
+      { key: "days90plus", fromDay: 91, toDay: null },
+    ],
     customerRows: [
       { customerId: "c1", businessName: "Acme Co", buckets: { current: 1000 }, owed: 1000 },
       { customerId: "c2", businessName: "Beta Co", buckets: { current: 500 }, owed: 500 },
@@ -115,5 +125,56 @@ describe("AR aging details: the state on each invoice row (SA-1026)", () => {
     const b = screen.getByText("INV-b").closest("tr")!;
     expect(within(a).getByTestId("to-collect-chip")).toHaveTextContent("To collect");
     expect(within(b).queryByTestId("to-collect-chip")).toBeNull();
+  });
+});
+
+describe("AR aging summary: caption, delivered line, deploy skew (W-1503 R2w)", () => {
+  it("shows the interval caption and the delivered line, which is not in the total", async () => {
+    mockAging.deliveredNotInvoiced = 50;
+    mockAging.deliveredInvoices = [{ id: "d1" }];
+    renderWithProviders(<FinanceReportsPage />);
+    expect(await screen.findByTestId("ar-aging-caption")).toHaveTextContent(
+      "Grouped by 30 days. Totals match the dashboard.",
+    );
+    expect(screen.getByTestId("ar-delivered-line")).toHaveTextContent(
+      "Delivered, not yet invoiced: $50.00 on 1 invoice (not in the total)",
+    );
+  });
+
+  it("new web on an older API (no customerRows or columns): a neutral line, the server's total, never 'No outstanding invoices'", async () => {
+    delete mockAging.customerRows;
+    delete mockAging.columns;
+    renderWithProviders(<FinanceReportsPage />);
+    expect(await screen.findByText(/Customer rows are updating/)).toBeInTheDocument();
+    expect(screen.queryByText("No outstanding invoices")).toBeNull();
+    expect(screen.getAllByText("$1,500.00").length).toBeGreaterThan(0);
+  });
+
+  it("an empty customerRows list still says no outstanding invoices", async () => {
+    mockAging.customerRows = [];
+    mockAging.totals = { current: 0, total: 0 };
+    renderWithProviders(<FinanceReportsPage />);
+    expect(await screen.findByText("No outstanding invoices")).toBeInTheDocument();
+  });
+
+  it("the details footer is the server's total, not a browser sum", async () => {
+    mockSearch = "report=ar-aging-details";
+    mockDetails = [
+      {
+        id: "a",
+        date: "2026-10-01",
+        dueDate: "2026-10-31",
+        invoiceNumber: "INV-a",
+        status: "SENT",
+        customerName: "Acme Co",
+        ageDays: 5,
+        amount: 100,
+        balance: 100,
+      },
+    ];
+    mockDetailsTotals = { amount: 777, balance: 555 };
+    renderWithProviders(<FinanceReportsPage />);
+    expect(await screen.findByText("$777.00")).toBeInTheDocument();
+    expect(screen.getByText("$555.00")).toBeInTheDocument();
   });
 });

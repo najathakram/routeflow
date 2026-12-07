@@ -1,4 +1,4 @@
-import type { ToCollectState } from "@routeflow/types";
+import type { ArAgingColumnWire, ArAgingCustomerRowWire, ToCollectState } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
@@ -30,15 +30,6 @@ export interface FinanceDashboard {
     thisQuarter: { sales: number; receipts: number; due: number };
     thisYear: { sales: number; receipts: number; due: number };
   };
-}
-
-/** W-1503 R2w: one Summary row from the API's receivables reader (amounts are the server's, never summed in the browser). */
-export interface ArAgingCustomerRowWire {
-  customerId: string;
-  businessName: string;
-  buckets: Record<string, number>;
-  owed: number;
-  depositOverdue?: boolean;
 }
 
 export interface ArAgingBucket {
@@ -145,6 +136,12 @@ export function useArAgingInvoices(intervalDays?: number) {
     depositOverdue?: { count: number; outstanding: number };
     /** W-1503 R2w: the Summary's per-customer rows from the one reader (absent from an older server). */
     customerRows?: ArAgingCustomerRowWire[];
+    /** W-1503 R2w: the Summary's columns, built by the server (absent from an older server). */
+    columns?: ArAgingColumnWire[];
+    intervalDays?: number;
+    /** SA-1164: delivered, unsent drafts: their own line, never in a bucket or the total. */
+    deliveredNotInvoiced?: number;
+    deliveredInvoices?: unknown[];
     /** SA-1026 A-G11: per customer, how many invoices read To collect and their summed balance (absent from an older server). */
     toCollectByCustomer?: {
       customerId: string;
@@ -188,7 +185,11 @@ export function useSalesByItem(from?: string, to?: string) {
 // ─── Customer Balance ─────────────────────────────────────────────────────────
 
 export function useCustomerBalanceSummary() {
-  return useQuery<{ data: CustomerBalance[] }>({
+  return useQuery<{
+    data: CustomerBalance[];
+    /** W-1503 R2w: the footer, summed by the server (absent from an older server). */
+    totals?: { balance: number; overdue: number };
+  }>({
     queryKey: ["reports", "customer-balance"],
     queryFn: () => apiClient.get("/bookkeeping/reports/customer-balance").then((r) => r.data),
   });
@@ -496,7 +497,11 @@ export function useSalesByDriver(from?: string, to?: string) {
 }
 
 export function useArAgingDetails(from?: string, to?: string, customerId?: string) {
-  return useQuery({
+  return useQuery<{
+    data: any[];
+    /** W-1503 R2w: the footer, summed by the server (absent from an older server). */
+    totals?: { amount: number; balance: number };
+  }>({
     queryKey: ["reports", "ar-aging-details", from, to, customerId],
     queryFn: () =>
       apiClient

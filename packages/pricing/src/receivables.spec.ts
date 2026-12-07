@@ -5,6 +5,7 @@ import {
   RECEIVABLE_KINDS,
   agingBucketOf,
   summarizeReceivables,
+  sumMoney,
   type ReceivableMoneyRow,
 } from "./receivables";
 
@@ -123,6 +124,12 @@ describe("summarizeReceivables (sections 3 and 4)", () => {
       byCustomer: {},
       byCustomerBucket: {},
     });
+  });
+
+  it("W-1503 R2w: sumMoney adds in integer cents, empty is 0", () => {
+    expect(sumMoney([0.1, 0.2])).toBe(0.3);
+    expect(sumMoney([])).toBe(0);
+    expect(sumMoney([10.005, 5])).toBe(15.01);
   });
 
   it("W-1503 R2w: byCustomerBucket sums each customer's owed per bucket in cents, never delivered or drafts", () => {
