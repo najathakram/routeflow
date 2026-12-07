@@ -27,29 +27,33 @@ const received = (id: string, ...items: { productId: string; unitCost: number }[
 });
 
 /**
- * The fake honours the per-product read: the first PO (history is newest first) that holds the product,
- * with that product's lines only, highest id first, `take` applied. Mock proof only: the where / orderBy
- * shape is proven on a real Postgres by the DB lane (no .db.spec covers this read yet).
+ * The fake serves the one history read: the RECEIVED POs that hold any asked product (newest first), each with
+ * only the asked products' lines, highest id first (the later line in a list is the higher id here). Mock proof
+ * only: the where / orderBy shape is proven on a real Postgres by b1520-po-receive-repeat.db.spec.ts.
  */
 function makeDb(products: unknown[], history: ReturnType<typeof received>[]) {
   return {
     product: { findMany: jest.fn().mockResolvedValue(products) },
     order: { findMany: jest.fn().mockResolvedValue([]) },
     purchaseOrder: {
-      findMany: jest.fn().mockResolvedValue([]),
-      findFirst: jest.fn(async (args: any) => {
-        const id = args.where.items.some.productId;
-        const po = history.find((h) => h.items.some((i) => i.productId === id));
-        if (!po) return null;
-        const lines = po.items
-          .filter((i) => i.productId === id)
-          .slice()
-          .reverse();
-        return { items: lines.slice(0, args.select.items.take) };
+      findMany: jest.fn(async (args: any) => {
+        if (args.where.status !== "RECEIVED") return [];
+        const ids: string[] = args.where.items.some.productId.in;
+        return history
+          .filter((h) => h.items.some((i) => ids.includes(i.productId)))
+          .map((h) => ({
+            items: h.items
+              .filter((i) => ids.includes(i.productId))
+              .slice()
+              .reverse(),
+          }));
       }),
     },
   } as any;
 }
+
+const historyCalls = (db: any) =>
+  db.purchaseOrder.findMany.mock.calls.filter((c: any) => c[0].where.status === "RECEIVED");
 
 describe("readStockPositions cost fields (W-1479)", () => {
   it("a caller who may not see cost gets none: no keys, no history read, no cost columns selected", async () => {
@@ -78,7 +82,7 @@ describe("readStockPositions cost fields (W-1479)", () => {
     );
     const res = await readStockPositions(db, T, [P], {}, true);
     expect(res.items[0]).toMatchObject({ averageCost: 4.25, lastPoCost: 4.1, pricePerUnit: 5.5 });
-    const q = db.purchaseOrder.findFirst.mock.calls[0][0];
+    const q = historyCalls(db)[0][0];
     expect(q.where.status).toBe("RECEIVED");
     expect(q.orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
   });
@@ -110,6 +114,7 @@ describe("readStockPositions cost fields (W-1479)", () => {
     const db = makeDb([product(P), product(Q)], history);
     const res = await readStockPositions(db, T, [P, Q], {}, true);
     expect(res.items.map((i) => i.lastPoCost)).toEqual([3.3, 9]);
+    expect(historyCalls(db)).toHaveLength(1); // one read for every product, never one per product
   });
 
   it("two lines of one product on the same PO: the higher line id wins, so a tie is stable", async () => {
@@ -119,7 +124,8 @@ describe("readStockPositions cost fields (W-1479)", () => {
     );
     const res = await readStockPositions(db, T, [P], {}, true);
     expect(res.items[0].lastPoCost).toBe(4.2);
-    const q = db.purchaseOrder.findFirst.mock.calls[0][0];
+    expect(historyCalls(db)).toHaveLength(1);
+    const q = historyCalls(db)[0][0];
     expect(q.select.items.orderBy).toEqual({ id: "desc" });
   });
 

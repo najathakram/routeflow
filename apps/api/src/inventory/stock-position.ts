@@ -68,27 +68,11 @@ interface StockPoRow {
 export interface StockPositionDb {
   order: { findMany(args: any): Promise<unknown[]> };
   product: { findMany(args: any): Promise<unknown[]> };
-  purchaseOrder: {
-    findMany(args: any): Promise<unknown[]>;
-    findFirst(args: any): Promise<unknown>;
-  };
+  purchaseOrder: { findMany(args: any): Promise<unknown[]> };
 }
 
 /** Decimal(10,3) columns: Prisma.Decimal or string in, a 3 dp number out. */
 const num = (v: unknown): number => Math.round(Number(v ?? 0) * 1000) / 1000;
-
-/** The per-piece `unitCost` of the newest RECEIVED purchase order's line for one product (id desc breaks a tie). */
-async function lastReceivedCost(db: StockPositionDb, productId: string) {
-  const po = (await db.purchaseOrder.findFirst({
-    where: { status: PurchaseOrderStatus.RECEIVED, items: { some: { productId } } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: {
-      items: { where: { productId }, orderBy: { id: "desc" }, take: 1, select: { unitCost: true } },
-    },
-  })) as { items: { unitCost: unknown }[] } | null;
-  const line = po?.items?.[0];
-  return line ? { productId, unitCost: Number(line.unitCost) } : null;
-}
 
 /**
  * W-1478: where each product stands, in PIECES. Read-only; `db` is the tenant-scoped client
@@ -161,9 +145,27 @@ export async function readStockPositions(
         },
       },
     }),
-    // W-1479: the newest RECEIVED order's line cost, ONE read per product so no window can hide an old
-    // receipt. Through PurchaseOrder for the same reason (B929).
-    canSeeCost ? Promise.all(ids.map((id) => lastReceivedCost(db, id))) : Promise.resolve([]),
+    // W-1479: ONE read of the RECEIVED orders that hold these products, newest first, no cap (a window would hide
+    // an old receipt). Through PurchaseOrder, never PurchaseOrderItem: the tenant-scoped client filters a line by
+    // its own nullable tenantId and would drop an older NULL-tenant line (B929). `createdAt` is the order's own
+    // stable stamp: PurchaseOrder has no receive stamp (receipt times live on PurchaseOrderReceipt, many per
+    // order) and `updatedAt` moves on any later edit.
+    canSeeCost
+      ? db.purchaseOrder.findMany({
+          where: {
+            status: PurchaseOrderStatus.RECEIVED,
+            items: { some: { productId: { in: ids } } },
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: {
+            items: {
+              where: { productId: { in: ids } },
+              orderBy: { id: "desc" },
+              select: { productId: true, unitCost: true },
+            },
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   const products = productRows as StockProductRow[];
@@ -197,9 +199,12 @@ export async function readStockPositions(
     }
   }
 
+  // The first line seen per product wins: the history is newest first.
   const lastCost = new Map<string, number>();
-  for (const r of historyRows as ({ productId: string; unitCost: number } | null)[]) {
-    if (r) lastCost.set(r.productId, r.unitCost);
+  for (const po of historyRows as { items: { productId: string; unitCost: unknown }[] }[]) {
+    for (const l of po.items ?? []) {
+      if (!lastCost.has(l.productId)) lastCost.set(l.productId, Number(l.unitCost));
+    }
   }
 
   const byId = new Map<string, StockProductRow>(products.map((p) => [p.id, p]));
