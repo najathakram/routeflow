@@ -12,6 +12,7 @@ import { BATCH_SHIP_MAX_ORDERS, BATCH_SHIP_OUTCOMES } from "@routeflow/types";
 const batchMutateAsync = jest.fn();
 const slipsMutateAsync = jest.fn();
 const printPdfBlob = jest.fn();
+const toast = jest.fn();
 let methods: string[] | undefined = ["ROUTE", "SHIP"];
 
 jest.mock("@/lib/api/orders", () => ({
@@ -22,6 +23,10 @@ jest.mock("@/lib/tenant-features", () => ({
   useTenantFeatures: () => ({
     data: methods ? { capabilities: { fulfilment: { methods } } } : undefined,
   }),
+}));
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast }),
 }));
 jest.mock("@/lib/print-pdf-blob", () => ({ printPdfBlob: (b: Blob) => printPdfBlob(b) }));
 
@@ -139,6 +144,49 @@ describe("BatchShipActions", () => {
     fireEvent.click(screen.getByTestId("batch-ship-slips-open"));
     await waitFor(() => expect(slipsMutateAsync).toHaveBeenCalledWith(["o1", "o2", "o3"]));
     await waitFor(() => expect(printPdfBlob).toHaveBeenCalled());
+  });
+});
+
+describe("packing slip copy is true under both settings", () => {
+  it("nothing to print because the orders are cancelled does not say carrier-only", async () => {
+    slipsMutateAsync.mockResolvedValue({
+      url: null,
+      included: [],
+      skipped: [{ orderId: "o1", outcome: "NOT_CONFIRMED" }],
+      blob: null,
+    });
+    setup();
+    fireEvent.click(screen.getByTestId("batch-ship-slips-open"));
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    const t = toast.mock.calls[0][0];
+    expect(t.description).toMatch(/cancelled/i);
+    expect(t.description).not.toMatch(/Only carrier orders have packing slips/);
+  });
+
+  it("carrier-only skips say the setting is why", async () => {
+    slipsMutateAsync.mockResolvedValue({
+      url: null,
+      included: [],
+      skipped: [{ orderId: "o1", outcome: "NOT_CARRIER_ORDER" }],
+      blob: null,
+    });
+    setup();
+    fireEvent.click(screen.getByTestId("batch-ship-slips-open"));
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(toast.mock.calls[0][0].description).toMatch(/set to carrier orders only/i);
+  });
+
+  it("a partial skip of cancelled orders does not claim carrier-only", async () => {
+    slipsMutateAsync.mockResolvedValue({
+      url: "u",
+      included: ["o1"],
+      skipped: [{ orderId: "o2", outcome: "NOT_CONFIRMED" }],
+      blob: new Blob(["x"]),
+    });
+    setup();
+    fireEvent.click(screen.getByTestId("batch-ship-slips-open"));
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(toast.mock.calls[0][0].description).not.toMatch(/carrier orders that are not cancelled/);
   });
 });
 

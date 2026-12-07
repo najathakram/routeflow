@@ -46,6 +46,25 @@ describe("PackingSlipCard", () => {
     expect(screen.getByRole("radio", { name: PACKING_SLIP_COPY.carrierOnly })).not.toBeChecked();
   });
 
+  it("shows plain words, never the registry text or its internal keys", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        policies: [
+          {
+            key: "orders.packingSlipAllPaths",
+            default: "all_paths",
+            description: "'all_paths' = every order. 'ship_only' = carrier (SHIP) orders only.",
+            active: [],
+          },
+        ],
+      },
+    });
+    const { container } = renderWithProviders(<PackingSlipCard canEdit />);
+    await screen.findByRole("radio", { name: PACKING_SLIP_COPY.every });
+    expect(container.textContent).not.toMatch(/all_paths|ship_only|\(SHIP\)/);
+    expect(screen.getByText(PACKING_SLIP_COPY.fallbackHelp)).toBeInTheDocument();
+  });
+
   it("shows Carrier orders only selected when the tenant row says ship_only", async () => {
     mockGet.mockResolvedValue(policies([tenantRow("ship_only")]));
     renderWithProviders(<PackingSlipCard canEdit />);

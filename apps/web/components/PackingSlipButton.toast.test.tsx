@@ -8,6 +8,9 @@ import { PackingSlipButton } from "@/components/PackingSlipButton";
  * gets a link to the Settings control; other staff are told to ask a business admin (never a dead end).
  */
 let mockRole = "TENANT_ADMIN";
+let mockSkipped: { orderId: string; outcome: string }[] = [
+  { orderId: "inv1", outcome: "NOT_CARRIER_ORDER" },
+];
 const toastSpy = jest.fn();
 const push = jest.fn();
 jest.mock("next/dist/shared/lib/app-router-context.shared-runtime", () => {
@@ -28,7 +31,7 @@ jest.mock("@/lib/api-client", () => ({
     get: async () => ({
       data: { role: mockRole, groups: ["ORDERS"], isAccountAdmin: mockRole === "TENANT_ADMIN" },
     }),
-    post: async () => ({ data: { url: null, included: [], skipped: [] } }),
+    post: async () => ({ data: { url: null, included: [], skipped: mockSkipped } }),
   },
 }));
 jest.mock("@/lib/print-pdf-blob", () => ({ printPdfBlob: jest.fn() }));
@@ -40,7 +43,10 @@ async function clickAndGetToast() {
   return toastSpy.mock.calls[0][0];
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockSkipped = [{ orderId: "inv1", outcome: "NOT_CARRIER_ORDER" }];
+});
 
 describe("PackingSlipButton: no slip toast", () => {
   it("a business admin gets a link to the Settings control", async () => {
@@ -58,6 +64,23 @@ describe("PackingSlipButton: no slip toast", () => {
     expect(t.description).toContain(
       "Ask a business admin to turn on packing slips for every order in Settings.",
     );
+    expect(t.action).toBeUndefined();
+  });
+
+  it("a cancelled order or void invoice says so and offers no settings link, even to an admin", async () => {
+    mockRole = "TENANT_ADMIN";
+    mockSkipped = [{ orderId: "inv1", outcome: "NOT_CONFIRMED" }];
+    const t = await clickAndGetToast();
+    expect(t.description).toMatch(/cancelled|void/i);
+    expect(t.description).not.toMatch(/carrier orders only/i);
+    expect(t.action).toBeUndefined();
+  });
+
+  it("a non-admin on a cancelled order is not told to ask an admin", async () => {
+    mockRole = "OPERATOR";
+    mockSkipped = [{ orderId: "inv1", outcome: "NOT_CONFIRMED" }];
+    const t = await clickAndGetToast();
+    expect(t.description).not.toMatch(/ask a business admin/i);
     expect(t.action).toBeUndefined();
   });
 });
