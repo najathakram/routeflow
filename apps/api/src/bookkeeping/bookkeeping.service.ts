@@ -31,10 +31,13 @@ import {
   AGING_BUCKETS,
   AGING_INTERVAL_DAYS,
   agingBucketOf,
+  agingBucketRanges,
   roundMoney,
   summarizeReceivables,
+  sumMoney,
   type AgingBucket,
 } from "@routeflow/pricing";
+import type { ArAgingColumnWire, ArAgingCustomerRowWire } from "@routeflow/types";
 import { buildRefundHistory, voidDatedIn } from "./refund-history";
 import {
   readReceivables,
@@ -1638,13 +1641,23 @@ export class BookkeepingService implements OnModuleInit {
     const names = await this.customerNames(rows.map((r) => r.customerId));
 
     // The wire keys as shipped (dynamic on the interval): current, days1_N, daysN+1_2N, days2N+1_3N, days3Nplus.
-    const keyOf: Record<AgingBucket, string> = {
-      current: "current",
-      b1: `days1_${interval}`,
-      b2: `days${interval + 1}_${interval * 2}`,
-      b3: `days${interval * 2 + 1}_${interval * 3}`,
-      b4: `days${interval * 3}plus`,
-    };
+    // W-1503 R2w: each key is built from its pricing range (`agingBucketRanges`), so key and day edges cannot disagree.
+    const ranges = agingBucketRanges(interval);
+    const keyOf = Object.fromEntries(
+      ranges.map((r) => [
+        r.bucket,
+        r.bucket === "current"
+          ? "current"
+          : r.toDay === null
+            ? `days${r.fromDay - 1}plus`
+            : `days${r.fromDay}_${r.toDay}`,
+      ]),
+    ) as Record<AgingBucket, string>;
+    const columns: ArAgingColumnWire[] = ranges.map((r) => ({
+      key: keyOf[r.bucket],
+      fromDay: r.fromDay,
+      toDay: r.toDay,
+    }));
     const buckets: Record<string, any[]> = {};
     const totals: Record<string, number> = {};
     for (const b of AGING_BUCKETS) {
@@ -1696,6 +1709,24 @@ export class BookkeepingService implements OnModuleInit {
       }
     }
 
+    // W-1503 R2w: the Summary's per-customer rows come from the reader (`byCustomerBucket`, `byCustomer`), so no client
+    // sums invoice balances. The deposit marker is a flag on the rows, never an amount.
+    const depositCustomers = new Set(rows.filter((r) => r.depositOverdue).map((r) => r.customerId));
+    const customerRows: ArAgingCustomerRowWire[] = Object.entries(summary.byCustomerBucket)
+      .map(([customerId, perBucket]) => ({
+        customerId,
+        businessName: names.get(customerId) ?? "",
+        buckets: Object.fromEntries(
+          AGING_BUCKETS.filter((b) => perBucket[b] !== undefined).map((b) => [
+            keyOf[b],
+            perBucket[b] as number,
+          ]),
+        ),
+        owed: summary.byCustomer[customerId]?.owed ?? 0,
+        depositOverdue: depositCustomers.has(customerId),
+      }))
+      .sort((a, b) => b.owed - a.owed || a.businessName.localeCompare(b.businessName));
+
     // #1529: `depositOverdue` is its own top-level key, never a `totals` key (totals stay the owed buckets, the finance
     // dashboard's aging to the cent). SA-1026: the To collect column, per customer (staff only).
     return {
@@ -1707,6 +1738,8 @@ export class BookkeepingService implements OnModuleInit {
       deliveredNotInvoiced: summary.deliveredNotInvoiced,
       deliveredInvoices,
       byCustomer: summary.byCustomer,
+      customerRows,
+      columns,
     };
   }
 
@@ -1881,7 +1914,11 @@ export class BookkeepingService implements OnModuleInit {
       else cust.indicator = "\u2014";
     }
 
-    return { data: Object.values(byCustomer).sort((a, b) => b.balance - a.balance) };
+    // W-1503 R2w: the footer's figures, summed by the reader (pricing), never in the browser.
+    return {
+      data: Object.values(byCustomer).sort((a, b) => b.balance - a.balance),
+      totals: { balance: receivables.summary.openBalance, overdue: receivables.summary.overdue },
+    };
   }
 
   async getInvoiceDetailsReport(from?: string, to?: string, status?: string, customerId?: string) {
@@ -2275,7 +2312,14 @@ export class BookkeepingService implements OnModuleInit {
       toCollect: toCollectState(r), // SA-1026: staff only
     }));
 
-    return { data };
+    // W-1503 R2w: the footer's figures for the rows shown (window and customer filter applied), summed in cents.
+    return {
+      data,
+      totals: {
+        amount: sumMoney(data.map((d) => d.amount)),
+        balance: sumMoney(data.map((d) => d.balance)),
+      },
+    };
   }
 
   // ── Estimate Details Report ──

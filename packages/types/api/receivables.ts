@@ -64,4 +64,26 @@ export interface ReceivablesSummary extends ReceivablesTotals {
   otherDrafts: { count: number; total: number };
   byBucket: Record<AgingBucket, number>;
   byCustomer: Record<string, ReceivablesTotals>;
+  /** W-1503 R2w: each customer's owed balance per aging bucket (a bucket with nothing owed is absent). */
+  byCustomerBucket: Record<string, Partial<Record<AgingBucket, number>>>;
+}
+
+/**
+ * W-1503 R2w: one column of the AR aging Summary, built by the API beside the wire key so no client rebuilds the day
+ * ladder. `current` is 0..0; the last column has `toDay: null` (over the last bound).
+ */
+export interface ArAgingColumnWire {
+  key: string;
+  fromDay: number;
+  toDay: number | null;
+}
+
+/** W-1503 R2w: one Summary row from the receivables reader. Amounts are the server's, never summed in a client. */
+export interface ArAgingCustomerRowWire {
+  customerId: string;
+  businessName: string;
+  /** Owed balance per wire column key (a column with nothing owed is absent). */
+  buckets: Record<string, number>;
+  owed: number;
+  depositOverdue: boolean;
 }
