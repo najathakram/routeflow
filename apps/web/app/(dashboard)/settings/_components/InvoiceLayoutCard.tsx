@@ -1,6 +1,8 @@
 import * as React from "react";
 import Link from "next/link";
 import {
+  API_ERROR_CODES,
+  INVOICE_FOOTER_LIMIT_WORDS,
   INVOICE_TEMPLATE_GROUPS,
   INVOICE_TEMPLATE_SECTIONS,
   templateLabel,
@@ -19,6 +21,12 @@ import {
 } from "./invoice-template-draft";
 import { InvoiceLayoutPreview } from "./InvoiceLayoutPreview";
 
+/** A 400 FOOTER_TEXT_TOO_LONG from PATCH /settings/invoice (an axios error body). */
+function isFooterTooLong(err: unknown): boolean {
+  const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+  return code === API_ERROR_CODES.FOOTER_TEXT_TOO_LONG;
+}
+
 type LayoutKey =
   | "hideOriginalPrice"
   | "hideBarcodes"
@@ -26,7 +34,10 @@ type LayoutKey =
   | "hideAmountPaid"
   | "hideBalanceDue"
   | "showCategorySummary"
-  | "showAccountBalance";
+  | "showAccountBalance"
+  | "hideDueTerms"
+  | "showPaymentInstructions"
+  | "footerText";
 type LayoutSettings = Pick<InvoiceSettings, LayoutKey | "accountBalanceMode">;
 
 interface MutateOptions {
@@ -48,7 +59,10 @@ interface Props {
 // that turns grouping on.
 const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
   (s) =>
-    (s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link") &&
+    (s.control.kind === "locked" ||
+      s.control.kind === "switch" ||
+      s.control.kind === "link" ||
+      (s.control.kind === "text" && s.control.store === "invoice")) && // W-1486: the footer text
     s.id !== "hideSectionSubtotals",
 );
 
@@ -75,6 +89,8 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
   };
   const dirty = Object.keys(body).length > 0;
   const [saving, setSaving] = React.useState(false);
+  // W-1486: a 400 FOOTER_TEXT_TOO_LONG shows next to the footer field; editing the footer clears it.
+  const [footerError, setFooterError] = React.useState<string | null>(null);
   // Unsaved edits are never lost to a link, Back or a tab close without a question; the value is the diff, so
   // flipping a box back makes the card clean again.
   const leave = useRecordLeaveGuard({ what: "invoice layout", ready: true, value: body });
@@ -86,6 +102,7 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
 
   const save = () => {
     setSaving(true);
+    setFooterError(null);
     onToggle(body, {
       onSuccess: () => {
         setSaving(false);
@@ -99,6 +116,10 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
       onError: (err) => {
         setSaving(false);
         if (isReadOnlyRefusal(err)) return;
+        if (isFooterTooLong(err)) {
+          setFooterError(`The footer is too long. ${INVOICE_FOOTER_LIMIT_WORDS}`);
+          return;
+        }
         toast({
           title: "Failed to save",
           description: "Could not update invoice settings.",
@@ -201,6 +222,30 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                           className="h-4 w-4 rounded border-surface-border"
                         />
                       </label>
+                    ) : c.kind === "text" ? (
+                      <div className="w-full space-y-1">
+                        <textarea
+                          aria-label={label}
+                          value={String(draft[c.field] ?? "")}
+                          onChange={(e) => {
+                            if (c.field === "footerText") setFooterError(null);
+                            setEdits({ ...edits, [c.field]: e.target.value });
+                          }}
+                          aria-invalid={c.field === "footerText" && footerError ? true : undefined}
+                          maxLength={c.max}
+                          rows={2}
+                          disabled={disabled}
+                          className="w-full rounded border border-surface-border p-2 text-sm"
+                        />
+                        <p className="text-xs text-navy/60">
+                          {String(draft[c.field] ?? "").length} / {c.max}
+                        </p>
+                        {c.field === "footerText" && footerError ? (
+                          <p role="alert" className="text-xs font-medium text-red-600">
+                            {footerError}
+                          </p>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
                   {sec.id === "showAccountBalance" ? creditRow : null}

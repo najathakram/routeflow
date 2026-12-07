@@ -62,7 +62,7 @@ const TABLE: Record<string, Row> = {
     "CTX",
   ),
   "invoices/invoice-pdf.service.ts": R(
-    1,
+    2, // W-1486: +1, getRemittanceConfig for the How to pay block
     "InvoicesController / BuyerController (CTX) and the recurring-invoice cron's send (CTX)",
     "REQUEST",
     "CTX",
@@ -117,7 +117,7 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "system-config/settings.controller.ts": R(
-    55, // W-1367 PR-3: +1, the invoice layout's showCategorySummary set; W-1485 PR2c: +1, the invoice layout's hideSectionSubtotals set; IF-8b: +4, invoiceCcRecipients and invoiceCcAutomaticSends get and set; IF-4b: +1, accountBalanceMode set; SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts; IF-9b: +2, listDefaultPageSize get and set; IF-1b: +2, invoiceStartMode get and set
+    49, // W-1486: -5, the invoice layout switches' sets collapse into one loop over INVOICE_LAYOUT_KEYS (+1 footerText set); was 54: W-1485 PR2c: +1, the invoice layout's hideSectionSubtotals set; IF-8b: +4, invoiceCcRecipients and invoiceCcAutomaticSends get and set; IF-4b: +1, accountBalanceMode set; SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts; IF-9b: +2, listDefaultPageSize get and set; IF-1b: +2, invoiceStartMode get and set
     "SettingsController (@Roles, tenant JWT); receiptFooter, listDefaultPageSize and invoiceStartMode refuse without a tenant",
     "REQUEST",
   ),
