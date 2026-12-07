@@ -53,7 +53,7 @@ export function PaymentMethodPicker({
   const resolved = usePaymentMethods();
   const choices = paymentMethodChoices(resolved, storedMethod);
   const chosen = React.useRef(false);
-  const target = newPaymentMethod(resolved);
+  const target = newPaymentMethod(resolved, method);
   React.useEffect(() => {
     // Not a one-shot: a parent that resets the form on open runs after this mounts, and must not win over the default.
     if (applyDefault && resolved.ready && !chosen.current && method !== target)

@@ -11,7 +11,7 @@ export const PAYMENT_METHODS_QUERY_KEY = "payment-methods";
  * shape, a form offers all six methods and no default, exactly as before.
  */
 export function usePaymentMethods(): ResolvedPaymentMethods & { ready: boolean } {
-  const { data, isFetched } = useQuery<{ methods?: unknown; defaultMethod?: unknown }>({
+  const { data, isSuccess } = useQuery<{ methods?: unknown; defaultMethod?: unknown }>({
     queryKey: ["tenant", getTenantCookie(), PAYMENT_METHODS_QUERY_KEY],
     queryFn: () => apiClient.get("/invoices/payments/methods").then((r) => r.data),
     staleTime: 60_000,
@@ -21,5 +21,5 @@ export function usePaymentMethods(): ResolvedPaymentMethods & { ready: boolean }
     paymentMethods: Array.isArray(data?.methods) ? data.methods.map(String) : null,
     defaultPaymentMethod: typeof data?.defaultMethod === "string" ? data.defaultMethod : null,
   });
-  return { ...resolved, ready: isFetched };
+  return { ...resolved, ready: isSuccess };
 }

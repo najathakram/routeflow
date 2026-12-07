@@ -116,6 +116,25 @@ describe("PaymentMethodPicker", () => {
     expect((screen.getByLabelText("Payment method *") as HTMLSelectElement).value).toBe("CHECK");
   });
 
+  it("with no default, a new payment keeps its own enabled starting method", async () => {
+    mockGet.mockResolvedValue({
+      data: { methods: ["CASH", "ZELLE", "OTHER"], defaultMethod: null },
+    });
+    renderWithProviders(<Harness initial="ZELLE" applyDefault />);
+    await waitFor(() => expect(options()).toEqual(["Cash", "Zelle", "Other"]));
+    expect((screen.getByLabelText("Payment method *") as HTMLSelectElement).value).toBe("ZELLE");
+  });
+
+  it("a failed list fetch moves nothing", async () => {
+    mockGet.mockRejectedValue(new Error("down"));
+    renderWithProviders(<Harness initial="ZELLE" applyDefault />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect((screen.getByLabelText("Payment method *") as HTMLSelectElement).value).toBe("ZELLE");
+  });
+
   it("clears the check fields when the method leaves Check", async () => {
     mockGet.mockResolvedValue({
       data: { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: null },

@@ -74,7 +74,9 @@ describe("W-1474 R3: the shared method list and the server copy", () => {
 });
 
 describe("W-1474 R4w: a check's number and bank limits in the DTOs are the shared constants", () => {
-  const src = readFileSync(join(__dirname, "dto", "create-invoice.dto.ts"), "utf8");
+  const read = (rel: string) => readFileSync(join(__dirname, rel), "utf8");
+  const src =
+    read("dto/create-invoice.dto.ts") + " " + read("../customers/dto/advance-payment.dto.ts");
   const limits = (field: string) =>
     [...src.matchAll(new RegExp("@MaxLength[(]([0-9]+)[)] +" + field + "[?]:", "g"))].map((m) =>
       Number(m[1]),
@@ -83,7 +85,7 @@ describe("W-1474 R4w: a check's number and bank limits in the DTOs are the share
   it("every checkNumber and bankName DTO field carries the shared limit", () => {
     const numbers = limits("checkNumber");
     const banks = limits("bankName");
-    expect(numbers.length).toBeGreaterThanOrEqual(3);
+    expect(numbers.length).toBeGreaterThanOrEqual(4);
     expect(banks.length).toBeGreaterThanOrEqual(3);
     expect(new Set(numbers)).toEqual(new Set([CHECK_NUMBER_MAX_LENGTH]));
     expect(new Set(banks)).toEqual(new Set([CHECK_BANK_MAX_LENGTH]));

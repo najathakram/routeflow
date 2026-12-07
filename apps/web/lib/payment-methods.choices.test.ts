@@ -33,6 +33,18 @@ describe("newPaymentMethod", () => {
     );
     expect(newPaymentMethod(resolvePaymentMethods({ paymentMethods: ["ZELLE"] }))).toBe("ZELLE");
   });
+  it("keeps an enabled starting method when there is no default; moves a switched-off one", () => {
+    const r = resolvePaymentMethods({ paymentMethods: ["CHECK", "ZELLE"] });
+    expect(newPaymentMethod(r, "ZELLE")).toBe("ZELLE");
+    expect(newPaymentMethod(r, "ACH")).toBe("CHECK");
+  });
+  it("the default wins over an enabled starting method", () => {
+    const r = resolvePaymentMethods({
+      paymentMethods: ["CASH", "CHECK"],
+      defaultPaymentMethod: "CHECK",
+    });
+    expect(newPaymentMethod(r, "CASH")).toBe("CHECK");
+  });
   it("is Cash for an unset list", () => {
     expect(newPaymentMethod(resolvePaymentMethods())).toBe("CASH");
   });

@@ -102,9 +102,15 @@ export const CHECK_NUMBER_MAX_LENGTH = 64;
 export const CHECK_BANK_MAX_LENGTH = 120;
 
 /**
- * The method a NEW payment form opens on: the business's default, else the first enabled method. Never a method the
- * business switched off, so a form's own starting value is replaced by this once the list is known.
+ * The method a NEW payment form opens on, once the list is known: the business's default; with none, the form's own
+ * starting method when it is enabled (each form opens as it does today); only a switched-off start moves, to the first
+ * enabled method.
  */
-export function newPaymentMethod(resolved: ResolvedPaymentMethods): SelectablePaymentMethod {
-  return resolved.defaultMethod ?? resolved.methods[0] ?? ALWAYS_ON_PAYMENT_METHOD;
+export function newPaymentMethod(
+  resolved: ResolvedPaymentMethods,
+  start?: string | null,
+): SelectablePaymentMethod {
+  if (resolved.defaultMethod) return resolved.defaultMethod;
+  const kept = resolved.methods.find((m) => m === start);
+  return kept ?? resolved.methods[0] ?? ALWAYS_ON_PAYMENT_METHOD;
 }

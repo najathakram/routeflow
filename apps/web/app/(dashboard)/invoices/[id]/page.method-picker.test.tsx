@@ -123,6 +123,14 @@ describe("invoices/[id] Record payment: method picker (W-1474 R4w)", () => {
     expect(Array.from(method().options).map((o) => o.text)).toEqual(["Check", "Other"]);
   });
 
+  it("with no default it keeps ACH when ACH is enabled", async () => {
+    mockMethods = { methods: ["CASH", "ACH", "OTHER"], defaultMethod: null };
+    renderWithProviders(<InvoiceDetailPage />);
+    openDialog();
+    await waitFor(() => expect(method().options.length).toBe(3));
+    expect(method().value).toBe("ACH");
+  });
+
   it("opens on the business default", async () => {
     mockMethods = { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: "CHECK" };
     renderWithProviders(<InvoiceDetailPage />);
