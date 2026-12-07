@@ -99,3 +99,22 @@ test("clearStaleStoreLock: a lock rewritten while git processes are listed is le
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// 12-02: the clear was refused for an hour because git pushes queued in pre-push hooks elsewhere on
+// the PC started before the lock. Only a git the ops monitor started can own the store's index.lock.
+test("storeGitStarts: only git whose parent is an ops-monitor process counts", async () => {
+  const { storeGitStarts } = await import("../lib/store-lock.mjs");
+  const rows = [
+    {
+      startMs: 1,
+      parentCmd: String.raw`"node.exe" C:\x\wt\fleet-master\tools\ops-monitor\server.mjs --views`,
+    },
+    { startMs: 2, parentCmd: "node /home/u/routeflow/tools/ops-monitor/bin/rf.mjs event note W-1" },
+    { startMs: 3, parentCmd: String.raw`C:\Program Files\Git\bin\sh.exe .husky/pre-push origin` },
+    { startMs: 4, parentCmd: '"git.exe" push origin HEAD' },
+    { startMs: 5, parentCmd: "" },
+    { startMs: 6, parentCmd: null },
+  ];
+  assert.deepEqual(storeGitStarts(rows), [1, 2]);
+  assert.equal(storeGitStarts(null), null, "unlistable stays unlistable (left, never cleared)");
+});

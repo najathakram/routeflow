@@ -177,7 +177,7 @@ origin/master. The scheduler does not publish a checkout that fails this check
 writes `~/.routeflow/fleet/ops-run-alert.txt`, which turns ops-health RED. The next good run
 removes the file.
 
-- `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash): a successful `git push` to
+- `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash and PowerShell): a successful `git push` to
   najathakram/routeflow or a `gh pr create|ready|merge|close` records its own event (detached; never
   slows or fails the tool call).
 - `.claude/hooks/ops-stop.mjs` (Stop): refuses to end a turn after a push or PR whose event is
