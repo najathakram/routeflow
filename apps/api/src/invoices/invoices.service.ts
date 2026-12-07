@@ -279,6 +279,7 @@ import {
   planEditedLines,
 } from "./invoice-edit-figures";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
+import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders } from "../orders/unit-line-build";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
@@ -2779,6 +2780,7 @@ export class InvoicesService {
     const warnNoToken = noTokenWarner(id, this.prisma.getTenantId(), hdrs); // H4 + SA-837 row 500 step 1
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
+    assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
     assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
