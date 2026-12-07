@@ -10,6 +10,7 @@
  * Its own file (not available-credit.spec.ts) so it never collides with that spec's open edits.
  */
 import { toBuyerStatement } from "../buyer/buyer-statement-view";
+import { RETURN_BACKS_ANY_NOTE_WHERE } from "../credit-notes/return-backed-note";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { sumAvailableCredit, type AvailableCredit } from "./available-credit";
 import { buildOperatorStatement } from "./customer-statement";
@@ -25,6 +26,14 @@ function expectParity(c: AvailableCredit) {
   );
   expect(cents(c.advancesFromOverpayment) + cents(c.advancesPrepaid)).toBe(cents(c.advances));
   expect(c.notes + c.advancesFromOverpayment + c.advancesPrepaid).toBeCloseTo(c.total, 10);
+  // W-1473 PR-A: the note bucket is itself two parts that add to `notes`, so four parts add to the total.
+  expect(cents(c.noteReturnCredit) + cents(c.noteOtherAdjustments)).toBe(cents(c.notes));
+  expect(
+    cents(c.noteReturnCredit) +
+      cents(c.noteOtherAdjustments) +
+      cents(c.advancesFromOverpayment) +
+      cents(c.advancesPrepaid),
+  ).toBe(cents(c.total));
 }
 
 const note = (amount: number, amountUsed = 0) => ({
@@ -104,6 +113,46 @@ describe("W-1473 C5: the three credit buckets (sumAvailableCredit)", () => {
     expectParity(c);
   });
 
+  it("PR-A: a note a return minted is return credit, every other note is an other adjustment", () => {
+    const c = sumAvailableCredit({
+      notes: [note(80, 30), note(25.5)],
+      advances: [advance(100, "pay-paid")],
+      sourceStatuses: new Map([["pay-paid", "PAID"]]),
+      returnNoteIds: new Set([note(80, 30).id]),
+      now: NOW,
+    });
+    expect([c.noteReturnCredit, c.noteOtherAdjustments, c.notes]).toEqual([50, 25.5, 75.5]);
+    expectParity(c);
+  });
+
+  it("PR-A: a return whose note is not one of the customer's notes changes nothing", () => {
+    const c = sumAvailableCredit({
+      notes: [note(80, 30)],
+      advances: [],
+      returnNoteIds: new Set(["cn-of-another-customer"]),
+      now: NOW,
+    });
+    expect([c.noteReturnCredit, c.noteOtherAdjustments]).toEqual([0, 50]);
+    expectParity(c);
+  });
+
+  it("PR-A: with no return link known every note is an other adjustment", () => {
+    const c = sumAvailableCredit({ notes: [note(80, 30)], advances: [], now: NOW });
+    expect([c.noteReturnCredit, c.noteOtherAdjustments]).toEqual([0, 50]);
+    expectParity(c);
+  });
+
+  it("PR-A: a VOID or used-up return note adds nothing to either part", () => {
+    const voided = { ...note(40), status: "VOID" };
+    const c = sumAvailableCredit({
+      notes: [voided, note(10, 10)],
+      advances: [],
+      returnNoteIds: new Set([voided.id, note(10, 10).id]),
+      now: NOW,
+    });
+    expect([c.noteReturnCredit, c.noteOtherAdjustments, c.total]).toEqual([0, 0, 0]);
+  });
+
   it("the parity holds over a spread of mixed fixtures", () => {
     const statuses = ["PAID", "PENDING", "DRAFT", "VOID"];
     for (let seed = 1; seed <= 60; seed++) {
@@ -119,7 +168,10 @@ describe("W-1473 C5: the three credit buckets (sumAvailableCredit)", () => {
       const notes = Array.from({ length: seed % 4 }, (_, i) =>
         note(((seed * 53 + i * 7) % 50_000) / 100, ((seed * 11 + i) % 2_000) / 100),
       );
-      expectParity(sumAvailableCredit({ notes, advances, sourceStatuses, now: NOW }));
+      const returnNoteIds = new Set(notes.filter((_, i) => (seed + i) % 2 === 0).map((n) => n.id));
+      expectParity(
+        sumAvailableCredit({ notes, advances, sourceStatuses, returnNoteIds, now: NOW }),
+      );
     }
   });
 });
@@ -148,10 +200,12 @@ function arrange() {
       },
     ],
   };
+  const returnFindMany = jest.fn(async () => [{ creditNoteId: rows.creditNote[0].id }]);
   const tenantDb: any = {
     ...prisma.forTenant(),
     creditNote: { findMany: jest.fn(async () => rows.creditNote) },
     advancePayment: { findMany: jest.fn(async () => rows.advancePayment) },
+    return: { findMany: returnFindMany },
     invoicePayment: new Proxy(
       {
         findMany: jest.fn(async (args: any) =>
@@ -184,6 +238,18 @@ describe("W-1473 C5: the staff wire carries the buckets, the buyer wire never do
     const op: any = await buildOperatorStatement(arrange(), CUSTOMER);
     expect([op.availableCredit, op.advanceBalance, op.creditTotal]).toEqual([50, 130, 180]);
     expect([op.advancesFromOverpayment, op.advancesPrepaid]).toEqual([100, 30]);
+    expect([op.noteReturnCredit, op.noteOtherAdjustments]).toEqual([50, 0]); // the arranged return links the note
+  });
+
+  it("PR-A: the return read is tenant-client, customer-scoped and uses the shared live-return rule", async () => {
+    const prisma = arrange();
+    await buildOperatorStatement(prisma, CUSTOMER);
+    const db = prisma.forTenant();
+    expect(db.return.findMany).toHaveBeenCalledTimes(1);
+    expect(db.return.findMany).toHaveBeenCalledWith({
+      where: { customerId: CUSTOMER, ...RETURN_BACKS_ANY_NOTE_WHERE },
+      select: { creditNoteId: true },
+    });
   });
 
   it("B3: the buyer view of the same statement has neither bucket, and its total is unchanged", async () => {
@@ -191,6 +257,8 @@ describe("W-1473 C5: the staff wire carries the buckets, the buyer wire never do
     const view: any = toBuyerStatement(op);
     expect(view).not.toHaveProperty("advancesFromOverpayment");
     expect(view).not.toHaveProperty("advancesPrepaid");
+    expect(view).not.toHaveProperty("noteReturnCredit");
+    expect(view).not.toHaveProperty("noteOtherAdjustments");
     expect(view.availableCredit).toBe(180);
   });
 });

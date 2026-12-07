@@ -124,6 +124,7 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
 
     expect(arAging.days1_15).toBe(100);
     expect(arAging.days16_30).toBe(0);
+    expect(arAging.overdue).toBe(100); // W-1492 PR-2: the server overdue figure the web shows as given
   });
 
   it("getArAgingInvoices: 15 tenant days late lands in days1_15, not days16_30 (interval 15)", async () => {

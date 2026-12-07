@@ -1,0 +1,107 @@
+import { BadRequestException } from "@nestjs/common";
+import { toOrderEdit } from "./correction/invoice-line-to-order-edit";
+import { uncarriedFigures } from "./order-carriable";
+
+/**
+ * IF-1S.R PR 1 (G1): the list of figures an order line cannot carry (line discount, tax rate, free units, unit, wording)
+ * lives once, in `invoices/order-carriable.ts` (`uncarriedFigures`). The sale-edit translator keeps refusing the same five
+ * fields in the same words, before and after that move; this guard is green on both sides of it.
+ */
+const stored = [
+  {
+    id: "r1",
+    orderItemId: "l1",
+    productId: "pA",
+    qty: 10,
+    unitPrice: 5,
+    discount: 0,
+    taxRate: 0.0825,
+    promoFreeUnits: 0,
+    unitLabel: null,
+    description: "Acme crate",
+  },
+];
+const lines = [{ id: "l1", productId: "pA", qty: 10, deliveredQty: 0 }];
+const same = { id: "r1", productId: "pA", qty: 10, unitPrice: 5, description: "Acme crate" };
+const refusal = (name: string) =>
+  `On this sale a line's ${name} can't change from the invoice. Change the quantity or the price.`;
+const save = (item: Record<string, unknown>) =>
+  toOrderEdit(stored, lines, [{ ...same, ...item }] as never, new Map());
+
+describe("the sale-edit translator refuses the same five fields after the move", () => {
+  it.each([
+    ["discount", { discount: 2 }],
+    ["tax rate", { taxRate: 0.1 }],
+    ["free units", { promoFreeUnits: 1 }],
+    ["unit", { unitLabel: "each" }],
+    ["description", { description: "Acme crate (blue)" }],
+  ])("a changed %s is refused, naming it", (name, change) => {
+    expect(() => save(change)).toThrow(BadRequestException);
+    expect(() => save(change)).toThrow(refusal(name));
+  });
+
+  it("several changed figures are named together, in the list's order", () => {
+    expect(() =>
+      save({
+        discount: 2,
+        taxRate: 0.1,
+        promoFreeUnits: 1,
+        unitLabel: "each",
+        description: "Acme crate (blue)",
+      }),
+    ).toThrow(refusal("discount, tax rate, free units, unit, description"));
+  });
+
+  it("a figure sent unchanged (or not sent) is carried: no refusal", () => {
+    expect(() =>
+      save({
+        discount: 0,
+        taxRate: 0.0825,
+        promoFreeUnits: 0,
+        unitLabel: " ",
+        description: " Acme crate ",
+      }),
+    ).not.toThrow();
+    expect(() => save({})).not.toThrow();
+  });
+
+  it("a line added to the sale is refused for a discount it cannot carry", () => {
+    expect(() =>
+      toOrderEdit(stored, lines, [{ ...same, id: undefined, discount: 1 }] as never, new Map()),
+    ).toThrow(refusal("discount"));
+  });
+});
+
+describe("uncarriedFigures: the one list, asked directly", () => {
+  const ref = {
+    discount: 0,
+    taxRate: 0.0825,
+    promoFreeUnits: 0,
+    unitLabel: null,
+    description: "Acme crate",
+  };
+  it("names, in order, every figure that differs from the reference; a key left off is not asked", () => {
+    expect(uncarriedFigures({}, ref)).toEqual([]);
+    expect(uncarriedFigures({ discount: 1, taxRate: 0.1, description: "x" }, ref)).toEqual([
+      "discount",
+      "tax rate",
+      "description",
+    ]);
+    expect(uncarriedFigures({ promoFreeUnits: 2, unitLabel: "each" }, ref)).toEqual([
+      "free units",
+      "unit",
+    ]);
+  });
+  it("money is compared in cents; text is trimmed", () => {
+    expect(uncarriedFigures({ discount: 0.001, description: " Acme crate " }, ref)).toEqual([]);
+    expect(uncarriedFigures({ discount: 0.01 }, ref)).toEqual(["discount"]);
+  });
+  it("with no reference (a line not on the sale yet) a tax rate and a description have nothing to differ from", () => {
+    expect(uncarriedFigures({ taxRate: 0.5, description: "x" }, null)).toEqual([]);
+    expect(uncarriedFigures({ discount: 1, promoFreeUnits: 1, unitLabel: "each" }, null)).toEqual([
+      "discount",
+      "free units",
+      "unit",
+    ]);
+  });
+});

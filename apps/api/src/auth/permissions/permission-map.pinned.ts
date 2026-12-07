@@ -869,6 +869,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "SettingsController.getEmailSettings": "ADMIN",
   "SettingsController.getInvoiceSettings": "BASE",
   "SettingsController.getMarginConfig": "BASE",
+  "SettingsController.getPreviousNavLayout": "ADMIN",
   "SettingsController.getPricingTierLabels": "BASE",
   "SettingsController.getRemittanceConfig": "BASE",
   "SettingsController.getRouteSettings": "BASE",

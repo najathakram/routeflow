@@ -39,6 +39,9 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
     driversOnRoad,
     lowStockLoading,
     lowStockTotal,
+    showRevenueFigure,
+    showOverdueFigure,
+    showLowStockFigure,
   } = ctx;
   return (
     <div
@@ -46,6 +49,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
       className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6"
     >
       {isOperator &&
+        showRevenueFigure &&
         (financeLoading ? (
           <StatSkeleton />
         ) : (
@@ -66,7 +70,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
             />
           </Link>
         ))}
-      {(isOperator || isCustomer) &&
+      {((isOperator && showOverdueFigure) || isCustomer) &&
         (overdueLoading ? (
           <StatSkeleton />
         ) : (
@@ -180,6 +184,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
           </Link>
         ))}
       {isOperator &&
+        showLowStockFigure &&
         (lowStockLoading ? (
           <StatSkeleton />
         ) : (

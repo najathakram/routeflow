@@ -1,3 +1,4 @@
+import type { DateOrder } from "../parse/parse-date";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 
 /**
@@ -6,6 +7,8 @@ import { createHash, randomBytes, timingSafeEqual } from "crypto";
  * stored on the batch, and any terminal status clears that hash.
  */
 export interface StageJobData {
+  /** The order a staff member chose for the dates of this run; absent when none was asked for. */
+  dateOrder?: DateOrder;
   tenantId: string;
   batchId: string;
   token: string;

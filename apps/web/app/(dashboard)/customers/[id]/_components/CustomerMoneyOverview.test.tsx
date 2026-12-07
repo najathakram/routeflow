@@ -23,6 +23,8 @@ const statement = {
   overdueAmount: 300,
   creditTotal: 75,
   availableCredit: 50,
+  noteReturnCredit: 30,
+  noteOtherAdjustments: 20,
   advanceBalance: 25,
   advancesFromOverpayment: 20,
   advancesPrepaid: 5,
@@ -70,14 +72,15 @@ describe("CustomerMoneyOverview", () => {
     expect(screen.getByText(/2 invoices/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(fmtCalendarDate("2026-12-03")))).toBeInTheDocument();
     expect(screen.getByText("$75.00")).toBeInTheDocument();
-    expect(screen.getByText(/Credit notes \$50\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/Credit from returns \$30\.00/)).toBeInTheDocument();
   });
 
-  it("B4 (W-1473 C5): the credit tile shows the server's three buckets, which add up to its total", () => {
+  it("B4 (W-1473 C5): the credit tile shows the server's four buckets, which add up to its total", () => {
     renderIt(statement);
     const tile = screen.getByText("Total credit").closest("div")!;
     expect(within(tile).getByText("$75.00")).toBeInTheDocument();
-    expect(within(tile).getByText(/Credit notes \$50\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Credit from returns \$30\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Other adjustments \$20\.00/)).toBeInTheDocument();
     expect(within(tile).getByText(/Kept from overpayments \$20\.00/)).toBeInTheDocument();
     expect(within(tile).getByText(/Paid in advance \$5\.00/)).toBeInTheDocument();
   });
@@ -96,11 +99,19 @@ describe("CustomerMoneyOverview", () => {
   });
 
   it("B4: an older API without the buckets reads an em dash for them, never $0.00", () => {
-    const { advancesFromOverpayment: _a, advancesPrepaid: _b, ...old } = statement as any;
+    const {
+      advancesFromOverpayment: _a,
+      advancesPrepaid: _b,
+      noteReturnCredit: _c,
+      noteOtherAdjustments: _d,
+      ...old
+    } = statement as any;
     renderIt(old as CustomerStatement);
     const tile = screen.getByText("Total credit").closest("div")!;
     expect(within(tile).getByText(/Kept from overpayments —/)).toBeInTheDocument();
     expect(within(tile).getByText(/Paid in advance —/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Credit from returns —/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Other adjustments —/)).toBeInTheDocument();
   });
 
   it("B5 (ruling B): a frozen amount above 0 shows its own line, apart from the three buckets", () => {

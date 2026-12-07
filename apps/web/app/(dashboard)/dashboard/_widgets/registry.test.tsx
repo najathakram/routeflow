@@ -32,13 +32,18 @@ jest.mock("@/lib/api/addons", () => ({
 jest.mock("@/lib/api/plan-flags", () => ({
   usePlanFlag: () => ({ enabled: true, resolved: true, failed: false }),
 }));
+let mockGate: Record<string, unknown> = {};
+const knownGate = (deniedGroups: string[]) => ({
+  deniedGroups,
+  showButton: false,
+  mayUseTill: true,
+  permsKnown: true,
+  permsFailed: false,
+  capability: undefined,
+});
+mockGate = knownGate([]);
 jest.mock("@/lib/api/counter-sale", () => ({
-  useCounterSaleGate: () => ({
-    showButton: false,
-    mayUseTill: true,
-    permsKnown: true,
-    capability: undefined,
-  }),
+  useCounterSaleGate: () => mockGate,
 }));
 jest.mock("@/lib/stock-label", () => ({ unitsLabel: () => "" }));
 const q = (data: unknown) => ({ data, isLoading: false, isError: false });
@@ -103,12 +108,75 @@ describe("dashboard widget table", () => {
     }
   });
 
-  it("every entry has a title, a component and a placeholder gate that allows the principal", () => {
+  it("every entry has a title, a component and a gate that allows a staff principal with no denied group", () => {
     for (const w of DASHBOARD_WIDGETS) {
       expect(w.title.length).toBeGreaterThan(0);
       expect(typeof w.component).toBe("function");
       expect(w.mayUse(principal)).toBe(true);
     }
+  });
+});
+
+describe("dashboard widget mayUse (W-1497 PR2)", () => {
+  const byId = (id: string) => DASHBOARD_WIDGETS.find((w) => w.id === id)!;
+  const denying = (...g: string[]): SurfacePrincipal => ({ role: "OPERATOR", deniedGroups: g });
+
+  it("follows the page's own group: FINANCE hides overdue invoices, CATALOG hides low stock", () => {
+    expect(byId("overdue-invoices").mayUse(denying("FINANCE"))).toBe(false);
+    expect(byId("low-stock").mayUse(denying("FINANCE"))).toBe(true);
+    expect(byId("overdue-invoices").mayUse(denying("CATALOG"))).toBe(true);
+    // /finance/dashboard is FINANCE or REPORTS: one still open keeps the tile.
+    expect(byId("ar-aging").mayUse(denying("FINANCE"))).toBe(true);
+    expect(byId("ar-aging").mayUse(denying("FINANCE", "REPORTS"))).toBe(false);
+  });
+
+  it("low stock reads ProductsController.findAll (BASE): a CATALOG-denied operator still sees it", () => {
+    expect(byId("low-stock").mayUse(denying("CATALOG"))).toBe(true);
+    expect(byId("low-stock").mayUse(denying("CATALOG", "FINANCE", "REPORTS"))).toBe(true);
+  });
+
+  it("a super admin sees every widget", () => {
+    const sa: SurfacePrincipal = { role: "SUPER_ADMIN", deniedGroups: [] };
+    for (const w of DASHBOARD_WIDGETS) expect(w.mayUse(sa)).toBe(true);
+  });
+
+  it("a tenant admin sees every widget whatever the denied list says", () => {
+    const admin: SurfacePrincipal = { role: "TENANT_ADMIN", deniedGroups: ["FINANCE", "CATALOG"] };
+    for (const w of DASHBOARD_WIDGETS) expect(w.mayUse(admin)).toBe(true);
+  });
+
+  it("loading denied groups hides the gated tiles, never the key figures", () => {
+    const loading: SurfacePrincipal = { role: "OPERATOR", deniedGroups: undefined };
+    expect(byId("ar-aging").mayUse(loading)).toBe(false);
+    expect(byId("stat-cards").mayUse(loading)).toBe(true);
+    expect(byId("stat-cards").mayUse({ role: "CUSTOMER", deniedGroups: undefined })).toBe(true);
+  });
+
+  it("the slot hides a denied tile and shows an allowed one", () => {
+    const denied = renderWithProviders(
+      <DashboardWidgetSlot
+        id="overdue-invoices"
+        ctx={{} as never}
+        principal={denying("FINANCE")}
+      />,
+    );
+    expect(denied.container.textContent).toBe("");
+    denied.unmount();
+    renderWithProviders(
+      <DashboardWidgetSlot
+        id="low-stock"
+        ctx={
+          {
+            lowStockLoading: false,
+            lowStockTotal: 0,
+            lowStockProducts: [],
+            lowStockFailed: false,
+          } as never
+        }
+        principal={denying("FINANCE")}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Low stock" })).toBeTruthy();
   });
 });
 
@@ -143,5 +211,55 @@ describe("DashboardWidgetSlot", () => {
       <DashboardWidgetSlot id="nope" ctx={ctx} principal={principal} />,
     );
     expect(container.textContent).toBe("");
+  });
+});
+
+describe("gated tiles on the page as an OPERATOR (W-1497 PR2 fix)", () => {
+  afterEach(() => {
+    mockGate = knownGate([]);
+  });
+  const rows = () =>
+    document.querySelectorAll('div[class~="gap-6"][class~="lg:grid-cols-2"]').length;
+
+  it("while the groups load, each gated slot reserves its space with its skeleton", () => {
+    mockGate = { ...knownGate([]), permsKnown: false };
+    renderWithProviders(<DashboardPage />);
+    expect(screen.getAllByTestId("list-skeleton").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByTestId("tile-access-unknown")).toBeNull();
+  });
+
+  it("when the groups read fails, each gated slot says so in one line, never nothing", () => {
+    mockGate = { ...knownGate([]), permsKnown: false, permsFailed: true };
+    renderWithProviders(<DashboardPage />);
+    expect(screen.getAllByTestId("tile-access-unknown")).toHaveLength(3);
+    expect(screen.getByText(/Couldn.t load AR aging/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "AR aging" })).toBeNull();
+  });
+
+  it("FINANCE denied: the Overdue panel and its key figure go together; AR aging stays", () => {
+    mockGate = knownGate(["FINANCE"]);
+    renderWithProviders(<DashboardPage />);
+    expect(screen.queryByRole("heading", { name: "Overdue invoices" })).toBeNull();
+    expect(screen.queryByText("Overdue invoices")).toBeNull();
+    expect(screen.getByRole("heading", { name: "AR aging" })).toBeTruthy();
+    expect(screen.getByText("Today's revenue")).toBeTruthy();
+  });
+
+  it("FINANCE and REPORTS denied: AR aging and Today's revenue go, and the finance row leaves no gap", () => {
+    renderWithProviders(<DashboardPage />);
+    const withRow = rows();
+    document.body.innerHTML = "";
+    mockGate = knownGate(["FINANCE", "REPORTS"]);
+    renderWithProviders(<DashboardPage />);
+    expect(screen.queryByRole("heading", { name: "AR aging" })).toBeNull();
+    expect(screen.queryByText("Today's revenue")).toBeNull();
+    expect(rows()).toBe(withRow - 1);
+  });
+
+  it("CATALOG denied: low stock is BASE, so its panel and figure stay", () => {
+    mockGate = knownGate(["CATALOG"]);
+    renderWithProviders(<DashboardPage />);
+    expect(screen.getByRole("heading", { name: "Low stock" })).toBeTruthy();
+    expect(screen.getByText("Low stock items")).toBeTruthy();
   });
 });

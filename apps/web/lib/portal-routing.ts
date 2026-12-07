@@ -57,6 +57,17 @@ export function resolveOperatorPathGuard(
   return `/login?redirect=${encodeURIComponent(input.pathname + input.search)}`;
 }
 
+/**
+ * W-1812: the client-side twin of the guard above, for a session that ends while a page is open: sign-in with the
+ * current operator page kept as `?redirect=`. Anything `safeOperatorRedirect` would not follow (off-origin, `//host`,
+ * a buyer page, /login itself) gets a bare `/login`; /login only ever follows what that same function accepts.
+ */
+export function loginUrlWithRedirect(pathname: string | null | undefined, search: string): string {
+  const dest = (pathname ?? "") + search;
+  if (!pathname || safeOperatorRedirect(dest) !== dest) return "/login";
+  return `/login?redirect=${encodeURIComponent(dest)}`;
+}
+
 function parsePortal(value: string | null | undefined): Portal | null {
   return value === "op" || value === "buyer" ? value : null;
 }

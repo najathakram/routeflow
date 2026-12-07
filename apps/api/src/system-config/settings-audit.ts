@@ -38,6 +38,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "route.defaultDepotLat",
   "route.defaultDepotLng",
   "invoice.defaultTerms",
+  "invoice.footerText", // W-1486
   ...Object.values(INVOICE_LAYOUT_KEYS),
   ACCOUNT_BALANCE_MODE_KEY, // IF-4b
   "invoice.depositDefaultPercent",
