@@ -16,52 +16,54 @@ import { STAGE_ISSUE_CODES } from "./stage-types";
  */
 export type SkipCodeClass = "defer" | "own";
 
-export const SKIP_CODE_CLASS: Readonly<Record<string, SkipCodeClass>> = {
-  // --- defer: skipped because another live batch holds the document ---
-  [STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT]: "defer",
-  [STAGE_ISSUE_CODES.DOCUMENT_CHANGED]: "defer",
-  [STAGE_ISSUE_CODES.LINKED_MATCH_IN_OTHER_BATCH]: "defer",
-  [STAGE_ISSUE_CODES.OPENING_ITEM_MATCH]: "defer",
-  [OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_KEY_TAKEN]: "defer",
-
-  // --- own: stage writer ---
-  [STAGE_ISSUE_CODES.FILE_REFUSED]: "own",
-  [STAGE_ISSUE_CODES.FILE_ENCODING]: "own",
-  [STAGE_ISSUE_CODES.FILE_BLOCKED]: "own",
-  [STAGE_ISSUE_CODES.DOCUMENT_NOT_STORABLE]: "own",
-  [STAGE_ISSUE_CODES.AFTER_CUTOVER]: "own",
-  [STAGE_ISSUE_CODES.DUPLICATE_KEY_CONFLICT]: "own", // both copies are of ONE batch
-  [STAGE_ISSUE_CODES.LINKED_MATCH_CONFLICT]: "own", // the held document's own key is stored by nobody else
-  [STAGE_ISSUE_CODES.DOCUMENT_TOTAL_OUT_OF_RANGE]: "own",
-  [STAGE_ISSUE_CODES.DOCUMENT_STAGED_CONCURRENTLY]: "own", // the file failed whole; carries no document key
-
-  // --- own: open-items profile ---
-  [OPEN_ITEM_ISSUE_CODES.BAD_MONEY]: "own",
-  [OPEN_ITEM_ISSUE_CODES.BAD_DATE]: "own",
-  [OPEN_ITEM_ISSUE_CODES.BLANK_CUSTOMER]: "own",
-  [OPEN_ITEM_ISSUE_CODES.BLANK_DOCUMENT_NUMBER]: "own",
-  [OPEN_ITEM_ISSUE_CODES.BLANK_DUE_DATE]: "own",
-  [OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_DUPLICATE]: "own",
-  [OPEN_ITEM_ISSUE_CODES.UNKNOWN_CUSTOMER]: "own",
-  [OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_CHANGED]: "own",
-
-  // --- own: parser, decoder and grouper (`LegacyIssueCode`, parse/legacy-issue.ts) ---
-  LEADING_BYTE_STRIPPED: "own",
-  STRAY_BYTE_REPAIRED: "own",
-  ENCODING_CHECK: "own",
-  ROW_SHORT: "own",
-  ROW_LONG: "own",
-  BAD_QUANTITY: "own",
-  MISSING_TOTAL: "own",
-  BLANK_ROW: "own",
-  BLANK_CUSTOMER_INHERITED: "own",
-  CUSTOMER_CONFLICT: "own",
-  DOCUMENT_DATE_CONFLICT: "own",
-  MISSING_DATE: "own",
-  VOIDED_NOT_ADDED: "own",
-};
-
 /** The codes that defer to a document held by another batch: the ONLY list batch-removal reads. */
-export const DEFER_TO_HELD_DOCUMENT_CODES: readonly string[] = Object.entries(SKIP_CODE_CLASS)
-  .filter(([, c]) => c === "defer")
-  .map(([code]) => code);
+export const DEFER_TO_HELD_DOCUMENT_CODES: readonly string[] = [
+  STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT,
+  STAGE_ISSUE_CODES.DOCUMENT_CHANGED,
+  STAGE_ISSUE_CODES.LINKED_MATCH_IN_OTHER_BATCH,
+  STAGE_ISSUE_CODES.OPENING_ITEM_MATCH,
+  OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_KEY_TAKEN,
+];
+
+/**
+ * Every other code. Stage writer: DUPLICATE_KEY_CONFLICT is two copies of ONE batch; LINKED_MATCH_CONFLICT holds a
+ * document whose own key nobody else stores; DOCUMENT_STAGED_CONCURRENTLY fails the file whole and carries no key.
+ * Then the open-items profile, then the parser, decoder and grouper (`LegacyIssueCode`, parse/legacy-issue.ts).
+ */
+export const OWN_ISSUE_CODES: readonly string[] = [
+  STAGE_ISSUE_CODES.FILE_REFUSED,
+  STAGE_ISSUE_CODES.FILE_ENCODING,
+  STAGE_ISSUE_CODES.FILE_BLOCKED,
+  STAGE_ISSUE_CODES.DOCUMENT_NOT_STORABLE,
+  STAGE_ISSUE_CODES.AFTER_CUTOVER,
+  STAGE_ISSUE_CODES.DUPLICATE_KEY_CONFLICT,
+  STAGE_ISSUE_CODES.LINKED_MATCH_CONFLICT,
+  STAGE_ISSUE_CODES.DOCUMENT_TOTAL_OUT_OF_RANGE,
+  STAGE_ISSUE_CODES.DOCUMENT_STAGED_CONCURRENTLY,
+  OPEN_ITEM_ISSUE_CODES.BAD_MONEY,
+  OPEN_ITEM_ISSUE_CODES.BAD_DATE,
+  OPEN_ITEM_ISSUE_CODES.BLANK_CUSTOMER,
+  OPEN_ITEM_ISSUE_CODES.BLANK_DOCUMENT_NUMBER,
+  OPEN_ITEM_ISSUE_CODES.BLANK_DUE_DATE,
+  OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_DUPLICATE,
+  OPEN_ITEM_ISSUE_CODES.UNKNOWN_CUSTOMER,
+  OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_CHANGED,
+  "LEADING_BYTE_STRIPPED",
+  "STRAY_BYTE_REPAIRED",
+  "ENCODING_CHECK",
+  "ROW_SHORT",
+  "ROW_LONG",
+  "BAD_QUANTITY",
+  "MISSING_TOTAL",
+  "BLANK_ROW",
+  "BLANK_CUSTOMER_INHERITED",
+  "CUSTOMER_CONFLICT",
+  "DOCUMENT_DATE_CONFLICT",
+  "MISSING_DATE",
+  "VOIDED_NOT_ADDED",
+];
+
+export const SKIP_CODE_CLASS: Readonly<Record<string, SkipCodeClass>> = Object.fromEntries([
+  ...DEFER_TO_HELD_DOCUMENT_CODES.map((c) => [c, "defer"] as const),
+  ...OWN_ISSUE_CODES.map((c) => [c, "own"] as const),
+]);
