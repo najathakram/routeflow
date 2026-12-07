@@ -22,7 +22,11 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { UpdateInvoiceSettingsDto } from "../system-config/dto/update-invoice-settings.dto";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { InvoicePdfService } from "./invoice-pdf.service";
-import { INVOICE_FOOTER_TEXT_MAX, parseInvoiceLayout } from "./invoice-layout";
+import {
+  INVOICE_FOOTER_MAX_LINES,
+  INVOICE_FOOTER_TEXT_MAX,
+  parseInvoiceLayout,
+} from "./invoice-layout";
 import {
   loadInvoicePdfTemplate,
   pdfTexts,
@@ -227,14 +231,55 @@ describe("footerText page space (W-1486 fix round)", () => {
     expect(pageBottom("Thank you, Acme.")).toBeGreaterThan(50);
   });
 
-  it("a max-length multi-line text clears its block, and over-length text is clamped to the limit", () => {
-    const text = Array.from({ length: 5 }, () => "y".repeat(99)).join("\n"); // 5 * 99 + 4 newlines = 499
-    const lines = tpl().footerTextLineCount(text);
-    expect(lines).toBeGreaterThanOrEqual(5);
-    expect(pageBottom(text)).toBeGreaterThanOrEqual(blockTop(lines));
-    const wide = "w".repeat(INVOICE_FOOTER_TEXT_MAX);
-    expect(pageBottom(wide)).toBeGreaterThanOrEqual(blockTop(tpl().footerTextLineCount(wide)));
-    expect(pageBottom("w".repeat(INVOICE_FOOTER_TEXT_MAX * 4))).toBe(pageBottom(wide));
+  // Line counts below are hand-computed, not read back from the function under test. Widths: 507.28pt of text at 7pt; the
+  // estimate takes W/M/m/@/% as 0.95em, other capitals and w as 0.78em, anything else 0.56em, a space 0.28em, and wraps at
+  // spaces. So a line holds 76 W, 92 other capitals, 129 lower-case letters.
+  it.each([
+    ["one short line", "Thank you, Acme.", 1],
+    ["a lower-case line of 129", "x".repeat(129), 1],
+    ["a lower-case line of 130", "x".repeat(130), 2],
+    ["500 lower-case letters: ceil(500 / 129)", "x".repeat(500), 4],
+    ["an all-caps line of 92", "A".repeat(92), 1],
+    ["an all-caps line of 123 (old estimate: 1)", "A".repeat(123), 2],
+    ["an all-caps line of 124 (old estimate: 1)", "A".repeat(124), 2],
+    ["four all-caps lines of 124 and 3 newlines", Array(4).fill("A".repeat(124)).join("\n"), 8],
+    ["500 W: ceil(500 / 76)", "W".repeat(500), 7],
+    ["five lines of 99 y", Array(5).fill("y".repeat(99)).join("\n"), 5],
+    ["blank lines count one each", "a\n\n\nb", 4],
+  ])("counts %s", (_n, text, expected) => {
+    expect(tpl().footerTextLineCount(text as string)).toBe(expected);
+  });
+
+  it("the line cap is the value derived from the page: 18, and the bottom space at the cap leaves the body its 600pt", () => {
+    expect(INVOICE_FOOTER_MAX_LINES).toBe(18);
+    const atCap = pageBottom(Array(INVOICE_FOOTER_MAX_LINES).fill("a").join("\n"));
+    expect(tpl().footerTextLineCount("a\n\n\n")).toBe(1); // trailing blank lines are not printed, so not counted
+    expect(atCap).toBe(194); // ceil(38 + 4 + 18 * 8.4)
+    expect(841.89 - 40 - atCap).toBeGreaterThanOrEqual(600);
+  });
+
+  it("text over the cap is clamped: the count, the bottom space and the printed text all stop at the cap", () => {
+    const newlines = `${"x\n".repeat(INVOICE_FOOTER_TEXT_MAX / 2 - 1)}x`; // 499 characters, 250 lines
+    expect(tpl().footerTextLineCount(newlines)).toBe(INVOICE_FOOTER_MAX_LINES);
+    expect(pageBottom(newlines)).toBe(194);
+    const printed = treeOf({ footerText: newlines }).find((x) => x.startsWith("x")) as string;
+    expect(printed.split("\n")).toHaveLength(INVOICE_FOOTER_MAX_LINES);
+  });
+
+  it("text over the 500 limit is clamped in the printed text too, not only in the estimate", () => {
+    const printed = treeOf({ footerText: "q".repeat(INVOICE_FOOTER_TEXT_MAX * 4) }).find((x) =>
+      x.startsWith("q"),
+    ) as string;
+    expect(printed).toHaveLength(INVOICE_FOOTER_TEXT_MAX);
+    expect(pageBottom("q".repeat(INVOICE_FOOTER_TEXT_MAX * 4))).toBe(
+      pageBottom("q".repeat(INVOICE_FOOTER_TEXT_MAX)),
+    );
+  });
+
+  it("a wrapping text that fits the cap prints whole", () => {
+    const text = "W".repeat(INVOICE_FOOTER_TEXT_MAX); // 7 lines
+    expect(treeOf({ footerText: text })).toContain(text);
+    expect(pageBottom(text)).toBe(Math.ceil(38 + 4 + 7 * 8.4));
   });
 });
 

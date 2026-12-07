@@ -20,6 +20,7 @@ import {
 } from "./invoice-pdf-item";
 import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicates";
 import { pdfTermsView } from "./invoice-pdf-terms";
+import { INVOICE_FOOTER_MAX_LINES, INVOICE_FOOTER_TEXT_MAX } from "./invoice-layout";
 import { PdfHowToPay } from "../common/pdf-how-to-pay";
 import type { HowToPayRow } from "../system-config/how-to-pay";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
@@ -259,23 +260,76 @@ function darken(hex: string, factor = 0.55): string {
 }
 
 // W-1486: the tenant footer text is a `fixed` block at FOOTER_TEXT_BOTTOM that grows upward, so the page's bottom space
-// must grow with it or a long text prints over the line items and totals. Widths are the template's own: A4 is 595.28pt
-// wide, the page pads 44pt a side, the text is 7pt Helvetica (0.55em is a deliberately wide average, so lines are
-// over-counted rather than under-counted) at 1.2 line height.
+// must grow with it or a long text prints over the line items and totals. The text is 7pt Helvetica at 1.2 line height in
+// a column 595.28 - 2 * 44 = 507.28pt wide (A4, 44pt a side). The line estimate uses a deliberately wide upper bound per
+// glyph (Helvetica's widest are W 0.944em, M and m 0.833em, capitals up to 0.778em, w 0.722em, @ 1.015em, % 0.889em) and
+// wraps at spaces, so it never counts fewer lines than print. The text is clamped to INVOICE_FOOTER_MAX_LINES (invoice-layout.ts)
+// and to INVOICE_FOOTER_TEXT_MAX characters, and the clamped text is what prints, so what is measured is what is drawn.
 const PAGE_BOTTOM_BASE = 50;
 const FOOTER_TEXT_BOTTOM = 38;
 const FOOTER_TEXT_SIZE = 7;
-const FOOTER_TEXT_CHARS_PER_LINE = Math.floor((595.28 - 2 * 44) / (FOOTER_TEXT_SIZE * 0.55));
+const FOOTER_TEXT_WIDTH_PT = 595.28 - 2 * 44;
 const FOOTER_TEXT_LINE_HEIGHT = FOOTER_TEXT_SIZE * 1.2;
-const FOOTER_TEXT_MAX_CHARS = 500; // = INVOICE_FOOTER_TEXT_MAX (the api does not value-import it here)
 
-/** Printed lines of the footer text: newline-separated, each wrapped at the page width. 0 for no text. */
+function footerGlyphEm(ch: string): number {
+  if ("WMm@%".includes(ch)) return 0.95;
+  if (/[A-Zw]/.test(ch)) return 0.78;
+  if (/\s/.test(ch)) return 0.28;
+  return 0.56;
+}
+
+function footerWordWidth(word: string): number {
+  let em = 0;
+  for (const ch of word) em += footerGlyphEm(ch);
+  return em * FOOTER_TEXT_SIZE;
+}
+
+/** Printed lines of one newline-free line, wrapped greedily at spaces; a word wider than the column breaks by character. */
+function wrappedLines(line: string): number {
+  let lines = 1;
+  let used = 0;
+  const space = footerGlyphEm(" ") * FOOTER_TEXT_SIZE;
+  for (const word of line.split(/\s+/).filter(Boolean)) {
+    let w = footerWordWidth(word);
+    if (used > 0 && used + space + w <= FOOTER_TEXT_WIDTH_PT) {
+      used += space + w;
+      continue;
+    }
+    if (used > 0) {
+      lines += 1;
+      used = 0;
+    }
+    while (w > FOOTER_TEXT_WIDTH_PT) {
+      lines += 1;
+      w -= FOOTER_TEXT_WIDTH_PT;
+    }
+    used = w;
+  }
+  return lines;
+}
+
+/** The footer text as it prints: trimmed, cut to the 500-character limit, then to the line cap (a blank line counts as one). "" for no text. */
+export function footerTextForPrint(text: string | null | undefined): string {
+  const t = (text ?? "").trim().slice(0, INVOICE_FOOTER_TEXT_MAX);
+  const out: string[] = [];
+  let lines = 0;
+  for (const line of t.split(/\r?\n/)) {
+    const room = INVOICE_FOOTER_MAX_LINES - lines;
+    if (room <= 0) break;
+    let kept = line;
+    while (kept.length > 0 && wrappedLines(kept) > room) kept = kept.slice(0, -1);
+    out.push(kept.trimEnd());
+    lines += wrappedLines(kept);
+    if (kept.length < line.length) break;
+  }
+  return out.join("\n").trim();
+}
+
+/** Printed lines of the footer text (after the clamp). 0 for no text. Never more than INVOICE_FOOTER_MAX_LINES. */
 export function footerTextLineCount(text: string | null | undefined): number {
-  const t = (text ?? "").trim().slice(0, FOOTER_TEXT_MAX_CHARS);
+  const t = footerTextForPrint(text);
   if (!t) return 0;
-  return t
-    .split(/\r?\n/)
-    .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / FOOTER_TEXT_CHARS_PER_LINE)), 0);
+  return t.split("\n").reduce((n, line) => n + wrappedLines(line), 0);
 }
 
 /** The page's bottom space: 50 as before with no footer text, else enough to clear the text block (never less than 50). */
@@ -1150,12 +1204,12 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
         <PdfHowToPay rows={invoice.howToPay} color={navy} />
 
         {/* Footer */}
-        {invoice.footerText?.trim() ? (
+        {footerTextForPrint(invoice.footerText) ? (
           <View
             style={{ position: "absolute", bottom: FOOTER_TEXT_BOTTOM, left: 44, right: 44 }}
             fixed
           >
-            <Text style={styles.footerText}>{invoice.footerText.trim()}</Text>
+            <Text style={styles.footerText}>{footerTextForPrint(invoice.footerText)}</Text>
           </View>
         ) : null}
         <View style={styles.footer} fixed>

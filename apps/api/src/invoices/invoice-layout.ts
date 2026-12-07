@@ -22,6 +22,18 @@ export const INVOICE_TEXT_KEYS = { footerText: "invoice.footerText" } as const;
 export const INVOICE_FOOTER_TEXT_MAX = 500;
 
 /**
+ * W-1486: the most lines the footer text may print (explicit newlines and wrapping both count). react-pdf's paginate never
+ * returns, and blocks the API's event loop, once the page's bottom padding leaves the body no room (observed on this repo's
+ * react-pdf: 87 footer lines render, 88 hang), so the footer's block is bounded by the page, not by the 500 characters
+ * (newlines are allowed). Derived from the usable page height, all in pt:
+ *   A4 height 841.89 - top margin 40 = 801.89 usable; keep 600 for the body (header, rows, totals, terms);
+ *   801.89 - 600 = 201.89 for the bottom space = footer block bottom 38 + 4 pad + lines * 8.4 (7pt * 1.2 line height),
+ *   less 1 for the ceil: floor((201.89 - 38 - 4 - 1) / 8.4) = 18 lines (a 194pt bottom space), about 5x under the hang.
+ * invoice-template.settings.spec.ts pins the 18 and that the template's bottom space at the cap leaves the body its 600.
+ */
+export const INVOICE_FOOTER_MAX_LINES = Math.floor((841.89 - 40 - 600 - 38 - 4 - 1) / (7 * 1.2));
+
+/**
  * W-1485 / SA-1308: the business switch for "group invoice lines by category". It is NOT a layout switch: it is read once, when an
  * invoice is created, and frozen on the invoice (`Invoice.lineGrouping`), so it stays out of `INVOICE_LAYOUT_KEYS`, `InvoiceLayout`
  * and `parseInvoiceLayout`. The key is named here only because invoice-layout.sites.spec.ts keeps every `invoice.show*` string in this
