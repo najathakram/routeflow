@@ -32,7 +32,10 @@ const recon = (over: Partial<PurchaseOrderReconciliation> = {}): PurchaseOrderRe
       variance: { ...qv(20, 220), valueWithinCent: false, qtyMatched: false },
     },
   ],
-  notOnPo: [{ productId: null, qty: 1, value: 15.5 }],
+  notOnPo: [
+    { productId: null, qty: 1, value: 15.5 },
+    { productId: "p1", qty: 2, value: 4.25 },
+  ],
   totals: { ordered: 1100, received: 880, billed: 1115.5, variance: 235.5, roundingCents: 0 },
   ...over,
 });
@@ -50,12 +53,26 @@ describe("PoReconciliation", () => {
     expect(within(row).getByText("+20")).toBeInTheDocument();
     expect(within(row).getByText("+$220.00")).toBeInTheDocument();
     expect(within(row).getByText("Over-billed")).toBeInTheDocument();
-    const notOn = screen.getByRole("row", { name: /Not on PO/ });
-    expect(within(notOn).getByText("$15.50")).toBeInTheDocument();
+    const notOn = screen.getAllByRole("row", { name: /Not on PO/ });
+    expect(notOn).toHaveLength(2);
+    expect(within(notOn[0]).getAllByText("$15.50")).toHaveLength(2);
+    expect(within(notOn[1]).getByText(/Widget/)).toBeInTheDocument();
+    expect(within(notOn[1]).getAllByText("$4.25")).toHaveLength(1);
+    expect(within(notOn[1]).getByText("+$4.25")).toBeInTheDocument();
     const totals = screen.getByRole("row", { name: /Totals/ });
     expect(within(totals).getByText("$880.00")).toBeInTheDocument();
     expect(within(totals).getByText("$1,115.50")).toBeInTheDocument();
     expect(within(totals).getByText("+$235.50")).toBeInTheDocument();
+  });
+
+  it("shows a Rounding row only when roundingCents is non-zero", () => {
+    const r = recon();
+    r.totals = { ...r.totals, roundingCents: -1 };
+    queryState = { data: r, isError: false };
+    render(<PoReconciliation poId="po1" nameById={names} />);
+    expect(
+      within(screen.getByRole("row", { name: /Rounding/ })).getByText("−$0.01"),
+    ).toBeInTheDocument();
   });
 
   it("labels under-billing as a warning with text", () => {

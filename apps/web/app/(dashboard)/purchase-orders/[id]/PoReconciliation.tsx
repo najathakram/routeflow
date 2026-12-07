@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
@@ -83,15 +82,27 @@ export function PoReconciliation({
                 </tr>
               );
             })}
-            {data.notOnPo.length > 0 && (
-              <tr>
-                <td className="px-3 py-2 text-left">Not on PO</td>
+            {data.notOnPo.map((l, i) => (
+              <tr key={`${l.productId ?? "none"}-${i}`}>
+                <td className="px-3 py-2 text-left">
+                  Not on PO
+                  {l.productId && nameById.get(l.productId)?.name
+                    ? `: ${nameById.get(l.productId)?.name}`
+                    : ""}
+                </td>
                 <td colSpan={4} />
-                {qtyCell({
-                  qty: data.notOnPo.reduce((s, l) => s + l.qty, 0),
-                  value: roundMoney(data.notOnPo.reduce((s, l) => s + l.value, 0)),
-                })}
-                <td colSpan={2} />
+                {qtyCell(l)}
+                <td className="px-3 py-2 text-right">{signed(l.qty, num)}</td>
+                <td className="px-3 py-2 text-right">{signed(l.value, formatMoney)}</td>
+              </tr>
+            ))}
+            {totals.roundingCents !== 0 && (
+              <tr>
+                <td className="px-3 py-2 text-left">Rounding</td>
+                <td colSpan={7} />
+                <td className="px-3 py-2 text-right">
+                  {signed(totals.roundingCents / 100, formatMoney)}
+                </td>
               </tr>
             )}
             <tr className="bg-surface-raised font-semibold">
