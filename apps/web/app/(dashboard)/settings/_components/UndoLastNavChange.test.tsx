@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import type { NavLayout } from "@routeflow/types";
 import { renderWithProviders } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
+import { useUpdateNavLayout } from "@/lib/api/nav-layout";
 import { UndoLastNavChange } from "./UndoLastNavChange";
 
 jest.mock("@/lib/api-client", () => ({
@@ -11,55 +12,86 @@ jest.mock("@/lib/api-client", () => ({
 const get = apiClient.get as jest.Mock;
 const patch = apiClient.patch as jest.Mock;
 
-/** IF-7a 7a-2: the "Undo last change" button (TENANT_ADMIN). */
-const layout = (extra: Partial<NavLayout> = {}): NavLayout => ({
-  pinned: [],
+/** IF-7a 7a-2: the "Undo last change" button (TENANT_ADMIN), one step, the server checks it. */
+const before: NavLayout = {
+  pinned: ["/invoices"],
   order: [],
-  hidden: [],
-  ...extra,
-});
+  hidden: ["/returns"],
+  preset: "invoice-led",
+};
+const offer = {
+  previous: before,
+  undoOf: "row-2",
+  savedBy: "Pat",
+  savedAt: "2026-12-07T15:04:00.000Z",
+};
+const nothing = { previous: null, undoOf: null, savedBy: null, savedAt: null };
 
-function renderUndo(previous: NavLayout | null | Error, disabled = false) {
-  if (previous instanceof Error) get.mockRejectedValue(previous);
-  else get.mockResolvedValue({ data: { previous } });
-  patch.mockImplementation((_url: string, body: NavLayout) => Promise.resolve({ data: body }));
-  return renderWithProviders(<UndoLastNavChange disabled={disabled} />);
+const onUndone = jest.fn();
+function Harness({ dirty = false }: { dirty?: boolean }) {
+  const update = useUpdateNavLayout();
+  return <UndoLastNavChange update={update} dirty={dirty} onUndone={onUndone} />;
 }
+function renderUndo(answer: unknown | Error, dirty = false) {
+  if (answer instanceof Error) get.mockRejectedValue(answer);
+  else get.mockResolvedValue({ data: answer });
+  patch.mockImplementation((_u: string, body: NavLayout) => Promise.resolve({ data: body }));
+  return renderWithProviders(<Harness dirty={dirty} />);
+}
+const btn = () => screen.getByRole("button", { name: "Undo last change" });
 
 beforeEach(() => {
   get.mockReset();
   patch.mockReset();
+  onUndone.mockReset();
 });
 
 describe("UndoLastNavChange", () => {
-  it("is disabled, and sends nothing, when there is no earlier layout", async () => {
-    renderUndo(null);
-    await waitFor(() => expect(get).toHaveBeenCalledWith("/settings/nav-layout/previous"));
-    const btn = screen.getByRole("button", { name: "Undo last change" });
-    await waitFor(() => expect(btn).toBeDisabled());
-    fireEvent.click(btn);
+  it("with nothing to undo it says so as visible text and sends nothing", async () => {
+    renderUndo(nothing);
+    expect(await screen.findByText("Nothing to undo")).toBeInTheDocument();
+    expect(btn()).toBeDisabled();
+    fireEvent.click(btn());
     expect(patch).not.toHaveBeenCalled();
   });
 
-  it("is disabled when the read fails", async () => {
+  it("a failed read says it could not load the history, not that there is nothing to undo", async () => {
     renderUndo(new Error("boom"));
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: "Undo last change" })).toBeDisabled();
+    expect(await screen.findByText("Couldn't load the menu history")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing to undo")).toBeNull();
+    expect(btn()).toBeDisabled();
   });
 
-  it("a click saves the earlier layout through PATCH /settings/nav-layout", async () => {
-    const before = layout({ pinned: ["/invoices"], hidden: ["/returns"], preset: "invoice-led" });
-    renderUndo(before);
-    const btn = screen.getByRole("button", { name: "Undo last change" });
-    await waitFor(() => expect(btn).toBeEnabled());
-    fireEvent.click(btn);
+  it("names who saved the menu it restores, and a click saves it with the row id as undoOf", async () => {
+    renderUndo(offer);
+    expect(await screen.findByText(/^Restores the menu saved by Pat at Dec 7, 2026/)).toBeVisible();
+    await waitFor(() => expect(btn()).toBeEnabled());
+    fireEvent.click(btn());
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
-    expect(patch).toHaveBeenCalledWith("/settings/nav-layout", before);
+    expect(patch).toHaveBeenCalledWith("/settings/nav-layout", { ...before, undoOf: "row-2" });
+    expect(await screen.findByText("Menu restored for everyone in your business.")).toBeVisible();
+    expect(onUndone).toHaveBeenCalledTimes(1);
   });
 
-  it("stays disabled while the editor holds unsaved changes", async () => {
-    renderUndo(layout({ pinned: ["/orders"] }), true);
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: "Undo last change" })).toBeDisabled();
+  it("with unsaved changes it is off and says why", async () => {
+    renderUndo(offer, true);
+    expect(await screen.findByText("Save or discard your changes first.")).toBeVisible();
+    expect(btn()).toBeDisabled();
+  });
+
+  it("a 409 NAV_LAYOUT_CHANGED shows the fixed reload line, never the server's text, and does not reset the editor", async () => {
+    renderUndo(offer);
+    patch.mockRejectedValue({
+      response: { status: 409, data: { code: "NAV_LAYOUT_CHANGED", message: "server words" } },
+    });
+    await waitFor(() => expect(btn()).toBeEnabled());
+    fireEvent.click(btn());
+    expect(
+      await screen.findByText(
+        "The menu changed since you opened this page. Reload to see the latest.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("server words")).toBeNull();
+    expect(onUndone).not.toHaveBeenCalled();
   });
 });

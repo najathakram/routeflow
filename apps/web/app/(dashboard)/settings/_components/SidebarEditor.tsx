@@ -183,7 +183,7 @@ export function SidebarEditor() {
             Discard changes
           </Button>
         )}
-        <UndoLastNavChange disabled={dirty || update.isPending} />
+        <UndoLastNavChange update={update} dirty={dirty} onUndone={() => setDraft(null)} />
         <Button
           variant="secondary"
           className="ml-auto"

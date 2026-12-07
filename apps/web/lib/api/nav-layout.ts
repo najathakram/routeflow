@@ -25,7 +25,7 @@ export function useNavLayout(opts: { enabled?: boolean } = {}) {
 export function useUpdateNavLayout() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (layout: NavLayout) =>
+    mutationFn: (layout: NavLayout & { undoOf?: string }) =>
       apiClient.patch("/settings/nav-layout", layout).then((r) => r.data as NavLayout),
     onSuccess: (saved) => {
       qc.setQueryData(["settings"], (old: Record<string, unknown> | undefined) =>
@@ -36,9 +36,20 @@ export function useUpdateNavLayout() {
   });
 }
 
+/** IF-7a 7a-2: what "Undo last change" can restore; every field is null when there is nothing to undo. */
+export interface PreviousNavLayout {
+  previous: NavLayout | null;
+  /** The audit row id the undo save names as `undoOf`. */
+  undoOf: string | null;
+  savedBy: string | null;
+  savedAt: string | null;
+}
+const NOTHING: PreviousNavLayout = { previous: null, undoOf: null, savedBy: null, savedAt: null };
+
 /**
- * IF-7a 7a-2: the layout the latest save replaced (TENANT_ADMIN), from the audit trail, for "Undo last change".
- * `previous` is null when there is nothing to go back to. Applying it is a normal save through `useUpdateNavLayout`.
+ * IF-7a 7a-2: the menu the latest save replaced (TENANT_ADMIN), from the audit trail, for "Undo last change". The server
+ * offers it only for the newest save when that save is not itself an undo. Applying it is a normal save through
+ * `useUpdateNavLayout` that names `undoOf`; the server checks it again.
  */
 export function usePreviousNavLayout() {
   return useQuery({
@@ -46,7 +57,7 @@ export function usePreviousNavLayout() {
     queryFn: () =>
       apiClient
         .get("/settings/nav-layout/previous")
-        .then((r) => (r.data as { previous?: NavLayout | null } | undefined)?.previous ?? null),
+        .then((r) => ({ ...NOTHING, ...(r.data as Partial<PreviousNavLayout> | undefined) })),
     staleTime: 0,
     retry: false,
   });

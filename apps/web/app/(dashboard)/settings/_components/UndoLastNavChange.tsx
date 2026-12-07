@@ -1,43 +1,91 @@
 "use client";
 
+import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePreviousNavLayout, useUpdateNavLayout } from "@/lib/api/nav-layout";
+import { formatDateTime } from "@/lib/format";
+import { usePreviousNavLayout, type useUpdateNavLayout } from "@/lib/api/nav-layout";
+
+export const NAV_CHANGED_COPY =
+  "The menu changed since you opened this page. Reload to see the latest.";
+
+const isMenuChanged = (err: unknown): boolean => {
+  const res = (err as { response?: { status?: number; data?: Record<string, unknown> } } | null)
+    ?.response;
+  return res?.status === 409 && res.data?.code === API_ERROR_CODES.NAV_LAYOUT_CHANGED;
+};
 
 /**
- * IF-7a 7a-2: "Undo last change" on Settings > Sidebar. Puts the menu back the way it was before the latest save, which
- * the server reads from the audit trail. It is never applied on its own: one click saves that layout through the same
- * PATCH /settings/nav-layout as Save (the server checks it again). Disabled when there is nothing to go back to, or
- * (`disabled`) while the editor holds unsaved changes or a save is running.
+ * IF-7a 7a-2: "Undo last change" on Settings > Sidebar. Puts the menu back the way it was before the newest save, one
+ * step only (the server offers nothing after an undo). It is never applied on its own: one click saves that menu through
+ * the editor's own PATCH /settings/nav-layout mutation (`update`, so the editor locks while it runs) naming the audit row
+ * it undoes as `undoOf`; the server refuses with NAV_LAYOUT_CHANGED if that row is no longer the newest. The line above
+ * the button says what it restores, or why it is off, as visible text.
  */
-export function UndoLastNavChange({ disabled = false }: { disabled?: boolean }) {
-  const previous = usePreviousNavLayout();
-  const update = useUpdateNavLayout();
+export function UndoLastNavChange({
+  update,
+  dirty,
+  onUndone,
+}: {
+  update: ReturnType<typeof useUpdateNavLayout>;
+  /** The editor holds unsaved changes. */
+  dirty: boolean;
+  /** The undo saved: the editor drops its draft so nothing shows as unsaved. */
+  onUndone: () => void;
+}) {
+  const query = usePreviousNavLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const layout = previous.data ?? null;
+  const offer = query.data;
+  const layout = offer?.previous ?? null;
+  const undoOf = offer?.undoOf ?? null;
 
   const undo = () => {
-    if (!layout) return;
-    update.mutate(layout, {
-      onSuccess: () => {
-        void qc.invalidateQueries({ queryKey: ["settings", "nav-layout", "previous"] });
-        toast({ title: "Sidebar change undone.", variant: "success" });
+    if (!layout || !undoOf) return;
+    update.mutate(
+      { ...layout, undoOf },
+      {
+        onSuccess: () => {
+          onUndone();
+          toast({ title: "Menu restored for everyone in your business.", variant: "success" });
+        },
+        onError: (err) => {
+          // The code, never the server's message (B986): fixed copy, then re-read so the line is current.
+          void qc.invalidateQueries({ queryKey: ["settings", "nav-layout", "previous"] });
+          toast({
+            title: isMenuChanged(err) ? NAV_CHANGED_COPY : "Couldn't undo the change. Try again.",
+            variant: "error",
+          });
+        },
       },
-      // One fixed line; never the server's own message (B986)
-      onError: () => toast({ title: "Couldn't undo the change. Try again.", variant: "error" }),
-    });
+    );
   };
 
+  let line: string;
+  if (query.isError) line = "Couldn't load the menu history";
+  else if (query.isPending) line = "Checking the menu history…";
+  else if (!layout) line = "Nothing to undo";
+  else if (dirty) line = "Save or discard your changes first.";
+  else {
+    const who = offer?.savedBy ? ` by ${offer.savedBy}` : "";
+    const when = offer?.savedAt ? ` at ${formatDateTime(offer.savedAt)}` : "";
+    line = `Restores the menu saved${who}${when}`;
+  }
+
   return (
-    <Button
-      variant="secondary"
-      onClick={undo}
-      disabled={!layout || disabled || update.isPending}
-      loading={update.isPending}
-      title={layout ? undefined : "There is no earlier layout to go back to."}
-    >
-      Undo last change
-    </Button>
+    <div className="flex flex-col items-start gap-1">
+      <p id="undo-nav-hint" className="text-xs text-navy/60">
+        {line}
+      </p>
+      <Button
+        variant="secondary"
+        onClick={undo}
+        disabled={!layout || !undoOf || dirty || update.isPending}
+        loading={update.isPending}
+        aria-describedby="undo-nav-hint"
+      >
+        Undo last change
+      </Button>
+    </div>
   );
 }

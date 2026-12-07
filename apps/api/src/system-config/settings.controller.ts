@@ -917,7 +917,7 @@ export class SettingsController {
       );
     }
     // W-1499 S1: the one writer (shape check, store, one audit row with before and after; a reset is its own action).
-    return writeNavLayout({ svc: this.svc, auditLog: this.prisma.auditLog }, dto, {
+    return writeNavLayout({ svc: this.svc, db: this.prisma }, dto, {
       tenantId,
       userId: user?.sub ?? null,
       impersonatedBy: user?.impersonatedBy ?? null,
@@ -934,7 +934,7 @@ export class SettingsController {
         "The sidebar layout is saved per business; no business is selected",
       );
     }
-    return { previous: await readPreviousNavLayout({ auditLog: this.prisma.auditLog }, tenantId) };
+    return readPreviousNavLayout({ svc: this.svc, db: this.prisma }, tenantId);
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ────────────────────────────────

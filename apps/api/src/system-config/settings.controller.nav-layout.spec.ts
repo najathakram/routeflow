@@ -211,15 +211,23 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
     );
   });
 
-  // ── IF-7a 7a-2: GET /settings/nav-layout/previous, the layout before the latest save ───────────────────
-  type Row = {
-    tenantId: string;
-    action: string;
-    entityId: string;
-    createdAt: Date;
-    meta: unknown;
-  };
-  const seedRows = (rows: Row[]) =>
+  // ── IF-7a 7a-2: GET /settings/nav-layout/previous, the layout before the latest save (one step only) ───────
+  type AuditRow = { id: string; tenantId: string; createdAt: Date; [k: string]: unknown };
+  let rows: AuditRow[];
+  /** A stateful audit table behind the mock: create appends (ids r1, r2, ...), findFirst filters and sorts. */
+  const liveAudit = () => {
+    rows = [];
+    (prisma.auditLog.create as jest.Mock).mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => {
+        const n = rows.length + 1;
+        rows.push({
+          ...data,
+          id: `r${n}`,
+          tenantId: String(data.tenantId),
+          createdAt: new Date(Date.UTC(2026, 11, 7, 0, 0, n)),
+        });
+      },
+    );
     (prisma.auditLog.findFirst as jest.Mock).mockImplementation(
       async (args: {
         where: { tenantId: string; entityId: string; action: { startsWith: string } };
@@ -229,46 +237,141 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
             (r) =>
               r.tenantId === args.where.tenantId &&
               r.entityId === args.where.entityId &&
-              r.action.startsWith(args.where.action.startsWith),
+              String(r.action).startsWith(args.where.action.startsWith),
           )
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null,
     );
-  const row = (t: string, sec: number, before: unknown, action = "settings.navLayout.update") => ({
-    tenantId: t,
-    action,
-    entityId: NAV_LAYOUT_CONFIG_KEY,
-    createdAt: new Date(Date.UTC(2026, 11, 7, 0, 0, sec)),
-    meta: { before, after: layout() },
-  });
+  };
+  const A = layout(["/invoices"]);
+  const B = layout(["/customers"]);
+  const none = { previous: null, undoOf: null, savedBy: null, savedAt: null };
 
-  it("previous: the latest settings.navLayout row's before is returned", async () => {
-    seedRows([
-      row("acme", 1, layout(["/orders"])),
-      row("acme", 3, layout(["/invoices"])),
-      row("acme", 2, layout(["/customers"])),
-    ]);
-    await expect(controller.getPreviousNavLayout()).resolves.toEqual({
-      previous: layout(["/invoices"]),
+  it("previous: after save A then save B, the earlier layout A is offered with the id of B's row", async () => {
+    liveAudit();
+    (prisma.user.findFirst as jest.Mock).mockResolvedValue({ username: "Pat" });
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(B, admin);
+    await expect(controller.getPreviousNavLayout()).resolves.toMatchObject({
+      previous: A,
+      undoOf: "r2",
+      savedBy: "Pat",
+      savedAt: expect.stringMatching(/^2026-12-07T00:00:02/),
     });
   });
 
   it("previous: no row is an empty answer, not an error", async () => {
-    seedRows([]);
-    await expect(controller.getPreviousNavLayout()).resolves.toEqual({ previous: null });
+    liveAudit();
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual(none);
   });
 
   it("previous: another tenant's row is never read", async () => {
-    seedRows([row("test", 5, layout(["/orders"]))]);
-    await expect(controller.getPreviousNavLayout()).resolves.toEqual({ previous: null });
+    liveAudit();
+    tenant = "test";
+    await controller.updateNavLayout(A, { ...(admin as object), tenantId: "test" } as never);
+    tenant = "acme";
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual(none);
   });
 
-  it("previous: a reset row counts, and a row with no usable before is an empty answer", async () => {
-    seedRows([row("acme", 1, layout(["/orders"]), "settings.navLayout.reset")]);
-    await expect(controller.getPreviousNavLayout()).resolves.toEqual({
-      previous: layout(["/orders"]),
+  it("previous: a reset row counts as the latest save", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(layout(), admin);
+    await expect(controller.getPreviousNavLayout()).resolves.toMatchObject({
+      previous: A,
+      undoOf: "r2",
     });
-    seedRows([row("acme", 1, "junk")]);
-    await expect(controller.getPreviousNavLayout()).resolves.toEqual({ previous: null });
+  });
+
+  it("previous: a latest row with no usable layout in it is an empty answer", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    rows.push({
+      id: "bad",
+      tenantId: "acme",
+      createdAt: new Date(Date.UTC(2026, 11, 8)),
+      action: "settings.navLayout.update",
+      entityId: NAV_LAYOUT_CONFIG_KEY,
+      meta: "junk",
+    });
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual(none);
+  });
+
+  it("previous: save A, save B, undo to A, then nothing more to undo (no ping-pong)", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(B, admin);
+    const offer = await controller.getPreviousNavLayout();
+    await controller.updateNavLayout({ ...offer.previous!, undoOf: offer.undoOf }, admin);
+    expect(JSON.parse(store.get(k(NAV_LAYOUT_CONFIG_KEY))!)).toEqual(A);
+    expect(rows[2].meta).toMatchObject({ undoOf: "r2", before: B, after: A });
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual(none);
+  });
+
+  it("previous: a save whose audit row was lost offers nothing, never a two-step jump", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    (prisma.auditLog.create as jest.Mock).mockRejectedValueOnce(new Error("db down"));
+    await controller.updateNavLayout(B, admin);
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual(none);
+  });
+
+  it("undoOf is checked by the server: a stale, foreign or mismatched claim is a 409 and saves nothing", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(B, admin);
+    const saved = store.get(k(NAV_LAYOUT_CONFIG_KEY));
+    // an older row's id, an id nobody has, and the right id with a layout that is not that row's before
+    for (const body of [
+      { ...A, undoOf: "r1" },
+      { ...A, undoOf: "nope" },
+      { ...layout(["/orders"]), undoOf: "r2" },
+    ]) {
+      await expect(controller.updateNavLayout(body, admin)).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({
+          code: "NAV_LAYOUT_CHANGED",
+          message: "The menu changed since you opened this page. Reload to see the latest.",
+        }),
+      });
+    }
+    expect(store.get(k(NAV_LAYOUT_CONFIG_KEY))).toBe(saved);
+    expect(rows).toHaveLength(2);
+  });
+
+  it("undoOf: another admin's newer save, or an undo row's own id, is a 409 and saves nothing", async () => {
+    liveAudit();
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(B, admin);
+    const offer = await controller.getPreviousNavLayout(); // undoOf r2, previous A
+    await controller.updateNavLayout(layout(["/orders"]), admin); // r3 lands after the page loaded
+    const saved = store.get(k(NAV_LAYOUT_CONFIG_KEY));
+    await expect(
+      controller.updateNavLayout({ ...offer.previous!, undoOf: offer.undoOf }, admin),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(store.get(k(NAV_LAYOUT_CONFIG_KEY))).toBe(saved);
+    // r4 is an undo of r3; naming r4 (an undo row) is refused too
+    const o2 = await controller.getPreviousNavLayout();
+    await controller.updateNavLayout({ ...o2.previous!, undoOf: o2.undoOf }, admin);
+    await expect(controller.updateNavLayout({ ...B, undoOf: "r4" }, admin)).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+
+  it("undoOf from another business's row is refused, and a non-text undoOf is a 400", async () => {
+    liveAudit();
+    tenant = "test";
+    await controller.updateNavLayout(A, { ...(admin as object), tenantId: "test" } as never);
+    await controller.updateNavLayout(B, { ...(admin as object), tenantId: "test" } as never);
+    tenant = "acme";
+    await controller.updateNavLayout(A, admin);
+    await controller.updateNavLayout(B, admin);
+    // r2 is the other business's newest row; acme's newest is r4
+    await expect(controller.updateNavLayout({ ...A, undoOf: "r2" }, admin)).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(controller.updateNavLayout({ ...A, undoOf: 7 }, admin)).rejects.toThrow(
+      BadRequestException,
+    );
   });
 
   it("previous: the read is TENANT_ADMIN only, like the save", () => {
