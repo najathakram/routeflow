@@ -252,6 +252,7 @@ export * from "./api/staff-capabilities";
 export * from "./api/payment-preview";
 export * from "./payment-terms";
 export * from "./api/surface-access";
+export * from "./api/dashboard-layout";
 
 // ─── Developer mode (hidden dispatch/driver/route addon) ──────────────────────
 

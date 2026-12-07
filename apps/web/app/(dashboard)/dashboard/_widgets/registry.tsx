@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { SurfacePrincipal } from "@routeflow/types";
+import { mayUse as surfaceMayUse, type SurfacePrincipal } from "@routeflow/types";
 import type { DashboardWidgetCtx } from "./ctx";
 import { ArAgingSlot } from "./ArAgingWidget";
 import { LowStockSlot } from "./LowStockPanel";
@@ -13,23 +13,35 @@ export interface DashboardWidget {
   id: DashboardWidgetId;
   title: string;
   component: React.ComponentType<{ ctx: DashboardWidgetCtx }>;
-  /** Placeholder (W-1497 PR1): every widget is allowed. The page's own role gates still decide. */
+  /**
+   * May this principal see the tile (W-1497 PR2)? A tile asks the surface rule for the page whose data it shows
+   * (mayUse in packages/types/api/surface-access.ts, never a second copy of it). The page's own role gates still decide
+   * WHERE and WHEN.
+   */
   mayUse: (principal: SurfacePrincipal) => boolean;
 }
 
+/** Key figures read what every dashboard viewer may read (customers and drivers see them too); the page gates them. */
 const always = () => true;
+const onPage = (page: string) => (principal: SurfacePrincipal) =>
+  surfaceMayUse(principal, { page });
 
 /** Every dashboard widget, in the order the page renders them. */
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: "stat-cards", title: "Key figures", component: StatCardsSlot, mayUse: always },
-  { id: "ar-aging", title: "AR aging", component: ArAgingSlot, mayUse: always },
+  {
+    id: "ar-aging",
+    title: "AR aging",
+    component: ArAgingSlot,
+    mayUse: onPage("/finance/dashboard"),
+  },
   {
     id: "overdue-invoices",
     title: "Overdue invoices",
     component: OverdueInvoicesSlot,
-    mayUse: always,
+    mayUse: onPage("/invoices"),
   },
-  { id: "low-stock", title: "Low stock", component: LowStockSlot, mayUse: always },
+  { id: "low-stock", title: "Low stock", component: LowStockSlot, mayUse: onPage("/inventory") },
 ];
 
 /** Renders one widget from the table. The page decides WHERE and WHEN (its role gates stay put). */
