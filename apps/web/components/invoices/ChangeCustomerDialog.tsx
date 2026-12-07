@@ -5,12 +5,17 @@ import { Search, X } from "lucide-react";
 import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
+  INVOICE_CUSTOMER_MOVE_COPY,
   INVOICE_CUSTOMER_MOVE_SENT_NOTICE,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
   invoiceCustomerMoveNotice,
   type InvoiceCustomerMoveNextStep,
+  type InvoiceCustomerMoveRefusal,
 } from "@routeflow/types";
 import { useCustomers } from "@/lib/api/customers";
+import { useDebounce } from "@/lib/hooks/useDebounce";
+import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
+import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
 
@@ -29,13 +34,19 @@ interface Refusal {
   nextStep: InvoiceCustomerMoveNextStep | null;
 }
 
+/** SENT, VIEWED and OVERDUE: issued with nothing paid, so Revert to draft is the step before a move (PARTIAL has payments). */
+const revertable = (status: string) => isOpenInvoiceStatus(status) && status !== "PARTIAL";
+
 function refusalOf(e: any): Refusal {
   const body = e?.response?.data ?? {};
-  const message = typeof body.message === "string" ? body.message : "";
+  // The words come from the shared copy table keyed by the refusal reason, never from the server's raw message (B986).
+  const copy =
+    body.code === API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED
+      ? INVOICE_CUSTOMER_MOVE_COPY[body.reason as InvoiceCustomerMoveRefusal]
+      : undefined;
   return {
-    message: message || "The customer could not be changed. Try again.",
-    nextStep:
-      body.code === API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED ? (body.nextStep ?? null) : null,
+    message: copy?.message ?? "The customer could not be changed. Try again.",
+    nextStep: copy?.nextStep ?? null,
   };
 }
 
@@ -50,32 +61,31 @@ export function ChangeCustomerDialog({
   onClose,
   invoice,
   onNextStep,
+  onMoved,
 }: {
   open: boolean;
   onClose: () => void;
   invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer">;
   /** REVERT_TO_DRAFT and VOID_INVOICE hand back to the page, which owns those flows. */
   onNextStep: (step: "REVERT_TO_DRAFT" | "VOID_INVOICE") => void;
+  /** After a move lands: the page re-reads the invoice (new token, the new customer's price hints). */
+  onMoved?: () => void;
 }) {
   const { toast } = useToast();
   const move = useChangeInvoiceCustomer();
+  const rw = useRestrictionWarningRetry(); // the new customer's selling restrictions: warn, acknowledge, resend
   const [picked, setPicked] = React.useState<PickedCustomer | null>(null);
   const [term, setTerm] = React.useState("");
-  const [debounced, setDebounced] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [refusal, setRefusal] = React.useState<Refusal | null>(null);
   const isDraft = invoice.status === "DRAFT";
   const oldName = invoice.customer?.businessName ?? "the old customer";
 
-  React.useEffect(() => {
-    const t = setTimeout(() => setDebounced(term), 300);
-    return () => clearTimeout(t);
-  }, [term]);
+  const debounced = useDebounce(term, 300);
   React.useEffect(() => {
     if (open) return;
     setPicked(null);
     setTerm("");
-    setDebounced("");
     setReason("");
     setRefusal(null);
   }, [open]);
@@ -99,15 +109,16 @@ export function ChangeCustomerDialog({
     setRefusal(null);
     const target = picked;
     move.mutate(
-      {
+      rw.attach({
         id: invoice.id,
         customerId: target.id,
         expectedUpdatedAt: invoice.updatedAt,
         reason: reason.trim() || undefined,
-      },
+      }),
       {
         onSuccess: (moved) => {
           onClose();
+          onMoved?.();
           const back = invoice.customer?.id;
           toast({
             title: `Moved to ${target.businessName}.`,
@@ -136,7 +147,10 @@ export function ChangeCustomerDialog({
               : undefined,
           });
         },
-        onError: (e) => setRefusal(refusalOf(e)),
+        onError: (e) => {
+          if (rw.handle(e, submit)) return;
+          setRefusal(refusalOf(e));
+        },
       },
     );
   };
@@ -167,9 +181,7 @@ export function ChangeCustomerDialog({
       {!isDraft ? (
         <div className="space-y-3 text-sm text-navy">
           <p>{INVOICE_CUSTOMER_MOVE_SENT_NOTICE}</p>
-          {invoice.status === "SENT" ||
-          invoice.status === "VIEWED" ||
-          invoice.status === "OVERDUE" ? (
+          {revertable(invoice.status) ? (
             <Button variant="secondary" size="sm" onClick={() => step("REVERT_TO_DRAFT")}>
               Revert to draft
             </Button>
@@ -217,7 +229,6 @@ export function ChangeCustomerDialog({
                         onClick={() => {
                           setPicked(c);
                           setTerm("");
-                          setDebounced("");
                           setRefusal(null);
                         }}
                       >
@@ -266,6 +277,7 @@ export function ChangeCustomerDialog({
           )}
         </div>
       )}
+      {rw.dialog}
     </Modal>
   );
 }
@@ -284,7 +296,7 @@ export function ChangeCustomerAction({
 }) {
   const [open, setOpen] = React.useState(false);
   const denied = useDeniedGroups().includes("FINANCE");
-  if (denied || !["DRAFT", "SENT", "VIEWED", "OVERDUE"].includes(invoice.status)) return null;
+  if (denied || !(invoice.status === "DRAFT" || revertable(invoice.status))) return null;
   return (
     <>
       <button
@@ -312,10 +324,12 @@ export function ChangeCustomerCard({
   invoice,
   dirty,
   onNextStep,
+  onMoved,
 }: {
   invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer">;
   dirty: boolean;
   onNextStep: (step: "REVERT_TO_DRAFT" | "VOID_INVOICE") => void;
+  onMoved?: () => void;
 }) {
   const [open, setOpen] = React.useState(false);
   const denied = useDeniedGroups().includes("FINANCE");
@@ -335,6 +349,7 @@ export function ChangeCustomerCard({
           onClose={() => setOpen(false)}
           invoice={invoice}
           onNextStep={onNextStep}
+          onMoved={onMoved}
         />
       )}
     </Card>

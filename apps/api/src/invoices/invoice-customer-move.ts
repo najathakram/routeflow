@@ -208,6 +208,7 @@ function totalsWouldChange(
   // The clones carry every stored column, so an NSF line keeps its flag; the stored rows are never touched.
   const clones = rows.map((r) => ({ ...r }));
   const t = editedItemsTotals(clones, inv, {}, !!target.isTaxExempt);
+  const catTax = (line: { categoryTaxAmount?: unknown }) => line.categoryTaxAmount; // a read, not a write
   const same = (a: unknown, b: unknown) =>
     roundMoney(Number(a ?? 0)) === roundMoney(Number(b ?? 0));
   return !(
@@ -216,7 +217,7 @@ function totalsWouldChange(
     same(t.discount, inv.discount) &&
     same(t.shipping, inv.shippingFee) &&
     same(t.total, inv.total) &&
-    rows.every((r, i) => same(clones[i].categoryTaxAmount, r.categoryTaxAmount))
+    rows.every((r, i) => same(catTax(clones[i]), catTax(r)))
   );
 }
 
@@ -274,8 +275,8 @@ async function readMoveFacts(
     status: inv.status,
     orderId: inv.orderId ?? null,
     deliveryBatchId: inv.deliveryBatchId ?? null,
-    // scan-ok: draft-payment-not-void — existence check, not a money sum: a DRAFT payment row still blocks (it may confirm later).
     livePayments: count(
+      // scan-ok: draft-payment-not-void — existence check, not a money sum: a DRAFT payment row still blocks (it may confirm later).
       await db.invoicePayment.count({ where: { invoiceId: id, status: { not: "VOID" } } }),
     ),
     creditMemoLinks:

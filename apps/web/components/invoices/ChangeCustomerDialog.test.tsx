@@ -48,6 +48,28 @@ async function pickNew() {
   fireEvent.click(await screen.findByRole("button", { name: "Acme New" }, { timeout: 2000 }));
 }
 
+const warning409 = {
+  response: {
+    status: 409,
+    data: {
+      code: "RESTRICTION_WARNING",
+      message: "Some items are restricted.",
+      warningHash: "rw1:abc",
+      lines: [
+        {
+          lineKey: "n:0",
+          productId: "prod-1",
+          displayName: "Widget",
+          outcome: "BLOCK",
+          rules: [
+            { id: "r1", states: ["CA"], legal: true, reasonText: "Restricted in CA: State ban." },
+          ],
+        },
+      ],
+    },
+  },
+};
+
 beforeEach(() => jest.clearAllMocks());
 
 describe("ChangeCustomerDialog", () => {
@@ -66,8 +88,7 @@ describe("ChangeCustomerDialog", () => {
         response: {
           data: {
             code: "INVOICE_CUSTOMER_MOVE_REFUSED",
-            message: "A payment or credit is recorded on this invoice.",
-            nextStep: "VOID_INVOICE",
+            reason: "PAYMENT_RECORDED",
           },
         },
       }),
@@ -103,6 +124,29 @@ describe("ChangeCustomerDialog", () => {
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Back to Acme Old." })),
     );
+  });
+
+  it("a restriction warning for the new customer shows its copy; Sell anyway resends the move with the ack", async () => {
+    mutate
+      .mockImplementationOnce((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+        h.onError(warning409),
+      )
+      .mockImplementation(() => undefined);
+    open();
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(await screen.findByText("Restricted in CA: State ban.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("Why is this sale OK?"), {
+      target: { value: "Owner approved" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sell anyway" }));
+    expect(mutate).toHaveBeenCalledTimes(2);
+    expect(mutate.mock.calls[1][0]).toMatchObject({
+      customerId: "c-new",
+      warningHash: "rw1:abc",
+      restrictionOverrides: [{ lineKey: "n:0", reason: "Owner approved" }],
+    });
   });
 
   it("a sent invoice explains and offers Revert to draft", () => {

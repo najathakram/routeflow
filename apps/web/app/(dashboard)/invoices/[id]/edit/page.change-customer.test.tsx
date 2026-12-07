@@ -32,28 +32,36 @@ jest.mock("next/navigation", () => {
   return { useParams: () => ({ id: "inv-1" }), useRouter: () => useContext(Ctx) };
 });
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+// The invoice the page reads; a move bumps its token and customer, as the refetch after a move does.
+let mockInvoice: Record<string, unknown> = {
+  id: "inv-1",
+  invoiceNumber: "INV-0001",
+  customerId: "c1",
+  customer: { id: "c1", businessName: "Acme One" },
+  status: "DRAFT",
+  updatedAt: "T1",
+  issueDate: "2026-09-20T00:00:00.000Z",
+  discount: 0,
+  shippingFee: 0,
+  items: [
+    { id: "li-1", productId: "p1", description: "Widget", qty: 2, unitPrice: 5, subtotal: 10 },
+  ],
+};
+const moveMutate = jest.fn((_dto: unknown, h: { onSuccess: (r: unknown) => void }) => {
+  mockInvoice = { ...mockInvoice, updatedAt: "T2", customerId: "c2" };
+  h.onSuccess({ updatedAt: "T2" });
+});
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoice: () => ({
-    data: {
-      id: "inv-1",
-      invoiceNumber: "INV-0001",
-      customerId: "c1",
-      status: "DRAFT",
-      issueDate: "2026-09-20T00:00:00.000Z",
-      discount: 0,
-      shippingFee: 0,
-      items: [
-        { id: "li-1", productId: "p1", description: "Widget", qty: 2, unitPrice: 5, subtotal: 10 },
-      ],
-    },
-    isLoading: false,
-    isError: false,
+  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useChangeInvoiceCustomer: () => ({
+    mutate: moveMutate,
+    mutateAsync: jest.fn(),
+    isPending: false,
   }),
-  useChangeInvoiceCustomer: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/customers", () => ({
-  useCustomers: () => ({ data: undefined }),
+  useCustomers: () => ({ data: { data: [{ id: "c2", businessName: "Acme Two" }] } }),
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
@@ -78,6 +86,20 @@ function renderPage() {
 beforeEach(() => jest.clearAllMocks());
 
 describe("invoice edit: Customer card (W-1850)", () => {
+  it("after a move the next Save carries the NEW token, not the one the form was opened with", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
+    await userEvent.type(screen.getByLabelText("Search customers"), "Acme");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Acme Two" }, { timeout: 2000 }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Move to Acme Two" }));
+    await waitFor(() => expect(screen.getByText("Acme One")).toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(updateMutate).toHaveBeenCalled());
+    expect(updateMutate.mock.calls[0][0]).toMatchObject({ expectedUpdatedAt: "T2" });
+  });
+
   it("clean: Change is enabled; after a typed edit the card says Save your changes first", async () => {
     renderPage();
     const change = screen.getByRole("button", { name: "Change" });

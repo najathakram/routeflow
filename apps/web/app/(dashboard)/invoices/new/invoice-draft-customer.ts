@@ -66,9 +66,15 @@ export function useDraftCustomerAlign(deps: {
 
 /** The save could not even start (offline, 5xx on the move): say so, never carry on against the wrong customer. */
 export const alignFailed =
-  (toast: (t: { title: string; description: string; variant: "error" }) => void) => () =>
+  (
+    toast: (t: { title: string; description: string; variant: "error" }) => void,
+    handled: (err: unknown) => boolean, // a restriction warning is the user's to acknowledge, never a connection error
+  ) =>
+  (err: unknown) => {
+    if (handled(err)) return;
     toast({
       title: "Failed to save invoice",
       description: "Please check your connection and try again.",
       variant: "error",
     });
+  };

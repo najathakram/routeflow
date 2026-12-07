@@ -991,6 +991,7 @@ export default function EditInvoicePage() {
             invoice={invoice}
             dirty={leave.dirty}
             onNextStep={() => router.push(`/invoices/${id}`)}
+            onMoved={() => void reloadStale()} // H4: re-seed the form and its token from the moved invoice
           />
           {/* Dates */}
           <Card title="Invoice dates">

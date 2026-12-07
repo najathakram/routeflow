@@ -824,7 +824,7 @@ export default function NewInvoicePage() {
   const { alignDraft, draftCustomer } = useDraftCustomerAlign({
     pickedId: customer?.id,
     token: draftToken,
-    api: apiClient,
+    api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
     fresh: (dto) => createInvoice.mutateAsync(rw.attach(dto as object) as any),
     setDraftId: setCurrentDraftId,
   }); // F5: the draft follows the customer picked last
@@ -2051,7 +2051,10 @@ export default function NewInvoicePage() {
       const dto = buildInvoiceDto(false, lines);
       if (customer && draftCustomer.current !== customer.id) {
         // F5: the draft was made for another customer: move it (or start a fresh one), then save on it.
-        alignDraft(dto, live).then((id) => handleSubmit(sendNow, lines, id), alignFailed(toast));
+        alignDraft(dto, live).then(
+          (id) => handleSubmit(sendNow, lines, id),
+          alignFailed(toast, (e) => rw.handle(e, () => handleSubmit(sendNow, lines, live))),
+        );
         return;
       }
       updateInvoice.mutate(
