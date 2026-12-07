@@ -1,4 +1,5 @@
 import * as React from "react";
+import { API_ERROR_CODES } from "@routeflow/types";
 
 /**
  * W-1850 F5: the composer's preview draft belongs to the customer it was created for. When the picked customer differs
@@ -25,7 +26,8 @@ export async function alignDraftCustomer(args: {
     const moved = await move({ customerId: pickedId, expectedUpdatedAt: draft.token ?? "" });
     return { id: draft.id, token: moved?.updatedAt };
   } catch (err) {
-    if ((err as any)?.response?.data?.code !== "INVOICE_CUSTOMER_MOVE_REFUSED") throw err;
+    if ((err as any)?.response?.data?.code !== API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED)
+      throw err;
     const created = await fresh();
     return { id: created.id, token: created.updatedAt };
   }

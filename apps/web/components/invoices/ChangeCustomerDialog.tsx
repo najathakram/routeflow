@@ -4,6 +4,7 @@ import * as React from "react";
 import { Search, X } from "lucide-react";
 import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
+  API_ERROR_CODES,
   INVOICE_CUSTOMER_MOVE_SENT_NOTICE,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
   invoiceCustomerMoveNotice,
@@ -33,7 +34,8 @@ function refusalOf(e: any): Refusal {
   const message = typeof body.message === "string" ? body.message : "";
   return {
     message: message || "The customer could not be changed. Try again.",
-    nextStep: body.code === "INVOICE_CUSTOMER_MOVE_REFUSED" ? (body.nextStep ?? null) : null,
+    nextStep:
+      body.code === API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED ? (body.nextStep ?? null) : null,
   };
 }
 
