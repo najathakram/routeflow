@@ -312,6 +312,10 @@ const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
     creates: 1,
     why: "GUARDED VIA PARENT: the standalone payment's excess advance (writeStandalonePayment, behind keyedPayment: its group check counts the advance).",
   },
+  "legacy-import/post/opening-poster.ts": {
+    creates: 1,
+    why: "IF-3c PR 24a: an opening credit through the one create door; it carries no reference and a replay is blocked by the marker's unique index and the live plan (a marker that exists is never written again).",
+  },
 };
 // a direct create, or (W-1504 PR-3a) a call of the one create door, never its own declaration
 const ADVANCE_RE =

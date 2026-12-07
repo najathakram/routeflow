@@ -2,7 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import type { AuditRef, AuditVia } from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
-import { requestAuditActor } from "../audit/request-actor";
+import { requestAuditActor, type AuditActor } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /**
@@ -24,7 +24,11 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
  */
 
 /** What the caller adds to the advance's own row: the records the event touched, and `via` when not the request's. */
-export type AdvanceAudit = { refs: AuditRef[]; via?: AuditVia };
+export type AdvanceAudit = {
+  refs: AuditRef[];
+  via?: AuditVia;
+  /** A background job names who ran it; a request's own actor is the default. */ actor?: AuditActor;
+};
 /** A credit names which kind of return it is. */
 export type AdvanceCreditAudit = AdvanceAudit & {
   action: "customer-credit.released" | "customer-credit.recredited";
@@ -75,7 +79,7 @@ async function auditAdvance(
 ): Promise<void> {
   const [now]: Array<{ tenantId: string; balance: unknown }> =
     await tx.$queryRaw`SELECT "tenantId", balance FROM "AdvancePayment" WHERE id = ${id}`;
-  const actor = requestAuditActor();
+  const actor = audit.actor ?? requestAuditActor();
   await writeAuditEvent(tx, {
     tenantId: now.tenantId,
     action,

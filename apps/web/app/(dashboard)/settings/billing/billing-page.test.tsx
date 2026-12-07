@@ -7,8 +7,10 @@ import { renderWithProviders, screen, within } from "@/test-utils/render";
 import BillingSettingsPage from "./page";
 import type { SubscriptionView } from "@/lib/api/billing";
 
+let mockSearch = "";
+let mockBillingStatus: { state: string } | undefined;
 jest.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mockSearch),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
 }));
 
@@ -45,6 +47,7 @@ let mockProrationPreview: {
 } = { isLoading: false, isFetching: false, isError: false };
 
 jest.mock("@/lib/api/billing", () => ({
+  useBillingStatus: () => ({ data: mockBillingStatus }),
   useSubscription: () => ({
     data: mockSubscriptionView,
     isLoading: false,
@@ -110,6 +113,21 @@ describe("BillingSettingsPage — READ_ONLY / TRIAL visibility (RO-1)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAuthUser = { role: "TENANT_ADMIN" };
+    mockSearch = "";
+    mockBillingStatus = undefined;
+  });
+
+  it("W-1812 the page shows the paid-up line on a stale payment-notice link, and only then", async () => {
+    mockSubscriptionView = subscriptionView({});
+    mockSearch = "from=payment-notice";
+    mockBillingStatus = { state: "paid_up" };
+    const { unmount } = renderWithProviders(<BillingSettingsPage />);
+    expect(await screen.findByText("You're all paid up. Nothing is due right now.")).toBeVisible();
+    unmount();
+    mockBillingStatus = { state: "due" };
+    renderWithProviders(<BillingSettingsPage />);
+    await screen.findByRole("heading", { name: /billing/i });
+    expect(screen.queryByText("You're all paid up. Nothing is due right now.")).toBeNull();
   });
 
   it("RO-1 a read-only tenant sees the read-only banner with a Choose-a-plan link and no Cancel button", async () => {

@@ -531,7 +531,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "taxRate",
     "unitPrice",
   ],
-  "orders/order-cancel-tx.ts::cancelOrderInTx": ["status"],
+  "orders/order-cancel-tx.ts::cancelOrderInTx": ["deliveredQty", "status"],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
@@ -1210,7 +1210,7 @@ const REVISIONS: Record<string, RevisionRow> = {
     why: "puts every item-CANCELLED line live again (a new sale of the whole order): SYSTEM_REOPEN revision in tx",
   },
   "orders/order-cancel-tx.ts::cancelOrderInTx": statusOnly(
-    "order cancel: line status only",
+    "order cancel: line status; deliveredQty / kept columns only on the void-sale path (cameBackLines / keptLines)",
     "moves lines TO cancelled with the order; a cancelled order takes no edit, and reopenOrder (BUMPS) is the only way back",
   ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(

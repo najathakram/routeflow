@@ -1,0 +1,130 @@
+import * as React from "react";
+import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
+import { seedSession } from "@/test-utils/session";
+import InvoiceDetailPage from "./page";
+
+/**
+ * IF-1S.5 PR 5b: "Void sale" in the invoice More menu shows only where the server offered it (`voidSaleOffered`), and is
+ * disabled while the workspace is read-only. Clicking it opens the dialog.
+ */
+let mockStatus = "SENT";
+let mockOffered: boolean | undefined = true;
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
+let mockReadOnly = false;
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useParams: () => ({ id: "inv-1" }),
+  usePathname: () => "/invoices/inv-1",
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: jest.fn(),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
+}));
+jest.mock("@/lib/read-only-gate", () => ({
+  ...jest.requireActual("@/lib/read-only-gate"),
+  useReadOnlyGate: () => ({ readOnly: mockReadOnly, line: null, hintId: "ro-line" }),
+}));
+jest.mock("@/lib/api/invoices", () => {
+  const actual = jest.requireActual("@/lib/api/invoices");
+  const idle = () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    isPending: false,
+    mutate: jest.fn(),
+    mutateAsync: jest.fn(),
+  });
+  const hooks: Record<string, unknown> = {};
+  for (const key of Object.keys(actual)) {
+    if (/^use[A-Z]/.test(key)) hooks[key] = idle;
+  }
+  return {
+    ...actual,
+    ...hooks,
+    useInvoice: () => ({
+      data: {
+        id: "inv-1",
+        invoiceNumber: "INV-0014",
+        status: mockStatus,
+        total: "107.00",
+        paidAmount: "0.00",
+        balanceDue: mockStatus === "PAID" ? "0.00" : "107.00",
+        issueDate: "2026-09-01T00:00:00.000Z",
+        customerId: "c1",
+        customer: { id: "c1", businessName: "Acme Foods" },
+        items: [],
+        payments: [],
+        orderId: "o1",
+        voidSaleOffered: mockOffered,
+      },
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
+jest.mock("@/lib/api/tracked-categories", () => ({
+  useTrackedCategories: () => ({ data: [] }),
+}));
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useUnapplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  ...jest.requireActual("@/lib/api/customers"),
+  useCustomerAdvancePayments: () => ({ data: [], isLoading: false }),
+}));
+jest.mock("@/lib/use-duplicate-invoice-action", () => ({
+  useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
+}));
+
+const openMenu = () => fireEvent.click(screen.getByTitle("More actions"));
+
+describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockStatus = "SENT";
+    mockReadOnly = false;
+    mockOffered = true;
+    mockDenied = [];
+    seedSession("OPERATOR");
+  });
+  afterEach(() => seedSession(null));
+
+  it("shows Void sale in the More menu when the server offered it, and opens the dialog", () => {
+    renderWithProviders(<InvoiceDetailPage />);
+    openMenu();
+    fireEvent.click(screen.getByText("Void sale"));
+    expect(screen.getByRole("dialog", { name: /void sale inv-0014/i })).toBeInTheDocument();
+  });
+
+  it.each([[false], [undefined]])("is not in the menu when voidSaleOffered is %s", (offered) => {
+    mockOffered = offered;
+    renderWithProviders(<InvoiceDetailPage />);
+    openMenu();
+    expect(screen.getByText("Void invoice")).toBeInTheDocument();
+    expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
+  });
+
+  it("is not in the menu for an operator whose FINANCE group is off (the route's own gate)", () => {
+    mockDenied = ["FINANCE"];
+    renderWithProviders(<InvoiceDetailPage />);
+    openMenu();
+    expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
+  });
+
+  it("is disabled while the workspace is read-only", () => {
+    mockReadOnly = true;
+    renderWithProviders(<InvoiceDetailPage />);
+    openMenu();
+    expect(screen.getByText("Void sale").closest("button")).toBeDisabled();
+  });
+});

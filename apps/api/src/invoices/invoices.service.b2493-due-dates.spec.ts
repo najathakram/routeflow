@@ -24,6 +24,7 @@ jest.mock("../storage/compress.util", () => ({
   compressDocument: jest.fn(),
 }));
 
+import { BadRequestException } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -223,6 +224,72 @@ describe("InvoicesService — #2493 due dates under a negative-offset process zo
     const data = prisma.invoice.create.mock.calls[0][0].data;
     expect(data.dueDate).toEqual(day25);
     expect(data.depositDueDate).toEqual(day25);
+  });
+
+  // W-1790 (lead ruling): posted terms with no due date set the due date from THOSE terms (termDays), counted from the
+  // same base date (the order's business date); the stored label never describes arithmetic that never ran.
+  describe("createPartialFromOrder: posted terms drive the due date (W-1790)", () => {
+    const post = (body: Record<string, unknown>) => {
+      seed(); // the customer's default is Net 30 (dueDays 30)
+      prisma.order.findUnique.mockResolvedValue(orderWith({ orderDate: day25 }));
+      return service.createPartialFromOrder("ord-2493", {
+        items: [{ orderItemId: "li-1", qty: 2 }],
+        ...body,
+      } as any);
+    };
+    const saved = () => prisma.invoice.create.mock.calls[0][0].data;
+
+    it("Net 15 posted with no date on a Net 30 customer: issueDate + 15, label Net 15", async () => {
+      await post({ paymentTermsLabel: "Net 15" });
+      // [2026-10-25 (issueDate + the default 30) before]
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-10-10T00:00:00.000Z"),
+        "Net 15",
+      ]);
+    });
+
+    // Round 5 (lead ruling): a label AND a date posted keep master's behaviour exactly: both stored as posted, the date
+    // wins, no mismatch check (mobile posts its label with a device-clock date; its consistency is W-1759's).
+    it("a label with the date it counts to: both stored as posted", async () => {
+      await post({ paymentTermsLabel: "Net 15", dueDate: "2026-10-10" });
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-10-10T00:00:00.000Z"),
+        "Net 15",
+      ]);
+    });
+
+    it("a label with another date: both stored as posted, as on master", async () => {
+      await post({ paymentTermsLabel: "Net 15", dueDate: "2026-11-01" });
+      // [label null in round 4]
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-11-01T00:00:00.000Z"),
+        "Net 15",
+      ]);
+    });
+
+    it("an unreadable label with a date: created, both stored as posted, as on master", async () => {
+      await post({ paymentTermsLabel: "Net soon", dueDate: "2026-11-01" });
+      // [label null in round 4]
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-11-01T00:00:00.000Z"),
+        "Net soon",
+      ]);
+    });
+
+    it("a label no term rule reads, with no date, is a 400 and nothing is created", async () => {
+      await expect(post({ paymentTermsLabel: "Net soon" })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(prisma.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it("nothing posted: the default terms from the issue date, unchanged", async () => {
+      await post({});
+      expect([saved().dueDate, saved().paymentTermsLabel]).toEqual([
+        new Date("2026-10-25T00:00:00.000Z"),
+        "Net 30",
+      ]);
+    });
   });
 
   it("createInvoiceFromOrderWithTenant: override dueDate and depositDueDate keep the literal day", async () => {

@@ -57,6 +57,7 @@ import pg from "pg";
 import {
   NSF_FEE_DESCRIPTION_PREFIX,
   NSF_FEE_SYSTEM_KIND,
+  DISCOUNT_PRE_TAX_FROM,
   LEGACY_DISCOUNT_BASE,
   NSF_HAS_TRANSITION_LEG,
   inferredGoodsFlatRate,
@@ -334,6 +335,7 @@ async function fingerprint(client) {
 
 async function dryRun() {
   const url = await resolveTarget();
+  if (!cutoverIsDark()) return 1; // after the target guards, before any dial
   const protectedSlugs = loadProtectedSlugs(process.env, url);
   console.log(
     `${TAG}: target ${redactUrl(url)} DRY-RUN (every derived invoice; selected by emptiness, not date)`,
@@ -706,8 +708,33 @@ function selfTest() {
   return failed ? 1 : 0;
 }
 
+/**
+ * W-989: this script infers every invoice's rate with `LEGACY_DISCOUNT_BASE`. Once the discount cutover is set, an invoice
+ * created at or after it was taxed PRE_TAX, so that inference would stamp a wrong rate. It refuses (dry run and apply alike)
+ * until it reads each invoice's own mode through `discountModeOf` (apps/api/src/common/discount-tax-mode.ts).
+ */
+export function assertDiscountCutoverDark(from = DISCOUNT_PRE_TAX_FROM) {
+  if (from != null) {
+    throw refuse(
+      `W-989: the discount cutover is set (${from.toISOString()}); this script infers rates with the LEGACY discount base and would stamp wrong rates on invoices created after it. Change it to read each invoice's own mode (discountModeOf) before running`,
+    );
+  }
+}
+
+/** The refusal as an exit path: prints the W-989 message and returns false when the cutover is set. */
+function cutoverIsDark() {
+  try {
+    assertDiscountCutoverDark();
+    return true;
+  } catch (e) {
+    console.error(`${TAG}: ${e.message} -- nothing was written`);
+    return false;
+  }
+}
+
 async function main() {
   if (process.argv.includes("--self-test")) return selfTest();
+  if (process.argv.includes("--apply") && !cutoverIsDark()) return 1;
   try {
     refuseRetiredFlags(process.argv.slice(2));
     if (process.argv.includes("--before")) {

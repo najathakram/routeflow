@@ -14,9 +14,20 @@ import * as ts from "typescript";
  *  3. that caller's `fromStatuses` is exactly `[OrderStatus.DELIVERED]`; and no skipping caller may list PARTIALLY_DELIVERED.
  */
 const SRC = path.resolve(__dirname, "..");
-const CALLERS = ["orders/counter-sale/counter-sale-void.service.ts", "orders/orders.service.ts"];
+// invoices/correction/void-sale.ts (IF-1S.5) calls the cancel WITHOUT the skip: it is a caller, never a skipper.
+const CALLERS = [
+  "invoices/correction/void-sale.ts",
+  "orders/counter-sale/counter-sale-void.service.ts",
+  "orders/orders.service.ts",
+];
 
-type Call = { file: string; skip: boolean; fromStatuses: string[] | null };
+type Call = {
+  file: string;
+  skip: boolean;
+  keep: boolean;
+  came: boolean;
+  fromStatuses: string[] | null;
+};
 
 function callsIn(file: string, source: string): Call[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -31,16 +42,24 @@ function callsIn(file: string, source: string): Call[] {
           : "";
       const opts = n.arguments.find(ts.isObjectLiteralExpression);
       if (name === "cancelOrderInTx" && opts) {
-        const prop = (key: string) =>
-          opts.properties.find(
-            (p): p is ts.PropertyAssignment =>
-              ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === key,
-          )?.initializer;
+        const prop = (key: string): ts.Expression | undefined => {
+          const p = opts.properties.find(
+            (q): q is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
+              (ts.isPropertyAssignment(q) || ts.isShorthandPropertyAssignment(q)) &&
+              ts.isIdentifier(q.name) &&
+              q.name.text === key,
+          );
+          return p && ts.isShorthandPropertyAssignment(p) ? p.name : p?.initializer;
+        };
         const skip = prop("skipDeliveryStateCheck");
+        const keep = prop("keepDeliveredUnits");
+        const came = prop("cameBackLines") ?? prop("keptLines");
         const from = prop("fromStatuses");
         out.push({
           file,
           skip: skip?.kind === ts.SyntaxKind.TrueKeyword,
+          came: came !== undefined,
+          keep: keep !== undefined && keep.kind !== ts.SyntaxKind.FalseKeyword,
           fromStatuses:
             from && ts.isArrayLiteralExpression(from)
               ? from.elements.map((e) => e.getText(sf))
@@ -72,7 +91,7 @@ const productionCalls = (): Call[] => {
 describe("cancelOrderInTx callers (row 653)", () => {
   const calls = productionCalls();
 
-  it("the callers are exactly the two classified (office cancel, counter-sale void)", () => {
+  it("the callers are exactly the three classified (office cancel, counter-sale void, void sale)", () => {
     expect([...new Set(calls.map((c) => c.file))].sort()).toEqual(CALLERS);
   });
 
@@ -80,6 +99,28 @@ describe("cancelOrderInTx callers (row 653)", () => {
     expect([...new Set(calls.filter((c) => c.skip).map((c) => c.file))]).toEqual([
       "orders/counter-sale/counter-sale-void.service.ts",
     ]);
+  });
+
+  it("only the void sale may pass keepDeliveredUnits (it turns the B56 delivered-units refusal off)", () => {
+    expect([...new Set(calls.filter((c) => c.keep).map((c) => c.file))]).toEqual([
+      "invoices/correction/void-sale.ts",
+    ]);
+  });
+
+  it("only the void sale may pass cameBackLines or keptLines (they write the delivered column inside the cancel)", () => {
+    expect([...new Set(calls.filter((c) => c.came).map((c) => c.file))]).toEqual([
+      "invoices/correction/void-sale.ts",
+    ]);
+  });
+
+  it("controls: the scan sees cameBackLines when a new caller passes it", () => {
+    const src = "x.cancelOrderInTx(tx, o, { fromStatuses: [], cameBackLines: new Map() });";
+    expect(callsIn("new/caller.ts", src).map((c) => c.came)).toEqual([true]);
+  });
+
+  it("controls: the scan sees keepDeliveredUnits when a new caller passes it", () => {
+    const src = "x.cancelOrderInTx(tx, o, { fromStatuses: [], keepDeliveredUnits: true });";
+    expect(callsIn("new/caller.ts", src).map((c) => c.keep)).toEqual([true]);
   });
 
   it("the skipping caller cancels from [OrderStatus.DELIVERED] alone", () => {

@@ -27,4 +27,6 @@ export const LABELS = {
   running: "beta-running:",
   missing: "beta-rows-missing",
 };
+/** W-1816: a row's `"login"` names a workspace to sign in to (same e2e_admin credentials; each tenant is seeded by e2e-seed.js). Approved test tenants only. */
+export const BETA_LOGINS = { pastdue: "e2e-pastdue" };
 export const REPO = "najathakram/routeflow";

@@ -4,7 +4,7 @@ import {
   buildOperatorNavIndex,
   type OperatorNavContext,
 } from "./build-operator-nav";
-import type { NavEntry, NavGroup } from "./nav-config";
+import { invoiceLedNav, SALES_FIRST_NAV, type NavEntry, type NavGroup } from "./nav-config";
 
 /**
  * W-1500 slice 1 (item 35): the Sales / Purchasing / Finance grouping as a second base menu, chosen by the stored
@@ -97,9 +97,53 @@ describe("the Sales / Purchasing / Finance preset", () => {
     ]);
   });
 
-  it("the invoice-led preset uses the same Sales / Purchasing / Finance grouping", () => {
+  it("the invoice-led preset keeps the top-level grouping of Sales / Purchasing / Finance", () => {
     const nav = buildOperatorNav(ctx({ navLayout: { ...SPF, preset: "invoice-led" } }));
     expect(topIds(nav)).toEqual(topIds(buildOperatorNav(withPreset())));
+  });
+
+  it("invoice-led puts Invoices and Statements in Sales right after All Orders and Counter Sale (IF-7a)", () => {
+    const over = { counterEnabled: true, hasSalesAgents: true };
+    const nav = buildOperatorNav(ctx({ ...over, navLayout: { ...SPF, preset: "invoice-led" } }));
+    expect(childHrefs(nav, "sales")).toEqual([
+      "/orders/counter-sale",
+      "/orders",
+      "/invoices",
+      "/statements",
+      "/estimates",
+      "/returns",
+      "/customers",
+      "/sales-agents",
+    ]);
+    expect(childHrefs(nav, "finance")).toEqual([
+      "/finance/payments",
+      "/finance/payment-requests",
+      "/credit-notes",
+      "/finance/dashboard",
+      "/finance/commissions",
+    ]);
+  });
+
+  it.each(VIEWERS)("invoice-led, %s: the same pages as classic, none lost or added", (_n, over) => {
+    const led = ctx({ ...over, navLayout: { ...SPF, preset: "invoice-led" } });
+    expect(leaves(buildOperatorNav(led))).toEqual(leaves(buildOperatorNav(ctx(over))));
+  });
+
+  it("invoiceLedNav fails loud when the Sales group has no /orders anchor", () => {
+    const sales = SALES_FIRST_NAV.find((e) => e.kind === "group" && e.id === "sales") as NavGroup;
+    const saved = sales.children.slice();
+    sales.children.splice(0, sales.children.length, ...saved.filter((c) => c.href !== "/orders"));
+    try {
+      expect(() => invoiceLedNav()).toThrow(/no \/orders/);
+    } finally {
+      sales.children.splice(0, sales.children.length, ...saved);
+    }
+  });
+
+  it("sales-purchasing-finance is unchanged: Invoices and Statements stay in Finance", () => {
+    const nav = buildOperatorNav(withPreset());
+    expect(childHrefs(nav, "sales")).not.toContain("/invoices");
+    expect(childHrefs(nav, "finance")?.slice(0, 2)).toEqual(["/invoices", "/statements"]);
   });
 
   it("with no dispatch, Shipments sits at the end of Sales", () => {

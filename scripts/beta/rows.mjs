@@ -1,5 +1,5 @@
 // The capture-row contract: a ```beta-captures JSON block in a PR body. No arbitrary code: five step verbs only.
-import { BETA_MAX_ROWS } from "./config.mjs";
+import { BETA_LOGINS, BETA_MAX_ROWS } from "./config.mjs";
 
 /** One exhaustive map: verb -> shape check on its argument. A new verb is one entry here. */
 export const STEP_VERBS = {
@@ -37,12 +37,31 @@ export function validateRows(rows, seedMap) {
       throw new Error(`row ${name}: needs a name and a path`);
     if ((row.surface ?? "web") !== "web")
       throw new Error(`row ${name}: surface ${row.surface} is not supported yet`);
+    if (row.login !== undefined && !Object.hasOwn(BETA_LOGINS, row.login))
+      throw new Error(
+        `row ${name}: unknown login ${JSON.stringify(row.login)} (${Object.keys(BETA_LOGINS).join(", ")})`,
+      );
     const path = row.path.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
       if (!(key in seedMap)) throw new Error(`row ${name}: unknown seed token {seed.${key}}`);
       // A string value is a literal; an object entry (scripts/beta/seed-map.json) is looked up after the seed, so the token stays.
       return typeof seedMap[key] === "string" ? seedMap[key] : `{seed.${key}}`;
     });
     if (!path.startsWith("/")) throw new Error(`row ${name}: path must start with /`);
+    const expect = row.expect ?? [];
+    if (!Array.isArray(expect) || expect.length > 3)
+      throw new Error(`row ${name}: expect must be an array of at most 3 entries`);
+    for (const x of expect)
+      if (
+        !["GET", "POST", "PUT", "PATCH", "DELETE"].includes(x?.method) ||
+        typeof x.path !== "string" ||
+        !x.path.startsWith("/") ||
+        !Number.isInteger(x.status) ||
+        x.status < 400 ||
+        x.status > 599
+      )
+        throw new Error(
+          `row ${name}: expect entry ${JSON.stringify(x)} needs method (GET/POST/PUT/PATCH/DELETE), path starting with /, integer status 400-599`,
+        );
     for (const step of row.steps ?? []) {
       const verbs = Object.keys(step);
       if (verbs.length !== 1 || !(verbs[0] in STEP_VERBS) || !STEP_VERBS[verbs[0]](step[verbs[0]]))

@@ -21,7 +21,7 @@ import {
 import { FileInterceptor } from "@nestjs/platform-express";
 import { UserRole } from "@prisma/client";
 import { diskStorage } from "multer";
-import { IsISO8601, IsOptional, Matches } from "class-validator";
+import { IsIn, IsISO8601, IsOptional, Matches } from "class-validator";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { Roles } from "../../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard";
@@ -29,9 +29,17 @@ import { RolesGuard } from "../../auth/guards/roles.guard";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { uploadLimits } from "../../common/upload-limits";
+import { DATE_ORDERS, type DateOrder } from "../parse/parse-date";
 import { LegacyBatchService } from "./legacy-batch.service";
 import { LegacyImportSwitchGuard } from "./legacy-import-switch";
 import { MAX_UPLOAD_BYTES } from "./stage-constants";
+
+export class StartLegacyBatchDto {
+  /** The date order a person chose when the file could not decide it (an allow-list, never free text). */
+  @IsOptional()
+  @IsIn(DATE_ORDERS)
+  dateOrder?: DateOrder;
+}
 
 export class CreateLegacyBatchDto {
   /** The last day the old books cover (`yyyy-mm-dd`); documents dated after it are held, not staged. */
@@ -95,8 +103,8 @@ export class LegacyImportController {
 
   @Post(":id/start")
   @HttpCode(HttpStatus.ACCEPTED)
-  start(@Param("id") id: string) {
-    return this.batches.start(id);
+  start(@Param("id") id: string, @Body() dto: StartLegacyBatchDto) {
+    return this.batches.start(id, dto?.dateOrder);
   }
 
   @Get(":id/issues")
