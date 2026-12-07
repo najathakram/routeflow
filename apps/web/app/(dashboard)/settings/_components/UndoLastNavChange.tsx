@@ -12,8 +12,15 @@ const PREVIOUS_KEY = ["settings", "nav-layout", "previous"];
 export const NAV_CHANGED_COPY =
   "The menu changed since you opened this page. Reload to see the latest.";
 
-const isMenuChanged = (err: unknown): boolean =>
-  apiErrorCodeOf(err) === API_ERROR_CODES.NAV_LAYOUT_CHANGED;
+export const NAV_BUSY_COPY = "Someone else is changing the menu. Try again in a moment.";
+
+/** The line for a refused menu write: by the error code, never the server's message (B986). */
+export function navWriteErrorLine(err: unknown, fallback: string): string {
+  const code = apiErrorCodeOf(err);
+  if (code === API_ERROR_CODES.NAV_LAYOUT_CHANGED) return NAV_CHANGED_COPY;
+  if (code === API_ERROR_CODES.CONCURRENT_UPDATE) return NAV_BUSY_COPY;
+  return fallback;
+}
 
 /**
  * IF-7a 7a-2: "Undo last change" on Settings > Sidebar. Puts the menu back the way it was before the newest save, one
@@ -56,7 +63,7 @@ export function UndoLastNavChange({
           // The code, never the server's message (B986): fixed copy, then re-read so the line is current.
           void qc.invalidateQueries({ queryKey: PREVIOUS_KEY });
           toast({
-            title: isMenuChanged(err) ? NAV_CHANGED_COPY : "Couldn't undo the change. Try again.",
+            title: navWriteErrorLine(err, "Couldn't undo the change. Try again."),
             variant: "error",
           });
         },

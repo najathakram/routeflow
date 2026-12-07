@@ -106,4 +106,20 @@ describe("UndoLastNavChange", () => {
     expect(screen.queryByText("server words")).toBeNull();
     expect(onUndone).not.toHaveBeenCalled();
   });
+
+  it("a 409 CONCURRENT_UPDATE (the lock timed out) says someone else is changing the menu, and re-reads the offer", async () => {
+    renderUndo(offer);
+    patch.mockRejectedValue({
+      response: { status: 409, data: { code: "CONCURRENT_UPDATE", message: "server words" } },
+    });
+    await waitFor(() => expect(btn()).toBeEnabled());
+    const reads = get.mock.calls.length;
+    fireEvent.click(btn());
+    expect(
+      await screen.findByText("Someone else is changing the menu. Try again in a moment."),
+    ).toBeVisible();
+    expect(screen.queryByText("server words")).toBeNull();
+    expect(onUndone).not.toHaveBeenCalled();
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
+  });
 });

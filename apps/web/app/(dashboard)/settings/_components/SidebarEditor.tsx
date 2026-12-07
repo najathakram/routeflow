@@ -16,7 +16,7 @@ import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
 import { applyNavLayout } from "../../_components/nav-layout";
 import type { NavEntry } from "../../_components/nav-config";
 import { useOperatorNavContext } from "../../_components/operator-nav-context";
-import { UndoLastNavChange } from "./UndoLastNavChange";
+import { UndoLastNavChange, navWriteErrorLine } from "./UndoLastNavChange";
 import {
   DEFAULT_NAV_LAYOUT,
   applyNavPreset,
@@ -109,8 +109,13 @@ export function SidebarEditor() {
           variant: "success",
         });
       },
-      // SA-C: one fixed line; never the server's own message (B986)
-      onError: () => toast({ title: "Couldn't save the sidebar. Try again.", variant: "error" }),
+      // SA-C: one fixed line; never the server's own message (B986). This line is the only toast: the hook opts out of
+      // the app-wide one (R-2560), so every failure, not only a 409, must reach it.
+      onError: (err) =>
+        toast({
+          title: navWriteErrorLine(err, "Couldn't save the sidebar. Try again."),
+          variant: "error",
+        }),
     });
 
   const atCap = current.pinned.length >= NAV_LAYOUT_MAX_PINNED;

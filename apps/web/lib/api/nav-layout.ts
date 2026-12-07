@@ -21,10 +21,14 @@ export function useNavLayout(opts: { enabled?: boolean } = {}) {
  * W-1499 S2 / W-1500: the ONE write of the sidebar layout (TENANT_ADMIN), PATCH /settings/nav-layout with the whole
  * layout. On success the saved layout (the server's normalised copy) goes straight into the shared ["settings"] entry,
  * so the sidebar changes at once, then the entry is re-read.
+ *
+ * R-2560: both screens that use it (Save in SidebarEditor, Undo in UndoLastNavChange) say every failure in their own
+ * line, so the app-wide error toast stays off (`localErrorToast`); a screen that uses this hook must do the same.
  */
 export function useUpdateNavLayout() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { localErrorToast: true },
     mutationFn: (layout: NavLayout & { undoOf?: string }) =>
       apiClient.patch("/settings/nav-layout", layout).then((r) => r.data as NavLayout),
     onSuccess: (saved) => {
