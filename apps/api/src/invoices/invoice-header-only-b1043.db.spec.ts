@@ -12,6 +12,15 @@
  * the tenants THIS run created, in FK order.
  */
 
+// W-989: this spec pins the LEGACY after-discount figures (it creates documents "now", so it would move to PRE_TAX on the
+// cutover date). The PRE_TAX behaviour is pinned in the pricing spec and the mode specs; the cutover is held dark here.
+let mockPreTaxFrom: Date | null = null; // the PRE_TAX twins set a past instant for one case, then reset it
+jest.mock("@routeflow/pricing", () => ({
+  ...jest.requireActual("@routeflow/pricing"),
+  get DISCOUNT_PRE_TAX_FROM() {
+    return mockPreTaxFrom;
+  },
+}));
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
     getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
@@ -23,6 +32,7 @@ jest.mock("../storage/compress.util", () => ({
 
 import { Test, TestingModule } from "@nestjs/testing";
 import { randomUUID } from "crypto";
+import { sumInvoiceTotals } from "@routeflow/pricing";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -446,5 +456,65 @@ describeDb("header-only invoice PATCH on the one builder - real Postgres (B1043/
     expect(Number(afterItems!.total)).toBe(1087.75);
     const lineAfter = (await prisma.invoiceItem.findMany({ where: { invoiceId: created.id } }))[0];
     expect(Number(lineAfter.taxRate)).toBe(0.08875);
+  });
+
+  it("W-989 twin of the B296 pin under PRE_TAX: the discount lowers the tax base (88.75 LEGACY, 88.66 PRE_TAX)", async () => {
+    // The pin above holds LEGACY (a $1 discount leaves the tax at 88.75). After the cutover the same flow is PRE_TAX:
+    // (1000 - 1) x 0.08875 = 88.66. The figures are what this run STORED, each checked against the pricing helper.
+    mockPreTaxFrom = new Date(0);
+    try {
+      const s = await seed("b296t");
+      const created: any = await run(s.tenantId, () =>
+        invoicesService.create({
+          customerId: s.customerId,
+          items: [{ description: "Widget", qty: 10, unitPrice: 100, taxRate: 0.08875 }],
+        } as any),
+      );
+      const line = (await prisma.invoiceItem.findMany({ where: { invoiceId: created.id } }))[0];
+      const lines = [{ subtotal: 1000, taxRate: 0.08875 }];
+      const pre = sumInvoiceTotals(lines, { discount: 1, shipping: 0, discountBase: "PRE_TAX" });
+      const legacy = sumInvoiceTotals(lines, {
+        discount: 1,
+        shipping: 0,
+        discountBase: "LEGACY_POST_TAX",
+      });
+      expect([pre.tax, pre.total, legacy.tax, legacy.total]).toEqual([
+        88.66, 1087.66, 88.75, 1087.75,
+      ]);
+
+      // No discount yet: both modes agree, the create stores 88.75.
+      const stored = await reload(created.id);
+      expect([Number(stored!.taxAmount), Number(stored!.total)]).toEqual([88.75, 1088.75]);
+
+      // A header-only PATCH adds the $1 discount: the tax is re-based, 88.66 / 1087.66.
+      await run(s.tenantId, () => invoicesService.update(created.id, { discount: 1 }));
+      const afterHeader = await reload(created.id);
+      expect([Number(afterHeader!.taxAmount), Number(afterHeader!.total)]).toEqual([
+        pre.tax,
+        pre.total,
+      ]);
+      expect([Number(afterHeader!.taxAmount), Number(afterHeader!.total)]).toEqual([
+        88.66, 1087.66,
+      ]);
+
+      // An items re-save with the stored rate: accepted (not 409), same figures.
+      await run(s.tenantId, () =>
+        invoicesService.update(created.id, {
+          items: [
+            {
+              id: line.id,
+              description: "Widget",
+              qty: 10,
+              unitPrice: 100,
+              taxRate: Number(line.taxRate),
+            },
+          ],
+        } as any),
+      );
+      const afterItems = await reload(created.id);
+      expect([Number(afterItems!.taxAmount), Number(afterItems!.total)]).toEqual([88.66, 1087.66]);
+    } finally {
+      mockPreTaxFrom = null;
+    }
   });
 });

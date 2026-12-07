@@ -1,4 +1,6 @@
 import React from "react";
+import { overdueCutoff, tenantTodayDay } from "../common/calendar-date";
+import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { readInvoiceLayout } from "./invoice-layout";
 import {
   accountBlockRows,
@@ -285,8 +287,17 @@ export class InvoicePdfService {
       );
     }
 
+    // W-1470 PR-B: the badge's two facts are the server's own (the one classifier, the tenant's zone), as the detail read.
+    const { balanceDue, isOverdue } = classifyInvoiceBalance(
+      inv,
+      overdueCutoff(renderedAt, tenantZone),
+    );
+
     const invWithBarcodes = {
       ...inv,
+      balanceDue,
+      isOverdue,
+      tenantDay: tenantTodayDay(tenantZone, renderedAt),
       items: itemsWithDisplay,
       ...(qrDataUri ? { qrDataUri } : {}),
       tenant: tenantInfo,

@@ -22,6 +22,9 @@ module.exports = {
   // Never inherit the campaign reporter: it would overwrite .campaign/runs/api.json
   // with only this lane's results and turn campaign-check falsely RED.
   reporters: ["default"],
+  // W-989: the discount-dark default mocks @routeflow/pricing; these repo-truth specs never read the mode, and the
+  // size-ratchet self-test plants a tree without packages/.
+  setupFilesAfterEnv: [],
   // One string (turbo-inputs.spec.ts builds a RegExp from it).
   testRegex: derived.length ? `${handKept}|${specPathsRegex(derived)}` : handKept,
   testPathIgnorePatterns: ["/node_modules/"],

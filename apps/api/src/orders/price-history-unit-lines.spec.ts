@@ -22,20 +22,17 @@ interface Row {
   originalPrice: number | null;
   priceType: PriceType;
   unitLabel: string | null;
-  updatedAt: number;
+  /** when the order was entered: a bigger number is a later sale (the query ranks by sale day, then by entry) */
+  entered: number;
   order: { customerId: string; status: OrderStatus };
 }
 
 /** Evaluates exactly the where/orderBy/distinct keys getCustomerPriceHistory uses — nothing else. */
 function fakeFindMany(rows: Row[]) {
-  return async (args: {
-    where: Record<string, any>;
-    orderBy?: { updatedAt: "desc" };
-    distinct?: string[];
-  }) => {
+  return async (args: { where: Record<string, any>; orderBy?: unknown; distinct?: string[] }) => {
     const { where, orderBy, distinct } = args;
     for (const key of Object.keys(where)) {
-      if (!["order", "originalPrice", "priceType", "unitLabel"].includes(key)) {
+      if (!["order", "originalPrice", "priceType", "unitLabel", "OR"].includes(key)) {
         throw new Error(`fake findMany does not model where.${key} — extend it with the filter`);
       }
     }
@@ -43,6 +40,14 @@ function fakeFindMany(rows: Row[]) {
       if (where.order) {
         if (r.order.customerId !== where.order.customerId) return false;
         if (where.order.status?.notIn?.includes(r.order.status)) return false;
+      }
+      // the second read: lines of the product entered at or after the window start
+      if (where.OR) {
+        const day = 86_400_000;
+        const open = (where.OR as Array<Record<string, any>>).some(
+          (c) => c.productId === r.productId && r.entered * day >= c.order.createdAt.gte.getTime(),
+        );
+        if (!open) return false;
       }
       if (where.originalPrice && "not" in where.originalPrice && where.originalPrice.not === null) {
         if (r.originalPrice === null) return false;
@@ -53,7 +58,12 @@ function fakeFindMany(rows: Row[]) {
       if ("unitLabel" in where && where.unitLabel === null && r.unitLabel !== null) return false;
       return true;
     });
-    if (orderBy) out = [...out].sort((a, b) => b.updatedAt - a.updatedAt);
+    // the query's order: newest entry first, then the higher id; anything else it asks for must be modelled here
+    for (const k of [orderBy ?? []].flat() as Array<Record<string, any>>) {
+      if (!k.id && !k.order?.createdAt)
+        throw new Error(`fake does not model orderBy ${JSON.stringify(k)}`);
+    }
+    if (orderBy) out = [...out].sort((a, b) => b.entered - a.entered);
     if (distinct?.length === 1) {
       const seen = new Set<string>();
       out = out.filter((r) => {
@@ -63,13 +73,27 @@ function fakeFindMany(rows: Row[]) {
         return true;
       });
     }
-    return out;
+    return out.map((r) => ({
+      ...r,
+      id: String(r.entered).padStart(4, "0"),
+      order: { ...r.order, orderDate: null, createdAt: new Date(r.entered * 86_400_000) },
+    }));
   };
 }
 
 const history = (rows: Row[], customerId = "c1") =>
   OrdersService.prototype.getCustomerPriceHistory.call(
-    { prisma: { forTenant: () => ({ orderItem: { findMany: fakeFindMany(rows) } }) } } as any,
+    {
+      prisma: {
+        forTenant: () => ({
+          orderItem: { findMany: fakeFindMany(rows) },
+          // n3: plain-invoice lines are read too; none here (price-history-invoice-lines.spec.ts covers them)
+          invoiceItem: { findMany: async () => [] },
+          customer: { findFirst: async () => ({ tenantId: "t1" }) },
+          tenantConfig: { findUnique: async () => ({ timezone: null }) },
+        }),
+      },
+    } as any,
     customerId,
   );
 
@@ -80,7 +104,7 @@ const row = (over: Partial<Row>): Row => ({
   originalPrice: 480,
   priceType: PriceType.DISCOUNTED,
   unitLabel: null,
-  updatedAt: 1,
+  entered: 1,
   order: { customerId: "c1", status: OrderStatus.CONFIRMED },
   ...over,
 });
@@ -124,9 +148,9 @@ describe("B606 — price history ignores unit-aware lines", () => {
       unitPrice: 50,
       originalPrice: 42,
       priceType: PriceType.MANUAL,
-      updatedAt: 1,
+      entered: 1,
     });
-    const newerCase = row({ unitLabel: "Case", updatedAt: 2 });
+    const newerCase = row({ unitLabel: "Case", entered: 2 });
     expect(await history([packOverride, newerCase])).toEqual({
       p1: { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
     });
@@ -149,13 +173,13 @@ describe("B606 — price history ignores unit-aware lines", () => {
       unitPrice: 50,
       originalPrice: 42,
       priceType: PriceType.MANUAL,
-      updatedAt: 1,
+      entered: 1,
     });
     const tier = row({
       unitPrice: 45,
       originalPrice: 42,
       priceType: PriceType.SPECIAL,
-      updatedAt: 2,
+      entered: 2,
     });
     expect(await history([upsell, tier])).toEqual({
       p1: { lastPrice: 45, stickyPrice: null, listPriceAtTime: 42 },
@@ -164,9 +188,9 @@ describe("B606 — price history ignores unit-aware lines", () => {
 
   it("keeps its existing exclusions: PROMO, cancelled orders and other customers", async () => {
     const rows = [
-      row({ priceType: PriceType.PROMO, unitPrice: 40, originalPrice: 42, updatedAt: 5 }),
-      row({ order: { customerId: "c1", status: OrderStatus.CANCELLED }, updatedAt: 6 }),
-      row({ order: { customerId: "c2", status: OrderStatus.CONFIRMED }, updatedAt: 7 }),
+      row({ priceType: PriceType.PROMO, unitPrice: 40, originalPrice: 42, entered: 5 }),
+      row({ order: { customerId: "c1", status: OrderStatus.CANCELLED }, entered: 6 }),
+      row({ order: { customerId: "c2", status: OrderStatus.CONFIRMED }, entered: 7 }),
     ];
     expect(await history(rows)).toEqual({});
   });

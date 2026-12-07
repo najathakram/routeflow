@@ -9,6 +9,16 @@
  * by default while orders.create taxes the whole subtotal, so an
  * all-untaxed invoice under a non-zero tenant rate must be ineligible.
  */
+// W-989: this file pins the GATE's rules on LEGACY totals (case (e) leans on tax-on-gross), so the cutover is held dark here and
+// the result does not move with the clock. The PRE_TAX preview is pinned in discount-tax-base.test.ts and the pricing spec.
+let mockFrom: Date | null = null;
+jest.mock("@routeflow/pricing", () => ({
+  ...jest.requireActual("@routeflow/pricing"),
+  get DISCOUNT_PRE_TAX_FROM() {
+    return mockFrom;
+  },
+}));
+
 import { predictSaleInvoiceTotals, saleModeGate, type SaleGateInput } from "../lib/sale-mode";
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 
@@ -181,6 +191,22 @@ describe("saleModeGate", () => {
     if (result.eligible) throw new Error("unreachable");
     expect(result.reasons).toContain("the invoice discount is set");
     expect(result.reasons).not.toContain("the totals would not match");
+  });
+
+  // (e2) W-989: the same invoice once the cutover is live. The preview now taxes the discounted 99 (PRE_TAX: 104.94), the
+  // order mirror still says 105, so the gate also reports a total mismatch next to the discount reason.
+  it("(e2) PRE_TAX cutover live: the discount reason stays and the totals no longer match", () => {
+    mockFrom = new Date("2026-01-01T00:00:00Z"); // in the past: a new document is PRE_TAX on the real clock
+    try {
+      const lines = [{ unitPrice: 100, qty: 1, taxRate: 0.06 }];
+      const result = saleModeGate(baseInput({ lines, taxRateFraction: 0.05, invDiscount: 1 }));
+      expect(result.eligible).toBe(false);
+      if (result.eligible) throw new Error("unreachable");
+      expect(result.reasons).toContain("the invoice discount is set");
+      expect(result.reasons).toContain("the totals would not match");
+    } finally {
+      mockFrom = null;
+    }
   });
 
   // (f) each touched header field individually ⇒ ineligible

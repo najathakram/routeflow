@@ -19,7 +19,9 @@ const OCT_31_2330_CHICAGO = new Date("2026-11-01T04:30:00.000Z");
 
 const matches = (row: Row, where: Row): boolean =>
   Object.entries(where).every(([key, cond]) => {
-    const v = row[key];
+    if (key === "OR") return cond.some((c: Row) => matches(row, c));
+    if (key === "invoice") return row.invoice ? matches(row.invoice, cond) : false;
+    const v = row[key] === undefined && cond === null ? null : row[key];
     if (cond === null || typeof cond !== "object" || cond instanceof Date) return v === cond;
     return Object.entries(cond as Row).every(([op, arg]) => {
       if (op === "in") return (arg as any[]).includes(v);
@@ -54,6 +56,7 @@ interface Data {
 const inv = (o: Row) => ({
   customerId: "cust-1",
   status: "SENT",
+  legacyDocumentId: null,
   dueDate: new Date("2099-01-01T00:00:00.000Z"),
   issueDate: new Date("2026-10-10T00:00:00.000Z"),
   payments: [],
