@@ -15,7 +15,7 @@ import {
   paymentDueCopy,
   shownTermsOf,
 } from "@/lib/payment-due";
-import type { BannerDismiss, BannerRole } from "@/lib/subscription-banner-state";
+import type { BannerAction, BannerDismiss, BannerRole } from "@/lib/subscription-banner-state";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { useGuardedRouter } from "@/lib/use-guarded-router";
 
@@ -34,6 +34,7 @@ export function PaymentDueBanner({
   dismiss = null,
   hideBillingLink = false,
   view = null,
+  payAction = null,
 }: {
   mode: "payment-due" | "failed-renewal" | "card-reminder";
   /** The server's payment-due read (mode "payment-due"). */
@@ -45,6 +46,11 @@ export function PaymentDueBanner({
   hideBillingLink?: boolean;
   /** The subscription view (failed-renewal only): its server pause date, behind the strip's gate. */
   view?: SubscriptionView | null;
+  /**
+   * Failed-renewal only (W-1812): the strip's own Pay action (`state.cardPay`, admin only). When it carries the owed
+   * invoice's hosted page, a second "Pay $X" button opens it; the server reads that URL live, it is never stored here.
+   */
+  payAction?: BannerAction | null;
 }) {
   const pay = usePayPaymentDue();
   const { toast } = useToast();
@@ -121,6 +127,18 @@ export function PaymentDueBanner({
             {primary.label}
           </Button>
         )}
+        {mode === "failed-renewal" &&
+          payAction?.intent === "pay" &&
+          payAction.url?.startsWith("https://") && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className={cn(HIT, "min-w-0 flex-1 sm:flex-none")}
+              onClick={() => window.open(payAction.url, "_blank", "noopener,noreferrer")}
+            >
+              {payAction.label}
+            </Button>
+          )}
         {!hideBillingLink && (
           <a
             href={copy.secondary.href}
