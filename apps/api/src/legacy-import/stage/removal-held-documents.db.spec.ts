@@ -173,7 +173,7 @@ describeDb(
       await history(T, row("7001")); // C: DUPLICATE_DOCUMENT against A
       const fileId = (await h.prisma.legacyImportFile.findFirstOrThrow({ where: { batchId: A } }))
         .id;
-      const outcome = await h.as(T, () =>
+      const outcome: { failed?: boolean } = await h.as(T, () =>
         (writer as any).failFile({ tenantId: T, batchId: A, fileId }, undefined),
       );
       expect(outcome.failed).toBe(true);
