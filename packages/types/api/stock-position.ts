@@ -25,12 +25,12 @@ export interface StockPositionItem {
   draftPieces: number;
   /**
    * W-1479, per PIECE; present ONLY for a caller `maySeeCost` admits (apps/api/src/common/cost-fields.ts), absent
-   * otherwise. `averageCost` is the effective unit cost (null when never costed); `lastPoCost` is the `unitCost`
-   * of the newest RECEIVED purchase order's line (null with no history); `pricePerUnit` is the retail price the
+   * otherwise. `averageCost` is the effective unit cost (null when never costed); `lastPoPrice` is the `unitCost`
+   * of the line on the newest purchase order that received the product, PARTIAL, RECEIVED or CLOSED, not the PO being edited (null with no history). "Last PO price", not the ledger last cost; `pricePerUnit` is the retail price the
    * margin reads against.
    */
   averageCost?: number | null;
-  lastPoCost?: number | null;
+  lastPoPrice?: number | null;
   pricePerUnit?: number | null;
 }
 

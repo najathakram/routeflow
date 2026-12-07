@@ -4,13 +4,14 @@ import { computeMarginFraction, roundMoney } from "./pricing";
  * W-1479: the ONE text of a purchase-order line's cost read-out, shared by every PO screen. All costs are
  * per PIECE. The change is this order's cost against the AVERAGE cost; the margin is the selling price over
  * this order's cost. Both percents round through `roundMoney` (half away from zero, after the 4 dp snap) at
- * one decimal; no qty * cost math lives here or in a screen.
+ * one decimal. "Last PO price" is the unit cost on the newest received purchase order, NOT the ledger LAST_COST that
+ * costs a sale (a vendor bill with no PO feeds that one, not this); no qty * cost math lives here or in a screen.
  *
  * Null when the read carries no cost at all (a viewer who may not see cost, or nothing known): the line is
  * then hidden entirely.
  */
 export interface PoLineCostFigures {
-  lastCost?: number | null;
+  lastPoPrice?: number | null;
   averageCost?: number | null;
   /** This order's per-piece cost for the line (null or 0 = not entered yet). */
   thisCost?: number | null;
@@ -24,17 +25,20 @@ const known = (n: number | null | undefined): n is number => n != null && Number
 
 const money = (n: number): string => roundMoney(n).toFixed(2);
 
-/** A percent to one decimal, the way the margin hint prints it (`MarginHint`: `(x * 100).toFixed(1)`). */
+/**
+ * A percent to one decimal. The rounding is `roundMoney` (half away, 4 dp snap) applied to tenths of a percent
+ * (`roundMoney(p / 10)` is p at 0.1); `toFixed` below only formats the already-rounded number.
+ */
 function percent(fraction: number, signed: boolean): string {
-  const p = fraction * 100;
-  if (Number(p.toFixed(1)) === 0) return "0.0%";
+  const p = roundMoney((fraction * 100) / 10) * 10;
+  if (p === 0) return "0.0%";
   return `${signed && p > 0 ? "+" : ""}${p.toFixed(1)}%`;
 }
 
-export function poLineCostText(f: PoLineCostFigures): string | null {
-  if (!known(f.lastCost) && !known(f.averageCost) && !known(f.pricePerUnit)) return null;
+export function poLinePriceText(f: PoLineCostFigures): string | null {
+  if (!known(f.lastPoPrice) && !known(f.averageCost) && !known(f.pricePerUnit)) return null;
   const parts: string[] = [];
-  if (known(f.lastCost)) parts.push(`last ${money(f.lastCost)}`);
+  if (known(f.lastPoPrice)) parts.push(`last PO price ${money(f.lastPoPrice)}`);
   if (known(f.averageCost)) parts.push(`average ${money(f.averageCost)}`);
   const hasThis = known(f.thisCost) && f.thisCost > 0;
   if (hasThis) parts.push(`this order ${money(f.thisCost as number)}`);

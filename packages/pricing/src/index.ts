@@ -28,7 +28,7 @@ export * from "./receipt-line-detail";
 export * from "./cashier-name";
 export * from "./units-label";
 export * from "./stock-position-text";
-export * from "./po-line-cost-text";
+export * from "./po-line-price-text";
 export * from "./unit-line-count";
 export * from "./po-display-total";
 export * from "./nsf-line";

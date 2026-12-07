@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { StockPositionItem } from "@routeflow/types";
-import { poLineCostText, stockPositionLines } from "@routeflow/pricing";
+import { poLinePriceText, stockPositionLines } from "@routeflow/pricing";
 
 const TEXT = "mt-0.5 text-[10px] text-navy/50";
 
@@ -34,8 +34,8 @@ export function POLineStock({
     const parts = stockPositionLines(item, livePack, { reservedComplete });
     const tagged = parts.find((p) => p.key === "onHand") ?? parts.find((p) => p.key === "recipe");
     // W-1479: absent when the viewer may not see cost (the API sends no cost key), so the line is hidden.
-    const cost = poLineCostText({
-      lastCost: item.lastPoCost,
+    const cost = poLinePriceText({
+      lastPoPrice: item.lastPoPrice,
       averageCost: item.averageCost,
       pricePerUnit: item.pricePerUnit,
       unitsPerBox: livePack,

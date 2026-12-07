@@ -5,7 +5,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { readStockPositions } from "./stock-position";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 
+jest.mock("../auth/permissions/operator-denied-groups", () => ({
+  operatorDeniedGroups: jest.fn(async () => []),
+}));
 jest.mock("./stock-position", () => ({
   readStockPositions: jest.fn(async () => ({ items: [], reservedComplete: true })),
 }));
@@ -54,5 +58,14 @@ describe("InventoryService.getStockPositions cost viewer (W-1479)", () => {
       { excludePoId: "po-9" },
       false,
     );
+  });
+
+  it("an operator denied PRICING may not; one who holds PRICING may", async () => {
+    (operatorDeniedGroups as jest.Mock).mockResolvedValueOnce(["PRICING"]);
+    await call(UserRole.OPERATOR);
+    expect((readStockPositions as jest.Mock).mock.calls[0][4]).toBe(false);
+    (operatorDeniedGroups as jest.Mock).mockResolvedValueOnce([]);
+    await call(UserRole.OPERATOR);
+    expect((readStockPositions as jest.Mock).mock.calls[1][4]).toBe(true);
   });
 });
