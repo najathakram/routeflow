@@ -2975,7 +2975,7 @@ export function planModulesOnlyTree(listed, mainCheckoutPath, ops, caseInsensiti
   const found = ops.findDirs(wt.path);
   if (found.unknown.length > 0) {
     return {
-      refused: `could not read ${found.unknown.length} node_modules path(s): ${found.unknown[0]}`,
+      refused: `could not read ${found.unknown.length} ${ops.what ?? "node_modules"} path(s): ${found.unknown[0]}`,
     };
   }
   return { tree: { path: wt.path, name, dirs: found.dirs, links: found.links } };
@@ -3050,6 +3050,7 @@ export function runModulesOnly(
     );
   }
   const ops = {
+    what,
     idleHours,
     workReason: (tree) => unpushedOrDirtyReason(tree, originShas),
     worktrees,
@@ -3243,10 +3244,20 @@ export function sessionTreePaths(worktrees, wtRoot) {
   return worktrees.filter((w) => wtTreeOf(w.path, wtRoot) !== null).map((w) => w.path);
 }
 
-/** A `--log` writer: one tab-separated line per path and its bytes. Appends; never throws away earlier lines. */
-export function makePathLog(file, append = appendFileSync) {
-  return (verb, path, bytes) =>
-    append(file, `${new Date().toISOString()}\t${verb}\t${path}\t${bytes}\n`);
+/**
+ * A `--log` writer: one tab-separated line per path and its bytes. Appends. A log that cannot be written is one
+ * warning, never an abort: the clear it describes still runs.
+ */
+export function makePathLog(file, append = appendFileSync, warn = (m) => console.error(m)) {
+  let warned = false;
+  return (verb, path, bytes) => {
+    try {
+      append(file, `${new Date().toISOString()}\t${verb}\t${path}\t${bytes}\n`);
+    } catch (e) {
+      if (!warned) warn(`janitor: cannot write --log ${file}: ${e.message}`);
+      warned = true;
+    }
+  };
 }
 
 /** --caches: runModulesOnly over cache dirs. `opts.logFile` records each path and size; `io` is for tests. */
@@ -3255,10 +3266,11 @@ export function runCaches(
   ctx,
   { apply = false, sizes = false, logFile = null, io = {} } = {},
 ) {
-  const writeLog = logFile ? makePathLog(logFile, io.appendLog) : null;
+  const writeLog = logFile ? makePathLog(logFile, io.appendLog, io.warn) : null;
   const size = io.dirSize ?? ((d) => treeSizeBytes(d));
   const tracked = io.isTracked ?? isTrackedPath;
   const removeDir = io.removeDir ?? ((d) => safeRemoveTree(d));
+  const exists = io.exists ?? pathPresent;
   const refuse = io.refuseDelete ?? ((target, o) => refuseDelete(target, resolveRepoContext(), o));
   return runModulesOnly(paths, ctx, {
     apply,
@@ -3267,15 +3279,23 @@ export function runCaches(
     io: {
       ...io,
       findDirs: io.findDirs ?? ((tree) => findCacheDirs(tree, { isTracked: tracked })),
-      dirNote: writeLog ? (d) => writeLog("would-clear", d, size(d)) : undefined,
+      // Report mode sizes nothing unless --sizes asked (a stat per file takes minutes on a real tree): bytes is "-".
+      dirNote: writeLog ? (d) => writeLog("would-clear", d, sizes ? size(d) : "-") : undefined,
       removeTree: (tree) =>
         removeModulesOnlyTree(tree, {
           refuseDelete: refuse,
           removeTree: (d) => {
-            if (writeLog) writeLog("clear", d, size(d));
-            removeDir(d);
+            const bytes = writeLog ? size(d) : 0;
+            try {
+              removeDir(d);
+              if (exists(d)) throw new Error(`${d} survived its removal`);
+            } catch (e) {
+              if (writeLog) writeLog("fail", d, bytes);
+              throw e;
+            }
+            if (writeLog) writeLog("clear", d, bytes);
           },
-          exists: io.exists ?? pathPresent,
+          exists,
           kind: "cache",
         }),
     },
@@ -3292,7 +3312,10 @@ export function runNightly(paths, ctx, { apply = false, logFile = null, io = {} 
   const before = freeGb();
   // io is shared (worktree list, clock, probes); io.cacheIo / io.modulesIo add what only one phase takes (tests).
   const caches = runCaches(paths, ctx, { apply, logFile, io: { ...io, ...io.cacheIo } });
-  const modules = runModulesOnly(paths, ctx, { apply, io: { ...io, ...io.modulesIo } });
+  // A stopped caches phase stops the whole run: the node_modules phase never starts after it.
+  const modules = caches.stopped
+    ? null
+    : runModulesOnly(paths, ctx, { apply, io: { ...io, ...io.modulesIo } });
   const after = freeGb();
   say(
     `nightly: free space ${before.toFixed(1)} GB before, ${after.toFixed(1)} GB after${apply ? "" : " (report-only)"}`,
@@ -3497,7 +3520,7 @@ function main() {
     const res = nightly
       ? runNightly(targets, ctx, { apply, logFile })
       : runCaches(targets, ctx, { apply, sizes: argv.includes("--sizes"), logFile });
-    const runs = nightly ? [res.caches, res.modules] : [res];
+    const runs = nightly ? [res.caches, res.modules].filter(Boolean) : [res];
     if (runs.some((r) => r.failed.length || r.stopped)) process.exit(1);
     return;
   }
