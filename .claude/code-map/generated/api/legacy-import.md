@@ -5,7 +5,7 @@
 - `apps/api/src/legacy-import/adapters/adapter-registry.ts`: `{defineAdapter}`, `{SourceAdapter, AdaptInput} from ./adapter-types`, `type ResolveResult`, `UNKNOWN_SHAPE_MESSAGE`, `interface AdapterRegistry`, `createAdapterRegistry(adapters)`, `defaultAdapterRegistry`
 - `apps/api/src/legacy-import/adapters/adapter-types.ts`: `interface AdaptInput`, `interface SourceAdapter`, `defineAdapter(def)`
 - `apps/api/src/legacy-import/adapters/canonical.ts`: `type LineDefectCode`, `interface LineDefect`, `interface CanonicalLine`, `type LineKind`
-- `apps/api/src/legacy-import/adapters/classify-line.ts`: `interface ClassifierInput`, `interface ClassifiedLine`, `classifyLine(input)`
+- `apps/api/src/legacy-import/adapters/classify-line.ts`: `interface ClassifierInput`, `interface ClassifiedLine`, `SHIPPING_WORD`, `TAX_WORD`, `FEE_WORD`, `classifyLine(input)`
 - `apps/api/src/legacy-import/adapters/group-documents.ts`: `interface GroupedLine`, `type DocumentKind`, `interface GroupedDocument`, `interface GroupResult`, `interface DroppedRow`, `groupDocuments(lines, opts)`
 - `apps/api/src/legacy-import/adapters/read-sales-file.ts`: `interface SalesFileResult`, `readSalesFile(source, opts)`
 - `apps/api/src/legacy-import/adapters/sales-lines-sample.ts`: `SALES_LINES_SAMPLE_ADAPTER`
@@ -17,6 +17,7 @@
 - `apps/api/src/legacy-import/bind/types.ts`: `interface RfCustomerRow`, `interface CustomerBindingRow`, `type CustomerMatchBasis`, `interface CustomerCandidate`, `BIND_ROW_ERROR_CODES`, `type BindRowErrorCode`, `interface BindRowError`, `interface ParsedCustomerName`, `type CustomerBindStatus`, `interface CustomerBindResult`
 - `apps/api/src/legacy-import/import-history-models.ts`: `IMPORT_HISTORY_MODELS`, `type ImportHistoryModel`
 - `apps/api/src/legacy-import/legacy-import.module.ts`: `LegacyImportModule`
+- `apps/api/src/legacy-import/legacy-predicates.ts`: `interface ProductUseInput`, `isProductUseLine(line, markedKind?)`
 - `apps/api/src/legacy-import/match/index.ts`: `* from ./types`, `{normalizeItemName, itemSourceKey} from ./normalize-item-name`, `{groupNearNames, suggestNearNames, nearNameScore, NEAR_NAME_THRESHOLD} from ./near-names`, `{resolveItem} from ./resolve-item`
 - `apps/api/src/legacy-import/match/near-names.ts`: `NEAR_NAME_THRESHOLD`, `gatesPass(a, b)`, `nearNameScore(a, b)`, `compareCodePoint(a, b)`, `groupNearNames(names)`, `suggestNearNames(name, catalog, limit)`
 - `apps/api/src/legacy-import/match/normalize-item-name.ts`: `normalizeItemName(raw)`, `itemSourceKey(raw)`
@@ -28,13 +29,16 @@
 - `apps/api/src/legacy-import/opening-balance/opening-items.controller.ts`: `MAX_OPEN_ITEMS_BYTES`, `UploadOpeningItemsDto`, `OpeningItemsController{upload(dto, file, user), current(), get(id)}`
   - routes: `POST /legacy-import/opening-items upload`, `GET /legacy-import/opening-items/current current`, `GET /legacy-import/opening-items/:id get`
 - `apps/api/src/legacy-import/opening-balance/opening-items.service.ts`: `OPENING_BALANCES_FEATURE`, `OPENING_ITEMS_NOTICE`, `interface OpeningItemsView`, `OpeningItemsService{upload(userId, input, file), summary(batchId), current()}`
+- `apps/api/src/legacy-import/parse/decode-bytes.ts`: `FILE_ENCODING_MESSAGE`, `type LegacyEncoding`, `interface EncodedRead`, `interface LineDifference`, `type LegacyReading`, `chooseLegacyReading(scan)`, `readWithEncodingFallback(open, read)`
 - `apps/api/src/legacy-import/parse/decode-stream.ts`: `type LegacySource`, `interface DecodeOptions`, `decodeLegacyBytes(source, opts)`
 - `apps/api/src/legacy-import/parse/legacy-issue.ts`: `type LegacyIssueCode`, `interface LegacyIssue`, `type LegacyParseErrorCode`, `LegacyParseError`
 - `apps/api/src/legacy-import/parse/parse-legacy-csv.ts`: `interface CsvRecord`, `type CsvEvent`, `parseLegacyCsv(source, opts)`, `interface CollectedCsv`, `collectLegacyCsv(source, opts)`
 - `apps/api/src/legacy-import/parse/parse-money.ts`: `type NumberRefusal`, `type NumberParse`, `MONEY_TOTAL_LIMIT`, `MONEY_UNIT_PRICE_LIMIT`, `parseMoney(raw, limit)`, `QUANTITY_DECIMALS`, `QUANTITY_MAGNITUDE_LIMIT`, `parseQuantity(raw)`
+- `apps/api/src/legacy-import/post/opening-binding.ts`: `customersFailingBinding(tx, tenantId, rows)`, `lockLiveCustomer(tx, tenantId, customerId)`
 - `apps/api/src/legacy-import/post/opening-dry-run.ts`: `renderDryRunText(plan, businessName)`, `renderDryRunCsv(plan)`
-- `apps/api/src/legacy-import/post/opening-marker.ts`: `openingMarker(row)`, `markerCandidates(row)`
-- `apps/api/src/legacy-import/post/opening-post-plan.ts`: `type OpeningHoldCode`, `interface OpeningPlanItem`, `interface OpeningPlanCustomer`, `interface OpeningPlan`, `interface OpeningPlanRow`, `interface OpeningPlanInput`, `planOpeningPost(input)`
+- `apps/api/src/legacy-import/post/opening-marker.ts`: `openingMarker(row)`, `markerCandidates(row)`, `OPENING_POSTED_SOURCE`, `OPENING_POSTED_ENTITY_TYPES`
+- `apps/api/src/legacy-import/post/opening-post-plan.ts`: `type OpeningHoldCode`, `interface OpeningPlanItem`, `interface OpeningPlanCustomer`, `interface OpeningPlan`, `interface OpeningPlanRow`, `interface OpeningPlanInput`, `willPostItems(c)`, `isPostingCustomer(c)`, `planOpeningPost(input)`
+- `apps/api/src/legacy-import/post/opening-poster.ts`: `DEFAULT_CHUNK_CUSTOMERS`, `OPENING_POST_CHUNK_ITEMS`, `OPENING_POST_TX_OPTIONS`, `openingTxOptions(items)`, `type OpeningPostRefusalCode`, `OpeningPostRefusal`, `interface LivePlanSource`, `interface OpeningPosterDeps`, `interface OpeningPostFailure`, `interface PostOpeningResult`, `interface OpeningRunState`, `interface OpeningNotPosted`, `interface PostOpeningInput`, `reconcileWrittenInTx(tx, tenantId, customerId, items)`, `isMarkerRace(err)`, `postOpeningChunk(deps, input)`
 - `apps/api/src/legacy-import/stage/document-hash.ts`: `documentContentHash(doc)`, `documentLinesTotal(doc)`, `interface StagedSnapshot`, `describeChange(staged, next)`
 - `apps/api/src/legacy-import/stage/issues-csv.ts`: `ISSUE_CSV_HEADER`, `interface IssueCsvRow`, `csvCell(value)`, `issueCsvHeaderLine()`, `issueCsvLine(r)`
 - `apps/api/src/legacy-import/stage/legacy-batch.service.ts`: `cleanFileName(name)`, `hashFileOnDisk(path)`, `interface BatchView`, `LegacyBatchService{create(userId, input), list(), view(id), addFile(batchId, file), start(batchId), issues(batchId, q), issueCsv(batchId), confirm(batchId), remove(batchId)}`
