@@ -188,6 +188,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "B1659 PR-B: moves only InvoiceItem.orderItemId (a link to a cancelled line becomes its live pair) on existing rows; no qty, price or composition column",
   },
+  "legacy-import/post/opening-poster.ts::postCustomerChunk": {
+    kind: "exempt",
+    reason:
+      "IF-3c PR 24a: one product-less 'Balance brought forward' line per opening invoice (no recipe, no components, no order); nothing to compose",
+  },
   "invoices/update-from-order.ts::write": {
     kind: "exempt",
     reason:

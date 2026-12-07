@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, Logger } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { StorageService } from "../../storage/storage.service";
+import { FILE_ENCODING_MESSAGE } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
 import { readStoredSalesFile } from "./read-stored-file";
 import { jobTokenMatches, type StageJobData } from "./stage-job";
@@ -145,7 +146,7 @@ export class StageRunner {
       issues.push({
         severity: "WARNING",
         code: STAGE_ISSUE_CODES.FILE_ENCODING,
-        message: "The file is not UTF-8, so it was read as Windows-1252 (the Windows code page).",
+        message: FILE_ENCODING_MESSAGE,
         recordNo: null,
         physicalLine: null,
       });

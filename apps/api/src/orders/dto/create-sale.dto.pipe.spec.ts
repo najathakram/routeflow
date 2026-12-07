@@ -42,3 +42,36 @@ describe("CreateSaleDto through the global ValidationPipe (B1224)", () => {
     );
   });
 });
+
+/** R-2543 rule 2: paymentTermsLabel takes only a label termDays reads (the allow-list `IsPaymentTerm`, one validator). */
+describe("CreateSaleDto.paymentTermsLabel (R-2543)", () => {
+  const refusal = (label: unknown) =>
+    pipe
+      .transform({ ...validBody(), paymentTermsLabel: label }, meta)
+      .then(() => null)
+      .catch((e) => e);
+
+  it.each(["Due on Receipt", "Net 7", "Net 15", "Net 30", "Net 45", "Net 60", "Net 90", "Net 21"])(
+    "accepts %p (a preset or a custom Net N)",
+    async (label) => {
+      const out = await pipe.transform({ ...validBody(), paymentTermsLabel: label }, meta);
+      expect(out.paymentTermsLabel).toBe(label);
+    },
+  );
+
+  it("accepts a body with no label (the tenant default applies)", async () => {
+    const out = await pipe.transform(validBody(), meta);
+    expect(out.paymentTermsLabel).toBeUndefined();
+  });
+
+  it.each(["Due on receipt", "Net 0", "NET 7", "Net 366", "Net 30 days", " Net 30", "", "COD"])(
+    "refuses %p with a 400 naming paymentTermsLabel",
+    async (label) => {
+      const err = await refusal(label);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect(JSON.stringify((err as BadRequestException).getResponse())).toContain(
+        "paymentTermsLabel must be one of",
+      );
+    },
+  );
+});

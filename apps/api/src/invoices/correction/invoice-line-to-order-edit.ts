@@ -23,6 +23,7 @@ import {
   assertModeUnderLock,
   invoiceEditRefusal,
 } from "../locked-invoice-edit";
+import { uncarriedFigures } from "../order-carriable";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
@@ -71,16 +72,7 @@ const lineRefused = (message: string) => new BadRequestException(message);
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
-  const text = (v: string | null | undefined) => (v ?? "").trim();
-  const changed: string[] = [];
-  if (it.discount != null && money(it.discount) !== money(row?.discount)) changed.push("discount");
-  if (it.taxRate != null && row && num(it.taxRate) !== num(row.taxRate)) changed.push("tax rate");
-  if (it.promoFreeUnits != null && num(it.promoFreeUnits) !== num(row?.promoFreeUnits))
-    changed.push("free units");
-  if (it.unitLabel !== undefined && text(it.unitLabel) !== text(row?.unitLabel))
-    changed.push("unit");
-  if (row && it.description != null && text(it.description) !== text(row.description))
-    changed.push("description");
+  const changed = uncarriedFigures(it, row); // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape)
   if (changed.length > 0)
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,

@@ -81,8 +81,12 @@ export class InventoryController {
 
   /** W-1478: stock position for the PO screens (declared before any `:id` route). */
   @Get("stock-position")
-  stockPosition(@Query() q: StockPositionQueryDto) {
-    return this.inventoryService.getStockPositions(q.productIds, { excludePoId: q.excludePoId });
+  stockPosition(@Query() q: StockPositionQueryDto, @CurrentUser() user: JwtPayload) {
+    return this.inventoryService.getStockPositions(
+      q.productIds,
+      { excludePoId: q.excludePoId },
+      user,
+    );
   }
 
   @Get("movements")

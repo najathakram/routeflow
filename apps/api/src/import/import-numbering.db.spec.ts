@@ -183,9 +183,9 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     // Two groups (distinct "Invoice ID"), neither carries an "Invoice Number" column, so both
     // fall onto the synthesized-fallback branch (import.service.ts:631-632).
     const csv =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "Z-100,B268 Fallback Co,50,Paid,0\n" +
-      "Z-101,B268 Fallback Co,60,Paid,0\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "Z-100,B268 Fallback Co,2026-09-15,50,Paid,0\n" +
+      "Z-101,B268 Fallback Co,2026-09-15,60,Paid,0\n";
 
     const result = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(csv), "user-1"),
@@ -215,8 +215,8 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     // One group, keyed on "Invoice ID" — no "Invoice Number" column anywhere, so it
     // is the fallback-mint branch on BOTH runs.
     const csv =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "A1,B268 Reimport Co,50,Paid,0\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "A1,B268 Reimport Co,2026-09-15,50,Paid,0\n";
 
     const first = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(csv), "user-1"),
@@ -242,9 +242,9 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     await seedCustomer(tenantA.id, "B268 Order Co");
 
     const csv =
-      "Invoice ID,Invoice Number,Customer Name,Total,Invoice Status,Balance Due\n" +
-      `Z-300,,B268 Order Co,40,Open,40\n` +
-      `Z-301,INV-${YEAR}-0001,B268 Order Co,70,Open,70\n`;
+      "Invoice ID,Invoice Number,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      `Z-300,,B268 Order Co,2026-09-15,40,Open,40\n` +
+      `Z-301,INV-${YEAR}-0001,B268 Order Co,2026-09-15,70,Open,70\n`;
 
     const result = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(csv), "user-1"),
@@ -279,11 +279,11 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     await seedCustomer(tenantA.id, "B268 Synthetic Pay Co");
 
     const openCsv =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "P1,B268 Synthetic Pay Co,80,Open,80\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "P1,B268 Synthetic Pay Co,2026-09-15,80,Open,80\n";
     const paidCsv =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "P1,B268 Synthetic Pay Co,80,Paid,0\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "P1,B268 Synthetic Pay Co,2026-09-15,80,Paid,0\n";
 
     const run1 = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(openCsv), "user-1"),
@@ -333,8 +333,8 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
 
     // File 1: numberless row "Invoice ID" = X1, customer One, total 40.
     const fileOneCsv =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "X1,B268 Overlap Co One,40,Open,40\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "X1,B268 Overlap Co One,2026-09-15,40,Open,40\n";
     const run1 = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(fileOneCsv), "user-1"),
     );
@@ -348,8 +348,8 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     // "Invoice ID" text X1, but a different customer AND a different total —
     // genuinely a different document, not a re-upload of file 1's row.
     const fileTwoCsv =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "X1,B268 Overlap Co Two,90,Open,90\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "X1,B268 Overlap Co Two,2026-09-15,90,Open,90\n";
     const run2 = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(fileTwoCsv), "user-1"),
     );
@@ -392,11 +392,11 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     await seedCustomer(tenant.id, "B268 Alt Co Two");
 
     const fileA =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "X1,B268 Alt Co One,40,Open,40\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "X1,B268 Alt Co One,2026-09-15,40,Open,40\n";
     const fileB =
-      "Invoice ID,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "X1,B268 Alt Co Two,90,Open,90\n";
+      "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "X1,B268 Alt Co Two,2026-09-15,90,Open,90\n";
 
     // Run 1: A — mints a brand-new invoice under the plain "X1" key.
     const run1 = await tenantCtx.run(tenant.id, () =>

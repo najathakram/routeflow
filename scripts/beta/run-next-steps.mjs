@@ -26,3 +26,23 @@ export const removeTree = (git, tree, log = console.error) => {
 /** Where session-tree.mjs puts a tree: wtRootFor, not a path guessed from ROOT (a linked worktree differs). */
 export const treePathFor = (root, treeName, env = process.env) =>
   path.join(wtRootFor(root, env), treeName);
+/** `docker builder prune` args for the opt-in BETA_PRUNE_RESERVED cap (e.g. "4gb"), or null (unset, empty or invalid: no prune). `help` is `docker builder prune --help`. */
+export const pruneArgs = (value, help) => {
+  const v = String(value ?? "").trim();
+  if (!v || !/^\d+(b|kb|mb|gb)?$/i.test(v)) return null;
+  const flag = String(help).includes("--reserved-space") ? "--reserved-space" : "--keep-storage";
+  return ["builder", "prune", "-f", flag, v];
+};
+/** Opt-in (BETA_SERIAL_BUILD=1): one `[cmd, args]` per image service, built one at a time with the same env local:up uses (`--build-sha`, profile app). [] when unset; any other value is refused and logged. */
+export const serialBuildCommands = (value, log = console.error) => {
+  const v = String(value ?? "").trim();
+  if (!v) return [];
+  if (v !== "1") {
+    log(`beta: BETA_SERIAL_BUILD="${v}" is not 1: no serial build`);
+    return [];
+  }
+  return ["api", "migrate", "web"].map((svc) => [
+    "node",
+    ["scripts/local-env.mjs", "--build-sha", "--", `docker compose --profile app build ${svc}`],
+  ]);
+};

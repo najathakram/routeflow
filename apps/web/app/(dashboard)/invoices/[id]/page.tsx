@@ -76,7 +76,7 @@ import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
+import { invoiceEditHint, voidMenuHint } from "@/lib/invoice-edit-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
 import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
@@ -98,6 +98,7 @@ import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
+import { CategorySummary } from "./CategorySummary";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
@@ -2353,7 +2354,7 @@ export default function InvoiceDetailPage() {
                         label: "Edit invoice",
                         onClick: () => undefined,
                         disabled: true,
-                        hint: invoiceEditRefusalCopy(invoice.editBlocked.reason),
+                        hint: invoiceEditHint(invoice.editBlocked.reason, status),
                       },
                     ]
                   : []),
@@ -2374,6 +2375,7 @@ export default function InvoiceDetailPage() {
                   onClick: () => setIsVoidOpen(true),
                   danger: true,
                   disabled: !canVoid || readOnlyGate.readOnly,
+                  hint: voidMenuHint(canVoid, status, readOnlyGate),
                 },
                 ...voidSaleUi.items,
                 // SA-1050: moved here from the Record payment dropdown (a loss is not a way to be paid). Offered on
@@ -2698,6 +2700,8 @@ export default function InvoiceDetailPage() {
                 </tbody>
               </table>
             </div>
+
+            <CategorySummary invoice={invoice} />
 
             {/* Totals footer */}
             <div className="mt-4 flex justify-end">
