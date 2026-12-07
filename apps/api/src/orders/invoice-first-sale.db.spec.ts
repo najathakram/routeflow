@@ -502,4 +502,36 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(after.every((i) => i.status === "SENT")).toBe(true);
     expect(money(after)).toEqual(moneyBefore); // no money field moved
   }, 120_000);
+
+  it("(11) R-2543: a label no rule reads (Due on receipt, Net 0, NET 7) never overrides the stored due date at finalize: it keeps its typed gap", async () => {
+    for (const label of ["Due on receipt", "Net 0", "NET 7"]) {
+      const t = await seed();
+      const { prisma } = h;
+      const key = `if1s7a-${randomUUID()}`;
+      await t.draft(key);
+      const [order] = await t.orders(key);
+      const day = (offset: number) => {
+        const d = new Date();
+        d.setUTCHours(0, 0, 0, 0);
+        d.setUTCDate(d.getUTCDate() + offset);
+        return d;
+      };
+      const dayStr = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+      // saved 20 days ago with a due date typed 8 days later; the stored label is one termDays cannot read
+      await prisma.invoice.updateMany({
+        where: { orderId: order.id },
+        data: { issueDate: day(-20), dueDate: day(-12), paymentTermsLabel: label },
+      });
+
+      await t.finalize(key);
+
+      const after = await t.invoicesOf(order.id);
+      expect(after.length).toBeGreaterThan(0);
+      for (const inv of after) {
+        const issued = dayStr(inv.issueDate)!;
+        expect([dayStr(day(0)), dayStr(new Date())]).toContain(issued); // onto the finalize day
+        expect(dayStr(inv.dueDate)).toBe(dayStr(new Date(+inv.issueDate! + 8 * 86_400_000))); // the 8-day gap, not Net 30
+      }
+    }
+  }, 240_000);
 });

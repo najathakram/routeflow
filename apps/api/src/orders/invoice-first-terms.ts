@@ -15,8 +15,8 @@ export interface TermsOverrides {
  * the draft (createSale passed it); an invoice the finalize has to build (a sibling the first run left out) takes the
  * OLDEST one's T&C and payment-terms label instead of the tenant default. A "Net N" label counts its due date from
  * `issueDay`, the day createInvoiceFromOrder issues the invoice on (orderInvoiceIssueDate: a backdated draft's order date,
- * else the tenant's today at the finalize), not from the day the draft was saved; a due date the clerk typed (no label) keeps
- * its typed gap from that day (keepTypedGap). Nothing stored yet: no overrides, the tenant default applies as before.
+ * else the tenant's today at the finalize), not from the day the draft was saved; a due date the clerk typed (no label, or one
+ * termDays cannot read) keeps its typed gap from that day (keepTypedGap). Nothing stored yet: no overrides, the tenant default applies as before.
  */
 export function draftTermsOverrides(
   rows: ReadonlyArray<{
@@ -62,22 +62,26 @@ function keepTypedGap(typed: Date, oldIssue: Date | null | undefined, issueDay: 
 
 /**
  * The ONE owner of "payment-terms label -> due date" at finalize (draftTermsOverrides and restampPatch both read it): a
- * "Net N" / "Due on Receipt" label is due `issueDay` + N days; a label termDays cannot read counts Net 30 like the normal
- * issue path (R-2513 minor 2); a due date with no label was typed by the clerk and keeps its gap from the issue day.
+ * "Net N" / "Due on Receipt" label is due `issueDay` + N days; a due date with no readable label (none, or one termDays
+ * cannot read: "Due on receipt", "Net 0", "NET 7") was typed by the clerk and keeps its gap from the issue day, so an
+ * unreadable label NEVER overrides a stored due date (R-2543; the unreadable label itself does not travel). Net 30 (like the
+ * normal issue path, R-2513 minor 2) only when there is neither a readable label nor a stored due date.
  */
 function termsDue(
   row: { paymentTermsLabel?: string | null; dueDate?: Date | null; issueDate?: Date | null },
   issueDay: Date,
 ): Pick<TermsOverrides, "paymentTermsLabel" | "dueDate"> {
   const label = row.paymentTermsLabel?.trim() || undefined;
-  if (label) {
-    const days = termDays(label);
+  const days = label ? termDays(label) : null;
+  if (label && days != null)
     return {
-      ...(days != null ? { paymentTermsLabel: label } : {}),
-      dueDate: calendarDateFromIso(addCalendarDays(issueDay, days ?? FALLBACK_TERM_DAYS)),
+      paymentTermsLabel: label,
+      dueDate: calendarDateFromIso(addCalendarDays(issueDay, days)),
     };
-  }
-  return row.dueDate ? { dueDate: keepTypedGap(row.dueDate, row.issueDate, issueDay) } : {};
+  if (row.dueDate) return { dueDate: keepTypedGap(row.dueDate, row.issueDate, issueDay) };
+  return label
+    ? { dueDate: calendarDateFromIso(addCalendarDays(issueDay, FALLBACK_TERM_DAYS)) }
+    : {};
 }
 
 /** The header fields `InvoicesService.update` takes to restamp a draft's invoice (calendar days; the token guards a stale row). */

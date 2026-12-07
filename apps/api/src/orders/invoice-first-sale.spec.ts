@@ -334,6 +334,22 @@ describe("finalizeInvoiceFirstSale", () => {
       );
     });
 
+    it.each(["Due on receipt", "Net 0", "NET 7"])(
+      "R-2543: a label no rule reads (%p) with a stored due date keeps the typed gap at finalize, not Net 30 (2027-01-26)",
+      async (label) => {
+        clockAt("2026-12-27T15:00:00Z");
+        const o = fake({
+          own: [draft({ paymentTermsLabel: label, dueDate: new Date("2026-12-15T00:00:00Z") })], // 8 days after the saved day
+        });
+        await finalizeInvoiceFirstSale(o as never, user, "k1");
+        expect(o.invoicesService.update).toHaveBeenCalledWith(
+          "inv-1",
+          expect.objectContaining({ issueDate: "2026-12-27", dueDate: "2027-01-04" }),
+          user,
+        );
+      },
+    );
+
     it("a typed deposit due date keeps its gap too (R-2513 minor 5)", async () => {
       clockAt("2026-12-27T15:00:00Z");
       const o = fake({
