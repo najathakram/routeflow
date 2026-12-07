@@ -345,197 +345,6 @@ async function ensureCustomerRecordFor(tenantId, userId) {
   });
 }
 
-// W-1816: fixtures in the states the BETA captures need (scripts/beta/seed-map.json keys order.deliveredLine, invoice.paid,
-// invoice.shippedLine, purchaseOrder.billed). Create-only upserts found by a fixed E2E-FIX-* number (`update: {}`), so a re-seed
-// duplicates nothing and never rewrites a row a spec changed. Same e2e-routeflow tenant as every write above. Whole units and
-// integer cents, written through the same cents() helper as the fixtures above. Order numbers are deliberately not ORD-<digits>
-// (see FIXTURE_ORDER_KEY: a conforming number would skew the tenant's sequence).
-const BETA_DELIVERED_ORDER = { number: "E2E-FIX-ORD-DELIVERED", qty: 3, unitCents: WIDGET_A_CENTS };
-const BETA_SHIPPED_ORDER = { number: "E2E-FIX-ORD-SHIPPED", qty: 2, unitCents: WIDGET_A_CENTS };
-const BETA_PAID_INVOICE_NUMBER = "E2E-FIX-INV-PAID";
-const BETA_SHIPPED_INVOICE_NUMBER = "E2E-FIX-INV-SHIPPED";
-const BETA_BILLED_PO_NUMBER = "E2E-FIX-PO-BILLED";
-const BETA_BILL_NUMBER = "E2E-FIX-BILL-001";
-const BETA_PAYMENT_NUMBER = "E2E-FIX-PAY-001";
-
-async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoicedQty) {
-  const totalCents = spec.qty * spec.unitCents;
-  await prisma.order.upsert({
-    where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: `e2e-fixture-${spec.number}` } },
-    create: {
-      tenantId,
-      customerId,
-      orderNumber: spec.number,
-      idempotencyKey: `e2e-fixture-${spec.number}`,
-      skipAutoMerge: true,
-      status: "DELIVERED",
-      deliveredAt: new Date(),
-      subtotal: cents(totalCents),
-      total: cents(totalCents),
-      lineItems: {
-        create: [
-          {
-            tenantId,
-            productId: product.id,
-            status: "DELIVERED",
-            qty: spec.qty,
-            deliveredQty: spec.qty,
-            invoicedQty,
-            unitPrice: cents(spec.unitCents),
-            subtotal: cents(totalCents),
-          },
-        ],
-      },
-    },
-    update: {},
-  });
-  return prisma.order.findFirst({
-    where: { tenantId, orderNumber: spec.number },
-    include: { lineItems: true },
-  });
-}
-
-async function ensureBetaStateFixtures(tenantId, customers, products, supplier) {
-  const widget = products.get("E2E-FIX-001");
-  // 1. order.deliveredLine: a DELIVERED order whose one line is DELIVERED (the refusal with "Reopen order").
-  await ensureDeliveredOrder(tenantId, customers[1].id, widget, BETA_DELIVERED_ORDER, 0);
-
-  // 2. invoice.paid: SENT-then-fully-paid, one line, one PAID payment for the whole total (Void disabled with its reason).
-  const paidCents = BOX_PRICE_CENTS;
-  await prisma.invoice.upsert({
-    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_PAID_INVOICE_NUMBER } },
-    create: {
-      tenantId,
-      customerId: customers[0].id,
-      invoiceNumber: BETA_PAID_INVOICE_NUMBER,
-      status: "PAID",
-      sentAt: new Date(),
-      paidAt: new Date(),
-      subtotal: cents(paidCents),
-      total: cents(paidCents),
-      items: {
-        create: [
-          {
-            tenantId,
-            position: 0,
-            description: "E2E Fixture Paid Line",
-            qty: 1,
-            unitPrice: cents(paidCents),
-            subtotal: cents(paidCents),
-          },
-        ],
-      },
-      payments: {
-        create: [
-          {
-            tenantId,
-            amount: cents(paidCents),
-            method: "CASH",
-            status: "PAID",
-            paymentNumber: BETA_PAYMENT_NUMBER,
-          },
-        ],
-      },
-    },
-    update: {},
-  });
-
-  // 3. invoice.shippedLine: an issued invoice billed from a DELIVERED order line (the correction sheet asks "What happened to them?").
-  const shippedOrder = await ensureDeliveredOrder(
-    tenantId,
-    customers[0].id,
-    widget,
-    BETA_SHIPPED_ORDER,
-    BETA_SHIPPED_ORDER.qty,
-  );
-  const shippedCents = BETA_SHIPPED_ORDER.qty * BETA_SHIPPED_ORDER.unitCents;
-  await prisma.invoice.upsert({
-    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_SHIPPED_INVOICE_NUMBER } },
-    create: {
-      tenantId,
-      customerId: customers[0].id,
-      orderId: shippedOrder.id,
-      invoiceNumber: BETA_SHIPPED_INVOICE_NUMBER,
-      status: "SENT",
-      sentAt: new Date(),
-      subtotal: cents(shippedCents),
-      total: cents(shippedCents),
-      items: {
-        create: [
-          {
-            tenantId,
-            position: 0,
-            productId: widget.id,
-            orderItemId: shippedOrder.lineItems[0].id,
-            description: "E2E Fixture Shipped Line",
-            qty: BETA_SHIPPED_ORDER.qty,
-            unitPrice: cents(BETA_SHIPPED_ORDER.unitCents),
-            subtotal: cents(shippedCents),
-          },
-        ],
-      },
-    },
-    update: {},
-  });
-
-  // 4. invoice.categorySummary: no fixture. There is no showCategorySummary setting in the schema or code at this sha
-  //    (E2E-FIX-INV-GROUPED already carries lineGrouping "category").
-  // 6. past-due subscription: no fixture here (it would have to live on a second approved test tenant).
-
-  // 5. purchaseOrder.billed: a RECEIVED PO (every line fully received) with its one linked vendor bill (VendorBill.purchaseOrderId).
-  const billedLines = FIXTURE_PO_LINES.map((l) => ({ ...l, productId: products.get(l.sku).id }));
-  const billedCents = billedLines.reduce((sum, l) => sum + l.qty * l.unitCents, 0);
-  const po = await prisma.purchaseOrder.upsert({
-    where: { tenantId_poNumber: { tenantId, poNumber: BETA_BILLED_PO_NUMBER } },
-    create: {
-      tenantId,
-      poNumber: BETA_BILLED_PO_NUMBER,
-      supplierId: supplier.id,
-      status: "RECEIVED",
-      sentAt: new Date(),
-      notes: "E2E fixture purchase order (received and billed)",
-      totalAmount: cents(billedCents),
-      items: {
-        create: billedLines.map((l) => ({
-          tenantId,
-          productId: l.productId,
-          qtyOrdered: l.qty,
-          qtyReceived: l.qty,
-          unitCost: cents(l.unitCents),
-          totalCost: cents(l.qty * l.unitCents),
-        })),
-      },
-    },
-    update: {},
-  });
-  await prisma.vendorBill.upsert({
-    where: { tenantId_billNumber: { tenantId, billNumber: BETA_BILL_NUMBER } },
-    create: {
-      tenantId,
-      billNumber: BETA_BILL_NUMBER,
-      supplierId: supplier.id,
-      purchaseOrderId: po.id,
-      status: "RECEIVED",
-      billDate: new Date(),
-      receivedDate: new Date(),
-      subtotal: cents(billedCents),
-      totalOwed: cents(billedCents),
-      notes: "E2E fixture vendor bill linked to E2E-FIX-PO-BILLED",
-      items: {
-        create: billedLines.map((l) => ({
-          tenantId,
-          productId: l.productId,
-          description: `E2E Fixture ${l.sku}`,
-          qty: l.qty,
-          unitCost: cents(l.unitCents),
-          lineTotal: cents(l.qty * l.unitCents),
-        })),
-      },
-    },
-    update: {},
-  });
-}
-
 async function ensureCommerceFixtures(tenantId) {
   const customers = [];
   for (const c of FIXTURE_CUSTOMERS) {
@@ -757,6 +566,208 @@ async function ensureCommerceFixtures(tenantId) {
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
   );
+}
+
+// W-1816: fixtures in the states the BETA captures need (scripts/beta/seed-map.json keys order.deliveredLine, invoice.paid,
+// invoice.shippedLine, purchaseOrder.billed). Create-only upserts found by a fixed E2E-FIX-* number (`update: {}`), so a re-seed
+// duplicates nothing and never rewrites a row a spec changed. Same e2e-routeflow tenant as every write above. Whole units and
+// integer cents, written through the same cents() helper as the fixtures above. Order numbers are deliberately not ORD-<digits>
+// (see FIXTURE_ORDER_KEY: a conforming number would skew the tenant's sequence).
+const BETA_DELIVERED_ORDER = { number: "E2E-FIX-ORD-DELIVERED", qty: 3, unitCents: WIDGET_A_CENTS };
+const BETA_SHIPPED_ORDER = { number: "E2E-FIX-ORD-SHIPPED", qty: 2, unitCents: WIDGET_A_CENTS };
+const BETA_PAID_INVOICE_NUMBER = "E2E-FIX-INV-PAID";
+const BETA_SHIPPED_INVOICE_NUMBER = "E2E-FIX-INV-SHIPPED";
+const BETA_DELIVERED_INVOICE_NUMBER = "E2E-FIX-INV-DELIVERED";
+const BETA_BILLED_PO_NUMBER = "E2E-FIX-PO-BILLED";
+const BETA_BILL_NUMBER = "E2E-FIX-BILL-001";
+const BETA_PAYMENT_NUMBER = "E2E-FIX-PAY-001";
+
+// The app invoices every order at DELIVERED, so each fixture order gets its invoice (same shape as the fixtures above).
+async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoiceNumber) {
+  const totalCents = spec.qty * spec.unitCents;
+  await prisma.order.upsert({
+    where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: `e2e-fixture-${spec.number}` } },
+    create: {
+      tenantId,
+      customerId,
+      orderNumber: spec.number,
+      idempotencyKey: `e2e-fixture-${spec.number}`,
+      skipAutoMerge: true,
+      source: "PHONE",
+      sourceRecorded: true,
+      status: "DELIVERED",
+      deliveredAt: new Date(),
+      subtotal: cents(totalCents),
+      total: cents(totalCents),
+      lineItems: {
+        create: [
+          {
+            tenantId,
+            productId: product.id,
+            status: "DELIVERED",
+            authorChannel: "STAFF",
+            qty: spec.qty,
+            deliveredQty: spec.qty,
+            invoicedQty: spec.qty,
+            unitPrice: cents(spec.unitCents),
+            subtotal: cents(totalCents),
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+  const order = await prisma.order.findFirst({
+    where: { tenantId, orderNumber: spec.number },
+    include: { lineItems: true },
+  });
+  await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber } },
+    create: {
+      tenantId,
+      customerId,
+      orderId: order.id,
+      invoiceNumber,
+      status: "SENT",
+      sentAt: new Date(),
+      subtotal: cents(totalCents),
+      total: cents(totalCents),
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            productId: product.id,
+            orderItemId: order.lineItems[0].id,
+            description: `E2E Fixture ${spec.number} line`,
+            qty: spec.qty,
+            unitPrice: cents(spec.unitCents),
+            subtotal: cents(totalCents),
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+  return order;
+}
+
+async function ensureBetaStateFixtures(tenantId, customers, products, supplier) {
+  const widget = products.get("E2E-FIX-001");
+  // 1. order.deliveredLine: a DELIVERED order whose one line is DELIVERED (the refusal with "Reopen order").
+  await ensureDeliveredOrder(
+    tenantId,
+    customers[1].id,
+    widget,
+    BETA_DELIVERED_ORDER,
+    BETA_DELIVERED_INVOICE_NUMBER,
+  );
+
+  // 2. invoice.paid: SENT-then-fully-paid, one line, one PAID payment for the whole total (Void disabled with its reason).
+  const paidCents = BOX_PRICE_CENTS;
+  await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_PAID_INVOICE_NUMBER } },
+    create: {
+      tenantId,
+      customerId: customers[0].id,
+      invoiceNumber: BETA_PAID_INVOICE_NUMBER,
+      status: "PAID",
+      sentAt: new Date(),
+      paidAt: new Date(),
+      subtotal: cents(paidCents),
+      total: cents(paidCents),
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            description: "E2E Fixture Paid Line",
+            qty: 1,
+            unitPrice: cents(paidCents),
+            subtotal: cents(paidCents),
+          },
+        ],
+      },
+      payments: {
+        create: [
+          {
+            tenantId,
+            amount: cents(paidCents),
+            method: "CASH",
+            status: "PAID",
+            paymentNumber: BETA_PAYMENT_NUMBER,
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+
+  // 3. invoice.shippedLine: an issued invoice billed from a DELIVERED order line (the correction sheet asks "What happened to them?").
+  await ensureDeliveredOrder(
+    tenantId,
+    customers[0].id,
+    widget,
+    BETA_SHIPPED_ORDER,
+    BETA_SHIPPED_INVOICE_NUMBER,
+  );
+
+  // 4. invoice.categorySummary: no fixture. There is no showCategorySummary setting in the schema or code at this sha
+  //    (E2E-FIX-INV-GROUPED already carries lineGrouping "category").
+  // 6. past-due subscription: no fixture here (it would have to live on a second approved test tenant).
+
+  // 5. purchaseOrder.billed: a RECEIVED PO (every line fully received) with its one linked vendor bill (VendorBill.purchaseOrderId).
+  const billedLines = FIXTURE_PO_LINES.map((l) => ({ ...l, productId: products.get(l.sku).id }));
+  const billedCents = billedLines.reduce((sum, l) => sum + l.qty * l.unitCents, 0);
+  const po = await prisma.purchaseOrder.upsert({
+    where: { tenantId_poNumber: { tenantId, poNumber: BETA_BILLED_PO_NUMBER } },
+    create: {
+      tenantId,
+      poNumber: BETA_BILLED_PO_NUMBER,
+      supplierId: supplier.id,
+      status: "RECEIVED",
+      sentAt: new Date(),
+      notes: "E2E fixture purchase order (received and billed)",
+      totalAmount: cents(billedCents),
+      items: {
+        create: billedLines.map((l) => ({
+          tenantId,
+          productId: l.productId,
+          qtyOrdered: l.qty,
+          qtyReceived: l.qty,
+          unitCost: cents(l.unitCents),
+          totalCost: cents(l.qty * l.unitCents),
+        })),
+      },
+    },
+    update: {},
+  });
+  await prisma.vendorBill.upsert({
+    where: { tenantId_billNumber: { tenantId, billNumber: BETA_BILL_NUMBER } },
+    create: {
+      tenantId,
+      billNumber: BETA_BILL_NUMBER,
+      supplierId: supplier.id,
+      purchaseOrderId: po.id,
+      status: "RECEIVED",
+      billDate: new Date(),
+      receivedDate: new Date(),
+      subtotal: cents(billedCents),
+      totalOwed: cents(billedCents),
+      notes: "E2E fixture vendor bill linked to E2E-FIX-PO-BILLED",
+      items: {
+        create: billedLines.map((l) => ({
+          tenantId,
+          productId: l.productId,
+          description: `E2E Fixture ${l.sku}`,
+          qty: l.qty,
+          unitCost: cents(l.unitCents),
+          lineTotal: cents(l.qty * l.unitCents),
+        })),
+      },
+    },
+    update: {},
+  });
 }
 
 // The buyer is a GLOBAL account (not tenant-scoped) with a committed throwaway password, and this
