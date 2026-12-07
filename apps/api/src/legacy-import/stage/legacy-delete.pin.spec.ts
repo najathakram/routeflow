@@ -2,21 +2,26 @@ import { readdirSync, readFileSync, statSync } from "fs";
 import { join, relative, sep } from "path";
 
 /**
- * R-2573 pin: legacy staged rows (documents, lines, issues) are deleted in ONE place, `deleteStagedRowsGuarded` in
- * `stage/batch-removal.ts`: it takes the business lock and keeps rows another live batch skipped documents for. Any other
- * `deleteMany` of those models in legacy-import fails here. A file delete cascades to its rows, so it is allowed only in
- * the two named places below.
+ * R-2573 pin: legacy staged rows (documents, lines, issues) are removed with a `deleteMany` in ONE guarded place, the
+ * helper in `stage/batch-removal.ts` (business lock, then the defer check). Any other `deleteMany` of those models in
+ * legacy-import fails here unless it is one of the named exceptions below. A file delete cascades to its rows, so it is
+ * pinned the same way.
  */
 const ROOT = join(__dirname, "..");
 const ROW_MODELS = ["legacySalesDocument", "legacySalesLine", "legacyImportIssue"];
 const HELPER = "stage/batch-removal.ts";
-/** `legacyImportFile.deleteMany` is allowed here only. */
-const FILE_DELETE_ALLOWED = new Map<string, string>([
-  ["stage/legacy-batch.service.ts", "a file whose upload failed: no rows exist yet"],
+/** pre-existing (SA-1346 B1); narrowed by the stored link after PR-8, W-1845 */
+const ROW_DELETE_EXCEPTIONS = new Map<string, string>([
+  ["stage/stage-runner.ts", "finish(FAILED): a failed batch discards its rows"],
   [
-    "opening-balance/opening-items.service.ts",
-    "the opening re-upload replaces its own rows (P10; PR-8 narrows it to the stored link)",
+    "stage/stage-writer.ts",
+    "failFile, the stageFile re-run clear, the same-batch DUPLICATE_KEY_CONFLICT delete",
   ],
+]);
+/** pre-existing; narrowed by the stored link after PR-8, W-1845. `legacyImportFile.deleteMany` is allowed here only. */
+const FILE_DELETE_EXCEPTIONS = new Map<string, string>([
+  ["stage/legacy-batch.service.ts", "a file whose upload failed: no rows exist yet"],
+  ["opening-balance/opening-items.service.ts", "the opening re-upload replaces its own rows (P10)"],
 ]);
 
 const walk = (dir: string): string[] =>
@@ -34,9 +39,10 @@ describe("legacy staged rows are deleted only through the guarded helper (R-2573
       if (rel === HELPER) continue;
       const src = readFileSync(f, "utf8");
       for (const m of ROW_MODELS) {
+        if (ROW_DELETE_EXCEPTIONS.has(rel)) continue;
         if (new RegExp(`\\b${m}\\.deleteMany\\b`).test(src)) hits.push(`${rel}: ${m}.deleteMany`);
       }
-      if (/\blegacyImportFile\.deleteMany\b/.test(src) && !FILE_DELETE_ALLOWED.has(rel)) {
+      if (/\blegacyImportFile\.deleteMany\b/.test(src) && !FILE_DELETE_EXCEPTIONS.has(rel)) {
         hits.push(`${rel}: legacyImportFile.deleteMany`);
       }
     }

@@ -73,10 +73,15 @@ export async function nothingPosted(tx: any, tenantId: string, batchId: string):
 const numberOf = (key: string) => key.slice(key.indexOf(":") + 1);
 
 export interface KeptForOthers {
-  /** The other live batches that skipped documents this batch may hold, oldest first. */
+  /** The other live batches that hold documents they skipped during staging, oldest first. */
   batches: { id: string; fileName: string | null; uploadedAt: Date }[];
   /** The first five skipped documents, by number. */
   documents: string[];
+  /**
+   * True when removing the named batch first would work: it is the only live batch with skipped documents, so nothing
+   * else blocks it. False when every candidate is itself blocked (two batches skipped documents against each other).
+   */
+  orderWorks: boolean;
 }
 
 /**
@@ -84,7 +89,7 @@ export interface KeptForOthers {
  * inferred (a key, a transaction id and a normalised number each match differently, and a missed match loses a document).
  * A batch is kept for others whenever ANY other live batch of the business holds ANY issue whose code defers to a held
  * document (`DEFER_TO_HELD_DOCUMENT_CODES`, `skip-codes.ts`, the only list read here). Over-refusing is the safe side.
- * PR-8 narrows this to the stored link. The caller holds the business `opening-items` lock.
+ * PR-8 narrows this to the stored link (W-1845). The caller holds the business `opening-items` lock.
  */
 export async function documentKeptForOthers(
   tx: any,
@@ -93,25 +98,24 @@ export async function documentKeptForOthers(
 ): Promise<KeptForOthers | null> {
   const where = {
     tenantId,
-    batchId: { not: batchId },
     code: { in: [...DEFER_TO_HELD_DOCUMENT_CODES] },
     batch: { status: { notIn: [...DEAD_BATCH_STATUSES] } },
   };
-  const first = await tx.legacyImportIssue.findFirst({ where, select: { id: true } });
-  if (!first) return null;
+  const holders: { batchId: string }[] = await tx.legacyImportIssue.findMany({
+    where,
+    select: { batchId: true },
+    distinct: ["batchId"],
+  });
+  const others = holders.filter((h) => h.batchId !== batchId);
+  if (others.length === 0) return null;
   const skipped: { sourceDocKey: string | null }[] = await tx.legacyImportIssue.findMany({
-    where: { ...where, sourceDocKey: { not: null } },
+    where: { ...where, batchId: { not: batchId }, sourceDocKey: { not: null } },
     select: { sourceDocKey: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: 5,
   });
   const batches = await tx.legacyImportBatch.findMany({
-    where: {
-      tenantId,
-      id: { not: batchId },
-      status: where.batch.status,
-      issues: { some: { code: where.code } },
-    },
+    where: { tenantId, id: { in: others.map((h) => h.batchId) } },
     select: { id: true, createdAt: true, files: { select: { fileName: true }, take: 1 } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: 5,
@@ -123,29 +127,24 @@ export async function documentKeptForOthers(
       uploadedAt: b.createdAt,
     })),
     documents: skipped.map((d) => numberOf(d.sourceDocKey as string)),
+    orderWorks: holders.length === 1,
   };
 }
 
-/** Which staged rows a delete takes: a whole batch, one file, or one document. */
-export type StagedScope = { batchId: string } | { fileId: string } | { id: string };
-
 /**
- * THE ONE place legacy staged rows are deleted (R-2573; `legacy-delete.pin.spec.ts` fails on any other `deleteMany` of
- * them). It takes the business `opening-items` lock, then applies the tenant-wide defer check for the batch `owner`: when
- * another live batch holds a defer-class issue the rows are KEPT and false is returned (the caller's status change still
- * happens, so a failed file or batch still reads failed). `issues` also deletes the scope's issues (a batch or file scope).
- * Returns true when it deleted.
+ * Batch removal's delete of a batch's staged rows (documents and issues), under the business `opening-items` lock and the
+ * defer check above. It is the ONLY guarded delete: the failure paths (a failed file, a failed batch, a re-run clear, a
+ * same-batch key conflict) keep master's behaviour (SA-1346 B1: a failed batch discards its rows) until the stored link
+ * of PR-8 (W-1845) lets the database itself refuse what another batch points at. Returns false when it kept the rows.
  */
 export async function deleteStagedRowsGuarded(
   tx: any,
   tenantId: string,
-  owner: { batchId: string },
-  scope: StagedScope,
-  what: { issues?: boolean } = {},
+  batchId: string,
 ): Promise<boolean> {
   await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
-  if (await documentKeptForOthers(tx, tenantId, owner.batchId)) return false;
-  await tx.legacySalesDocument.deleteMany({ where: scope });
-  if (what.issues && !("id" in scope)) await tx.legacyImportIssue.deleteMany({ where: scope });
+  if (await documentKeptForOthers(tx, tenantId, batchId)) return false;
+  await tx.legacySalesDocument.deleteMany({ where: { batchId } });
+  await tx.legacyImportIssue.deleteMany({ where: { batchId } });
   return true;
 }

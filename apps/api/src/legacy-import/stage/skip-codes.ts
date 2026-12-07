@@ -30,9 +30,8 @@ export const DEFER_TO_HELD_DOCUMENT_CODES: readonly string[] = [
 ];
 
 /**
- * Every other code. Stage writer: DUPLICATE_KEY_CONFLICT is two copies of ONE batch; LINKED_MATCH_CONFLICT holds a
- * document whose own key nobody else stores; DOCUMENT_STAGED_CONCURRENTLY fails the file whole and carries no key.
- * Then the open-items profile, then the parser, decoder and grouper (`LegacyIssueCode`, parse/legacy-issue.ts).
+ * Every other code: the stage writer's (DUPLICATE_KEY_CONFLICT is two copies inside ONE batch), then the open-items
+ * profile's, then the parser, decoder and grouper's (`LegacyIssueCode`, parse/legacy-issue.ts).
  */
 export const OWN_ISSUE_CODES: readonly string[] = [
   STAGE_ISSUE_CODES.FILE_REFUSED,

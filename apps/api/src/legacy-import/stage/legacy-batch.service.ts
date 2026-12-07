@@ -427,17 +427,19 @@ export class LegacyBatchService {
       }
       const keptFor = await documentKeptForOthers(tx, tenantId, batchId);
       if (keptFor) {
+        const docs = keptFor.documents.length > 0 ? ` (${keptFor.documents.join(", ")})` : "";
         const names = keptFor.batches
           .map(
             (b) =>
               `${b.fileName ?? "an import"}, uploaded ${b.uploadedAt.toISOString().slice(0, 10)}`,
           )
           .join("; ");
-        const docs = keptFor.documents.length > 0 ? ` (${keptFor.documents.join(", ")})` : "";
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
-          message: `Another import skipped these documents because this import holds them${docs}: ${names}. Remove that import first, or keep this one.`,
-          batchId: keptFor.batches[0]?.id ?? null,
+          message: keptFor.orderWorks
+            ? `Another import has documents it skipped during staging${docs}: ${names}. This import cannot be removed while that one exists. Remove that import first, or keep this one.`
+            : "No import in this business can be removed right now; this is being fixed (support reference W-1845).",
+          batchId: keptFor.orderWorks ? (keptFor.batches[0]?.id ?? null) : null,
           batches: keptFor.batches.map((b) => b.id),
           documents: keptFor.documents,
         });
@@ -460,9 +462,7 @@ export class LegacyBatchService {
         select: { storageKey: true },
       });
       for (const f of files) if (f.storageKey) keys.push(f.storageKey);
-      if (
-        !(await deleteStagedRowsGuarded(tx, tenantId, { batchId }, { batchId }, { issues: true }))
-      ) {
+      if (!(await deleteStagedRowsGuarded(tx, tenantId, batchId))) {
         throw wrongState("This import changed while it was being removed. Try again.");
       }
       await tx.legacyImportFile.updateMany({ where: { batchId }, data: { storageKey: null } });

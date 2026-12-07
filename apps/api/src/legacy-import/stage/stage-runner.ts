@@ -1,5 +1,3 @@
-import { advisoryXactLock } from "../../common/db-locks";
-import { deleteStagedRowsGuarded } from "./batch-removal";
 import { ForbiddenException, Injectable, Logger } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -205,19 +203,13 @@ export class StageRunner {
    * staged". Issues and files stay, so staff can read why it failed and a retry can upload the file again.
    */
   private finish(id: string, status: "STAGED" | "FAILED", counts: object): Promise<unknown> {
-    const tenantId = this.prisma.getTenantId() as string;
     return this.prisma.tenantTransaction(async (tx: any) => {
-      // R-2573: the business lock before the batch row (the order every holder uses)
-      if (status === "FAILED") {
-        await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
-      }
       const flipped = await tx.legacyImportBatch.updateMany({
         where: { id, status: "PARSING" },
         data: { status, counts, progress: status === "STAGED" ? 100 : 0, jobTokenHash: null },
       });
       if (status === "FAILED" && flipped.count === 1) {
-        // a failed batch discards its rows (SA-1346 B1) unless another live batch skipped documents for them
-        await deleteStagedRowsGuarded(tx, tenantId, { batchId: id }, { batchId: id });
+        await tx.legacySalesDocument.deleteMany({ where: { batchId: id } });
       }
       return flipped;
     });

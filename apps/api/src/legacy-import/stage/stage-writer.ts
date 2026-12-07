@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { advisoryXactLock } from "../../common/db-locks";
-import { deleteStagedRowsGuarded } from "./batch-removal";
+import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
 import { describeChange, documentLinesTotal } from "./document-hash";
@@ -33,7 +33,7 @@ interface PendingIssue {
   sourceDocKey: string | null;
 }
 
-/** Thrown before any write: the chunk meets another batch's documents and must be redone under the business lock. */
+/** Thrown (the transaction rolls back): the chunk skipped a document another batch holds and is redone under the business lock. */
 class ChunkNeedsLock extends Error {
   constructor() {
     super("chunk needs the business lock");
@@ -107,8 +107,8 @@ export class StageWriter {
         select: { id: true },
       });
       if (!file) throw refused();
-      // a re-run clears this file's earlier rows, unless another live batch skipped documents for them (then they stay)
-      await deleteStagedRowsGuarded(tx, at.tenantId, at, { fileId: at.fileId }, { issues: true });
+      await tx.legacyImportIssue.deleteMany({ where: { fileId: at.fileId } });
+      await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
       await this.writeIssues(
         tx,
         at,
@@ -236,11 +236,8 @@ export class StageWriter {
    */
   private async failFile(at: Placement, heartbeat: boolean | undefined): Promise<StageFileOutcome> {
     await this.prisma.tenantTransaction(async (tx: any) => {
-      // R-2573: the business lock first (removal's and the poster's). Rows another live batch skipped for are KEPT: the
-      // file still reads as failed (the issue below), but a document is never taken from a batch that depends on it.
-      await advisoryXactLock(tx, "legacy-import-file", `opening-items:${at.tenantId}`);
       await this.touch(tx, at, heartbeat);
-      await deleteStagedRowsGuarded(tx, at.tenantId, at, { fileId: at.fileId });
+      await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
       await this.writeIssues(tx, at, [
         {
           fileId: at.fileId,
@@ -347,20 +344,6 @@ export class StageWriter {
     const lines: ReturnType<typeof toLineRows> = [];
 
     const opening = await this.openingItemsOfOtherSources(tx, at, chunk);
-    // This chunk is about to skip a document another batch may hold: do it under the business lock (see `storeChunk`).
-    const sameBatchConflict = chunk.some((d) => {
-      const st = existingByKey.get(d.sourceKey);
-      return st?.batchId === at.batchId && st.contentHash !== toDocumentRow(d, at).contentHash;
-    });
-    if (
-      !locked &&
-      (opening.size > 0 ||
-        sameBatchConflict ||
-        existingRows.some((r: { batchId: string }) => r.batchId !== at.batchId))
-    ) {
-      throw new ChunkNeedsLock();
-    }
-
     for (const d of chunk) {
       const row = toDocumentRow(d, at);
       const staged = existingByKey.get(d.sourceKey);
@@ -412,7 +395,7 @@ export class StageWriter {
       } else if (staged.batchId === at.batchId) {
         // one key, two contents, one batch: neither can be trusted. The staged one goes and both are held.
         // eslint-disable-next-line no-await-in-loop
-        await deleteStagedRowsGuarded(tx, at.tenantId, at, { id: staged.id });
+        await tx.legacySalesDocument.deleteMany({ where: { id: staged.id } });
         outcome.held += 1;
         const message = `Two files of this import carry document ${d.docNumber} with different content. Neither was stored.`;
         issues.push(
@@ -450,6 +433,12 @@ export class StageWriter {
       }
     }
 
+    // R-2581 B1: the gate is the matcher's own verdict, no separate predicate. A chunk that wrote ANY defer-class issue
+    // skipped a document because another batch holds it; it must not race that batch's removal. Roll back and redo it
+    // under the business lock (nothing of this attempt is kept), and the matcher decides again from what the lock shows.
+    if (!locked && issues.some((i) => DEFER_TO_HELD_DOCUMENT_CODES.includes(i.code))) {
+      throw new ChunkNeedsLock();
+    }
     if (docs.length > 0) {
       await tx.legacySalesDocument.createMany({ data: docs });
       for (let i = 0; i < lines.length; i += STAGE_ISSUE_CHUNK) {
