@@ -1,4 +1,5 @@
 import type { MemoAutoApplyResult } from "@routeflow/types";
+import { LIVE_RETURN_STATUS_WHERE, returnBackingNoteWhere } from "./return-backed-note";
 import { computeCreditNoteSummary } from "./credit-note-summary";
 import { numberYear } from "../common/number-year";
 import { isSettleAdjustedPayment } from "../invoices/settle-adjusted-payment";
@@ -792,7 +793,7 @@ export class CreditNotesService {
                   where: {
                     id: internal.returnId,
                     creditNoteId: null,
-                    status: { notIn: ["CANCELLED", "REJECTED"] },
+                    status: LIVE_RETURN_STATUS_WHERE,
                   },
                   data: { creditNoteId: created.id },
                 });
@@ -1546,7 +1547,7 @@ export class CreditNotesService {
         message: "This credit note is already void.",
       };
     const ret = await db.return.findFirst({
-      where: { creditNoteId: cn.id, status: { notIn: ["CANCELLED", "REJECTED"] } },
+      where: returnBackingNoteWhere(cn.id),
       select: { returnNumber: true },
     });
     if (ret) {
@@ -1647,7 +1648,7 @@ export class CreditNotesService {
       // B1660: the live return this note backs (the void's own filter), so the screen can offer its undo. Read-only.
       backingReturn:
         (await db.return.findFirst({
-          where: { creditNoteId: cn.id, status: { notIn: ["CANCELLED", "REJECTED"] } },
+          where: returnBackingNoteWhere(cn.id),
           select: { id: true, returnNumber: true, kind: true, status: true },
         })) ?? null,
     };

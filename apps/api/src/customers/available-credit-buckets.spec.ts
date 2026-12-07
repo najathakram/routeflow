@@ -10,6 +10,7 @@
  * Its own file (not available-credit.spec.ts) so it never collides with that spec's open edits.
  */
 import { toBuyerStatement } from "../buyer/buyer-statement-view";
+import { RETURN_BACKS_ANY_NOTE_WHERE } from "../credit-notes/return-backed-note";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { sumAvailableCredit, type AvailableCredit } from "./available-credit";
 import { buildOperatorStatement } from "./customer-statement";
@@ -227,6 +228,17 @@ describe("W-1473 C5: the staff wire carries the buckets, the buyer wire never do
     expect([op.availableCredit, op.advanceBalance, op.creditTotal]).toEqual([50, 130, 180]);
     expect([op.advancesFromOverpayment, op.advancesPrepaid]).toEqual([100, 30]);
     expect([op.noteReturnCredit, op.noteOtherAdjustments]).toEqual([50, 0]); // the arranged return links the note
+  });
+
+  it("PR-A: the return read is tenant-client, customer-scoped and uses the shared live-return rule", async () => {
+    const prisma = arrange();
+    await buildOperatorStatement(prisma, CUSTOMER);
+    const db = prisma.forTenant();
+    expect(db.return.findMany).toHaveBeenCalledTimes(1);
+    expect(db.return.findMany).toHaveBeenCalledWith({
+      where: { customerId: CUSTOMER, ...RETURN_BACKS_ANY_NOTE_WHERE },
+      select: { creditNoteId: true },
+    });
   });
 
   it("B3: the buyer view of the same statement has neither bucket, and its total is unchanged", async () => {

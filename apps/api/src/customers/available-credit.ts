@@ -1,5 +1,6 @@
 import type { PaymentStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import { RETURN_BACKS_ANY_NOTE_WHERE } from "../credit-notes/return-backed-note";
 import {
   LIVE_ADVANCE_USE_WHERE,
   REVERSED_SUFFIX,
@@ -22,6 +23,7 @@ import {
 const OPEN_CREDIT_EPSILON = 0.001;
 
 export interface CreditNoteLike {
+  id?: string;
   status?: string | null;
   amount: unknown;
   amountUsed: unknown;
@@ -129,7 +131,7 @@ export function sumAvailableCredit(input: {
   );
   const noteReturnCredit = roundMoney(
     input.notes.reduce(
-      (sum, n: any) =>
+      (sum, n) =>
         sum + (input.returnNoteIds?.has(String(n.id)) ? creditNoteRemaining(n, input.now) : 0),
       0,
     ),
@@ -187,8 +189,8 @@ export interface AvailableCreditDb {
     findMany: (args: any) => Promise<any[]>;
     findFirst: (args: any) => Promise<any>;
   };
-  /** W-1473 PR-A: which notes a return minted. Optional so a narrower test double still loads; a real client has it. */
-  return?: { findMany: (args: any) => Promise<any[]> };
+  /** W-1473 PR-A: which notes a live return backs (`RETURN_BACKS_ANY_NOTE_WHERE`). */
+  return: { findMany: (args: any) => Promise<any[]> };
 }
 
 /**
@@ -266,7 +268,7 @@ export async function loadAvailableCredit(
   customerId: string,
   now: Date = new Date(),
 ): Promise<AvailableCredit> {
-  const [notes, advances, reversed] = await Promise.all([
+  const [notes, advances, reversed, returnRows] = await Promise.all([
     db.creditNote.findMany({
       where: { customerId, status: { not: "VOID" } },
       select: {
@@ -293,6 +295,11 @@ export async function loadAvailableCredit(
       },
       select: { id: true, amount: true, reference: true, sourcePaymentId: true },
     }),
+    // W-1473 PR-A: the notes a live return backs, read beside the others (the shared rule, never a copy).
+    db.return.findMany({
+      where: { customerId, ...RETURN_BACKS_ANY_NOTE_WHERE },
+      select: { creditNoteId: true },
+    }) as Promise<Array<{ creditNoteId: string | null }>>,
   ]);
   const candidates = reversed as Array<{
     id: string;
@@ -321,14 +328,6 @@ export async function loadAvailableCredit(
   for (const u of liveUses)
     usedBy.set(u.advancePaymentId, (usedBy.get(u.advancePaymentId) ?? 0) + Number(u.amount));
   const frozen = frozenRows.map((a) => ({ amount: a.amount, liveUsed: usedBy.get(a.id) ?? 0 }));
-  // W-1473 PR-A: the notes a return minted (one tenant-scoped read, only when there are notes).
-  const returnRows: Array<{ creditNoteId: string | null }> =
-    notes.length > 0 && db.return
-      ? await db.return.findMany({
-          where: { customerId, creditNoteId: { in: notes.map((n: any) => n.id) } },
-          select: { creditNoteId: true },
-        })
-      : [];
   const returnNoteIds = new Set(returnRows.map((r) => r.creditNoteId).filter(Boolean) as string[]);
   return sumAvailableCredit({ notes, advances, sourceStatuses, frozen, returnNoteIds, now });
 }
