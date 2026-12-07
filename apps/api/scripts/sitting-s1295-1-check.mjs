@@ -60,10 +60,10 @@ export const EXPECTED_FKS = [
   "LegacySalesDocument(customerId) -> Customer(id) del=n upd=a",
   "LegacySalesLine(productId) -> Product(id) del=r upd=a",
   "SourceItemAlias(productId) -> Product(id) del=r upd=a",
-  // W-1437 PR-8: three plain SET NULL batch pointers (provenance and issue holder), added after the nine.
-  "LegacySalesDocument(openingBatchId) -> LegacyImportBatch(id) del=n upd=a",
-  "LegacySalesLine(batchId) -> LegacyImportBatch(id) del=n upd=a",
-  "LegacyImportIssue(heldByBatchId) -> LegacyImportBatch(id) del=n upd=a",
+  // W-1437 PR-8 (lead amendment 12-07, R-2578): three composite batch pointers, ON DELETE NO ACTION, added after the nine.
+  "LegacySalesDocument(tenantId,openingBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
+  "LegacySalesLine(tenantId,batchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
+  "LegacyImportIssue(tenantId,heldByBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
 ].sort();
 
 const unquote = (s) => String(s).replace(/"/g, "");

@@ -695,6 +695,10 @@ describeDb("SA-1507 tenant guard: DB-1 to DB-11 (real Postgres)", () => {
       "LegacySalesDocument(customerId) -> Customer(id) del=n upd=a",
       "LegacySalesLine(productId) -> Product(id) del=r upd=a",
       "SourceItemAlias(productId) -> Product(id) del=r upd=a",
+      // W-1437 PR-8 (lead amendment 12-07, R-2578): composite batch pointers, ON DELETE NO ACTION.
+      "LegacySalesDocument(tenantId,openingBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
+      "LegacySalesLine(tenantId,batchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
+      "LegacyImportIssue(tenantId,heldByBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a",
     ].sort();
     expect(got).toEqual(want);
 
@@ -724,6 +728,34 @@ describeDb("SA-1507 tenant guard: DB-1 to DB-11 (real Postgres)", () => {
       six,
     );
     expect(n).toBe(0);
+  });
+
+  it("DB-10b (S=B, W-1437 PR-8, R-2578): a batch pointer to ANOTHER tenant's batch is refused with 23503 on all three columns; to its own batch it passes", async () => {
+    const targets: [string, string, string][] = [
+      ["LegacySalesDocument", worldB.doc, "openingBatchId"],
+      ["LegacySalesLine", worldB.line, "batchId"],
+      ["LegacyImportIssue", worldB.issue, "heldByBatchId"],
+    ];
+    for (const [table, id, col] of targets) {
+      // eslint-disable-next-line no-await-in-loop
+      const err = await refusedWith("23503", B.id, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE "${table}" SET "${col}" = $1 WHERE "id" = $2`,
+          worldA.batch,
+          id,
+        ),
+      );
+      expect(pgText(err)).toContain(`${table}_tenantId_${col}_fkey`);
+      // eslint-disable-next-line no-await-in-loop
+      const own = await rolledBack(B.id, async (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE "${table}" SET "${col}" = $1 WHERE "id" = $2`,
+          worldB.batch,
+          id,
+        ),
+      );
+      expect(own).toBe(1);
+    }
   });
 
   it("DB-11 (S=A, positive control): writes to all six succeed for A, in raw SQL and through tenantTransaction", async () => {

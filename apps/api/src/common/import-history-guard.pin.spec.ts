@@ -102,27 +102,27 @@ export const EXPECTED_FKS: readonly ExpectedFk[] = [
     refCols: "id",
     onDelete: "RESTRICT",
   },
-  // W-1437 PR-8: three plain SET NULL batch pointers (provenance and issue holder), added after the nine.
+  // W-1437 PR-8 (lead amendment 12-07, R-2578): three composite batch pointers, ON DELETE NO ACTION.
   {
     table: "LegacySalesDocument",
-    cols: "openingBatchId",
+    cols: "tenantId,openingBatchId",
     refTable: "LegacyImportBatch",
-    refCols: "id",
-    onDelete: "SET NULL",
+    refCols: "tenantId,id",
+    onDelete: "NO ACTION",
   },
   {
     table: "LegacySalesLine",
-    cols: "batchId",
+    cols: "tenantId,batchId",
     refTable: "LegacyImportBatch",
-    refCols: "id",
-    onDelete: "SET NULL",
+    refCols: "tenantId,id",
+    onDelete: "NO ACTION",
   },
   {
     table: "LegacyImportIssue",
-    cols: "heldByBatchId",
+    cols: "tenantId,heldByBatchId",
     refTable: "LegacyImportBatch",
-    refCols: "id",
-    onDelete: "SET NULL",
+    refCols: "tenantId,id",
+    onDelete: "NO ACTION",
   },
 ];
 
@@ -366,7 +366,10 @@ describe("SA-1507 P6: tenant guard presence and the FK set of the guarded tables
     expect(guarded).not.toBeNull();
     expect(fks).not.toBeNull();
     expect([...guarded!].sort()).toEqual([...IMPORT_HISTORY_MODELS].sort());
-    const code = { CASCADE: "c", "SET NULL": "n", RESTRICT: "r" } as Record<string, string>;
+    const code = { CASCADE: "c", "SET NULL": "n", RESTRICT: "r", "NO ACTION": "a" } as Record<
+      string,
+      string
+    >;
     const want = EXPECTED_FKS.map(
       (f) => `${f.table}(${f.cols}) -> ${f.refTable}(${f.refCols}) del=${code[f.onDelete]} upd=a`,
     ).sort();

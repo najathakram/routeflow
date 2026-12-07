@@ -1552,7 +1552,7 @@ model LegacyImportBatch {
   files     LegacyImportFile[]
   issues    LegacyImportIssue[]
   documents LegacySalesDocument[]
-  // W-1437 PR-8: back-relations for the SET NULL provenance and holder columns.
+  // W-1437 PR-8: back-relations for the NO ACTION provenance and holder columns.
   openingDocuments LegacySalesDocument[] @relation("LegacySalesDocumentOpeningBatch")
   contributedLines LegacySalesLine[]     @relation("LegacySalesLineBatch")
   heldIssues       LegacyImportIssue[]   @relation("LegacyImportIssueHeldBy")
@@ -1600,19 +1600,19 @@ model LegacyImportIssue {
   message           String
   sourceDocKey      String?
   sourceCustomerKey String?
-  // W-1437 PR-8: the batch whose row caused this issue's skip. Plain FK, SET NULL (a composite SET NULL would null
-  // tenantId). An issue outlives its holder batch: the holder is context, not ownership.
+  // W-1437 PR-8: the batch whose row caused this issue's skip. Composite (tenantId, heldByBatchId) FK, NO ACTION (lead
+  // amendment 12-07, R-2578): a batch another batch's issues point at cannot be deleted.
   heldByBatchId     String?
   createdAt         DateTime                  @default(now())
 
   batch LegacyImportBatch @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
   file  LegacyImportFile  @relation(fields: [tenantId, fileId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
-  heldBy LegacyImportBatch? @relation("LegacyImportIssueHeldBy", fields: [heldByBatchId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  heldBy LegacyImportBatch? @relation("LegacyImportIssueHeldBy", fields: [tenantId, heldByBatchId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([tenantId, batchId, severity])
   // Surrogate id leads: serves the (tenantId, fileId) cascade delete, which a tenant-first index would not.
   @@index([fileId, physicalLine])
-  // FK-leading: the SET NULL action on a batch delete runs WHERE "heldByBatchId" = $1 with no tenantId.
+  // FK-leading: the NO ACTION check on a batch delete looks up "heldByBatchId" and does not lead with tenantId.
   @@index([heldByBatchId])
 }
 

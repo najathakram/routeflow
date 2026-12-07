@@ -1490,12 +1490,12 @@ model LegacySalesDocument {
   overlap            Boolean                 @default(false)
   contentHash        String
   // W-1437 PR-8: the batch that staged the opening-balance contribution to this row. Null on rows staged before
-  // PR-8 (read as single-batch). SET NULL, never CASCADE: removing that batch withdraws only its own contribution.
+  // PR-8 (read as single-batch). Composite (tenantId, openingBatchId) FK, NO ACTION (lead amendment 12-07, R-2578): the database refuses to delete a batch another batch's rows point at; no silent unlink, no cross-tenant pointer.
   openingBatchId     String?
   createdAt          DateTime                @default(now())
 
   batch    LegacyImportBatch @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
-  openingBatch LegacyImportBatch? @relation("LegacySalesDocumentOpeningBatch", fields: [openingBatchId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  openingBatch LegacyImportBatch? @relation("LegacySalesDocumentOpeningBatch", fields: [tenantId, openingBatchId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
   file     LegacyImportFile  @relation(fields: [tenantId, fileId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
   customer Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   lines    LegacySalesLine[]
@@ -1511,7 +1511,7 @@ model LegacySalesDocument {
   @@index([tenantId, fileId])
   // FK-leading: the SET NULL action on a Customer delete runs WHERE "customerId" = $1 with no tenantId (Amendment 2 N1).
   @@index([customerId])
-  // FK-leading: the SET NULL action on a batch delete runs WHERE "openingBatchId" = $1 with no tenantId.
+  // FK-leading: the NO ACTION check on a batch delete looks up "openingBatchId" and does not lead with tenantId.
   @@index([openingBatchId])
 }
 
@@ -1535,12 +1535,12 @@ model LegacySalesLine {
   unitKnown      Boolean               @default(false)
   unitLabel      String?
   docDate        DateTime              @db.Date
-  // W-1437 PR-8: the batch that staged this line. Null on lines staged before PR-8. SET NULL, never CASCADE.
+  // W-1437 PR-8: the batch that staged this line. Null on lines staged before PR-8. Composite (tenantId, batchId) FK, NO ACTION (R-2578).
   batchId        String?
   createdAt      DateTime              @default(now())
 
   document LegacySalesDocument @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
-  batch    LegacyImportBatch?  @relation("LegacySalesLineBatch", fields: [batchId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  batch    LegacyImportBatch?  @relation("LegacySalesLineBatch", fields: [tenantId, batchId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
   product  Product?            @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   // Surrogate id leads: a uuid is globally unique, and the lead column serves the cascade delete.
@@ -1551,6 +1551,6 @@ model LegacySalesLine {
   @@index([tenantId, sourceItemKey])
   // FK-leading: the RESTRICT check on a Product delete runs WHERE "productId" = $1 with no tenantId (Amendment 2 N1).
   @@index([productId])
-  // FK-leading: the SET NULL action on a batch delete runs WHERE "batchId" = $1 with no tenantId.
+  // FK-leading: the NO ACTION check on a batch delete looks up "batchId" and does not lead with tenantId.
   @@index([batchId])
 }

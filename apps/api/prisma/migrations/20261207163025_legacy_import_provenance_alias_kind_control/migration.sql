@@ -1,18 +1,22 @@
 -- W-1437 PR-8: QuickBooks importer schema, additive only. No backfill, no unique change, no rewrite of any row.
 --   "LegacySalesDocumentKind" += PAYMENT;  "LegacySalesLineKind" += TAX (nothing here uses the new values).
---   "LegacySalesDocument"."openingBatchId", "LegacySalesLine"."batchId", "LegacyImportIssue"."heldByBatchId": nullable, FK to
---     "LegacyImportBatch"("id") ON DELETE SET NULL (single-column: a composite SET NULL would null "tenantId").
+--   "LegacySalesDocument"."openingBatchId", "LegacySalesLine"."batchId", "LegacyImportIssue"."heldByBatchId": nullable, composite FK
+--     ("tenantId", col) -> "LegacyImportBatch"("tenantId", "id") ON DELETE NO ACTION (lead amendment 12-07, R-2578): the database
+--     refuses to delete a batch another batch's rows or issues point at; no silent unlink, no cross-tenant pointer. The target is
+--     the existing unique "LegacyImportBatch_tenantId_id_key"; MATCH SIMPLE, so a NULL column is not checked.
 --   "SourceItemAlias"."kind" (LegacySalesLineKind) and "unitLabel": nullable.
 --   "LegacyImportBatch"."controlArTotal" DECIMAL(12,2) and "controlCustomerCount": nullable.
 --
--- LOCK PROFILE: ADD COLUMN nullable with no default is metadata-only (brief ACCESS EXCLUSIVE per table). Each ADD FOREIGN KEY
--- takes SHARE ROW EXCLUSIVE on the child and the batch table and validates against all-NULL columns; each CREATE INDEX takes
--- SHARE and scans its table once. Writes to these staging tables wait until COMMIT; reads pass. Fails only on lock_timeout.
+-- LOCK PROFILE: one transaction; ACCESS EXCLUSIVE is held on all five tables ("LegacyImportBatch", "LegacyImportIssue",
+-- "LegacySalesDocument", "LegacySalesLine", "SourceItemAlias") from the first ALTER on each until COMMIT, so reads wait too, not
+-- only writes. The ADD COLUMNs are metadata-only; the cost is the three CREATE INDEX builds and the three FK validations, each a
+-- single scan. Measured by reviewer R-2579 on PG16: the index builds took 63-557 ms on 80k, 240k and 20k rows. Fails only on
+-- lock_timeout (5s).
 --
 -- DEPLOY ORDER (L-184): fresh backup, migrate FIRST (prod-migrate.mjs, owner yes), schema-drift.mjs exit 0, merge SECOND.
 -- RECOVERY: prisma migrate resolve --rolled-back 20261207163025_legacy_import_provenance_alias_kind_control (through
 --   prod-migrate-resolve.mjs, with its own owner yes), then re-run at least 15 minutes later. NEVER --applied.
--- ROLLBACK (only on an SA ruling): DROP the three FKs, three indexes and the columns; the two enum values stay, harmless.
+-- ROLLBACK (only on an SA ruling): DROP the NaN CHECK, the three FKs, three indexes and the columns; the two enum values stay, harmless.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -50,12 +54,16 @@ CREATE INDEX "LegacySalesDocument_openingBatchId_idx" ON "LegacySalesDocument"("
 CREATE INDEX "LegacySalesLine_batchId_idx" ON "LegacySalesLine"("batchId");
 
 -- AddForeignKey
-ALTER TABLE "LegacySalesDocument" ADD CONSTRAINT "LegacySalesDocument_openingBatchId_fkey" FOREIGN KEY ("openingBatchId") REFERENCES "LegacyImportBatch"("id") ON DELETE SET NULL ON UPDATE NO ACTION;
+ALTER TABLE "LegacySalesDocument" ADD CONSTRAINT "LegacySalesDocument_tenantId_openingBatchId_fkey" FOREIGN KEY ("tenantId", "openingBatchId") REFERENCES "LegacyImportBatch"("tenantId", "id") ON DELETE NO ACTION ON UPDATE NO ACTION;
 
 -- AddForeignKey
-ALTER TABLE "LegacySalesLine" ADD CONSTRAINT "LegacySalesLine_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "LegacyImportBatch"("id") ON DELETE SET NULL ON UPDATE NO ACTION;
+ALTER TABLE "LegacySalesLine" ADD CONSTRAINT "LegacySalesLine_tenantId_batchId_fkey" FOREIGN KEY ("tenantId", "batchId") REFERENCES "LegacyImportBatch"("tenantId", "id") ON DELETE NO ACTION ON UPDATE NO ACTION;
 
 -- AddForeignKey
-ALTER TABLE "LegacyImportIssue" ADD CONSTRAINT "LegacyImportIssue_heldByBatchId_fkey" FOREIGN KEY ("heldByBatchId") REFERENCES "LegacyImportBatch"("id") ON DELETE SET NULL ON UPDATE NO ACTION;
+ALTER TABLE "LegacyImportIssue" ADD CONSTRAINT "LegacyImportIssue_tenantId_heldByBatchId_fkey" FOREIGN KEY ("tenantId", "heldByBatchId") REFERENCES "LegacyImportBatch"("tenantId", "id") ON DELETE NO ACTION ON UPDATE NO ACTION;
+
+-- SA-816 (d)1: the NaN backstop on the new NUMERIC column. The column is new and all NULL, so VALIDATE scans nothing of note.
+ALTER TABLE "LegacyImportBatch" ADD CONSTRAINT "LegacyImportBatch_controlArTotal_not_nan" CHECK ("controlArTotal" <> 'NaN'::numeric) NOT VALID;
+ALTER TABLE "LegacyImportBatch" VALIDATE CONSTRAINT "LegacyImportBatch_controlArTotal_not_nan";
 
 COMMIT;
