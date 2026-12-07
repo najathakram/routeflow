@@ -35,6 +35,8 @@ const ALLOWED: Record<string, string> = {
   "apps/api/scripts/e2e-seed.js:1":
     "Playwright seed for the e2e tenant (dummy data; no Order.source either). It runs against prod after every " +
     "deploy and changes only through its own reviewed PR, so not in this one",
+  "apps/api/scripts/e2e-seed.js:2":
+    "W-1816 beta-state fixture lines in the same Playwright seed (dummy data; no authorChannel either)",
   "apps/api/scripts/merge-pending-orders.js:1":
     "one-shot local-only backfill (productionGuard refuses prod); an unmarked line reads the order-level rule",
 };
@@ -120,7 +122,7 @@ describe("OrderItem create-site census (authorChannel)", () => {
     expect(perFile(all)).toEqual({
       "apps/api/prisma/seed.ts": 1,
       "apps/api/scripts/demo-seed.js": 1,
-      "apps/api/scripts/e2e-seed.js": 1,
+      "apps/api/scripts/e2e-seed.js": 2,
       "apps/api/scripts/merge-pending-orders.js": 1,
       "apps/api/scripts/reset-and-seed.ts": 1,
       "apps/api/scripts/reset-seed.js": 1,

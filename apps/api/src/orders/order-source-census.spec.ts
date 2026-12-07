@@ -32,6 +32,8 @@ const ALLOWED: Record<string, string> = {
   "apps/api/scripts/e2e-seed.js:1":
     "Playwright seed for the e2e tenant (dummy data; the column defaults apply). It runs against prod after every " +
     "deploy and changes only through its own reviewed PR, so not in this one",
+  "apps/api/scripts/e2e-seed.js:2":
+    "W-1816 beta-state fixture orders in the same Playwright seed (dummy data; the column defaults apply)",
   "apps/api/scripts/sales-facts-timing.ts:1":
     "timing fixture for the sales-facts rollup (synthetic rows, never a request path)",
 };
@@ -107,6 +109,7 @@ describe("Order create-site census (Order.source + sourceRecorded)", () => {
         "apps/api/prisma/seed.ts:1",
         "apps/api/scripts/demo-seed.js:1",
         "apps/api/scripts/e2e-seed.js:1",
+        "apps/api/scripts/e2e-seed.js:2",
         "apps/api/scripts/reset-and-seed.ts:1",
         "apps/api/scripts/reset-seed.js:1",
         "apps/api/scripts/sales-facts-timing.ts:1",
