@@ -50,13 +50,22 @@ describe("resolveLayoutDoc", () => {
     expect(doc.widgets).toEqual(["stat-cards"]);
     expect(doc.hidden).toEqual(["ar-aging", "overdue-invoices", "low-stock"]);
   });
-  it("carries the version and drops a repeated id", () => {
-    const doc = resolveLayoutDoc(
-      { version: 7, widgets: ["stat-cards", "stat-cards"], hidden: [] },
-      "builtin:OPERATOR",
-    );
+  it("takes the version from the row column, not the doc JSON, and never goes below 0", () => {
+    const saved = { version: 99, widgets: ["stat-cards", "stat-cards"], hidden: [] };
+    const doc = resolveLayoutDoc(saved, "builtin:OPERATOR", 7);
     expect(doc.version).toBe(7);
     expect(doc.widgets.filter((w) => w === "stat-cards")).toHaveLength(1);
+    expect(resolveLayoutDoc(saved, "builtin:OPERATOR", -4).version).toBe(0);
+    expect(resolveLayoutDoc(null, "builtin:OPERATOR", 5).version).toBe(5);
+    expect(resolveLayoutDoc({ widgets: "nope" }, "builtin:OPERATOR", 5).version).toBe(5);
+  });
+  it("an id in both lists resolves to hidden only", () => {
+    const doc = resolveLayoutDoc(
+      { version: 1, widgets: ["ar-aging", "stat-cards"], hidden: ["ar-aging"] },
+      "builtin:OPERATOR",
+    );
+    expect(doc.widgets).not.toContain("ar-aging");
+    expect(doc.hidden).toEqual(["ar-aging"]);
   });
 });
 

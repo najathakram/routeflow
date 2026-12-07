@@ -42,21 +42,24 @@ function ids(value: unknown): string[] | null {
 }
 
 /**
- * Saved doc (or anything the column holds) + the role scope id -> the doc to render. Pure.
- * Unreadable or missing -> the role default. Otherwise: drop ids the table does not know and repeats, then append every
- * default id the doc neither lists nor hides, in default order. The saved `version` is carried.
+ * Saved doc (or anything the column holds) + the role scope id + the row's `version` column -> the doc to render. Pure.
+ * The version is the ROW's compare-and-set token (never the doc JSON's), clamped to a whole number >= 0, and is carried even
+ * when the doc is unreadable. Unreadable or missing doc -> the role default. Otherwise: drop ids the table does not know and
+ * repeats, let `hidden` win over `widgets` for an id in both, then append every default id the doc neither lists nor hides.
+ * (A scope id that is not a built-in role, e.g. a future StaffRole id, gets the key-figures-only default until PR3 decides.)
  */
-export function resolveLayoutDoc(saved: unknown, roleScopeId: string): LayoutDoc {
-  const fallback = defaultLayoutFor(roleScopeId);
+export function resolveLayoutDoc(saved: unknown, roleScopeId: string, rowVersion = 0): LayoutDoc {
+  const version = Number.isInteger(rowVersion) && rowVersion > 0 ? rowVersion : 0;
+  const fallback = { ...defaultLayoutFor(roleScopeId), version };
   const obj = saved && typeof saved === "object" ? (saved as Record<string, unknown>) : null;
   const widgets = obj ? ids(obj.widgets) : null;
   if (!obj || !widgets) return fallback;
   const known = new Set<string>(DASHBOARD_WIDGET_ID_VALUES);
   const hiddenIn = ids(obj.hidden) ?? [];
   const hidden = hiddenIn.filter((id, i) => known.has(id) && hiddenIn.indexOf(id) === i);
-  const kept = widgets.filter((id, i) => known.has(id) && widgets.indexOf(id) === i);
+  const kept = widgets.filter(
+    (id, i) => known.has(id) && widgets.indexOf(id) === i && !hidden.includes(id),
+  );
   const appended = fallback.widgets.filter((id) => !kept.includes(id) && !hidden.includes(id));
-  const version =
-    typeof obj.version === "number" && Number.isInteger(obj.version) ? obj.version : 0;
   return { version, widgets: [...kept, ...appended], hidden };
 }
