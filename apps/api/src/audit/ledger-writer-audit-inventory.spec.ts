@@ -7,7 +7,10 @@
  * create/createMany/createManyAndReturn/update/updateMany/updateManyAndReturn/upsert/delete/deleteMany call on a
  * ledger model accessor (LEDGER_MODELS, a hand list of 11 models; there is no Refund model, a refund is a credit note
  * or a payment), or a call to a WRITER HELPER: an exported function whose body writes a ledger row directly
- * (`applyStockMovements` is one; one hop only, so callers of callers are not writers). A WRAPPER is an export whose body calls `writeAuditEvent(` or
+ * (`applyStockMovements` is one) or a pure wrapper around one, and a ledger accessor passed as an argument
+ * (`deleteMoneyRecordCas(tx.payment, ...)`, the only such helper today) counts as a write. Discovery stops one hop
+ * out: the audit row belongs where the write is made, with the tx and the actor, not in a controller that calls a
+ * service, so callers of callers are not writers. A WRAPPER is an export whose body calls `writeAuditEvent(` or
  * another wrapper, found by scanning every file. A writer is AUDITED when it calls `writeAuditEvent(` or a wrapper.
  * KNOWN LIMIT (lead ruling): the grain is the file, so a new unaudited write in a file that already has an audit call
  * is not caught; per-function scanning is a later step. A direct `writeAuditEvent(` in a non-ledger audit domain
@@ -204,20 +207,40 @@ function closure(
   );
 }
 
-const directWrites = (src: string) => (stripComments(src).match(WRITE) ?? []).length;
+/** A ledger accessor passed as an argument (`deleteMoneyRecordCas(tx.payment, ...)`): the callee writes that ledger. */
+const ACCESSOR_ARG = new RegExp(
+  `\\(\\s*(?:this\\.)?(?:tx|trx|txn|prisma|db|client)\\.(?:${LEDGER_MODELS.join("|")})\\s*,`,
+  "g",
+);
+const directWrites = (src: string) =>
+  (stripComments(src).match(WRITE) ?? []).length +
+  (stripComments(src).match(ACCESSOR_ARG) ?? []).length;
 const hasAuditCall = (body: string) => /\bwriteAuditEvent\s*\(/.test(body);
 /** Exported names whose body calls `writeAuditEvent(`, or (to a fixpoint) a wrapper. */
 const wrapperMap = (srcs: Array<{ rel: string; src: string }>) => closure(srcs, hasAuditCall);
+/** A pure wrapper is small: a body of at most this many non-blank lines that does little besides forward a call. */
+const PURE_WRAPPER_LINES = 6;
 /**
- * Exported names whose body writes a ledger row directly (one hop, no fixpoint: a chain of callers would make every
- * controller a writer; the guarded class is a new caller of a shared writer such as `applyStockMovements`).
+ * Exported names whose body writes a ledger row directly, plus (to a fixpoint) pure wrappers around such a helper: the
+ * wrapper counts as the helper, so its callers are one hop out. A chain of real callers is not followed (it would make
+ * every controller a writer); the guarded class is a new caller of a shared writer such as `applyStockMovements`.
  */
-const writerHelperMap = (srcs: Array<{ rel: string; src: string }>) =>
-  new Map(
-    decls(srcs)
-      .filter((d) => d.exported && directWrites(d.body) > 0)
-      .map((d) => [d.name, d.file] as [string, string]),
+function writerHelperMap(srcs: Array<{ rel: string; src: string }>): Map<string, string> {
+  const ds = decls(srcs).filter((d) => d.exported);
+  const found = new Map<string, string>(
+    ds.filter((d) => directWrites(d.body) > 0).map((d) => [d.name, d.file]),
   );
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const d of ds) {
+      if (found.has(d.name)) continue;
+      const pure = d.body.split("\n").filter((l) => l.trim()).length <= PURE_WRAPPER_LINES;
+      if (pure && [...found].some(([n, h]) => h !== d.file && countCalls(d.body, n) > 0))
+        (found.set(d.name, d.file), (grew = true));
+    }
+  }
+  return found;
+}
 
 function files(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -334,8 +357,21 @@ describe("ledger writers write an audit row (W-1504 PR3)", () => {
         rel: "h.ts",
         src: `export async function put(tx) {\n  await tx.stockMovement.createManyAndReturn({ data });\n}`,
       },
+      {
+        rel: "i.ts",
+        src: `export async function real(tx) {\n${"  const a = 1;\n".repeat(7)}  await put(tx);\n}`,
+      },
+    ]);
+    expect([...helpers.keys()]).toEqual(["put"]); // a real caller is one hop out, not a helper
+    const viaWrapper = writerHelperMap([
+      {
+        rel: "h.ts",
+        src: `export async function put(tx) {\n  await tx.stockMovement.createManyAndReturn({ data });\n}`,
+      },
       { rel: "i.ts", src: `export const viaPut = (tx) => put(tx);\nexport const other = () => 1;` },
     ]);
-    expect([...helpers.keys()]).toEqual(["put"]);
+    expect([...viaWrapper.keys()].sort()).toEqual(["put", "viaPut"]);
+    expect(directWrites(`await deleteMoneyRecordCas(tx.payment, { id });`)).toBe(1);
+    expect(directWrites(`await foo(tx.invoice, { id });`)).toBe(0);
   });
 });
