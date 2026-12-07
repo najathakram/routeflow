@@ -21,7 +21,12 @@ import {
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
-import { correctionRoute, stockEffectOf, stockOwnerFor } from "./correction/correction-plan";
+import {
+  correctionRoute,
+  reductionLinesOf,
+  stockEffectOf,
+  stockOwnerFor,
+} from "./correction/correction-plan";
 import type { SaleEditPort } from "./correction/sale-revision";
 import type { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 import { dueDateStamps } from "./invoice-due-dates";
@@ -220,6 +225,13 @@ export async function previewInvoiceEdit(
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
+  const stockLines = editLines.map((l) => ({
+    rowId: l.rowId,
+    productId: (l.data as any).productId,
+    description: (l.data as any).description,
+    qty: Number((l.data as any).qty),
+  }));
+  const stockEffect = stockEffectOf(storedRows, stockLines);
   return {
     ...base,
     ...route,
@@ -240,15 +252,10 @@ export async function previewInvoiceEdit(
         ) ||
           storedRows.some((r) => !keptIds.has(r.id) && regulated(r))),
     },
-    stockEffect: stockEffectOf(
-      storedRows,
-      editLines.map((l) => ({
-        rowId: l.rowId,
-        productId: (l.data as any).productId,
-        description: (l.data as any).description,
-        qty: Number((l.data as any).qty),
-      })),
-    ),
+    stockEffect,
+    ...(route.route === "credit_note"
+      ? { reductionLines: reductionLinesOf(storedRows, stockLines) }
+      : {}),
   };
 }
 

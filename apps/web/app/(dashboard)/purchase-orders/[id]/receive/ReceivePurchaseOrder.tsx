@@ -116,7 +116,15 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const leave = useRecordLeaveGuard({
     what: "receipt",
     ready: receivable,
-    value: { entries, notes, vendorReference },
+    value: { entries, notes, vendorReference, unsure },
+    // A lost receipt may already be saved: leaving says so (fixed copy), whether or not anything was typed.
+    warning: unsure
+      ? {
+          title: "Leave this page?",
+          description:
+            "This receipt may already be saved. If you leave, check the order before receiving again.",
+        }
+      : undefined,
   });
   const scanRef =
     React.useRef<(product: any, level?: SellLevel) => { created: boolean; refused?: boolean }>(
@@ -131,7 +139,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       </div>
     );
   }
-  if (isError || !po || !receivable) {
+  // A failed re-read while the receipt is unconfirmed keeps the locked form (the receipt may already be saved).
+  if ((isError && !unsure && !saved) || !po || !receivable) {
     return (
       <div className="p-4 sm:p-6">
         <EmptyState
@@ -197,9 +206,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   };
 
   const send = (sent: NonNullable<typeof frozenRef.current>) => {
+    // A Retry (the receipt is frozen) may follow a receipt that saved: only a first send's refusal is definitive.
+    const isRetry = frozenRef.current !== null;
     const done = () => {
       toast({ title: "Purchase order received.", variant: "success" });
-      leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
+      leave.leaveWithoutAsking(() => router.replace(`${back}?received=1`));
     };
     receive.mutate(
       { id, idempotencyKey: sent.key, ...sent.body },
@@ -218,7 +229,20 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             void refetch();
             return;
           }
-          if (status && status < 500) {
+          if (!isRetry && (status === 403 || status === 404)) {
+            // Definitive refusal (no permission, or the order is gone): nothing committed, fixed copy only
+            // (never the server's string, B980), no lock and no frozen key.
+            keyRef.current = { key: newKey() };
+            frozenRef.current = null;
+            setUnsure(false);
+            toast({
+              title:
+                "This receipt can't be received here. You may not have access, or the order is no longer available. Ask an admin, or reopen the order from the list.",
+              variant: "error",
+            });
+            return;
+          }
+          if (!isRetry && (status === 400 || status === 409)) {
             // Definitive refusal, nothing committed: a new key, unlock, show the order as it is now.
             keyRef.current = { key: newKey() };
             frozenRef.current = null;
@@ -475,7 +499,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
           loading={receive.isPending}
           disabled={unsure ? checking : blocked !== null || saved}
         >
-          {unsure ? "Retry" : "Confirm receipt"}
+          {unsure ? (checking ? "Checking…" : "Retry") : "Confirm receipt"}
         </Button>
       </div>
     </form>

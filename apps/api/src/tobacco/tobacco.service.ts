@@ -6,10 +6,8 @@ import { roundMoney } from "@routeflow/pricing";
 import { TOBACCO_EXCLUDE_KEY } from "../analytics/analytics.service";
 import { TobaccoRangeDto } from "./dto/tobacco-range.dto";
 import { UpdateTobaccoSettingsDto } from "./dto/update-tobacco-settings.dto";
+import { EXCLUDE_OPENING_INVOICES, REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { last4 } from "../customers/customer-identity-fields";
-
-/** Sales that count for tobacco reporting — mirrors analytics revenue rules. */
-const REAL_INVOICE_STATUSES = { notIn: ["DRAFT", "VOID", "WRITTEN_OFF"] as any };
 
 @Injectable()
 export class TobaccoService {
@@ -137,7 +135,11 @@ export class TobaccoService {
     const items = await this.prisma.forTenant().invoiceItem.findMany({
       where: {
         product: { isTobacco: true },
-        invoice: { issueDate: { gte: from, lte: to }, status: REAL_INVOICE_STATUSES },
+        invoice: {
+          issueDate: { gte: from, lte: to },
+          status: REAL_INVOICE_STATUSES,
+          ...EXCLUDE_OPENING_INVOICES,
+        },
       },
       orderBy: { createdAt: "desc" },
       include: {
@@ -202,7 +204,11 @@ export class TobaccoService {
       this.prisma.forTenant().invoiceItem.findMany({
         where: {
           product: { isTobacco: true },
-          invoice: { issueDate: { gte: from, lte: to }, status: REAL_INVOICE_STATUSES },
+          invoice: {
+            issueDate: { gte: from, lte: to },
+            status: REAL_INVOICE_STATUSES,
+            ...EXCLUDE_OPENING_INVOICES,
+          },
         },
         select: { subtotal: true, taxRate: true, invoice: { select: { issueDate: true } } },
       }),

@@ -220,11 +220,27 @@ describe("the mode of one document (R3)", () => {
     expect(discountTaxBaseOf({ createdAt: new Date("2027-01-01T00:00:00Z") }, from)).toBe(PRE);
   });
 
-  it("case 17: the dark constant is null and every row is LEGACY", () => {
-    expect(DISCOUNT_PRE_TAX_FROM).toBeNull();
+  it("case 17: the cutover is the fixed instant (W-989 flip) and a document made before it stays LEGACY", () => {
+    expect(DISCOUNT_PRE_TAX_FROM).toEqual(new Date("2026-12-09T00:00:00.000Z"));
     expect(
-      discountTaxBaseOf({ createdAt: new Date("2099-01-01T00:00:00Z") }, DISCOUNT_PRE_TAX_FROM),
+      discountTaxBaseOf({ createdAt: new Date("2026-12-08T23:59:59.999Z") }, DISCOUNT_PRE_TAX_FROM),
     ).toBe(LEGACY);
+    expect(
+      discountTaxBaseOf({ createdAt: new Date("2026-12-09T00:00:00.000Z") }, DISCOUNT_PRE_TAX_FROM),
+    ).toBe(PRE);
+  });
+
+  it("W-989 owner case: a $1.00 order discount at 8.25% taxes 0.86 after the cutover, 0.95 before it", () => {
+    const lines: SummedInvoiceLine[] = [{ subtotal: 11.46, taxRate: 0.0825 }];
+    const taxFor = (createdAt: Date) =>
+      sumInvoiceTotals(lines, {
+        discount: 1,
+        discountBase: discountTaxBaseOf({ createdAt }, DISCOUNT_PRE_TAX_FROM),
+      }).regularTax;
+    expect(taxFor(new Date("2026-12-09T00:00:00.000Z"))).toBe(roundMoney(10.46 * 0.0825));
+    expect(taxFor(new Date("2026-12-09T00:00:00.000Z"))).toBe(0.86);
+    expect(taxFor(new Date("2026-12-08T23:59:59.999Z"))).toBe(roundMoney(11.46 * 0.0825));
+    expect(taxFor(new Date("2026-12-08T23:59:59.999Z"))).toBe(0.95);
   });
 
   it("the union is exactly the two modes", () => {

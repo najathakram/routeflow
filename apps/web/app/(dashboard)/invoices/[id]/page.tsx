@@ -139,6 +139,7 @@ import {
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { VoidPaymentModal } from "./VoidPaymentModal";
+import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
@@ -1352,6 +1353,7 @@ export default function InvoiceDetailPage() {
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
+  const voidSaleUi = useVoidSaleMenu(invoice);
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
   const { duplicate: duplicateInvoice, dialog: duplicateDialog } = useDuplicateInvoiceAction();
@@ -2373,6 +2375,7 @@ export default function InvoiceDetailPage() {
                   danger: true,
                   disabled: !canVoid || readOnlyGate.readOnly,
                 },
+                ...voidSaleUi.items,
                 // SA-1050: moved here from the Record payment dropdown (a loss is not a way to be paid). Offered on
                 // an open invoice; read-only keeps it in the menu but disabled, like the other writes. The server
                 // still refuses anything that is not an open invoice.
@@ -3124,6 +3127,7 @@ export default function InvoiceDetailPage() {
         loading={unapplyCreditNote.isPending}
       />
 
+      {voidSaleUi.dialog}
       <VoidConfirmModal
         isOpen={isVoidOpen}
         onClose={() => setIsVoidOpen(false)}

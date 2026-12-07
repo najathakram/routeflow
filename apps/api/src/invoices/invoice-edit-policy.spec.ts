@@ -442,6 +442,12 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
         order: {
           findUnique: jest.fn().mockResolvedValue({ orderNumber: "1001", deliveredAt: null }),
         },
+        // the Void sale flag reads the sale through the route's own acceptance (not judged here)
+        invoice: { findMany: jest.fn().mockResolvedValue([]) },
+        orderItem: { findMany: jest.fn().mockResolvedValue([]) },
+        invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
+        return: { findFirst: jest.fn().mockResolvedValue(null) },
+        deliveryMutation: { findMany: jest.fn().mockResolvedValue([]) },
         systemConfig: {
           findFirst: jest
             .fn()

@@ -4,6 +4,7 @@ import {
 } from "../selling-restrictions/selling-restrictions.core";
 import { ADDRESS_SELECT } from "../selling-restrictions/selling-restrictions.service";
 import { endOfCalendarDay } from "../common/calendar-date";
+import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { notNsfLineWhere } from "../invoices/nsf-line";
 import type { ReportWarning } from "./report-types";
 
@@ -72,6 +73,7 @@ export async function uncategorisedLineWarnings(
   }[] = await db.invoice.findMany({
     where: {
       status: { notIn: ["DRAFT", "VOID"] },
+      ...EXCLUDE_OPENING_INVOICES, // IF-3c: an opening balance has no lines to categorise and is not a sale
       issueDate: { gte: range.from, lt: range.toExclusive },
       // productless AND not the system NSF fee line — the shared dual-read predicate (#2169,
       // SA-395): stamped `systemKind` OR (NULL + the legacy description prefix, until the

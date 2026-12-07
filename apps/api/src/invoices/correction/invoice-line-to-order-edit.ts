@@ -4,7 +4,7 @@ import {
   Injectable,
   OnModuleInit,
   Optional,
-} from "@nestjs/common";
+} from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
 import type { ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
@@ -110,11 +110,16 @@ function needsShippedAnswer(delivered: number, before: number, after: number): b
   return delivered > EPS && after <= delivered + EPS && after < before - EPS;
 }
 
+/** "A shipped line" (a delivered figure on record) is a whole-line take-off that needs an answer: the removal below and the void sale (IF-1S.5) both ask it. */
+export const isShippedLine = (line: Pick<SaleLine, "deliveredQty">) => {
+  const d = num(line.deliveredQty);
+  return needsShippedAnswer(d, d, 0);
+};
+
 /** A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no mark (409). */
 function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>): Entry {
   const entry: Entry = { id: line.id, action: "CANCEL" };
-  const delivered = num(line.deliveredQty);
-  if (needsShippedAnswer(delivered, delivered, 0)) {
+  if (isShippedLine(line)) {
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.deliveredTo = 0;

@@ -116,6 +116,8 @@ export interface InvoiceEditFields {
   restampRate: number | null;
   /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
   issuedEditOn?: boolean;
+  /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
+  voidSaleOffered?: boolean;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -193,6 +195,22 @@ export interface InvoiceEditPreview {
     applied: false;
   }>;
   /**
+   * W-1722 (IF-2f): set only on route `credit_note` (an invoice with no order). DISPLAY rows for the credit memo's text, not
+   * memo lines: the memo is an amount (`excess`). One row per stored line the edit cuts or removes. `qty` is the cut in the
+   * stored line's own unit (pieces on a line stored with a box split, boxes on a boxed line stored without one);
+   * `boxes` / `pieces` split that cut by `unitsPerBox` and are null for a line with no stored split. Empty on a price-only
+   * or line-discount cut (excess still > 0).
+   */
+  reductionLines?: Array<{
+    sourceLineId: string;
+    productId: string | null;
+    description: string;
+    qty: number;
+    boxes: number | null;
+    pieces: number | null;
+    unitsPerBox: number | null;
+  }>;
+  /**
    * IF-1S.4 PR 4a: set only for an invoice-led sale edit (the order-linked route). The dry run of the order edit is rolled
    * back, once per answer to a shipped cut. The figures and `route` above are the KEPT answer's (the preselected one);
    * `saleEdit.byAnswer` holds each answer's own result, and `route` is `in_place` for an answer only when it passes.
@@ -203,6 +221,12 @@ export interface InvoiceEditPreview {
 /** What happened to a shipped line the edit cuts or removes (the DTO's `shippedLines[].answer`). */
 export const SHIPPED_LINE_ANSWER_VALUES = ["KEPT", "CAME_BACK"] as const;
 export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number];
+
+/** IF-1S.5: the body of `POST /invoices/:id/void-sale` (the API's `VoidSaleDto`). An `Idempotency-Key` header is optional. */
+export interface VoidSaleRequest {
+  reason?: string;
+  shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+}
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
 export interface ShippedCut {

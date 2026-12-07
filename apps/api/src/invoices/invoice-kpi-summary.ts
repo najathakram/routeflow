@@ -5,6 +5,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import { roundMoney } from "@routeflow/pricing";
 import { addCalendarDays, overdueCutoff } from "../common/calendar-date";
+import { EXCLUDE_OPENING_INVOICES_SQL } from "../common/invoiced-sales";
 import { KPI_SUMMARY_EXCLUDED } from "./invoice-status-sets";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 
@@ -88,6 +89,7 @@ export async function computeInvoiceKpiSummary(
 
   const [invoices, awaitingConfirmationCount, avgDaysRows] = await Promise.all([
     // No `take` — the OPEN set is read whole, not capped like a rendering page.
+    // census: I open-balance tiles: the customer owes a marked invoice
     deps.prisma.forTenant().invoice.findMany({
       where: { status: { notIn: KPI_SUMMARY_EXCLUDED }, ...(customerId ? { customerId } : {}) },
       select: {
@@ -119,12 +121,14 @@ export async function computeInvoiceKpiSummary(
     }),
     // Tenant id (and a buyer's customer id) reach the raw query as BOUND
     // values, never string-interpolated.
+    // census: X average days to pay is activity, not a balance
     deps.prisma.$queryRaw<{ avgDays: number | null }[]>`
       SELECT AVG(EXTRACT(EPOCH FROM ("paidAt" - "sentAt")) / 86400)::float AS "avgDays"
       FROM "Invoice"
       WHERE "tenantId" = ${tenantId}
         ${customerId ? Prisma.sql`AND "customerId" = ${customerId}` : Prisma.empty}
         AND status = 'PAID'
+        ${EXCLUDE_OPENING_INVOICES_SQL}
         AND "paidAt" IS NOT NULL
         AND "sentAt" IS NOT NULL
         -- A PAID invoice re-sent as a receipt re-stamps sentAt AFTER paidAt

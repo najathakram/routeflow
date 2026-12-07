@@ -9,6 +9,7 @@ import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
 import type { InvoicesService } from "./invoices.service";
+// discount-source: exempt (discountModeOf(order) reads the ORDER's own createdAt; the order loader uses include, which returns every scalar)
 
 const logger = new Logger("PartialPriceFollow");
 
@@ -99,6 +100,7 @@ export async function planPartialPriceFollow(
 ): Promise<FollowPlan> {
   const none: FollowPlan = { drafts: [], issuedPartialsUnchanged: [] };
   const invoices: any[] = await db.invoice.findMany({
+    // discount-source: exempt (the mode comes from the ORDER (discountModeOf(order)))
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
     select: {
