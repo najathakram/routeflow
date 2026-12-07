@@ -43,7 +43,7 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
   });
 
   /** A tenant with customers "Acme Foods", "Acme Market" and "Acme Corner" (C has nothing open). */
-  async function tenant(tag: string, timezone?: string): Promise<string> {
+  async function tenant(tag: string, timezone?: string, confirm = true): Promise<string> {
     const T = await h.tenant(tag);
     if (timezone) await (h.prisma as any).tenantConfig.create({ data: { tenantId: T, timezone } });
     const userIds: string[] = [];
@@ -55,9 +55,23 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
       });
       userIds.push(u.id);
       // eslint-disable-next-line no-await-in-loop
-      await h.prisma.customer.create({
+      const c = await h.prisma.customer.create({
         data: { userId: u.id, businessName: name, contactName: "Tester", tenantId: T },
       });
+      // C8: a customer binds only through a confirmed binding, so the fixtures carry one per customer
+      if (confirm) {
+        // eslint-disable-next-line no-await-in-loop
+        await h.prisma.importExternalRef.create({
+          data: {
+            tenantId: T,
+            entityType: "CUSTOMER",
+            entityId: c.id,
+            externalSource: "quickbooks",
+            externalId: name,
+            confirmedAt: new Date(),
+          },
+        });
+      }
     }
     made.push({ tenantId: T, userIds });
     return T;
@@ -156,6 +170,33 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     expect(out.reconcile.overall.matches).toBe(false);
     const again = await h.as(T, () => svc.summary(out.batchId));
     expect(again.reconcile).toEqual(out.reconcile);
+  });
+
+  it("one live exact hit is a candidate, not a binding", async () => {
+    const T = await tenant("cand", undefined, false);
+    const out = await upload(T, [A1001]);
+    expect((await docs(T)).map((r) => [r.sourceNumber, r.customerId])).toEqual([["1001", null]]);
+    const cand = (await issues(out.batchId)).filter((i) => i.code === "CANDIDATE_EXACT");
+    expect(cand.map((i) => i.severity)).toEqual(["WARNING"]);
+  });
+
+  it("a deleted or walk-in namesake never binds", async () => {
+    const T = await tenant("ghost");
+    await h.prisma.customer.updateMany({
+      where: { tenantId: T, businessName: "Acme Foods" },
+      data: { deletedAt: new Date() },
+    });
+    await h.prisma.customer.updateMany({
+      where: { tenantId: T, businessName: "Acme Market" },
+      data: { isWalkIn: true },
+    });
+    const out = await upload(T, [A1001, BCM7]);
+    expect((await docs(T)).map((r) => [r.sourceNumber, r.customerId])).toEqual([
+      ["1001", null],
+      ["CM-7", null],
+    ]);
+    const codes = (await issues(out.batchId)).map((i) => i.code);
+    expect(codes.filter((c) => c === "UNKNOWN_CUSTOMER")).toHaveLength(2);
   });
 
   it("an unknown customer is an issue row and no customer is made", async () => {

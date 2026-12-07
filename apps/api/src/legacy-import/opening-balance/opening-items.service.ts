@@ -28,6 +28,7 @@ import {
 } from "./open-items-profile";
 import { reconcileOpenItems, signedCents, type OpenItemsReconcile } from "./open-items-reconcile";
 import { toOpenItemRow } from "./open-items-rows";
+import { bindOpeningCustomers } from "./opening-binding";
 
 /** IF-3a: the tenant key that turns the opening-balances step on (a config row; unset = off). */
 export const OPENING_BALANCES_FEATURE = "import_opening_balances";
@@ -115,13 +116,30 @@ export class OpeningItemsService {
         message: e.message,
       });
     }
-    const byName = new Map<string, string[]>();
-    for (const c of await this.prisma.forTenant().customer.findMany({
+    // C8: only a CONFIRMED binding to a live, non-walk-in customer binds (bind/resolve-customer.ts); never a name match.
+    const t = this.prisma.forTenant();
+    const customers = await t.customer.findMany({
+      // isWalkIn is null on ordinary rows, and SQL `NOT (null = true)` drops them: name both live values
+      where: { deletedAt: null, OR: [{ isWalkIn: null }, { isWalkIn: false }] },
       select: { id: true, businessName: true },
-    })) {
-      const k = normalizeCustomerName(c.businessName ?? "");
-      if (k) byName.set(k, [...(byName.get(k) ?? []), c.id]);
-    }
+    });
+    const refs = await t.importExternalRef.findMany({
+      where: {
+        entityType: "CUSTOMER",
+        externalSource: source.toLowerCase(),
+        confirmedAt: { not: null },
+      },
+      select: { externalId: true, entityId: true },
+    });
+    const bindings = bindOpeningCustomers(
+      read.items.map((i) => i.customer),
+      customers,
+      refs.map((r) => ({
+        sourceCustomerKey: r.externalId,
+        customerId: r.entityId,
+        confirmed: true,
+      })),
+    );
     const sha = createHash("sha256").update(file.bytes).digest("hex");
 
     const batchId = await this.prisma.tenantTransaction<string>(async (tx: any) => {
@@ -250,17 +268,9 @@ export class OpeningItemsService {
             );
           }
           if (hold.has(r.row.id)) continue;
-          const ids = byName.get(normalizeCustomerName(r.item.customer)) ?? [];
-          if (ids.length === 1) r.row.customerId = ids[0]!;
-          else
-            flag(
-              r,
-              OPEN_ITEM_ISSUE_CODES.UNKNOWN_CUSTOMER,
-              ids.length === 0
-                ? `No customer of this business is named ${r.item.customer}; the item is staged without one and no customer was made.`
-                : `${ids.length} customers of this business are named ${r.item.customer}; the item is staged without one.`,
-              "WARNING",
-            );
+          const bound = bindings.get(r.item.customer);
+          if (bound?.customerId) r.row.customerId = bound.customerId;
+          else if (bound?.issue) flag(r, bound.issue.code, bound.issue.message, "WARNING");
           const before = prior.get(r.row.sourceKey);
           if (before !== undefined && before !== r.row.contentHash) {
             flag(
