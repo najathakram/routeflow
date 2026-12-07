@@ -316,12 +316,19 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
   });
 
   describe("remove, tenant isolation and the issue CSV", () => {
+    // R-2573: a removal is refused while ANY other live batch of the business holds a deferring issue, so each case
+    // removes in a business of its own (the shared A carries the overlap batches of the C5 confirm case).
+    let R: string;
+    beforeEach(async () => {
+      R = await h.tenant(`rm${Math.random().toString(36).slice(2, 8)}`);
+    });
+
     it("a staged batch is removed: documents, issues and stored files go, the batch reads DISCARDED; again is a no-op", async () => {
-      const id = await stageBatch(A, [rowsFor("rm-1")]);
+      const id = await stageBatch(R, [rowsFor("rm-1")]);
       const keys = (await h.prisma.legacyImportFile.findMany({ where: { batchId: id } })).map(
         (f) => f.storageKey as string,
       );
-      await expect(h.as(A, () => svc.remove(id))).resolves.toEqual({ id, status: "DISCARDED" });
+      await expect(h.as(R, () => svc.remove(id))).resolves.toEqual({ id, status: "DISCARDED" });
       expect(
         await h.count(
           `SELECT count(*)::int AS n FROM "LegacySalesDocument" WHERE "batchId" = $1`,
@@ -329,7 +336,7 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
         ),
       ).toBe(0);
       expect(deleted).toEqual(expect.arrayContaining(keys));
-      await expect(h.as(A, () => svc.remove(id))).resolves.toEqual({ id, status: "DISCARDED" });
+      await expect(h.as(R, () => svc.remove(id))).resolves.toEqual({ id, status: "DISCARDED" });
     });
 
     /** A posted-ref (what the poster writes) for the batch's first document. */
@@ -353,48 +360,48 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       h.count(`SELECT count(*)::int AS n FROM "LegacySalesDocument" WHERE "batchId" = $1`, id);
 
     it("C4: a CONFIRMED batch is removed while nothing is posted", async () => {
-      const id = await stageBatch(A, [rowsFor("rm-2")]);
-      await h.as(A, () => svc.confirm(id));
-      await expect(h.as(A, () => svc.remove(id))).resolves.toEqual({ id, status: "DISCARDED" });
+      const id = await stageBatch(R, [rowsFor("rm-2")]);
+      await h.as(R, () => svc.confirm(id));
+      await expect(h.as(R, () => svc.remove(id))).resolves.toEqual({ id, status: "DISCARDED" });
       expect(await docCount(id)).toBe(0);
     });
 
     it("C4: once a posted-ref or a marked invoice exists the CONFIRMED batch is refused, whole", async () => {
-      const viaRef = await stageBatch(A, [rowsFor("rm-4")]);
-      await h.as(A, () => svc.confirm(viaRef));
-      await markPosted(A, viaRef);
-      await expect(h.as(A, () => svc.remove(viaRef))).rejects.toMatchObject({
+      const viaRef = await stageBatch(R, [rowsFor("rm-4")]);
+      await h.as(R, () => svc.confirm(viaRef));
+      await markPosted(R, viaRef);
+      await expect(h.as(R, () => svc.remove(viaRef))).rejects.toMatchObject({
         response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE }),
       });
-      expect((await view(A, viaRef)).status).toBe("CONFIRMED");
+      expect((await view(R, viaRef)).status).toBe("CONFIRMED");
       expect(await docCount(viaRef)).toBe(1);
 
-      const viaInvoice = await stageBatch(A, [rowsFor("rm-5")]);
-      await h.as(A, () => svc.confirm(viaInvoice));
+      const viaInvoice = await stageBatch(R, [rowsFor("rm-5")]);
+      await h.as(R, () => svc.confirm(viaInvoice));
       const d = await h.prisma.legacySalesDocument.findFirstOrThrow({
         where: { batchId: viaInvoice },
       });
       const uid = `acme-u-${randomUUID()}`;
       const cid = `acme-c-${randomUUID()}`;
-      await h.as(A, () =>
+      await h.as(R, () =>
         h.svc.tenantTransaction(async (tx: any) => {
-          await tx.$executeRaw`INSERT INTO "User" (id, email, username, role, "tenantId", "updatedAt") VALUES (${uid}, ${uid + "@example.invalid"}, ${uid}, 'CUSTOMER', ${A}, now())`;
-          await tx.$executeRaw`INSERT INTO "Customer" (id, "userId", "businessName", "contactName", "tenantId", "updatedAt") VALUES (${cid}, ${uid}, 'Acme Foods', 'Acme', ${A}, now())`;
-          await tx.$executeRaw`INSERT INTO "Invoice" (id, "invoiceNumber", "customerId", "tenantId", subtotal, total, "updatedAt", "legacyDocumentId") VALUES (${cid + "i"}, ${cid + "i"}, ${cid}, ${A}, 10, 10, now(), ${`${d.source}:${d.sourceKey}`})`;
+          await tx.$executeRaw`INSERT INTO "User" (id, email, username, role, "tenantId", "updatedAt") VALUES (${uid}, ${uid + "@example.invalid"}, ${uid}, 'CUSTOMER', ${R}, now())`;
+          await tx.$executeRaw`INSERT INTO "Customer" (id, "userId", "businessName", "contactName", "tenantId", "updatedAt") VALUES (${cid}, ${uid}, 'Acme Foods', 'Acme', ${R}, now())`;
+          await tx.$executeRaw`INSERT INTO "Invoice" (id, "invoiceNumber", "customerId", "tenantId", subtotal, total, "updatedAt", "legacyDocumentId") VALUES (${cid + "i"}, ${cid + "i"}, ${cid}, ${R}, 10, 10, now(), ${`${d.source}:${d.sourceKey}`})`;
         }),
       );
-      await expect(h.as(A, () => svc.remove(viaInvoice))).rejects.toMatchObject({
+      await expect(h.as(R, () => svc.remove(viaInvoice))).rejects.toMatchObject({
         response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE }),
       });
       expect(await docCount(viaInvoice)).toBe(1);
     });
 
     it("C5: removing A after C deduplicated against A is refused, naming C; removing C first frees A and loses nothing", async () => {
-      const a = await stageBatch(A, [rowsFor("rm-6")]);
-      const c = await stageBatch(A, [[...rowsFor("rm-6"), ...rowsFor("rm-7")]]);
-      await h.as(A, () => svc.confirm(a));
-      await h.as(A, () => svc.confirm(c));
-      const refused = h.as(A, () => svc.remove(a));
+      const a = await stageBatch(R, [rowsFor("rm-6")]);
+      const c = await stageBatch(R, [[...rowsFor("rm-6"), ...rowsFor("rm-7")]]);
+      await h.as(R, () => svc.confirm(a));
+      await h.as(R, () => svc.confirm(c));
+      const refused = h.as(R, () => svc.remove(a));
       await expect(refused).rejects.toMatchObject({
         response: expect.objectContaining({
           code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
@@ -402,25 +409,25 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
         }),
       });
       expect(await docCount(a)).toBe(1);
-      await h.as(A, () => svc.remove(c));
-      await expect(h.as(A, () => svc.remove(a))).resolves.toMatchObject({ status: "DISCARDED" });
+      await h.as(R, () => svc.remove(c));
+      await expect(h.as(R, () => svc.remove(a))).resolves.toMatchObject({ status: "DISCARDED" });
     });
 
     it("a batch that is still parsing is not removed", async () => {
-      const parsing = await newBatch(A);
-      await upload(A, parsing.id, rowsFor("rm-3"));
-      await h.as(A, () => svc.start(parsing.id));
-      await expect(h.as(A, () => svc.remove(parsing.id))).rejects.toMatchObject({
+      const parsing = await newBatch(R);
+      await upload(R, parsing.id, rowsFor("rm-3"));
+      await h.as(R, () => svc.start(parsing.id));
+      await expect(h.as(R, () => svc.remove(parsing.id))).rejects.toMatchObject({
         response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE }),
       });
       // a lost job (stale for 30 minutes) no longer traps the batch
-      await h.as(A, () =>
+      await h.as(R, () =>
         h.svc.tenantTransaction(
           (tx: any) =>
             tx.$executeRaw`UPDATE "LegacyImportBatch" SET "updatedAt" = now() - interval '2 hours' WHERE id = ${parsing.id}`,
         ),
       );
-      await expect(h.as(A, () => svc.remove(parsing.id))).resolves.toMatchObject({
+      await expect(h.as(R, () => svc.remove(parsing.id))).resolves.toMatchObject({
         status: "DISCARDED",
       });
     });

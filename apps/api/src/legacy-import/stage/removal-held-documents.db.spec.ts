@@ -135,6 +135,52 @@ describeDb(
       expect(await rowsOf(T, "untyped+:3001")).toBe(1);
     });
 
+    it("P2b: an opening item skipped because a history document carries its transaction id (OPEN_ITEM_KEY_TAKEN by txn id): removing history is refused", async () => {
+      const T = await h.tenant("h");
+      const H = await history(T, row("1001"), { space: "qbd", id: "TXN-9" });
+      const O = (
+        await h.as(T, () =>
+          opening.upload(
+            "acme-user",
+            { cutoverDate: "2026-11-30" },
+            {
+              bytes: Buffer.from(
+                "Customer,Number,Date,Due Date,Open Balance,Transaction ID\n" +
+                  "Acme Foods,INV-1001,9/15/2026,10/15/2026,75.00,TXN-9\n",
+              ),
+              fileName: "acme-open-items.csv",
+            },
+          ),
+        )
+      ).batchId;
+      expect(await issueCodes(O)).toContain("OPEN_ITEM_KEY_TAKEN");
+      await removeIsRefused(T, H, O);
+      expect(await rowsOf(T, "untyped+:1001")).toBe(1);
+    });
+
+    it("P2c: a history document skipped because its transaction id is already staged under another key (LINKED_MATCH_CONFLICT): removing the holder is refused", async () => {
+      const T = await h.tenant("i");
+      const A = await history(T, row("6001"), { space: "qbd", id: "TXN-6" });
+      const C = await history(T, row("6002"), { space: "qbd", id: "TXN-6" });
+      expect(await issueCodes(C)).toContain("LINKED_MATCH_CONFLICT");
+      await removeIsRefused(T, A, C);
+      expect(await rowsOf(T, "untyped+:6001")).toBe(1);
+    });
+
+    it("failFile: a failed file keeps the rows another live batch skipped for, and still reports the failure", async () => {
+      const T = await h.tenant("j");
+      const A = await history(T, row("7001"));
+      await history(T, row("7001")); // C: DUPLICATE_DOCUMENT against A
+      const fileId = (await h.prisma.legacyImportFile.findFirstOrThrow({ where: { batchId: A } }))
+        .id;
+      const outcome = await h.as(T, () =>
+        (writer as any).failFile({ tenantId: T, batchId: A, fileId }, undefined),
+      );
+      expect(outcome.failed).toBe(true);
+      expect(await rowsOf(T, "untyped+:7001")).toBe(1);
+      expect(await issueCodes(A)).toContain("DOCUMENT_STAGED_CONCURRENTLY");
+    });
+
     it("a removal of a batch no one skipped for still goes through (the allow-list does not over-refuse)", async () => {
       const T = await h.tenant("f");
       const A = await history(T, row("4001"));

@@ -5,7 +5,6 @@ import {
 } from "../post/opening-marker";
 import { DEAD_BATCH_STATUSES } from "./stage-constants";
 import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
-import { STAGE_ISSUE_CODES } from "./stage-types";
 
 /**
  * W-1437 PR-6 (decision 2026-12-02-quickbooks-finish): when a batch may be removed. The ONE place for both rules, read
@@ -15,8 +14,8 @@ import { STAGE_ISSUE_CODES } from "./stage-types";
  * 1. `nothingPosted`: nothing of the batch is posted. A staged row is posted when its opening marker is on an Invoice or
  *    an AdvancePayment (`legacyDocumentId`) or has a posted-ref (`ImportExternalRef`, which outlives the document it
  *    points at). Every marker form of the row counts (`markerCandidates`).
- * 2. `documentKeptForOthers`: another live batch skipped a document as "already staged" because this batch holds it.
- *    Removing this batch would lose that document; the other batch goes first.
+ * 2. `documentKeptForOthers`: another live batch of the business skipped a document because some batch holds it (a
+ *    defer-class issue, `skip-codes.ts`). Until PR-8 stores the link, removal refuses on any such issue and names them.
  */
 const PAGE = 1000;
 
@@ -69,40 +68,59 @@ export async function nothingPosted(tx: any, tenantId: string, batchId: string):
   return true;
 }
 
-/** `<signClass>:<normalised number>`: the number part, the one thing another source's key shares with this one. */
+/** A document key as staff read it: the number without the sign-class prefix (`untyped+:1001` is invoice 1001). */
 const numberOf = (key: string) => key.slice(key.indexOf(":") + 1);
-const SIGN_PREFIXES = ["untyped+", "untyped-"] as const;
+
+export interface KeptForOthers {
+  /** The other live batches that skipped documents this batch may hold, oldest first. */
+  batches: { id: string; fileName: string | null; uploadedAt: Date }[];
+  /** The first five skipped documents, by number. */
+  documents: string[];
+}
 
 /**
- * The id of another live batch that skipped a document because this batch holds it, or null. "Skipped because held" is
- * the allow-list `DEFER_TO_HELD_DOCUMENT_CODES` (`skip-codes.ts`), the only thing read here. An issue names the skipped
- * document by its own key: for the codes that match by key that is this batch's key. `OPENING_ITEM_MATCH` also matches
- * across sources and sign classes (same normalised number and customer), so it is looked up by number under both sign
- * classes: it can refuse a removal the exact customer match would not (safe: refuse, never lose).
+ * Before the provenance columns of PR-8 there is no link from a skip to the batch that held the document, so nothing is
+ * inferred (a key, a transaction id and a normalised number each match differently, and a missed match loses a document).
+ * A batch is kept for others whenever ANY other live batch of the business holds ANY issue whose code defers to a held
+ * document (`DEFER_TO_HELD_DOCUMENT_CODES`, `skip-codes.ts`, the only list read here). Over-refusing is the safe side.
+ * PR-8 narrows this to the stored link. The caller holds the business `opening-items` lock.
  */
-export async function documentKeptForOthers(tx: any, batchId: string): Promise<string | null> {
-  const live = {
+export async function documentKeptForOthers(
+  tx: any,
+  tenantId: string,
+  batchId: string,
+): Promise<KeptForOthers | null> {
+  const where = {
+    tenantId,
     batchId: { not: batchId },
+    code: { in: [...DEFER_TO_HELD_DOCUMENT_CODES] },
     batch: { status: { notIn: [...DEAD_BATCH_STATUSES] } },
   };
-  for await (const docs of documentPages<{ id: string; sourceKey: string }>(tx, batchId, {
-    sourceKey: true,
-  })) {
-    const keys = docs.map((d) => d.sourceKey);
-    const byNumber = [
-      ...new Set(keys.flatMap((k) => SIGN_PREFIXES.map((p) => `${p}:${numberOf(k)}`))),
-    ];
-    const hit = await tx.legacyImportIssue.findFirst({
-      where: {
-        ...live,
-        OR: [
-          { code: { in: [...DEFER_TO_HELD_DOCUMENT_CODES] }, sourceDocKey: { in: keys } },
-          { code: STAGE_ISSUE_CODES.OPENING_ITEM_MATCH, sourceDocKey: { in: byNumber } },
-        ],
-      },
-      select: { batchId: true },
-    });
-    if (hit) return hit.batchId;
-  }
-  return null;
+  const first = await tx.legacyImportIssue.findFirst({ where, select: { id: true } });
+  if (!first) return null;
+  const skipped: { sourceDocKey: string | null }[] = await tx.legacyImportIssue.findMany({
+    where: { ...where, sourceDocKey: { not: null } },
+    select: { sourceDocKey: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: 5,
+  });
+  const batches = await tx.legacyImportBatch.findMany({
+    where: {
+      tenantId,
+      id: { not: batchId },
+      status: where.batch.status,
+      issues: { some: { code: where.code } },
+    },
+    select: { id: true, createdAt: true, files: { select: { fileName: true }, take: 1 } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: 5,
+  });
+  return {
+    batches: batches.map((b: { id: string; createdAt: Date; files: { fileName: string }[] }) => ({
+      id: b.id,
+      fileName: b.files[0]?.fileName ?? null,
+      uploadedAt: b.createdAt,
+    })),
+    documents: skipped.map((d) => numberOf(d.sourceDocKey as string)),
+  };
 }

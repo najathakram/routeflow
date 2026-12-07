@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { advisoryXactLock } from "../../common/db-locks";
+import { documentKeptForOthers } from "./batch-removal";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
 import { describeChange, documentLinesTotal } from "./document-hash";
@@ -235,8 +236,13 @@ export class StageWriter {
    */
   private async failFile(at: Placement, heartbeat: boolean | undefined): Promise<StageFileOutcome> {
     await this.prisma.tenantTransaction(async (tx: any) => {
+      // R-2573: the business lock first (removal's and the poster's). Rows another live batch skipped for are KEPT: the
+      // file still reads as failed (the issue below), but a document is never taken from a batch that depends on it.
+      await advisoryXactLock(tx, "legacy-import-file", `opening-items:${at.tenantId}`);
       await this.touch(tx, at, heartbeat);
-      await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
+      if (!(await documentKeptForOthers(tx, at.tenantId, at.batchId))) {
+        await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
+      }
       await this.writeIssues(tx, at, [
         {
           fileId: at.fileId,

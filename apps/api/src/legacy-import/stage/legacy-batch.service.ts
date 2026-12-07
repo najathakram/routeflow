@@ -425,13 +425,21 @@ export class LegacyBatchService {
       if (!(await nothingPosted(tx, tenantId, batchId))) {
         throw wrongState("Part of this import is already posted, so it cannot be removed.");
       }
-      const keptFor = await documentKeptForOthers(tx, batchId);
+      const keptFor = await documentKeptForOthers(tx, tenantId, batchId);
       if (keptFor) {
+        const names = keptFor.batches
+          .map(
+            (b) =>
+              `${b.fileName ?? "an import"}, uploaded ${b.uploadedAt.toISOString().slice(0, 10)}`,
+          )
+          .join("; ");
+        const docs = keptFor.documents.length > 0 ? ` (${keptFor.documents.join(", ")})` : "";
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
-          message:
-            "Another import skipped documents because this one holds them. Remove that one first.",
-          batchId: keptFor,
+          message: `Another import skipped these documents because this import holds them${docs}: ${names}. Remove that import first, or keep this one.`,
+          batchId: keptFor.batches[0]?.id ?? null,
+          batches: keptFor.batches.map((b) => b.id),
+          documents: keptFor.documents,
         });
       }
       const flipped = await tx.legacyImportBatch.updateMany({

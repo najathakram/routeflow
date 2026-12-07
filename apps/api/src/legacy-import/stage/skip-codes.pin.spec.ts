@@ -67,11 +67,13 @@ describe("legacy-import skip codes are all classified (R-2566 F1)", () => {
     expect(missing).toEqual([]);
   });
 
-  it("the defer list is the five skip-because-held codes", () => {
+  it("the defer list is the seven skip-because-held codes", () => {
     expect([...DEFER_TO_HELD_DOCUMENT_CODES].sort()).toEqual(
       [
         "DOCUMENT_CHANGED",
+        "DOCUMENT_STAGED_CONCURRENTLY",
         "DUPLICATE_DOCUMENT",
+        "LINKED_MATCH_CONFLICT",
         "LINKED_MATCH_IN_OTHER_BATCH",
         "OPENING_ITEM_MATCH",
         "OPEN_ITEM_KEY_TAKEN",
