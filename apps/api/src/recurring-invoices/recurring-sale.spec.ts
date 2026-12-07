@@ -26,6 +26,7 @@ import {
   recurringSaleShape,
   type RecurringSaleContext,
   type RecurringSaleTemplate,
+  type SaleProductFacts,
 } from "./recurring-sale";
 
 /**
@@ -286,7 +287,7 @@ describe("recurringSaleShape: the reasons, in rule 2 order", () => {
       parent: { name: "Acme" },
     };
     const c = ctx({
-      products: new Map([
+      products: new Map<string, SaleProductFacts>([
         ["pA", named("pA")],
         ["pB", variant],
       ]),
