@@ -15,6 +15,7 @@ import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
 import type { OrdersService } from "./orders.service";
 import { DEAD_INVOICE_STATUSES } from "./counter-sale/counter-sale-today";
+import { beganAsInvoiceFirstDraft, notAnInvoiceFirstDraft } from "./invoice-first-origin";
 import { draftTermsOverrides, restampPatch } from "./invoice-first-terms";
 import { oldestFirst } from "./sale-options";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
@@ -138,6 +139,8 @@ export async function finalizeInvoiceFirstSale(
     if (!order) throw new NotFoundException("No sale was saved under this key");
     const now = new Date(); // W-1806: the ONE clock of this finalize: the delivery stamp, the issue day and the invoice build read it
     await assertSaleReplayable(db, order); // voided / moved on: the coded conflicts; a DRAFT is unfinished, not changed
+    // Only a sale that began as an invoice-first draft (create() wrote its marker): an ordinary keyed sale would skip the delivery credit gate and the stop check.
+    if (!(await beganAsInvoiceFirstDraft(db, order))) throw notAnInvoiceFirstDraft();
     if (order.status === OrderStatus.DRAFT)
       await orders.changeStatus(
         order.id,
