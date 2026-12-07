@@ -174,6 +174,9 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     };
     const first = await load();
     expect(first.tenant.status).toBe("ACTIVE");
+    // TEST class: a PRODUCTION default would let the production reminder / notice crons pick it up, and would turn
+    // the failed-renewal banner into the catch-up payment-due one (payment-due.service.ts:204 needs PRODUCTION)
+    expect(first.tenant.class).toBe("TEST");
     expect(first.sub).toMatchObject({
       externalPayment: true,
       stripeCustomerId: null,
@@ -189,9 +192,16 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(days).toBeLessThan(3.1);
     expect(first.admins).toHaveLength(1);
 
+    // a row left at the old default is corrected by the next seed
+    await prisma.tenant.update({ where: { id: first.tenant.id }, data: { class: "PRODUCTION" } });
     runSeed(dbUrl);
     const again = await load();
     expect(again.tenant.id).toBe(first.tenant.id);
+    expect(again.tenant.class).toBe("TEST");
+    // the invoice lines carry numbers, not strings
+    expect(again.invoices[0].lines).toEqual([
+      expect.objectContaining({ unitAmount: 149, amount: 149 }),
+    ]);
     expect(again.invoices.map((i) => i.id)).toEqual(first.invoices.map((i) => i.id));
     expect(again.admins).toHaveLength(1);
     // approved test-tenant pattern only; no other tenant got the invoice

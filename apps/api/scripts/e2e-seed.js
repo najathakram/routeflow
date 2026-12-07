@@ -41,6 +41,8 @@ let bcrypt;
 const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 const { isLocalDbTarget, localConnectionConfig } = require("./lib/local-db-target.cjs");
 const { ensureDriverUser } = require("./lib/driver-fixture.cjs");
+// money: every written figure goes through the one rounding helper (CLAUDE.md "Money discipline")
+const { roundMoney } = require("@routeflow/pricing");
 const { groupedInvoiceFixtures } = require("./lib/grouped-invoice-fixtures.cjs");
 
 const LOCAL_DEFAULT_DB_URL = "postgresql://user:pass@localhost:5432/routeflow_dev";
@@ -102,6 +104,7 @@ const LITE_TENANT_SLUG = assertTestTenant("qa-lite", "e2e-seed");
 const PASTDUE_TENANT_SLUG = assertTestTenant("e2e-pastdue", "e2e-seed");
 const PASTDUE_INVOICE_NUMBER = "RF-E2E-PASTDUE-001"; // not RF-<year>-<n>: it never skews the real number sequence
 const PASTDUE_AMOUNT_CENTS = 14900;
+const PASTDUE_TENANT_CLASS = "TEST"; // TenantClass: never PRODUCTION (the default), so no production cron or notice reads it
 const PASTDUE_DAYS_BACK = 3; // inside the grace window: no read-only, no "last day" (that starts at 312 h)
 const OPERATOR_USERNAME = "admin";
 const OPERATOR_PASSWORD = "Admin@123";
@@ -1391,10 +1394,24 @@ async function seedPastDueTenant() {
   if (!tenant) {
     console.log(`Creating tenant "${PASTDUE_TENANT_SLUG}"...`);
     tenant = await prisma.tenant.create({
-      data: { slug: PASTDUE_TENANT_SLUG, name: "E2E Past Due", status: "ACTIVE", plan: "LITE" },
+      data: {
+        slug: PASTDUE_TENANT_SLUG,
+        name: "E2E Past Due",
+        status: "ACTIVE",
+        plan: "LITE",
+        class: PASTDUE_TENANT_CLASS,
+      },
     });
   } else {
     console.log(`✓ Tenant "${PASTDUE_TENANT_SLUG}" already exists (id: ${tenant.id})`);
+    // a row made before the class was set defaults to PRODUCTION: correct it, so no production-class
+    // reminder / notice cron ever picks this tenant up (and the catch-up payment-due read stays off: it needs PRODUCTION)
+    if (tenant.class !== PASTDUE_TENANT_CLASS) {
+      tenant = await prisma.tenant.update({
+        where: { id: tenant.id },
+        data: { class: PASTDUE_TENANT_CLASS },
+      });
+    }
   }
   const tenantId = tenant.id;
   await prisma.tenantConfig.upsert({
@@ -1419,12 +1436,30 @@ async function seedPastDueTenant() {
     });
   }
   // the open manual (RouteFlow) invoice the banner's Pay control is about; found by its fixed number
-  const invoice = await prisma.rfInvoice.upsert({
+  const owner = await prisma.rfInvoice.findUnique({
     where: { number: PASTDUE_INVOICE_NUMBER },
+    select: { tenantId: true },
+  });
+  if (owner && owner.tenantId !== tenantId) {
+    throw new Error(`${PASTDUE_INVOICE_NUMBER} belongs to another tenant; refusing to touch it`);
+  }
+  const pastDueAmount = roundMoney(PASTDUE_AMOUNT_CENTS / 100);
+  const pastDueLines = [
+    {
+      kind: "PLAN",
+      code: "LITE",
+      label: "E2E Past Due plan",
+      quantity: 1,
+      unitAmount: pastDueAmount,
+      amount: pastDueAmount,
+    },
+  ];
+  const invoice = await prisma.rfInvoice.upsert({
+    where: { number: PASTDUE_INVOICE_NUMBER, tenantId },
     create: {
       tenantId,
       number: PASTDUE_INVOICE_NUMBER,
-      amount: cents(PASTDUE_AMOUNT_CENTS),
+      amount: pastDueAmount,
       status: "OPEN",
       cycle: "MONTHLY",
       issuedAt: since,
@@ -1432,18 +1467,16 @@ async function seedPastDueTenant() {
       periodStart: since,
       periodEnd: new Date(since.getTime() + 30 * DAY),
       periodKey: since.toISOString(),
-      lines: [
-        {
-          kind: "PLAN",
-          code: "LITE",
-          label: "E2E Past Due plan",
-          quantity: 1,
-          unitAmount: cents(PASTDUE_AMOUNT_CENTS),
-          amount: cents(PASTDUE_AMOUNT_CENTS),
-        },
-      ],
+      lines: pastDueLines,
     },
-    update: { status: "OPEN", paidAt: null, voidedAt: null },
+    // a reseed also puts the figures back (a row seeded before the numbers were rounded held strings)
+    update: {
+      status: "OPEN",
+      paidAt: null,
+      voidedAt: null,
+      amount: pastDueAmount,
+      lines: pastDueLines,
+    },
   });
   const sub = {
     currentPlan: "LITE",
