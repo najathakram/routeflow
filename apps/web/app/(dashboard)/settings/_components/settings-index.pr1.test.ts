@@ -107,6 +107,7 @@ describe("PR1 groups (direction 2b)", () => {
       "route-defaults",
       "fulfillment",
       "out-of-stock-ordering",
+      "packing-slips",
     ]);
     expect(rows("counter", { fleet: true, counter: true })).toEqual([
       "counter-sales",
@@ -116,7 +117,7 @@ describe("PR1 groups (direction 2b)", () => {
     const noFleet = buildIndex({ ...ALL, fleet: false });
     expect(
       listGroup(noFleet, "fulfilment", { fleet: false, counter: true }).map((e) => e.id),
-    ).toEqual(["fulfillment", "out-of-stock-ordering"]);
+    ).toEqual(["fulfillment", "out-of-stock-ordering", "packing-slips"]);
     const plain = buildIndex({ ...ALL, fleet: false, counter: false });
     expect(listGroup(plain, "counter", { fleet: false, counter: false }).map((e) => e.id)).toEqual([
       "counter-sales",

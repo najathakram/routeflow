@@ -213,13 +213,15 @@ export const POLICY_REGISTRY = [
     area: "orders",
     kind: "enum",
     schema: z.enum(PACKING_SLIP_PATH_MODES),
-    default: "ship_only",
+    // Owner ruling 2026-12-07 (I-213): every order gets a slip unless the admin narrows it.
+    default: "all_paths",
     scopes: ["TENANT"],
-    // Read only by the packing-slip service; no client renders it.
+    // Read by the packing-slip service; Settings reads it from GET /policies (staff-only, which
+    // does not filter on this flag), so no client-facing surface renders it.
     clientVisible: false,
     description:
-      "Which orders get a packing slip: 'ship_only' = carrier (SHIP) orders only; 'all_paths' = " +
-      "route and pickup orders too. A slip never changes the order, stock or any payment.",
+      "Which orders get a packing slip: 'all_paths' = every order (route, pickup and carrier); " +
+      "'ship_only' = carrier (SHIP) orders only. A slip never changes the order, stock or any payment.",
     added: "2026-12-02",
   }),
   entry<StaffPaymentMethod[]>({
