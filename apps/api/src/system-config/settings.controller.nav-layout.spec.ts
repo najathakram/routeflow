@@ -210,4 +210,76 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
       layout(["/invoices"], ["g"], ["/returns"]),
     );
   });
+
+  // ── IF-7a 7a-2: GET /settings/nav-layout/previous, the layout before the latest save ───────────────────
+  type Row = {
+    tenantId: string;
+    action: string;
+    entityId: string;
+    createdAt: Date;
+    meta: unknown;
+  };
+  const seedRows = (rows: Row[]) =>
+    (prisma.auditLog.findFirst as jest.Mock).mockImplementation(
+      async (args: {
+        where: { tenantId: string; entityId: string; action: { startsWith: string } };
+      }) =>
+        rows
+          .filter(
+            (r) =>
+              r.tenantId === args.where.tenantId &&
+              r.entityId === args.where.entityId &&
+              r.action.startsWith(args.where.action.startsWith),
+          )
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null,
+    );
+  const row = (t: string, sec: number, before: unknown, action = "settings.navLayout.update") => ({
+    tenantId: t,
+    action,
+    entityId: NAV_LAYOUT_CONFIG_KEY,
+    createdAt: new Date(Date.UTC(2026, 11, 7, 0, 0, sec)),
+    meta: { before, after: layout() },
+  });
+
+  it("previous: the latest settings.navLayout row's before is returned", async () => {
+    seedRows([
+      row("acme", 1, layout(["/orders"])),
+      row("acme", 3, layout(["/invoices"])),
+      row("acme", 2, layout(["/customers"])),
+    ]);
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual({
+      previous: layout(["/invoices"]),
+    });
+  });
+
+  it("previous: no row is an empty answer, not an error", async () => {
+    seedRows([]);
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual({ previous: null });
+  });
+
+  it("previous: another tenant's row is never read", async () => {
+    seedRows([row("test", 5, layout(["/orders"]))]);
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual({ previous: null });
+  });
+
+  it("previous: a reset row counts, and a row with no usable before is an empty answer", async () => {
+    seedRows([row("acme", 1, layout(["/orders"]), "settings.navLayout.reset")]);
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual({
+      previous: layout(["/orders"]),
+    });
+    seedRows([row("acme", 1, "junk")]);
+    await expect(controller.getPreviousNavLayout()).resolves.toEqual({ previous: null });
+  });
+
+  it("previous: the read is TENANT_ADMIN only, like the save", () => {
+    const guard = new RolesGuard(new Reflector());
+    const ctx = (role: UserRole) =>
+      ({
+        getHandler: () => SettingsController.prototype.getPreviousNavLayout,
+        getClass: () => SettingsController,
+        switchToHttp: () => ({ getRequest: () => ({ user: { role, sub: "u1" } }) }),
+      }) as unknown as ExecutionContext;
+    expect(guard.canActivate(ctx(UserRole.OPERATOR))).toBe(false);
+    expect(guard.canActivate(ctx(UserRole.TENANT_ADMIN))).toBe(true);
+  });
 });

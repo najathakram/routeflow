@@ -151,3 +151,34 @@ export async function writeNavLayout(
   }
   return after;
 }
+
+// ── IF-7a 7a-2: "Undo last change" reads the layout the latest save replaced ──────────────────────────────────
+
+export interface NavLayoutHistoryDeps {
+  auditLog: { findFirst(args: Record<string, unknown>): Promise<{ meta?: unknown } | null> };
+}
+
+/**
+ * The `meta.before` of this tenant's newest `settings.navLayout.*` audit row (update or reset), in the reader's shape,
+ * or null when there is no row or its `before` is not a layout (the audit write is best effort, so a save may have
+ * left none). Read only: applying it is a normal save through `writeNavLayout`, which checks it again.
+ */
+export async function readPreviousNavLayout(
+  deps: NavLayoutHistoryDeps,
+  tenantId: string,
+): Promise<NavLayout | null> {
+  const row = await deps.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "SystemConfig",
+      entityId: NAV_LAYOUT_CONFIG_KEY,
+      action: { startsWith: "settings.navLayout." },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { meta: true },
+  });
+  const meta = row?.meta;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const before = shapeOf((meta as Record<string, unknown>).before);
+  return before ? parseNavLayoutSettings(JSON.stringify(before)) : null;
+}

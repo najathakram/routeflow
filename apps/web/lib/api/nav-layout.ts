@@ -35,3 +35,19 @@ export function useUpdateNavLayout() {
     },
   });
 }
+
+/**
+ * IF-7a 7a-2: the layout the latest save replaced (TENANT_ADMIN), from the audit trail, for "Undo last change".
+ * `previous` is null when there is nothing to go back to. Applying it is a normal save through `useUpdateNavLayout`.
+ */
+export function usePreviousNavLayout() {
+  return useQuery({
+    queryKey: ["settings", "nav-layout", "previous"],
+    queryFn: () =>
+      apiClient
+        .get("/settings/nav-layout/previous")
+        .then((r) => (r.data as { previous?: NavLayout | null } | undefined)?.previous ?? null),
+    staleTime: 0,
+    retry: false,
+  });
+}

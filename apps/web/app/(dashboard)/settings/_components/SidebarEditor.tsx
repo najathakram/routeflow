@@ -16,6 +16,7 @@ import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
 import { applyNavLayout } from "../../_components/nav-layout";
 import type { NavEntry } from "../../_components/nav-config";
 import { useOperatorNavContext } from "../../_components/operator-nav-context";
+import { UndoLastNavChange } from "./UndoLastNavChange";
 import {
   DEFAULT_NAV_LAYOUT,
   applyNavPreset,
@@ -182,6 +183,7 @@ export function SidebarEditor() {
             Discard changes
           </Button>
         )}
+        <UndoLastNavChange disabled={dirty || update.isPending} />
         <Button
           variant="secondary"
           className="ml-auto"
