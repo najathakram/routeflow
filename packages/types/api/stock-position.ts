@@ -23,6 +23,15 @@ export interface StockPositionItem {
   incomingPoCount: number;
   /** Still to come on DRAFT purchase orders (not placed yet, so shown apart). */
   draftPieces: number;
+  /**
+   * W-1479, per PIECE; present ONLY for a caller `maySeeCost` admits (apps/api/src/common/cost-fields.ts), absent
+   * otherwise. `averageCost` is the effective unit cost (null when never costed); `lastPoCost` is the `unitCost`
+   * of the newest RECEIVED purchase order's line (null with no history); `pricePerUnit` is the retail price the
+   * margin reads against.
+   */
+  averageCost?: number | null;
+  lastPoCost?: number | null;
+  pricePerUnit?: number | null;
 }
 
 export interface StockPositionResponse {

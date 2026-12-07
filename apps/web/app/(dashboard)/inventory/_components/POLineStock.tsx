@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { StockPositionItem } from "@routeflow/types";
-import { stockPositionLines } from "@routeflow/pricing";
+import { poLineCostText, stockPositionLines } from "@routeflow/pricing";
 
 const TEXT = "mt-0.5 text-[10px] text-navy/50";
 
@@ -18,6 +18,7 @@ export function POLineStock({
   error,
   onRetry,
   reservedComplete,
+  thisCost,
 }: {
   item?: StockPositionItem;
   livePack: number;
@@ -26,24 +27,40 @@ export function POLineStock({
   onRetry: () => void;
   /** false: the API read a full window of open orders, so on hand and reserved are floors ("at least"). */
   reservedComplete?: boolean;
+  /** W-1479: this line's per-piece cost on the order being written (`resolvePOLine(line, pack).unitCost`). */
+  thisCost?: number | null;
 }) {
   if (item) {
     const parts = stockPositionLines(item, livePack, { reservedComplete });
     const tagged = parts.find((p) => p.key === "onHand") ?? parts.find((p) => p.key === "recipe");
+    // W-1479: absent when the viewer may not see cost (the API sends no cost key), so the line is hidden.
+    const cost = poLineCostText({
+      lastCost: item.lastPoCost,
+      averageCost: item.averageCost,
+      pricePerUnit: item.pricePerUnit,
+      thisCost,
+    });
     return (
-      <p className={TEXT}>
-        {parts.map((p, i) => (
-          <React.Fragment key={p.key}>
-            {i > 0 ? " · " : null}
-            <span
-              data-testid={p === tagged ? "po-line-on-hand" : undefined}
-              className={p.warn ? "text-red-600" : undefined}
-            >
-              {p.text}
-            </span>
-          </React.Fragment>
-        ))}
-      </p>
+      <>
+        <p className={TEXT}>
+          {parts.map((p, i) => (
+            <React.Fragment key={p.key}>
+              {i > 0 ? " · " : null}
+              <span
+                data-testid={p === tagged ? "po-line-on-hand" : undefined}
+                className={p.warn ? "text-red-600" : undefined}
+              >
+                {p.text}
+              </span>
+            </React.Fragment>
+          ))}
+        </p>
+        {cost && (
+          <p className={TEXT} data-testid="po-line-cost">
+            {cost}
+          </p>
+        )}
+      </>
     );
   }
   if (error) {

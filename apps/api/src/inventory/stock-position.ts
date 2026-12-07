@@ -3,6 +3,7 @@ import { ItemStatus, OrderStatus, ProductKind, PurchaseOrderStatus } from "@pris
 import type { StockPositionItem, StockPositionResponse } from "@routeflow/types";
 import { toPieces } from "@routeflow/pricing";
 import { roundQty } from "../common/invoiced-sales";
+import { effectiveUnitCost } from "./effective-unit-cost";
 
 /** Most product ids one call reads. Mirrors @routeflow/types MAX_STOCK_POSITION_IDS (pinned by the spec). */
 export const MAX_STOCK_POSITION_IDS = 200;
@@ -37,6 +38,11 @@ interface StockProductRow {
   kind: ProductKind;
   /** The live pack: sizes a line that did not snapshot its own (an old-style boxed line). */
   unitsPerBox: unknown;
+  /** Cost columns: read only for a caller who may see cost (W-1479). */
+  averageCost?: unknown;
+  costingMethod?: string;
+  standardCost?: unknown;
+  pricePerUnit?: unknown;
 }
 interface StockOrderRow {
   lineItems: {
@@ -65,6 +71,9 @@ export interface StockPositionDb {
   purchaseOrder: { findMany(args: any): Promise<unknown[]> };
 }
 
+/** Newest RECEIVED purchase orders read for `lastPoCost`; a product older than the window reports null. */
+const LAST_COST_PO_CAP = 500;
+
 /** Decimal(10,3) columns: Prisma.Decimal or string in, a 3 dp number out. */
 const num = (v: unknown): number => Math.round(Number(v ?? 0) * 1000) / 1000;
 
@@ -79,14 +88,24 @@ export async function readStockPositions(
   tenantId: string,
   productIds: string[],
   opts: { excludePoId?: string } = {},
+  /** W-1479: the caller's `maySeeCost` answer (the service asks it). false: no cost key is read or returned. */
+  canSeeCost = false,
 ): Promise<StockPositionResponse> {
   const ids = [...new Set(productIds.filter(Boolean))].slice(0, MAX_STOCK_POSITION_IDS);
   if (ids.length === 0) return { items: [], reservedComplete: true };
 
-  const [productRows, orderRows, poRows] = await Promise.all([
+  const [productRows, orderRows, poRows, historyRows] = await Promise.all([
     db.product.findMany({
       where: { id: { in: ids } },
-      select: { id: true, currentStock: true, kind: true, unitsPerBox: true },
+      select: {
+        id: true,
+        currentStock: true,
+        kind: true,
+        unitsPerBox: true,
+        ...(canSeeCost
+          ? { averageCost: true, costingMethod: true, standardCost: true, pricePerUnit: true }
+          : {}),
+      },
     }),
     db.order.findMany({
       where: {
@@ -129,6 +148,25 @@ export async function readStockPositions(
         },
       },
     }),
+    // W-1479: the newest RECEIVED order's line cost per product. Through PurchaseOrder for the same reason (B929).
+    canSeeCost
+      ? db.purchaseOrder.findMany({
+          where: {
+            items: { some: { productId: { in: ids } } },
+            status: PurchaseOrderStatus.RECEIVED,
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: LAST_COST_PO_CAP,
+          select: {
+            id: true,
+            items: {
+              where: { productId: { in: ids } },
+              orderBy: { id: "desc" },
+              select: { productId: true, unitCost: true },
+            },
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   const products = productRows as StockProductRow[];
@@ -162,6 +200,14 @@ export async function readStockPositions(
     }
   }
 
+  // First line seen per product wins: the history is newest first.
+  const lastCost = new Map<string, number>();
+  for (const po of historyRows as { items: { productId: string; unitCost: unknown }[] }[]) {
+    for (const l of po.items ?? []) {
+      if (!lastCost.has(l.productId)) lastCost.set(l.productId, Number(l.unitCost));
+    }
+  }
+
   const byId = new Map<string, StockProductRow>(products.map((p) => [p.id, p]));
   const items: StockPositionItem[] = [];
   for (const id of ids) {
@@ -179,6 +225,17 @@ export async function readStockPositions(
       incomingPieces: num(inc?.pieces),
       incomingPoCount: inc?.pos.size ?? 0,
       draftPieces: num(inc?.draft),
+      ...(canSeeCost
+        ? {
+            averageCost: effectiveUnitCost({
+              costingMethod: p.costingMethod ?? "",
+              averageCost: p.averageCost,
+              standardCost: p.standardCost,
+            }),
+            lastPoCost: lastCost.get(id) ?? null,
+            pricePerUnit: p.pricePerUnit != null ? Number(p.pricePerUnit) : null,
+          }
+        : {}),
     });
   }
   return { items, reservedComplete: orders.length < RESERVED_ORDER_CAP };

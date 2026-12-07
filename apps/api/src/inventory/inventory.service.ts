@@ -261,10 +261,19 @@ export class InventoryService {
       : { unitCost: null, value: null };
   }
 
-  getStockPositions(ids: string[], opts: { excludePoId?: string }) {
+  /**
+   * W-1479: with a `viewer`, the cost figures ride on each item only when `maySeeCost` admits them (the one
+   * cost-access rule, common/cost-fields.ts). No viewer: none. Stays non-async up to the tenant check so a
+   * missing tenant throws at once.
+   */
+  getStockPositions(ids: string[], opts: { excludePoId?: string }, viewer?: PermissionPrincipal) {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
-    return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
+    const db = this.prisma.forTenant();
+    if (!viewer) return readStockPositions(db, tenantId, ids, opts);
+    return operatorDeniedGroups(this.prisma, viewer).then((deniedGroups) =>
+      readStockPositions(db, tenantId, ids, opts, maySeeCost({ role: viewer.role, deniedGroups })),
+    );
   }
 
   /**
