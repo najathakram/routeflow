@@ -26,3 +26,10 @@ export const removeTree = (git, tree, log = console.error) => {
 /** Where session-tree.mjs puts a tree: wtRootFor, not a path guessed from ROOT (a linked worktree differs). */
 export const treePathFor = (root, treeName, env = process.env) =>
   path.join(wtRootFor(root, env), treeName);
+/** `docker builder prune` args for the opt-in BETA_PRUNE_RESERVED cap (e.g. "4gb"), or null (unset, empty or invalid: no prune). `help` is `docker builder prune --help`. */
+export const pruneArgs = (value, help) => {
+  const v = String(value ?? "").trim();
+  if (!v || !/^\d+(b|kb|mb|gb)?$/i.test(v)) return null;
+  const flag = String(help).includes("--reserved-space") ? "--reserved-space" : "--keep-storage";
+  return ["builder", "prune", "-f", flag, v];
+};

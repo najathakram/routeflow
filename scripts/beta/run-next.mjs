@@ -13,7 +13,7 @@ import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
 import { runRecord, allowCarry } from "./record.mjs";
 import { mergeCommit } from "./merge-ref.mjs";
-import { must, runnerResult, removeTree, treePathFor } from "./run-next-steps.mjs";
+import { must, runnerResult, removeTree, treePathFor, pruneArgs } from "./run-next-steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -23,6 +23,29 @@ const sh = (cmd, args, o = {}) =>
     ...o,
   });
 const gh = (args, input) => sh("gh", args, { input });
+
+let pruneHelp; // `docker builder prune --help`, probed once per process
+// Opt-in (BETA_PRUNE_RESERVED, e.g. "4gb"): cap the Docker build cache after teardown. Never fails the tick.
+function pruneBuildCache(env = process.env) {
+  const v = String(env.BETA_PRUNE_RESERVED ?? "").trim();
+  if (!v) return;
+  try {
+    pruneHelp ??= (() => {
+      const h = sh("docker", ["builder", "prune", "--help"]);
+      return `${h.stdout ?? ""}${h.stderr ?? ""}`;
+    })();
+    const args = pruneArgs(v, pruneHelp);
+    if (!args)
+      return console.error(`beta: BETA_PRUNE_RESERVED="${v}" is not digits + b/kb/mb/gb: no prune`);
+    const r = sh("docker", args);
+    if (r.status !== 0)
+      console.error(
+        `beta: build-cache prune failed: ${String(r.stderr || r.error?.code || r.status).trim()}`,
+      );
+  } catch (e) {
+    console.error(`beta: build-cache prune failed: ${e.message}`);
+  }
+}
 
 function lastBetaPass(comments, n) {
   const re = new RegExp(`^BETA · #${n} at ([0-9a-f]{40}).* · PASS`);
@@ -243,6 +266,7 @@ ${t}`)
     };
   } finally {
     sh("npm", ["run", "local:down"], { cwd: tree });
+    pruneBuildCache();
     removeTree((a) => sh("git", a, { cwd: ROOT }), tree); // the tree this tick made, only
   }
 }
