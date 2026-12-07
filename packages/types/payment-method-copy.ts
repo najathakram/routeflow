@@ -75,3 +75,44 @@ export function resolvePaymentMethods(policy: PaymentMethodPolicy = {}): Resolve
   const d = policy.defaultPaymentMethod;
   return { methods, defaultMethod: isSelectable(d) && on.has(d) ? d : null };
 }
+
+/**
+ * The methods an EDIT form lists: the enabled set plus the payment's own stored method when a business has since
+ * switched it off, so opening an old payment never silently re-labels it. Display order; a system method
+ * (Credit note, Advance) is never offered.
+ */
+export function paymentMethodChoices(
+  resolved: ResolvedPaymentMethods,
+  stored?: string | null,
+): SelectablePaymentMethod[] {
+  const keep = isSelectable(stored) ? stored : null;
+  return SELECTABLE_PAYMENT_METHODS.filter((m) => resolved.methods.includes(m) || m === keep);
+}
+
+/** A CHECK's optional details on the staff record forms (the server stores them only for CHECK: payment-check-fields.ts). */
+export interface PaymentCheckFields {
+  checkNumber?: string;
+  bankName?: string;
+  /** YYYY-MM-DD; a post-dated check is allowed. */
+  checkDate?: string;
+}
+
+/**
+ * The check part of a record-payment body: only for CHECK, only non-blank values. When a check number is given it IS
+ * the reference (the server refuses a different one), so `reference` is dropped; spread the result over the body.
+ */
+export function checkBodyFields(
+  method: string,
+  check: PaymentCheckFields | undefined,
+  reference: string | undefined,
+): PaymentCheckFields & { reference?: string } {
+  const t = (v?: string) => v?.trim() || undefined;
+  if (method !== "CHECK") return { reference };
+  const checkNumber = t(check?.checkNumber);
+  return {
+    reference: checkNumber ? undefined : reference,
+    ...(checkNumber ? { checkNumber } : {}),
+    ...(t(check?.bankName) ? { bankName: t(check?.bankName) } : {}),
+    ...(t(check?.checkDate) ? { checkDate: t(check?.checkDate) } : {}),
+  };
+}

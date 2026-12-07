@@ -116,6 +116,10 @@ export interface StandalonePaymentDto<TMethod = string> {
   settledAt?: string | null;
   bankCharges?: number;
   reference?: string;
+  /** W-1474 R4w: a CHECK's details (the server stores them only for CHECK). */
+  checkNumber?: string;
+  bankName?: string;
+  checkDate?: string;
   notes?: string;
   /** DRAFT records the rows without touching invoice statuses. */
   status?: "DRAFT" | "PAID";

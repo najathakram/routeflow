@@ -101,7 +101,12 @@ import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
-import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
+import {
+  CHECK_TRANSITIONS,
+  PAYMENT_NO_LONGER_FITS_COPY,
+  checkBodyFields,
+  withRecordAnyway,
+} from "@routeflow/types";
 import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
@@ -110,14 +115,14 @@ import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
+  type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
   paymentMethodLabel,
   type AnyPaymentMethod,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
+import { PaymentMethodPicker } from "@/components/PaymentMethodPicker";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -384,6 +389,8 @@ interface PaymentFormState {
   settledAt: string;
   reference: string;
   notes: string;
+  /** W-1474 R4w: a CHECK's number, bank and date. */
+  check?: PaymentCheckFields;
 }
 
 const BANK_DATE_LABEL = "Money received in bank";
@@ -478,22 +485,13 @@ function RecordPaymentModal({
     >
       <form id="invoice-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
         <PaymentStatusCheck status={statusCheck} />
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment method</label>
-          <select
-            value={form.method}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, method: e.target.value as PaymentFormState["method"] }))
-            }
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          >
-            {SELECTABLE_PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAYMENT_METHOD_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PaymentMethodPicker
+          method={form.method}
+          onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
+          check={form.check ?? {}}
+          onCheckChange={(check) => setForm((f) => ({ ...f, check }))}
+          applyDefault={!prefill?.method}
+        />
 
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">
@@ -819,22 +817,11 @@ function EditPaymentModal({
       }
     >
       <form id="edit-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment method</label>
-          <select
-            value={form.method}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, method: e.target.value as PaymentFormState["method"] }))
-            }
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          >
-            {SELECTABLE_PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAYMENT_METHOD_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PaymentMethodPicker
+          method={form.method}
+          onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
+          storedMethod={payment?.method}
+        />
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
           <input
@@ -1820,7 +1807,7 @@ export default function InvoiceDetailPage() {
         amount: parseFloat(data.amount),
         paidAt: data.paidAt || undefined,
         settledAt: data.settledAt || undefined,
-        reference: data.reference.trim() || undefined,
+        ...checkBodyFields(data.method, data.check, data.reference.trim() || undefined),
         notes: data.notes.trim() || undefined,
         submitKey: paymentKey,
         ...(recordAnyway ? { recordAnyway: true } : {}),

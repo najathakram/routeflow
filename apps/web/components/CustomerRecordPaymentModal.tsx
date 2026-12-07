@@ -32,13 +32,10 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
-import { staffMay } from "@routeflow/types";
+import { staffMay, checkBodyFields } from "@routeflow/types";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
-import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
-  type SelectablePaymentMethod,
-} from "@/lib/payment-methods";
+import { type PaymentCheckFields, type SelectablePaymentMethod } from "@/lib/payment-methods";
+import { PaymentMethodPicker } from "@/components/PaymentMethodPicker";
 
 const fieldCls =
   "w-full rounded-lg border border-surface-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500";
@@ -112,6 +109,7 @@ export function CustomerRecordPaymentModal({
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
   const [settledAt, setSettledAt] = React.useState("");
   const [method, setMethod] = React.useState<SelectablePaymentMethod>("CASH");
+  const [check, setCheck] = React.useState<PaymentCheckFields>({});
   const [reference, setReference] = React.useState("");
   const [notes, setNotes] = React.useState("");
   const [file, setFile] = React.useState<File | null>(null);
@@ -159,7 +157,7 @@ export function CustomerRecordPaymentModal({
       paidAt,
       settledAt: settledAt || undefined,
       bankCharges: bankCharges ? parseFloat(bankCharges) : undefined,
-      reference: reference || undefined,
+      ...checkBodyFields(method, check, reference || undefined),
       notes: notes || undefined,
       status,
       ...(recordAnyway ? { recordAnyway: true } : {}),
@@ -280,20 +278,13 @@ export function CustomerRecordPaymentModal({
               />
               <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
             </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Payment method *</label>
-              <select
-                value={method}
-                onChange={(e) => setMethod(e.target.value as SelectablePaymentMethod)}
-                className={fieldCls}
-              >
-                {SELECTABLE_PAYMENT_METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {PAYMENT_METHOD_LABELS[m]}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <PaymentMethodPicker
+              method={method}
+              onMethodChange={setMethod}
+              check={check}
+              onCheckChange={setCheck}
+              applyDefault
+            />
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
               <input
