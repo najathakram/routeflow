@@ -3,7 +3,7 @@
  * hideDueTerms (the PDF's Due Date and Terms lines) and showPaymentInstructions (the How to pay block, only while
  * `howToPayApplies`). With none of them set an invoice prints exactly as before.
  */
-let mockCapturedInvoice: Record<string, any> | null = null;
+let mockCapturedInvoice = null as Record<string, any> | null; // `as` stops TS narrowing it to null inside render()
 
 jest.mock("@react-pdf/renderer", () => ({
   ...jest.requireActual("@react-pdf/renderer"),
