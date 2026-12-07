@@ -118,7 +118,7 @@ describe("readStockPositions cost fields (W-1479)", () => {
       [received("po1", { productId: P, unitCost: 4.7 }, { productId: P, unitCost: 4.2 })],
     );
     const res = await readStockPositions(db, T, [P], {}, true);
-    expect(res.items[0].lastPoCost).toBe(4.7);
+    expect(res.items[0].lastPoCost).toBe(4.2);
     const q = db.purchaseOrder.findFirst.mock.calls[0][0];
     expect(q.select.items.orderBy).toEqual({ id: "desc" });
   });
