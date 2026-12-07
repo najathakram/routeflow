@@ -49,6 +49,7 @@ import { RequirePermission, PermissionBase } from "../auth/permissions/permissio
 import {
   ACCOUNT_BALANCE_MODE_KEY,
   INVOICE_LAYOUT_KEYS,
+  INVOICE_TEXT_KEYS,
   readInvoiceLayout,
 } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
@@ -811,6 +812,9 @@ export class SettingsController {
       // SA-1197: the account block, absent = off (the same parse: only "true" turns it on).
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
+      hideDueTerms: layout.hideDueTerms, // W-1486
+      showPaymentInstructions: layout.showPaymentInstructions,
+      footerText: layout.footerText,
       // WP-D1: absent/unset -> null (no tenant deposit default). Row 652: the web clears the field by sending 0, so a
       // stored "0" is also "no tenant default" (every reader treats it as no deposit; the form shows both as blank).
       depositDefaultPercent:
@@ -852,6 +856,18 @@ export class SettingsController {
     }
     if (dto.showAccountBalance !== undefined) {
       await this.svc.set(INVOICE_LAYOUT_KEYS.showAccountBalance, String(dto.showAccountBalance));
+    }
+    if (dto.hideDueTerms !== undefined) {
+      await this.svc.set(INVOICE_LAYOUT_KEYS.hideDueTerms, String(dto.hideDueTerms));
+    }
+    if (dto.showPaymentInstructions !== undefined) {
+      await this.svc.set(
+        INVOICE_LAYOUT_KEYS.showPaymentInstructions,
+        String(dto.showPaymentInstructions),
+      );
+    }
+    if (dto.footerText !== undefined) {
+      await this.svc.set(INVOICE_TEXT_KEYS.footerText, dto.footerText.trim());
     }
     if (dto.accountBalanceMode !== undefined) {
       await this.svc.set(ACCOUNT_BALANCE_MODE_KEY, dto.accountBalanceMode); // IF-4b

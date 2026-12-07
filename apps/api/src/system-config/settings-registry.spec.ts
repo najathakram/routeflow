@@ -44,7 +44,11 @@ import {
   SYSTEM_CONFIG_ENABLED,
   SYSTEM_CONFIG_GOVERNING_ADDRESS,
 } from "../selling-restrictions/selling-restrictions.service";
-import { ACCOUNT_BALANCE_MODE_KEY, INVOICE_LAYOUT_KEYS } from "../invoices/invoice-layout";
+import {
+  ACCOUNT_BALANCE_MODE_KEY,
+  INVOICE_LAYOUT_KEYS,
+  INVOICE_TEXT_KEYS,
+} from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY } from "./list-page-size";
 import { INVOICE_START_MODE_CONFIG_KEY } from "./invoice-start-mode";
 
@@ -514,6 +518,9 @@ describe("settings registry — structural source scan of every SystemConfig wri
       INVOICE_CC_AUTOMATIC_CONFIG_KEY: [INVOICE_CC_AUTOMATIC_CONFIG_KEY],
       "INVOICE_LAYOUT_KEYS.hideBalanceDue": [INVOICE_LAYOUT_KEYS.hideBalanceDue],
       "INVOICE_LAYOUT_KEYS.showAccountBalance": [INVOICE_LAYOUT_KEYS.showAccountBalance],
+      "INVOICE_LAYOUT_KEYS.hideDueTerms": [INVOICE_LAYOUT_KEYS.hideDueTerms], // W-1486
+      "INVOICE_LAYOUT_KEYS.showPaymentInstructions": [INVOICE_LAYOUT_KEYS.showPaymentInstructions],
+      "INVOICE_TEXT_KEYS.footerText": [INVOICE_TEXT_KEYS.footerText],
       // IF-4b: how the account block reads
       ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
       // IF-9b: the business default rows per page

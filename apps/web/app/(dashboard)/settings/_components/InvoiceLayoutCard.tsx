@@ -25,7 +25,10 @@ type LayoutKey =
   | "hidePerPiece"
   | "hideAmountPaid"
   | "hideBalanceDue"
-  | "showAccountBalance";
+  | "showAccountBalance"
+  | "hideDueTerms"
+  | "showPaymentInstructions"
+  | "footerText";
 type LayoutSettings = Pick<InvoiceSettings, LayoutKey | "accountBalanceMode">;
 
 interface MutateOptions {
@@ -47,7 +50,10 @@ interface Props {
 // that turns grouping on.
 const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
   (s) =>
-    (s.control.kind === "locked" || s.control.kind === "switch" || s.control.kind === "link") &&
+    (s.control.kind === "locked" ||
+      s.control.kind === "switch" ||
+      s.control.kind === "link" ||
+      (s.control.kind === "text" && s.control.store === "invoice")) && // W-1486: the footer text
     s.id !== "hideSectionSubtotals",
 );
 
@@ -200,6 +206,21 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                           className="h-4 w-4 rounded border-surface-border"
                         />
                       </label>
+                    ) : c.kind === "text" ? (
+                      <div className="w-full space-y-1">
+                        <textarea
+                          aria-label={label}
+                          value={String(draft[c.field] ?? "")}
+                          onChange={(e) => setEdits({ ...edits, [c.field]: e.target.value })}
+                          maxLength={c.max}
+                          rows={2}
+                          disabled={disabled}
+                          className="w-full rounded border border-surface-border p-2 text-sm"
+                        />
+                        <p className="text-xs text-navy/60">
+                          {String(draft[c.field] ?? "").length} / {c.max}
+                        </p>
+                      </div>
                     ) : null}
                   </div>
                   {sec.id === "showAccountBalance" ? creditRow : null}

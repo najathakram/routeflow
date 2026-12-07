@@ -20,6 +20,7 @@ import {
 } from "./invoice-pdf-item";
 import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicates";
 import { pdfTermsView } from "./invoice-pdf-terms";
+import type { HowToPayRow } from "../system-config/how-to-pay";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { planPdfSections } from "./invoice-pdf-sections";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
@@ -93,6 +94,12 @@ export interface InvoicePdfData {
   /** R6a: the tenant's Paid / Balance Due switches (absent = shown); see pdfTotalsVisibility. */
   hideAmountPaid?: boolean;
   hideBalanceDue?: boolean;
+  /** W-1486: true leaves the Due Date and Terms lines off (a paid-at-sale invoice has none either way). */
+  hideDueTerms?: boolean;
+  /** W-1486: plain text for the footer; absent or empty prints nothing. */
+  footerText?: string | null;
+  /** W-1486: the How to pay rows, handed in only when the switch is on and howToPayApplies. */
+  howToPay?: HowToPayRow[];
   /** SA-1197: the server's account rows (accountBlockRows), printed as given under Balance Due; absent = none. */
   accountRows?: InvoiceAccountRow[];
   /** Tenant's "hide original/pre-promo price" setting (F03/R9) — same source as
@@ -248,6 +255,15 @@ function darken(hex: string, factor = 0.55): string {
   const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * factor));
   const toHex = (v: number) => v.toString(16).padStart(2, "0");
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+// W-1486: loaded only when an invoice has rows to print, so the template's own spec loaders (which compile this file
+// alone and cannot resolve a .tsx neighbour) are untouched. The block itself is the one shared PdfHowToPay.
+function HowToPay(props: { rows: HowToPayRow[]; color: string }) {
+  const mod: typeof import("../common/pdf-how-to-pay") =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../common/pdf-how-to-pay");
+  return mod.PdfHowToPay(props);
 }
 
 function buildStyles(primary: string, navy: string) {
@@ -671,10 +687,10 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
             <View style={{ flex: 1, alignItems: "flex-end" }}>
               <Text style={styles.billLabel}>Invoice Details</Text>
               <Text style={styles.billSub}>Invoice Date: {fmtDate(invoice.issueDate)}</Text>
-              {terms.showDueAndTerms && invoice.dueDate ? (
+              {terms.showDueAndTerms && !invoice.hideDueTerms && invoice.dueDate ? (
                 <Text style={styles.billSub}>Due Date: {fmtDate(invoice.dueDate)}</Text>
               ) : null}
-              {terms.showDueAndTerms && invoice.paymentTermsLabel ? (
+              {terms.showDueAndTerms && !invoice.hideDueTerms && invoice.paymentTermsLabel ? (
                 <Text style={styles.billSub}>Terms: {invoice.paymentTermsLabel}</Text>
               ) : null}
               {show.paidDate && invoice.paidAt ? (
@@ -1109,7 +1125,14 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
           </View>
         ) : null}
 
+        {invoice.howToPay?.length ? <HowToPay rows={invoice.howToPay} color={navy} /> : null}
+
         {/* Footer */}
+        {invoice.footerText?.trim() ? (
+          <View style={{ position: "absolute", bottom: 38, left: 44, right: 44 }} fixed>
+            <Text style={styles.footerText}>{invoice.footerText.trim()}</Text>
+          </View>
+        ) : null}
         <View style={styles.footer} fixed>
           <Text style={styles.footerText}>
             {hasTenant

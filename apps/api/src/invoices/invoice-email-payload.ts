@@ -67,6 +67,8 @@ export function buildInvoiceEmailPayload(
     hidePerPiece?: boolean;
     hideAmountPaid?: boolean; // R6a: the invoice email only; the reminder keeps both lines
     hideBalanceDue?: boolean;
+    /** W-1486: the tenant's footer text (plain), printed at the end of the invoice email. */
+    footerText?: string;
     /** W-1485: the PDF's hideSectionSubtotals, so the body never prints subtotals the attached PDF hides. */
     hideSectionSubtotals?: boolean;
     /** SA-1197 C4: the send's one account read (the same object the PDF got); absent = nothing to print. */
@@ -116,6 +118,7 @@ export function buildInvoiceEmailPayload(
     hideSectionSubtotals: !!ctx.hideSectionSubtotals,
     hideAmountPaid: !!ctx.hideAmountPaid,
     hideBalanceDue: !!ctx.hideBalanceDue,
+    footerText: ctx.footerText ?? "",
     // Deposit schedule (display-only): derive with the same read-time math the detail endpoint uses; null when the
     // invoice carries no deposit.
     depositAmount: computeDepositFields(inv, 0, new Date().toISOString().slice(0, 10))

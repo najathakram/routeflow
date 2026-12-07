@@ -1,4 +1,14 @@
-import { IsOptional, IsString, IsBoolean, IsIn, IsNumber, Min, Max } from "class-validator";
+import {
+  IsOptional,
+  IsString,
+  IsBoolean,
+  IsIn,
+  IsNumber,
+  Min,
+  Max,
+  MaxLength,
+} from "class-validator";
+import { INVOICE_FOOTER_TEXT_MAX } from "../../invoices/invoice-layout";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
@@ -51,6 +61,23 @@ export class UpdateInvoiceSettingsDto {
   @IsOptional()
   @IsBoolean()
   showAccountBalance?: boolean;
+
+  // W-1486: SystemConfig `invoice.hideDueTerms`. When true the invoice PDF leaves the Due Date and Terms lines off. Absent = shown.
+  @IsOptional()
+  @IsBoolean()
+  hideDueTerms?: boolean;
+
+  // W-1486: SystemConfig `invoice.showPaymentInstructions`. When true an invoice that still asks for payment prints the
+  // How to pay block (the remittance tab) on its PDF. Absent = off, as before.
+  @IsOptional()
+  @IsBoolean()
+  showPaymentInstructions?: boolean;
+
+  // W-1486: SystemConfig `invoice.footerText`. Plain text printed in the PDF footer and at the end of the invoice email; "" clears it.
+  @IsOptional()
+  @IsString()
+  @MaxLength(INVOICE_FOOTER_TEXT_MAX)
+  footerText?: string;
 
   // IF-4b: SystemConfig `invoice.accountBalanceMode`. `owed` (default) prints the other unpaid invoices and the open balance;
   // `account` prints the statement's own figures, credit available and balance after credit included.

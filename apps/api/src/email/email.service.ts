@@ -1229,6 +1229,8 @@ export class EmailService {
      * Terms (the caller decides with `isPaidAtSale`, the rule the invoice page follows). Absent/false = both show.
      */
     hideTerms?: boolean;
+    /** W-1486: the tenant's `invoice.footerText`, plain text closing the invoice email (escaped); absent or blank = nothing. */
+    footerText?: string;
     /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
     depositAmount?: number | null;
     depositDueDate?: string | null;
@@ -2166,6 +2168,8 @@ export class EmailService {
       accountRows?: InvoiceAccountRow[];
       /** Row 401: no Due Date / Terms rows for a paid-at-sale counter invoice — see sendInvoice's doc. */
       hideTerms?: boolean;
+      /** W-1486: see sendInvoice's doc. */
+      footerText?: string;
       /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
       depositAmount?: number | null;
       depositDueDate?: string | null;
@@ -2269,6 +2273,7 @@ export class EmailService {
     // R6a: a switch drops its line only (never a figure); a reminder exists to ask for the balance, so it ignores both.
     const dropPaid = !!params.hideAmountPaid && !params.isReminder;
     const dropBalance = !!params.hideBalanceDue && !params.isReminder;
+    const footerText = params.isReminder ? "" : (params.footerText ?? "").trim(); // W-1486: the invoice email only
     const amountPaidRow =
       !dropPaid && params.totalPaid != null && params.totalPaid > 0
         ? `<tr>
@@ -2402,7 +2407,11 @@ export class EmailService {
 
           <p style="margin:24px 0 0;font-size:14px;color:#6b7280;">
             If you have any questions about this invoice, please don't hesitate to contact us.
-          </p>`;
+          </p>${
+            footerText
+              ? `<p style="margin:16px 0 0;font-size:13px;color:#6b7280;white-space:pre-line;">${escapeHtml(footerText)}</p>`
+              : ""
+          }`;
 
     // Plain-text alternative — built from the same figures, not derived from the HTML
     // above, so a tag-stripping approximation can never silently drop a dollar figure.
@@ -2473,6 +2482,7 @@ export class EmailService {
     bodyText.push(
       "If you have any questions about this invoice, please don't hesitate to contact us.",
     );
+    if (footerText) bodyText.push(footerText);
 
     return renderBrandedEmail({
       look,

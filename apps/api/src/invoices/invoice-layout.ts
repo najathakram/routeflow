@@ -12,7 +12,14 @@ export const INVOICE_LAYOUT_KEYS = {
   hideAmountPaid: "invoice.hideAmountPaid",
   hideBalanceDue: "invoice.hideBalanceDue",
   showAccountBalance: "invoice.showAccountBalance",
+  hideDueTerms: "invoice.hideDueTerms", // W-1486: the PDF's Due Date and Terms lines
+  showPaymentInstructions: "invoice.showPaymentInstructions", // W-1486: the How to pay block; absent = off
 } as const;
+
+/** W-1486: the invoice-store text settings (plain text, `PATCH /settings/invoice`). Not switches, so not in the keys above. */
+export const INVOICE_TEXT_KEYS = { footerText: "invoice.footerText" } as const;
+/** The footer text's limit: the Customer notes / Terms limit (INVOICE_TEMPLATE_TEXT_MAX in packages/types, 5000) is too long for a footer line. */
+export const INVOICE_FOOTER_TEXT_MAX = 500;
 
 /**
  * W-1485 / SA-1308: the business switch for "group invoice lines by category". It is NOT a layout switch: it is read once, when an
@@ -32,6 +39,8 @@ export type AccountBalanceMode = "owed" | "account";
 
 export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean } & {
   accountBalanceMode: AccountBalanceMode;
+  /** W-1486: trimmed; "" = nothing printed. */
+  footerText: string;
 };
 
 export function parseInvoiceLayout(
@@ -46,6 +55,9 @@ export function parseInvoiceLayout(
     hideAmountPaid: on("hideAmountPaid"),
     hideBalanceDue: on("hideBalanceDue"),
     showAccountBalance: on("showAccountBalance"),
+    hideDueTerms: on("hideDueTerms"),
+    showPaymentInstructions: on("showPaymentInstructions"),
+    footerText: (raw[INVOICE_TEXT_KEYS.footerText] ?? "").trim(),
     accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
   };
 }
