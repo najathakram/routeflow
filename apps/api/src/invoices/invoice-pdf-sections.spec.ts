@@ -95,7 +95,7 @@ const MASTER_UNGROUPED = [
   "RouteFlow",
   "INVOICE",
   "INV-1",
-  "SENT",
+  "Sent",
   "Bill To",
   "Acme Foods",
   "Invoice Details",
