@@ -74,6 +74,12 @@ export interface CreditItem {
 export interface AvailableCredit {
   /** Unused remainder of open credit notes. */
   notes: number;
+  /**
+   * W-1473 PR-A: `notes` split by origin, staff tile only (the buyer wire strips both). Return credit: notes a return
+   * minted (a `Return.creditNoteId` points at them). Other adjustments: every other note. They always sum to `notes`.
+   */
+  noteReturnCredit: number;
+  noteOtherAdjustments: number;
   /** Advance payment balances. */
   advances: number;
   /**
@@ -108,6 +114,8 @@ export function sumAvailableCredit(input: {
    * Summed apart as amount - liveUsed, never into `total`.
    */
   frozen?: ReadonlyArray<{ amount: unknown; liveUsed: unknown }>;
+  /** W-1473 PR-A: ids of the notes a return minted (`Return.creditNoteId`); a note not in it is an other adjustment. */
+  returnNoteIds?: ReadonlySet<string>;
   now: Date;
 }): AvailableCredit {
   const spendable = input.advances.filter((a) =>
@@ -119,6 +127,15 @@ export function sumAvailableCredit(input: {
   const notes = roundMoney(
     input.notes.reduce((sum, n) => sum + creditNoteRemaining(n, input.now), 0),
   );
+  const noteReturnCredit = roundMoney(
+    input.notes.reduce(
+      (sum, n: any) =>
+        sum + (input.returnNoteIds?.has(String(n.id)) ? creditNoteRemaining(n, input.now) : 0),
+      0,
+    ),
+  );
+  // The other bucket is notes minus the return part in cents, so the two always add to `notes` exactly.
+  const noteOtherAdjustments = roundMoney(notes - noteReturnCredit);
   const advances = roundMoney(spendable.reduce((sum, a) => sum + advanceRemaining(a), 0));
   const advancesFromOverpayment = roundMoney(
     spendable.reduce((sum, a) => sum + (a.sourcePaymentId ? advanceRemaining(a) : 0), 0),
@@ -151,6 +168,8 @@ export function sumAvailableCredit(input: {
     .sort((x, y) => y.date.getTime() - x.date.getTime());
   return {
     notes,
+    noteReturnCredit,
+    noteOtherAdjustments,
     advances,
     advancesFromOverpayment,
     advancesPrepaid,
@@ -168,6 +187,8 @@ export interface AvailableCreditDb {
     findMany: (args: any) => Promise<any[]>;
     findFirst: (args: any) => Promise<any>;
   };
+  /** W-1473 PR-A: which notes a return minted. Optional so a narrower test double still loads; a real client has it. */
+  return?: { findMany: (args: any) => Promise<any[]> };
 }
 
 /**
@@ -300,7 +321,16 @@ export async function loadAvailableCredit(
   for (const u of liveUses)
     usedBy.set(u.advancePaymentId, (usedBy.get(u.advancePaymentId) ?? 0) + Number(u.amount));
   const frozen = frozenRows.map((a) => ({ amount: a.amount, liveUsed: usedBy.get(a.id) ?? 0 }));
-  return sumAvailableCredit({ notes, advances, sourceStatuses, frozen, now });
+  // W-1473 PR-A: the notes a return minted (one tenant-scoped read, only when there are notes).
+  const returnRows: Array<{ creditNoteId: string | null }> =
+    notes.length > 0 && db.return
+      ? await db.return.findMany({
+          where: { customerId, creditNoteId: { in: notes.map((n: any) => n.id) } },
+          select: { creditNoteId: true },
+        })
+      : [];
+  const returnNoteIds = new Set(returnRows.map((r) => r.creditNoteId).filter(Boolean) as string[]);
+  return sumAvailableCredit({ notes, advances, sourceStatuses, frozen, returnNoteIds, now });
 }
 
 function groupByCustomer<T extends { customerId: string }>(

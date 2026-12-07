@@ -293,6 +293,10 @@ export interface CustomerStatement {
   creditTotal?: number;
   /** W-1473 C5, operator statement only: `advanceBalance` split by origin, summed by the server, never here.
    *  Kept from overpayments (advances from a payment's excess) and paid in advance (all other advances). */
+  /** W-1473 PR-A, operator statement only: `availableCredit` (notes) split into credit from returns and every other
+   *  note (adjustments), summed by the server, never here. */
+  noteReturnCredit?: number;
+  noteOtherAdjustments?: number;
   advancesFromOverpayment?: number;
   advancesPrepaid?: number;
   /** W-1473 C5 (ruling B), operator statement only: reversed advances whose source check bounced. Not credit: never
