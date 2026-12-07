@@ -166,7 +166,7 @@ export async function assertCreateOrderDateOpen(
  * and (IF-1S.7 7b) the invoice-first draft's origin marker, whatever its date. The marker rides here because create()'s
  * source file is at its size ratchet.
  */
-export async function recordOrderDated(
+export async function recordOrderDatedAndOrigin(
   tx: { auditLog: { create(args: any): Promise<unknown> } },
   user: DatedUser,
   created: { id: string; createdAt: Date; orderNumber: unknown; registerKey?: string | null },

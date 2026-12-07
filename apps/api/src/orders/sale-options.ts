@@ -93,11 +93,19 @@ export function assertDraftNotDelivered(isDraft: boolean | undefined, deliveredN
     });
 }
 
-/** The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first). */
-export function oldestFirst<T extends { createdAt?: Date | string | null }>(
+/**
+ * The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first); two
+ * made at the same instant (a split sale writes its siblings together) keep the lower id first, so "the oldest" is one row
+ * whatever order the database returned them in.
+ */
+export function oldestFirst<T extends { createdAt?: Date | string | null; id?: string }>(
   invoices: readonly T[],
 ): T[] {
-  return [...invoices].sort((a, b) => +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0));
+  return [...invoices].sort(
+    (a, b) =>
+      +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0) ||
+      (a.id ?? "").localeCompare(b.id ?? ""),
+  );
 }
 
 /**

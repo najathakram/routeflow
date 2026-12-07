@@ -40,13 +40,20 @@ function fake(
     calls.push("send");
     return { id, status: "SENT" };
   });
+  // honours the where's `status: { notIn }` like the database does: a dead row is dropped only by the query
+  const invoiceFindMany = jest.fn(async (args?: { where?: { status?: { notIn?: string[] } } }) =>
+    (opts.own ?? []).filter(
+      (r) => !args?.where?.status?.notIn?.includes(String(r.status ?? "DRAFT")),
+    ),
+  );
   const orders = {
+    invoiceFindMany,
     featureConfig: { getEffectiveMode: async () => (opts.led === false ? "off" : "on") },
     prisma: {
       getTenantId: () => "t1",
       forTenant: () => ({
         order: { findFirst: jest.fn(async () => order) },
-        invoice: { findMany: jest.fn(async () => opts.own ?? []) },
+        invoice: { findMany: invoiceFindMany },
       }),
     },
     createSale: jest.fn(async (dto: unknown, _user?: unknown, _sale?: unknown) => {
@@ -57,6 +64,9 @@ function fake(
       calls.push("promote");
     }),
     invoicesService: {
+      update: jest.fn(async (_id: string, _dto: unknown, _user?: unknown) => {
+        calls.push("restamp");
+      }),
       createInvoiceFromOrder: jest.fn(async () => {
         calls.push("invoice");
         return [{ id: "inv-1", status: opts.invoiceStatus ?? "DRAFT", createdAt: new Date(1) }];
@@ -236,6 +246,162 @@ describe("finalizeInvoiceFirstSale", () => {
       const o = fake();
       await finalizeInvoiceFirstSale(o as never, user, "k1");
       expect(termsOf(o)).toBeUndefined();
+    });
+  });
+
+  describe("the draft's own invoices at finalize (W-1806: one clock, restamped before the send)", () => {
+    const FAKE = ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"];
+    const clockAt = (iso: string) => jest.useFakeTimers({ now: new Date(iso), doNotFake: FAKE });
+    const saved = new Date("2026-12-07T00:00:00Z"); // the day the draft was saved: its invoice was issued on it
+    const draft = (extra: Record<string, unknown> = {}) => ({
+      id: "inv-1",
+      status: "DRAFT",
+      issueDate: saved,
+      dueDate: new Date("2026-12-22T00:00:00Z"), // Net 15 from the saved day
+      paymentTermsLabel: "Net 15",
+      createdAt: new Date(1),
+      updatedAt: new Date("2026-12-07T10:00:00Z"),
+      ...extra,
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it("saved on D, finalized on D+20, Net 15: issued D+20 and due D+35, restamped BEFORE the send", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({ own: [draft()] });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(o.invoicesService.update).toHaveBeenCalledTimes(1);
+      expect(o.invoicesService.update).toHaveBeenCalledWith(
+        "inv-1",
+        {
+          issueDate: "2026-12-27",
+          dueDate: "2027-01-11",
+          expectedUpdatedAt: "2026-12-07T10:00:00.000Z",
+        },
+        user,
+      );
+      expect(calls).toEqual(["promote", "deliver", "restamp", "invoice", "send"]);
+    });
+
+    it("a backdated draft counts from its order date, whatever day it is finalized", async () => {
+      clockAt("2026-12-07T15:00:00Z");
+      const o = fake({
+        orderDate: new Date("2026-11-20T00:00:00Z"),
+        own: [draft({ issueDate: new Date("2026-12-01T00:00:00Z") })],
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(o.invoicesService.update).toHaveBeenCalledWith(
+        "inv-1",
+        expect.objectContaining({ issueDate: "2026-11-20", dueDate: "2026-12-05" }),
+        user,
+      );
+    });
+
+    it("an invoice already on the right dates is not written again", async () => {
+      clockAt("2026-12-07T15:00:00Z");
+      const o = fake({ own: [draft()] });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(o.invoicesService.update).not.toHaveBeenCalled();
+    });
+
+    it("a due date the clerk typed (no label) is kept as typed; only the issue date moves", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({
+        own: [draft({ paymentTermsLabel: null, dueDate: new Date("2027-02-01T00:00:00Z") })],
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(o.invoicesService.update).toHaveBeenCalledWith(
+        "inv-1",
+        expect.objectContaining({ issueDate: "2026-12-27", dueDate: "2027-02-01" }),
+        user,
+      );
+    });
+
+    it("a deposit due on the old issue day moves with it", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({ own: [draft({ depositDueDate: saved })] });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(o.invoicesService.update).toHaveBeenCalledWith(
+        "inv-1",
+        expect.objectContaining({ depositDueDate: "2026-12-27" }),
+        user,
+      );
+    });
+
+    it("only a DRAFT is restamped: a sent invoice keeps the dates it went out with", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({ own: [draft({ status: "SENT" })], invoiceStatus: "SENT" });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect(o.invoicesService.update).not.toHaveBeenCalled();
+    });
+
+    it("a VOID or WRITTEN_OFF invoice is neither restamped nor the terms source (the query drops it)", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const o = fake({
+        own: [
+          draft({
+            id: "dead",
+            status: "VOID",
+            paymentTermsLabel: "Net 60",
+            createdAt: new Date(1),
+          }),
+          draft({ id: "gone", status: "WRITTEN_OFF", paymentTermsLabel: "Net 7" }),
+          draft({ id: "live", createdAt: new Date(2) }),
+        ],
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      // the replay guard reads every row first (it must see an all-void sale); the terms read is the last call
+      const reads = o.invoiceFindMany.mock.calls;
+      const where = reads[reads.length - 1]?.[0]?.where;
+      expect(where).toEqual({ orderId: "o1", status: { notIn: ["VOID", "WRITTEN_OFF"] } });
+      expect((o.invoicesService.update as jest.Mock).mock.calls.map((c) => c[0])).toEqual(["live"]);
+      expect((o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[])[2]).toEqual(
+        expect.objectContaining({ paymentTermsLabel: "Net 15", dueDate: "2027-01-11" }),
+      );
+    });
+
+    it("equal createdAt: the lower id is the terms source", async () => {
+      clockAt("2026-12-27T15:00:00Z");
+      const same = new Date(5);
+      const o = fake({
+        own: [
+          draft({ id: "b", paymentTermsLabel: "Net 60", createdAt: same }),
+          draft({ id: "a", paymentTermsLabel: "Net 7", createdAt: same }),
+        ],
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect((o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[])[2]).toEqual(
+        expect.objectContaining({ paymentTermsLabel: "Net 7", dueDate: "2027-01-03" }),
+      );
+    });
+
+    it("a cancelled draft is 409 COUNTER_SALE_VOIDED and nothing is written", async () => {
+      const o = fake({ status: "CANCELLED", own: [draft()] });
+      await expect(finalizeInvoiceFirstSale(o as never, user, "k1")).rejects.toMatchObject({
+        status: 409,
+        response: { code: "COUNTER_SALE_VOIDED" },
+      });
+      expect(calls).toEqual([]);
+      expect(o.invoicesService.update).not.toHaveBeenCalled();
+    });
+
+    it("one clock: finalize reads the time once; the stamp, the invoice build and the issue day all use that instant even when the promote runs past midnight", async () => {
+      // 23:59:59.9 in New York on 7 Dec (04:59:59.9Z on the 8th); the promote takes 200 ms, so a second read is already 8 Dec
+      clockAt("2026-12-08T04:59:59.900Z");
+      (tenantTimeZone as jest.Mock).mockResolvedValueOnce("America/New_York");
+      const o = fake({ own: [draft({ issueDate: new Date("2026-12-01T00:00:00Z") })] });
+      o.changeStatus.mockImplementation(async () => {
+        calls.push("promote");
+        jest.setSystemTime(new Date("2026-12-08T05:00:00.100Z"));
+      });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      const t0 = new Date("2026-12-08T04:59:59.900Z");
+      expect((markSaleDelivered as jest.Mock).mock.calls[0][2]).toEqual(t0);
+      expect((o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[])[3]).toEqual(t0);
+      expect(o.invoicesService.update).toHaveBeenCalledWith(
+        "inv-1",
+        expect.objectContaining({ issueDate: "2026-12-07", dueDate: "2026-12-22" }),
+        user,
+      );
     });
   });
 

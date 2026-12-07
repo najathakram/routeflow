@@ -14,7 +14,8 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-
 import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
 import type { OrdersService } from "./orders.service";
-import { draftTermsOverrides } from "./invoice-first-terms";
+import { DEAD_INVOICE_STATUSES } from "./counter-sale/counter-sale-today";
+import { draftTermsOverrides, restampPatch } from "./invoice-first-terms";
 import { oldestFirst } from "./sale-options";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
 
@@ -106,6 +107,7 @@ export async function finalizeInvoiceFirstSale(
       select: { id: true, status: true, orderDate: true },
     });
     if (!order) throw new NotFoundException("No sale was saved under this key");
+    const now = new Date(); // W-1806: the ONE clock of this finalize: the delivery stamp, the issue day and the invoice build read it
     await assertSaleReplayable(db, order); // voided / moved on: the coded conflicts; a DRAFT is unfinished, not changed
     if (order.status === OrderStatus.DRAFT)
       await orders.changeStatus(
@@ -115,17 +117,35 @@ export async function finalizeInvoiceFirstSale(
         { silent: true }, // the draft's customer is told by the invoice, not by an order-confirmed push
       );
     if (order.status !== OrderStatus.DELIVERED)
-      await markSaleDelivered(orders.prisma, order.id, new Date(), OrderStatus.PENDING); // a cancel since the promote wins
-    // An invoice built here takes the draft's own terms, its Net N counted from the day createInvoiceFromOrder issues it on
-    // (the order date of a backdated draft, else the tenant's today): fix 3, R-2413/R-2414.
-    const own = await db.invoice.findMany({
-      where: { orderId: order.id },
-      select: { terms: true, paymentTermsLabel: true, dueDate: true, createdAt: true },
-    });
+      await markSaleDelivered(orders.prisma, order.id, now, OrderStatus.PENDING); // a cancel since the promote wins
+    // The draft's own LIVE invoices (a VOID / WRITTEN_OFF one neither gives terms nor is restamped): an invoice built here
+    // takes the oldest one's terms, and a still-DRAFT one is restamped, both counted from the day createInvoiceFromOrder
+    // issues on (the order date of a backdated draft, else the tenant's today): fix 3 and W-1806, R-2413/R-2414.
+    const own = oldestFirst(
+      await db.invoice.findMany({
+        where: { orderId: order.id, status: { notIn: DEAD_INVOICE_STATUSES } },
+        select: {
+          id: true,
+          status: true,
+          terms: true,
+          paymentTermsLabel: true,
+          issueDate: true,
+          dueDate: true,
+          depositDueDate: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+    );
     const issueDay = orderInvoiceIssueDate(
       order.orderDate,
       await tenantTimeZone(orders.prisma, { tenantId }),
+      now,
     );
+    for (const row of own) {
+      const patch = restampPatch(row, issueDay); // a draft saved days ago must not go out dated the day it was saved
+      if (patch) await orders.invoicesService.update(row.id, patch, user);
+    }
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
       // returns the existing ones; builds one a crash left out
@@ -133,6 +153,7 @@ export async function finalizeInvoiceFirstSale(
         order.id,
         undefined,
         draftTermsOverrides(own, issueDay),
+        now,
       ),
     );
     let primary: unknown = null;

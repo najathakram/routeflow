@@ -24,6 +24,17 @@ describe("draftTermsOverrides", () => {
     ).toEqual({ terms: "Draft T&C", paymentTermsLabel: "Net 15", dueDate: "2026-12-21" });
   });
 
+  it("equal createdAt: the lower id is the OLDEST, whatever order the rows came in", () => {
+    const createdAt = new Date(5);
+    const rows = [
+      { id: "b", paymentTermsLabel: "Net 60", createdAt },
+      { id: "a", paymentTermsLabel: "Net 15", createdAt },
+    ];
+    const want = { paymentTermsLabel: "Net 15", dueDate: "2026-12-21" };
+    expect(draftTermsOverrides(rows, issueDay)).toEqual(want);
+    expect(draftTermsOverrides([...rows].reverse(), issueDay)).toEqual(want);
+  });
+
   it("a due date typed with no label is kept as typed (no term drove it)", () => {
     expect(draftTermsOverrides([{ dueDate: new Date("2026-12-30T00:00:00Z") }], issueDay)).toEqual({
       dueDate: "2026-12-30",

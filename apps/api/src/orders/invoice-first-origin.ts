@@ -6,7 +6,7 @@ type MarkerOptions = { invoiceFirstDraft?: boolean };
 /**
  * IF-1S.7 7b fix 1, the marker WRITE: ONE `order.invoice-first-draft` audit row for an order that begins as an invoice-first
  * draft. It runs inside create()'s OWN transaction (orders.service.ts, the `tenantTransaction` callback that writes the order:
- * `od.recordOrderDated(tx, ...)` calls it with that `tx`), so the order and its origin marker commit or roll back together;
+ * `od.recordOrderDatedAndOrigin(tx, ...)` calls it with that `tx`), so the order and its origin marker commit or roll back together;
  * a draft with no marker cannot exist. Nothing is written for any other order. The finalize reads this row and nothing else
  * to know a keyed order began as a draft (the reader ships with the finalize door).
  */
