@@ -13,7 +13,14 @@ import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
 import { runRecord, allowCarry } from "./record.mjs";
 import { mergeCommit } from "./merge-ref.mjs";
-import { must, runnerResult, removeTree, treePathFor, pruneArgs } from "./run-next-steps.mjs";
+import {
+  must,
+  runnerResult,
+  removeTree,
+  treePathFor,
+  pruneArgs,
+  serialBuildCommands,
+} from "./run-next-steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -182,7 +189,13 @@ ${t}`)
       { head, slug, baseUrl, rows, outDir },
       {
         install: () => {},
-        up: () => must(sh("npm", ["run", "local:up"], { cwd: tree }), "local:up"),
+        up: () => {
+          // Opt-in: one image at a time (parallel builds killed the 6 GiB VM's daemon); `up --build` then hits the cache.
+          for (const [c, a] of serialBuildCommands(process.env.BETA_SERIAL_BUILD)) {
+            must(sh(c, a, { cwd: tree }), "local:up");
+          }
+          must(sh("npm", ["run", "local:up"], { cwd: tree }), "local:up");
+        },
         proofStack: () =>
           sh("npm", ["run", "local:proof-stack"], {
             cwd: tree,

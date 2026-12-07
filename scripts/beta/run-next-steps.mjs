@@ -33,3 +33,16 @@ export const pruneArgs = (value, help) => {
   const flag = String(help).includes("--reserved-space") ? "--reserved-space" : "--keep-storage";
   return ["builder", "prune", "-f", flag, v];
 };
+/** Opt-in (BETA_SERIAL_BUILD=1): one `[cmd, args]` per image service, built one at a time with the same env local:up uses (`--build-sha`, profile app). [] when unset; any other value is refused and logged. */
+export const serialBuildCommands = (value, log = console.error) => {
+  const v = String(value ?? "").trim();
+  if (!v) return [];
+  if (v !== "1") {
+    log(`beta: BETA_SERIAL_BUILD="${v}" is not 1: no serial build`);
+    return [];
+  }
+  return ["api", "migrate", "web"].map((svc) => [
+    "node",
+    ["scripts/local-env.mjs", "--build-sha", "--", `docker compose --profile app build ${svc}`],
+  ]);
+};
