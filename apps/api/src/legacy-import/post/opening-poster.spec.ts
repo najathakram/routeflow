@@ -6,6 +6,7 @@ import type { OpeningPlanInput, OpeningPlanRow } from "./opening-post-plan";
 import {
   OPENING_POST_CHUNK_ITEMS,
   OPENING_POST_TX_OPTIONS,
+  openingTxOptions,
   isMarkerRace,
   postOpeningChunk,
   reconcileWrittenInTx,
@@ -21,7 +22,12 @@ jest.mock("../../customers/advance-balance-write", () => ({
   ...jest.requireActual("../../customers/advance-balance-write"),
   createAdvanceInTx: jest.fn(async (tx: any, data: any) => tx.advancePayment.create({ data })),
 }));
-jest.mock("../../audit/audit-event", () => ({ writeAuditEvent: jest.fn(async () => undefined) }));
+jest.mock("../../audit/audit-event", () => ({
+  // The run row lands in the calling transaction's draft, so a rollback drops it and the once-per-batch check can read it.
+  writeAuditEvent: jest.fn(async (tx: any, ev: any) => {
+    tx.__draft?.audit.push(ev);
+  }),
+}));
 jest.mock("../../common/assert-refs-in-tenant", () => ({
   assertRefsInTenant: jest.fn(async () => undefined),
 }));
@@ -35,7 +41,13 @@ const TENANT = "t-1";
 const BATCH = "b-1";
 
 function makeStore() {
-  const committed = { invoice: [] as Row[], advancePayment: [] as Row[], reserved: 0 };
+  const committed = {
+    invoice: [] as Row[],
+    advancePayment: [] as Row[],
+    audit: [] as Row[],
+    postedRefs: [] as Row[],
+    reserved: 0,
+  };
   /** The staged side: what the file said. The test edits it between calls, like a user would. */
   const staged = {
     rows: [] as OpeningPlanRow[],
@@ -46,11 +58,17 @@ function makeStore() {
     /** null = every row is bound by a confirmed ref to its own customer, live; a test replaces either list. */
     refs: null as Row[] | null,
     customers: null as Row[] | null,
+    /** The acknowledgements the batch itself carries (what the loader supplies when the caller passes none). */
+    acks: undefined as string[] | undefined,
+    /** Customers the share-lock read no longer finds (deleted after the plan read, inside the gap). */
+    lockGone: new Set<string>(),
+    lockSql: [] as string[],
   };
   const failOn = new Map<string, any>(); // marker -> error thrown at its create
   const txOptions: unknown[] = [];
-  const matches = (r: Row, where: Row) =>
+  const matches = (r: Row, where: Row): boolean =>
     Object.entries(where).every(([k, v]) => {
+      if (k === "OR") return (v as Row[]).some((w) => matches(r, w));
       if (v && typeof v === "object" && "in" in v) return v.in.includes(r[k]);
       if (v && typeof v === "object" && "not" in v)
         return r[k] !== v.not && !(v.not === null && r[k] == null);
@@ -85,26 +103,67 @@ function makeStore() {
       const draft: Draft = {
         invoice: committed.invoice.map((r) => ({ ...r })),
         advancePayment: committed.advancePayment.map((r) => ({ ...r })),
+        audit: committed.audit.map((r) => ({ ...r })),
+        postedRefs: committed.postedRefs.map((r) => ({ ...r })),
         reserved: committed.reserved,
       };
       const out = await fn({
         invoice: table(draft, "invoice"),
         advancePayment: table(draft, "advancePayment"),
+        auditLog: {
+          findFirst: async ({ where }: { where: Row }) =>
+            draft.audit.find(
+              (e) =>
+                e.tenantId === where.tenantId &&
+                e.action === where.action &&
+                e.after?.batchId === where.meta.equals,
+            ) ?? null,
+        },
+        $queryRaw: async (q: any) => {
+          staged.lockSql.push(q.sql ?? q.strings.join("?"));
+          const id = q.values[0];
+          const all =
+            staged.customers ??
+            [...new Set(staged.rows.map((r) => r.customerId).filter(Boolean))].map((cid) => ({
+              id: cid,
+              isWalkIn: false,
+              deletedAt: null,
+            }));
+          const live = all.some((c) => c.id === id && c.deletedAt == null && c.isWalkIn !== true);
+          return live && !staged.lockGone.has(id) ? [{ id }] : [];
+        },
         importExternalRef: {
+          create: async ({ data }: { data: Row }) => {
+            const dup = draft.postedRefs.some(
+              (r) =>
+                r.externalSource === data.externalSource &&
+                r.externalId === data.externalId &&
+                r.entityType === data.entityType,
+            );
+            if (dup)
+              throw Object.assign(new Error("unique"), {
+                code: "P2002",
+                meta: { target: ["tenantId", "externalSource", "externalId", "entityType"] },
+              });
+            draft.postedRefs.push({ ...data });
+            return data;
+          },
           findMany: async ({ where }: { where: Row }) =>
-            (
-              staged.refs ??
-              staged.rows
-                .filter((r) => r.customerId)
-                .map((r) => ({
-                  tenantId: TENANT,
-                  entityType: "CUSTOMER",
-                  externalSource: r.source.toLowerCase(),
-                  externalId: r.sourceCustomerKey,
-                  entityId: r.customerId,
-                  confirmedAt: new Date(),
-                }))
-            ).filter((r) => matches(r, where)),
+            where.externalSource === "opening-post"
+              ? draft.postedRefs.filter((r) => matches(r, where))
+              : (
+                  staged.refs ??
+                  staged.rows
+                    .filter((r) => r.customerId)
+                    .map((r) => ({
+                      tenantId: TENANT,
+                      entityType: "CUSTOMER",
+                      externalSource: r.source.toLowerCase(),
+                      externalId: r.sourceCustomerKey,
+                      entityId: r.customerId,
+                      confirmedAt: new Date(),
+                    }))
+                ).filter((r) => matches(r, where)),
         },
         customer: {
           findMany: async ({ where }: { where: Row }) =>
@@ -123,6 +182,8 @@ function makeStore() {
       });
       committed.invoice = draft.invoice;
       committed.advancePayment = draft.advancePayment;
+      committed.audit = draft.audit;
+      committed.postedRefs = draft.postedRefs;
       committed.reserved = draft.reserved;
       return out;
     },
@@ -147,6 +208,7 @@ function makeStore() {
         posted,
         errorItemCustomerKeys: [],
         moneySinceCutover: staged.moneySince,
+        acknowledgedCustomerIds: staged.acks,
       },
     };
   };
@@ -182,7 +244,7 @@ const row = (customerId: string, over: Partial<OpeningPlanRow> = {}): OpeningPla
 const run = (over: Record<string, unknown> = {}) => ({
   tenantId: TENANT,
   batchId: BATCH,
-  actorId: "u-1",
+  actor: { userId: "u-1", impersonatedBy: null, via: "IMPORT" as const },
   ...over,
 });
 const markersOf = (rows: Row[]) => rows.map((r) => r.legacyDocumentId);
@@ -290,16 +352,16 @@ describe("postOpeningChunk", () => {
     const s = makeStore();
     s.staged.rows = Array.from({ length: 30 }, (_, i) => row(`c-${i + 1}`));
     const first = await postOpeningChunk(s.deps(), run());
-    expect(first).toMatchObject({ customersPosted: 25, customersRemaining: 5 });
+    expect(first).toMatchObject({ customersPosted: 25, customersRemaining: 5, status: "MORE" });
     const second = await postOpeningChunk(s.deps(), run());
-    expect(second).toMatchObject({ customersPosted: 5, customersRemaining: 0 });
+    expect(second).toMatchObject({ customersPosted: 5, customersRemaining: 0, status: "DONE" });
     const third = await postOpeningChunk(s.deps(), run());
     expect(third).toMatchObject({ customersPosted: 0, invoicesPosted: 0, customersRemaining: 0 });
     expect(new Set(markersOf(s.committed.invoice)).size).toBe(30);
     expect(s.committed.invoice).toHaveLength(30);
   });
 
-  it("a big customer posts in chunks of 25 items, each its own transaction with the explicit timeout", async () => {
+  it("a big customer posts in ONE transaction (never split), with a timeout that grows with its items", async () => {
     const s = makeStore();
     s.staged.rows = Array.from({ length: 60 }, () => row("c-1", { balance: 1 }));
     const r = await postOpeningChunk(s.deps(), run());
@@ -309,23 +371,70 @@ describe("postOpeningChunk", () => {
     );
     expect(OPENING_POST_CHUNK_ITEMS).toBe(25);
     expect(OPENING_POST_TX_OPTIONS).toEqual({ timeout: 5000, maxWait: 2000 });
-    expect(s.txOptions).toHaveLength(1 + 3); // the plan read, then 25 + 25 + 10
-    expect(s.txOptions.every((o) => o === OPENING_POST_TX_OPTIONS)).toBe(true);
+    expect(s.txOptions).toHaveLength(1 + 1); // the plan read, then the customer whole
+    expect(s.txOptions[0]).toBe(OPENING_POST_TX_OPTIONS);
+    expect(s.txOptions[1]).toEqual({ maxWait: 2000, timeout: 5000 + 250 * 35 });
+    expect(openingTxOptions(25)).toEqual(OPENING_POST_TX_OPTIONS);
   });
 
   it("a failing customer is recorded and skipped; the customers after it still post", async () => {
     const s = makeStore();
     s.staged.rows = [row("c-1"), row("c-2"), row("c-3")];
-    s.failOn.set("QUICKBOOKS:k2", Object.assign(new Error("boom"), { code: "P2028" }));
+    s.failOn.set("QUICKBOOKS:k2", new Error("boom"));
     const r = await postOpeningChunk(s.deps(), run());
     expect(r.customersPosted).toBe(2);
-    expect(r.failures).toEqual([
-      expect.objectContaining({ customerId: "c-2", code: "TRANSACTION_TIMEOUT" }),
-    ]);
+    expect(r.failures).toEqual([expect.objectContaining({ customerId: "c-2", code: "ERROR" })]);
     expect(markersOf(s.committed.invoice)).toEqual(["QUICKBOOKS:k1", "QUICKBOOKS:k3"]);
-    // Resume with the failed one passed back: the run is done.
-    const again = await postOpeningChunk(s.deps(), run({ skipCustomerIds: ["c-2"] }));
-    expect(again).toMatchObject({ customersPosted: 0, customersRemaining: 0 });
+    expect(r.runState).toEqual({ failedCustomerIds: ["c-2"] });
+    // N3: the run state carries the failure, so the re-call ends on its own and never loops on c-2.
+    const again = await postOpeningChunk(s.deps(), run({ runState: r.runState }));
+    expect(again).toMatchObject({ customersPosted: 0, customersRemaining: 0, status: "DONE" });
+    expect(again.runState).toEqual({ failedCustomerIds: ["c-2"] });
+  });
+
+  describe("a timeout ends the call (M1)", () => {
+    const timeout = () => Object.assign(new Error("tx timeout"), { code: "P2028" });
+
+    it("a P2028 on a customer's transaction ends the call as TIMEOUT: earlier customers stay posted, the rest wait, a re-call resumes", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1"), row("c-2"), row("c-3")];
+      s.failOn.set("QUICKBOOKS:k2", timeout());
+      const r = await postOpeningChunk(s.deps(), run());
+      expect(r).toMatchObject({ status: "TIMEOUT", customersPosted: 1, customersRemaining: 2 });
+      expect(r.failures).toEqual([
+        expect.objectContaining({ customerId: "c-2", code: "TRANSACTION_TIMEOUT" }),
+      ]);
+      expect(r.runState.failedCustomerIds).toEqual([]); // a timeout is never a verdict on the customer
+      expect(markersOf(s.committed.invoice)).toEqual(["QUICKBOOKS:k1"]);
+      s.failOn.clear();
+      const again = await postOpeningChunk(s.deps(), run({ runState: r.runState }));
+      expect(again).toMatchObject({ status: "DONE", customersPosted: 2, failures: [] });
+      expect(markersOf(s.committed.invoice)).toEqual([
+        "QUICKBOOKS:k1",
+        "QUICKBOOKS:k2",
+        "QUICKBOOKS:k3",
+      ]);
+    });
+
+    it("a P2028 reading the plan ends the call as TIMEOUT with nothing written, and a re-call resumes", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1")];
+      const deps = s.deps();
+      const real = deps.loadPlanInput;
+      let first = true;
+      deps.loadPlanInput = async (tx, q) => {
+        if (first) {
+          first = false;
+          throw timeout();
+        }
+        return real(tx, q);
+      };
+      const r = await postOpeningChunk(deps, run());
+      expect(r).toMatchObject({ status: "TIMEOUT", customersPosted: 0, invoicesPosted: 0 });
+      expect(s.committed.invoice).toHaveLength(0);
+      const again = await postOpeningChunk(deps, run({ runState: r.runState }));
+      expect(again).toMatchObject({ status: "DONE", invoicesPosted: 1 });
+    });
   });
 
   it("a rolled-back chunk burns no invoice number (numbers are reserved inside the transaction)", async () => {
@@ -368,6 +477,39 @@ describe("postOpeningChunk", () => {
       expect.objectContaining({ customerId: "c-1", code: "RECONCILE_FAILED" }),
     ]);
     expect(markersOf(s.committed.invoice)).toEqual(["QUICKBOOKS:k2"]);
+  });
+
+  it("B3: every post writes its own durable ref, and a deleted invoice or credit is never posted again", async () => {
+    const s = makeStore();
+    s.staged.rows = [row("c-1"), row("c-1", { kind: "CREDIT_MEMO", balance: 5 })];
+    await postOpeningChunk(s.deps(), run());
+    expect(
+      s.committed.postedRefs
+        .map((r) => [r.externalId, r.entityType, r.externalSource])
+        .sort((x, y) => (x[0] < y[0] ? -1 : 1)),
+    ).toEqual([
+      ["QUICKBOOKS:k1", "INVOICE", "opening-post"],
+      ["QUICKBOOKS:k2", "PAYMENT", "opening-post"],
+    ]);
+    s.committed.invoice = [];
+    s.committed.advancePayment = [];
+    const again = await postOpeningChunk(s.deps(), run({ runState: { failedCustomerIds: [] } }));
+    expect(again).toMatchObject({
+      invoicesPosted: 0,
+      creditsPosted: 0,
+      itemsSkipped: 2,
+      status: "DONE",
+    });
+    expect(s.committed.invoice).toHaveLength(0);
+    expect(s.committed.advancePayment).toHaveLength(0);
+  });
+
+  it("B3: a rolled-back customer leaves no ref (the ref is written in the posting transaction)", async () => {
+    const s = makeStore();
+    s.staged.rows = [row("c-1"), row("c-1")];
+    s.failOn.set("QUICKBOOKS:k2", new Error("boom"));
+    await postOpeningChunk(s.deps(), run());
+    expect(s.committed.postedRefs).toHaveLength(0);
   });
 
   it("a replay posts nothing and reserves no number", async () => {
@@ -555,6 +697,38 @@ describe("postOpeningChunk", () => {
       });
     });
 
+    it("B1: a run of several calls writes ONE run row for the batch, with the acknowledgements the plan used", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1"), row("c-2"), row("c-3")];
+      s.staged.acks = ["c-3"]; // the batch carries them; the caller passes none
+      let state: any;
+      for (let i = 0; i < 3; i++) {
+        const r = await postOpeningChunk(s.deps(), run({ maxCustomers: 1, runState: state }));
+        state = r.runState;
+      }
+      const calls = (writeAuditEvent as jest.Mock).mock.calls;
+      expect(calls).toHaveLength(1);
+      expect(calls[0][1].after).toMatchObject({ batchId: BATCH, acknowledgedCustomerIds: ["c-3"] });
+    });
+
+    it("B1: a customer rolled back writes no run row, the next one that writes does", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1"), row("c-2")];
+      s.failOn.set("QUICKBOOKS:k1", new Error("boom"));
+      await postOpeningChunk(s.deps(), run());
+      expect((writeAuditEvent as jest.Mock).mock.calls).toHaveLength(1);
+      expect(s.committed.audit).toHaveLength(1);
+    });
+
+    it("B2: the actor is the request identity: the impersonating support admin lands on the credit row and the run row", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1", { kind: "CREDIT_MEMO", balance: 5 }), row("c-1")];
+      const actor = { userId: "owner-1", impersonatedBy: "support-9", via: "IMPORT" as const };
+      await postOpeningChunk(s.deps(), run({ actor }));
+      expect((createAdvanceInTx as jest.Mock).mock.calls[0][2].actor).toEqual(actor);
+      expect((writeAuditEvent as jest.Mock).mock.calls[0][1].actor).toEqual(actor);
+    });
+
     it("names the actor on every opening credit's audit row", async () => {
       const s = makeStore();
       s.staged.rows = [row("c-1", { kind: "CREDIT_MEMO", balance: 5 }), row("c-1")];
@@ -569,6 +743,30 @@ describe("postOpeningChunk", () => {
       s.staged.removed = ["c-1"];
       await postOpeningChunk(s.deps(), run());
       expect(writeAuditEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the customer is share-locked inside the writing transaction (M3)", () => {
+    it("reads the customer with FOR SHARE, live and not walk-in, in the customer's own transaction", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1")];
+      await postOpeningChunk(s.deps(), run());
+      expect(s.staged.lockSql).toHaveLength(1);
+      expect(s.staged.lockSql[0]).toMatch(/FROM "Customer"/);
+      expect(s.staged.lockSql[0]).toMatch(/"deletedAt" IS NULL/);
+      expect(s.staged.lockSql[0]).toMatch(/"isWalkIn" IS NULL OR "isWalkIn" = false/);
+      expect(s.staged.lockSql[0]).toMatch(/FOR SHARE$/);
+    });
+
+    it("a customer that is gone by the time the lock is taken is held NO_CUSTOMER and nothing is written", async () => {
+      const s = makeStore();
+      s.staged.rows = [row("c-1"), row("c-2")];
+      s.staged.lockGone.add("c-1"); // deleted in the gap after the plan read
+      const r = await postOpeningChunk(s.deps(), run());
+      expect(r.failures).toEqual([
+        expect.objectContaining({ customerId: "c-1", code: "NO_CUSTOMER" }),
+      ]);
+      expect(markersOf(s.committed.invoice)).toEqual(["QUICKBOOKS:k2"]);
     });
   });
 

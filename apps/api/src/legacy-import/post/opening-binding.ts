@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { NOT_WALK_IN_WHERE } from "../../customers/walk-in-protected";
 import { resolveCustomerBinding } from "../bind";
 import type { OpeningPlanRow } from "./opening-post-plan";
 
@@ -43,18 +45,16 @@ export async function customersFailingBinding(
       })),
     );
   }
-  const customers: Array<{ id: string; businessName: string; isWalkIn: boolean | null }> = [];
+  const customers: Array<{ id: string; businessName: string }> = [];
   for (const ids of chunks([...new Set(bound.map((r) => r.customerId))])) {
     customers.push(
       ...(await tx.customer.findMany({
-        where: { tenantId, deletedAt: null, id: { in: ids } },
-        select: { id: true, businessName: true, isWalkIn: true },
+        where: { tenantId, deletedAt: null, id: { in: ids }, ...NOT_WALK_IN_WHERE },
+        select: { id: true, businessName: true },
       })),
     );
   }
-  const live = customers
-    .filter((c) => c.isWalkIn !== true)
-    .map((c) => ({ id: c.id, name: c.businessName }));
+  const live = customers.map((c) => ({ id: c.id, name: c.businessName }));
 
   for (const r of bound) {
     const source = r.source.toLowerCase();
@@ -68,4 +68,20 @@ export async function customersFailingBinding(
     if (!(result.canPost && result.boundCustomerId === r.customerId)) failing.add(r.customerId);
   }
   return failing;
+}
+
+/**
+ * M3 (R-2506): the customer is live and not the walk-in, read WITH a share lock on its row inside the writing
+ * transaction. A soft-delete or a walk-in flag that commits after this read waits for the transaction, so no invoice
+ * lands on a customer removed in the gap. The same live rule as `customersFailingBinding` (NOT_WALK_IN_WHERE, in SQL).
+ */
+export async function lockLiveCustomer(
+  tx: any,
+  tenantId: string,
+  customerId: string,
+): Promise<boolean> {
+  const rows: Array<{ id: string }> = await tx.$queryRaw(
+    Prisma.sql`SELECT "id" FROM "Customer" WHERE "id" = ${customerId} AND "tenantId" = ${tenantId} AND "deletedAt" IS NULL AND ("isWalkIn" IS NULL OR "isWalkIn" = false) FOR SHARE`,
+  );
+  return rows.length === 1;
 }

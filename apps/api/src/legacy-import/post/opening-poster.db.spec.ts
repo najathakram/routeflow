@@ -26,6 +26,8 @@ describeDb("opening poster (real Postgres)", () => {
   let n = 0;
   let staged: OpeningPlanRow[] = [];
   let numberFor: () => string = () => `OB-${run}-${++n}`;
+  /** The acknowledgements the batch itself carries (what a loader supplies when the caller passes none). */
+  let loaderAcks: string[] | undefined;
   const deps = (): OpeningPosterDeps => ({
     prisma: {
       tenantTransaction: (fn: any, opts: any) => prisma.$transaction((tx) => fn(tx), opts),
@@ -58,6 +60,7 @@ describeDb("opening poster (real Postgres)", () => {
           posted,
           errorItemCustomerKeys: [],
           moneySinceCutover: [],
+          acknowledgedCustomerIds: loaderAcks,
         },
       };
     },
@@ -82,7 +85,7 @@ describeDb("opening poster (real Postgres)", () => {
   const input = (over: Record<string, unknown> = {}) => ({
     tenantId,
     batchId: "b-1",
-    actorId,
+    actor: { userId: actorId, impersonatedBy: null, via: "IMPORT" as const },
     ...over,
   });
   let actorId: string;
@@ -274,7 +277,7 @@ describeDb("opening poster (real Postgres)", () => {
     expect((await loadCreditExposure(prisma as any, customerId)).counted).toBe(50);
   });
 
-  it("a customer of 60 items posts in chunks of 25 and a rerun posts nothing", async () => {
+  it("a customer of 60 items posts in ONE transaction and a rerun posts nothing", async () => {
     // the first batch's two rows stay staged: the plan names every marker the business holds (one batch only)
     staged = [...staged, ...Array.from({ length: 60 }, (_, i) => row(`big-${i}`, { balance: 1 }))];
     const r = await postOpeningChunk(deps(), input());
@@ -301,5 +304,129 @@ describeDb("opening poster (real Postgres)", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "P2002" });
+  });
+  describe("run-level audit row and whole-customer transactions", () => {
+    let betaId: string;
+    const wipe = async () => {
+      await prisma.auditLog.deleteMany({ where: { tenantId } });
+      await prisma.invoiceItem.deleteMany({ where: { invoice: { tenantId } } });
+      await prisma.invoice.deleteMany({ where: { tenantId } });
+      await prisma.advancePayment.deleteMany({ where: { tenantId } });
+      await prisma.importExternalRef.deleteMany({
+        where: { tenantId, externalSource: "opening-post" },
+      });
+    };
+    beforeAll(async () => {
+      const u = await prisma.user.create({
+        data: {
+          email: `b-${run}@example.invalid`,
+          username: `b-${run}`,
+          role: "CUSTOMER",
+          tenantId,
+        },
+      });
+      const c = await prisma.customer.create({
+        data: { userId: u.id, businessName: "Beta Co", contactName: "Beta", tenantId },
+      });
+      betaId = c.id;
+      await prisma.importExternalRef.create({
+        data: { ...confirmedRef(c.id), externalId: "Beta Co" },
+      });
+    });
+
+    it("B1: a run of several calls writes ONE run row for the batch, carrying the acknowledgements the plan used", async () => {
+      await wipe();
+      loaderAcks = [customerId];
+      staged = [row("run-a"), row("run-b", { sourceCustomerKey: "Beta Co", customerId: betaId })];
+      const one = await postOpeningChunk(deps(), input({ maxCustomers: 1 }));
+      const two = await postOpeningChunk(deps(), input({ maxCustomers: 1 }));
+      await postOpeningChunk(deps(), input({ maxCustomers: 1 }));
+      expect(one.invoicesPosted + two.invoicesPosted).toBe(2);
+      const rows = await prisma.auditLog.findMany({
+        where: { tenantId, action: "import.opening-posted" },
+      });
+      expect(rows).toHaveLength(1);
+      expect((rows[0].meta as any).after.acknowledgedCustomerIds).toEqual([customerId]);
+      loaderAcks = undefined;
+    });
+
+    it("M2: a customer of 30 items is one transaction: a failure on the 28th rolls all 30 back, the rerun posts all 30", async () => {
+      await wipe();
+      staged = Array.from({ length: 30 }, (_, i) => row(`whole-${i}`, { balance: 1 }));
+      let calls = 0;
+      numberFor = () => {
+        if (++calls === 28) throw new Error("boom on the 28th number");
+        return `OB-${run}-w${calls}`;
+      };
+      const failed = await postOpeningChunk(deps(), input());
+      expect(failed.failures).toEqual([expect.objectContaining({ customerId, code: "ERROR" })]);
+      expect(
+        await prisma.invoice.count({ where: { tenantId, legacyDocumentId: { not: null } } }),
+      ).toBe(0);
+      numberFor = () => `OB-${run}-${++n}`;
+      const ok = await postOpeningChunk(deps(), input());
+      expect(ok).toMatchObject({ customersPosted: 1, invoicesPosted: 30, failures: [] });
+    });
+    it("B3: a posted item stays posted after its invoice or credit is deleted: nothing is posted twice", async () => {
+      await wipe();
+      staged = [
+        row("del-1"),
+        row("del-2", { kind: "CREDIT_MEMO", balance: 5, sourceNumber: "CM-D" }),
+      ];
+      const first = await postOpeningChunk(deps(), input());
+      expect(first).toMatchObject({ invoicesPosted: 1, creditsPosted: 1 });
+      // the posts left their own durable record: one ImportExternalRef per marker, INVOICE and PAYMENT
+      const refs = await prisma.importExternalRef.findMany({
+        where: { tenantId, externalSource: "opening-post" },
+        orderBy: { externalId: "asc" },
+      });
+      expect(refs.map((r) => [r.entityType, r.externalId])).toEqual([
+        ["INVOICE", `QUICKBOOKS:${run}:del-1`],
+        ["PAYMENT", `QUICKBOOKS:${run}:del-2`],
+      ]);
+      // the owner deletes both rows
+      await prisma.invoiceItem.deleteMany({ where: { invoice: { tenantId } } });
+      await prisma.invoice.deleteMany({ where: { tenantId } });
+      await prisma.advancePayment.deleteMany({ where: { tenantId } });
+      const again = await postOpeningChunk(deps(), input({ runState: { failedCustomerIds: [] } }));
+      expect(again).toMatchObject({ invoicesPosted: 0, creditsPosted: 0, itemsSkipped: 2 });
+      expect(await prisma.invoice.count({ where: { tenantId } })).toBe(0);
+      expect(await prisma.advancePayment.count({ where: { tenantId } })).toBe(0);
+    });
+
+    it("B3: a second ref write for the same marker is refused by the unique index: the customer rolls back whole", async () => {
+      await wipe();
+      staged = [row("race-1"), row("race-2"), row("race-3")];
+      let calls = 0;
+      numberFor = () => `OB-${run}-r${++calls}`;
+      const d = deps();
+      const reserve = d.reserveInvoiceNumber;
+      d.reserveInvoiceNumber = async (tx: any) => {
+        // another run commits the ref of the 3rd item after this transaction read the plan
+        if (calls === 2)
+          await prisma.importExternalRef.create({
+            data: {
+              tenantId,
+              entityType: "INVOICE",
+              entityId: "other-run",
+              externalSource: "opening-post",
+              externalId: `QUICKBOOKS:${run}:race-3`,
+            },
+          });
+        return reserve(tx);
+      };
+      const r = await postOpeningChunk(d, input());
+      expect(r.failures).toEqual([
+        expect.objectContaining({ customerId, code: "UNIQUE_CONFLICT" }),
+      ]);
+      expect(await prisma.invoice.count({ where: { tenantId } })).toBe(0);
+      expect(
+        await prisma.importExternalRef.count({
+          where: { tenantId, externalSource: "opening-post", entityId: { not: "other-run" } },
+        }),
+      ).toBe(0);
+      numberFor = () => `OB-${run}-${++n}`;
+      await wipe();
+    });
   });
 });
