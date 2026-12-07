@@ -763,3 +763,159 @@ promoted: report an action only after its result is read (2026-11-19, 3x)
 - candidate: A reader's PASS on a DB-touching PR names the Migration replay run id at the head
   key: a reader s pass on a db touching pr names the migration replay run id at the head
   first: 2026-12-04
+- candidate: A docs PR that touches files a repo guard scans must run that guard before merge
+  key: a docs pr that touches files a repo guard scans must run that guard before merge
+  first: 2026-12-04
+- candidate: Check the guard script before instructing a push shape
+  key: check the guard script before instructing a push shape
+  first: 2026-12-04
+- candidate: A master fix needs full re-runs, not failed-job re-runs
+  key: a master fix needs full re runs not failed job re runs
+  first: 2026-12-04
+- candidate: A PR touching the bug register needs two PASSes, docs or not
+  key: a pr touching the bug register needs two passes docs or not
+  first: 2026-12-04
+- candidate: Gate a state transition at its single writer, and list every caller in the brief
+  key: gate a state transition at its single writer and list every caller in the brief
+  first: 2026-12-04
+- candidate: Inventory a transition by its writers (grep the status write), never by its routes
+  key: inventory a transition by its writers grep the status write never by its routes
+  first: 2026-12-04
+- candidate: Never accept or lean on a fork while your request to the chair is still queued; wait for its ruling, then answer once with FINAL + supersedes
+  key: never accept or lean on a fork while your request to the chair is still queued wait for its ruling then answer once with final supersedes
+  first: 2026-12-04
+- candidate: An additive field's pin census is by the field's owner, not by the changed text
+  key: an additive field s pin census is by the field s owner not by the changed text
+  first: 2026-12-04
+- candidate: A gate-met head is frozen; new rulings ride a follow-up PR
+  key: a gate met head is frozen new rulings ride a follow up pr
+  first: 2026-12-04
+- candidate: An owner ETA is computed from the gate table, never from build time
+  key: an owner eta is computed from the gate table never from build time
+  first: 2026-12-04
+- candidate: Check the head-commit trailer before reads and CI start, not at merge
+  key: check the head commit trailer before reads and ci start not at merge
+  first: 2026-12-04
+- candidate: One landing loop at a time; stop superseded loops before any new merge
+  key: one landing loop at a time stop superseded loops before any new merge
+  first: 2026-12-05
+- candidate: A .claude/ file read by a test is code for verify purposes
+  key: a claude file read by a test is code for verify purposes
+  first: 2026-12-05
+- candidate: A guard denial blocks the effect, not just the command
+  key: a guard denial blocks the effect not just the command
+  first: 2026-12-06
+- candidate: A pre-push failure on an untouched self-test is a tooling bug filed the same hour, not a standing SKIP_VERIFY habit
+  key: a pre push failure on an untouched self test is a tooling bug filed the same hour not a standing skip verify habit
+  first: 2026-12-06
+- candidate: A global test mock that changes a money mode must exclude db specs and ship with a census of the real call sites
+  key: a global test mock that changes a money mode must exclude db specs and ship with a census of the real call sites
+  first: 2026-12-06
+- candidate: A classifier denial of a pattern is a stop for that pattern in every lane, not only the lane that hit it
+  key: a classifier denial of a pattern is a stop for that pattern in every lane not only the lane that hit it
+  first: 2026-12-06
+- candidate: A condition the server or an existing helper already owns is imported or read, never re-derived
+  key: a condition the server or an existing helper already owns is imported or read never re derived
+  first: 2026-12-06
+- candidate: A queued PR is checked against the gate's own row, not the lead's note
+  key: a queued pr is checked against the gate s own row not the lead s note
+  first: 2026-12-06
+- candidate: A mode-cutover PR proves every flow under the new mode; a legacy pin is never the sole proof
+  key: a mode cutover pr proves every flow under the new mode a legacy pin is never the sole proof
+  first: 2026-12-06
+- candidate: A fix-round hand-back without an observed red count per fix is not ready for re-read
+  key: a fix round hand back without an observed red count per fix is not ready for re read
+  first: 2026-12-06
+- candidate: Import-not-copy has one exception: API runtime code copies @routeflow/types values and pins them with a parity spec
+  key: import not copy has one exception api runtime code copies routeflow types values and pins them with a parity spec
+  first: 2026-12-06
+- candidate: hand-backs carry spec-tsc counts
+  key: hand backs carry spec tsc counts
+  first: 2026-12-06
+- candidate: no SKIP past a FAILED check
+  key: no skip past a failed check
+  first: 2026-12-06
+- candidate: Quote only summed measured sizes, never sample x count
+  key: quote only summed measured sizes never sample x count
+  first: 2026-12-07
+- candidate: A copy ruling maps every server refusal code to its copy, not just the ones in the report
+  key: a copy ruling maps every server refusal code to its copy not just the ones in the report
+  first: 2026-12-07
+- candidate: Never print a secret-bearing variable's value, even redacted by pattern; print only a derived fact
+  key: never print a secret bearing variable s value even redacted by pattern print only a derived fact
+  first: 2026-12-07
+- candidate: Parallel by default: one builder per PR, fix round on first FAIL, pre-push ratchet sweep in every brief
+  key: parallel by default one builder per pr fix round on first fail pre push ratchet sweep in every brief
+  first: 2026-12-07
+- candidate: A ruling that adds a field names the grep that found no existing owner
+  key: a ruling that adds a field names the grep that found no existing owner
+  first: 2026-12-07
+- candidate: The step that adds a beta=1 train row also adds the needs-beta label
+  key: the step that adds a beta 1 train row also adds the needs beta label
+  first: 2026-12-07
+- candidate: A setup step a runner depends on is checked by the runner, not assumed
+  key: a setup step a runner depends on is checked by the runner not assumed
+  first: 2026-12-07
+- candidate: Read the call site at the PR head before attaching a code condition to a GO
+  key: read the call site at the pr head before attaching a code condition to a go
+  first: 2026-12-07
+- candidate: A guard or classifier denial is a stop; never reproduce the denied effect another way
+  key: a guard or classifier denial is a stop never reproduce the denied effect another way
+  first: 2026-12-07
+- candidate: When two readings are both plausible and the value is a key, surface both to the person; never tune a heuristic
+  key: when two readings are both plausible and the value is a key surface both to the person never tune a heuristic
+  first: 2026-12-07
+- candidate: A tool that writes a commit on a PR writes every trailer the merge gate checks
+  key: a tool that writes a commit on a pr writes every trailer the merge gate checks
+  first: 2026-12-07
+- candidate: A beta row opens the fixture by id and ends on text the PR itself adds
+  key: a beta row opens the fixture by id and ends on text the pr itself adds
+  first: 2026-12-07
+- candidate: Shared tooling runs from a fresh origin/master tree, never a feature tree
+  key: shared tooling runs from a fresh origin master tree never a feature tree
+  first: 2026-12-07
+- candidate: A queue state that needs a person must raise an event, not only write a file
+  key: a queue state that needs a person must raise an event not only write a file
+  first: 2026-12-07
+- candidate: A sha relayed for beta is checked for the base commit it needs before it is sent
+  key: a sha relayed for beta is checked for the base commit it needs before it is sent
+  first: 2026-12-07
+- candidate: A beta row's fixture key is chosen by the server path the db spec asserts for it, not by its name
+  key: a beta row s fixture key is chosen by the server path the db spec asserts for it not by its name
+  first: 2026-12-07
+- candidate: An audit row for a money write lives in the money's own transaction; its grain follows the transaction's
+  key: an audit row for a money write lives in the money s own transaction its grain follows the transaction s
+  first: 2026-12-07
+- candidate: Untrusted-input guards are allow-lists pinned to what the writer reads, never word deny-lists
+  key: untrusted input guards are allow lists pinned to what the writer reads never word deny lists
+  first: 2026-12-07
+- candidate: a command in a brief is verified against the copy the agent will run
+  key: a command in a brief is verified against the copy the agent will run
+  first: 2026-12-07
+- candidate: a commit made on a PR branch carries the Bookkeeping trailer
+  key: a commit made on a pr branch carries the bookkeeping trailer
+  first: 2026-12-07
+- candidate: a ruling that confirms PR behaviour cites the decision line, never the PR's own test
+  key: a ruling that confirms pr behaviour cites the decision line never the pr s own test
+  first: 2026-12-07
+- candidate: record the link at the write site; never infer it from a taxonomy
+  key: record the link at the write site never infer it from a taxonomy
+  first: 2026-12-07
+- candidate: a new entry into an existing transition reuses its guards, never copies them
+  key: a new entry into an existing transition reuses its guards never copies them
+  first: 2026-12-07
+- candidate: a fix round narrows to 'nothing worse than master' when a later PR in the decision carries the class fix
+  key: a fix round narrows to nothing worse than master when a later pr in the decision carries the class fix
+  first: 2026-12-07
+- candidate: a new refusal names its empty-input case as a master-parity test
+  key: a new refusal names its empty input case as a master parity test
+  first: 2026-12-07
+- candidate: a guard denial is a stop; briefs name the one allowed path for scratch resets
+  key: a guard denial is a stop briefs name the one allowed path for scratch resets
+  first: 2026-12-07
+- candidate: pre-push items name exact commands and the report quotes their output line
+  key: pre push items name exact commands and the report quotes their output line
+  first: 2026-12-07
+- candidate: confirm an inferred customer-report ask before building it
+  key: confirm an inferred customer report ask before building it
+  first: 2026-12-07
