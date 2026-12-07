@@ -3,6 +3,7 @@ import {
   API_ERROR_CODES,
   type AddonBillingMode,
   type BillingCycle,
+  type BillingStatusView,
   type EnableAddonResult,
   type BillingPortalResult,
   type CheckoutStart,
@@ -200,6 +201,18 @@ export function useSubscription(options?: {
   return useQuery<SubscriptionView>({
     queryKey: [...KEY, "subscription"],
     queryFn: () => apiClient.get("/billing/subscription").then((r) => r.data),
+    ...options,
+  });
+}
+
+/**
+ * W-1812: `GET /billing/status` (SA-1146 B-5), the server's one verdict of what this business owes. A surface prints
+ * `state`; it never rebuilds the rule from the raw reads. OPERATOR and up (`enabled` mirrors that gate).
+ */
+export function useBillingStatus(options?: { enabled?: boolean }) {
+  return useQuery<BillingStatusView>({
+    queryKey: [...KEY, "status"],
+    queryFn: () => apiClient.get("/billing/status").then((r) => r.data),
     ...options,
   });
 }

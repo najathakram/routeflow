@@ -59,6 +59,11 @@ export function billingSettingsUrl(): string {
   return billingReturnUrl(emailWebBase(), API_BILLING_PORTAL_RETURN_PATH);
 }
 
+/** W-1812: the payment notice's "Pay now" link; `from=payment-notice` lets the Billing page explain a stale link. */
+export function paymentNoticeUrl(): string {
+  return `${billingSettingsUrl()}?from=payment-notice`;
+}
+
 export interface BillingEmailTemplate {
   subject: string;
   html: string;
