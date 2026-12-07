@@ -98,6 +98,7 @@ export function usePurchaseOrderScan<L extends POLineItem>({
         : "Loading products…",
     onRetry: catalogError && !catalogFetching ? () => void refetchCatalog() : undefined,
     onAdd,
+    canCreateProduct: true,
     hasLine: (id: string) => lines.some((l) => l.productId === id),
     addedIds: new Set(lines.map((l) => l.productId).filter(Boolean)) as ReadonlySet<string>,
   };

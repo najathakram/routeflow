@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { useToast } from "@routeflow/ui/web";
 import type { SellLevel } from "@routeflow/pricing";
 import {
@@ -24,6 +25,7 @@ export function PurchaseOrderScanBar({
   disabled = false,
   hint,
   onRetry,
+  canCreateProduct = false,
 }: {
   /** `level` is what the scanned code carries (absent for a name pick). */
   onAdd: (
@@ -34,6 +36,8 @@ export function PurchaseOrderScanBar({
   hint?: string;
   /** Shown beside the hint as "Try again" (a failed catalog read). */
   onRetry?: () => void;
+  /** Create and Edit offer "Create product" on an unknown code; Receive refuses off-order products, so it stays off. */
+  canCreateProduct?: boolean;
   hasLine: (productId: string) => boolean;
   addedIds: ReadonlySet<string>;
 }) {
@@ -92,10 +96,14 @@ export function PurchaseOrderScanBar({
         inputRef.current?.focus();
       },
     },
-    {
-      label: "Create product",
-      run: () => setCreating((c) => ({ code: unknown ?? "", n: (c?.n ?? 0) + 1 })),
-    },
+    ...(canCreateProduct
+      ? [
+          {
+            label: "Create product",
+            run: () => setCreating((c) => ({ code: unknown ?? "", n: (c?.n ?? 0) + 1 })),
+          },
+        ]
+      : []),
     {
       label: "Skip",
       run: () => {
@@ -232,5 +240,8 @@ function PoCreateProduct({
     open?.(request.code, "scanBox");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request.n]);
-  return <>{item.modal}</>;
+  // Outside the order's <form> in the DOM, and its submit stops here: React bubbles a portal's events to the
+  // React parent, so the window's Save would otherwise reach the order form's onSubmit (creating or saving the PO).
+  if (typeof document === "undefined" || !item.modal) return null;
+  return createPortal(<div onSubmit={(e) => e.stopPropagation()}>{item.modal}</div>, document.body);
 }

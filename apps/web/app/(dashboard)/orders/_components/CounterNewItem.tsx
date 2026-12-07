@@ -28,7 +28,8 @@ interface Options {
   requirePrice?: boolean;
 }
 
-type Step = "ask" | "stopped" | "form";
+/** "wait": the tracked-categories read has not answered yet; whether to ask is decided when it does. */
+type Step = "wait" | "ask" | "stopped" | "form";
 
 /** SA-1071 I1: why the question is asked. */
 export const REGULATED_WHY_COPY = "Regulated items need their category and tax set in Products.";
@@ -52,10 +53,11 @@ export function useCounterNewItem({
   onAdded,
   requirePrice = true,
 }: Options) {
-  const { data: categoryRows, isSuccess } = useTrackedCategories();
-  // Unknown (still loading, or the read failed) asks: regulated goods must not slip through on a slow read.
+  const { data: categoryRows, isSuccess, isError } = useTrackedCategories();
+  // A failed read asks (regulated goods must not slip through); a read still loading waits (step "wait").
   const asks =
     !isSuccess || (Array.isArray(categoryRows) && categoryRows.some((c) => c.active !== false));
+  const settled = isSuccess || isError;
   const { toast } = useToast();
   const [restore, setRestore] = React.useState<FormDraft | undefined>(undefined);
   const [request, setRequest] = React.useState<{
@@ -67,7 +69,7 @@ export function useCounterNewItem({
   allowedRef.current = allowed;
 
   const open = (text: string, from: PrefillDoor = "typed") =>
-    setRequest({ text, from, step: asks ? "ask" : "form" });
+    setRequest({ text, from, step: settled ? (asks ? "ask" : "form") : "wait" });
   const close = () => {
     setRequest(null); // Esc = Skip: the miss line and its Create item stay
     setRestore(undefined);
@@ -105,29 +107,31 @@ export function useCounterNewItem({
   };
 
   const prefill = request ? newProductPrefill(request.text, request.from) : null;
-  const modal = request ? (
-    request.step === "form" ? (
-      <InlineCreateProductModal
-        isOpen
-        requirePrice={requirePrice}
-        initialName={prefill?.name}
-        initialSku={prefill?.sku}
-        initialForm={restore}
-        onCancelWithInput={keepTyped}
-        onClose={close}
-        onCreated={created}
-      />
-    ) : (
-      <RegulatedQuestion
-        stopped={request.step === "stopped"}
-        tracked={trackedCategoriesLine(categoryRows, isSuccess)}
-        onNo={() => setRequest({ ...request, step: "form" })}
-        onYes={() => setRequest({ ...request, step: "stopped" })}
-        onClose={close}
-      />
-    )
-  ) : null;
-  return { open: allowed ? open : undefined, modal, active: request !== null };
+  const step = request?.step === "wait" && settled ? (asks ? "ask" : "form") : request?.step;
+  const modal =
+    request && step !== "wait" ? (
+      step === "form" ? (
+        <InlineCreateProductModal
+          isOpen
+          requirePrice={requirePrice}
+          initialName={prefill?.name}
+          initialSku={prefill?.sku}
+          initialForm={restore}
+          onCancelWithInput={keepTyped}
+          onClose={close}
+          onCreated={created}
+        />
+      ) : (
+        <RegulatedQuestion
+          stopped={step === "stopped"}
+          tracked={trackedCategoriesLine(categoryRows, isSuccess)}
+          onNo={() => setRequest({ ...request, step: "form" })}
+          onYes={() => setRequest({ ...request, step: "stopped" })}
+          onClose={close}
+        />
+      )
+    ) : null;
+  return { open: allowed ? open : undefined, modal };
 }
 
 function RegulatedQuestion({

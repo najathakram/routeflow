@@ -14,8 +14,13 @@ jest.mock("@routeflow/ui/web", () => {
 jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [] }, isFetching: false }),
 }));
+let mockTracked: { data?: unknown[]; isSuccess: boolean; isError: boolean } = {
+  data: [],
+  isSuccess: true,
+  isError: false,
+};
 jest.mock("@/lib/api/tracked-categories", () => ({
-  useTrackedCategories: () => ({ data: [], isSuccess: true }),
+  useTrackedCategories: () => mockTracked,
 }));
 const mockResolve = jest.fn();
 jest.mock("@/lib/barcode-resolve", () => ({
@@ -30,22 +35,44 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
     return (
       <div role="dialog" aria-label="New product">
         <span>sku:{p.initialSku}</span>
-        <button onClick={() => p.onCreated({ id: "n1", name: "Fresh", sku: p.initialSku })}>
-          save
-        </button>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            p.onCreated({ id: "n1", name: "Fresh", sku: p.initialSku });
+          }}
+        >
+          <button type="submit">save</button>
+        </form>
       </div>
     );
   },
 }));
 
 const bar = () => screen.getByLabelText("Scan or type to add items") as HTMLInputElement;
-const scanUnknown = async (onAdd: jest.Mock, code = "99887766") => {
+const outerSubmit = jest.fn((e: React.FormEvent) => e.preventDefault());
+const barEl = (onAdd: jest.Mock, canCreateProduct = true) => (
+  <form onSubmit={outerSubmit}>
+    <PurchaseOrderScanBar
+      onAdd={onAdd}
+      hasLine={() => false}
+      addedIds={new Set<string>()}
+      canCreateProduct={canCreateProduct}
+    />
+  </form>
+);
+const scanUnknown = async (onAdd: jest.Mock, code = "99887766", canCreateProduct = true) => {
   mockResolve.mockResolvedValueOnce({ notFound: true });
-  render(<PurchaseOrderScanBar onAdd={onAdd} hasLine={() => false} addedIds={new Set<string>()} />);
+  const r = render(barEl(onAdd, canCreateProduct));
   fireEvent.change(bar(), { target: { value: code } });
   fireEvent.keyDown(bar(), { key: "Enter" });
   await screen.findByRole("alert");
+  return r;
 };
+
+beforeEach(() => {
+  mockTracked = { data: [], isSuccess: true, isError: false };
+  outerSubmit.mockClear();
+});
 
 it("Create product opens the new-product window with the scanned code as the SKU", async () => {
   await scanUnknown(jest.fn());
@@ -62,6 +89,36 @@ it("on created, exactly one line is added and the scan box has focus", async () 
   expect(onAdd.mock.calls[0][0]).toMatchObject({ id: "n1" });
   expect(document.activeElement).toBe(bar());
   expect(screen.queryByRole("alert")).toBeNull();
+  // The window's own submit must not reach the order form around the bar (it would create the PO).
+  expect(outerSubmit).not.toHaveBeenCalled();
+});
+
+it("without canCreateProduct (the Receive page) the panel has no Create product", async () => {
+  await scanUnknown(jest.fn(), "99887766", false);
+  expect(screen.getByRole("button", { name: "Search by name" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Create product" })).toBeNull();
+});
+
+it("waits for the tracked-categories read: no question or window until it answers", async () => {
+  mockTracked = { isSuccess: false, isError: false };
+  const onAdd = jest.fn();
+  const r = await scanUnknown(onAdd);
+  fireEvent.click(screen.getByRole("button", { name: "Create product" }));
+  await new Promise((res) => setTimeout(res, 20));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  mockTracked = { data: [], isSuccess: true, isError: false };
+  r.rerender(barEl(onAdd));
+  expect(await screen.findByText("sku:99887766")).toBeTruthy(); // no categories: straight to the window
+});
+
+it("a tracked business is asked the regulated question once the read answers", async () => {
+  mockTracked = { isSuccess: false, isError: false };
+  const onAdd = jest.fn();
+  const r = await scanUnknown(onAdd);
+  fireEvent.click(screen.getByRole("button", { name: "Create product" }));
+  mockTracked = { data: [{ name: "Beer", active: true }], isSuccess: true, isError: false };
+  r.rerender(barEl(onAdd));
+  expect(await screen.findByText("Is this a licensed or regulated item?")).toBeTruthy();
 });
 
 it("the counter path (useCounterNewItem default) still requires a price; the PO path does not", async () => {
