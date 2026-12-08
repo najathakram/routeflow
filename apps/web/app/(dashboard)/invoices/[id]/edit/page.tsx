@@ -51,10 +51,32 @@ import {
   customerLinePrice,
   customerTierFor,
   isNsfLine,
-  TAX_RATE_FRACTION_DECIMALS,
+  TAX_PERCENT_DECIMALS,
+  taxFractionToPercent,
+  taxPercentToFraction,
+  taxPercentRangeError,
 } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** W-1752: under the line Tax % field: the range sentence above 100, else a non-blocking hint below 1%. */
+function TaxPercentNote({ fraction }: { fraction: number }) {
+  const percent = taxFractionToPercent(fraction);
+  const range = taxPercentRangeError(percent);
+  if (range) {
+    return (
+      <p role="alert" className="mt-1 text-xs text-danger">
+        {range}
+      </p>
+    );
+  }
+  if (percent > 0 && percent < 1) {
+    return (
+      <p className="mt-1 text-xs text-navy/60">{`That's ${percent}%. For 8.25%, type 8.25.`}</p>
+    );
+  }
+  return null;
+}
 
 const fmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
@@ -675,6 +697,13 @@ export default function EditInvoicePage() {
         break;
       }
     }
+    for (const it of items) {
+      const range = taxPercentRangeError(taxFractionToPercent(it.taxRate));
+      if (range) {
+        errs.items = range;
+        break;
+      }
+    }
     setErrors(errs);
     return Object.keys(errs).length === 0;
   }
@@ -1200,18 +1229,22 @@ export default function EditInvoicePage() {
                   )}
                   <MobileField label="Tax %">
                     <DecimalInput
-                      decimals={TAX_RATE_FRACTION_DECIMALS}
+                      decimals={TAX_PERCENT_DECIMALS}
                       min={0}
-                      max={1}
-                      value={isNsfLine(item) ? 0 : item.taxRate}
-                      placeholder="0.10"
+                      value={isNsfLine(item) ? 0 : taxFractionToPercent(item.taxRate)}
+                      placeholder="8.25"
                       // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
                       disabled={isNsfLine(item)}
                       title={isNsfLine(item) ? "The NSF fee is never taxed" : undefined}
                       aria-label={isNsfLine(item) ? "Tax rate (NSF fee: never taxed)" : "Tax %"}
-                      onChange={(v) => updateItem(item.key, { taxRate: v ?? 0 })}
+                      // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
+                      // quietly turn 825 into 100%, so a percent over 100 gets a sentence and holds the save.
+                      onChange={(v) =>
+                        updateItem(item.key, { taxRate: taxPercentToFraction(v ?? 0) })
+                      }
                       className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                     />
+                    {!isNsfLine(item) && <TaxPercentNote fraction={item.taxRate} />}
                   </MobileField>
                   <button
                     onClick={() => removeItem(item.key)}
