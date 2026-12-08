@@ -367,6 +367,34 @@ describe("InvoiceLineAids", () => {
     }
   });
 
+  it("a business with no zone set reads the UTC day on the chip, as the server's source line does", async () => {
+    const year = new Date().getFullYear();
+    const sale = `${year}-09-27T00:30:00.000Z`;
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(["settings"], { timezone: null });
+    const summary = {
+      "prod-1": {
+        last3: [{ date: sale, unitPrice: 18.75, unitLabel: "Case", unitsPerBox: 12, salePack: 12 }],
+        low: 18.75,
+        high: 18.75,
+      },
+    } as unknown as PriceSummaryResponse;
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(summary)}
+        onUsePrice={onUse}
+        started={{ lastDay: `${year}-09-27`, tierPrice: 22.5, packWord: "case" }}
+      />,
+      { queryClient },
+    );
+    const chip = await screen.findByRole("button", { name: /^Use last price/ });
+    expect(chip.textContent).toMatch(/Sep 27$/);
+    expect(screen.getByTestId("price-source").textContent).toMatch(/Sep 27/);
+  });
+
   it("the chip and the source line name the same day for one sale, in the business's zone", async () => {
     // a business zone whose day for this instant is NOT the browser's day, whatever zone the browser is in
     const sale = new Date(`${new Date().getFullYear()}-12-08T03:00:00.000Z`);

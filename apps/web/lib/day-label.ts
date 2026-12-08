@@ -24,20 +24,22 @@ export function formatDayLabel(
 
 /**
  * A sale timestamp (ISO) as the label of the BUSINESS's day. The business's zone is the one the server ranks a remembered
- * price's `lastDay` in, so a chip and a source line for one sale always name the same day. Before the zone is known (or
- * with none) it falls back to the browser's own day, as before.
+ * price's `lastDay` in, so a chip and a source line for one sale always name the same day. Before settings load it falls back to the browser's own day, as before.
  */
 export function useIsoDayLabel(): (iso: string) => string {
   // The business's zone from the shared ["settings"] read, never a fetch of its own: a chip must not add a request. The
   // forms that show chips already hold it (their dates read the tenant day); before it is there the browser's day stands.
-  const zone = useQuery<{ timezone?: string | null }>({ queryKey: ["settings"], enabled: false })
-    .data?.timezone;
+  const { data } = useQuery<{ timezone?: string | null }>({
+    queryKey: ["settings"],
+    enabled: false,
+  });
+  // Settings answered: the stored zone, else the API's own default (FALLBACK_ZONE, apps/api/src/common/tenant-time-zone.ts:19),
+  // so a business with no zone reads the UTC day the server ranks `lastDay` on. An invalid zone reads UTC inside calendarDayInZone.
+  const zone = data ? data.timezone || "UTC" : undefined;
   return (iso) => {
     const d = new Date(iso);
     const tenant =
-      typeof zone === "string" && zone && !Number.isNaN(d.getTime())
-        ? formatDayLabel(calendarDayInZone(zone, d))
-        : null;
+      zone && !Number.isNaN(d.getTime()) ? formatDayLabel(calendarDayInZone(zone, d)) : null;
     return (
       tenant ??
       d.toLocaleDateString(undefined, {
