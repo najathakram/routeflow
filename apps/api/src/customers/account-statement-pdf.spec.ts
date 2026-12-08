@@ -446,9 +446,11 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
 import { STATEMENT_SECTION_KEYS } from "@routeflow/pricing";
 import type { StatementView, StatementViewRow } from "./statement-view";
 import { sectionTitle } from "./account-statement-pdf-model";
+import { resolveStatementWindow } from "./statement-window";
+import { receivablesAtCut } from "../receivables/receivables-reader";
 
 const vrow = (
-  over: Partial<StatementViewRow> = {},
+  over: Partial<StatementViewRow> & { paidShown?: number; overpaid?: number } = {},
 ): StatementViewRow & {
   paidShown: number;
   overpaid: number;
@@ -584,8 +586,37 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     const m = buildAccountStatementPdfModel(today, v);
     expect(m.sections![0].rows[0]).toMatchObject({ paid: "$0.00", unpaid: "$120.00" });
     expect(m.pastNote).toBe(
-      "Balances are as of Oct 15, 2026. Payments received after that day are not counted.",
+      "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
     );
+  });
+  it("PB2f: an invoice edited after the day shows today's total; paid counts only payments up to the day", () => {
+    // the invoice was $100.00 on Oct 15 and is $120.00 today; $30.00 was paid by the 15th, more later
+    const v = viewOf(
+      "status",
+      [["partly_paid", [vrow({ total: 120, paid: 30, paidShown: 30, balance: 90 })]]],
+      { asOf: "2026-10-15" },
+    );
+    const m = buildAccountStatementPdfModel(statement(), v);
+    expect(m.sections![0].rows[0]).toMatchObject({
+      total: "$120.00",
+      paid: "$30.00",
+      unpaid: "$90.00",
+    });
+    expect(m.pastNote).toBe(
+      "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
+    );
+  });
+  it("PB2g: a payment made on the end date is counted (the cut is the midnight that ends that day)", () => {
+    const win = resolveStatementWindow(
+      "America/Chicago",
+      { asOf: "2026-10-15" },
+      new Date("2026-12-08T18:00:00.000Z"),
+    );
+    const cut = receivablesAtCut(win.end, "America/Chicago");
+    const lateOnTheDay = new Date("2026-10-16T04:30:00.000Z"); // Oct 15, 23:30 in Chicago
+    const nextMorning = new Date("2026-10-16T05:30:00.000Z"); // Oct 16, 00:30 in Chicago
+    expect(lateOnTheDay.getTime()).toBeLessThan(cut.at.getTime());
+    expect(nextMorning.getTime()).toBeGreaterThanOrEqual(cut.at.getTime());
   });
   it("no view: the old open-invoices page, unchanged", () => {
     const m = buildAccountStatementPdfModel(statement());
@@ -598,7 +629,7 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     expect(m.payments).toEqual([]);
     expect(m.credits).toEqual([]);
     expect(m.pastNote).toBe(
-      "Balances are as of Oct 15, 2026. Payments received after that day are not counted.",
+      "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
     );
     expect(m.asOfLabel).toBe("As of Oct 15, 2026");
     expect(

@@ -186,7 +186,7 @@ export function buildAccountStatementPdfModel(
         })
       : null,
     pastNote: past
-      ? `Balances are as of ${dayOf(day)}. Payments received after that day are not counted.`
+      ? `Payments are counted through ${dayOf(day)}. Invoice totals are shown as they are today.`
       : null,
     invoices: s.openInvoices.map((i) => ({
       key: i.id,
