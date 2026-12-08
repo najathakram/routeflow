@@ -319,6 +319,29 @@ describe("V8: the bar at 1440, 768 and 390", () => {
     },
   );
 
+  it("the open More options controls sit in the bar's own wrapping row, not one per line (BETA a)", async () => {
+    setWidth(390);
+    const u = user();
+    renderWithProviders(<InvoiceDetailPage />);
+    await u.click(screen.getByRole("button", { name: "More actions" }));
+    await u.click(await screen.findByRole("menuitem", { name: "More options" }));
+    const credit = await screen.findByRole("button", { name: "Give credit" });
+    expect(bar().className).toContain("flex flex-wrap");
+    // the wrapper adds no line of its own: its children join the bar's wrapping flow
+    expect(credit.parentElement?.className).toContain("contents");
+    expect(credit.parentElement?.className).not.toContain("basis-full");
+  });
+
+  it("the More actions menu is capped to the room the window leaves, and scrolls (BETA b)", async () => {
+    setWidth(390);
+    const u = user();
+    renderWithProviders(<InvoiceDetailPage />);
+    await u.click(screen.getByRole("button", { name: "More actions" }));
+    const menu = await screen.findByRole("menu");
+    expect(menu.className).toContain("max-h-[var(--radix-dropdown-menu-content-available-height)]");
+    expect(menu.className).toContain("overflow-y-auto");
+  });
+
   it("More options has a way back: Fewer options folds the row away again", async () => {
     setWidth(390);
     const u = user();

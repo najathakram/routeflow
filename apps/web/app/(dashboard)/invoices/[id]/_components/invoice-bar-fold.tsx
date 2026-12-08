@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Button, cn } from "@routeflow/ui/web";
+import { Button } from "@routeflow/ui/web";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import type { OrdersMoreMenuItem } from "../../../orders/_components/OrdersMoreMenu";
 
@@ -50,7 +50,7 @@ export function foldedBarItems(c: FoldContext): OrdersMoreMenuItem[] {
 
 /**
  * A control with its own dialog or state. Folded, it stays mounted (a link that arrives opening its sheet still works)
- * and shows as its own line once "More options" is chosen; unfolded it is the bar's own child (`display: contents`).
+ * and, once "More options" is chosen, joins the bar's own wrapping row (`contents`: no line of its own); unfolded it is the bar's own child (`display: contents`).
  */
 export function OtherAction({
   folded,
@@ -63,10 +63,7 @@ export function OtherAction({
 }) {
   if (!folded) return <>{children}</>;
   return (
-    <div
-      hidden={!open}
-      className={cn("basis-full flex-wrap items-center gap-1.5", open ? "flex" : "hidden")}
-    >
+    <div hidden={!open} className={open ? "contents" : "hidden"}>
       {children}
     </div>
   );

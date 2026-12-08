@@ -2051,7 +2051,7 @@ export default function InvoiceDetailPage() {
               </BarButton>
             )}
 
-            {/* Revert to draft — SENT/VIEWED/OVERDUE with no payment ROWS at all:
+            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all:
               revertInvoiceToDraft refuses on `invoicePayment.count > 0`, which
               counts DRAFT and VOID rows too. Gating on amountPaid (a CONFIRMED
               sum) would offer a button the server always rejects. */}

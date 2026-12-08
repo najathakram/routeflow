@@ -50,7 +50,7 @@ export function OrdersMoreMenu({
         <DropdownMenu.Content
           align="end"
           sideOffset={6}
-          className="z-50 min-w-[10rem] rounded-lg border border-surface-border bg-white p-1 shadow-dropdown"
+          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[10rem] overflow-y-auto rounded-lg border border-surface-border bg-white p-1 shadow-dropdown"
         >
           {items.map((item) => (
             <DropdownMenu.Item
