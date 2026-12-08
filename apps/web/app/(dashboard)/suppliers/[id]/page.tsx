@@ -36,6 +36,7 @@ import {
   type SupplierStatementRow,
   type SupplierStatementRowType,
 } from "@/lib/api/supplier-payments";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RecordSupplierPaymentModal } from "@/components/RecordSupplierPaymentModal";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -376,6 +377,7 @@ function SupplierDetailPageInner() {
   const { toast } = useToast();
   const [showEdit, setShowEdit] = React.useState(false);
   const [showRecordPayment, setShowRecordPayment] = React.useState(false);
+  const [confirmDeactivate, setConfirmDeactivate] = React.useState(false);
 
   const { data: supplier, isLoading, isError } = useSupplier(params.id);
   const { data: billsResult } = useVendorBills({ supplierId: params.id, limit: 50 });
@@ -463,6 +465,17 @@ function SupplierDetailPageInner() {
 
   return (
     <div className="space-y-5 p-6">
+      <ConfirmDialog
+        open={confirmDeactivate}
+        onClose={() => setConfirmDeactivate(false)}
+        onConfirm={() => {
+          setConfirmDeactivate(false);
+          void handleToggleActive();
+        }}
+        title="Deactivate supplier?"
+        confirmLabel="Yes"
+        variant="warning"
+      />
       {showEdit && (
         <EditModal
           supplier={supplier}
@@ -523,7 +536,9 @@ function SupplierDetailPageInner() {
             </Button>
             <Button
               variant="secondary"
-              onClick={handleToggleActive}
+              onClick={() =>
+                supplier.isActive ? setConfirmDeactivate(true) : handleToggleActive()
+              }
               disabled={updateSupplier.isPending || deactivateSupplier.isPending}
             >
               {supplier.isActive ? "Deactivate" : "Reactivate"}
