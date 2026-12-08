@@ -3,6 +3,7 @@ import { Prisma, PaymentMethod, PaymentStatus } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
 import { DEDUPE_STATUSES, fromCents, roundMoney, toCents } from "@routeflow/pricing";
 import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
+import { filterAvailableAdvances } from "../customers/available-credit";
 import {
   findExistingDuplicate,
   groupExcessAdvances,
@@ -15,7 +16,8 @@ import { readReceivables, type ReceivablesScope } from "../receivables/receivabl
  * W-1491 PR-1: the payment review reader. ONE category per query, for ONE tenant, READ ONLY: it writes nothing and
  * imports no payment writer (it lives outside `collections/` for that reason). The six categories are the code list in
  * `invoices/payment-review-categories.ts`; what each one means:
- *   - UNAPPLIED: an advance that still has a balance (money received, not yet applied to an invoice);
+ *   - UNAPPLIED: an AVAILABLE advance that still has a balance (money received, not yet applied to an invoice); an
+ *     advance from a DRAFT, PENDING or VOID source payment is left out, via `filterAvailableAdvances` (B1385);
  *   - OVERPAID: DEFERRED (400): it needs a reader that does not clamp overpaid rows (owner call on the ratchet);
  *   - POSSIBLE_DUPLICATE: two or more payment events (a split payment shares one `paymentGroupId`) of the same customer,
  *     method, amount and `normalizePaymentRef` reference, none void, walk-ins skipped (the writers' own repeat rule);
@@ -118,11 +120,22 @@ export async function readPaymentReview(
   if (category === "OVERPAID") throw new BadRequestException(OVERPAID_DEFERRED);
   let rows: PaymentReviewRow[];
   if (category === "UNAPPLIED") {
-    const advances = await deps.db.advancePayment.findMany({
-      where: { tenantId, balance: { gt: 0 } },
-      orderBy: [{ receivedAt: "desc" }, { id: "asc" }],
-      ...page,
-    });
+    // B1385: only AVAILABLE advances (the one predicate, `filterAvailableAdvances`), filtered BEFORE paging by
+    // reading batches until a page and one more survive, so page sizes and `hasMore` stay honest.
+    const advances: Awaited<ReturnType<typeof deps.db.advancePayment.findMany>> = [];
+    const batch = Math.max(limit + 1, 50);
+    const need = offset + limit + 1;
+    for (let skip = 0; advances.length < need; skip += batch) {
+      const chunk = await deps.db.advancePayment.findMany({
+        where: { tenantId, balance: { gt: 0 } },
+        orderBy: [{ receivedAt: "desc" }, { id: "asc" }],
+        skip,
+        take: batch,
+      });
+      advances.push(...(await filterAvailableAdvances(deps.db, chunk)));
+      if (chunk.length < batch) break;
+    }
+    advances.splice(0, offset);
     rows = advances.map((a) => ({
       category,
       kind: "ADVANCE",
