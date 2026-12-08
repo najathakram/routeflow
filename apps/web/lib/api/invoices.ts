@@ -1,4 +1,5 @@
 import type {
+  ChangeInvoiceCustomerRequest,
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
@@ -547,6 +548,24 @@ export function useUpdateInvoice() {
 }
 
 /**
+ * W-1850: bill a DRAFT invoice to another customer. The dialog words every refusal itself (the 409 body carries
+ * `reason`, `message` and `nextStep`), so the global error toast stays off.
+ */
+export function useChangeInvoiceCustomer() {
+  const qc = useQueryClient();
+  return useMutation<Invoice, Error, { id: string } & ChangeInvoiceCustomerRequest>({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      invalidateInvoiceMoney(qc, id);
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["orders"] }); // a New-sale move changes the order's customer too (W-1854)
+    },
+  });
+}
+
+/**
  * WP3: narrow post-issue correction of exactly `{ dueDate?, paymentTermsLabel?,
  * referenceNumber?, subject? }` — never items/discount/shipping/deposit, which
  * still require a credit note or a DRAFT edit. The server rejects VOID/
@@ -797,6 +816,10 @@ export interface RecordInvoicePaymentDto {
   bankCharges?: number;
   status?: "DRAFT" | "PAID";
   reference?: string;
+  /** W-1474 R4w: a CHECK's details (the server stores them only for CHECK). */
+  checkNumber?: string;
+  bankName?: string;
+  checkDate?: string;
   notes?: string;
   /** SA-824: the dialog's Idempotency-Key holder (never sent in the body). */
   submitKey?: PaymentKeyHolder;
@@ -845,8 +868,9 @@ export function useUpdateInvoicePayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}`, data).then((r) => r.data),
     // W-718: the invoice page also answers a duplicate-reference refusal itself ("Record anyway").
     meta: { localErrorToast: isRecordPaymentLocalRefusal },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -948,9 +972,10 @@ export function useVoidPayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}/void`).then((r) => r.data),
     // Row 348: both void surfaces toast a closed-day refusal themselves; the global toast stays quiet for it.
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -968,9 +993,10 @@ export function useSetCheckStatus() {
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)
         .then((r) => r.data),
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }

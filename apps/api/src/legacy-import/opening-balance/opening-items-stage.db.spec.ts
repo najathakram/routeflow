@@ -3,6 +3,7 @@
  * one LegacySalesDocument each (staging only: nothing posts, no customer is made) with a reconcile and issue rows. Every
  * row is synthetic (`acme`); tenants are throwaway `qa-a3-*` tenants. Each case names its wrong value.
  */
+import { createHash } from "crypto";
 import { describeDb } from "../../common/testing/db-spec";
 import { makeStageHarness, type StageHarness } from "../testing/stage-db-harness";
 import { csvCell } from "../testing/synthetic-sales-file";
@@ -82,7 +83,7 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     h.as(T, () =>
       svc.upload(
         "acme-user",
-        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source },
+        { cutoverDate: o.cutoverDate ?? "2026-11-30", source: o.source, dateOrder: "MDY" },
         {
           bytes: csv(rows),
           fileName: "acme-open-items.csv",
@@ -97,6 +98,45 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
   const issues = (batchId: string) =>
     h.prisma.legacyImportIssue.findMany({ where: { batchId }, orderBy: { physicalLine: "asc" } });
   const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+  it("a contradicting file carries the conflict code, not the ask code (R-2577 B2)", async () => {
+    const T = await tenant("dc");
+    await expect(
+      h.as(T, () =>
+        svc.upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30" },
+          {
+            bytes: csv([
+              ["Acme Foods", "5101", "25/03/2026", "", "10.00", ""],
+              ["Acme Foods", "5102", "03/25/2026", "", "10.00", ""],
+            ]),
+            fileName: "a.csv",
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "LEGACY_IMPORT_DATE_CONFLICT" }),
+    });
+  });
+
+  it("a date-order block carries its own code, not the generic invalid-file code (R-2571 N2)", async () => {
+    const T = await tenant("do");
+    await expect(
+      h.as(T, () =>
+        svc.upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30" },
+          {
+            bytes: csv([["Acme Foods", "5001", "01/02/2026", "", "10.00", ""]]),
+            fileName: "a.csv",
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "LEGACY_IMPORT_DATE_ORDER" }),
+    });
+  });
 
   it("A has 1001 and 1002, B has credit CM-7 of 40.00, C has nothing: 2 INVOICE rows, 1 CREDIT_MEMO, reconciled", async () => {
     const T = await tenant("abc");
@@ -163,6 +203,44 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     const dup = (await issues(out.batchId)).filter((i) => i.code === "OPEN_ITEM_DUPLICATE");
     expect(dup.map((i) => i.severity)).toEqual(["ERROR", "ERROR"]);
     expect(out.reconcile.overall.matches).toBe(false);
+  });
+
+  describe("W-1437 live holder: a file another current import holds is refused (SA-1338 guard 3)", () => {
+    const sha = (rows: string[][]) => createHash("sha256").update(csv(rows)).digest("hex");
+
+    it("refuses a file whose sha a live import of the tenant holds, naming that import, and stages nothing", async () => {
+      const T = await tenant("holder");
+      const other = await h.seedBatch(T, { status: "STAGED" });
+      await h.seedFile(T, other, { sha: sha([A1001, A1002]) });
+      await expect(upload(T, [A1001, A1002])).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: "LEGACY_IMPORT_DUPLICATE_FILE",
+          batchId: other,
+        }),
+      });
+      expect(await docs(T)).toEqual([]);
+      expect(await h.prisma.legacyImportBatch.count({ where: { tenantId: T } })).toBe(1);
+    });
+
+    it("a discarded or failed holder does not refuse, and neither does another tenant's file", async () => {
+      const T = await tenant("holder-dead");
+      for (const status of ["DISCARDED", "FAILED"]) {
+        // eslint-disable-next-line no-await-in-loop
+        const b = await h.seedBatch(T, { status });
+        // eslint-disable-next-line no-await-in-loop
+        await h.seedFile(T, b, { sha: sha([A1001]) });
+      }
+      const U = await tenant("holder-other");
+      const ub = await h.seedBatch(U, { status: "STAGED" });
+      await h.seedFile(U, ub, { sha: sha([A1001]) });
+      expect((await upload(T, [A1001])).staged).toBe(1);
+    });
+
+    it("the same file again into the tenant's own opening batch is a re-upload, not a holder", async () => {
+      const T = await tenant("holder-self");
+      await upload(T, [A1001]);
+      expect((await upload(T, [A1001])).staged).toBe(1);
+    });
   });
 
   it("R-793 F1: held rows with money stay a gap after the stored read-back (blank customer, bad Original Amount)", async () => {

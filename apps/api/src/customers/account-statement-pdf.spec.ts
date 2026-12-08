@@ -247,7 +247,10 @@ describe("PD4: a long statement wraps and the foot stays whole at the end", () =
 
   it("every row and the foot are unbreakable blocks, and the foot is the last block before the page footer", () => {
     // every table row View carries wrap={false}
-    const rowViews = source.match(/<View\s+key=\{[^}]+\}\s+wrap=\{false\}/g) ?? [];
+    // (the one `Row` piece carries wrap={false}: read its own body, up to its closing paren)
+    const rowBody = source.match(/const Row = \([^]*?\n {2}\);/)?.[0] ?? "";
+    expect(rowBody).toContain("<View wrap={false}");
+    const rowViews = source.match(/<Row\s+key=\{[^}]+\}/g) ?? [];
     expect(rowViews.length).toBeGreaterThanOrEqual(3);
     // the foot: an unbreakable totals block that sits directly before the fixed page footer
     const tail = source.slice(source.lastIndexOf("The foot:"));
@@ -314,6 +317,14 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
     expect(props.statement.openBalance).toBe(160.5);
     // the customer's read: no staff-only keys on the page
     expect(mockBuild.mock.calls[0][2]).toEqual({ staff: false, now: expect.any(Date) });
+  });
+
+  it("PB4: generateCurrent hands the view to the page, which is drawn from it", async () => {
+    mockBuild.mockResolvedValue(statement());
+    const { service } = setup();
+    const view = viewOf("status", [["unpaid", [vrow()]]]);
+    await service.generateCurrent("c1", view);
+    expect(mockRendered[0].props.view).toBe(view);
   });
 
   it("stores the current statement at its own key and returns the signed URL", async () => {
@@ -428,5 +439,218 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
     expect(url).toBe("https://signed.example/x.pdf");
     expect(storage.upload.mock.calls[0][0]).toBe("statement-pdfs/c1/2026-10.pdf");
     expect(statements.buildMonthlyStatement).toHaveBeenCalledWith("c1", "2026-10");
+  });
+});
+
+// ─── W-1475 PR-B: the sections the statement prints (OPEN statement; ACTIVITY and the ledger are PR-A2) ──────────────
+import { STATEMENT_SECTION_KEYS } from "@routeflow/pricing";
+import type { StatementView, StatementViewRow } from "./statement-view";
+import { sectionTitle } from "./account-statement-pdf-model";
+import { resolveStatementWindow } from "./statement-window";
+import { receivablesAtCut } from "../receivables/receivables-reader";
+
+const vrow = (
+  over: Partial<StatementViewRow> & { paidShown?: number; overpaid?: number } = {},
+): StatementViewRow & {
+  paidShown: number;
+  overpaid: number;
+} => ({
+  invoiceId: "i1",
+  invoiceNumber: "INV-1001",
+  kind: "OWED",
+  issueDay: "2026-09-01",
+  dueDay: "2026-09-15",
+  total: 100,
+  paid: 0,
+  balance: 100,
+  daysPastDue: 0,
+  paidShown: 0,
+  overpaid: 0,
+  ...over,
+});
+const viewOf = (
+  grouping: "status" | "aging",
+  sections: Array<[string, ReturnType<typeof vrow>[]]>,
+  over: Partial<StatementView> = {},
+): StatementView => ({
+  kind: "OPEN",
+  asOf: "2026-10-31",
+  grouping,
+  sections: sections.map(([key, rows]) => ({
+    key: key as any,
+    rows,
+    totals: {
+      original: rows.reduce((a, r) => a + r.total, 0),
+      paid: rows.reduce((a, r) => a + r.paidShown, 0),
+      remaining: rows.reduce((a, r) => a + r.balance, 0),
+    },
+  })),
+  totalDue: sections.reduce((a, [, rows]) => a + rows.reduce((b, r) => b + r.balance, 0), 0),
+  overdue: 0,
+  overpaid: 0,
+  ...over,
+});
+
+describe("PB1: section names are SA-C's (C1), for every key of both groupings", () => {
+  it("status: Unpaid, Partly paid, Not sent yet, Paid, Open from before {from}", () => {
+    expect(STATEMENT_SECTION_KEYS.status.map((k) => sectionTitle(k, "2026-10-01"))).toEqual([
+      "Unpaid",
+      "Partly paid",
+      "Not sent yet",
+      "Paid",
+      "Open from before Oct 1, 2026",
+    ]);
+  });
+  it("aging: Current, 1-30 days, 31-60 days, 61-90 days, Over 90 days, Not sent yet, Paid", () => {
+    expect(STATEMENT_SECTION_KEYS.aging.map((k) => sectionTitle(k))).toEqual([
+      "Current",
+      "1-30 days",
+      "31-60 days",
+      "61-90 days",
+      "Over 90 days",
+      "Not sent yet",
+      "Paid",
+    ]);
+  });
+});
+
+describe("PB2: the model prints the view's sections, never its own sums", () => {
+  it("a delivered draft prints under 'Not sent yet', with its own '{Section} total' and no late words", () => {
+    const draft = vrow({
+      invoiceId: "d1",
+      invoiceNumber: "INV-2002",
+      kind: "DELIVERED_NOT_INVOICED",
+      total: 40,
+      balance: 40,
+      daysPastDue: 0,
+    });
+    const v = viewOf(
+      "status",
+      [
+        ["unpaid", [vrow({ daysPastDue: 12 })]],
+        ["not_sent", [draft]],
+      ],
+      { overdue: 100 },
+    );
+    const m = buildAccountStatementPdfModel(statement(), v);
+    expect(m.sections?.map((s) => s.title)).toEqual(["Unpaid", "Not sent yet"]);
+    const ns = m.sections![1];
+    expect(ns.totalLabel).toBe("Not sent yet total");
+    expect(ns.total).toEqual({ original: "$40.00", paid: "$0.00", remaining: "$40.00" });
+    expect(ns.rows[0]).toMatchObject({ invoice: "INV-2002", late: null, unpaid: "$40.00" });
+    expect(m.sections![0].rows[0].late).toBe("12 days late");
+  });
+  it("Balance due is the view's total (bold first line and the foot); Overdue only when above 0", () => {
+    const v = viewOf(
+      "aging",
+      [
+        ["current", [vrow()]],
+        ["b2", [vrow({ invoiceId: "i2", balance: 60, total: 60 })]],
+      ],
+      { overdue: 60 },
+    );
+    const m = buildAccountStatementPdfModel(statement(), v);
+    expect(m.summary.slice(0, 2)).toEqual([
+      { label: "Balance due", value: "$160.00", tone: "danger" },
+      { label: "Overdue", value: "$60.00", tone: "danger" },
+    ]);
+    expect(m.foot).toEqual({ label: "Balance due", value: "$160.00" });
+    expect(m.sections!.map((s) => s.title)).toEqual(["Current", "31-60 days"]);
+  });
+  it("PB2c: a sectioned page never prints 'After credit' or a net figure, credit or not", () => {
+    const v = viewOf("status", [["unpaid", [vrow()]]]);
+    const m = buildAccountStatementPdfModel(statement({ creditAvailable: 30, afterCredit: 70 }), v);
+    const words = m.summary.map((l) => `${l.label} ${l.value}`).join(" | ");
+    expect(words).not.toContain("After credit");
+    expect(words).not.toContain("$70.00");
+    expect(m.summary[0]).toEqual({ label: "Balance due", value: "$100.00", tone: "danger" });
+  });
+  it("PB2d: a past day keeps the credit block at today's date, and Balance due is not netted by it", () => {
+    const v = viewOf("status", [["unpaid", [vrow()]]], { asOf: "2026-10-15" });
+    const m = buildAccountStatementPdfModel(statement({ creditAvailable: 30 }), v);
+    expect(m.summary).toEqual([
+      { label: "Balance due", value: "$100.00", tone: "danger" },
+      { label: "Credit on account on Oct 31, 2026", value: "$30.00", tone: "success" },
+    ]);
+    const none = buildAccountStatementPdfModel(statement({ creditAvailable: 0 }), v);
+    expect(none.summary.map((l) => l.label)).toEqual(["Balance due"]);
+  });
+  it("PB2e: a payment taken after the past day is not in the row: as-of paid and unpaid, with the note", () => {
+    // today's read says $50.00 paid; the view is as of Oct 15, before that payment
+    const v = viewOf("status", [["unpaid", [vrow({ total: 120, balance: 120, paid: 0 })]]], {
+      asOf: "2026-10-15",
+    });
+    const today = statement({
+      openInvoices: [{ ...statement().openInvoices[0], total: 120, paid: 50, unpaid: 70 }],
+    });
+    const m = buildAccountStatementPdfModel(today, v);
+    expect(m.sections![0].rows[0]).toMatchObject({ paid: "$0.00", unpaid: "$120.00" });
+    expect(m.pastNote).toBe(
+      "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
+    );
+  });
+  it("PB2f: an invoice edited after the day shows today's total; paid counts only payments up to the day", () => {
+    // the invoice was $100.00 on Oct 15 and is $120.00 today; $30.00 was paid by the 15th, more later
+    const v = viewOf(
+      "status",
+      [["partly_paid", [vrow({ total: 120, paid: 30, paidShown: 30, balance: 90 })]]],
+      { asOf: "2026-10-15" },
+    );
+    const m = buildAccountStatementPdfModel(statement(), v);
+    expect(m.sections![0].rows[0]).toMatchObject({
+      total: "$120.00",
+      paid: "$30.00",
+      unpaid: "$90.00",
+    });
+    expect(m.pastNote).toBe(
+      "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
+    );
+  });
+  it("PB2g: a payment made on the end date is counted (the cut is the midnight that ends that day)", () => {
+    const win = resolveStatementWindow(
+      "America/Chicago",
+      { asOf: "2026-10-15" },
+      new Date("2026-12-08T18:00:00.000Z"),
+    );
+    const cut = receivablesAtCut(win.end, "America/Chicago");
+    const lateOnTheDay = new Date("2026-10-16T04:30:00.000Z"); // Oct 15, 23:30 in Chicago
+    const nextMorning = new Date("2026-10-16T05:30:00.000Z"); // Oct 16, 00:30 in Chicago
+    expect(lateOnTheDay.getTime()).toBeLessThan(cut.at.getTime());
+    expect(nextMorning.getTime()).toBeGreaterThanOrEqual(cut.at.getTime());
+  });
+  it("no view: the old open-invoices page, unchanged", () => {
+    const m = buildAccountStatementPdfModel(statement());
+    expect(m.sections).toBeNull();
+    expect(m.foot.label).toBe("Open balance");
+  });
+  it("a past day: payments and credits (today's) are left off and the C7 footnote names the day", () => {
+    const v = viewOf("status", [["unpaid", [vrow()]]], { asOf: "2026-10-15" });
+    const m = buildAccountStatementPdfModel(statement(), v);
+    expect(m.payments).toEqual([]);
+    expect(m.credits).toEqual([]);
+    expect(m.pastNote).toBe(
+      "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
+    );
+    expect(m.asOfLabel).toBe("As of Oct 15, 2026");
+    expect(
+      buildAccountStatementPdfModel(statement(), viewOf("status", [["unpaid", [vrow()]]])).pastNote,
+    ).toBeNull();
+  });
+});
+
+describe("PB3: the template prints the sections (layout pinned from source)", () => {
+  const src = readFileSync(join(__dirname, "account-statement-pdf-template.tsx"), "utf8");
+  it("loops the model's sections with a total row, and takes the view as a prop", () => {
+    expect(src).toContain("m.sections");
+    expect(src).toContain("totalLabel");
+    expect(src).toMatch(/view\??:\s*StatementView/);
+  });
+  it("PB3b: the past-day note sits under the summary and above the first section", () => {
+    const summary = src.indexOf("m.summary.map");
+    const note = src.indexOf("m.pastNote");
+    const first = src.indexOf("m.sections ?");
+    expect(summary).toBeGreaterThan(-1);
+    expect(note).toBeGreaterThan(summary);
+    expect(first).toBeGreaterThan(note);
   });
 });

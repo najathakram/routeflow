@@ -1468,6 +1468,23 @@ model EmailDelivery {
   @@index([providerMessageId])
 }
 
+/// SA-1316 (W-1489, Sitting 2): the day mark of a staff digest job, claim first then send, so a tenant-day is mailed at
+/// most once. kind is a job key from STAFF_ALERT_KINDS (common/staff-alert-kinds.ts, pinned), so a later digest is a
+/// code line, not an enum sitting. Dark mode writes no mark. completedAt is null while a claimed run is in progress
+/// or crashed; catch-up reads from the last completed day.
+model StaffAlertDay {
+  id          String    @id @default(uuid())
+  tenantId    String
+  kind        String
+  forDay      DateTime  @db.Date
+  claimedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, kind, forDay])
+}
+
 /// W-1286 (SA-1202 C8, C9): one read bounce notice, so a notice seen twice is applied once. `noticeKey` is a sha256 of
 /// the source name plus the source's own stable notice id. No address, header or body is stored (C23). `deliveryId`
 /// and `tenantId` are plain text: the notice outlives neither (pruned at 90 days) and a missing match has neither.

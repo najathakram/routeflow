@@ -239,9 +239,11 @@ export class CustomersController {
   @Get(":id/account-statement/pdf")
   @Roles(UserRole.OPERATOR)
   async getAccountStatementPdf(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
-    // W-1475 PR-A: the PDF does not print options until PR-B, so any option is a coded 400 (never a silent default).
+    // W-1475 PR-B: the PDF prints the OPEN options and the grouped sections; an option it does not print is a coded 400.
     this.statementView.refuseUntilRendered(query);
-    const url = await this.statementPdfService.generateCurrent(id);
+    const now = new Date(); // one clock for the view and the page
+    const view = await this.statementView.forCustomer(id, query, now);
+    const url = await this.statementPdfService.generateCurrent(id, view, now);
     return { url };
   }
 

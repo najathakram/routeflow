@@ -75,3 +75,42 @@ export function resolvePaymentMethods(policy: PaymentMethodPolicy = {}): Resolve
   const d = policy.defaultPaymentMethod;
   return { methods, defaultMethod: isSelectable(d) && on.has(d) ? d : null };
 }
+
+/**
+ * The methods an EDIT form lists: the enabled set plus the payment's own stored method when a business has since
+ * switched it off, so opening an old payment never silently re-labels it. Display order; a system method
+ * (Credit note, Advance) is never offered.
+ */
+export function paymentMethodChoices(
+  resolved: ResolvedPaymentMethods,
+  stored?: string | null,
+): SelectablePaymentMethod[] {
+  const keep = isSelectable(stored) ? stored : null;
+  return SELECTABLE_PAYMENT_METHODS.filter((m) => resolved.methods.includes(m) || m === keep);
+}
+
+/** A CHECK's optional details on the staff record forms (the server stores them only for CHECK: payment-check-fields.ts). */
+export interface PaymentCheckFields {
+  checkNumber?: string;
+  bankName?: string;
+  /** YYYY-MM-DD; a post-dated check is allowed. */
+  checkDate?: string;
+}
+
+/** A check's number and bank length limits: the API DTOs' `@MaxLength` literals are pinned to these (payment-method-rules.parity.spec.ts). */
+export const CHECK_NUMBER_MAX_LENGTH = 64;
+export const CHECK_BANK_MAX_LENGTH = 120;
+
+/**
+ * The method a NEW payment form opens on, once the list is known: the business's default; with none, the form's own
+ * starting method when it is enabled (each form opens as it does today); only a switched-off start moves, to the first
+ * enabled method.
+ */
+export function newPaymentMethod(
+  resolved: ResolvedPaymentMethods,
+  start?: string | null,
+): SelectablePaymentMethod {
+  if (resolved.defaultMethod) return resolved.defaultMethod;
+  const kept = resolved.methods.find((m) => m === start);
+  return kept ?? resolved.methods[0] ?? ALWAYS_ON_PAYMENT_METHOD;
+}

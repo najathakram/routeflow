@@ -109,14 +109,14 @@ import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
+  type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
   paymentMethodLabel,
   type AnyPaymentMethod,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
+import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPicker";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -150,6 +150,7 @@ import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import { GiveCreditAction } from "./GiveCreditAction";
+import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
   PAYMENT_PHOTO_LATER_COPY,
   finishFoundPayment,
@@ -265,6 +266,8 @@ interface PaymentFormState {
   settledAt: string;
   reference: string;
   notes: string;
+  /** W-1474 R4w: a CHECK's number, bank and date. */
+  check?: PaymentCheckFields;
 }
 
 const BANK_DATE_LABEL = "Money received in bank";
@@ -359,22 +362,14 @@ function RecordPaymentModal({
     >
       <form id="invoice-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
         <PaymentStatusCheck status={statusCheck} />
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment method</label>
-          <select
-            value={form.method}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, method: e.target.value as PaymentFormState["method"] }))
-            }
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          >
-            {SELECTABLE_PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAYMENT_METHOD_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PaymentMethodPicker
+          method={form.method}
+          onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
+          check={form.check ?? {}}
+          onCheckChange={(check) => setForm((f) => ({ ...f, check }))}
+          storedMethod={prefill?.method}
+          applyDefault={!prefill?.method}
+        />
 
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">
@@ -415,18 +410,20 @@ function RecordPaymentModal({
           <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
         </div>
 
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Reference # (optional)
-          </label>
-          <input
-            type="text"
-            placeholder="Check number, ACH ID…"
-            value={form.reference}
-            onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
+        {form.method !== "CHECK" && (
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy/80">
+              Reference # (optional)
+            </label>
+            <input
+              type="text"
+              placeholder="ACH ID, transaction ID…"
+              value={form.reference}
+              onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
+              className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+          </div>
+        )}
 
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Notes (optional)</label>
@@ -700,22 +697,11 @@ function EditPaymentModal({
       }
     >
       <form id="edit-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment method</label>
-          <select
-            value={form.method}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, method: e.target.value as PaymentFormState["method"] }))
-            }
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          >
-            {SELECTABLE_PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAYMENT_METHOD_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PaymentMethodPicker
+          method={form.method}
+          onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
+          storedMethod={payment?.method}
+        />
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
           <input
@@ -1701,7 +1687,8 @@ export default function InvoiceDetailPage() {
         amount: parseFloat(data.amount),
         paidAt: data.paidAt || undefined,
         settledAt: data.settledAt || undefined,
-        reference: data.reference.trim() || undefined,
+        ...checkFieldsOf(data.check),
+        reference: data.method === "CHECK" ? undefined : data.reference.trim() || undefined,
         notes: data.notes.trim() || undefined,
         submitKey: paymentKey,
         ...(recordAnyway ? { recordAnyway: true } : {}),
@@ -2374,7 +2361,15 @@ export default function InvoiceDetailPage() {
             {/* Billing + dates */}
             <div className="mb-6 grid grid-cols-1 gap-6 border-t border-surface-border pt-4 sm:grid-cols-2">
               <div>
-                <p className="eyebrow-label mb-1.5">Bill To</p>
+                <p className="eyebrow-label mb-1.5">
+                  Bill To
+                  <ChangeCustomerAction
+                    invoice={invoice}
+                    readOnly={readOnlyGate.readOnly}
+                    onRevert={() => setIsRevertToDraftOpen(true)}
+                    onVoid={() => setIsVoidOpen(true)}
+                  />
+                </p>
                 <p className="text-sm font-semibold text-navy">
                   {invoice.customer?.businessName ?? "—"}
                 </p>
@@ -2805,7 +2800,11 @@ export default function InvoiceDetailPage() {
                               setPaymentPrefill({
                                 method: pmt.method as SelectablePaymentMethod,
                                 amount,
-                                reference: pmt.reference ?? "",
+                                // The server writes a check's number into reference; the form shows it as Check number.
+                                reference: pmt.method === "CHECK" ? "" : (pmt.reference ?? ""),
+                                ...(pmt.method === "CHECK"
+                                  ? { check: { checkNumber: pmt.reference ?? "" } }
+                                  : {}),
                                 notes: pmt.notes ?? "",
                               });
                               setIsPaymentOpen(true);

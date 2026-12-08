@@ -711,6 +711,12 @@ export const API_ERROR_CODES = {
   DRAFT_PAYMENT_HAS_EXCESS: "DRAFT_PAYMENT_HAS_EXCESS",
   /** SA-1299 P4 (B1396): money lands only on an issued invoice; 400 from the invoices.service writers and advance apply; the ledger writer (bookkeeping) still takes a DRAFT, B1454, body carries `reason` (DRAFT, VOID or WRITTEN_OFF). Nothing was written (invoices). */
   INVOICE_NOT_PAYABLE: "INVOICE_NOT_PAYABLE",
+  /** W-1850 F4: PATCH /invoices/:id or its edit-preview named a customerId other than the stored one; the edit never moves an invoice (use POST /invoices/:id/change-customer). 400. Nothing was written (invoices). */
+  INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT: "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT",
+  /** W-1850: POST /invoices/:id/change-customer refused the move; `body.reason` is an `InvoiceCustomerMoveRefusal`, `body.message` one sentence, `body.nextStep` the step to offer. 409 (400 for TARGET_INVALID). Nothing was written (invoices). */
+  INVOICE_CUSTOMER_MOVE_REFUSED: "INVOICE_CUSTOMER_MOVE_REFUSED",
+  /** W-1854: a return was started on an order whose customer moved (change-customer) before the return took the order lock. 409. No Return row was written (returns). */
+  ORDER_CUSTOMER_CHANGED: "ORDER_CUSTOMER_CHANGED",
   PROMOTION_ZERO_PRICE: "PROMOTION_ZERO_PRICE",
   UNEXPLAINED_DIFFS: "UNEXPLAINED_DIFFS",
   INTAKE_ANSWERS_INVALID: "INTAKE_ANSWERS_INVALID",
@@ -1329,6 +1335,10 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_OPENING_BATCH: "LEGACY_IMPORT_OPENING_BATCH",
   /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
+  /** 400 from the open-items upload: the dates cannot decide their order (all days 12 or less, or the file is day-first while month-first was expected). Choose the order and upload again. Nothing was stored (W-1437 PR-2). */
+  LEGACY_IMPORT_DATE_ORDER: "LEGACY_IMPORT_DATE_ORDER",
+  /** 400 from the open-items upload: the dates contradict each other (some can only be day-first, others only month-first). Choosing an order cannot help; the file must be checked. Nothing was stored (W-1437 PR-2). */
+  LEGACY_IMPORT_DATE_CONFLICT: "LEGACY_IMPORT_DATE_CONFLICT",
   /** 400 from POST /import/invoices (B1405): before any write the file was judged against what the importer reads (a recognised Invoice Status or a Balance Due per invoice, one set of invoice-level values, lines that fit the Total, a Quantity above zero, a readable Invoice Date). The body names the invoice and column in `problems`. Nothing was written. */
   IMPORT_INVOICE_FILE_REFUSED: "IMPORT_INVOICE_FILE_REFUSED",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */

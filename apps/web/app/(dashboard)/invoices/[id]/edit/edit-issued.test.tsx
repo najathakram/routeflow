@@ -31,7 +31,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
@@ -212,7 +215,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     });
   });
 
-  it("a save-time refusal uses fixed copy and keeps the input", async () => {
+  it("a save-time refusal uses fixed copy, keeps the review and keeps the input (W-1757)", async () => {
     updateMutate.mockImplementation((_d, o) =>
       o.onError({
         response: {
@@ -223,9 +226,11 @@ describe("IF-2.13 editing an issued invoice", () => {
     );
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    const args = toast.mock.calls[0][0];
-    expect(args.description).toMatch(/credit note or return/i);
-    expect(JSON.stringify(args)).not.toContain("SENTINEL");
+    expect(screen.getByRole("alert").textContent).toMatch(/credit note or return/i);
+    expect(JSON.stringify(toast.mock.calls)).not.toContain("SENTINEL");
+    expect(document.body.textContent).not.toContain("SENTINEL");
+    expect(toast).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole("button", { name: /back to editing/i }));
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
   });
 

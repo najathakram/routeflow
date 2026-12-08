@@ -25,6 +25,10 @@ import {
   RESTRICTION_OVERRIDE_IMPORTED_REASON,
 } from "./override-constants";
 import { stampRestrictionOverrides, type StampTx } from "./restriction-override-stamps";
+
+/** Is `err` the restriction warning this file builds? Read by its code, never its text (IF-1S.R PR 3, recurring-sale.ts). */
+export const isRestrictionWarning = (err: any): boolean =>
+  err?.response?.code === RESTRICTION_OVERRIDE_CODES.warning;
 import type { ChannelPrincipal } from "./selling-restrictions.core";
 import { breachKeys, type StaffBreachDetail, type StaffBreachRule } from "./staff-breaches";
 

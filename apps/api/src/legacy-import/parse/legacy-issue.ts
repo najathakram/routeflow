@@ -10,6 +10,8 @@ export type LegacyIssueCode =
   | "BAD_MONEY"
   | "BAD_QUANTITY"
   | "BAD_DATE"
+  | "DATE_ORDER"
+  | "DATE_ORDER_CONFLICT"
   | "MISSING_TOTAL"
   | "BLANK_ROW"
   | "BLANK_DOCUMENT_NUMBER"
@@ -32,7 +34,13 @@ export interface LegacyIssue {
 }
 
 /** A failure that stops the whole file (the job fails loud; it never returns a silent empty set). */
-export type LegacyParseErrorCode = "INVALID_UTF8" | "CSV_SYNTAX" | "EMPTY_FILE" | "UNKNOWN_SHAPE";
+export type LegacyParseErrorCode =
+  | "INVALID_UTF8"
+  | "CSV_SYNTAX"
+  | "EMPTY_FILE"
+  | "UNKNOWN_SHAPE"
+  | "DATE_ORDER"
+  | "DATE_ORDER_CONFLICT";
 
 export class LegacyParseError extends Error {
   constructor(

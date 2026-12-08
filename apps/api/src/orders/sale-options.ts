@@ -8,6 +8,7 @@ import type {
 } from "./order-create-options";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
+import type { SourceLines } from "./source-line";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolveOrderDate, type OrderDatePolicy } from "./order-date";
 import { calendarDateFromIso, startOfCalendarDay, tenantTodayDay } from "../common/calendar-date";
@@ -34,6 +35,12 @@ export interface SaleOptions {
   beforeWrite?: (priced: PricedForWrite) => void | Promise<void>;
   /** S1: create()'s `creditPaidNow` (the credit gate counts only what stays owed after this tender). */
   creditPaidNow?: (total: number) => number;
+  /** IF-1S.R PR 3: create()'s INTERNAL `sourceLines` (the recurring sale's agreed price and pack, per product). */
+  sourceLines?: SourceLines;
+  /** IF-1S.R PR 3: the invoice's notes; the key set (null included) stores `newInvoiceText`, never "Order #N". */
+  invoiceNotes?: string | null;
+  /** IF-1S.R PR 3: the invoice stores today's template-run terms (no default due date or label), never the default terms. */
+  plainTerms?: true;
 }
 
 /**
@@ -126,6 +133,7 @@ export function saleCreateOptions(
     ...(sale.invoiceFirstDraft ? { invoiceFirstDraft: true as const } : {}),
     ...(sale.priceEditAllowed !== undefined ? { priceEditAllowed: sale.priceEditAllowed } : {}),
     ...(sale.beforeWrite ? { beforeWrite: sale.beforeWrite } : {}),
+    ...(sale.sourceLines ? { sourceLines: sale.sourceLines } : {}),
     ...(sale.creditPaidNow ? { creditPaidNow: sale.creditPaidNow } : {}),
     ...(idempotencyKey
       ? {

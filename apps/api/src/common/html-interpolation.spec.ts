@@ -98,6 +98,8 @@ const ALLOWED: Record<string, Record<string, Allowed>> = {
     "buildLowStockDigestEmail :: overflow": NUMBER,
     "buildLowStockDigestEmail :: params.items.length": NUMBER,
     "buildInvoiceEmail :: href escapeHtml(params.pdfUrl)": "the server's own PDF link",
+    "sendInvoiceDueDigest :: html":
+      "built in email/invoice-due-digest-email.ts (every dynamic value escapeHtml'd), which this guard scans (0 hits)",
   },
   "email/mailbox/mailbox-send.service.ts": {
     "buildMimeBuffer :: opts.html": TRANSPORT,
