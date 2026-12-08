@@ -250,7 +250,7 @@ describe("new invoice — boxed, ladder and Case|Unit controls fit the 130px qty
       expect(cls(el)).toEqual(expect.arrayContaining(["w-8", "max-md:h-11", "max-md:w-11"]));
       expect(cls(el)).not.toContain("max-md:w-14");
     }
-    expect(cls(boxes.parentElement!)).toContain("max-md:flex-wrap");
+    expect(cls(boxes.parentElement!)).toContain("flex-wrap");
   });
 
   it("the Case | Unit pills are 44px tall on mobile", async () => {

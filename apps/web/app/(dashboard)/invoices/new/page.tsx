@@ -2312,7 +2312,7 @@ export default function NewInvoicePage() {
                     className={cn(
                       // Below md: a 4-column stacked card (item + delete / qty + rate / discount + tax
                       // / total). From md up: the table row it always was.
-                      "grid grid-cols-4 items-start gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-center md:gap-y-2 md:border-b md:pb-2",
+                      "grid grid-cols-4 items-start max-md:scroll-mb-60 gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-center md:gap-y-2 md:border-b md:pb-2",
                       showAvgCost
                         ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
                         : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
@@ -2490,7 +2490,7 @@ export default function NewInvoicePage() {
                           </div>
                         ) : (
                           <div className="flex flex-col gap-0.5">
-                            <div className="flex items-center gap-0.5 max-md:flex-wrap [@media(hover:none)_and_(pointer:coarse)]:flex-wrap">
+                            <div className="flex flex-wrap items-center gap-0.5">
                               <input
                                 type="number"
                                 min={0}
@@ -2678,11 +2678,13 @@ export default function NewInvoicePage() {
                       className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
-                      {fmt(shownLineTotal(item))}
+                      {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
                     </div>
                     {/* From md up the total sits in its own row (W-1870 V3); below md the card carries it above. */}
                     <span className="hidden text-right text-xs font-medium text-navy/70 md:col-span-full md:block">
-                      = {fmt(shownLineTotal(item))}
+                      {isSale && saleLineIssue(item)
+                        ? "Not counted"
+                        : `= ${fmt(shownLineTotal(item))}`}
                     </span>
                     {isSale && saleLineIssue(item) && (
                       <p className="col-span-full text-xs font-medium text-danger">
@@ -2929,7 +2931,7 @@ export default function NewInvoicePage() {
             )}
             {firstBadLine && (
               <span className="flex items-center gap-2 text-xs font-medium text-danger">
-                {SALE_BLOCKED_COPY}
+                <span className="max-md:sr-only">{SALE_BLOCKED_COPY}</span>
                 <button
                   type="button"
                   className="min-h-11 underline"

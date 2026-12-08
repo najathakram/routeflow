@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
 import type { CreateSaleDto } from "@/lib/api/orders";
 import NewInvoicePage from "./page";
+import { SkipToContentLink } from "@/components/SkipToContentLink";
 
 /**
  * W-1870 PR-0 V1 (money): a New sale line at quantity 0 was dropped without a word (`soldLinesOf` filtered it out),
@@ -211,5 +212,55 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
     // eslint-disable-next-line no-console
     console.log("OBSERVED_FOCUS", el.tagName, el.getAttribute("title") ?? el.textContent);
     expect(el).toBe(screen.getByTitle("Boxes"));
+  });
+
+  it("BETA 1: at 390 the blocked bar adds one short line, and the row clears the bar when scrolled to", async () => {
+    await twoLineSale("0");
+    const bar = screen.getByTestId("invoice-action-bar");
+    const sentence = within(bar).getByText(BAR_SENTENCE);
+    // the long sentence is screen-reader only below md: the bar shows just the one "Go to the marked line" link
+    expect(sentence.className).toContain("max-md:sr-only");
+    const row = screen.getAllByLabelText("Qty")[1].closest('[class*="grid-cols"]')!;
+    expect(row.className).toContain("max-md:scroll-mb-60");
+  });
+
+  it("BETA 2: a boxed line's pieces box wraps inside its cell, never under the price cell", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    capturedOnScan!("049000028911");
+    await screen.findByDisplayValue("Sixpack");
+    const line = screen.getByTitle("Boxes").parentElement!;
+    const cls = line.className.split(/\s+/);
+    expect(cls).toContain("flex-wrap"); // at every width, not only max-md
+    const price = screen.getByLabelText("Unit price").parentElement!;
+    expect(price.contains(screen.getByTitle("Extra pieces"))).toBe(false);
+  });
+
+  it("BETA 3: a marked line shows Not counted, a valid line shows its = total", async () => {
+    await twoLineSale("0");
+    expect(screen.getAllByText("Not counted").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("= $10.00")).toHaveLength(1);
+  });
+
+  it("BETA 4: the skip link focuses the customer field without opening the list", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <div>
+        <SkipToContentLink />
+        <main id="main-content" tabIndex={-1}>
+          <NewInvoicePage />
+        </main>
+      </div>,
+    );
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(screen.getByText("Skip to content"));
+    const field = screen.getByPlaceholderText(/search customers/i);
+    expect(field).toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
   });
 });

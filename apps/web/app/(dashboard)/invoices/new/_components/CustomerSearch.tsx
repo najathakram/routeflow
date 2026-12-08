@@ -91,7 +91,7 @@ export function CustomerSearch({
             setQuery(e.target.value);
             setOpen(true);
           }}
-          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown" && !open) setOpen(true);
             nav.onKeyDown(e);
