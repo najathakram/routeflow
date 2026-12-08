@@ -33,8 +33,9 @@ export function EditSaveBar(p: EditSaveBarProps) {
     >
       <div className="mx-auto flex max-w-7xl flex-col gap-2">
         {p.notices}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex items-baseline gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 xl:justify-end">
+          {/* From xl the summary rail beside the lines shows the Total, so the bar does not repeat it. */}
+          <div data-bar-total className="flex items-baseline gap-2 xl:hidden">
             <span className="text-sm font-semibold text-navy">Total</span>
             <span className="text-base font-bold text-navy">{p.totalLabel}</span>
           </div>
