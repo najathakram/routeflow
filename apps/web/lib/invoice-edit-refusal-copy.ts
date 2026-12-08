@@ -1,4 +1,5 @@
-import type { InvoiceEditBlockReason } from "@routeflow/types";
+import { API_ERROR_CODES, type InvoiceEditBlockReason } from "@routeflow/types";
+import { creditLimitSentence } from "./credit-limit-copy";
 
 /**
  * IF-2.13: the words for every reason an issued invoice can't be edited. The server sends a `reason`, never the words
@@ -64,4 +65,17 @@ export function voidMenuHint(
   if (!canVoid) return voidDisabledReason(status) ?? undefined;
   if (readOnlyGate.readOnly) return readOnlyGate.line ?? "This workspace is read-only.";
   return undefined;
+}
+
+/**
+ * W-1757: the sentence for a refusal the save gave or would give: the credit limit from its own numbers, every other
+ * reason from the fixed copy. Never the server's message.
+ */
+export function invoiceRefusalSentence(
+  reason: string | null | undefined,
+  refusal?: { limit?: number; exposure?: number } | null,
+): string {
+  return reason === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED
+    ? creditLimitSentence(refusal?.limit, refusal?.exposure)
+    : invoiceEditRefusalCopy(reason);
 }
