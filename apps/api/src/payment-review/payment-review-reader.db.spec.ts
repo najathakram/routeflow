@@ -1,0 +1,272 @@
+/**
+ * W-1491 PR-1: the payment review reader, one category per query, against real rows.
+ * Collected only by `jest.db.config.js` (`.db.spec.ts$`). SAFETY: every tenant is a throwaway
+ * `qa-w1491-<run>-<n>-<label>` slug approved by `assertTestTenant`; `afterAll` deletes exactly the tenants THIS run
+ * created. Each test seeds its own tenant.
+ */
+jest.mock("../invoices/invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+
+import { randomUUID } from "crypto";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { readPaymentReview } from "./payment-review-reader";
+
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs"); // eslint-disable-line @typescript-eslint/no-var-requires
+
+const RUN = randomUUID().slice(0, 8);
+const NOW = new Date("2026-12-08T15:00:00.000Z");
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
+let seq = 0;
+
+describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
+  let prisma: PrismaService;
+  const tenantIds: string[] = [];
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    prisma = new PrismaService(new TenantContextService());
+    await prisma.$connect();
+  });
+
+  afterAll(async () => {
+    await [...tenantIds]
+      .reverse()
+      .reduce(
+        (prev, tenantId) =>
+          prev.then(() =>
+            cleanup(tenantId).catch((e) =>
+              console.warn(`payment-review-reader.db.spec: cleanup of ${tenantId} failed: ${e}`),
+            ),
+          ),
+        Promise.resolve(),
+      );
+    await prisma?.$disconnect();
+  });
+
+  async function cleanup(tenantId: string): Promise<void> {
+    await prisma.invoicePayment.deleteMany({ where: { tenantId } });
+    await prisma.advancePayment.deleteMany({ where: { tenantId } });
+    await prisma.invoice.deleteMany({ where: { tenantId } });
+    await prisma.customer.deleteMany({ where: { tenantId } });
+    await prisma.user.deleteMany({ where: { tenantId } });
+    await prisma.tenant.delete({ where: { id: tenantId } });
+  }
+
+  async function seedTenant(label: string) {
+    seq += 1;
+    const slug = assertTestTenant(
+      `qa-w1491-${RUN}-${seq}-${label}`,
+      "payment-review-reader.db.spec.ts",
+    );
+    const tenant = await prisma.tenant.create({ data: { slug, name: `W1491 ${slug}` } });
+    tenantIds.push(tenant.id);
+    const user = await prisma.user.create({
+      data: {
+        email: `${slug}@example.invalid`,
+        username: slug,
+        role: "CUSTOMER",
+        tenantId: tenant.id,
+      },
+    });
+    const customer = await prisma.customer.create({
+      data: {
+        userId: user.id,
+        businessName: `Acme ${label}`,
+        contactName: label,
+        tenantId: tenant.id,
+      },
+    });
+    return { tenantId: tenant.id, customerId: customer.id };
+  }
+
+  async function seedInvoice(
+    s: { tenantId: string; customerId: string },
+    key: string,
+    total: number,
+  ) {
+    const inv = await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceNumber: `INV-W1491-${RUN}-${key}`,
+        status: "SENT",
+        subtotal: total,
+        total,
+        dueDate: daysAgo(3),
+      },
+    });
+    return inv.id;
+  }
+
+  async function pay(
+    s: { tenantId: string },
+    invoiceId: string,
+    extra: Record<string, unknown> & { amount: number },
+  ) {
+    return prisma.invoicePayment.create({
+      data: { tenantId: s.tenantId, invoiceId, method: "CASH", status: "PAID", ...extra } as never,
+    });
+  }
+
+  const read = (tenantId: string, category: Parameters<typeof readPaymentReview>[2]) =>
+    readPaymentReview({ db: prisma, tenantContext: null }, tenantId, category, { now: NOW });
+
+  it("UNAPPLIED lists an advance that still has a balance, not a spent one", async () => {
+    const s = await seedTenant("unapplied");
+    const open = await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        amount: 100,
+        balance: 60,
+        method: "CASH",
+      },
+    });
+    await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        amount: 50,
+        balance: 0,
+        method: "CASH",
+      },
+    });
+    const page = await read(s.tenantId, "UNAPPLIED");
+    expect(page.rows.map((r) => r.id)).toEqual([open.id]);
+    expect(page.rows[0]).toMatchObject({ kind: "ADVANCE", amount: 60, customerId: s.customerId });
+  });
+
+  it("OVERPAID lists an invoice paid past its total, with the excess", async () => {
+    const s = await seedTenant("overpaid");
+    const over = await seedInvoice(s, "over", 100);
+    const exact = await seedInvoice(s, "exact", 100);
+    await pay(s, over, { amount: 130 });
+    await pay(s, exact, { amount: 100 });
+    const page = await read(s.tenantId, "OVERPAID");
+    expect(page.rows.map((r) => r.invoiceId)).toEqual([over]);
+    expect(page.rows[0].amount).toBe(30);
+  });
+
+  it("POSSIBLE_DUPLICATE lists two attempts with one normalised reference, not one split payment", async () => {
+    const s = await seedTenant("dup");
+    const a = await seedInvoice(s, "a", 100);
+    const b = await seedInvoice(s, "b", 100);
+    const c = await seedInvoice(s, "c", 100);
+    const p1 = await pay(s, a, { amount: 40, reference: "ref-1 234", method: "ACH" });
+    const p2 = await pay(s, b, { amount: 40, reference: "REF1234", method: "ACH" });
+    // one logical payment split over two invoices is not a duplicate
+    await pay(s, c, { amount: 10, reference: "SPLIT-9", method: "ACH", paymentGroupId: "g1" });
+    await pay(s, a, { amount: 10, reference: "split9", method: "ACH", paymentGroupId: "g1" });
+    const page = await read(s.tenantId, "POSSIBLE_DUPLICATE");
+    expect(page.rows.map((r) => r.id).sort()).toEqual([p1.id, p2.id].sort());
+  });
+
+  it("STALE_DRAFT lists a draft payment older than the stale age, not a fresh one", async () => {
+    const s = await seedTenant("stale");
+    const inv = await seedInvoice(s, "d", 100);
+    const old = await pay(s, inv, { amount: 20, status: "DRAFT", createdAt: daysAgo(20) });
+    await pay(s, inv, { amount: 20, status: "DRAFT", createdAt: daysAgo(1) });
+    const page = await read(s.tenantId, "STALE_DRAFT");
+    expect(page.rows.map((r) => r.id)).toEqual([old.id]);
+  });
+
+  it("UNCLEARED_CHEQUE lists an old recorded cheque, not a cleared, bounced or post-dated one", async () => {
+    const s = await seedTenant("cheque");
+    const inv = await seedInvoice(s, "c", 500);
+    const old = await pay(s, inv, {
+      amount: 50,
+      method: "CHECK",
+      checkStatus: "DEPOSITED",
+      paidAt: daysAgo(30),
+    });
+    await pay(s, inv, { amount: 50, method: "CHECK", checkStatus: "CLEARED", paidAt: daysAgo(30) });
+    await pay(s, inv, {
+      amount: 50,
+      method: "CHECK",
+      checkStatus: "BOUNCED",
+      status: "VOID",
+      paidAt: daysAgo(30),
+    });
+    await pay(s, inv, {
+      amount: 50,
+      method: "CHECK",
+      checkStatus: "RECORDED",
+      paidAt: daysAgo(30),
+      checkDate: new Date(NOW.getTime() + 10 * 86_400_000),
+    });
+    const page = await read(s.tenantId, "UNCLEARED_CHEQUE");
+    expect(page.rows.map((r) => r.id)).toEqual([old.id]);
+  });
+
+  it("DISPUTED lists a flagged payment, and the dispute does not change the invoice balance", async () => {
+    const s = await seedTenant("disputed");
+    const inv = await seedInvoice(s, "x", 100);
+    const flagged = await pay(s, inv, {
+      amount: 40,
+      disputedAt: daysAgo(2),
+      disputeReason: "customer says wrong amount",
+    });
+    const page = await read(s.tenantId, "DISPUTED");
+    expect(page.rows.map((r) => r.id)).toEqual([flagged.id]);
+    // a disputed payment still counts: 100 - 40 = 60 still owed
+    expect(page.rows[0].invoiceBalance).toBe(60);
+  });
+
+  it("never shows another tenant's payment", async () => {
+    const a = await seedTenant("iso-a");
+    const b = await seedTenant("iso-b");
+    const invB = await seedInvoice(b, "b", 100);
+    await pay(b, invB, { amount: 40, disputedAt: daysAgo(2) });
+    await prisma.advancePayment.create({
+      data: {
+        tenantId: b.tenantId,
+        customerId: b.customerId,
+        amount: 10,
+        balance: 10,
+        method: "CASH",
+      },
+    });
+    for (const category of ["DISPUTED", "UNAPPLIED", "OVERPAID", "STALE_DRAFT"] as const)
+      expect((await read(a.tenantId, category)).rows).toEqual([]);
+    expect((await read(b.tenantId, "DISPUTED")).rows).toHaveLength(1);
+  });
+
+  it("pages: limit and offset, with hasMore", async () => {
+    const s = await seedTenant("page");
+    for (let n = 0; n < 3; n += 1)
+      await prisma.advancePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          amount: 10,
+          balance: 10,
+          method: "CASH",
+        },
+      });
+    const first = await readPaymentReview(
+      { db: prisma, tenantContext: null },
+      s.tenantId,
+      "UNAPPLIED",
+      {
+        now: NOW,
+        limit: 2,
+      },
+    );
+    expect(first.rows).toHaveLength(2);
+    expect(first.hasMore).toBe(true);
+    const next = await readPaymentReview(
+      { db: prisma, tenantContext: null },
+      s.tenantId,
+      "UNAPPLIED",
+      {
+        now: NOW,
+        limit: 2,
+        offset: 2,
+      },
+    );
+    expect(next.rows).toHaveLength(1);
+    expect(next.hasMore).toBe(false);
+  });
+});
