@@ -1,13 +1,22 @@
 "use client";
 
-import { LIST_SCREENS, isListScreenId, type ListKitState } from "@routeflow/types";
+import { useQuery } from "@tanstack/react-query";
+import {
+  LIST_SCREENS,
+  isListScreenId,
+  listKitEntryFor,
+  parseListKitRollout,
+  type ListKitBusinessEntry,
+  type ListKitState,
+} from "@routeflow/types";
+import { apiClient } from "@/lib/api-client";
 
 // The ONLY reader of the list kit switch (SA-1300 (b)). No screen reads `LIST_SCREENS` or the
 // per-business map directly. It reads no plan, add-on or developer flag (SA-786, K4): the demo seed
 // forces developer mode on, so a switch that read it would turn the kit on for the demo screens.
 
-/** The business's entry in its `rollout.listKit` map. */
-export type ListKitBusinessEntry = "on" | "off" | "missing" | "unreadable";
+// The business's entry in its `rollout.listKit` map; the one parser lives in @routeflow/types.
+export type { ListKitBusinessEntry };
 export type ListKitView = "legacy" | "kit" | "loading";
 
 /** Pure form of the three-state table. Unknown is legacy; there is no fail-open default. */
@@ -30,8 +39,25 @@ export interface ListKitSwitch {
 
 export function useListKitEnabled(screenId: string): ListKitSwitch {
   const registry = isListScreenId(screenId) ? LIST_SCREENS[screenId].kit : undefined;
-  // The per-business map (P-61d) is not wired yet, so the entry reads as missing and nothing is
-  // requested. Every registry row is "off" until that map exists (K7), so no screen changes.
-  const view = resolveListKitView(registry, "missing", false);
+  // The business map rides GET /settings (`listKitRollout`, the raw stored string). Same shared
+  // ["settings"] entry as the other readers, so no extra request; and a screen whose registry row
+  // is off or unknown never asks for it at all (the switch is legacy before the map is read).
+  const settings = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => apiClient.get("/settings").then((r) => r.data),
+    staleTime: 60_000,
+    retry: false,
+    enabled: registry === "preview" || registry === "on",
+  });
+  let entry: ListKitBusinessEntry = "missing";
+  if (isListScreenId(screenId)) {
+    if (settings.isError) entry = "unreadable";
+    else if (settings.data) {
+      const raw = (settings.data as { listKitRollout?: string | null }).listKitRollout;
+      entry = listKitEntryFor(parseListKitRollout(raw), screenId);
+    }
+  }
+  const mapLoading = settings.isPending && settings.fetchStatus !== "idle";
+  const view = resolveListKitView(registry, entry, mapLoading);
   return { enabled: view === "kit", loading: view === "loading" };
 }

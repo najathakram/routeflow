@@ -54,6 +54,7 @@ import {
   readInvoiceLayout,
 } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
+import { LIST_KIT_ROLLOUT_CONFIG_KEY } from "./list-kit-rollout";
 import { INVOICE_START_MODE_CONFIG_KEY, parseInvoiceStartMode } from "./invoice-start-mode";
 import {
   INVOICE_CC_AUTOMATIC_CONFIG_KEY,
@@ -167,6 +168,10 @@ export class SettingsController {
       navLayout: parseNavLayoutSettings(all[NAV_LAYOUT_CONFIG_KEY]),
       // IF-9b: the business's default rows per page on lists; null when unset or not an allowed size (lists use 20).
       listDefaultPageSize: parseListPageSize(await this.svc.get(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY)),
+      // W-1374 P-61d: the business's list kit rollout map, the RAW stored string (null when unset). Not parsed
+      // here on purpose: the one parser is `parseListKitRollout` in @routeflow/types (the web reads it), and api
+      // runtime code may not import that package. Read-only: nothing writes this key yet.
+      listKitRollout: await this.svc.get(LIST_KIT_ROLLOUT_CONFIG_KEY),
       // IF-1b: what web /invoices/new opens on; `chooser` when unset or not a known mode.
       invoiceStartMode:
         parseInvoiceStartMode(await this.svc.get(INVOICE_START_MODE_CONFIG_KEY)) ?? "chooser",
