@@ -1,9 +1,11 @@
 import * as React from "react";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
@@ -120,18 +122,53 @@ describe("W-1870 r2 F13: the sale's success toast offers Undo", () => {
     );
   });
 
-  it("a refused revert is toasted as an error from the promise", async () => {
-    mockRevert.mockRejectedValue(new Error("Invoice has payments"));
+  it("a refused revert says what may be wrong and offers Open invoice, which opens that invoice", async () => {
+    mockRevert.mockRejectedValue({ response: { status: 409 } });
     const toast = await recordSale({ status: "SENT" });
     toast.action!.onClick();
-    await waitFor(() =>
-      expect(mockToast).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          variant: "error",
-          description: "It may already be sent or paid. Open the invoice to check.",
-        }),
-      ),
+    await waitFor(() => expect(mockToast.mock.calls.at(-1)![0].variant).toBe("error"));
+    const err = mockToast.mock.calls.at(-1)![0] as {
+      description: string;
+      action?: { label: string; onClick: () => void };
+    };
+    expect(err.description).toBe(
+      "It may have a payment, or it changed after you saved it. Check the invoice.",
     );
+    expect(err.action?.label).toBe("Open invoice");
+    err.action!.onClick();
+    expect(mockPush).toHaveBeenCalledWith("/invoices/inv-9");
+  });
+
+  it("a 400 refusal shows the fallback with the action, and exactly one toast shows", async () => {
+    mockRevert.mockRejectedValue({ response: { status: 400 } });
+    const toast = await recordSale({ status: "SENT" });
+    mockToast.mockClear();
+    toast.action!.onClick();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    const err = mockToast.mock.calls[0][0] as { description: string; action?: { label: string } };
+    expect(err.description).toBe(
+      "It may have a payment, or it changed after you saved it. Check the invoice.",
+    );
+    expect(err.action?.label).toBe("Open invoice");
+  });
+
+  it("an error with no response gets the house network copy, not a claimed cause", async () => {
+    mockRevert.mockRejectedValue(new Error("Network Error"));
+    const toast = await recordSale({ status: "SENT" });
+    toast.action!.onClick();
+    await waitFor(() => expect(mockToast.mock.calls.at(-1)![0].variant).toBe("error"));
+    expect(mockToast.mock.calls.at(-1)![0].description).toBe(
+      genericToastCopy(new Error("Network Error"), "x"),
+    );
+    expect(mockToast.mock.calls.at(-1)![0].description).not.toMatch(/payment/);
+  });
+
+  it("a deleted invoice (404) gets no Open invoice action", async () => {
+    mockRevert.mockRejectedValue({ response: { status: 404 } });
+    const toast = await recordSale({ status: "SENT" });
+    toast.action!.onClick();
+    await waitFor(() => expect(mockToast.mock.calls.at(-1)![0].variant).toBe("error"));
+    expect(mockToast.mock.calls.at(-1)![0].action).toBeUndefined();
   });
 
   it("no Undo when the sale recorded a payment", async () => {

@@ -1689,7 +1689,7 @@ export default function NewInvoicePage() {
           toast({
             title: deliveredNow ? "Sale recorded" : send ? "Invoice sent" : "Invoice saved",
             variant: "success",
-            ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast),
+            ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push),
           });
           router.push(`/invoices/${inv.id}`);
         },
