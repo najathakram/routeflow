@@ -4,13 +4,11 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
-import { markInvoiceCreatedHere } from "@/lib/order-created-echo";
-import { wasCreatedHere } from "@/lib/order-created-echo";
 import InvoiceDetailPage from "./page";
 
 /**
  * W-1870 PR-5 (the saved invoice page, /invoices/:id) rows:
- *  V2  one toast: the realtime "New order placed" echo of the sale this tab just rang stays quiet
+ *  V2  lives in lib/api/orders.sale-echo-in-flight.test.tsx (the echo of this tab's own sale is held, then dropped)
  *  V6  one Record payment entry (the toolbar's); the banner and the payments card carry none
  *  V8  at 390 and 768 only Email invoice, Record payment and "..." stay on the bar; nothing is removed
  *      (the same actions are reachable at every width); exactly ONE primary button; a customer with no
@@ -164,20 +162,6 @@ beforeEach(() => {
 });
 afterEach(() => seedSession(null));
 
-describe("V2: one toast for one sale", () => {
-  // The echo memory is module state: the negative case runs before the one that marks the invoice.
-  it("an invoice this tab did not just create claims nothing", async () => {
-    renderWithProviders(<InvoiceDetailPage />);
-    expect(wasCreatedHere("SO-100")).toBe(false);
-  });
-
-  it("the order of the sale this tab just rang is claimed when its invoice opens", async () => {
-    markInvoiceCreatedHere("inv-1");
-    renderWithProviders(<InvoiceDetailPage />);
-    await waitFor(() => expect(wasCreatedHere("SO-100")).toBe(true));
-  });
-});
-
 describe("V6: one Record payment entry", () => {
   it.each(["SENT", "PARTIAL", "OVERDUE"])(
     "%s: exactly one control is named Record payment",
@@ -225,21 +209,127 @@ describe("V8: the bar at 1440, 768 and 390", () => {
     expect(names).toContain("More actions");
   });
 
-  it("nothing is removed: the same actions are reachable at every width", async () => {
-    const at: Record<number, string[]> = {};
-    for (const w of [1440, 768, 390]) {
-      setWidth(w);
-      const { unmount } = renderWithProviders(<InvoiceDetailPage />);
-      at[w] = await reachable();
-      // eslint-disable-next-line no-console
-      console.info(`V8 reachable ${w} (${at[w].length}):`, JSON.stringify(at[w]));
-      unmount();
-    }
-    expect(at[768]).toEqual(at[1440]);
-    expect(at[390]).toEqual(at[1440]);
-    for (const name of ["Print", "PDF", "Adjust prices", "Duplicate", "Void invoice"]) {
-      expect(at[390]).toContain(name);
-    }
+  // Master's own action set per status (the page before PR-5: every button, link and menu entry, hints dropped),
+  // observed by rendering master's page.tsx through the same walk; the sets are literal so a loss shows as a diff.
+  const COMMON = [
+    "Invoices",
+    "Order SO-100",
+    "Preview",
+    "Draft",
+    "Final",
+    "More actions",
+    "Print",
+    "PDF",
+  ];
+  const MASTER: Record<string, string[]> = {
+    DRAFT: [
+      ...COMMON,
+      "Adjust prices",
+      "Change",
+      "Duplicate",
+      "Edit",
+      "Edit terms",
+      "Email invoice",
+      "Reopen invoice",
+      "Update from order",
+      "Void invoice",
+    ],
+    SENT: [
+      ...COMMON,
+      "Adjust prices",
+      "Apply advance",
+      "Change",
+      "Duplicate",
+      "Edit terms",
+      "Email invoice",
+      "Give credit",
+      "Record payment",
+      "Reopen invoice",
+      "Revert to draft",
+      "Send reminder",
+      "Void invoice",
+      "Write off",
+    ],
+    PARTIAL: [
+      ...COMMON,
+      "Adjust prices",
+      "Apply advance",
+      "Duplicate",
+      "Edit terms",
+      "Email invoice",
+      "Give credit",
+      "Record payment",
+      "Reopen invoice",
+      "Send reminder",
+      "Void invoice",
+      "Write off",
+    ],
+    PAID: [
+      ...COMMON,
+      "Duplicate",
+      "Edit terms",
+      "Email invoice",
+      "Give credit",
+      "Reopen invoice",
+      "Void invoice",
+    ],
+    VOID: [...COMMON, "Duplicate", "Edit terms", "Reopen invoice", "Unvoid", "Void invoice"],
+  };
+  const NL = String.fromCharCode(10);
+  const pageNames = (): string[] =>
+    [
+      ...screen.queryAllByRole("button"),
+      ...screen.queryAllByRole("link"),
+      ...screen.queryAllByRole("menuitem"),
+    ]
+      .map((el) =>
+        (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent ?? "").trim(),
+      )
+      .map((n) => n.split(NL)[0])
+      .map((n) => (n.startsWith("Void invoice") ? "Void invoice" : n))
+      .filter((n) => n && n !== "Fewer options" && n !== "More options");
+
+  it.each(["DRAFT", "SENT", "PARTIAL", "PAID", "VOID"])(
+    "%s: nothing is removed, the same actions are reachable at 1440, 768 and 390 as on master",
+    async (status) => {
+      const found: Record<number, string[]> = {};
+      for (const w of [1440, 768, 390]) {
+        mockStatus = status;
+        mockBalance = status === "PAID" || status === "VOID" ? "0.00" : "107.00";
+        setWidth(w);
+        const { unmount } = renderWithProviders(<InvoiceDetailPage />);
+        const u = user();
+        const set = new Set(pageNames());
+        await u.click(screen.getByRole("button", { name: "More actions" }));
+        await screen.findAllByRole("menuitem");
+        pageNames().forEach((n) => set.add(n));
+        const other = screen.queryByRole("menuitem", { name: "More options" });
+        if (other) await u.click(other);
+        else await u.keyboard("{Escape}");
+        pageNames().forEach((n) => set.add(n));
+        found[w] = [...set].sort();
+        // eslint-disable-next-line no-console
+        console.info(`V8 ${status} ${w} (${found[w].length}):`, JSON.stringify(found[w]));
+        unmount();
+      }
+      const master = [...new Set(MASTER[status])].sort();
+      expect(found[1440]).toEqual(master);
+      expect(found[768]).toEqual(master);
+      expect(found[390]).toEqual(master);
+    },
+  );
+
+  it("More options has a way back: Fewer options folds the row away again", async () => {
+    setWidth(390);
+    const u = user();
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.queryByRole("button", { name: "Give credit" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "More actions" }));
+    await u.click(await screen.findByRole("menuitem", { name: "More options" }));
+    expect(await screen.findByRole("button", { name: "Give credit" })).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "More actions" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Fewer options" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Give credit" })).toBeNull());
   });
 
   it.each([1440, 768, 390])(
@@ -286,6 +376,16 @@ describe("V10: Escape closes the menu", () => {
     expect(screen.getByRole("menuitem", { name: "Apply advance" })).toBeInTheDocument();
     await u.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menuitem")).not.toBeInTheDocument());
+  });
+
+  it("after Escape, focus is back on the More actions button", async () => {
+    const u = user();
+    renderWithProviders(<InvoiceDetailPage />);
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    await u.click(trigger);
+    await screen.findByRole("menuitem", { name: "Duplicate" });
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("the check-status menu on a payment row is the same shared menu (no local DropdownMenu is left)", () => {

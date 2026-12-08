@@ -10,6 +10,7 @@ import type { OrdersMoreMenuItem } from "../../../orders/_components/OrdersMoreM
  * mounted and open from `SHOW_OTHER_ACTIONS` ("More options"), which reveals them as a row under the bar.
  */
 export const SHOW_OTHER_ACTIONS = "More options";
+export const HIDE_OTHER_ACTIONS = "Fewer options"; // the way back once the row is open
 
 export interface FoldContext {
   edit: { label: string; href: string } | null;

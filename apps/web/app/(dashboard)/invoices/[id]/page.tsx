@@ -81,13 +81,13 @@ import { WhatsNextBanner } from "./_components/WhatsNextBanner";
 import {
   BarButton,
   foldedBarItems,
+  HIDE_OTHER_ACTIONS,
   OtherAction,
   SHOW_OTHER_ACTIONS,
 } from "./_components/invoice-bar-fold";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
-import { claimOrderEchoForInvoice } from "@/lib/order-created-echo";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
 import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { useCustomerAdvancePayments } from "@/lib/api/customers";
@@ -1162,13 +1162,6 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  // W-1870 V2: the sale this tab just rang already said "Sale recorded"; its order's realtime echo stays quiet.
-  const echoInvoiceId = invoice?.id;
-  const echoOrderNumber = invoice?.order?.orderNumber;
-  React.useEffect(
-    () => claimOrderEchoForInvoice(echoInvoiceId, echoOrderNumber),
-    [echoInvoiceId, echoOrderNumber],
-  );
   const sendInvoice = useSendInvoice({ localErrorToast: isSendOutOfStep });
   const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isSendOutOfStep });
   const sendInvoiceReminder = useSendInvoiceReminder();
@@ -2230,7 +2223,12 @@ export default function InvoiceDetailPage() {
                     ]
                   : []),
                 ...(folded
-                  ? [{ label: SHOW_OTHER_ACTIONS, onSelect: () => setShowOther((v) => !v) }]
+                  ? [
+                      {
+                        label: showOther ? HIDE_OTHER_ACTIONS : SHOW_OTHER_ACTIONS,
+                        onSelect: () => setShowOther((v) => !v),
+                      },
+                    ]
                   : []),
               ]}
             />

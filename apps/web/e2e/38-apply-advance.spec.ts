@@ -106,12 +106,7 @@ test.describe("Apply advance to invoice (F09 / B13)", () => {
       page.locator("#main-content").getByRole("heading", { name: invoice.invoiceNumber }),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Scoped by testid, not accessible name: the invoice detail page also has a
-    // sidebar shortcut button AND the (always-mounted) payment modal's own submit
-    // button both labeled "Record Payment" — `getByRole("button", {name:...})`
-    // resolves to all three. The dropdown's items are plain <button>s (no
-    // role="menuitem" — this hand-rolled DropdownMenu doesn't set one), so the
-    // second click is a button lookup too.
+    // The shared (Radix) menu: its trigger is "More actions" and its entries are role="menuitem".
     // W-1870 V6: Record payment is one plain button now; Apply advance sits in the More actions menu.
     await page.getByRole("button", { name: "More actions" }).click();
     await page.getByRole("menuitem", { name: "Apply advance" }).click();
