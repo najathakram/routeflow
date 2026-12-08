@@ -1026,23 +1026,32 @@ function InventoryPurchasesTab() {
       return;
     try {
       const result = await bulkDelete.mutateAsync(Array.from(selectedBills.keys()));
-      // Word the title from why each bill was skipped: cash payments vs. status (received/paid).
-      const skippedForCash = result.skipped.filter(
-        (b) => b.code === API_ERROR_CODES.BILL_HAS_PAYMENTS,
-      ).length;
-      const skippedForStatus = result.skipped.length - skippedForCash;
+      // Word the title from why each bill was skipped: cash payments, PO charges, or status (received/paid).
+      const skippedFor = (code: string) => result.skipped.filter((b) => b.code === code).length;
+      const skippedForCash = skippedFor(API_ERROR_CODES.BILL_HAS_PAYMENTS);
+      const skippedForCharges = skippedFor(API_ERROR_CODES.BILL_HAS_PO_CHARGES);
+      const skippedForStatus = result.skipped.length - skippedForCash - skippedForCharges;
       const skipReasons = [
         skippedForCash > 0 ? "has payments" : null,
+        skippedForCharges > 0 ? "backs PO charges" : null,
         skippedForStatus > 0 ? "received/paid" : null,
       ]
         .filter(Boolean)
         .join(", ");
       toast({
         title: `${result.deleted} bill(s) deleted${result.skipped.length > 0 ? `, ${result.skipped.length} skipped (${skipReasons})` : ""}`,
-        // B288: a bill with cash payments is skipped, not deleted — say how to proceed.
-        description: result.skipped.some((b) => b.code === API_ERROR_CODES.BILL_HAS_PAYMENTS)
-          ? "Some bills have payments. Open each one and move its payments to a supplier credit first."
-          : undefined,
+        // B288: a bill with cash payments is skipped, not deleted: say how to proceed. W-1483: so is a bill that backs PO charges.
+        description:
+          [
+            skippedForCash > 0
+              ? "Some bills have payments. Open each one and move its payments to a supplier credit first."
+              : null,
+            skippedForCharges > 0
+              ? "Some bills back purchase order charges and cannot be deleted. Void the charges, then void the bill; a voided bill is kept for the record."
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined,
         variant: result.deleted > 0 ? "success" : "error",
       });
       setSelectedBills(new Map());
