@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import type { CreateSaleDto } from "@/lib/api/orders";
 import NewInvoicePage from "./page";
 
@@ -69,6 +69,9 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
 }));
 
+const PICK_SENTENCE = "Pick a product from the list, or remove this line.";
+const WHOLE_SENTENCE = "Enter a whole number of 1 or more.";
+const BAR_SENTENCE = "Fix the marked line to create the sale.";
 const SENTENCE = "Enter a quantity of 1 or more, or remove this line.";
 
 /** Two lines (Widget, Gadget) at $10.00 each on a New sale for Acme Co; the second line's Qty is then typed. */
@@ -136,5 +139,53 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
     await user.click(createButton());
     const body = saleMutate.mock.calls[0][0] as CreateSaleDto;
     expect(body.items.map((i) => i.qty)).toEqual([1, 3]);
+  });
+
+  it("a typed line with no product blocks Create and is never left out of the sale", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    capturedOnScan!("012345678905");
+    await screen.findByDisplayValue("Widget");
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.type(screen.getAllByPlaceholderText(/description \/ product/i)[1], "Gizmo");
+    const rate = screen.getAllByLabelText("Unit price")[1];
+    await user.clear(rate);
+    await user.type(rate, "7");
+    await user.tab();
+    const create = createButton();
+    if (!create.hasAttribute("disabled")) await user.click(create);
+    // eslint-disable-next-line no-console
+    console.log(
+      "OBSERVED_ITEMS",
+      JSON.stringify((saleMutate.mock.calls[0]?.[0] as CreateSaleDto)?.items),
+    );
+    expect(saleMutate).not.toHaveBeenCalled();
+    expect(create).toBeDisabled();
+    expect(screen.getByText(PICK_SENTENCE)).toBeInTheDocument();
+  });
+
+  it("a quantity of 0.5 is refused on the row before Create", async () => {
+    const user = await twoLineSale("0.5");
+    expect(screen.getByText(WHOLE_SENTENCE)).toBeInTheDocument();
+    expect(createButton()).toBeDisabled();
+    await user.click(createButton());
+    expect(saleMutate).not.toHaveBeenCalled();
+  });
+
+  it("a reason sits beside the disabled Create button, and goes when every line is valid", async () => {
+    const user = await twoLineSale("0");
+    const bar = screen.getByTestId("invoice-action-bar");
+    expect(within(bar).getByText(BAR_SENTENCE)).toBeInTheDocument();
+    await user.click(within(bar).getByRole("button", { name: /go to the marked line/i }));
+    expect(screen.getAllByLabelText("Qty")[1]).toHaveFocus();
+    const qty = screen.getAllByLabelText("Qty")[1];
+    await user.clear(qty);
+    await user.type(qty, "2");
+    await user.tab();
+    expect(within(bar).queryByText(BAR_SENTENCE)).not.toBeInTheDocument();
+    expect(createButton()).toBeEnabled();
   });
 });

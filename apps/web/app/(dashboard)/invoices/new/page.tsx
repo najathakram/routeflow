@@ -165,10 +165,29 @@ interface LineItemState extends InvoiceUnitFields {
 /** Visible per-field label of the stacked (below md) line card; the table header carries them from md up. */
 const MOBILE_FIELD_LABEL = "mb-1 block text-xs font-medium text-navy/70 md:hidden";
 
-/** W-1870 V1: a picked product whose quantity is 0, empty or negative sells nothing; a sale never drops it silently. */
+/**
+ * W-1870 V1: why a New sale line cannot be sold, or null. THE one predicate: a line the sale sends, the footer counts and
+ * Create allows is a line with no issue; a blank untouched row is ignored. A sale never drops a line silently.
+ */
 const QTY_MISSING_COPY = "Enter a quantity of 1 or more, or remove this line.";
-const qtyMissing = (it: { productId?: string; qty: number | string }) =>
-  !!it.productId && !(Number(it.qty) > 0);
+const QTY_WHOLE_COPY = "Enter a whole number of 1 or more.";
+const PICK_PRODUCT_COPY = "Pick a product from the list, or remove this line.";
+const SALE_BLOCKED_COPY = "Fix the marked line to create the sale.";
+const saleLineIssue = (it: {
+  productId?: string;
+  description?: string;
+  unitPrice: number | string;
+  qty: number | string;
+}): string | null => {
+  if (!it.productId) {
+    return (it.description ?? "").trim() !== "" || Number(it.unitPrice) > 0
+      ? PICK_PRODUCT_COPY
+      : null;
+  }
+  const q = Number(it.qty);
+  if (!(q > 0)) return QTY_MISSING_COPY;
+  return Number.isInteger(q) ? null : QTY_WHOLE_COPY;
+};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -641,7 +660,8 @@ export default function NewInvoicePage() {
     openSuggestions: items.some((i) => !!i.productId && !i.priceEdited),
   });
   const priceBlocked = pricingGate.blockSave;
-  const saleQtyBlocked = basis === "newSale" && items.some(qtyMissing);
+  const firstBadLine = basis === "newSale" ? items.find((it) => saleLineIssue(it)) : undefined;
+  const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
   const saveBlocked = priceBlocked || termsInvalid;
@@ -1556,7 +1576,7 @@ export default function NewInvoicePage() {
 
   /** The lines a New sale sells: real products with a quantity (an order needs products). */
   function soldLinesOf(lines: LineItemState[]): LineItemState[] {
-    return lines.filter((it) => it.productId && Number(it.qty) > 0);
+    return lines.filter((it) => it.productId && !saleLineIssue(it));
   }
 
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
@@ -1599,7 +1619,7 @@ export default function NewInvoicePage() {
    * otherwise a PENDING order + DRAFT invoice is created (sent now only when `send`).
    */
   function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
-    if (saleLocked || priceBlocked || lines.some(qtyMissing)) return;
+    if (saleLocked || priceBlocked || lines.some((it) => saleLineIssue(it))) return;
     const saleLines = soldLinesOf(lines);
     // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
     const needsReason = saleLines.find(saleLineNeedsReason);
@@ -2664,9 +2684,9 @@ export default function NewInvoicePage() {
                     <span className="hidden text-right text-xs font-medium text-navy/70 md:col-span-full md:block">
                       = {fmt(shownLineTotal(item))}
                     </span>
-                    {isSale && qtyMissing(item) && (
+                    {isSale && saleLineIssue(item) && (
                       <p className="col-span-full text-xs font-medium text-danger">
-                        {QTY_MISSING_COPY}
+                        {saleLineIssue(item)}
                       </p>
                     )}
                   </div>
@@ -2906,6 +2926,26 @@ export default function NewInvoicePage() {
                   Save and send
                 </WriteButton>
               </>
+            )}
+            {firstBadLine && (
+              <span className="flex items-center gap-2 text-xs font-medium text-danger">
+                {SALE_BLOCKED_COPY}
+                <button
+                  type="button"
+                  className="min-h-11 underline"
+                  onClick={() => {
+                    const row = rowRefs.current.get(firstBadLine.key);
+                    row?.scrollIntoView?.({ block: "center" });
+                    row
+                      ?.querySelector<HTMLElement>(
+                        firstBadLine.productId ? 'input[aria-label="Qty"]' : "input",
+                      )
+                      ?.focus();
+                  }}
+                >
+                  Go to the marked line
+                </button>
+              </span>
             )}
             <PriceLayerNotice
               layer={gateNoticeLayer(
