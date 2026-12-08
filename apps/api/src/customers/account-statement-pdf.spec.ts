@@ -575,11 +575,9 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
   });
   it("PB2e: a payment taken after the past day is not in the row: as-of paid and unpaid, with the note", () => {
     // today's read says $50.00 paid; the view is as of Oct 15, before that payment
-    const v = viewOf(
-      "status",
-      [["unpaid", [vrow({ total: 120, balance: 120, paid: 0, paidShown: 0 })]]],
-      { asOf: "2026-10-15" },
-    );
+    const v = viewOf("status", [["unpaid", [vrow({ total: 120, balance: 120, paid: 0 })]]], {
+      asOf: "2026-10-15",
+    });
     const today = statement({
       openInvoices: [{ ...statement().openInvoices[0], total: 120, paid: 50, unpaid: 70 }],
     });
