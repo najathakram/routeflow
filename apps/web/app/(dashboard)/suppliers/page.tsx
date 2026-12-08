@@ -24,6 +24,7 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useToast } from "@routeflow/ui/web";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   useSuppliers,
   useCreateSupplier,
@@ -448,7 +449,11 @@ function SupplierCard({
       </div>
 
       {/* Footer */}
-      <div className="border-t border-surface-border pt-2 mt-auto">
+      {/* F140: footer clicks act in place; they must not bubble to the card's onClick (open the supplier) */}
+      <div
+        className="border-t border-surface-border pt-2 mt-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
         {confirmDelete ? (
           <div className="flex items-center gap-2">
             <span className="text-xs text-danger">Permanently delete?</span>
@@ -716,6 +721,7 @@ export default function SuppliersPage() {
   const [selectMode, setSelectMode] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = React.useState(false);
+  const [confirmBulk, setConfirmBulk] = React.useState(false);
 
   const createSupplier = useCreateSupplier();
   const updateSupplier = useUpdateSupplier();
@@ -887,6 +893,20 @@ export default function SuppliersPage() {
         />
       )}
 
+      {/* F150: bulk delete is permanent, so it asks first */}
+      <ConfirmDialog
+        open={confirmBulk}
+        onClose={() => setConfirmBulk(false)}
+        onConfirm={() => {
+          setConfirmBulk(false);
+          void handleBulkDelete();
+        }}
+        title={`Delete ${selected.size} supplier${selected.size !== 1 ? "s" : ""}?`}
+        description="This permanently deletes them. A supplier with bills or purchase orders cannot be deleted."
+        confirmLabel={`Delete ${selected.size}`}
+        variant="danger"
+      />
+
       {/* Selection action bar */}
       {selectMode && selected.size > 0 && (
         <div className="flex items-center justify-between rounded-lg border border-danger/30 bg-danger-bg px-4 py-3">
@@ -904,7 +924,7 @@ export default function SuppliersPage() {
               variant="danger"
               leftIcon={<Trash2 className="h-4 w-4" />}
               loading={isDeleting}
-              onClick={handleBulkDelete}
+              onClick={() => setConfirmBulk(true)}
             >
               Delete {selected.size}
             </Button>
