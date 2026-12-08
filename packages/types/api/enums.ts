@@ -875,3 +875,42 @@ export type LegacyItemMatchMethodValue = (typeof LEGACY_ITEM_MATCH_METHOD_VALUES
 /** SA-1304: TenantSubscription.cycle (Prisma BillingCycle). The one source of every client-side cycle type. */
 export const BILLING_CYCLE_VALUES = ["MONTHLY", "ANNUAL"] as const;
 export type BillingCycle = (typeof BILLING_CYCLE_VALUES)[number];
+
+/**
+ * SA-1313 + A1 (group N): CollectionEntry.kind (Prisma CollectionEntryKind). Every value of the group is declared at
+ * once so no later sitting is needed; the one writer refuses a kind until its slice turns it on (NOT_YET).
+ * W-1490: ANSWER, SNOOZE_CLEARED, REMINDER_SENT. W-1493: CONTACT … COLLECTOR_ASSIGNED. W-1475 / W-1493 Q7: STATEMENT_SENT.
+ */
+export const COLLECTION_ENTRY_KIND_VALUES = [
+  "ANSWER",
+  "SNOOZE_CLEARED",
+  "REMINDER_SENT",
+  "CONTACT",
+  "PROMISE",
+  "PROMISE_CLEARED",
+  "DISPUTE_OPENED",
+  "DISPUTE_RESOLVED",
+  "COLLECTOR_ASSIGNED",
+  "STATEMENT_SENT",
+] as const;
+export type CollectionEntryKindValue = (typeof COLLECTION_ENTRY_KIND_VALUES)[number];
+
+/** SA-1313 (W-1490 owner Q1 (a)): the answer staff pick on a follow-up (Prisma CollectionOutcome). */
+export const COLLECTION_OUTCOME_VALUES = [
+  "NO_ANSWER",
+  "LEFT_MESSAGE",
+  "WILL_PAY",
+  "PAID_ALREADY",
+  "DISPUTED",
+  "OTHER",
+  "RECEIVED",
+  "PARTIALLY_RECEIVED",
+  "NOT_RECEIVED",
+  "ALREADY_RECORDED",
+  "REVIEW_LATER",
+] as const;
+export type CollectionOutcomeValue = (typeof COLLECTION_OUTCOME_VALUES)[number];
+
+/** SA-1313 (W-1493): how staff reached the customer (Prisma ContactChannel). Only EMAIL is sent from RouteFlow. */
+export const CONTACT_CHANNEL_VALUES = ["CALL", "EMAIL", "SMS", "VISIT"] as const;
+export type ContactChannelValue = (typeof CONTACT_CHANNEL_VALUES)[number];

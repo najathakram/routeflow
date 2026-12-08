@@ -56,6 +56,12 @@ const TENANT_TABLES = [
   "PurchaseOrderCharge",
   "PurchaseOrderChargeAllocation",
   "PurchaseOrderChargePosting",
+  // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2 collections tables)
+  "CollectionEntry",
+  "InvoiceFollowUpState",
+  "CustomerCollectionState",
+  "StaffAlertDay",
+  "PaymentReviewDismissal",
   "VendorBill",
   "VendorBillItem",
   "BillPayment",
