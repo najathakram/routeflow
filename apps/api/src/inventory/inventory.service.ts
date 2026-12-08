@@ -2999,7 +2999,10 @@ export class InventoryService {
     return retryStockTx("inventory.createPoCharge", () =>
       this.stockTx(async (tx) => {
         // W-1483 P4a-2 lock order: the bill's VendorBill row (tenant-scoped), then the PurchaseOrder row.
-        if (input.vendorBillId) await lockBillRows(tx, tenantId, [input.vendorBillId]);
+        if (input.vendorBillId) {
+          await setStockLockTimeout(tx); // SA-767 R6: bound the bill row lock wait too
+          await lockBillRows(tx, tenantId, [input.vendorBillId]);
+        }
         await this.lockPurchaseOrder(tx, poId);
         const idem = this.idempotency;
         const scope = poChargeKeyScope(poId);

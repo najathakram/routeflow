@@ -1,4 +1,5 @@
 import { ConflictException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { Prisma } from "@prisma/client";
 import { toCents } from "@routeflow/pricing";
 
@@ -49,5 +50,35 @@ export async function assertBillCoversCharges(
     throw new ConflictException(
       "This bill backs freight or duty charges on a purchase order that are more than the new amount. Void those charges first.",
     );
+  }
+}
+
+/** Ids among `billIds` that ANY charge row references, live or voided (the FK is RESTRICT, so such a bill can never be deleted). */
+export async function billsWithChargeRows(
+  tx: Tx,
+  tenantId: string,
+  billIds: string[],
+): Promise<Set<string>> {
+  const rows = await tx.purchaseOrderCharge.findMany({
+    where: { tenantId, vendorBillId: { in: billIds } },
+    select: { vendorBillId: true },
+  });
+  return new Set(rows.flatMap((r) => (r.vendorBillId ? [r.vendorBillId] : [])));
+}
+
+export const BILL_HAS_PO_CHARGES_MESSAGE =
+  "This bill backs purchase order charges and cannot be deleted. It can be voided once those charges are voided.";
+
+/** A single delete is a coded 409 when any charge row references the bill. */
+export async function assertBillHasNoChargeRows(
+  tx: Tx,
+  tenantId: string,
+  billId: string,
+): Promise<void> {
+  if ((await billsWithChargeRows(tx, tenantId, [billId])).size > 0) {
+    throw new ConflictException({
+      code: API_ERROR_CODES.BILL_HAS_PO_CHARGES,
+      message: BILL_HAS_PO_CHARGES_MESSAGE,
+    });
   }
 }
