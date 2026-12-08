@@ -84,7 +84,8 @@ export function resolveLayoutDoc(
     if (merged.includes(id) || hidden.includes(id)) return;
     let at = merged.length;
     for (let j = i - 1; j >= 0; j -= 1) {
-      const k = merged.indexOf(order[j]);
+      const prev = order[j];
+      const k = prev === undefined ? -1 : merged.indexOf(prev);
       if (k >= 0) {
         at = k + 1;
         break;
