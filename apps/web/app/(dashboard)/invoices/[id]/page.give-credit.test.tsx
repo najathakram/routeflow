@@ -126,12 +126,16 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
     for (const status of ["VOID", "DRAFT", "WRITTEN_OFF"]) {
       mockStatus = status;
       const { unmount } = renderWithProviders(<InvoiceDetailPage />);
-      expect(screen.queryByRole("button", { name: "Give credit" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Give credit", hidden: true }),
+      ).not.toBeInTheDocument();
       unmount();
     }
     mockStatus = "SENT";
     mockModes = { products: false, amount: false };
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("button", { name: "Give credit" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Give credit", hidden: true }),
+    ).not.toBeInTheDocument();
   });
 });

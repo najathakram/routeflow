@@ -87,9 +87,3 @@ export function BarButton({
     </Button>
   );
 }
-
-/** W-1870 r2: the T&C row is dropped when it only repeats the payment-terms label already shown (trimmed, any case). */
-export function termsOnce(tc: string | null, label: string | null | undefined): string | null {
-  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  return tc && label && same(tc, label) ? null : tc;
-}

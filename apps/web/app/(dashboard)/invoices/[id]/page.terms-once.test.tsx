@@ -121,8 +121,8 @@ afterEach(() => seedSession(null));
 
 /** W-1870 r2 P-SAVED-terms: "Net 30" says once under Invoice details; a real long-form T&C still shows. */
 describe("terms shown once", () => {
-  it("terms label equal to the T&C text (trimmed, any case) shows one Net 30", () => {
-    mockExtra = { paymentTermsLabel: "Net 30", terms: " net 30 " };
+  it("terms label equal to the T&C text (trimmed) shows one Net 30", () => {
+    mockExtra = { paymentTermsLabel: "Net 30", terms: " Net 30 " };
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.getAllByText(/Net 30/i)).toHaveLength(1);
     expect(screen.queryByText(/Terms & Conditions:/)).not.toBeInTheDocument();

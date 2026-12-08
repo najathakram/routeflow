@@ -92,12 +92,16 @@ describe("InvoiceDetailPage — Send Reminder gate (R4)", () => {
   it("hides it on a PARTIAL invoice with nothing left to collect", () => {
     mockInvoice = invoice("PARTIAL", "0.00");
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("button", { name: /send reminder/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /send reminder/i, hidden: true }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides it on a PAID invoice", () => {
     mockInvoice = invoice("PAID", "0.00");
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("button", { name: /send reminder/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /send reminder/i, hidden: true }),
+    ).not.toBeInTheDocument();
   });
 });

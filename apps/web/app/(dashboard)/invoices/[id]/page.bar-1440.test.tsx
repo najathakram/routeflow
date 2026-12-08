@@ -2,6 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
+import { apiClient } from "@/lib/api-client";
 import InvoiceDetailPage from "./page";
 
 let mockStatus = "SENT";
@@ -151,5 +152,48 @@ describe("the bar at 1440", () => {
     mockExtra = { dueDate: "2026-01-01T00:00:00.000Z", isOverdue: true };
     renderWithProviders(<InvoiceDetailPage />);
     expect(onBar("Send reminder")).toBe(true);
+  });
+
+  it("Record payment is the first control on the bar", () => {
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(names()[0]).toBe("Record payment");
+    expect(names()[1]).toBe("Email invoice");
+  });
+
+  it("Packing slip (ORDERS permission) is behind More options, then on the bar", async () => {
+    (apiClient.get as jest.Mock).mockResolvedValue({
+      data: { role: "OPERATOR", groups: ["ORDERS"], isAccountAdmin: false },
+    });
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByRole("button", { name: "Packing slip", hidden: true }); // mounted, folded
+    expect(onBar("Packing slip")).toBe(false);
+    const u = user();
+    await u.click(screen.getByRole("button", { name: "More actions" }));
+    await u.click(await screen.findByRole("menuitem", { name: "More options" }));
+    expect(onBar("Packing slip")).toBe(true);
+  });
+});
+
+describe("the bar at 768", () => {
+  it("Record payment comes first, ahead of Email invoice", () => {
+    setWidth(768);
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(names()).toEqual(["Record payment", "Email invoice", "More actions"]);
+  });
+});
+
+describe("the letterhead below sm", () => {
+  const tokens = (el: Element | null) => (el?.className ?? "").split(" ");
+  it("stacks, clears the ribbon, and only sm and up keep the row and the right padding", () => {
+    renderWithProviders(<InvoiceDetailPage />);
+    const left = screen.getByText(/^Invoice$/).parentElement as HTMLElement;
+    const head = left.parentElement as HTMLElement;
+    const right = head.lastElementChild as HTMLElement;
+    expect(tokens(head)).toEqual(
+      expect.arrayContaining(["flex-col", "sm:flex-row", "pt-8", "sm:pt-0"]),
+    );
+    expect(tokens(right)).toEqual(expect.arrayContaining(["sm:pr-14", "sm:shrink-0"]));
+    expect(tokens(right)).not.toContain("pr-14");
+    expect(tokens(right)).not.toContain("shrink-0");
   });
 });

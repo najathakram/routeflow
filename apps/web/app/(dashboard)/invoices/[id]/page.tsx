@@ -84,9 +84,7 @@ import {
   HIDE_OTHER_ACTIONS,
   OtherAction,
   SHOW_OTHER_ACTIONS,
-  termsOnce,
 } from "./_components/invoice-bar-fold";
-import { useReturnFocus } from "./_components/use-return-focus";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
@@ -139,7 +137,12 @@ import { useAuth } from "@/lib/auth-context";
 import { ReviewFlagNotice } from "@/components/ReviewFlagNotice";
 import { HandOverStamp } from "@/components/HandOverStamp";
 import { seesHandOverStamp } from "@/lib/handover-stamp";
-import { isPaidAtSale, termsAndConditionsToShow } from "@/lib/invoice-sale-terms";
+import {
+  isPaidAtSale,
+  isPaymentTermsText,
+  termsAndConditionsToShow,
+} from "@/lib/invoice-sale-terms";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import {
   tenantDateOf,
   tenantTodayIso,
@@ -306,6 +309,12 @@ function RecordPaymentModal({
   prefill?: Partial<PaymentFormState> | null;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
+  // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
+  const focusReturn = useFocusReturn(() =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
+    ),
+  );
   const [form, setForm] = React.useState<PaymentFormState>({
     method: "ACH",
     amount: "",
@@ -355,6 +364,8 @@ function RecordPaymentModal({
       open={isOpen}
       onClose={onClose}
       title="Record payment"
+      onOpenAutoFocus={focusReturn.onOpenAutoFocus}
+      onCloseAutoFocus={focusReturn.onCloseAutoFocus}
       description="Log a payment received for this invoice."
       footer={
         <>
@@ -1205,11 +1216,6 @@ export default function InvoiceDetailPage() {
         : isStoreOnly(fulfilmentCapability);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
-  useReturnFocus(isPaymentOpen, () =>
-    document.querySelector<HTMLElement>(
-      '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
-    ),
-  );
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
   const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
     null,
@@ -1379,10 +1385,12 @@ export default function InvoiceDetailPage() {
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
   // ...and the "Terms & Conditions" row that falls back to the same payment terms text ("Net 30")
-  const termsAndConditions = termsOnce(
-    termsAndConditionsToShow(invoice as Parameters<typeof termsAndConditionsToShow>[0]),
-    showTerms ? invoice.paymentTermsLabel : null,
+  const tcText = termsAndConditionsToShow(
+    invoice as Parameters<typeof termsAndConditionsToShow>[0],
   );
+  // W-1870 r2: no second row for a T&C text that is only the payment terms label already shown above
+  const termsAndConditions =
+    tcText && showTerms && isPaymentTermsText(tcText, invoice.paymentTermsLabel) ? null : tcText;
 
   // Draft/Final invoice-PDF stage. Default: DRAFT while it's still the
   // pre-delivery proforma; FINAL once the order is delivered or the invoice is
@@ -1976,6 +1984,40 @@ export default function InvoiceDetailPage() {
         {/* Zoho-style action toolbar */}
         {isStaff && (
           <div data-testid="invoice-action-bar" className="flex flex-wrap items-center gap-1.5">
+            {/* W-1870 r2: Record payment, the one obvious next step, comes first on the bar */}
+            {canRecordPayment && readOnlyGate.readOnly && (
+              <div>
+                <button
+                  type="button"
+                  disabled
+                  aria-describedby={readOnlyGate.hintId}
+                  data-testid="record-payment-trigger"
+                  className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy shadow-card opacity-50"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Record payment
+                </button>
+                <ReadOnlyHint />
+              </div>
+            )}
+            {/* W-1870 V6: the ONE Record payment entry; a plain button that opens the form (Apply advance is in More). */}
+            {canRecordPayment && !readOnlyGate.readOnly && (
+              <button
+                type="button"
+                data-testid="record-payment-trigger"
+                onClick={() => setIsPaymentOpen(true)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium shadow-card transition-colors",
+                  paymentPrimary
+                    ? "bg-accent-strong text-white hover:bg-accent-deep"
+                    : "border border-surface-border bg-white text-navy hover:bg-surface-raised",
+                )}
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+                Record payment
+              </button>
+            )}
+
             {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Edit is hidden
               and Send is locked with its reason beside it; the note below explains (edit the order). */}
             {!folded && barEdit && (
@@ -2090,40 +2132,6 @@ export default function InvoiceDetailPage() {
               >
                 Unvoid
               </Button>
-            )}
-
-            {/* Record payment dropdown */}
-            {canRecordPayment && readOnlyGate.readOnly && (
-              <div>
-                <button
-                  type="button"
-                  disabled
-                  aria-describedby={readOnlyGate.hintId}
-                  data-testid="record-payment-trigger"
-                  className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy shadow-card opacity-50"
-                >
-                  <CreditCard className="h-3.5 w-3.5" />
-                  Record payment
-                </button>
-                <ReadOnlyHint />
-              </div>
-            )}
-            {/* W-1870 V6: the ONE Record payment entry; a plain button that opens the form (Apply advance is in More). */}
-            {canRecordPayment && !readOnlyGate.readOnly && (
-              <button
-                type="button"
-                data-testid="record-payment-trigger"
-                onClick={() => setIsPaymentOpen(true)}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium shadow-card transition-colors",
-                  paymentPrimary
-                    ? "bg-accent-strong text-white hover:bg-accent-deep"
-                    : "border border-surface-border bg-white text-navy hover:bg-surface-raised",
-                )}
-              >
-                <CreditCard className="h-3.5 w-3.5" />
-                Record payment
-              </button>
             )}
 
             {/* B1660 PR-3c: credit against this invoice */}
@@ -2298,7 +2306,7 @@ export default function InvoiceDetailPage() {
             <StatusRibbon status={status} staff={isStaff} twoFact={twoFact} />
 
             {/* Invoice letterhead */}
-            <div className="mb-6 flex items-start justify-between gap-4">
+            <div className="mb-6 flex flex-col items-start gap-4 pt-8 sm:flex-row sm:justify-between sm:pt-0">
               <div className="min-w-0">
                 <p className="font-display text-2xl text-navy">Invoice</p>
                 <p className="mt-1 font-mono text-xs text-navy/70">
@@ -2306,11 +2314,11 @@ export default function InvoiceDetailPage() {
                   {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
                 </p>
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-2 pr-14">
+              <div className="flex flex-col items-start gap-2 sm:shrink-0 sm:items-end sm:pr-14">
                 <TenantLogo
                   className="h-8 w-8"
                   showName
-                  nameClassName="whitespace-nowrap text-base font-semibold text-navy"
+                  nameClassName="text-base font-semibold text-navy sm:whitespace-nowrap"
                 />
                 {balanceDue > 0 && (
                   <div className="text-right">
