@@ -2994,34 +2994,15 @@ export default function NewInvoicePage() {
                       <span className="text-xs font-medium text-navy/70">Line total</span>
                       {fmt(shownLineTotal(item))}
                     </div>
+                    {/* From md up the total sits in its own row (W-1870 V3); below md the card carries it above. */}
+                    <span className="hidden text-right text-xs font-medium text-navy/70 md:col-span-full md:block">
+                      = {fmt(shownLineTotal(item))}
+                    </span>
                     {isSale && qtyMissing(item) && (
                       <p className="col-span-full text-xs font-medium text-danger">
                         {QTY_MISSING_COPY}
                       </p>
                     )}
-                  </div>
-                ))}
-
-                {/* Row totals strip */}
-                {items.map((item) => (
-                  <div
-                    key={item.key + "-total"}
-                    className={cn(
-                      "hidden gap-2 px-1 md:grid",
-                      showAvgCost
-                        ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
-                        : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
-                    )}
-                  >
-                    <span />
-                    <span />
-                    <span />
-                    <span className="col-span-1 text-right text-xs font-medium text-navy/70">
-                      = {fmt(shownLineTotal(item))}
-                    </span>
-                    {showAvgCost && <span />}
-                    <span />
-                    <span />
                   </div>
                 ))}
 
