@@ -10,9 +10,9 @@ import { join, relative, resolve } from "node:path";
 const WEB = resolve(__dirname, "..");
 
 const READERS: Record<string, { uses: number; why: string }> = {
-  "app/(dashboard)/orders/_components/CreateOrderModal.tsx": {
+  "../../packages/pricing/src/customer-line-price.ts": {
     uses: 3,
-    why: "the discount test and the value both pre-fills use, which equals stickyPrice on an upsell",
+    why: "W-1870: the start rule (lastGivenStart) moved here from CreateOrderModal; the discount test and the value both pre-fills use, which equals stickyPrice on an upsell",
   },
   "app/(dashboard)/orders/[id]/_components/order-line-edit.tsx": {
     uses: 3,
@@ -40,6 +40,8 @@ describe("B16: every web use of lastPrice is counted", () => {
     const uses = Object.fromEntries(
       ["app", "components", "lib"]
         .flatMap((d) => sources(join(WEB, d)))
+        // W-1870: the start rule lives in the pricing package now, so its one file is counted too
+        .concat(join(WEB, "../../packages/pricing/src/customer-line-price.ts"))
         .map((f): [string, number] => [
           relative(WEB, f).split("\\").join("/"),
           (strip(readFileSync(f, "utf8")).match(/lastPrice/g) ?? []).length,

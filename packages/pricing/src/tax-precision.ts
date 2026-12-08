@@ -40,3 +40,29 @@ export function taxPercentPrecisionError(percent: unknown, stored?: unknown): st
   const scaled = n * 10 ** TAX_PERCENT_DECIMALS;
   return Math.abs(scaled - Math.round(scaled)) > 1e-6 ? TAX_PERCENT_PRECISION_MESSAGE : null;
 }
+
+/**
+ * W-1752: the typed percent (8.25) to the stored fraction (0.0825), rounded to the column's 6 places so float noise
+ * (8.875 / 100) never reaches the wire. The one home of the conversion; no caller writes `/ 100` for a line rate.
+ */
+export function taxPercentToFraction(percent: number): number {
+  return Number((percent / 100).toFixed(TAX_RATE_FRACTION_DECIMALS));
+}
+
+/** The stored fraction to the percent a person types, rounded to 4 places (0.070625 reads 7.0625, not 7.062499999). */
+export function taxFractionToPercent(fraction: number): number {
+  return Number((fraction * 100).toFixed(TAX_PERCENT_DECIMALS));
+}
+
+/**
+ * The range sentence for a typed percent outside 0..100, else null (blank and non-numbers are another validator's).
+ * Replaces a silent clamp: the field never changes what the person typed.
+ */
+export function taxPercentRangeError(percent: unknown): string | null {
+  if (percent === null || percent === undefined || percent === "") return null;
+  const n = Number(percent);
+  if (!Number.isFinite(n)) return null;
+  if (n > 100) return "Tax can't be more than 100%.";
+  if (n < 0) return "Tax can't be less than 0%.";
+  return null;
+}

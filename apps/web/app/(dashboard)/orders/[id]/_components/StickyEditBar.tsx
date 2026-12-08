@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@routeflow/ui/web";
+import { useBottomBarInset } from "@/hooks/useBottomBarInset";
 
 /** Bars currently mounted; <body data-edit-bar> stays set until the last one unmounts. */
 let mounted = 0;
@@ -30,6 +31,8 @@ export function StickyEditBar({
    *  it is on screen at the moment of the tap, not under the bar (apple-ux r3 Q24). */
   total?: string;
 }) {
+  const barRef = React.useRef<HTMLDivElement>(null);
+  useBottomBarInset(barRef);
   React.useEffect(() => {
     mounted += 1;
     document.body.setAttribute("data-edit-bar", "");
@@ -41,6 +44,7 @@ export function StickyEditBar({
   return (
     <div
       data-testid="edit-save-bar"
+      ref={barRef}
       className={cn(
         "sticky -bottom-24 z-20 -mx-6 -mb-6 flex flex-wrap items-center gap-2 rounded-b-lg border-t border-surface-border bg-white/95 px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur",
         className,

@@ -10,6 +10,7 @@ import {
 } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
+import { invoiceRefusalSentence } from "@/lib/invoice-edit-refusal-copy";
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
@@ -98,7 +99,10 @@ export function IssuedEditReview({
       }
     : serverPreview;
   const retryable = !!chosen?.retryable;
-  const canSave = preview.route === "in_place" && !retryable && !chosen?.wouldRefuse;
+  // W-1757: what the save would refuse, from the server's own judge. A consent ask is never one (it arrives as `consent`).
+  const refusedReason = serverPreview.wouldRefuse ?? null;
+  const canSave =
+    preview.route === "in_place" && !retryable && !chosen?.wouldRefuse && !refusedReason;
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
@@ -153,6 +157,11 @@ export function IssuedEditReview({
             </label>
           ))}
         </fieldset>
+      )}
+      {refusedReason && (
+        <p role="alert" className="text-sm text-danger" data-testid="issued-edit-would-refuse">
+          {invoiceRefusalSentence(refusedReason, serverPreview.refusal)}
+        </p>
       )}
       {retryable && (
         <p role="status" className="text-sm text-navy">

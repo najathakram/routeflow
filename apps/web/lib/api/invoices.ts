@@ -560,6 +560,7 @@ export function useChangeInvoiceCustomer() {
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
       qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["orders"] }); // a New-sale move changes the order's customer too (W-1854)
     },
   });
 }

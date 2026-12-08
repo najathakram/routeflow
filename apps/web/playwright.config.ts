@@ -1305,6 +1305,16 @@ const config = defineConfig({
               storageState: path.join(AUTH_DIR, "operator.json"),
             },
           },
+          // W-1861 (spec 98): at 390 the parked-drafts pill clears every fixed bottom bar. Parks and deletes its own draft.
+          {
+            name: "w1861-dock",
+            testMatch: /98-w1861-dock-clear-of-bottom-bars\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
           // W-1095 W1 (spec 82): sign up, verify from the caught mail, answer the first question, read the Workspace ID, and the
           // owner mail. It CREATES acme-trial-* workspaces (signed up, loopback only) with no cleanup and reads the stack's mail catcher (MAILPIT_URL), so
           // it is local lane only like 71-81. Signed out, no setup dependency.
