@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 
@@ -89,8 +89,12 @@ jest.mock("@/lib/api-client", () => ({
   },
 }));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+let mockCreated: ((p: Record<string, unknown>) => void) | undefined;
 jest.mock("@/components/InlineCreateProductModal", () => ({
-  InlineCreateProductModal: () => null,
+  InlineCreateProductModal: (props: { onCreated: (p: Record<string, unknown>) => void }) => {
+    mockCreated = props.onCreated;
+    return null;
+  },
 }));
 
 /** list $20 a case of 12; a tier-3 (special) customer pays $15. */
@@ -336,5 +340,32 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
     expect(notes[0]).toHaveClass("text-navy/50");
     expect(notes[1].textContent).toBe("None left");
     expect(notes[1]).toHaveClass("text-danger");
+  });
+
+  it("N3: a tier-2 customer whose tier column is null (SPECIAL by tier, priced at list) never starts", async () => {
+    mockCustomers = [{ id: "cust-4", businessName: "Delta Co", pricingTier: 2 }];
+    mockMemory = async () => ({ data: { "prod-1": memoryRow() } });
+    mockSearchProducts = [{ ...COLA, priceTier3: undefined, priceTier2: null }];
+    const user = await openSale("Delta Co");
+    await pickCola(user);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId("price-source")).not.toBeInTheDocument();
+    expect(rate()).toContain("20");
+  });
+
+  it("a product created on a started line does not keep the old start", async () => {
+    const user = await openSale();
+    await pickCola(user);
+    await waitFor(() => expect(rate()).toContain("17"));
+    const input = screen.getByPlaceholderText("Description / product…");
+    await user.clear(input);
+    await user.type(input, "Cola");
+    await user.click(await screen.findByText(/Create new product/));
+    act(() =>
+      mockCreated!({ id: "prod-9", name: "Newly Made", pricePerUnit: "17", unitsPerBox: 12 }),
+    );
+    // the new product happens to be priced at the same $17.00: only a cleared start hides the source line
+    expect(rate()).toContain("17");
+    expect(screen.queryByTestId("price-source")).not.toBeInTheDocument();
   });
 });

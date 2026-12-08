@@ -2419,6 +2419,7 @@ export default function NewInvoicePage() {
                                 priceType:
                                   layerLine?.priceType ??
                                   (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                pricing,
                               },
                               !!layerLine,
                               upb,
@@ -2852,6 +2853,7 @@ export default function NewInvoicePage() {
                       boxes: upb ? 1 : undefined,
                       pieces: upb ? 0 : undefined,
                       qty: upb ? upb : item.qty || 1,
+                      startedFrom: undefined,
                     }
                   : item,
               ),

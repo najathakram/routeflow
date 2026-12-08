@@ -135,6 +135,8 @@ export function useInvoiceLineStart(
         effectivePrice: number;
         listPrice?: number | null;
         priceType: CustomerLinePrice["priceType"];
+        /** The line's tier verdict (`saleLinePricing`): a SPECIAL tier with no tier column still falls back to list. */
+        pricing?: { isSpecialTier: boolean };
       },
       layered: boolean,
       unitsPerBox: number | null | undefined,
@@ -143,7 +145,8 @@ export function useInvoiceLineStart(
         productId,
         price: seed.effectivePrice,
         listPrice: seed.listPrice,
-        priceType: seed.priceType,
+        // the tier verdict, not "differs from list": a tier-2..5 customer with a null tier column prices at list and is SPECIAL
+        priceType: seed.pricing?.isSpecialTier ? "SPECIAL" : seed.priceType,
         layered,
         unitsPerBox,
       }),
