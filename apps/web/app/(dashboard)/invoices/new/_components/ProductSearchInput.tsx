@@ -1,0 +1,234 @@
+"use client";
+
+import * as React from "react";
+import { ChevronRight, Plus } from "lucide-react";
+import { cn } from "@routeflow/ui/web";
+import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
+import { countNoun } from "@/lib/plural";
+import { useProducts } from "@/lib/api/products";
+import { apiClient } from "@/lib/api-client";
+import { displayProductName } from "@/lib/product-display";
+import {
+  attachParent,
+  groupSearchRows,
+  isFamilyProduct,
+  isGroupExpanded,
+  pickerProductName,
+} from "@/lib/product-search-groups";
+import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
+import { scanLevelForHit } from "../../invoice-scan-level";
+import { fmt } from "@/lib/formatting";
+import type { SellLevel } from "@routeflow/pricing";
+
+// The line's product search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
+
+export function ProductSearchInput({
+  value,
+  onChange,
+  onCreateProduct,
+  onBarcodeNotFound,
+}: {
+  value: string;
+  onChange: (
+    description: string,
+    productId: string,
+    unitPrice: string,
+    avgCost?: number,
+    unitsPerBox?: number,
+    /** #2696(c): the picked product itself — its tier ladder prices the line (SA-558e). */
+    product?: Record<string, unknown>,
+    /** #2717 M4a-1: the level a SCAN resolved (undefined for a picker tap). */
+    scanLevel?: SellLevel,
+    /** W-745: false = the pick was refused (the customer's prices are not confirmed); the box keeps what was typed. */
+  ) => boolean | void;
+  onCreateProduct?: (searchTerm: string) => void;
+  onBarcodeNotFound?: (barcode: string) => void;
+}) {
+  const [query, setQuery] = React.useState(value);
+  const [debouncedQuery, setDebouncedQuery] = React.useState("");
+  const [open, setOpen] = React.useState(false);
+  const [expandedParentId, setExpandedParentId] = React.useState<string | null>(null);
+  const ref = React.useRef<HTMLDivElement>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const leave = useDismissOnLeave(setOpen);
+
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(query), 300);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const { data } = useProducts({
+    search: debouncedQuery || undefined,
+    isActive: true,
+    limit: 20,
+    includeVariants: true,
+  });
+  // Top-level products (parents + standalones) with variants as children. A variant that matched on
+  // its own gets its parent re-attached and opened (B1215 C6); a FAMILY is never a line (C7).
+  const groups = React.useMemo(() => groupSearchRows<any>(data?.data ?? []), [data]);
+  const products = groups.rows;
+
+  React.useEffect(() => {
+    function handle(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, []);
+
+  function selectProduct(p: any, scanLevel?: SellLevel) {
+    if (isFamilyProduct(p)) return; // a FAMILY is a container, never a line (B1215 C7)
+    const label = displayProductName(p);
+    const accepted = onChange(
+      label,
+      p.id,
+      String(p.pricePerUnit),
+      p.averageCost ? parseFloat(String(p.averageCost)) : undefined,
+      p.unitsPerBox ? Number(p.unitsPerBox) : undefined,
+      p,
+      scanLevel,
+    );
+    if (accepted !== false) setQuery(label);
+    setOpen(false);
+    setExpandedParentId(null);
+  }
+
+  return (
+    <div ref={ref} className="relative flex items-center gap-1">
+      <input
+        ref={inputRef}
+        type="text"
+        placeholder="Description / product…"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          onChange(e.target.value, "", "0", undefined, undefined);
+          setOpen(true);
+          setExpandedParentId(null);
+        }}
+        onFocus={() => setOpen(true)}
+        {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
+        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+      />
+      <BarcodeScannerButton
+        inputRef={inputRef}
+        className="max-md:h-11 max-md:w-11 max-md:shrink-0"
+        onScan={async (code) => {
+          try {
+            const product = await apiClient
+              .get(`/products/barcode/${encodeURIComponent(code)}`)
+              .then((r) => r.data);
+            if (product) {
+              selectProduct(product, scanLevelForHit(code, product));
+              return;
+            }
+          } catch {
+            // product not found by barcode
+          }
+          // Not found — open create-product modal with scanned code as SKU
+          if (onBarcodeNotFound) {
+            onBarcodeNotFound(code);
+          }
+        }}
+      />
+      {open && debouncedQuery.length > 0 && (products.length > 0 || onCreateProduct) && (
+        <div
+          {...leave.listProps}
+          className="absolute left-0 top-full z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
+        >
+          <ul className="max-h-48 overflow-y-auto">
+            {products.length === 0 && (
+              <li className="px-3 py-2 text-sm text-navy/70">No products found.</li>
+            )}
+            {products.map((p: any) => {
+              const hasVariants = p.variants?.length > 0;
+              const isExpanded = isGroupExpanded(expandedParentId, groups.expandedIds, p.id);
+              return (
+                <React.Fragment key={p.id}>
+                  <li>
+                    <button
+                      className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-surface-raised"
+                      onClick={() => {
+                        if (hasVariants) {
+                          setExpandedParentId(isExpanded ? "" : p.id);
+                        } else {
+                          selectProduct(p);
+                        }
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {hasVariants && (
+                          <ChevronRight
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0 text-navy/70 transition-transform",
+                              isExpanded && "rotate-90",
+                            )}
+                          />
+                        )}
+                        <span className="text-sm font-medium text-navy truncate">{p.name}</span>
+                        {p.sku && (
+                          <span className="ml-1 text-xs text-navy/70 shrink-0">{p.sku}</span>
+                        )}
+                        {hasVariants && (
+                          <span className="text-[10px] text-navy/70 shrink-0">
+                            {countNoun(p.variants.length, "variant")}
+                          </span>
+                        )}
+                      </div>
+                      {!hasVariants && (
+                        <span className="text-xs text-navy/70 shrink-0 ml-2">
+                          {fmt(Number(p.pricePerUnit))}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                  {hasVariants &&
+                    isExpanded &&
+                    p.variants.map((v: any) => (
+                      <li key={v.id} className="bg-surface-raised/50">
+                        <button
+                          className="flex w-full items-center justify-between pl-8 pr-3 py-2 text-left hover:bg-surface-raised"
+                          onClick={() => selectProduct(attachParent(v, p))}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-sm font-medium text-navy truncate">
+                              {pickerProductName(v, p)}
+                            </span>
+                            {v.sku && (
+                              <span className="text-xs text-navy/70 shrink-0">{v.sku}</span>
+                            )}
+                            {v.unit && (
+                              <span className="text-xs text-navy/70 shrink-0">{v.unit}</span>
+                            )}
+                          </div>
+                          <span className="text-xs text-navy/70 shrink-0 ml-2">
+                            {fmt(Number(v.pricePerUnit))}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                </React.Fragment>
+              );
+            })}
+            {onCreateProduct && (
+              <li className="border-t border-surface-border">
+                <button
+                  className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-brand-500 hover:bg-surface-raised font-medium"
+                  onClick={() => {
+                    onCreateProduct(debouncedQuery);
+                    setOpen(false);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Create new product{debouncedQuery ? `: "${debouncedQuery}"` : ""}
+                </button>
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
