@@ -11,6 +11,7 @@ import EditInvoicePage from "./page";
 
 let mockInvoice: Record<string, unknown> | undefined;
 let mockCustomer: Record<string, unknown>;
+const C2 = { id: "c2", businessName: "Acme Two", pricingTier: 1 };
 let mockCustomerPrices: unknown[] = [];
 const updateMutate = jest.fn();
 const apiGet = jest.fn();
@@ -36,11 +37,18 @@ jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: 
 jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
-  useChangeInvoiceCustomer: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+  useChangeInvoiceCustomer: () => ({
+    mutate: (_dto: unknown, h: { onSuccess: (r: unknown) => void }) => {
+      mockInvoice = { ...mockInvoice, updatedAt: "T2", customerId: "c2" };
+      h.onSuccess({ updatedAt: "T2" });
+    },
+    mutateAsync: jest.fn(),
+    isPending: false,
+  }),
 }));
 jest.mock("@/lib/api/customers", () => ({
-  useCustomers: () => ({ data: undefined }),
-  useCustomer: () => ({ data: mockCustomer, isLoading: false }),
+  useCustomers: () => ({ data: { data: [C2] } }),
+  useCustomer: (id: string) => ({ data: id === "c2" ? C2 : mockCustomer, isLoading: false }),
   useCustomerPrices: () => ({ data: mockCustomerPrices, isLoading: false }),
 }));
 jest.mock("@/lib/api/products", () => ({
@@ -81,12 +89,27 @@ const SUMMARY = {
   },
 };
 
-function respond(url: string) {
-  if (url === "/orders/price-history") return { data: MEMORY };
-  if (url.endsWith("/price-summary")) return { data: SUMMARY };
+function respond(url: string, cfg?: { params?: Record<string, unknown> }) {
+  const other = url.includes("/c2/") || cfg?.params?.customerId === "c2"; // Acme Two has bought nothing yet
+  if (url === "/orders/price-history") return { data: other ? {} : MEMORY };
+  if (url.endsWith("/price-summary")) return { data: other ? {} : SUMMARY };
   if (url === "/orders/stock-availability") {
     return {
       data: { allowOversell: false, items: [{ productId: "p-cola", availablePieces: 30 }] },
+    };
+  }
+  if (url.endsWith("/price-history")) {
+    return {
+      data: {
+        customerId: "c1",
+        customerName: "Acme One",
+        productId: "p-saved",
+        productName: "Acme Widget",
+        costVisible: false,
+        rows: [],
+        summaries: [],
+        references: {},
+      },
     };
   }
   if (url === "/settings/margin") return { data: { defaultMarginFloor: 0.15, categoryFloors: {} } };
@@ -123,7 +146,7 @@ beforeEach(() => {
   mockInvoice = draft();
   mockCustomer = { id: "c1", businessName: "Acme One", pricingTier: 1 };
   mockCustomerPrices = [];
-  apiGet.mockImplementation((url: string) => Promise.resolve(respond(url)));
+  apiGet.mockImplementation((url: string, cfg?: never) => Promise.resolve(respond(url, cfg)));
 });
 
 const callsTo = (match: (url: string) => boolean) =>
@@ -152,7 +175,16 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
     const [[, memCfg]] = callsTo((u) => u === "/orders/price-history");
     expect((memCfg as { params: Record<string, unknown> }).params.excludeInvoiceId).toBe("inv-1");
     // the saved line already shows its aids (history button) in the Unit price cell
-    expect(await screen.findByRole("button", { name: /price history/i })).toBeInTheDocument();
+    // the popover's own read leaves this invoice out too
+    await userEvent.click(await screen.findByRole("button", { name: /price history/i }));
+    await waitFor(() =>
+      expect(
+        callsTo((u) => u === "/customers/c1/products/p-saved/price-history").length,
+      ).toBeGreaterThan(0),
+    );
+    for (const [, cfg] of callsTo((u) => u.endsWith("/products/p-saved/price-history"))) {
+      expect((cfg as { params: Record<string, unknown> }).params.excludeInvoiceId).toBe("inv-1");
+    }
   });
 
   it("E2: a line picked here starts at the last price; the saved line never does", async () => {
@@ -274,17 +306,35 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
     expect(await screen.findByText(/cost \$9\.60/)).toBeInTheDocument();
   });
 
-  it("E6: a started (unsaved) line holds the Change customer card shut; its source line follows the customer", async () => {
+  it("E6: changing the customer re-prices an unsaved started line for the new customer; saved lines stay", async () => {
     renderWithProviders(<EditInvoicePage />);
     await screen.findByRole("button", { name: /price history/i });
     await addLine();
-    await waitFor(() => expect(screen.getByTestId("price-source")).toBeInTheDocument());
+    await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("11.00"));
+    expect(screen.getByTestId("price-source")).toBeInTheDocument();
+    // a started line alone does not hold the card shut
+    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
+    await userEvent.type(screen.getByLabelText("Search customers"), "Acme");
+    await userEvent.click(await screen.findByRole("button", { name: "Acme Two" }));
+    await userEvent.click(screen.getByRole("button", { name: "Move to Acme Two" }));
+    // the line is Acme Two's own price (their tier, no memory), its source line is gone, the saved line is untouched
+    await waitFor(() => expect(unitPriceInputs()).toHaveLength(2));
+    await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("12.50"));
+    expect(screen.queryByTestId("price-source")).toBeNull();
+    expect(unitPriceInputs()[0]!.value).toBe("5.00");
+    // reads are for the new customer only
+    expect(callsTo((u) => u.endsWith("/price-summary")).pop()![0]).toBe(
+      "/customers/c2/price-summary",
+    );
+  });
+
+  it("E6: any OTHER unsaved edit still holds the Change customer card shut", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await screen.findByRole("button", { name: /price history/i });
+    await addLine();
+    await userEvent.type(screen.getByPlaceholderText("e.g. PO-1234"), "PO-77");
     expect(screen.getByRole("button", { name: "Change" })).toBeDisabled();
-    expect(within(screen.getByTestId("price-source")).getByText(/Back to/)).toBeInTheDocument();
-    // chips and the summary read are keyed to THIS customer only
-    for (const [url] of callsTo((u) => u.endsWith("/price-summary"))) {
-      expect(String(url)).toBe("/customers/c1/price-summary");
-    }
   });
 
   it("E7: an issued edit (SENT) and a reverted draft with an order both exclude themselves", async () => {

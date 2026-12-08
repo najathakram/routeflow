@@ -14,6 +14,7 @@ import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
+import { useStartCarry } from "./_components/useStartCarry";
 import {
   EditPriceAids,
   EditStockNote,
@@ -657,20 +658,40 @@ export default function EditInvoicePage() {
   });
 
   // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
-  const leave = useRecordLeaveGuard({
-    what: "invoice",
-    ready: initialized,
-    value: {
-      issueDate,
-      dueDate,
-      discount,
-      shippingFee,
-      notes,
-      terms,
-      paymentTermsLabel,
-      referenceNumber,
-      subject,
-      items,
+  const formValue = {
+    issueDate,
+    dueDate,
+    discount,
+    shippingFee,
+    notes,
+    terms,
+    paymentTermsLabel,
+    referenceNumber,
+    subject,
+    items,
+  };
+  const leave = useRecordLeaveGuard({ what: "invoice", ready: initialized, value: formValue });
+  // W-1870 E6: unsaved STARTED lines ride across a customer change and are re-priced for the new customer.
+  const carry = useStartCarry({
+    initialized,
+    formValue,
+    setItems,
+    ready:
+      !tierPricingPending &&
+      !!customer &&
+      customer.id === invoice?.customerId &&
+      aids.start.settled,
+    reprice: (line) => {
+      const picked = line.startedFrom!.picked;
+      const tier = tierPriceFor(picked);
+      const begin = aids.beginPick({
+        picked,
+        tierPrice: tier,
+        layered: !!layerOfRef.current(picked.id),
+        customerId: invoice?.customerId,
+      });
+      const price = begin?.unitPrice ?? tier;
+      return { unitPrice: price, offeredPrice: price, startedFrom: begin?.startedFrom };
     },
   });
 
@@ -1070,9 +1091,12 @@ export default function EditInvoicePage() {
         <div className="space-y-5 lg:col-span-3">
           <ChangeCustomerCard
             invoice={invoice}
-            dirty={leave.dirty}
+            dirty={carry.dirtyBesidesStarts}
             onNextStep={() => router.push(`/invoices/${id}`)}
-            onMoved={() => void reloadStale()} // H4: re-seed the form and its token from the moved invoice
+            onMoved={() => {
+              carry.carryNow();
+              void reloadStale();
+            }} // H4: re-seed the form and its token from the moved invoice
           />
           {/* Dates */}
           <Card title="Invoice dates">
@@ -1275,6 +1299,7 @@ export default function EditInvoicePage() {
                           aids={aids}
                           item={item}
                           customer={aidsCustomer}
+                          invoiceId={id}
                           onPatch={updateItem}
                         />
                         {/* H3b: the same reason field the new-invoice page shows off a special price. The

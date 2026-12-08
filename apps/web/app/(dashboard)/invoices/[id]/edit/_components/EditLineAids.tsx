@@ -37,6 +37,8 @@ export interface StartedFrom {
   lastDay: string | null;
   tierPrice: number;
   packWord: string | null;
+  /** The picked product, so a customer change can re-price the line from it. */
+  picked: any;
 }
 
 export function useEditLineAids(o: {
@@ -96,6 +98,7 @@ export function useEditLineAids(o: {
         lastDay: begin.lastDay,
         tierPrice,
         packWord: packWordOf(i.picked),
+        picked: i.picked,
       },
     };
   }
@@ -126,11 +129,14 @@ export function EditPriceAids({
   aids,
   item,
   customer,
+  invoiceId,
   onPatch,
 }: {
   aids: EditLineAidsState;
   item: EditAidsLine;
   customer: { id: string; businessName: string } | null;
+  /** The invoice being edited: the popover's history read leaves it out. */
+  invoiceId: string;
   /** The page's one line writer. Every price change after a pick goes through it and ends a started price. */
   onPatch: (
     key: string,
@@ -152,6 +158,7 @@ export function EditPriceAids({
         customer={customer}
         summary={aids.summary}
         locked={false}
+        excludeInvoiceId={invoiceId}
         onUsePrice={setPrice}
         started={started}
         onBackToTier={(key, price) =>
