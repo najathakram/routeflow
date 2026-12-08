@@ -7,6 +7,7 @@ import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
   InventoryValuation,
+  ChargeRow,
   ProductCountRequest,
   ProductCountResult,
   PurchaseOrderPdfResponse,
@@ -239,6 +240,50 @@ export function usePurchaseOrder(id: string | null) {
   });
 }
 
+/** W-1482 E1: add an expected (ESTIMATE) charge to a PO. The Idempotency-Key makes a retried add apply once. */
+export function useAddPoCharge() {
+  const qc = useQueryClient();
+  return useMutation({
+    // Fixed copy is the caller's; the app-wide handler must not add a second toast.
+    meta: { localErrorToast: true },
+    mutationFn: ({
+      id,
+      idempotencyKey,
+      ...body
+    }: {
+      id: string;
+      amount: number;
+      taxAmount?: number;
+      basis?: "VALUE" | "QUANTITY";
+      label?: string;
+      idempotencyKey: string;
+    }): Promise<ChargeRow> =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/charges`, body, {
+          headers: { "Idempotency-Key": idempotencyKey },
+        })
+        .then((r) => r.data),
+    // Settled, not only success: a committed add whose reply was lost must still show in the list.
+    onSettled: (_d, _e, v) =>
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
+  });
+}
+
+/** W-1482 E1: void an expected charge (admin-only route). */
+export function useVoidPoCharge() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, chargeId }: { id: string; chargeId: string }): Promise<ChargeRow> =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/charges/${chargeId}/void`)
+        .then((r) => r.data),
+    // Settled, not only success: a committed add whose reply was lost must still show in the list.
+    onSettled: (_d, _e, v) =>
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
+  });
+}
+
 /**
  * A PO line for `POST /inventory/purchase-orders`. `qty` is always a base-unit
  * (piece) total and `unitCost` always per PIECE — for a boxed product the
@@ -408,6 +453,7 @@ export function useReceivePurchaseOrder() {
         .then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["vendor-bills", "po-reconciliation"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
       // The PO page's On hand reads the products cache (useProductsByIds), which a receipt just changed.
@@ -455,6 +501,7 @@ export function useUpdatePurchaseOrder() {
       apiClient.patch(`/inventory/purchase-orders/${id}`, data).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["vendor-bills", "po-reconciliation"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       // a re-apply moves stock + average cost, so the stock overview goes stale too
       qc.invalidateQueries({ queryKey: ["inventory"] });

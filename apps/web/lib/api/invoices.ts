@@ -1,4 +1,5 @@
 import type {
+  ChangeInvoiceCustomerRequest,
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
@@ -23,6 +24,7 @@ import {
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   AcceptLineTotal,
+  ShippedLineAnswerValue,
   InvoiceEditAction,
   InvoiceEditBlocked,
   FulfillPath,
@@ -271,6 +273,8 @@ export interface Invoice {
   hideOriginalPrice?: boolean;
   /** The business's "Show price per piece on invoices" switch: true = the Per piece column is off (owner ruling 2026-11-04). */
   hidePerPiece?: boolean;
+  /** W-1367 PR-3: the business's "Show a summary by category" switch (off by default): the page prints the summary only when true. */
+  showCategorySummary?: boolean;
   pdfUrl?: string;
   writeOffReason?: string;
   writtenOffAt?: string;
@@ -531,12 +535,32 @@ export function useUpdateInvoice() {
         acceptLineTotal?: AcceptLineTotal;
         /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
         revisionReason?: string;
+        /** IF-1S.4 PR 4b: on an invoice-led sale, what happened to each shipped line the edit cuts (the DTO's enum). */
+        shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
     meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
+    },
+  });
+}
+
+/**
+ * W-1850: bill a DRAFT invoice to another customer. The dialog words every refusal itself (the 409 body carries
+ * `reason`, `message` and `nextStep`), so the global error toast stays off.
+ */
+export function useChangeInvoiceCustomer() {
+  const qc = useQueryClient();
+  return useMutation<Invoice, Error, { id: string } & ChangeInvoiceCustomerRequest>({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      invalidateInvoiceMoney(qc, id);
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["orders"] }); // a New-sale move changes the order's customer too (W-1854)
     },
   });
 }
@@ -844,8 +868,9 @@ export function useUpdateInvoicePayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}`, data).then((r) => r.data),
     // W-718: the invoice page also answers a duplicate-reference refusal itself ("Record anyway").
     meta: { localErrorToast: isRecordPaymentLocalRefusal },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -947,9 +972,10 @@ export function useVoidPayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}/void`).then((r) => r.data),
     // Row 348: both void surfaces toast a closed-day refusal themselves; the global toast stays quiet for it.
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -967,9 +993,10 @@ export function useSetCheckStatus() {
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)
         .then((r) => r.data),
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }

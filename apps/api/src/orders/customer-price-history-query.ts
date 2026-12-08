@@ -3,6 +3,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { collectedDayOf } from "../common/calendar-date";
 import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { resolveZone } from "../common/tenant-time-zone";
+import type { HistoryExclusion } from "../customers/price-history-exclusion";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /** A tenant-scoped Prisma client: what `prisma.forTenant()` returns. */
@@ -10,7 +11,15 @@ export type PriceHistoryDb = ReturnType<PrismaService["forTenant"]>;
 
 export type CustomerPriceHistory = Record<
   string,
-  { lastPrice: number; stickyPrice: number | null; listPriceAtTime: number }
+  {
+    lastPrice: number;
+    stickyPrice: number | null;
+    listPriceAtTime: number;
+    /** W-1870: the tenant-zone day the winning sale ranks on (YYYY-MM-DD), from the same row as `lastPrice`; null when it has no usable date. */
+    lastDay: string | null;
+    /** W-1870: the winning row's pack snapshot (`unitsPerBox`); null for a pre-snapshot or loose row. */
+    lastUnitsPerBox: number | null;
+  }
 >;
 
 /**
@@ -36,6 +45,8 @@ export type CustomerPriceHistory = Record<
 export async function loadCustomerPriceHistory(
   db: PriceHistoryDb,
   customerId: string,
+  /** W-1870: the invoice being edited (and its order) is not its own memory. The order-create booking passes nothing. */
+  exclusion?: HistoryExclusion,
 ): Promise<CustomerPriceHistory> {
   const notWalkIn = { OR: [{ isWalkIn: null }, { isWalkIn: false }] };
   const line = {
@@ -49,6 +60,7 @@ export async function loadCustomerPriceHistory(
     unitPrice: true,
     originalPrice: true,
     priceType: true,
+    unitsPerBox: true,
   } as const;
   // Which sale is the newest is settled by ONE comparator below, on the tenant's sale DAY. A read ordered by a raw date
   // column cannot do that (an invoice's `issueDate` is a day stamp OR a real instant, an order's `orderDate` may be null or
@@ -70,6 +82,7 @@ export async function loadCustomerPriceHistory(
     customerId,
     customer: notWalkIn,
     status: { notIn: [OrderStatus.CANCELLED] },
+    ...(exclusion?.orderIds.length ? { id: { notIn: exclusion.orderIds } } : {}),
   };
   // the real-sale status set the line readers use: no DRAFT, VOID or WRITTEN_OFF invoice sets a price
   const invoiceParent = {
@@ -77,6 +90,7 @@ export async function loadCustomerPriceHistory(
     customer: notWalkIn,
     orderId: null,
     status: REAL_INVOICE_STATUSES,
+    ...(exclusion?.invoiceIds.length ? { id: { notIn: exclusion.invoiceIds } } : {}),
   };
   const [lastOrders, lastInvoices, zone] = await Promise.all([
     db.orderItem.findMany({
@@ -160,20 +174,25 @@ export async function loadCustomerPriceHistory(
     const held = newest.get(r.l.productId);
     if (!held || newer(r, held)) newest.set(r.l.productId, r);
   }
-  const items = [...newest.values()].map((r) => r.l);
 
   return Object.fromEntries(
-    items
-      .flatMap((item) => (item.productId ? [item] : []))
-      .map((item) => [
-        item.productId as string,
-        {
-          lastPrice: roundMoney(Number(item.unitPrice)),
-          stickyPrice:
-            item.priceType === PriceType.MANUAL ? roundMoney(Number(item.unitPrice)) : null,
-          listPriceAtTime: roundMoney(Number(item.originalPrice)),
-        },
-      ]),
+    [...newest.values()].flatMap(({ l: item, day }) =>
+      item.productId
+        ? [
+            [
+              item.productId,
+              {
+                lastPrice: roundMoney(Number(item.unitPrice)),
+                stickyPrice:
+                  item.priceType === PriceType.MANUAL ? roundMoney(Number(item.unitPrice)) : null,
+                listPriceAtTime: roundMoney(Number(item.originalPrice)),
+                lastDay: day || null,
+                lastUnitsPerBox: item.unitsPerBox ?? null,
+              },
+            ] as const,
+          ]
+        : [],
+    ),
   );
 }
 

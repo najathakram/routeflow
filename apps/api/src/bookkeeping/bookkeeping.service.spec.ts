@@ -913,18 +913,18 @@ describe("BookkeepingService", () => {
       const { arAging } = await service.getFinanceDashboard();
       expect(arAging.total).toBe(50); // the dust invoice adds exactly 0
       expect(
-        arAging.days45plus +
+        arAging.days90plus +
           arAging.current +
-          arAging.days1_15 +
-          arAging.days16_30 +
-          arAging.days31_45,
+          arAging.days1_30 +
+          arAging.days31_60 +
+          arAging.days61_90,
       ).toBe(arAging.total);
       for (const b of [
         arAging.current,
-        arAging.days1_15,
-        arAging.days16_30,
-        arAging.days31_45,
-        arAging.days45plus,
+        arAging.days1_30,
+        arAging.days31_60,
+        arAging.days61_90,
+        arAging.days90plus,
       ])
         expect(b).toBeGreaterThanOrEqual(0);
       expect(arAging.current).toBe(0); // float dust did not land in "current"
@@ -1006,11 +1006,11 @@ describe("BookkeepingService", () => {
       const { arAging } = await service.getFinanceDashboard();
       expect([
         arAging.current,
-        arAging.days1_15,
-        arAging.days16_30,
-        arAging.days31_45,
-        arAging.days45plus,
-      ]).toEqual([0.1, 0.3, 0.3, 0.4, 0.9]); // 0.2+0.1 and 0.7+0.2 would be float dust unrounded
+        arAging.days1_30,
+        arAging.days31_60,
+        arAging.days61_90,
+        arAging.days90plus,
+      ]).toEqual([0.1, 0.6, 0.4, 0.7, 0.2]); // 0.2+0.1+0.3 would be float dust unrounded
       expect(arAging.total).toBe(2.0);
     });
 

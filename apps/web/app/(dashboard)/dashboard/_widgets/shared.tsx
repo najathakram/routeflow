@@ -37,12 +37,7 @@ export function StatSkeleton({ testId = "stat-skeleton" }: { testId?: string }) 
 /** An unknown KPI (failed or unanswered request) reads "—", never a zero that looks like data. */
 export const UNKNOWN_KPI = "—";
 
-/**
- * Layout for a KPI tile (CSS only; the shared StatCard is untouched): the label wraps instead of
- * truncating and the value is a size smaller on phones and may break rather than run under the icon.
- */
-export const KPI_TILE =
-  "min-w-0 [&_p:first-child]:whitespace-normal [&_p:first-child]:overflow-visible [&_p:first-child]:leading-tight [&_p:nth-child(2)]:text-xl sm:[&_p:nth-child(2)]:text-2xl [&_p:nth-child(2)]:break-words";
+export { KPI_TILE } from "@/lib/kpi-tile";
 
 /** A panel whose OWN request failed: fixed copy and a retry, never the good-news empty state. */
 export function PanelLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {

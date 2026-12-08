@@ -32,6 +32,7 @@
 
 import { BadRequestException } from "@nestjs/common";
 import { editableFreeUnits } from "@routeflow/pricing";
+import { issueDateStamp } from "../common/calendar-date";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
 import { assertSellableLines } from "../products/sellable-lines";
 import type { ResolvedLineUnits } from "../products/line-units";
@@ -798,6 +799,21 @@ export function invoiceHeaderData(
     ...(dto.depositPercent !== undefined && { depositPercent: dto.depositPercent }),
     ...(dto.depositDueDate !== undefined && { depositDueDate: due.depositDueDate }),
   };
+}
+
+/**
+ * W-1757: the issue date a save EDITS, or undefined when it names the day the row already has. The edit page sends
+ * the calendar day ("2026-12-06"); a row made by an estimate conversion, an import or a script stores the INSTANT it
+ * was made, and the exact-instant compare in `sameHeaderValue` read that as a moved date. The day is the stored
+ * row's own UTC day (the page hydrates `slice(0, 10)` of it), never the tenant zone. A real change returns the
+ * stamp, which `sameHeaderValue` and the ISSUE_DATE refusal then judge as before.
+ */
+export function editedIssueDate(sent: string | undefined, stored: Date | null): Date | undefined {
+  if (!sent) return undefined;
+  const stamp = issueDateStamp(sent); // 400 when it names no day
+  if (!stored) return stamp;
+  const storedDay = Date.UTC(stored.getUTCFullYear(), stored.getUTCMonth(), stored.getUTCDate());
+  return stamp.getTime() === storedDay ? undefined : stamp;
 }
 
 const sameHeaderValue = (a: unknown, b: unknown): boolean => {

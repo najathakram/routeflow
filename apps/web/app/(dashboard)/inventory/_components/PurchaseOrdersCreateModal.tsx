@@ -225,6 +225,7 @@ export function CreatePOModal({
                                 error={stock.isError}
                                 onRetry={() => void stock.refetch()}
                                 reservedComplete={stock.reservedComplete}
+                                thisCost={resolvePOLine(line, upb).unitCost}
                               />
                             )}
                           </td>

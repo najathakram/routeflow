@@ -5,6 +5,7 @@ import { BillingShellBanner } from "./BillingShellBanner";
 
 let mockDue: PaymentDueView | undefined;
 let mockQuery = "";
+let mockPath = "/orders";
 jest.mock("@/lib/api/payment-due", () => ({
   usePaymentDue: () => ({ data: mockDue }),
   usePayPaymentDue: () => ({ mutate: jest.fn(), isPending: false }),
@@ -15,7 +16,7 @@ jest.mock("@/lib/api/billing", () => ({
 jest.mock("next/navigation", () => ({
   ...jest.requireActual("next/navigation"),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
-  usePathname: () => "/orders",
+  usePathname: () => mockPath,
   useSearchParams: () => new URLSearchParams(mockQuery),
 }));
 jest.mock("@/lib/tenant-timezone", () => ({
@@ -62,6 +63,7 @@ const DUE: PaymentDueView = {
 beforeEach(() => {
   mockDue = undefined;
   mockQuery = "";
+  mockPath = "/orders";
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
@@ -128,6 +130,42 @@ describe("BillingShellBanner - payment due slot", () => {
     );
     expect(screen.getByRole("button", { name: "Update card" })).toBeInTheDocument();
     expect(screen.queryByTestId("subscription-strip")).toBeNull();
+  });
+
+  // the fields the server really sends together: `payNowUrl` only ever comes with `billingState` and `payNowAmount`
+  const OWED = {
+    billingState: "overdue" as const,
+    payNowAmount: 12.34,
+    outstandingTotal: 12.34,
+    payNowUrl: "https://invoice.stripe.com/i/acct_test/test_1",
+  };
+
+  it("failed renewal offers Pay $12.34 to the owed invoice's hosted page (W-1812)", async () => {
+    const open = jest.spyOn(window, "open").mockImplementation(() => null);
+    renderWithProviders(
+      <BillingShellBanner scope="acme" view={view(2, OWED)} userRole="TENANT_ADMIN" />,
+    );
+    const pay = await screen.findByRole("button", { name: "Pay $12.34" });
+    pay.click();
+    expect(open).toHaveBeenCalledWith(OWED.payNowUrl, "_blank", "noopener,noreferrer");
+    open.mockRestore();
+  });
+
+  it.each([
+    ["no hosted page", { ...OWED, payNowUrl: undefined }, "TENANT_ADMIN", "/orders"],
+    [
+      "a non-https page",
+      { ...OWED, payNowUrl: "http://invoice.test/x" },
+      "TENANT_ADMIN",
+      "/orders",
+    ],
+    ["a staff viewer", OWED, "OPERATOR", "/orders"],
+    ["the Billing page (its card owns Pay)", OWED, "TENANT_ADMIN", "/settings/billing"],
+  ])("failed renewal shows no Pay button with %s (W-1812)", async (_n, over, role, path) => {
+    mockPath = path;
+    renderWithProviders(<BillingShellBanner scope="acme" view={view(2, over)} userRole={role} />);
+    await screen.findByTestId("payment-due-banner");
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
   });
 
   it("failed renewal replaces the overdue strip (pause not enforced)", () => {

@@ -219,6 +219,8 @@ export interface RecurringInvoice {
    * starting with `RUN_SEND_FAILED_PREFIX` (the invoice exists as a draft; only its auto-send email failed).
    */
   lastError?: string | null;
+  /** B351: the template's products that are archived NOW (read time, staff-only; never what a past run billed). */
+  archivedProducts?: { id: string; name: string }[];
   items: RecurringInvoiceItem[];
   createdAt: string;
 }

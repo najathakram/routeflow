@@ -17,6 +17,7 @@ import { fmtDate } from "@/lib/formatting";
 import { BillingExportButton } from "./BillingExportButton";
 import { BillingStatusCard } from "./BillingStatusCard";
 import { PaidReturnNotice } from "./PaidReturnNotice";
+import { StalePaymentLinkNotice } from "./StalePaymentLinkNotice";
 import { ADDON_QTY_MAX, AddonQuantityStepper } from "./AddonQuantityStepper";
 import { meterLabel } from "@/lib/billing-meter-label";
 import { ASK_ADMIN_TO_PAY, ownsBillingBanner, payNowOffer } from "@/lib/subscription-banner-state";
@@ -566,6 +567,7 @@ export default function BillingSettingsPage() {
           one-time "all set". While an invoice is owed the old read-only banner (and its "Choose a plan") steps aside. */}
       <React.Suspense fallback={null}>
         <PaidReturnNotice />
+        <StalePaymentLinkNotice />
       </React.Suspense>
       <BillingStatusCard
         sub={s}

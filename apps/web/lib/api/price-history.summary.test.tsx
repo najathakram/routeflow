@@ -1,7 +1,7 @@
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
-import { usePriceSummary } from "./price-history";
+import { usePriceHistory, usePriceSummary } from "./price-history";
 import type { PriceSummaryResponse } from "@routeflow/types";
 
 const mockGet = jest.fn();
@@ -69,6 +69,31 @@ describe("usePriceSummary", () => {
     });
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(idsParam(mockGet.mock.calls[0]!).excludeOrderId).toBe("ord-1");
+  });
+
+  it("W-1870: passes excludeInvoiceId on every chunk and keys on it; without it the request is unchanged", async () => {
+    const qc = newQc();
+    const { result } = renderHook(() => usePriceSummary("c1", ["a"], null, "inv-1"), {
+      wrapper: wrap(qc),
+    });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(idsParam(mockGet.mock.calls[0]!).excludeInvoiceId).toBe("inv-1");
+    expect(idsParam(mockGet.mock.calls[0]!).excludeOrderId).toBeUndefined();
+    mockGet.mockClear();
+    const plain = renderHook(() => usePriceSummary("c1", ["a"]), { wrapper: wrap(qc) });
+    await waitFor(() => expect(plain.result.current.data).toBeDefined());
+    expect(mockGet).toHaveBeenCalledTimes(1); // a different key: this read was not served from the invoice's
+    expect(idsParam(mockGet.mock.calls[0]!).excludeInvoiceId).toBeUndefined();
+  });
+
+  it("W-1870: the history read carries excludeInvoiceId", async () => {
+    mockGet.mockResolvedValue({ data: { rows: [] } });
+    const { result } = renderHook(
+      () => usePriceHistory("c1", "p1", true, 25, null, false, "inv-1"),
+      { wrapper: wrap(newQc()) },
+    );
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(idsParam(mockGet.mock.calls[0]!).excludeInvoiceId).toBe("inv-1");
   });
 
   it("chunks more than 50 ids into requests of at most 50 and merges the results", async () => {

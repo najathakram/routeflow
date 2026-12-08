@@ -14,6 +14,7 @@ export function DemoteReasonModal({
   loading,
   targetStatus,
   fulfillPath,
+  reopen,
 }: {
   open: boolean;
   onClose: () => void;
@@ -22,19 +23,28 @@ export function DemoteReasonModal({
   targetStatus: string;
   /** The order's path: a SHIP order walking back to CONFIRMED is "unmarking shipped", never "Return to Confirmed". */
   fulfillPath?: string | null;
+  /** W-1762: the order is DELIVERED, so going back to CONFIRMED is the page's "Reopen order" button; one label for it. */
+  reopen?: boolean;
 }) {
   const [reason, setReason] = React.useState("");
 
   const unmarkShipped = fulfillPath === "SHIP" && targetStatus === "CONFIRMED";
+  const reopening = !!reopen && targetStatus === "CONFIRMED";
   const label: Record<string, string> = {
     PENDING: "Return to Pending",
-    CONFIRMED: unmarkShipped ? "Unmark shipped" : "Return to Confirmed",
+    CONFIRMED: reopening
+      ? "Reopen order"
+      : unmarkShipped
+        ? "Unmark shipped"
+        : "Return to Confirmed",
   };
   const description: Record<string, string> = {
     PENDING: "Why is this order being returned to pending?",
-    CONFIRMED: unmarkShipped
-      ? "Why is this order being unmarked as shipped?"
-      : "Why is this order being returned to confirmed?",
+    CONFIRMED: reopening
+      ? "Why is this order being reopened?"
+      : unmarkShipped
+        ? "Why is this order being unmarked as shipped?"
+        : "Why is this order being returned to confirmed?",
   };
 
   React.useEffect(() => {

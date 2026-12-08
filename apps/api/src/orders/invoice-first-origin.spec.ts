@@ -1,6 +1,6 @@
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { recordInvoiceFirstDraft } from "./invoice-first-origin";
-import { recordOrderDated } from "./order-date";
+import { recordOrderDatedAndOrigin } from "./order-date";
 import { saleCreateOptions } from "./sale-options";
 
 /**
@@ -37,10 +37,10 @@ describe("recordInvoiceFirstDraft", () => {
   });
 });
 
-describe("create()'s one audit call (recordOrderDated) carries the marker", () => {
+describe("create()'s one audit call (recordOrderDatedAndOrigin) carries the marker", () => {
   it("an invoice-first draft with NO date drift still gets its marker row", async () => {
     const t = tx();
-    await recordOrderDated(t, user, created, {
+    await recordOrderDatedAndOrigin(t, user, created, {
       orderDate: undefined,
       zone: null,
       options: { invoiceFirstDraft: true },
@@ -53,7 +53,11 @@ describe("create()'s one audit call (recordOrderDated) carries the marker", () =
 
   it("an ordinary undated order writes no audit row at all", async () => {
     const t = tx();
-    await recordOrderDated(t, user, created, { orderDate: undefined, zone: null, options: {} });
+    await recordOrderDatedAndOrigin(t, user, created, {
+      orderDate: undefined,
+      zone: null,
+      options: {},
+    });
     expect(t.auditLog.create).not.toHaveBeenCalled();
   });
 });

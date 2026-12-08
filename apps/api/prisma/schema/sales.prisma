@@ -266,6 +266,9 @@ model Customer {
   contactPersons       ContactPerson[]
   tagAssignments       CustomerTagAssignment[]
   comments             CustomerComment[]
+  // SA-1313 (Sitting 2): collections history (merge MOVES it, delete removes it explicitly) and the collector row.
+  collectionEntries    CollectionEntry[]
+  collectionState      CustomerCollectionState?
   customerLink         CustomerLink?
   buyerPaymentRequests BuyerPaymentRequest[]
   buyerFavorites       BuyerFavorite[]

@@ -82,6 +82,7 @@ export type InvoiceEditAction = (typeof INVOICE_EDIT_ACTION_VALUES)[number];
 export const INVOICE_EDIT_BLOCK_REASONS = [
   "ORDER_LINKED",
   "PART_OF_ORDER",
+  "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
   "PAYING_CASH",
   "PAYING_ONLINE",
@@ -183,6 +184,14 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /**
+   * W-1757: the reason the SAVE would refuse this body (an `InvoiceEditBlockReason`, or the credit-limit code), from
+   * the save's own judge; null when it would pass. Same meaning as `SaleEditAnswerPreview.wouldRefuse`. A consent ask
+   * (total not from lines) is never a refusal: it is null here and the save's 409 opens the consent step.
+   */
+  wouldRefuse: string | null;
+  /** The numbers behind a credit-limit `wouldRefuse`, or the reason again; null when nothing would be refused. */
+  refusal: { reason?: string; limit?: number; exposure?: number } | null;
   /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
   resyncs: { commission: boolean; ledger: boolean };
   /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
@@ -251,6 +260,8 @@ export interface SaleEditAnswerPreview {
   totalAfter: number | null;
   subtotalAfter: number | null;
   taxAfter: number | null;
+  /** taxAfter minus the invoice's tax now, rounded by the server (this answer's own). */
+  taxDifference: number | null;
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;

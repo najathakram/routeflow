@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma, RouteRunStopStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { chunks } from "../common/id-chunks";
 import { lockRunOrdersForTerminalStatus } from "./delivery-lines.util";
 
 /**
@@ -23,13 +24,6 @@ import { lockRunOrdersForTerminalStatus } from "./delivery-lines.util";
  * comes with a COMPLETED stop, which already counts). Over-refusal is recoverable (deactivate the route
  * instead); under-refusal is not.
  */
-
-/** Id lists are probed in chunks so one statement never carries thousands of bind values. */
-const CHUNK = 1000;
-const chunks = <T>(items: T[]): T[][] =>
-  Array.from({ length: Math.ceil(items.length / CHUNK) }, (_, i) =>
-    items.slice(i * CHUNK, (i + 1) * CHUNK),
-  );
 
 /** The 409 every delete path throws on refusal; clients branch on the code and offer Deactivate. */
 export function deliveryEvidenceRefusal(): ConflictException {
