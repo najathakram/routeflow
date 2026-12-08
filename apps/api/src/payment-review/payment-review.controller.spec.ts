@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 
 jest.mock("./payment-review-reader", () => ({
-  MAX_PAYMENT_REVIEW_PAGE: 100,
+  MAX_PAYMENT_REVIEW_PAGE: 50,
   readPaymentReview: jest
     .fn()
     .mockResolvedValue({ category: "UNAPPLIED", rows: [], hasMore: false }),

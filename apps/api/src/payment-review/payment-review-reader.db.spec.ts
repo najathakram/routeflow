@@ -264,10 +264,11 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
       disputedAt: daysAgo(2),
       disputeReason: "customer says wrong amount",
     });
+    await pay(s, inv, { amount: 5 }); // undisputed: never listed
     const page = await read(s.tenantId, "DISPUTED");
     expect(page.rows.map((r) => r.id)).toEqual([flagged.id]);
-    // a disputed payment still counts: 100 - 40 = 60 still owed
-    expect(page.rows[0].invoiceBalance).toBe(60);
+    // a disputed payment still counts: 100 - 40 - 5 = 55 still owed
+    expect(page.rows[0].invoiceBalance).toBe(55);
   });
 
   it("never shows another tenant's row, in every live category", async () => {

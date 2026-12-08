@@ -1,7 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma, PaymentMethod, PaymentStatus } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
-import { roundMoney } from "@routeflow/pricing";
+import { DEDUPE_STATUSES, roundMoney, toCents } from "@routeflow/pricing";
+import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
 import { normalizePaymentRef } from "../invoices/payment-ref-dedupe";
 import type { PaymentReviewCategory } from "../invoices/payment-review-categories";
 import { readReceivables, type ReceivablesScope } from "../receivables/receivables-reader";
@@ -12,8 +13,8 @@ import { readReceivables, type ReceivablesScope } from "../receivables/receivabl
  * `invoices/payment-review-categories.ts`; what each one means:
  *   - UNAPPLIED: an advance that still has a balance (money received, not yet applied to an invoice);
  *   - OVERPAID: DEFERRED (400): it needs a reader that does not clamp overpaid rows (owner call on the ratchet);
- *   - POSSIBLE_DUPLICATE: two or more payment ATTEMPTS (a split payment shares one `paymentGroupId`) with the same
- *     method and the same `normalizePaymentRef` reference, none void (the writers' own repeat rule);
+ *   - POSSIBLE_DUPLICATE: two or more payment events (a split payment shares one `paymentGroupId`) of the same customer,
+ *     method, amount and `normalizePaymentRef` reference, none void, walk-ins skipped (the writers' own repeat rule);
  *   - STALE_DRAFT: a DRAFT payment created more than `STALE_DRAFT_DAYS` ago;
  *   - UNCLEARED_CHEQUE: a CHECK still RECORDED or DEPOSITED whose printed date (else paid date) is at least
  *     `UNCLEARED_CHEQUE_DAYS` ago (a post-dated cheque not yet due is not late);
@@ -25,8 +26,8 @@ import { readReceivables, type ReceivablesScope } from "../receivables/receivabl
 
 /** OVERPAID needs a reader that does not clamp overpaid rows (owner call on the receivables-reader ratchet). */
 export const OVERPAID_DEFERRED = "the OVERPAID category is not yet supported";
-export const MAX_PAYMENT_REVIEW_PAGE = 100;
-export const DEFAULT_PAYMENT_REVIEW_PAGE = 50;
+export const MAX_PAYMENT_REVIEW_PAGE = MAX_FOLLOW_UP_PAGE;
+export const DEFAULT_PAYMENT_REVIEW_PAGE = MAX_FOLLOW_UP_PAGE;
 export const STALE_DRAFT_DAYS = 7;
 export const UNCLEARED_CHEQUE_DAYS = 14;
 const DAY_MS = 86_400_000;
@@ -194,28 +195,42 @@ export async function readPaymentReview(
   return { category, rows: rows.slice(0, limit), hasMore: rows.length > limit };
 }
 
-/** Every payment of a repeated reference: two or more attempts, same method, same normalised reference, none void. */
+/**
+ * The payments the writers' own repeat rule would have asked about (`createPaymentRefGuard`): the SAME customer, method,
+ * amount and normalised reference, among DEDUPE_STATUSES payments, a split payment's rows counted once as one event.
+ * The shared walk-in identity is never deduped.
+ */
 async function duplicates(db: PaymentReviewDb, tenantId: string): Promise<PaymentRecord[]> {
   const candidates = await db.invoicePayment.findMany({
     where: {
-      invoice: { tenantId },
+      invoice: { tenantId, customer: { OR: [{ isWalkIn: null }, { isWalkIn: false }] } },
       reference: { not: null },
-      status: { not: PaymentStatus.VOID },
+      status: { in: [...DEDUPE_STATUSES] },
       method: { notIn: [PaymentMethod.CREDIT_NOTE, PaymentMethod.ADVANCE] },
     },
     select: PAYMENT_SELECT,
     orderBy: [{ paidAt: "desc" }, { id: "asc" }],
   });
-  const groups = new Map<string, PaymentRecord[]>();
+  // customer + method + normalised reference -> events (one per payment group, else one per row) with their cents
+  const keys = new Map<string, Map<string, { cents: number; rows: PaymentRecord[] }>>();
   for (const p of candidates) {
     const ref = normalizePaymentRef(p.reference);
     if (!ref) continue;
-    const key = `${p.method}:${ref}`;
-    groups.set(key, [...(groups.get(key) ?? []), p]);
+    const key = `${p.invoice.customerId}:${p.method}:${ref}`;
+    const events = keys.get(key) ?? new Map<string, { cents: number; rows: PaymentRecord[] }>();
+    const eventKey = p.paymentGroupId ?? p.id;
+    const e = events.get(eventKey) ?? { cents: 0, rows: [] };
+    e.cents += toCents(Number(p.amount));
+    e.rows.push(p);
+    events.set(eventKey, e);
+    keys.set(key, events);
   }
-  const repeated = [...groups.values()].filter(
-    (g) => new Set(g.map((p) => p.paymentGroupId ?? p.id)).size > 1,
-  );
-  const hit = new Set(repeated.flat().map((p) => p.id));
+  const hit = new Set<string>();
+  for (const events of keys.values()) {
+    const byCents = new Map<number, Array<{ rows: PaymentRecord[] }>>();
+    for (const e of events.values()) byCents.set(e.cents, [...(byCents.get(e.cents) ?? []), e]);
+    for (const same of byCents.values())
+      if (same.length > 1) for (const e of same) for (const r of e.rows) hit.add(r.id);
+  }
   return candidates.filter((p) => hit.has(p.id));
 }
