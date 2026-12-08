@@ -115,15 +115,16 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
   // Nov 1 is 15 tenant days late (bucket 1-15). The UTC-instant count is floor(16.125) = 16.
   const CHICAGO_NOW = "2026-11-17T03:00:00.000Z";
 
-  it("getFinanceDashboard: 15 tenant days late lands in 1-15, not 16-30 (west of UTC, evening)", async () => {
+  it("getFinanceDashboard: 30 tenant days late lands in 1-30, not 31-60 (west of UTC, evening)", async () => {
     at(CHICAGO_NOW);
     zone("America/Chicago");
-    prisma.invoice.findMany.mockResolvedValue([invoice("2026-11-01T00:00:00.000Z")]);
+    // Oct 17 is 30 tenant days before Nov 16 (local); the UTC-instant count is floor(31.125) = 31.
+    prisma.invoice.findMany.mockResolvedValue([invoice("2026-10-17T00:00:00.000Z")]);
 
     const { arAging } = await service.getFinanceDashboard();
 
-    expect(arAging.days1_15).toBe(100);
-    expect(arAging.days16_30).toBe(0);
+    expect(arAging.days1_30).toBe(100);
+    expect(arAging.days31_60).toBe(0);
     expect(arAging.overdue).toBe(100); // W-1492 PR-2: the server overdue figure the web shows as given
   });
 
@@ -189,16 +190,16 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
     expect(result.buckets.days1_30).toEqual([]);
   });
 
-  it("getFinanceDashboard: 46 tenant days late is in 45+ (east of UTC), not 31-45", async () => {
-    // Tokyo 05:00 on Dec 17 (= Dec 16 20:00Z): Nov 1 is 46 tenant days late; the UTC count floors to 45.
+  it("getFinanceDashboard: 31 tenant days late is in 31-60 (east of UTC), not 1-30", async () => {
+    // Tokyo 05:00 on Dec 17 (= Dec 16 20:00Z): Nov 16 is 31 tenant days late; the UTC count floors to 30.
     at("2026-12-16T20:00:00.000Z");
     zone("Asia/Tokyo");
-    prisma.invoice.findMany.mockResolvedValue([invoice("2026-11-01T00:00:00.000Z")]);
+    prisma.invoice.findMany.mockResolvedValue([invoice("2026-11-16T00:00:00.000Z")]);
 
     const { arAging } = await service.getFinanceDashboard();
 
-    expect(arAging.days45plus).toBe(100);
-    expect(arAging.days31_45).toBe(0);
+    expect(arAging.days31_60).toBe(100);
+    expect(arAging.days1_30).toBe(0);
   });
 
   it("getArAgingDetails: ageDays is the tenant-day count (15 in Chicago's evening, not 16)", async () => {
@@ -218,7 +219,7 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
 
     const { arAging } = await service.getFinanceDashboard();
 
-    expect(arAging.days1_15).toBe(100);
+    expect(arAging.days1_30).toBe(100);
   });
 
   it("pin: the aging reads age through the one reader (tenant-day daysPastDue), no day maths of their own", () => {

@@ -12,6 +12,7 @@ import {
 import { readyRecord, recordPatchSend } from "./ready-for-pickup.record";
 import { isFirstShipment, notifyOrderShipped } from "./shipment-notifications";
 import { shippedPushCopy } from "./shipped-push-copy";
+import type { OversellSource } from "./oversell-policy";
 
 /** `OrdersService.changeStatus`'s options (I-120, SA-861 rules 5-6). Set only by the counter hand-over. */
 export interface ChangeStatusOpts {
@@ -24,6 +25,8 @@ export interface ChangeStatusOpts {
    * order's invoices are out of step, judged inside the status transaction under the billing lock, before the write.
    */
   requireInvoiceInStep?: boolean;
+  /** IF-1S.R PR 3: the oversell source of a DRAFT -> PENDING promote ("template_cron" for the recurring run); absent = "promotion". */
+  oversellSource?: OversellSource;
 }
 
 /**

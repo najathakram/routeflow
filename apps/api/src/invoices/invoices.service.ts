@@ -233,7 +233,12 @@ import {
   type DefaultTerms,
 } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
-import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import {
+  orderInvoiceDue,
+  orderInvoiceText,
+  type OrderInvoiceOverrides,
+} from "./order-invoice-text";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLAIM_ITEMS, CLAIM_LINE_QUERY, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
@@ -596,14 +601,7 @@ export class InvoicesService {
   async createInvoiceFromOrder(
     orderId: string,
     txClient?: any,
-    overrides?: {
-      dueDate?: string;
-      terms?: string;
-      paymentTermsLabel?: string;
-      /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
-      depositPercent?: number;
-      depositDueDate?: string;
-    },
+    overrides?: OrderInvoiceOverrides,
     now: Date = new Date(), // W-1806: the invoice-first finalize passes the one instant it read for its own issue day
   ) {
     const db = txClient ?? this.prisma;
@@ -661,23 +659,13 @@ export class InvoicesService {
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
     const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone, now);
-    let dueDate: Date;
-    if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
-    const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: whatever string drove the dueDate math above is what gets
-    // persisted here — an explicit caller-supplied label when given, else the
-    // resolved default-terms label, so the label and the arithmetic can never
-    // disagree. An explicit dueDate override with NO label means no term string
-    // drove that date, so the label stays null (renders as nothing, exactly like
-    // a historical row) rather than claiming arithmetic that never ran.
-    // (overrideTerms above is the separate long-form T&C override and never
-    // participates in the dueDate computation, so it is not a candidate.)
-    const paymentTermsLabel =
-      overrides?.paymentTermsLabel?.trim() || (overrides?.dueDate ? null : defaultTerms);
+    const text = orderInvoiceText(
+      overrides,
+      { defaultTerms, dueDays },
+      tenantDefaults,
+      issueDate,
+      order.orderNumber,
+    );
     // Deposit default ("X% upfront, remainder on terms"): applies ONLY when this invoice doesn't
     // already carry an explicit deposit — an explicit caller-supplied deposit
     // (overrides.depositPercent, e.g. a future "New sale" deposit field) always wins and is never
@@ -690,14 +678,8 @@ export class InvoicesService {
     const depositFields = orderDepositFields(overrides, effectiveDeposit, issueDate);
 
     const extraInvoiceData: Record<string, any> = {
-      dueDate,
-      terms: newInvoiceText(
-        overrides?.terms,
-        overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
-      ), // B1579
-      paymentTermsLabel,
+      ...text, // dueDate, terms, paymentTermsLabel, notes (order-invoice-text.ts)
       issueDate,
-      notes: tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
       ...depositFields,
       // Carry carrier shipment tracking from the order onto the invoice so the
       // shipment shows on the customer's invoice + PDF.
@@ -2279,19 +2261,13 @@ export class InvoicesService {
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
     const issueDate = orderInvoiceIssueDate(order.orderDate, tenantTimezone);
-    let dueDate: Date;
-    if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
-
+    const { dueDate, paymentTermsLabel } = orderInvoiceDue(
+      overrides,
+      issueDate,
+      defaultTerms,
+      dueDays,
+    );
     const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: see createInvoiceFromOrder — persist whichever string drove the
-    // dueDate math (an explicit override label, else the resolved default), and
-    // null when an explicit dueDate override means no term string drove it.
-    const paymentTermsLabel =
-      overrides?.paymentTermsLabel?.trim() || (overrides?.dueDate ? null : defaultTerms);
     // Deposit resolution — the SAME rule as resolveDefaultTerms/createInvoiceFromOrder
     // (customer wins when SET: >0 = their percent, 0 = explicit opt-out; null/undefined
     // inherits the tenant default), adapted for this explicit-tenantId path: there is no
