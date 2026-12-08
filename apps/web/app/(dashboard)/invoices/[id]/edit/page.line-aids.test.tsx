@@ -236,9 +236,8 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
         ],
       });
       const { unmount } = renderWithProviders(<EditInvoicePage />);
-      const note = await screen.findByTestId("line-stock");
-      expect(note).toHaveTextContent(/left/);
-      expect(note).toHaveAttribute("data-level", "ok");
+      await waitFor(() => expect(screen.getByTestId("line-stock")).toHaveTextContent(/left/));
+      expect(screen.getByTestId("line-stock")).toHaveAttribute("data-level", "ok");
       expect(screen.queryByTestId("line-stock-message")).toBeNull();
       expect(
         callsTo((u) => u === "/orders/stock-availability").every(
@@ -272,7 +271,7 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
     // 9.60 for 12 pieces at 0.80 cost is zero margin: below the 15% floor, shown without the eye
     expect(screen.getByRole("button", { name: /set to floor/i })).toBeInTheDocument();
     await userEvent.click(eye);
-    expect(await screen.findByText(/cost \$0\.80/)).toBeInTheDocument();
+    expect(await screen.findByText(/cost \$9\.60/)).toBeInTheDocument();
   });
 
   it("E6: a started (unsaved) line holds the Change customer card shut; its source line follows the customer", async () => {

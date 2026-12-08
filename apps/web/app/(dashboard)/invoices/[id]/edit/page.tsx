@@ -14,6 +14,12 @@ import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
+import {
+  EditPriceAids,
+  EditStockNote,
+  useEditLineAids,
+  type StartedFrom,
+} from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
@@ -110,6 +116,8 @@ function ProductSearchInput({
     unitsPerBox?: number,
     /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: leave it). */
     scanQty?: number,
+    /** W-1870: the picked catalog product (a fresh pick may start at the customer's last price). */
+    product?: any,
   ) => void;
   onCreateProduct?: (searchTerm: string) => void;
   onBarcodeNotFound?: (barcode: string) => void;
@@ -202,6 +210,7 @@ function ProductSearchInput({
                   tierPriceFor(product),
                   product.unitsPerBox,
                   scanRowQty(code, product),
+                  product,
                 );
                 setOpen(false);
                 return;
@@ -243,7 +252,14 @@ function ProductSearchInput({
                       onClick={() => {
                         const label = displayProductName(p as any);
                         setQuery(label);
-                        onChange(label, p.id, tierPriceFor(p), p.unitsPerBox ?? undefined);
+                        onChange(
+                          label,
+                          p.id,
+                          tierPriceFor(p),
+                          p.unitsPerBox ?? undefined,
+                          undefined,
+                          p,
+                        );
                         setOpen(false);
                       }}
                     >
@@ -325,6 +341,8 @@ interface LineItemState {
    *  tier price (a special price needs the reason). */
   offeredPrice?: number;
   overrideReason?: string;
+  /** W-1870: set while the price is the customer's last price from a fresh pick; any price change clears it. */
+  startedFrom?: StartedFrom;
 }
 
 /** H3b: this product line's price has moved off the price it was offered at (half a cent, pricing's own band). */
@@ -547,6 +565,9 @@ export default function EditInvoicePage() {
   const [subject, setSubject] = React.useState("");
   const [items, setItems] = React.useState<LineItemState[]>([createEmptyItem()]);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
+  // W-1870: the order-create aids (history, stock, cost) and the start rule; this invoice is never its own history.
+  const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items });
+  const aidsCustomer = customer ? { id: customer.id, businessName: customer.businessName } : null;
 
   // Create-product modal state
   const [createProductOpen, setCreateProductOpen] = React.useState(false);
@@ -1144,24 +1165,40 @@ export default function EditInvoicePage() {
                         setCreateProductTargetIdx(idx);
                         setCreateProductOpen(true);
                       }}
-                      onChange={(description, productId, unitPrice, unitsPerBox, scanQty) => {
+                      onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
                         // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
                         // NEW line (SA-186): no stored id, and the picker's pack.
                         const swapped = productId !== item.productId;
+                        // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
+                        const begin =
+                          swapped && picked
+                            ? aids.beginPick({
+                                picked,
+                                tierPrice: unitPrice,
+                                layered: !!layerOfRef.current(picked.id),
+                                customerId: invoice?.customerId,
+                              })
+                            : null;
                         updateItem(item.key, {
+                          startedFrom: begin?.startedFrom,
                           ...(swapped
                             ? { id: undefined, locked: undefined, attestedPack: undefined }
                             : {}),
                           // H3b: a picked product is offered at the tier price; a new sale, a new reason
                           ...(swapped
-                            ? { offeredPrice: unitPrice, overrideReason: undefined }
+                            ? {
+                                offeredPrice: begin?.unitPrice ?? unitPrice,
+                                overrideReason: undefined,
+                              }
                             : {}),
                           description,
                           productId,
-                          unitPrice: unitPrice !== undefined ? unitPrice : item.unitPrice,
+                          unitPrice:
+                            begin?.unitPrice ??
+                            (unitPrice !== undefined ? unitPrice : item.unitPrice),
                           unitsPerBox: swapped
-                            ? unitsPerBox && unitsPerBox > 1
-                              ? unitsPerBox
+                            ? upb && upb > 1
+                              ? upb
                               : undefined
                             : item.unitsPerBox,
                           // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
@@ -1222,14 +1259,23 @@ export default function EditInvoicePage() {
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
                         )}
+                        <EditStockNote aids={aids} itemKey={item.key} />
                       </MobileField>
                       <MobileField label="Unit price">
                         <MoneyInput
                           aria-label="Unit price"
                           min={0}
                           value={item.unitPrice}
-                          onChange={(v) => updateItem(item.key, { unitPrice: v ?? 0 })}
+                          onChange={(v) =>
+                            updateItem(item.key, { unitPrice: v ?? 0, startedFrom: undefined })
+                          }
                           className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        />
+                        <EditPriceAids
+                          aids={aids}
+                          item={item}
+                          customer={aidsCustomer}
+                          onPatch={updateItem}
                         />
                         {/* H3b: the same reason field the new-invoice page shows off a special price. The
                             server decides whether this move needs one and says so in the save error. */}
