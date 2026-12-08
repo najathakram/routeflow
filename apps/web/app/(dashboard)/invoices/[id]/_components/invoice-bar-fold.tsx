@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cn } from "@routeflow/ui/web";
+import { Button, cn } from "@routeflow/ui/web";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import type { OrdersMoreMenuItem } from "../../../orders/_components/OrdersMoreMenu";
 
@@ -68,5 +68,24 @@ export function OtherAction({
     >
       {children}
     </div>
+  );
+}
+
+/** A plain secondary button of the bar (Print, PDF): one shape, so the two never read as copies of each other. */
+export function BarButton({
+  icon,
+  onClick,
+  loading,
+  children,
+}: {
+  icon: React.ReactNode;
+  onClick: () => void;
+  loading?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Button size="sm" variant="secondary" leftIcon={icon} onClick={onClick} loading={loading}>
+      {children}
+    </Button>
   );
 }

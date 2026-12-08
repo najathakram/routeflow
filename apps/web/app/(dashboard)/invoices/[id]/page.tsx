@@ -78,7 +78,12 @@ import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
 import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
 import { WhatsNextBanner } from "./_components/WhatsNextBanner";
-import { foldedBarItems, OtherAction, SHOW_OTHER_ACTIONS } from "./_components/invoice-bar-fold";
+import {
+  BarButton,
+  foldedBarItems,
+  OtherAction,
+  SHOW_OTHER_ACTIONS,
+} from "./_components/invoice-bar-fold";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
@@ -2024,19 +2029,15 @@ export default function InvoiceDetailPage() {
               />
             </OtherAction>
 
+            {/* Print — always available */}
             {!folded && (
-              <>
-                {/* Print — always available */}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leftIcon={<Printer className="h-3.5 w-3.5" />}
-                  onClick={handlePrint}
-                  loading={printInvoice.printing}
-                >
-                  Print
-                </Button>
-              </>
+              <BarButton
+                icon={<Printer className="h-3.5 w-3.5" />}
+                onClick={handlePrint}
+                loading={printInvoice.printing}
+              >
+                Print
+              </BarButton>
             )}
 
             {/* IF-6a: packing slip (to pack) from THIS invoice's own lines; hidden without ORDERS/DISPATCH */}
@@ -2044,19 +2045,15 @@ export default function InvoiceDetailPage() {
               <PackingSlipButton invoiceId={invoice.id} />
             </OtherAction>
 
+            {/* PDF Download — always available */}
             {!folded && (
-              <>
-                {/* PDF Download — always available */}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leftIcon={<Download className="h-3.5 w-3.5" />}
-                  onClick={handleDownloadPdf}
-                  loading={downloadPdf.isPending}
-                >
-                  PDF
-                </Button>
-              </>
+              <BarButton
+                icon={<Download className="h-3.5 w-3.5" />}
+                onClick={handleDownloadPdf}
+                loading={downloadPdf.isPending}
+              >
+                PDF
+              </BarButton>
             )}
 
             {/* Revert to draft — SENT/VIEWED/OVERDUE with no payment ROWS at all:
