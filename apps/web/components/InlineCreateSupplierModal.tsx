@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
+import { useEscapeClosesInner } from "@/lib/use-escape-closes-inner";
 import { dialogPortalHost } from "@/lib/dialog-portal-host";
 import { useCreateSupplier, type Supplier } from "@/lib/api/suppliers";
 
@@ -54,22 +55,10 @@ export function InlineCreateSupplierModal({
     }
   }, [isOpen, initialName]);
 
-  // Escape closes only this window: read at the window in the capture phase (as InlineCreateProductModal does) so a Radix
-  // Modal around us, which reads Escape at the document, is not dismissed with it and the typed bill is kept.
+  // Escape closes only this window, never the Radix Modal around it (the typed bill is kept).
   const closeRef = React.useRef(onClose);
   closeRef.current = onClose;
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      e.preventDefault();
-      if (e.isComposing || e.keyCode === 229) return;
-      e.stopPropagation();
-      closeRef.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [isOpen]);
+  useEscapeClosesInner(isOpen, closeRef);
 
   if (!isOpen) return null;
 

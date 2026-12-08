@@ -60,6 +60,13 @@ describe("inline supplier inside New supplier bill (OB-1 money host)", () => {
     expect(fireEvent.submit(input.closest("form") as HTMLFormElement)).toBe(false);
     expect(mockCreateSupplier).toHaveBeenCalledTimes(1);
     expect(mockCreateBill).toHaveBeenCalledTimes(0);
+    // A leaked submit would reach the bill's own validate() and show these (an empty bill stops there, so the 0
+    // creates above cannot tell on its own).
+    expect(
+      screen.queryAllByText(
+        /Select a supplier\.|Due date is required\.|Add at least one line item\./,
+      ),
+    ).toHaveLength(0);
     await waitFor(() => expect(screen.queryByPlaceholderText(/sysco foods/i)).toBeNull());
     const supplier = within(dialog).getAllByRole("combobox")[0] as HTMLSelectElement;
     expect(supplier.value).toBe("s-new");
