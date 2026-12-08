@@ -44,6 +44,7 @@ import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
 import { ladderProductOf } from "@/lib/order-line-unit";
 import { correctLayerLevelLines } from "./invoice-layer-correct";
+import { alignFailed, useDraftCustomerAlign } from "./invoice-draft-customer";
 import { usePricesV2Enabled } from "@/lib/api/units-v2";
 import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { PriceLayerNotice } from "@/components/PriceLayerNotice";
@@ -101,7 +102,6 @@ import {
   perUnitPrice,
   pendingScanDecision,
   pillLabel,
-  plural,
   saleTotals,
   taxRowLabel,
   unitWords,
@@ -148,6 +148,11 @@ import {
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { MarginHint } from "@/components/MarginHint";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
+import { LevelCount } from "./_components/LevelCount";
+import {
+  InvoiceLinePriceHistory,
+  useInvoiceLineSummary,
+} from "./_components/InvoiceLinePriceHistory";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
@@ -692,47 +697,6 @@ function LineUnitControl({
   );
 }
 
-/** A level line's quantity: a whole count of the unit, with the piece total under it (none at factor 1). */
-function LevelCount({
-  item,
-  enabled,
-  locked,
-  onCount,
-}: {
-  item: LineItemState;
-  enabled: boolean;
-  locked: boolean;
-  onCount: (n: number) => void;
-}) {
-  const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
-  const factor = units.data?.find((u) => u.label === item.unitLabel)?.factorToBase ?? 0;
-  return (
-    <div className="flex flex-col gap-0.5" data-testid="level-count">
-      <div className="flex items-center gap-1">
-        <DecimalInput
-          decimals={0}
-          min={0}
-          readOnly={locked}
-          aria-disabled={locked || undefined}
-          aria-label={`${item.unitLabel} count`}
-          value={item.qty}
-          onChange={(v) => onCount(Math.max(0, Math.trunc(v ?? 0)))}
-          className="h-9 min-w-0 flex-1 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
-        />
-        {/* The unit the count is in, worded by the vocabulary helper (apple-ux 2026-10-13: Qty never said "Case"). */}
-        <span className="shrink-0 text-xs text-navy/70">
-          {plural(item.unitLabel ?? "", item.qty)}
-        </span>
-      </div>
-      {factor > 1 && (
-        <span className="text-right text-xs text-navy/70">
-          {item.qty * factor} {unitWords().baseShortFor(item.qty * factor)}
-        </span>
-      )}
-    </div>
-  );
-}
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function NewInvoicePage() {
@@ -783,21 +747,23 @@ export default function NewInvoicePage() {
   const draftToken = React.useRef<string | undefined>(undefined);
   /** Creates the preview draft, or saves the dto onto it; returns its id and keeps the token current. */
   async function upsertDraft(dto: unknown): Promise<string> {
-    if (currentDraftId) {
+    const liveId = await alignDraft(dto, currentDraftId);
+    if (liveId) {
       const saved: any = await updateInvoice.mutateAsync(
         rw.attach({
-          id: currentDraftId,
+          id: liveId,
           ...(dto as object),
           expectedUpdatedAt: draftToken.current,
         }) as any, // row 510: the ack, after a restriction warning
       );
       draftToken.current = saved?.updatedAt;
-      return currentDraftId;
+      return liveId;
     }
     const created: any = await createInvoice.mutateAsync(
       rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
     );
     draftToken.current = created?.updatedAt;
+    draftCustomer.current = (dto as { customerId?: string }).customerId;
     setCurrentDraftId(created.id);
     draft.clear(); // the invoice now exists as a server draft (ROW 447)
     return created.id;
@@ -818,6 +784,13 @@ export default function NewInvoicePage() {
   }, [setTitle]);
 
   const [customer, setCustomer] = React.useState<Customer | null>(null);
+  const { alignDraft, draftCustomer } = useDraftCustomerAlign({
+    pickedId: customer?.id,
+    token: draftToken,
+    api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
+    fresh: (dto) => createInvoice.mutateAsync(rw.attach(dto as object) as any),
+    setDraftId: setCurrentDraftId,
+  }); // F5: the draft follows the customer picked last
   const [reference, setReference] = React.useState("");
   const [subject, setSubject] = React.useState("");
   const [terms, setTerms] = React.useState("");
@@ -1100,6 +1073,7 @@ export default function NewInvoicePage() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- layerLevelLine reads the current layer; items is the trigger
   }, [items, priceLayer.ready, priceLayer.enabled]);
+  const priceSummary = useInvoiceLineSummary(customer?.id, items);
   /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
   const pendingUnitOf = (it: LineItemState) => {
     const status = statusFor(toUnitLine(it));
@@ -2032,22 +2006,30 @@ export default function NewInvoicePage() {
     );
   }
 
-  function handleSubmit(sendNow: boolean, lines: LineItemState[] = items) {
+  function handleSubmit(sendNow: boolean, lines: LineItemState[] = items, live = currentDraftId) {
     if (saveBlocked) return;
     if (!validate()) return;
 
     // If we already have a preview draft, just update it and optionally send.
-    if (currentDraftId) {
+    if (live) {
       const dto = buildInvoiceDto(false, lines);
+      if (customer && draftCustomer.current !== customer.id) {
+        // F5: the draft was made for another customer: move it (or start a fresh one), then save on it.
+        alignDraft(dto, live).then(
+          (id) => handleSubmit(sendNow, lines, id),
+          alignFailed(toast, (e) => rw.handle(e, () => handleSubmit(sendNow, lines, live))),
+        );
+        return;
+      }
       updateInvoice.mutate(
-        rw.attach({ id: currentDraftId, ...dto, expectedUpdatedAt: draftToken.current }) as any,
+        rw.attach({ id: live, ...dto, expectedUpdatedAt: draftToken.current }) as any,
         {
           onSuccess: async () => {
             draft.clear(); // saved to the server draft (ROW 447)
             let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
               try {
-                await apiClient.post(`/invoices/${currentDraftId}/send`);
+                await apiClient.post(`/invoices/${live}/send`);
               } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
                 sendFailed = { err };
@@ -2057,9 +2039,10 @@ export default function NewInvoicePage() {
             else
               toast({
                 title: sendNow ? "Invoice sent" : "Draft saved",
+                description: `Billed to ${customer?.businessName}.`,
                 variant: "success",
               });
-            router.push(`/invoices/${currentDraftId}`);
+            router.push(`/invoices/${live}`);
           },
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
@@ -2895,6 +2878,13 @@ export default function NewInvoicePage() {
                         aria-disabled={!!pendingUnitOf(item) || undefined}
                         aria-label="Unit price"
                         className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                      />
+                      <InvoiceLinePriceHistory
+                        item={item}
+                        customer={customer}
+                        summary={priceSummary}
+                        locked={!!pendingUnitOf(item)}
+                        onUsePrice={setLinePrice}
                       />
                       {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}

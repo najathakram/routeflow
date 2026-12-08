@@ -42,6 +42,8 @@ const NOT_SHOWN: Record<string, string> = {
     "reads line links and quantities to judge whether a write reaches them (B1659); shows no list",
   "invoices/invoice-pdf-template.tsx": "renders the array the PDF service hands it",
   "invoices/invoices.service.ts": "writers and guards; findOne is pinned below",
+  "invoices/invoice-customer-move.ts":
+    "W-1850: reads the invoice lines to re-total and to re-stamp MSRP for the new customer; shows no list",
   "invoices/nsf-line.ts": "a comment names the read",
   "invoices/order-backsync-aggregate.ts": "sums",
   "invoices/partial-price-follow.ts": "reprices by line id",

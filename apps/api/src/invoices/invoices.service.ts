@@ -279,6 +279,7 @@ import {
   planEditedLines,
 } from "./invoice-edit-figures";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
+import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders } from "../orders/unit-line-build";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
@@ -603,6 +604,7 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
+    now: Date = new Date(), // W-1806: the invoice-first finalize passes the one instant it read for its own issue day
   ) {
     const db = txClient ?? this.prisma;
 
@@ -658,7 +660,7 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone, now);
     let dueDate: Date;
     if (overrides?.dueDate) {
       dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
@@ -2750,6 +2752,7 @@ export class InvoicesService {
       payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
       hideOriginalPrice: layout.hideOriginalPrice,
       hidePerPiece: layout.hidePerPiece,
+      showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
       accountBlock: await acct.detailAccountBlock(this.prisma, inv, layout), // SA-1197: staff only until PR-2
       ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
       pendingMirror: await resolvePendingMirror(this.featureConfig, inv.tenantId, inv, inv.order),
@@ -2777,6 +2780,7 @@ export class InvoicesService {
     const warnNoToken = noTokenWarner(id, this.prisma.getTenantId(), hdrs); // H4 + SA-837 row 500 step 1
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
+    assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
     assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;

@@ -1300,7 +1300,8 @@ export class OrdersService implements OnApplicationBootstrap {
               },
             });
             await this.syncCompositions(tx, created.id);
-            await od.recordOrderDated(tx, user, created, { orderDate, zone: orderZone, options });
+            const dated = { orderDate, zone: orderZone, options }; // one line: the order-date inventory counts `orderDate,` lines
+            await od.recordOrderDatedAndOrigin(tx, user, created, dated);
             await restriction?.stamp(tx, created.id);
             await off.writeFlags(tx, created, items, lineItemsData); // SA-1124: one createMany, never nested
             inlineMinted = await applyReturn(tx, inlineRet, {

@@ -2,7 +2,7 @@
  * The ONE reader of the tenant's invoice display switches (SystemConfig, Settings > Invoicing > Invoice layout).
  * Every renderer (PDF, email, reminder, receipt, invoice detail) and the settings controller go through here;
  * invoice-layout.sites.spec.ts fails on a key string anywhere else. Only the string "true" turns a switch on: a hide* key
- * absent = shown, the one show* key (SA-1197, the account block) absent = off.
+ * absent = shown, the show* keys (SA-1197 the account block, W-1367 the category summary) absent = off.
  */
 export const INVOICE_LAYOUT_KEYS = {
   hideOriginalPrice: "invoice.hideOriginalPrice",
@@ -12,7 +12,28 @@ export const INVOICE_LAYOUT_KEYS = {
   hideAmountPaid: "invoice.hideAmountPaid",
   hideBalanceDue: "invoice.hideBalanceDue",
   showAccountBalance: "invoice.showAccountBalance",
+  hideDueTerms: "invoice.hideDueTerms", // W-1486: the PDF's Due Date and Terms lines
+  showPaymentInstructions: "invoice.showPaymentInstructions", // W-1486: the How to pay block; absent = off
+  /** W-1367 PR-3: a SHOW key (absent = off): the "Summary by category" block on the invoice page, PDF, email and reminder. */
+  showCategorySummary: "invoice.showCategorySummary",
 } as const;
+
+/** W-1486: the invoice-store text settings (plain text, `PATCH /settings/invoice`). Not switches, so not in the keys above. */
+export const INVOICE_TEXT_KEYS = { footerText: "invoice.footerText" } as const;
+/** The footer text's limit: the Customer notes / Terms limit (INVOICE_TEMPLATE_TEXT_MAX in packages/types, 5000) is too long for a footer line. */
+export const INVOICE_FOOTER_TEXT_MAX = 500;
+
+/**
+ * W-1486: the most lines the footer text may print (explicit newlines and wrapping both count). react-pdf's paginate never
+ * returns, and blocks the API's event loop, once the page's bottom padding leaves the body no room (observed on this repo's
+ * react-pdf: 87 footer lines render, 88 hang), so the footer's block is bounded by the page, not by the 500 characters
+ * (newlines are allowed). Derived from the usable page height, all in pt:
+ *   A4 height 841.89 - top margin 40 = 801.89 usable; keep 600 for the body (header, rows, totals, terms);
+ *   801.89 - 600 = 201.89 for the bottom space = footer block bottom 38 + 4 pad + lines * 8.4 (7pt * 1.2 line height),
+ *   less 1 for the ceil: floor((201.89 - 38 - 4 - 1) / 8.4) = 18 lines (a 194pt bottom space), about 5x under the hang.
+ * invoice-template.settings.spec.ts pins the 18 and that the template's bottom space at the cap leaves the body its 600.
+ */
+export const INVOICE_FOOTER_MAX_LINES = Math.floor((841.89 - 40 - 600 - 38 - 4 - 1) / (7 * 1.2));
 
 /**
  * W-1485 / SA-1308: the business switch for "group invoice lines by category". It is NOT a layout switch: it is read once, when an
@@ -32,6 +53,8 @@ export type AccountBalanceMode = "owed" | "account";
 
 export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean } & {
   accountBalanceMode: AccountBalanceMode;
+  /** W-1486: trimmed; "" = nothing printed. */
+  footerText: string;
 };
 
 export function parseInvoiceLayout(
@@ -46,6 +69,10 @@ export function parseInvoiceLayout(
     hideAmountPaid: on("hideAmountPaid"),
     hideBalanceDue: on("hideBalanceDue"),
     showAccountBalance: on("showAccountBalance"),
+    hideDueTerms: on("hideDueTerms"),
+    showPaymentInstructions: on("showPaymentInstructions"),
+    footerText: (raw[INVOICE_TEXT_KEYS.footerText] ?? "").trim(),
+    showCategorySummary: on("showCategorySummary"),
     accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
   };
 }

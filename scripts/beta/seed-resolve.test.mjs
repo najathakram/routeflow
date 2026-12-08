@@ -115,3 +115,32 @@ test("purchaseOrder.receivable resolves by poNumber from the inventory list, sen
     "/purchase-orders/po-7/receive",
   );
 });
+
+test("W-1816 state fixtures: each new key resolves by its fixed number and that number is seeded by e2e-seed.js", async () => {
+  const seedSrc = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
+    "utf8",
+  );
+  const want = {
+    "order.deliveredLine": ["/orders", "E2E-FIX-ORD-DELIVERED", "orderNumber"],
+    "invoice.paid": ["/invoices", "E2E-FIX-INV-PAID", "invoiceNumber"],
+    "invoice.shippedLine": ["/invoices", "E2E-FIX-INV-SHIPPED", "invoiceNumber"],
+    "purchaseOrder.billed": ["/inventory/purchase-orders", "E2E-FIX-PO-BILLED", "poNumber"],
+  };
+  for (const [key, [p, search, field]] of Object.entries(want)) {
+    assert.deepEqual(
+      { path: MAP[key].path, search: MAP[key].search, field: MAP[key].field },
+      { path: p, search, field },
+      key,
+    );
+    assert.ok(seedSrc.includes(`"${search}"`), `${search} is not seeded`);
+    const ids = await resolveSeedIds(
+      MAP,
+      [key],
+      cfg,
+      fakeFetch({ [p]: [{ id: `id-${key}`, [field]: search }] }),
+    );
+    assert.equal(ids[key], `id-${key}`);
+  }
+  assert.equal(MAP["purchaseOrder.billed"].searchParam, false);
+});

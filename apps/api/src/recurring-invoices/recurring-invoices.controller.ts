@@ -46,7 +46,7 @@ export class RecurringInvoicesController {
 
   @Get(":id")
   findOne(@Param("id") id: string) {
-    return this.recurringInvoicesService.findOne(id);
+    return this.recurringInvoicesService.findOneWithShape(id);
   }
 
   @Patch(":id")

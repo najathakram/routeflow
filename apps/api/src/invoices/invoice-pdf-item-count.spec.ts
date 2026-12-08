@@ -20,7 +20,9 @@ function loadTemplate() {
   });
   const load = (id: string) =>
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require(id.startsWith(".") ? path.resolve(__dirname, id) : id);
+    id.endsWith("pdf-how-to-pay") // Jest has no .tsx transform: the shared block is stubbed (not under test here)
+      ? { PdfHowToPay: () => null }
+      : require(id.startsWith(".") ? path.resolve(__dirname, id) : id);
   const mod = { exports: {} as Record<string, any> };
   new Function("require", "module", "exports", outputText)(load, mod, mod.exports);
   return mod.exports;

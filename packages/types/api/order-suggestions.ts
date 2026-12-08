@@ -31,7 +31,10 @@ export interface OrderSuggestionProduct {
 
 export interface UsuallyBuysItem {
   productId: string;
-  /** How many order lines carried this product in the last 90 days (non-cancelled orders). */
+  /**
+   * How many lines carried this product in the last 90 days: non-cancelled order lines plus lines on issued plain
+   * invoices (no order behind them, so a billed order line counts once). The name predates invoice lines (n3).
+   */
   orderLineCount: number;
 }
 

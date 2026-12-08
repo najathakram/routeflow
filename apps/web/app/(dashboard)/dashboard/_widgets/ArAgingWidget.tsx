@@ -10,10 +10,10 @@ import type { DashboardWidgetCtx } from "./ctx";
 export interface AgingData {
   total: number;
   current: number;
-  days1_15: number;
-  days16_30: number;
-  days31_45: number;
-  days45plus: number;
+  days1_30: number;
+  days31_60: number;
+  days61_90: number;
+  days90plus: number;
 }
 
 export function ArAgingWidget({ aging }: { aging: AgingData }) {
@@ -26,17 +26,17 @@ export function ArAgingWidget({ aging }: { aging: AgingData }) {
   const total = totalValue || 1;
   const buckets = [
     { label: "Current", value: num(aging.current), color: "bg-success", textColor: "text-success" },
-    { label: "1–15d", value: num(aging.days1_15), color: "bg-warning", textColor: "text-warning" },
+    { label: "1–30d", value: num(aging.days1_30), color: "bg-warning", textColor: "text-warning" },
     {
-      label: "16–30d",
-      value: num(aging.days16_30),
+      label: "31–60d",
+      value: num(aging.days31_60),
       color: "bg-orange-400",
       textColor: "text-orange-500",
     },
-    { label: "31–45d", value: num(aging.days31_45), color: "bg-danger", textColor: "text-danger" },
+    { label: "61–90d", value: num(aging.days61_90), color: "bg-danger", textColor: "text-danger" },
     {
-      label: "45d+",
-      value: num(aging.days45plus),
+      label: "90d+",
+      value: num(aging.days90plus),
       color: "bg-danger/80",
       textColor: "text-danger",
     },

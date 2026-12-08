@@ -82,6 +82,7 @@ export type InvoiceEditAction = (typeof INVOICE_EDIT_ACTION_VALUES)[number];
 export const INVOICE_EDIT_BLOCK_REASONS = [
   "ORDER_LINKED",
   "PART_OF_ORDER",
+  "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
   "PAYING_CASH",
   "PAYING_ONLINE",
@@ -251,6 +252,8 @@ export interface SaleEditAnswerPreview {
   totalAfter: number | null;
   subtotalAfter: number | null;
   taxAfter: number | null;
+  /** taxAfter minus the invoice's tax now, rounded by the server (this answer's own). */
+  taxDifference: number | null;
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;

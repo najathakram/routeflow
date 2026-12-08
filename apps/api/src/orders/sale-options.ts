@@ -93,11 +93,21 @@ export function assertDraftNotDelivered(isDraft: boolean | undefined, deliveredN
     });
 }
 
-/** The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first). */
-export function oldestFirst<T extends { createdAt?: Date | string | null }>(
-  invoices: readonly T[],
-): T[] {
-  return [...invoices].sort((a, b) => +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0));
+/**
+ * The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first); two
+ * made at the same instant (a split sale writes its siblings together) keep the lower invoice NUMBER first (the standard
+ * invoice, then its "-R1" regulated sibling), so "the oldest" is one row whatever order the database returned them in. The
+ * id is the last resort only: invoice ids are random uuids, a tiebreak on them is deterministic but meaningless.
+ */
+export function oldestFirst<
+  T extends { createdAt?: Date | string | null; id?: string; invoiceNumber?: string | null },
+>(invoices: readonly T[]): T[] {
+  return [...invoices].sort(
+    (a, b) =>
+      +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0) ||
+      (a.invoiceNumber ?? "").localeCompare(b.invoiceNumber ?? "", undefined, { numeric: true }) ||
+      (a.id ?? "").localeCompare(b.id ?? ""),
+  );
 }
 
 /**

@@ -41,6 +41,7 @@ import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { loadOverride } from "./invoice-line-override";
 import { invoiceEditRefusal } from "./invoice-edit-policy";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
+import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { statusFromPayments } from "./invoice-status";
 import { sumConfirmed } from "./payment-predicates";
 import {
@@ -76,6 +77,7 @@ export async function previewInvoiceEdit(
   const tenantId = deps.prisma.getTenantId() as string;
   const invoice = await db.invoice.findUnique({ where: { id }, include: DISCOUNT_SOURCE_SELECT });
   if (!invoice) throw new NotFoundException("Invoice not found");
+  assertNoCustomerChangeInEdit(invoice, dto); // W-1850 F4: the save's own 400
   assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
   // IF-2c: the preview states edit consequences (the filed period, the ledger resync, credit and stock), so it answers
   // only a caller the save would let edit this issued invoice, asked once before any line, payment or catalog read. The
@@ -289,6 +291,7 @@ function saleEditPreview(
       totalAfter: f ? f.total : null,
       subtotalAfter: f ? f.subtotal : null,
       taxAfter: f ? f.tax : null,
+      taxDifference: f ? roundMoney(f.tax - base.taxBefore) : null,
       balanceAfter: f ? Math.max(0, roundMoney(f.total - paid)) : null,
       stock: f ? f.stock : [],
     };
@@ -304,7 +307,7 @@ function saleEditPreview(
     totalAfter: top.totalAfter,
     subtotalAfter: top.subtotalAfter,
     taxAfter: top.taxAfter,
-    taxDifference: top.taxAfter == null ? null : roundMoney(top.taxAfter - base.taxBefore),
+    taxDifference: top.taxDifference,
     balanceAfter: top.balanceAfter,
     resyncs: {
       commission: top.totalAfter != null && roundMoney(top.totalAfter - base.totalBefore) !== 0,

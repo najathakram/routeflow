@@ -5,7 +5,7 @@
  * outcome; nothing is stored when no order is includable.
  *
  * IF-6a: `invoiceIds` print a slip from an invoice's OWN lines (packLinesFor). A foreign or missing
- * invoice is a 404 before anything renders or is stored. SHIP-only relaxes only behind the tenant key
+ * invoice is a 404 before anything renders or is stored. Every order prints by default; a tenant narrows it to SHIP-only with the key
  * `orders.packingSlipAllPaths`. Read-only under any shape: no order, stock, shipment or payment write.
  */
 import { randomUUID } from "crypto";
@@ -22,6 +22,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { PolicyService } from "../policy/policy.service";
+import { policyEntry } from "../policy/policy-registry";
 import {
   buildSlipPages,
   classifyForSlip,
@@ -49,13 +50,14 @@ export class PackingSlipService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
-    // Absent (a narrow test module) reads as the key's default, SHIP only.
+    // Absent (a narrow test module) reads as the key's default, every order.
     @Optional() private readonly policies?: PolicyService,
   ) {}
 
   private async allPaths(): Promise<boolean> {
     const tenantId = this.prisma.getTenantId();
-    if (!this.policies || !tenantId) return false;
+    if (!tenantId) return false;
+    if (!this.policies) return policyEntry("orders.packingSlipAllPaths")?.default === "all_paths";
     const mode = await this.policies.resolve(tenantId, "orders.packingSlipAllPaths", {});
     return mode === "all_paths";
   }
