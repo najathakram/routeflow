@@ -83,11 +83,11 @@ describe("B890 invoice edit line grid — reachable at 390px", () => {
     expect(screen.getAllByLabelText("Tax %")).toHaveLength(2);
   });
 
-  it("the six fixed columns apply from sm up only; below sm the row uses a layout that fits", () => {
+  it("the seven fixed columns apply from md up only; below md the row uses a layout that fits", () => {
     renderWithProviders(<EditInvoicePage />);
     const row = screen.getAllByRole("button", { name: "Remove line" })[0].closest(".grid")!;
     const classes = row.className.split(/\s+/);
-    expect(classes).toContain(`sm:${WIDE}`);
+    expect(classes).toContain(`md:${WIDE}`);
     expect(classes).not.toContain(WIDE); // never the fixed grid at the base (390px) width
   });
 });

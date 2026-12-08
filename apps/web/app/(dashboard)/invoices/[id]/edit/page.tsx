@@ -61,6 +61,7 @@ import {
   customerLinePrice,
   customerTierFor,
   isNsfLine,
+  roundMoney,
   TAX_PERCENT_DECIMALS,
   taxFractionToPercent,
   taxPercentToFraction,
@@ -439,7 +440,7 @@ function MobileField({
 }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-0.5", className)}>
-      <span aria-hidden="true" className="text-[11px] font-medium text-navy/60 sm:hidden">
+      <span aria-hidden="true" className="text-[11px] font-medium text-navy/60 md:hidden">
         {label}
       </span>
       {children}
@@ -598,8 +599,8 @@ export default function EditInvoicePage() {
         invoice.issueDate ? invoice.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
       );
       setDueDate(invoice.dueDate ? invoice.dueDate.slice(0, 10) : "");
-      setDiscount(Number(invoice.discount ?? 0).toFixed(2));
-      setShippingFee(Number(invoice.shippingFee ?? 0).toFixed(2));
+      setDiscount(roundMoney(Number(invoice.discount ?? 0)).toFixed(2));
+      setShippingFee(roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2));
       setNotes(invoice.notes ?? "");
       setTerms(invoice.terms ?? "");
       setPaymentTermsLabel(invoice.paymentTermsLabel ?? "");
@@ -1159,7 +1160,7 @@ export default function EditInvoicePage() {
               {errors.items && <p className="text-xs text-danger">{errors.items}</p>}
               {/* Table header */}
               {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
-              <div className="hidden gap-2 px-1 sm:grid sm:grid-cols-[1fr_70px_150px_70px_70px_90px_32px]">
+              <div className="hidden gap-2 px-1 md:grid md:grid-cols-[1fr_70px_150px_70px_70px_90px_32px]">
                 <span className="text-xs font-medium text-navy/70">Description</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
@@ -1175,9 +1176,9 @@ export default function EditInvoicePage() {
                   // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
                   // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
                   // six-column grid applies from sm up.
-                  className="grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 sm:grid-cols-[1fr_70px_150px_70px_70px_90px_32px] sm:items-center sm:border-0 sm:pb-0"
+                  className="grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:grid-cols-[1fr_70px_150px_70px_70px_90px_32px] md:items-center md:border-0 md:pb-0"
                 >
-                  <div className="col-span-3 row-start-1 min-w-0 sm:col-span-1 sm:row-start-auto">
+                  <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                     <ProductSearchInput
                       value={item.description}
                       tierPriceFor={tierPriceFor}
@@ -1279,7 +1280,7 @@ export default function EditInvoicePage() {
                     </div>
                   ) : (
                     <>
-                      <MobileField label="Qty" className="col-span-2 sm:col-span-1">
+                      <MobileField label="Qty" className="col-span-2 md:col-span-1">
                         {Number(item.unitsPerBox ?? 0) > 1 ? (
                           // Row 688: a boxed line edits in its sold unit (boxes + pieces), not total pieces.
                           <SoldUnitQty
@@ -1300,7 +1301,7 @@ export default function EditInvoicePage() {
                         )}
                         <EditStockNote aids={aids} itemKey={item.key} />
                       </MobileField>
-                      <MobileField label="Unit price" className="col-span-2 sm:col-span-1">
+                      <MobileField label="Unit price" className="col-span-2 md:col-span-1">
                         <MoneyInput
                           aria-label="Unit price"
                           min={0}
@@ -1333,7 +1334,7 @@ export default function EditInvoicePage() {
                           />
                         )}
                       </MobileField>
-                      <MobileField label="Disc. $" className="col-span-2 sm:col-span-1">
+                      <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
                         <MoneyInput
                           aria-label="Disc. $"
                           min={0}
@@ -1344,7 +1345,7 @@ export default function EditInvoicePage() {
                       </MobileField>
                     </>
                   )}
-                  <MobileField label="Tax %" className="col-span-2 sm:col-span-1">
+                  <MobileField label="Tax %" className="col-span-2 md:col-span-1">
                     <DecimalInput
                       decimals={TAX_PERCENT_DECIMALS}
                       trimZeros
@@ -1367,7 +1368,7 @@ export default function EditInvoicePage() {
                   </MobileField>
                   <div
                     data-testid="line-amount"
-                    className="hidden self-center text-right text-sm font-medium text-navy sm:block"
+                    className="hidden self-center text-right text-sm font-medium text-navy md:block"
                   >
                     {fmt.format(lineTotal(item))}
                   </div>
@@ -1375,11 +1376,11 @@ export default function EditInvoicePage() {
                     onClick={() => removeItem(item.key)}
                     disabled={items.length === 1}
                     aria-label="Remove line"
-                    className="col-start-4 row-start-1 flex items-center justify-end self-center rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 sm:col-start-auto sm:row-start-auto sm:justify-center"
+                    className="col-start-4 row-start-1 flex items-center justify-end self-center rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 md:col-start-auto md:row-start-auto md:justify-center"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
-                  <div className="col-span-4 flex items-center justify-between text-sm sm:hidden">
+                  <div className="col-span-4 flex items-center justify-between text-sm md:hidden">
                     <span className="text-[11px] font-medium text-navy/60">Line total</span>
                     <span className="font-medium text-navy">{fmt.format(lineTotal(item))}</span>
                   </div>
