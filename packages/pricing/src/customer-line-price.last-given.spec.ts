@@ -120,4 +120,20 @@ describe("W-1870 P2: invoiceLineStart refuses what it cannot send or cannot prov
       invoiceLineStart({ ...base, unitLine: true, rowUnitsPerBox: 12, productUnitsPerBox: 12 }),
     ).toBeNull();
   });
+
+  it("N1-guard: a line price that is not on the STANDARD basis (remembered, MANUAL) never starts", () => {
+    const remembered = customerLinePrice({ product, tier: 1, remembered: 12 });
+    expect(remembered.priceType).toBe("MANUAL");
+    expect(
+      invoiceLineStart({
+        ...base,
+        linePrice: remembered,
+        rowUnitsPerBox: 12,
+        productUnitsPerBox: 12,
+      }),
+    ).toBeNull();
+    expect(
+      invoiceLineStart({ ...base, linePrice: std, rowUnitsPerBox: 12, productUnitsPerBox: 12 }),
+    ).not.toBeNull();
+  });
 });

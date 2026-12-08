@@ -20,8 +20,29 @@ import { scanLevelForHit } from "../../invoice-scan-level";
 import { fmt } from "@/lib/formatting";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import type { SellLevel } from "@routeflow/pricing";
+import { LINE_STOCK_WORDS, stockLeftLabel } from "@/lib/line-stock";
 
 // The line's product search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
+
+/** W-1870 V4: what is on hand, quietly, under the price on a picker row; red at nothing left. Nothing when the list has no figure. */
+function PickerStock({ p }: { p: any }) {
+  const n = p.currentStock == null ? NaN : Number(p.currentStock);
+  if (!Number.isFinite(n)) return null;
+  const onHand = Math.max(0, n);
+  return (
+    <span
+      data-testid="picker-stock"
+      className={cn("text-[11px]", onHand === 0 ? "text-danger" : "text-navy/50")}
+    >
+      {onHand === 0
+        ? LINE_STOCK_WORDS.none
+        : stockLeftLabel(
+            { key: p.id, productId: p.id, qty: 0, unitsPerBox: p.unitsPerBox, unit: p.unit },
+            onHand,
+          )}
+    </span>
+  );
+}
 
 export function ProductSearchInput({
   value,
@@ -190,7 +211,10 @@ export function ProductSearchInput({
                   <li {...rowProps(p.id)}>
                     <button
                       className={cn(
-                        "flex w-full items-center justify-between px-3 py-2 text-left hover:bg-surface-raised",
+                        "flex w-full px-3 py-2 text-left hover:bg-surface-raised",
+                        hasVariants
+                          ? "items-center justify-between"
+                          : "flex-col items-start gap-0.5",
                         rowOn(p.id) && "bg-surface-raised",
                       )}
                       onClick={() => {
@@ -201,7 +225,7 @@ export function ProductSearchInput({
                         }
                       }}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
                         {hasVariants && (
                           <ChevronRight
                             className={cn(
@@ -210,7 +234,12 @@ export function ProductSearchInput({
                             )}
                           />
                         )}
-                        <span className="text-sm font-medium text-navy truncate">{p.name}</span>
+                        <span
+                          data-testid="picker-name"
+                          className="min-w-0 break-words text-sm font-medium text-navy"
+                        >
+                          {p.name}
+                        </span>
                         {p.sku && (
                           <span className="ml-1 text-xs text-navy/70 shrink-0">{p.sku}</span>
                         )}
@@ -221,8 +250,12 @@ export function ProductSearchInput({
                         )}
                       </div>
                       {!hasVariants && (
-                        <span className="text-xs text-navy/70 shrink-0 ml-2">
+                        <span
+                          data-testid="picker-meta"
+                          className="flex flex-wrap items-baseline gap-x-2 text-xs text-navy/70"
+                        >
                           {fmt(Number(p.pricePerUnit))}
+                          <PickerStock p={p} />
                         </span>
                       )}
                     </button>
@@ -233,13 +266,16 @@ export function ProductSearchInput({
                       <li key={v.id} {...rowProps(v.id)} className="bg-surface-raised/50">
                         <button
                           className={cn(
-                            "flex w-full items-center justify-between pl-8 pr-3 py-2 text-left hover:bg-surface-raised",
+                            "flex w-full flex-col items-start gap-0.5 pl-8 pr-3 py-2 text-left hover:bg-surface-raised",
                             rowOn(v.id) && "bg-surface-raised",
                           )}
                           onClick={() => selectProduct(attachParent(v, p))}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-sm font-medium text-navy truncate">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                            <span
+                              data-testid="picker-name"
+                              className="min-w-0 break-words text-sm font-medium text-navy"
+                            >
                               {pickerProductName(v, p)}
                             </span>
                             {v.sku && (
@@ -249,8 +285,12 @@ export function ProductSearchInput({
                               <span className="text-xs text-navy/70 shrink-0">{v.unit}</span>
                             )}
                           </div>
-                          <span className="text-xs text-navy/70 shrink-0 ml-2">
+                          <span
+                            data-testid="picker-meta"
+                            className="flex flex-wrap items-baseline gap-x-2 text-xs text-navy/70"
+                          >
                             {fmt(Number(v.pricePerUnit))}
+                            <PickerStock p={v} />
                           </span>
                         </button>
                       </li>

@@ -19,6 +19,7 @@ import type { UnitOption } from "@/lib/unit-options";
 import type { CustomerLayerUnit } from "@routeflow/pricing";
 import type { SaleLinePricing } from "@/lib/sale-line-pricing";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
+import type { StartedFrom } from "../_components/invoice-line-start";
 import { bumpInvoiceLine } from "../invoice-scan-level";
 
 /**
@@ -66,6 +67,8 @@ export interface InvoiceUnitFields {
   startOnDefaultUnit?: boolean;
   pendingTaps?: number;
   priceEdited?: boolean;
+  /** W-1870: this price was started from the customer's last sale (see invoices/_components/invoice-line-start.ts). */
+  startedFrom?: StartedFrom;
 }
 
 type View<T extends InvoiceUnitFields> = T &
@@ -272,7 +275,13 @@ export function pickerLayerFor(
 
 /** A typed price: shapes the line (consumes the default start, survives a tier refresh: #2381). */
 export function withTypedPrice<T extends InvoiceUnitFields>(it: T, unitPrice: number): T {
-  return { ...consume(it), unitPrice, priceEdited: true, priceType: "MANUAL" };
+  return {
+    ...consume(it),
+    unitPrice,
+    priceEdited: true,
+    priceType: "MANUAL",
+    startedFrom: undefined,
+  };
 }
 
 /** Lines still waiting for their default unit (the shared predicate over the views). */
