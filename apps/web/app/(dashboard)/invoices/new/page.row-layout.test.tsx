@@ -134,7 +134,7 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
     await lineAfterScan(/other charge/i);
     expect(cls(lineRow())).toEqual(
       expect.arrayContaining([
-        "md:grid-cols-[minmax(120px,1fr)_56px_96px_64px_32px_72px_28px]",
+        "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px]",
         "md:gap-x-1",
       ]),
     );
@@ -171,11 +171,27 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
 
   it("pins the templates (a sale row keeps the wide Rate column)", () => {
     expect(lineRowGrid(false, false)).toBe(
-      "md:grid-cols-[minmax(120px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1",
+      "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1",
     );
     expect(lineRowGrid(false, true)).toBe(
-      "md:grid-cols-[minmax(120px,1fr)_56px_96px_64px_48px_32px_72px_28px] md:gap-x-1",
+      "md:grid-cols-[minmax(0,1fr)_48px_80px_56px_44px_28px_64px_28px] md:gap-x-1",
     );
     expect(lineRowGrid(true, false)).toBe("md:grid-cols-[1fr_70px_160px_100px_32px]");
   });
+});
+
+describe("W-1870 r2 round 3: the Other charge row can shrink to the 1024 Item card", () => {
+  const ITEM_CARD_1024 = 377;
+
+  it.each([false, true])(
+    "the description minimum is 0 and the fixed columns plus gaps fit 377 px (Avg. cost %s)",
+    (avg) => {
+      const cls = lineRowGrid(false, avg);
+      const cols = /grid-cols-\[([^\]]+)\]/.exec(cls)![1].split("_");
+      expect(cols[0]).toBe("minmax(0,1fr)");
+      const fixed = cols.slice(1).reduce((n, c) => n + parseInt(c, 10), 0);
+      const gaps = parseInt(/md:gap-x-(\d)/.exec(cls)![1], 10) * 4 * (cols.length - 1);
+      expect(fixed + gaps).toBeLessThanOrEqual(ITEM_CARD_1024);
+    },
+  );
 });
