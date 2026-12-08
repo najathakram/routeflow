@@ -128,7 +128,8 @@ describe("draftInvoiceFirstSale", () => {
       send: false,
     });
     // 7b fix 1: the draft asks create() for its origin marker
-    expect(o.createSale.mock.calls[0][2]).toEqual({ invoiceFirstDraft: true });
+    // W-1855: and says its invoice never prints "Order #N" (the business default notes or none)
+    expect(o.createSale.mock.calls[0][2]).toEqual({ invoiceFirstDraft: true, invoiceNotes: null });
     expect(withAdvisoryLock).toHaveBeenCalledWith(
       expect.objectContaining({ family: "invoice-first-sale", key: "t1:k1", mode: "wait" }),
       expect.any(Function),
@@ -209,8 +210,20 @@ describe("finalizeInvoiceFirstSale", () => {
   });
 
   describe("an invoice built at finalize (a sibling the first run left out)", () => {
-    const termsOf = (o: ReturnType<typeof fake>) =>
-      (o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[] | undefined)?.[2];
+    // the caller's TERMS only: the notes rule (invoiceNotes: null) is asserted on its own below (W-1855)
+    const termsOf = (o: ReturnType<typeof fake>) => {
+      const { invoiceNotes: _n, ...terms } =
+        ((o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[] | undefined)?.[2] as
+          Record<string, unknown> | undefined) ?? {};
+      return Object.keys(terms).length ? terms : undefined;
+    };
+    it("W-1855: the invoice it builds never prints Order #N (invoiceNotes: null = the business default or none)", async () => {
+      const o = fake({ own: [] });
+      await finalizeInvoiceFirstSale(o as never, user, "k1");
+      expect((o.invoicesService.createInvoiceFromOrder.mock.calls[0] as unknown[])[2]).toEqual(
+        expect.objectContaining({ invoiceNotes: null }),
+      );
+    });
     afterEach(() => jest.useRealTimers());
 
     it("an undated draft: Net 15 is due 15 days after the tenant's today (its issue day) IN THE TENANT'S ZONE (21:00 in New York is already the next UTC day), with the draft's own T&C", async () => {
