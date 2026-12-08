@@ -86,7 +86,7 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     document.getElementById("main-content")?.remove();
   });
 
-  it("row 1: parked drafts reserve room beside the Save bar (scroll-padding and page padding grow by the pill)", () => {
+  it("row 1: the parked-drafts pill lives in the Save bar's slot, so the page reserves no pill room", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
       configurable: true,
       get: () => 80,
@@ -96,22 +96,10 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     main.id = "main-content";
     document.body.appendChild(main);
     renderWithProviders(<EditInvoicePage />);
-    expect(main.style.getPropertyValue("scroll-padding-bottom")).toBe("160px"); // 80 + 16 + 64
-    const pad = screen.getByTestId("edit-page-root").style.paddingBottom;
-    expect(pad).toBe("168px"); // 80 + 24 + 64
-  });
-
-  it("row 1: no drafts, no extra room", () => {
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get: () => 80,
-    });
-    const main = document.createElement("div");
-    main.id = "main-content";
-    document.body.appendChild(main);
-    renderWithProviders(<EditInvoicePage />);
     expect(main.style.getPropertyValue("scroll-padding-bottom")).toBe("96px");
     expect(screen.getByTestId("edit-page-root").style.paddingBottom).toBe("104px");
+    const slot = screen.getByTestId("draft-dock-slot");
+    expect(screen.getByTestId("edit-save-bar")).toContainElement(slot);
   });
 
   it("row 2: the md row aligns its cells to the top, so Unit price aids do not drag the input off the row", () => {
@@ -120,19 +108,26 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     const c = row.className.split(/\s+/);
     expect(c).toContain("md:items-start");
     expect(c).not.toContain("md:items-center");
+    // the Amount cell and Remove button top-align with the 36px inputs: no self-center at md
+    const amount = screen.getByTestId("line-amount").className.split(/\s+/);
+    expect(amount).not.toContain("self-center");
+    expect(amount).toEqual(expect.arrayContaining(["md:self-start", "md:pt-2"]));
+    const rm = screen.getByRole("button", { name: "Remove line" }).className.split(/\s+/);
+    expect(rm).toEqual(expect.arrayContaining(["md:self-start", "md:mt-1.5"]));
   });
 
-  it("row 3: at 768 the Description keeps at least 200px (fixed tracks + gaps leave it >= 200 of the ~638px card) and the header uses the same template", () => {
+  it("row 3: at 768 the Description keeps at least 160px (fixed tracks + gaps leave it >= 160 of the 672px card) and the header uses the same template", () => {
     renderWithProviders(<EditInvoicePage />);
     const row = screen.getByRole("button", { name: "Remove line" }).closest(".grid")!;
     const tpl = row.className.split(/\s+/).find((c) => c.startsWith("md:grid-cols-["))!;
-    expect(fixedTrackPx(tpl) + 36).toBeLessThanOrEqual(638 - 200);
+    expect(tpl).toBe("md:grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px]");
+    expect(fixedTrackPx(tpl) + 36).toBeLessThanOrEqual(672 - 160);
     // money cells never shrink below what "$12,345.67" and a 4-decimal tax need
     const tracks = tpl
       .replace(/^md:grid-cols-\[/, "")
       .replace(/\]$/, "")
       .split("_");
-    expect(Number(tracks[2].replace("px", ""))).toBeGreaterThanOrEqual(104); // Unit price
+    expect(Number(tracks[2].replace("px", ""))).toBeGreaterThanOrEqual(128); // Unit price (the Last chip is ~127px)
     expect(Number(tracks[5].replace("px", ""))).toBeGreaterThanOrEqual(80); // Amount
     expect(row.className).toContain("md:gap-1.5");
     const header = screen.getByText("Description").parentElement!;
@@ -147,10 +142,24 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Edit invoice" })).toBeInTheDocument();
   });
 
-  it("row 5: the bar's Total hides at xl, where the summary rail shows it", () => {
+  it("row 5: the Summary rail card is sticky from xl, so the Total cannot scroll away; the bar total hides at xl", () => {
     renderWithProviders(<EditInvoicePage />);
     const barTotal = screen.getByTestId("edit-save-bar").querySelector("[data-bar-total]")!;
     expect(barTotal.className.split(/\s+/)).toContain("xl:hidden");
-    expect(screen.getByText("Invoice summary").closest(".space-y-4, div")).not.toBeNull();
+    const card = screen.getByTestId("invoice-summary-card").className.split(/\s+/);
+    expect(card).toEqual(expect.arrayContaining(["xl:sticky", "xl:self-start", "xl:top-4"]));
+    expect(screen.getByTestId("invoice-summary-card")).toHaveTextContent("Total");
+  });
+
+  it("row 6: a boxed line's box/pcs labels fit the 68px Qty cell (input min 36 + gap 4 + label)", () => {
+    mockInvoice = {
+      ...draft(),
+      items: [{ ...(draft().items[0] as object), qty: 50, boxes: 2, pieces: 2, unitsPerBox: 24 }],
+    };
+    renderWithProviders(<EditInvoicePage />);
+    const boxes = screen.getByLabelText("Boxes");
+    const cls = boxes.className.split(/\s+/);
+    expect(cls).toContain("min-w-[36px]");
+    expect(cls).not.toContain("min-w-[44px]");
   });
 });
