@@ -11,6 +11,7 @@ import {
   type StatementTenantInfo,
 } from "../buyer/statement-pdf-shared";
 import { buildAccountStatementPdfModel, type Tone } from "./account-statement-pdf-model";
+import type { StatementView } from "./statement-view";
 import { PdfHowToPay } from "../common/pdf-how-to-pay";
 
 /**
@@ -23,13 +24,16 @@ export function AccountStatementPdfTemplate({
   statement,
   tenant,
   generatedAt,
+  view,
 }: {
   statement: AccountStatement;
   tenant: StatementTenantInfo | null;
   generatedAt: Date;
+  /** W-1475 PR-B: the grouped sections; absent on a page drawn without one (the old open-invoices table). */
+  view?: StatementView;
 }) {
   const { navy, styles } = statementBrand(tenant);
-  const m = buildAccountStatementPdfModel(statement);
+  const m = buildAccountStatementPdfModel(statement, view);
   const tone = (t: Tone) => (t === "danger" ? DANGER : t === "success" ? SUCCESS : navy);
 
   // Column widths (flex).
@@ -79,51 +83,114 @@ export function AccountStatementPdfTemplate({
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>Open invoices</Text>
-        <View style={styles.tableHeader}>
-          <Text style={[styles.tableHeaderText, col.invoice]}>Invoice</Text>
-          <Text style={[styles.tableHeaderText, col.due]}>Due</Text>
-          <Text style={[styles.tableHeaderText, col.money]}>Total</Text>
-          <Text style={[styles.tableHeaderText, col.money]}>Paid</Text>
-          {m.showCreditColumn ? (
-            <Text style={[styles.tableHeaderText, col.money]}>Credit</Text>
-          ) : null}
-          <Text style={[styles.tableHeaderText, col.money]}>Unpaid</Text>
-        </View>
-        {m.invoices.length > 0 ? (
-          m.invoices.map((row, idx) => (
-            <View
-              key={row.key}
-              wrap={false}
-              style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-            >
-              <View style={col.invoice}>
-                <Text style={styles.cellText}>{row.invoice}</Text>
-                {row.notSent ? (
-                  <Text style={{ fontSize: 7, color: GRAY, marginTop: 1 }}>{row.notSent}</Text>
-                ) : null}
+        {m.sections ? (
+          m.sections.length > 0 ? (
+            m.sections.map((sec) => (
+              <View key={sec.key}>
+                <Text style={styles.sectionTitle}>{sec.title}</Text>
+                <View style={styles.tableHeader}>
+                  <Text style={[styles.tableHeaderText, col.invoice]}>Invoice</Text>
+                  <Text style={[styles.tableHeaderText, col.due]}>Due</Text>
+                  <Text style={[styles.tableHeaderText, col.money]}>Total</Text>
+                  <Text style={[styles.tableHeaderText, col.money]}>Paid</Text>
+                  <Text style={[styles.tableHeaderText, col.money]}>Unpaid</Text>
+                </View>
+                {sec.rows.map((row, idx) => (
+                  <View
+                    key={row.key}
+                    wrap={false}
+                    style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
+                  >
+                    <Text style={[styles.cellText, col.invoice]}>{row.invoice}</Text>
+                    <View style={col.due}>
+                      <Text style={styles.cellText}>{row.due}</Text>
+                      {row.late ? (
+                        <Text style={{ fontSize: 7, color: DANGER, marginTop: 1 }}>{row.late}</Text>
+                      ) : null}
+                    </View>
+                    <Text style={[styles.cellTextRight, col.money]}>{row.total}</Text>
+                    <Text style={[styles.cellTextRight, col.money]}>{row.paid}</Text>
+                    <Text
+                      style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}
+                    >
+                      {row.unpaid}
+                    </Text>
+                  </View>
+                ))}
+                <View wrap={false} style={styles.tableRow}>
+                  <Text style={[styles.cellText, col.invoice, { fontFamily: "Helvetica-Bold" }]}>
+                    {sec.totalLabel}
+                  </Text>
+                  <View style={col.due} />
+                  <Text style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}>
+                    {sec.total.original}
+                  </Text>
+                  <Text style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}>
+                    {sec.total.paid}
+                  </Text>
+                  <Text style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}>
+                    {sec.total.remaining}
+                  </Text>
+                </View>
               </View>
-              <View style={col.due}>
-                <Text style={styles.cellText}>{row.due}</Text>
-                {row.late ? (
-                  <Text style={{ fontSize: 7, color: DANGER, marginTop: 1 }}>{row.late}</Text>
-                ) : null}
-              </View>
-              <Text style={[styles.cellTextRight, col.money]}>{row.total}</Text>
-              <Text style={[styles.cellTextRight, col.money]}>{row.paid}</Text>
-              {m.showCreditColumn ? (
-                <Text style={[styles.cellTextRight, col.money]}>{row.credit}</Text>
-              ) : null}
-              <Text style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}>
-                {row.unpaid}
-              </Text>
+            ))
+          ) : (
+            <View style={styles.tableRow}>
+              <Text style={styles.cellText}>No open invoices.</Text>
             </View>
-          ))
+          )
         ) : (
-          <View style={styles.tableRow}>
-            <Text style={styles.cellText}>No open invoices.</Text>
-          </View>
+          <>
+            <Text style={styles.sectionTitle}>Open invoices</Text>
+            <View style={styles.tableHeader}>
+              <Text style={[styles.tableHeaderText, col.invoice]}>Invoice</Text>
+              <Text style={[styles.tableHeaderText, col.due]}>Due</Text>
+              <Text style={[styles.tableHeaderText, col.money]}>Total</Text>
+              <Text style={[styles.tableHeaderText, col.money]}>Paid</Text>
+              {m.showCreditColumn ? (
+                <Text style={[styles.tableHeaderText, col.money]}>Credit</Text>
+              ) : null}
+              <Text style={[styles.tableHeaderText, col.money]}>Unpaid</Text>
+            </View>
+            {m.invoices.length > 0 ? (
+              m.invoices.map((row, idx) => (
+                <View
+                  key={row.key}
+                  wrap={false}
+                  style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
+                >
+                  <View style={col.invoice}>
+                    <Text style={styles.cellText}>{row.invoice}</Text>
+                    {row.notSent ? (
+                      <Text style={{ fontSize: 7, color: GRAY, marginTop: 1 }}>{row.notSent}</Text>
+                    ) : null}
+                  </View>
+                  <View style={col.due}>
+                    <Text style={styles.cellText}>{row.due}</Text>
+                    {row.late ? (
+                      <Text style={{ fontSize: 7, color: DANGER, marginTop: 1 }}>{row.late}</Text>
+                    ) : null}
+                  </View>
+                  <Text style={[styles.cellTextRight, col.money]}>{row.total}</Text>
+                  <Text style={[styles.cellTextRight, col.money]}>{row.paid}</Text>
+                  {m.showCreditColumn ? (
+                    <Text style={[styles.cellTextRight, col.money]}>{row.credit}</Text>
+                  ) : null}
+                  <Text style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}>
+                    {row.unpaid}
+                  </Text>
+                </View>
+              ))
+            ) : (
+              <View style={styles.tableRow}>
+                <Text style={styles.cellText}>No open invoices.</Text>
+              </View>
+            )}
+          </>
         )}
+        {m.pastNote ? (
+          <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.pastNote}</Text>
+        ) : null}
 
         {m.payments.length > 0 ? (
           <>

@@ -146,9 +146,12 @@ export class StatementViewService {
     );
   }
 
-  /** The PDF does not print options until PR-B: any option is a coded 400, so a request never gets a silent default. */
+  /**
+   * W-1475 PR-B: the PDF and the email print the OPEN statement (its day and its grouped sections). Any option that is
+   * not rendered yet (ACTIVITY, a period `from`/`to`) stays a coded 400, so a request never gets a silent default.
+   */
   refuseUntilRendered(opts: StatementOptions): void {
-    if (Object.values(opts).some((v) => v !== undefined))
-      refuseNotAvailable("Statement options are not available on this download yet.");
+    if (opts.kind === "ACTIVITY" || opts.from !== undefined || opts.to !== undefined)
+      refuseNotAvailable("This statement option is not available on this download yet.");
   }
 }
