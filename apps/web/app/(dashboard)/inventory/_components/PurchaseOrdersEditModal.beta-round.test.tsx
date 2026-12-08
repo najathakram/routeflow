@@ -25,7 +25,10 @@ jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [] }, isFetching: false }),
 }));
 
-const suppliers = [{ id: "s1", name: "Acme Supply", isActive: true }];
+const suppliers = [
+  { id: "s1", name: "Acme Supply", isActive: true },
+  { id: "s2", name: "Beta Traders", isActive: true },
+];
 const products = [{ id: "p1", name: "Widget", sku: "W-1", unitsPerBox: null }];
 const make = (vendorBill: unknown = null): PurchaseOrder =>
   ({
@@ -94,13 +97,37 @@ describe.each([
   });
 });
 
+describe.each([
+  [
+    "supplier",
+    () => fireEvent.change(screen.getByLabelText("Supplier"), { target: { value: "s2" } }),
+  ],
+  [
+    "expected date",
+    () =>
+      fireEvent.change(screen.getByLabelText("Expected date"), { target: { value: "2026-12-31" } }),
+  ],
+  [
+    "notes",
+    () => fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Dock 3" } }),
+  ],
+])("changing only the %s", (_n, edit) => {
+  it("makes the X ask to discard", () => {
+    const onClose = open(make(), true);
+    edit();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("Discard your changes?")).toBeInTheDocument();
+  });
+});
+
 describe("bill-lock line (row 4)", () => {
   const LINE = "This PO has a bill, so its lines and supplier are locked.";
   it("shows for a billed PO", () => {
     open(make({ id: "b1", billNumber: "BILL-1", status: "OPEN" }), true);
     expect(screen.getByText(LINE)).toBeInTheDocument();
   });
-  it("is absent for an unbilled PO and for a voided bill", () => {
+  it("is absent for an unbilled PO", () => {
     open(make(), true);
     expect(screen.queryByText(LINE)).toBeNull();
   });

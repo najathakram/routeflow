@@ -147,12 +147,17 @@ function EditModalBody({
   const openedAs = React.useRef(snapshotNow);
   const dirty = snapshotNow !== openedAs.current;
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
-  const requestClose = () => (dirty ? setConfirmDiscard(true) : onClose());
+  // The one way out of the form (Escape, X, Cancel). Ignored while a save is in flight, so a half-sent PATCH is
+  // never abandoned mid-air and Discard can never close the editor while the save still lands.
+  const requestClose = () => {
+    if (updatePO.isPending) return;
+    if (dirty) setConfirmDiscard(true);
+    else onClose();
+  };
   // A live (not void) supplier bill locks the lines and the supplier on the server.
   const billed = !!po.vendorBill && po.vendorBill.status !== "VOID";
 
   // Escape = the same as the visible way out: Back on the Re-apply prompt, Cancel on the form.
-  // Ignored while a save is in flight, so a half-sent PATCH is never abandoned mid-air.
   useEscape(() => {
     if (updatePO.isPending || confirmDiscard) return;
     if (pending) {
