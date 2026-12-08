@@ -16,10 +16,6 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "I",
     why: "paid count and open balance of the buyer's own account; spend goes through buyer-spend (X)",
   },
-  "payment-review/payment-review-reader.ts": {
-    v: "I",
-    why: "W-1491 payment review: an overpaid invoice is receivable-side money the customer paid, any invoice kind",
-  },
   "buyer/statement.service.ts": { v: "I", why: "buyer statement lists what is owed" },
   "common/invoiced-sales.ts": {
     v: "per-site",

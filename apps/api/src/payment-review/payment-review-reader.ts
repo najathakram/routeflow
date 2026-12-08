@@ -1,8 +1,7 @@
-import { Prisma, PaymentMethod, PaymentStatus, InvoiceStatus } from "@prisma/client";
+import { BadRequestException } from "@nestjs/common";
+import { Prisma, PaymentMethod, PaymentStatus } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
 import { roundMoney } from "@routeflow/pricing";
-import { confirmedPaidSql } from "../invoices/invoice-balance-sql";
-import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { normalizePaymentRef } from "../invoices/payment-ref-dedupe";
 import type { PaymentReviewCategory } from "../invoices/payment-review-categories";
 import { readReceivables, type ReceivablesScope } from "../receivables/receivables-reader";
@@ -12,7 +11,7 @@ import { readReceivables, type ReceivablesScope } from "../receivables/receivabl
  * imports no payment writer (it lives outside `collections/` for that reason). The six categories are the code list in
  * `invoices/payment-review-categories.ts`; what each one means:
  *   - UNAPPLIED: an advance that still has a balance (money received, not yet applied to an invoice);
- *   - OVERPAID: an issued invoice whose confirmed payments exceed its total (the excess is the row's amount);
+ *   - OVERPAID: DEFERRED (400): it needs a reader that does not clamp overpaid rows (owner call on the ratchet);
  *   - POSSIBLE_DUPLICATE: two or more payment ATTEMPTS (a split payment shares one `paymentGroupId`) with the same
  *     method and the same `normalizePaymentRef` reference, none void (the writers' own repeat rule);
  *   - STALE_DRAFT: a DRAFT payment created more than `STALE_DRAFT_DAYS` ago;
@@ -24,6 +23,8 @@ import { readReceivables, type ReceivablesScope } from "../receivables/receivabl
  * can carry a null `tenantId`). The request's tenant context is checked like the receivables reader's.
  */
 
+/** OVERPAID needs a reader that does not clamp overpaid rows (owner call on the receivables-reader ratchet). */
+export const OVERPAID_DEFERRED = "the OVERPAID category is not yet supported";
 export const MAX_PAYMENT_REVIEW_PAGE = 100;
 export const DEFAULT_PAYMENT_REVIEW_PAGE = 50;
 export const STALE_DRAFT_DAYS = 7;
@@ -32,8 +33,7 @@ const DAY_MS = 86_400_000;
 
 export interface PaymentReviewRow {
   category: PaymentReviewCategory;
-  /** An invoice payment, an advance, or (OVERPAID) the invoice itself. */
-  kind: "PAYMENT" | "ADVANCE" | "INVOICE";
+  kind: "PAYMENT" | "ADVANCE";
   id: string;
   customerId: string;
   invoiceId: string | null;
@@ -110,6 +110,7 @@ export async function readPaymentReview(
   const byPaidDate = [{ paidAt: "desc" as const }, { id: "asc" as const }];
   const ofTenant = { invoice: { tenantId } };
 
+  if (category === "OVERPAID") throw new BadRequestException(OVERPAID_DEFERRED);
   let rows: PaymentReviewRow[];
   if (category === "UNAPPLIED") {
     const advances = await deps.db.advancePayment.findMany({
@@ -131,8 +132,6 @@ export async function readPaymentReview(
       invoiceBalance: null,
       reason: null,
     }));
-  } else if (category === "OVERPAID") {
-    rows = await overpaidRows(deps.db, tenantId, offset, limit + 1);
   } else {
     let records: PaymentRecord[];
     if (category === "DISPUTED") {
@@ -219,46 +218,4 @@ async function duplicates(db: PaymentReviewDb, tenantId: string): Promise<Paymen
   );
   const hit = new Set(repeated.flat().map((p) => p.id));
   return candidates.filter((p) => hit.has(p.id));
-}
-
-interface OverpaidSqlRow {
-  id: string;
-  invoiceNumber: string;
-  customerId: string;
-  issueDate: Date;
-  excess: string;
-}
-
-async function overpaidRows(
-  db: PaymentReviewDb,
-  tenantId: string,
-  offset: number,
-  take: number,
-): Promise<PaymentReviewRow[]> {
-  const statuses = Prisma.join(
-    [...OPEN_INVOICE_STATUSES, InvoiceStatus.PAID].map((s) => Prisma.sql`${s}::"InvoiceStatus"`),
-  );
-  const found = (await db.$queryRaw(
-    Prisma.sql`SELECT "i"."id" AS "id", "i"."invoiceNumber" AS "invoiceNumber", "i"."customerId" AS "customerId",
-        "i"."issueDate" AS "issueDate", ((${confirmedPaidSql("i")}) - "i"."total")::text AS "excess"
-      FROM "Invoice" "i"
-      WHERE "i"."tenantId" = ${tenantId} AND "i"."status" IN (${statuses})
-        AND (${confirmedPaidSql("i")}) - "i"."total" > 0.005
-      ORDER BY "i"."issueDate" DESC, "i"."id" ASC
-      LIMIT ${take} OFFSET ${offset}`,
-  )) as OverpaidSqlRow[];
-  return found.map((r) => ({
-    category: "OVERPAID" as const,
-    kind: "INVOICE" as const,
-    id: r.id,
-    customerId: r.customerId,
-    invoiceId: r.id,
-    invoiceNumber: r.invoiceNumber,
-    amount: num(r.excess),
-    method: null,
-    reference: null,
-    date: r.issueDate,
-    invoiceBalance: 0,
-    reason: null,
-  }));
 }

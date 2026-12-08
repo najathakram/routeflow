@@ -25,10 +25,10 @@ describe("PaymentReviewController", () => {
   it("reads one category for the request's tenant with that tenant's context and zone", async () => {
     const p = prisma("t1");
     const c = new PaymentReviewController(p as never);
-    await c.list({ category: "OVERPAID", limit: 5, offset: 10 });
+    await c.list({ category: "DISPUTED", limit: 5, offset: 10 });
     const [deps, tenantId, category, opts] = mocked.mock.calls[0];
     expect(tenantId).toBe("t1");
-    expect(category).toBe("OVERPAID");
+    expect(category).toBe("DISPUTED");
     expect(deps.tenantContext.getOrNull()).toBe("t1");
     expect(deps.db).toBe(p);
     expect(opts).toEqual({ timeZone: "America/Chicago", limit: 5, offset: 10 });
@@ -36,7 +36,7 @@ describe("PaymentReviewController", () => {
 
   it("refuses a request with no tenant context", async () => {
     const c = new PaymentReviewController(prisma(null) as never);
-    await expect(c.list({ category: "OVERPAID" })).rejects.toThrow(ForbiddenException);
+    await expect(c.list({ category: "DISPUTED" })).rejects.toThrow(ForbiddenException);
     expect(mocked).not.toHaveBeenCalled();
   });
 

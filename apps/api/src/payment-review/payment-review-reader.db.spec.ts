@@ -138,15 +138,9 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
     expect(page.rows[0]).toMatchObject({ kind: "ADVANCE", amount: 60, customerId: s.customerId });
   });
 
-  it("OVERPAID lists an invoice paid past its total, with the excess", async () => {
+  it("OVERPAID is deferred: a 400, never a read", async () => {
     const s = await seedTenant("overpaid");
-    const over = await seedInvoice(s, "over", 100);
-    const exact = await seedInvoice(s, "exact", 100);
-    await pay(s, over, { amount: 130 });
-    await pay(s, exact, { amount: 100 });
-    const page = await read(s.tenantId, "OVERPAID");
-    expect(page.rows.map((r) => r.invoiceId)).toEqual([over]);
-    expect(page.rows[0].amount).toBe(30);
+    await expect(read(s.tenantId, "OVERPAID")).rejects.toThrow("not yet supported");
   });
 
   it("POSSIBLE_DUPLICATE lists two attempts with one normalised reference, not one split payment", async () => {
@@ -228,7 +222,7 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
         method: "CASH",
       },
     });
-    for (const category of ["DISPUTED", "UNAPPLIED", "OVERPAID", "STALE_DRAFT"] as const)
+    for (const category of ["DISPUTED", "UNAPPLIED", "STALE_DRAFT"] as const)
       expect((await read(a.tenantId, category)).rows).toEqual([]);
     expect((await read(b.tenantId, "DISPUTED")).rows).toHaveLength(1);
   });
