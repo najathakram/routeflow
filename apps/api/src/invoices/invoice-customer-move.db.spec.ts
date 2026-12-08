@@ -33,6 +33,14 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await p.advancePayment.deleteMany({ where: { tenantId } });
       await p.recurringInvoice.deleteMany({ where: { tenantId } });
       await p.tobaccoReport.deleteMany({ where: { tenantId } });
+      await p.changeRequest.deleteMany({ where: { tenantId } });
+      await p.orderReviewFlag.deleteMany({ where: { tenantId } });
+      await p.orderCreditNote.deleteMany({ where: { tenantId } });
+      await p.transaction.deleteMany({ where: { tenantId } });
+      await p.order.updateMany({ where: { tenantId }, data: { templateId: null } });
+      await p.orderTemplate.deleteMany({ where: { tenantId } });
+      await p.invoice.updateMany({ where: { tenantId }, data: { deliveryBatchId: null } });
+      await p.deliveryBatch.deleteMany({ where: { tenantId } });
     },
   });
   const { seed, run, token } = h;
@@ -198,8 +206,9 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", { nextStep: "VOID_INVOICE" });
     });
 
-    it("ORDER_LINKED", async () => {
+    it("ORDER_LINKED: an order that is not a delivered single-invoice office sale (W-1854 lifts the rest)", async () => {
       const s = await draft("order", { withOrder: true });
+      await prisma.order.update({ where: { id: s.orderId! }, data: { status: "PENDING" } });
       await refuses(s, (await customerOf(s)).id, "ORDER_LINKED", { nextStep: "OPEN_ORDER" });
     });
 
@@ -613,5 +622,297 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     const stamps = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
     expect(stamps.map((a) => a.customerId)).toEqual(stamps.map(() => b.id));
     expect(stamps.some((a) => a.customerId === s.customerId)).toBe(false);
+  });
+
+  describe("W-1854 (PR-2): a DRAFT invoice of a delivered single-invoice office sale moves with its order", () => {
+    const sale = (label: string, o: Parameters<typeof seed>[1] = {}) =>
+      draft(label, { withOrder: true, ...o });
+    const orderOf = (s: S) => prisma.order.findUniqueOrThrow({ where: { id: s.orderId! } });
+    const orderRefuses = (s: S, target: string) =>
+      refuses(s, target, "ORDER_LINKED", { nextStep: "OPEN_ORDER" });
+
+    it("T19: Order, Invoice and DeliveryBatch all carry the new customer; order totals, taxRate and commissionRatePct stay", async () => {
+      const s = await sale("t19");
+      const b = await customerOf(s);
+      await prisma.order.update({
+        where: { id: s.orderId! },
+        data: { commissionRatePct: 7.5, taxRate: 0.1, taxRateSource: "TENANT_DEFAULT" },
+      });
+      const batch = await prisma.deliveryBatch.create({
+        data: { tenantId: s.tenantId, customerId: s.customerId },
+      });
+      await prisma.invoice.update({ where: { id: s.inv.id }, data: { deliveryBatchId: batch.id } });
+      const before = await orderOf(s);
+      await move(s, b.id);
+      const after = await orderOf(s);
+      expect(after.customerId).toBe(b.id);
+      expect(await customerIdOf(s)).toBe(b.id);
+      expect(
+        (await prisma.deliveryBatch.findUniqueOrThrow({ where: { id: batch.id } })).customerId,
+      ).toBe(b.id);
+      expect({
+        subtotal: String(after.subtotal),
+        total: String(after.total),
+        tax: String(after.tax),
+        taxRate: String(after.taxRate),
+        commissionRatePct: String(after.commissionRatePct),
+        status: after.status,
+      }).toEqual({
+        subtotal: String(before.subtotal),
+        total: String(before.total),
+        tax: String(before.tax),
+        taxRate: String(before.taxRate),
+        commissionRatePct: "7.5",
+        status: "DELIVERED",
+      });
+      expect(await auditRows(s)).toBe(1);
+    });
+
+    it("T20: each order condition refuses ORDER_LINKED and writes nothing", async () => {
+      const cases: Array<[string, (s: S) => Promise<unknown>]> = [
+        [
+          "confirmed",
+          (s) => prisma.order.update({ where: { id: s.orderId! }, data: { status: "CONFIRMED" } }),
+        ],
+        [
+          "partial",
+          (s) =>
+            prisma.order.update({
+              where: { id: s.orderId! },
+              data: { status: "PARTIALLY_DELIVERED" },
+            }),
+        ],
+        [
+          "counter",
+          (s) => prisma.order.update({ where: { id: s.orderId! }, data: { counterSale: true } }),
+        ],
+        [
+          "portal",
+          (s) =>
+            prisma.order.update({
+              where: { id: s.orderId! },
+              data: { source: "APP", sourceRecorded: true },
+            }),
+        ],
+        [
+          "exempt-src",
+          (s) =>
+            prisma.order.update({
+              where: { id: s.orderId! },
+              data: { taxRateSource: "CUSTOMER_EXEMPT" },
+            }),
+        ],
+        [
+          "second-invoice",
+          (s) =>
+            prisma.invoice.create({
+              data: {
+                tenantId: s.tenantId,
+                customerId: s.customerId,
+                orderId: s.orderId,
+                invoiceNumber: `INV-2ND-${s.tenantId}`,
+                status: "SENT",
+                subtotal: 1,
+                total: 1,
+              },
+            }),
+        ],
+        [
+          "shared-batch",
+          async (s) => {
+            const batch = await prisma.deliveryBatch.create({
+              data: { tenantId: s.tenantId, customerId: s.customerId },
+            });
+            await prisma.invoice.update({
+              where: { id: s.inv.id },
+              data: { deliveryBatchId: batch.id },
+            });
+            await prisma.invoice.create({
+              data: {
+                tenantId: s.tenantId,
+                customerId: s.customerId,
+                invoiceNumber: `INV-B-${s.tenantId}`,
+                status: "VOID",
+                subtotal: 1,
+                total: 1,
+                deliveryBatchId: batch.id,
+              },
+            });
+          },
+        ],
+        [
+          "return-rejected",
+          (s) =>
+            prisma.return.create({
+              data: {
+                tenantId: s.tenantId,
+                orderId: s.orderId!,
+                customerId: s.customerId,
+                reason: "EXCESS_ORDER",
+                status: "REJECTED",
+              },
+            }),
+        ],
+        [
+          "return-source",
+          async (s) => {
+            const other = await prisma.order.create({
+              data: {
+                tenantId: s.tenantId,
+                customerId: s.customerId,
+                orderNumber: `ORD-OTHER-${s.tenantId}`,
+                status: "DELIVERED",
+              },
+            });
+            const r = await prisma.return.create({
+              data: {
+                tenantId: s.tenantId,
+                orderId: other.id,
+                customerId: s.customerId,
+                reason: "EXCESS_ORDER",
+                status: "PENDING",
+              },
+            });
+            await prisma.returnItem.create({
+              data: {
+                tenantId: s.tenantId,
+                returnId: r.id,
+                productId: s.product.id,
+                qty: 1,
+                sourceOrderId: s.orderId,
+              },
+            });
+          },
+        ],
+        [
+          "credit-note",
+          async (s) => {
+            const cn = await prisma.creditNote.create({
+              data: {
+                tenantId: s.tenantId,
+                creditNoteNumber: `CN-${s.tenantId}`,
+                customerId: s.customerId,
+                amount: 5,
+                status: "VOID",
+              },
+            });
+            await prisma.orderCreditNote.create({
+              data: { tenantId: s.tenantId, orderId: s.orderId!, creditNoteId: cn.id },
+            });
+          },
+        ],
+        [
+          "transaction",
+          (s) =>
+            prisma.transaction.create({
+              data: {
+                tenantId: s.tenantId,
+                customerId: s.customerId,
+                orderId: s.orderId,
+                totalOwed: 100,
+              },
+            }),
+        ],
+        [
+          "change-request",
+          (s) =>
+            prisma.changeRequest.create({
+              data: { tenantId: s.tenantId, orderId: s.orderId!, type: "NOTE", payload: {} },
+            }),
+        ],
+        [
+          "review-flag",
+          (s) =>
+            prisma.orderReviewFlag.create({
+              data: { tenantId: s.tenantId, orderId: s.orderId!, kind: "RESTRICTED", detail: {} },
+            }),
+        ],
+        [
+          "template",
+          async (s) => {
+            const t = await prisma.orderTemplate.create({
+              data: {
+                tenantId: s.tenantId,
+                customerId: s.customerId,
+                name: "acme weekly",
+                daysOfWeek: [1],
+              },
+            });
+            await prisma.order.update({ where: { id: s.orderId! }, data: { templateId: t.id } });
+          },
+        ],
+      ];
+      for (const [label, arrange] of cases) {
+        const s = await sale(`t20-${label}`);
+        const b = await customerOf(s);
+        await arrange(s);
+        // eslint-disable-next-line no-await-in-loop
+        await orderRefuses(s, b.id).catch((e) => {
+          throw new Error(`case ${label}: ${e.message}`);
+        });
+        expect((await orderOf(s)).customerId).toBe(s.customerId);
+      }
+    });
+
+    it("a VOID second invoice, a resolved review flag and a legacy APP row do not refuse", async () => {
+      const s = await sale("t20-ok");
+      const b = await customerOf(s);
+      await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId,
+          invoiceNumber: `INV-V-${s.tenantId}`,
+          status: "VOID",
+          subtotal: 1,
+          total: 1,
+        },
+      });
+      await prisma.orderReviewFlag.create({
+        data: {
+          tenantId: s.tenantId,
+          orderId: s.orderId!,
+          kind: "RESTRICTED",
+          detail: {},
+          resolvedAt: new Date(),
+          resolution: "checked by staff",
+        },
+      });
+      await move(s, b.id); // source APP with sourceRecorded false (the column default) is a legacy row, not the portal
+      expect((await orderOf(s)).customerId).toBe(b.id);
+    });
+
+    it("a return that committed first makes the move refuse; one waiting on the Order lock is refused afterwards (ORDER_CUSTOMER_CHANGED)", async () => {
+      const s = await sale("t20-race");
+      const b = await customerOf(s);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const inTx = new Promise<void>((r) => (locked = r));
+      const holder = prisma.$transaction(async (tx: any) => {
+        await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${s.orderId} FOR UPDATE`;
+        locked();
+        await gate;
+        await tx.return.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId,
+            customerId: s.customerId,
+            reason: "EXCESS_ORDER",
+            status: "PENDING",
+          },
+        });
+      });
+      await inTx;
+      const racing = move(s, b.id).catch((e: unknown) => e);
+      await waitForBlockedSession(prisma as never); // the move really waits on the Order row lock
+      release();
+      await holder;
+      expect(await racing).toMatchObject({
+        response: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "ORDER_LINKED" },
+      });
+      expect((await orderOf(s)).customerId).toBe(s.customerId);
+      expect(await auditRows(s)).toBe(0);
+    }, 60_000);
   });
 });
