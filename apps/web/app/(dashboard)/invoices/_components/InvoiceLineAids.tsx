@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { MarginHint } from "@/components/MarginHint";
 import { PriceChips, PriceHistoryButton, lineHistoryHints } from "@/components/PriceHistory";
 import { usePriceSummary, type PriceSummaryResponse } from "@/lib/api/price-history";
 
@@ -156,5 +157,49 @@ export function InvoiceLineAids({
         </span>
       )}
     </>
+  );
+}
+
+/**
+ * The live cost and margin under a line's price (the negotiation floor). `onDemand` puts the cost text behind the eye
+ * (W-1870: "if they want to check"); the below-floor warning and its actions always show, the floor being a selling price.
+ */
+export function InvoiceLineCost({
+  item,
+  floor,
+  acked,
+  onSetToFloor,
+  onSellAnyway,
+  onDemand,
+}: {
+  item: {
+    key: string;
+    productId?: string | null;
+    unitPrice: number;
+    avgCost?: number | null;
+    unitsPerBox?: number | null;
+  };
+  floor: number;
+  acked: boolean;
+  onSetToFloor: (key: string, price: number) => void;
+  onSellAnyway: (key: string) => void;
+  onDemand?: boolean;
+}) {
+  const [shown, setShown] = React.useState(false);
+  if (!item.productId) return null;
+  return (
+    <div className="mt-0.5 max-md:[&_button]:min-h-11">
+      <MarginHint
+        unitPrice={item.unitPrice}
+        unitCost={item.avgCost}
+        unitsPerBox={item.unitsPerBox}
+        productId={item.productId}
+        floor={floor}
+        acked={acked}
+        onSetToFloor={(fp) => onSetToFloor(item.key, fp)}
+        onSellAnyway={() => onSellAnyway(item.key)}
+        {...(onDemand ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) } : {})}
+      />
+    </div>
   );
 }
