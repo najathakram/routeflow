@@ -31,6 +31,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
     showRevenueFigure,
     showOverdueFigure,
     showLowStockFigure,
+    showOrdersFigure,
   } = ctx;
   return (
     <div
@@ -42,13 +43,18 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
         (financeLoading ? (
           <StatSkeleton />
         ) : (
-          <Link href="/finance" className="block">
+          // Two columns wide on the phone grid, so a money figure is never squeezed into half a card.
+          <Link href="/finance" className="col-span-2 block lg:col-span-1">
             <StatCard
               label="Today's revenue"
               value={
-                todayRevenue === null
-                  ? UNKNOWN_KPI
-                  : `$${todayRevenue.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                todayRevenue === null ? (
+                  UNKNOWN_KPI
+                ) : (
+                  <span className="whitespace-nowrap tabular-nums">
+                    {`$${todayRevenue.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  </span>
+                )
               }
               icon={<DollarSign className="h-5 w-5 text-success" />}
               className={cn(
@@ -81,22 +87,23 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
             />
           </Link>
         ))}
-      {ordersLoading ? (
-        <StatSkeleton />
-      ) : (
-        <Link href="/orders" className="block">
-          <StatCard
-            label="Active orders"
-            value={activeOrders ?? UNKNOWN_KPI}
-            icon={<ShoppingCart className="h-5 w-5" />}
-            className={cn(
-              "cursor-pointer transition-shadow hover:shadow-md",
-              KPI_TILE,
-              STAT_CARD_MIN_H,
-            )}
-          />
-        </Link>
-      )}
+      {showOrdersFigure &&
+        (ordersLoading ? (
+          <StatSkeleton />
+        ) : (
+          <Link href="/orders" className="block">
+            <StatCard
+              label="Active orders"
+              value={activeOrders ?? UNKNOWN_KPI}
+              icon={<ShoppingCart className="h-5 w-5" />}
+              className={cn(
+                "cursor-pointer transition-shadow hover:shadow-md",
+                KPI_TILE,
+                STAT_CARD_MIN_H,
+              )}
+            />
+          </Link>
+        ))}
       {isOperator && reserveShipSlots && (
         <>
           <StatSkeleton testId="ship-stat-skeleton" />

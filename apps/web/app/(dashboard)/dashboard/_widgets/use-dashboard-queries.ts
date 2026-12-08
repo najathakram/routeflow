@@ -79,6 +79,8 @@ export interface DashboardDataInput {
   arState: TileState;
   overdueState: TileState;
   lowStockState: TileState;
+  /** The ORDERS tile state (the same gate as the order widgets): the Active orders figure reads GET /orders. */
+  ordersState: TileState;
 }
 
 /**
@@ -89,7 +91,10 @@ export interface DashboardDataInput {
  */
 export function useDashboardCtxData(i: DashboardDataInput) {
   const stat = i.drawn.has("stat-cards");
-  const counts = useOrderStatusCounts({ enabled: i.readsBusinessData && stat, terminal: false });
+  const counts = useOrderStatusCounts({
+    enabled: i.readsBusinessData && stat && i.ordersState === "show",
+    terminal: false,
+  });
   const routeRuns = useRouteRuns(
     { status: "SCHEDULED" },
     { ...POLL, enabled: i.routesAccess && stat },
@@ -132,6 +137,7 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     | "showRevenueFigure"
     | "showOverdueFigure"
     | "showLowStockFigure"
+    | "showOrdersFigure"
     | "todayRevenue"
     | "arAging"
     | "overdueLoading"
@@ -155,6 +161,7 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     showRevenueFigure: i.arState === "show" || i.arState === "loading",
     showOverdueFigure: i.overdueState === "show" || i.overdueState === "loading",
     showLowStockFigure: i.lowStockState === "show" || i.lowStockState === "loading",
+    showOrdersFigure: i.ordersState === "show" || i.ordersState === "loading",
     todayRevenue: typeof revenueRaw === "number" && Number.isFinite(revenueRaw) ? revenueRaw : null,
     arAging: finance.data?.arAging,
     overdueLoading: overdue.isLoading || i.overdueState === "loading",

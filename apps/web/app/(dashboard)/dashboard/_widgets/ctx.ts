@@ -25,6 +25,8 @@ export interface DashboardWidgetCtx {
   showRevenueFigure: boolean;
   showOverdueFigure: boolean;
   showLowStockFigure: boolean;
+  /** The Active orders figure reads GET /orders: the same ORDERS gate as the order widgets. */
+  showOrdersFigure: boolean;
   // stat cards
   ordersLoading: boolean;
   activeOrders: number | null;

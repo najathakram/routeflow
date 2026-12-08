@@ -183,6 +183,7 @@ export default function DashboardPage() {
   const arState = tileState("ar-aging", principal, permsState);
   const overdueState = tileState("overdue-invoices", principal, permsState);
   const lowStockState = tileState("low-stock", principal, permsState);
+  const ordersState = tileState("recent-orders", principal, permsState);
   // W-1497 B1: the sections are widgets. With nothing saved a role's list is exactly the sections the page had before;
   // a widget is drawn when the list has it, the role reaches it and its tile is not hidden. Every read below follows that.
   const gate: DashboardGateCtx = {
@@ -204,6 +205,7 @@ export default function DashboardPage() {
     arState,
     overdueState,
     lowStockState,
+    ordersState,
   });
 
   // PHASE 1a: the redirect effect above fires once driverHasRunsAccess is
@@ -283,7 +285,7 @@ export default function DashboardPage() {
               ) : null}
             </p>
           </div>
-          {/* Quick-create shortcuts */}
+          {/* Quick-create shortcuts (REG-B1: staff only; New order also needs ORDERS, the same tile gate as GET /orders) */}
           <div className="flex items-center gap-2">
             <WriteButton
               href="/invoices/new"
@@ -300,13 +302,11 @@ export default function DashboardPage() {
                 New route
               </Button>
             )}
-            <NewOrderButton {...newOrder} />
+            {ordersState === "show" && <NewOrderButton {...newOrder} />}
           </div>
           <ReadOnlyHint />
         </div>
       )}
-
-      {/* REG-B1 (owner ruling): New order is a staff action, so a customer or driver has no quick-create row. */}
 
       {/* ── The widgets: stat cards, pipeline, finance, urgent, routes, drivers, low stock, recent orders ── */}
       <WidgetArea ids={drawn} ctx={ctx} principal={principal} permsState={permsState} />

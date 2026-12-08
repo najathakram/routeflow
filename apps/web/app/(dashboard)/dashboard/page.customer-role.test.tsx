@@ -31,6 +31,8 @@ jest.mock("@/lib/api/counter-sale", () => ({
     showButton: false,
     mayUseTill: true,
     permsKnown: true,
+    permsFailed: false,
+    deniedGroups: [],
     capability: undefined,
   }),
 }));

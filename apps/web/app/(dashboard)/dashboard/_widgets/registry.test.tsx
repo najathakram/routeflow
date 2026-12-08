@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import DashboardPage from "../page";
 import type { SurfacePrincipal } from "@routeflow/types";
 import { DASHBOARD_WIDGETS, DashboardWidgetSlot } from "./registry";
@@ -48,7 +48,8 @@ jest.mock("@/lib/api/counter-sale", () => ({
 jest.mock("@/lib/stock-label", () => ({ unitsLabel: () => "" }));
 const q = (data: unknown) => ({ data, isLoading: false, isError: false });
 const list = { data: [], meta: { total: 0 } };
-jest.mock("@/lib/api/orders", () => ({ useOrders: () => q(list) }));
+const mockUseOrders = jest.fn((..._a: unknown[]) => q(list));
+jest.mock("@/lib/api/orders", () => ({ useOrders: (...a: unknown[]) => mockUseOrders(...a) }));
 jest.mock("@/lib/api/finance", () => ({
   useFinanceDashboard: () =>
     q({ summaryTable: { today: { sales: 0 } }, arAging: { total: "0", current: "0" } }),
@@ -281,8 +282,38 @@ describe("order and dispatch tiles on the page as an OPERATOR (W-1497 B1)", () =
     expect(screen.queryByTestId("pipeline-strip")).toBeNull();
     expect(screen.queryByText("No urgent orders at this time.")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Recent orders" })).toBeNull();
-    // The key figures stay ungated: the Active orders card is still there.
+  });
+
+  it("ORDERS denied: no /orders query is enabled and no New order control renders", () => {
+    mockUseOrders.mockClear();
+    mockGate = knownGate(["ORDERS"]);
+    renderWithProviders(<DashboardPage />);
+    const enabledReads = mockUseOrders.mock.calls.filter(
+      (c) => (c[1] as { enabled?: boolean } | undefined)?.enabled === true,
+    );
+    expect(enabledReads).toHaveLength(0);
+    expect(screen.queryByText("Active orders")).toBeNull();
+    expect(screen.queryByText("New order")).toBeNull();
+  });
+
+  it("ORDERS allowed: the /orders reads are enabled and New order renders", () => {
+    mockUseOrders.mockClear();
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const enabledReads = mockUseOrders.mock.calls.filter(
+      (c) => (c[1] as { enabled?: boolean } | undefined)?.enabled === true,
+    );
+    expect(enabledReads.length).toBeGreaterThan(0);
     expect(screen.getByText("Active orders")).toBeTruthy();
+    expect(screen.getByText("New order")).toBeTruthy();
+  });
+
+  it("the revenue figure never wraps mid-number", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const value = within(screen.getByTestId("dashboard-stats")).getByText("$0.00");
+    expect(value.className).toMatch(/whitespace-nowrap/);
+    expect(value.className).toMatch(/tabular-nums/);
   });
 
   it("DISPATCH denied: route runs hidden, driver status (BASE) stays", () => {
