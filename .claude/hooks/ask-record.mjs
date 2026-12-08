@@ -23,7 +23,7 @@ import {
 // Tags are case-sensitive on purpose: harness tags are lower-case, so an owner message opening with <Note> is kept.
 const NOT_OWNER_TAG = /^\s*<[a-z][a-z0-9-]*[ >/]/;
 const NOT_OWNER =
-  /^\s*(\[SYSTEM NOTIFICATION|UserPromptSubmit hook|IDLE SWEEP|OPS WATCH|\[scheduled|\[cron)/i;
+  /^\s*(\[SYSTEM NOTIFICATION|UserPromptSubmit hook|IDLE SWEEP|OPS WATCH|\[scheduled|\[cron|Lead overnight sweep|Lean lead sweep|Lead usage check|USAGE CHECK \(lead|LEAD SWEEP \(owner away)/i;
 export const SHOW_MAX = 15;
 export const SHOW_AGE = 72 * 3600_000;
 export const asksFile = (home) => join(home, "asks.jsonl");

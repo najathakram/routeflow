@@ -104,6 +104,13 @@ export class CheckoutShownTermsDto implements CheckoutShown {
   checkoutLines: CheckoutShownLineDto[];
 }
 
+/** The one 409 for shown terms that no longer hold: nothing is opened. */
+const termsChanged = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
+    message: "The price, the lines or the first charge date changed since this page loaded.",
+  });
+
 /** One line as compared: its name, its quantity and its month in whole cents. */
 const lineKey = (l: CheckoutPickLine) => JSON.stringify([l.name, l.quantity, toCents(l.monthly)]);
 
@@ -419,9 +426,13 @@ export class SettingsBillingController {
     const planKey = dto?.planKey;
     // AUTOPAY-1 PR-1 (C5): the shown terms are compared inside the gate, so on BOTH paths before any session is created
     // or reused (a pick's gate runs under the hold, before the slot lists or opens a session)
-    const gate = async () => {
+    const judge = async () => {
       const selfPay = await this.checkoutGate(user, planKey);
       if (dto?.shown) await this.assertShownTermsHold(tenantId, planKey, selfPay, dto.shown);
+      return selfPay;
+    };
+    const gate = async () => {
+      await judge();
     };
     // a plan pick runs the gate itself, under the checkout's hold (and early), after the wall; no pick: as before
     if (planKey)
@@ -429,8 +440,29 @@ export class SettingsBillingController {
         surface: "TENANT_SELF",
         pick: { planKey, gate },
       });
-    await gate();
-    return this.billing.createCheckoutSession(tenantId, { surface: "TENANT_SELF" });
+    const selfPay = await judge();
+    // AUTOPAY-1 PR-A1 fix 1: only a Pay now opened under the active_no_card verdict is marked (it books the ledger move).
+    // AUTOPAY-1 W1 (item 9): the compare above is the fast refusal (nothing created); the same compare runs again under
+    // the hold against a fresh pinned read, so a fee written in between is a 409 too. No shown terms, no recheck.
+    const shown = dto?.shown;
+    return this.billing.createCheckoutSession(tenantId, {
+      surface: "TENANT_SELF",
+      ...(selfPay?.eligible && selfPay.reason === "active_no_card"
+        ? { payNow: "active_no_card" as const }
+        : {}),
+      ...(shown ? { verify: () => this.assertPinnedTermsHold(tenantId, shown) } : {}),
+    });
+  }
+
+  /**
+   * AUTOPAY-1 W1 (item 9), fix 1 S4: a bodyless Pay now's shown terms against ONE fresh read under the checkout's hold:
+   * the monthly and the lines the session bills (`checkoutPayNowLines`, read-only, no lock of its own, no Stripe call) and
+   * the anchor now. An add-on line added or a clock across the 1st since the gate is a 409, before any session.
+   */
+  private async assertPinnedTermsHold(tenantId: string, shown: CheckoutShownTermsDto) {
+    const { monthly, lines } = await this.billing.checkoutPayNowLines(tenantId);
+    const fresh = { monthly, firstFullChargeAt: firstChargeAnchor(new Date()), lines };
+    if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 
   /**
@@ -458,12 +490,7 @@ export class SettingsBillingController {
           firstFullChargeAt: selfPay?.firstFullChargeAt ?? null,
           lines: (await this.billing.checkoutPayNowLines(tenantId)).lines,
         };
-    if (!shownTermsHold(shown, fresh)) {
-      throw new ConflictException({
-        code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
-        message: "The price, the lines or the first charge date changed since this page loaded.",
-      });
-    }
+    if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 
   /** The Pay now confirm's lines and total; null on a failed read (this runs on a billing page read). */
@@ -504,6 +531,11 @@ export class SettingsBillingController {
       throw new ForbiddenException({ message: PLAN_PICK_OFF_MESSAGE, reason: "plan_pick_off" });
     }
     const { selfPay } = await this.subscription.getSubscription(tenantId);
+    // AUTOPAY-1 PR-A1: an ACTIVE business with no card pays the plan it holds (bodyless) once its switch is on; a plan
+    // PICK stays refused whatever the verdict, before the eligible early return below would let it through.
+    if (planKey && selfPay?.reason === "active_no_card") {
+      throw planGateRefusal(API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK);
+    }
     if (selfPay?.eligible) return selfPay;
     if (await this.cardFirst?.isEnabled()) {
       // card-first: a TRIAL business that picks a plan pays now (a bodyless TRIAL request is still refused)

@@ -194,6 +194,53 @@ describe("SidebarEditor", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Pin Invoices" })).toBeEnabled());
   });
 
+  // ── W-1500 (item 35): the grouping presets ────────────────────────────────────────────────────
+  it("choosing Invoices first and saving sends the preset, Finance first and Invoices pinned, keeping the rest", async () => {
+    renderEditor(layout({ pinned: ["/orders"], hidden: ["/estimates"] }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Invoices first/ }));
+    // SA-C: plain words; the stored id stays invoice-led
+    expect(
+      screen.getByText(
+        "Like Sales first, with Finance at the top, Invoices pinned and Statements under Sales.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Invoice-led/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][1]).toEqual({
+      preset: "invoice-led",
+      pinned: ["/invoices", "/orders"],
+      order: ["finance"],
+      hidden: ["/estimates"],
+    });
+  });
+
+  it("the preview regroups as soon as Sales first is chosen, before Save", async () => {
+    renderEditor();
+    fireEvent.click(await screen.findByRole("radio", { name: /Sales first/ }));
+    const top = previewTop();
+    expect(top).toEqual(expect.arrayContaining(["Sales", "Purchasing"]));
+    expect(top).not.toContain("Orders");
+    expect(screen.getByRole("button", { name: "Move Sales up" })).toBeInTheDocument();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("a business with no delivery and no counter sees Invoices first marked Suggested; one with delivery does not", async () => {
+    get.mockResolvedValue({ data: { navLayout: layout() } });
+    const { unmount } = renderWithProviders(
+      <OperatorNavContextProvider value={{ ...ctx, routesAccess: false, deliveryAccess: false }}>
+        <SidebarEditor />
+      </OperatorNavContextProvider>,
+    );
+    expect(
+      await screen.findByRole("radio", { name: /Invoices first.*Suggested/ }),
+    ).toBeInTheDocument();
+    unmount();
+    renderEditor();
+    expect(await screen.findByRole("radio", { name: /Invoices first/ })).toBeInTheDocument();
+    expect(screen.queryByText("Suggested")).toBeNull();
+  });
+
   it("a failed read shows the error and offers no Save (never overwrite a layout it could not read)", async () => {
     renderEditor(new Error("500"));
     expect(await screen.findByText(/couldn't load the saved menu/i)).toBeInTheDocument();

@@ -120,11 +120,11 @@ describe("OrderItem create-site census (authorChannel)", () => {
     expect(perFile(all)).toEqual({
       "apps/api/prisma/seed.ts": 1,
       "apps/api/scripts/demo-seed.js": 1,
-      "apps/api/scripts/e2e-seed.js": 1,
+      "apps/api/scripts/e2e-seed.js": 2,
       "apps/api/scripts/merge-pending-orders.js": 1,
       "apps/api/scripts/reset-and-seed.ts": 1,
       "apps/api/scripts/reset-seed.js": 1,
-      "apps/api/src/invoices/invoices.service.ts": 1,
+      "apps/api/src/invoices/order-backsync.ts": 1, // R-1711 PR-1: moved out of invoices.service.ts
       "apps/api/src/order-templates/order-templates.service.ts": 1,
       "apps/api/src/orders/merge-unlisted-lines.ts": 1,
       "apps/api/src/orders/order-merge-fold.ts": 2, // SA-1162: the customer merge pair, moved verbatim

@@ -4,7 +4,7 @@
  * ("came back": one SALE row returns the pieces), a DELIVERED line with no delivered figure is refused, and DELIVERED joins
  * the correction lock class when the decider can answer CORRECT there (R-681).
  *
- * The switch (`invoices.editMovesStock`) is on through the orders service's own `featureConfig` read (no registry row: the
+ * The switch (`invoice_edit_moves_stock`) is on through the orders service's own `featureConfig` read (no registry row: the
  * owner's v1 hold), per tenant; the "switch off" cases read "unset", which is what every live tenant reads today.
  *
  * Every case ends with the per-order parity the ledger script cannot see: Σ the order's SALE rows (`ORDER:<orderId>`) per
@@ -219,6 +219,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await prisma.order.deleteMany(w);
     await prisma.customer.deleteMany(w);
     await prisma.product.deleteMany(w);
+    await prisma.policyValue.deleteMany(w);
     await prisma.user.deleteMany(w);
     await prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -502,6 +503,53 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectReplayMovesNothing(s, items);
   }, 90_000);
 
+  // B1590 (decision 2026-12-02, O1): a came-back cut after a kept cut returns only the cut pieces; the kept 2 stay out.
+  const lineCorrectedDeltas = async (s: Seeded) =>
+    (
+      await prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED },
+        orderBy: { createdAt: "asc" },
+      })
+    ).map((r) => (r.meta as any).stockDeltaPieces);
+  const officeRowsOf = async (s: Seeded) =>
+    (await prisma.deliveryMutation.findMany({ where: { orderItemId: s.lineA.id } })).reduce(
+      (sum, m) => sum + Number(m.quantityDelivered ?? 0),
+      0,
+    );
+
+  it("REG-B1590: shipped 10, kept to 8, then came back to 6: one SALE row of +2, delivered 8, office rows 8, on-hand 92, invoice bills 6, replay moves nothing", async () => {
+    const s = await seed();
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    const items = [{ id: s.lineA.id, qty: 6, correctDelivered: true }];
+    await edit(s, items);
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 }, // wrong value: q 4
+    ]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 6, d: 8 }); // wrong value: d 6
+    expect(await officeRowsOf(s)).toBe(8);
+    expect(await onHand(s.pA.id)).toBe(92); // wrong value: 94
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(6);
+    expect(await lineCorrectedDeltas(s)).toEqual([2]); // wrong value: [4]
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("REG-B1590 pin: kept to 8, then the line taken off with deliveredTo 0: one +10 row, delivered 0", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    await edit(s, [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }]);
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 10 },
+    ]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(0);
+    expect(await onHand(s.pA.id)).toBe(100);
+    expect(await lineCorrectedDeltas(s)).toEqual([10]);
+    await expectParity(s);
+  }, 90_000);
+
   it("guard: shipped 10, cut to 8 with neither mark: 409, 0 rows (old clients)", async () => {
     const s = await seed();
     await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
@@ -515,6 +563,62 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const s = await seed();
     await expect(
       edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }], "OPERATOR"),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- IF-2c (R-1158): who may correct an invoice-led sale follows the tenant's issued-invoice edit policy ----------------
+
+  /** The tenant's `invoicing.issuedEditBy` row, and the operator's switched-off permission groups. */
+  async function issuedEditBy(s: Seeded, value: "admins-and-finance", deniedGroups: string[] = []) {
+    await prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value,
+        reason: "IF-2c spec",
+      },
+    });
+    await prisma.user.update({
+      where: { id: s.users.OPERATOR },
+      data: { deniedPermissionGroups: deniedGroups as any },
+    });
+  }
+
+  it("R-1158: admins-and-finance, operator holding Finance: kept cut 10 to 8 is 200, qty 8, invoice 8, 0 stock rows", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance");
+    const items = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, items, "OPERATOR"); // before the fix: 409 (LOCKED ROLE: the admin-only predicate)
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 10 });
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+  }, 90_000);
+
+  it("R-1158: admins-and-finance, operator holding Finance: the order read says CORRECT, as the admin's does", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance");
+    const modeAs = async (role: "TENANT_ADMIN" | "OPERATOR") => {
+      const o: any = await tenantCtx.run(s.tenantId, () =>
+        orders.findOne(s.order.id, s.principal(role)),
+      );
+      return o.lineItems.find((l: { id: string }) => l.id === s.lineA.id).lineEditMode;
+    };
+    expect({ admin: await modeAs("TENANT_ADMIN"), op: await modeAs("OPERATOR") }).toEqual({
+      admin: "CORRECT",
+      op: "CORRECT",
+    }); // before the fix: op LOCKED
+  }, 90_000);
+
+  it("R-1158 guard: admins-and-finance, operator with Finance switched off: 409, 0 rows", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance", ["FINANCE"]);
+    await expect(
+      edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }], "OPERATOR"),
     ).rejects.toMatchObject({ status: 409 });
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);
@@ -699,6 +803,16 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await returnedOf(s)).toBe(10);
     expect(await onHand(s.pA.id)).toBe(100);
     expect(r).toEqual({ neverBilled: 10, estimate: 0 }); // wrong value: refund 10 pieces (50.00)
+  }, 90_000);
+
+  it("REG-B1590: after kept 8 then came back 6, a truck return of 2 is all never-billed and refunds 0.00", async () => {
+    const s = await seed();
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    await edit(s, [{ id: s.lineA.id, qty: 6, correctDelivered: true }]);
+    const r = await truckReturn(s, 2);
+    expect(await returnedOf(s)).toBe(2);
+    expect(await onHand(s.pA.id)).toBe(94); // 92 after the came-back cut, +2 returned
+    expect(r).toEqual({ neverBilled: 2, estimate: 0 }); // wrong value: neverBilled 0
   }, 90_000);
 
   it("amendment mirror: billed 10, truck return of 10: nothing never-billed, refund 10 pieces (50.00)", async () => {

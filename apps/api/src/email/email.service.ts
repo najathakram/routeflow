@@ -1,5 +1,20 @@
 import { logRecipient, redactAddresses } from "./redact-addresses";
 import {
+  CC_REFUSAL_TEXT,
+  ccReachedTransport,
+  ccRowAddress,
+  isRecipientRefusal,
+  newCcLedger,
+  screenCc,
+  settleCcAccepted,
+  settleCcRest,
+  settleCcSent,
+  type CcLedger,
+  type CcOutcome,
+  type CcScreen,
+  type CcSent,
+} from "./email-cc";
+import {
   MAIL_WALL_HOLD_CODE,
   MAIL_WALL_UNCHECKED_CODE,
   MAIL_WALL_WOULD_HOLD,
@@ -60,6 +75,7 @@ export { endSentence, renderBrandedEmail, tenantHeaderHtml };
 // shared with the email too — one formatter, never a second copy of the same
 // boxes/pieces/unitLabel display logic.
 import { showOriginalPrice, qtyCellText } from "../invoices/invoice-pdf-item";
+import { emailCategorySummary, emailSectionParts } from "./invoice-email-sections";
 import {
   baseUnitSuffix,
   formatInvoiceLineCounts,
@@ -278,6 +294,11 @@ export type EmailSendParams = {
    * invoice-attachment callers.
    */
   attachments?: { filename: string; content: Buffer; contentType?: string }[];
+  /**
+   * IF-8a (section 11.4): visible CC addresses, at most EMAIL_CC_MAX. Each passes the checks To gets before any
+   * transport; a refused one is dropped and recorded, never blocking the customer. Absent or empty = no cc.
+   */
+  cc?: string[];
 };
 
 /** What a platform send resolves to. */
@@ -319,6 +340,30 @@ export type EmailSendResult = {
   fallbackReason?: EmailFallbackClass;
   /** W-1464: set only when the mail wall held the send (a Test business, recipient not on its list). The web maps the code to its own words. */
   holdCode?: typeof MAIL_WALL_HOLD_CODE | typeof MAIL_WALL_UNCHECKED_CODE;
+  /**
+   * IF-8b (R-1766 MF1): set only on a send that asked for CC. The CC addresses a server actually took, in the order
+   * asked: empty when every one was refused or dropped (screen, wall, or a retry without CC) or the message did not go.
+   * A caller names these as copied, never the list it asked for.
+   */
+  ccDelivered?: string[];
+};
+
+/** IF-8b: the result with the CC addresses that went (only when the send asked for CC; none when the message failed). */
+function withCcDelivered(
+  result: EmailSendResult,
+  asked: string[] | undefined,
+  sent: CcSent[],
+): EmailSendResult {
+  if (!asked || asked.length === 0) return result;
+  return { ...result, ccDelivered: result.delivered ? sent.map((s) => s.address) : [] };
+}
+
+/** IF-8a: what one send did with its CC list. `attempts` counts the customer's tries (2 after a retry without CC). */
+type CcSendOutcome = {
+  result: EmailSendResult;
+  attempts: number;
+  ccSent: CcSent[];
+  ccFailed: CcOutcome[];
 };
 
 @Injectable()
@@ -1154,7 +1199,16 @@ export class EmailService {
       /** W-1185: the line's selling unit (live product.unit): a plain line counts in it. */
       unit?: string | null;
       systemKind?: string | null;
+      /** W-1485: the line's frozen category label (sections of a grouped invoice). */
+      productCategoryLabel?: string | null;
     }[];
+    /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
+    sectionGrouping?: string | null;
+    storedSubtotal?: number | null;
+    /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
+    hideSectionSubtotals?: boolean;
+    /** W-1367 PR-3: the tenant's showCategorySummary (off by default): prints the Summary by category block. */
+    showCategorySummary?: boolean;
     pdfUrl?: string;
     isReminder?: boolean;
     /**
@@ -1177,6 +1231,10 @@ export class EmailService {
      * Terms (the caller decides with `isPaidAtSale`, the rule the invoice page follows). Absent/false = both show.
      */
     hideTerms?: boolean;
+    /** W-1486: the tenant's `invoice.footerText`, plain text closing the invoice email (escaped); absent or blank = nothing. */
+    footerText?: string;
+    /** W-1486: the tenant's `invoice.hideDueTerms`: true leaves the Due Date and Terms rows out of the invoice email (never the deposit schedule, never a reminder). */
+    hideDueTerms?: boolean;
     /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
     depositAmount?: number | null;
     depositDueDate?: string | null;
@@ -1207,6 +1265,11 @@ export class EmailService {
      * customer's email: `sentTo` is the customer address it went to. Same body and attachments as the customer got.
      */
     staffCopy?: { sentTo: string };
+    /**
+     * IF-8b (PR 27): the business CC list, on the customer's INVOICE email only. Handed to `send` as is; the transport
+     * screens each address (IF-8a). Never set on a reminder or the private copy.
+     */
+    cc?: string[];
   }) {
     const businessName = await this.getTenantBusinessName();
     const baseSubject = params.completion
@@ -1230,6 +1293,7 @@ export class EmailService {
     return this.send({
       tenantId: tenantId ?? null,
       to: params.to,
+      ...(params.cc?.length && !copyOf && !params.isReminder ? { cc: params.cc } : {}),
       subject,
       html,
       text,
@@ -1386,17 +1450,15 @@ export class EmailService {
     // Sentinel guard (#2854 Opus B4 + r2): the public `send` is the one entry; a sentinel refuses
     // BEFORE any transport or delegation. With a delivery ctx the refusal records ONE masked
     // FAILED row (SA-615(3)); without a ctx nothing is recorded.
+    // A platform-class send names its business or none; any other send falls back to the request's.
+    const wallTenant =
+      params.senderClass === "platform"
+        ? params.tenantId
+        : params.tenantId === undefined
+          ? undefined
+          : (params.tenantId ?? this.prisma.getTenantId());
     const refusedTo =
-      this.refuseSentinel(params.to) ??
-      (await this.holdForTestBusiness(
-        // A platform-class send names its business or none; any other send falls back to the request's.
-        params.senderClass === "platform"
-          ? params.tenantId
-          : params.tenantId === undefined
-            ? undefined
-            : (params.tenantId ?? this.prisma.getTenantId()),
-        params.to,
-      ));
+      this.refuseSentinel(params.to) ?? (await this.holdForTestBusiness(wallTenant, params.to));
     if (refusedTo) {
       const ctx = params.delivery;
       if (ctx) {
@@ -1420,21 +1482,34 @@ export class EmailService {
       return refusedTo;
     }
 
-    const { delivery, ...rest } = params;
-    if (!delivery) return this.sendUnrecorded(rest);
+    const { delivery, cc, ...rest } = params;
+    // IF-8a: every CC address gets the checks To got, before any transport; a refused one never blocks the customer.
+    const ccScreen = await this.screenCcForSend(cc, params.to, params.senderClass, wallTenant);
+    const ledger = newCcLedger(ccScreen.kept);
+    if (!delivery) {
+      const plain = await this.sendWithCc(rest, ledger);
+      return withCcDelivered(plain.result, cc, plain.ccSent);
+    }
 
     // W-1286 (SA-1202 C4'): a recorded send carries one random reference header, stored with its row.
     const refToken = newDeliveryRefToken();
-    let result: EmailSendResult;
+    let out: CcSendOutcome;
     try {
-      result = await this.sendUnrecorded(rest, refToken);
+      out = await this.sendWithCc(rest, ledger, refToken);
     } catch (err) {
-      result = {
-        delivered: false,
-        transport: "none",
-        error: redactAddresses((err as Error)?.message ?? "Email send failed"),
+      settleCcRest(ledger, "unsent");
+      out = {
+        result: {
+          delivered: false,
+          transport: "none",
+          error: redactAddresses((err as Error)?.message ?? "Email send failed"),
+        },
+        attempts: ledger.retried ? 2 : 1,
+        ccSent: ledger.sent,
+        ccFailed: ledger.failed,
       };
     }
+    const { result } = out;
     try {
       await this.deliveries.record({
         tenantId: delivery.tenantId,
@@ -1449,17 +1524,140 @@ export class EmailService {
           : sanitizeDeliveryError(
               result.error ?? result.smtpFallbackReason ?? "Email was not delivered",
             ),
-        attempts: 1,
+        attempts: out.attempts,
         sentAt: result.delivered ? new Date() : null,
         alsoEntityIds: delivery.alsoEntityIds,
         route: result.route ?? "none",
         refToken,
         fallbackReason: result.fallbackReason ?? null,
       });
+      await this.recordCcRows(delivery, result, out.ccSent, [...ccScreen.refused, ...out.ccFailed]);
     } catch {
       // audit failure must never change the send result
     }
-    return result;
+    return withCcDelivered(result, cc, out.ccSent);
+  }
+
+  /** IF-8a: the To checks, run for each CC address of a send (the pure ones in email-cc.ts, then the wall). */
+  private async screenCcForSend(
+    cc: string[] | undefined,
+    to: string,
+    senderClass: EmailSendParams["senderClass"],
+    wallTenant: string | null | undefined,
+  ): Promise<CcScreen> {
+    if (!cc?.length) return { kept: [], refused: [] };
+    const first: CcScreen =
+      senderClass === "platform"
+        ? {
+            kept: [],
+            refused: cc.map((address) => ({ address: String(address), reason: "platform" })),
+          }
+        : screenCc(cc, to);
+    const kept: string[] = [];
+    const refused = [...first.refused];
+    for (const address of first.kept) {
+      if (await this.holdForTestBusiness(wallTenant, address))
+        refused.push({ address, reason: "held" });
+      else kept.push(address);
+    }
+    for (const r of refused) {
+      // B911: the domain only, and nothing at all of a value that is not one plain address.
+      const where = ccRowAddress(r) === "***" ? "" : ` ${this.logRecipient(r.address)}`;
+      this.logger.warn(`cc dropped before sending (${r.reason}):${where || " not an address"}`);
+    }
+    return { kept, refused };
+  }
+
+  /**
+   * IF-8a: the transport chain with the checked CC list (the ledger). The customer's outcome is the result
+   * (`delivered` means the customer). Each route settles the CC addresses on the message it took (R-1481 m1); a CC
+   * still owed when the chain ends was on no message a server took.
+   */
+  private async sendWithCc(
+    params: EmailSendParams,
+    ledger: CcLedger,
+    refToken?: string,
+  ): Promise<CcSendOutcome> {
+    const result = await this.sendUnrecorded(params, refToken, ledger);
+    settleCcRest(ledger, "unsent");
+    return {
+      result,
+      attempts: ledger.retried ? 2 : 1,
+      ccSent: ledger.sent,
+      ccFailed: ledger.failed,
+    };
+  }
+
+  /**
+   * IF-8a: one SMTP send carrying the CC addresses still owed. A message the server took settles every CC on it; a
+   * refused customer then throws, so the chain goes on for the customer alone, without CC (R-1481 m1). Only a definite
+   * recipient refusal is retried, once, on this server without CC (R-1481 m2); any other failure throws as before.
+   */
+  private async smtpSendWithCc(
+    transport: ReturnType<typeof nodemailer.createTransport>,
+    mail: nodemailer.SendMailOptions & { to: string },
+    ledger: CcLedger | undefined,
+    route: EmailRoute,
+  ): Promise<{ messageId?: string }> {
+    if (!ledger?.left.length) return transport.sendMail(mail);
+    let info: unknown;
+    try {
+      info = await transport.sendMail({ ...mail, cc: ledger.left });
+    } catch (err) {
+      if (!isRecipientRefusal(err)) throw err;
+      settleCcRest(ledger, "retried-without-cc");
+      ledger.retried = true;
+      return transport.sendMail(mail);
+    }
+    if (settleCcAccepted(ledger, info, mail.to, route)) {
+      throw Object.assign(new Error("The mail server refused the recipient address"), {
+        code: "EENVELOPE",
+      });
+    }
+    return info as { messageId?: string };
+  }
+
+  /** IF-8a: one INVOICE_CC row per CC address, the customer's sibling: no token, the same provider message id when sent. */
+  private async recordCcRows(
+    delivery: EmailDeliveryContext,
+    result: EmailSendResult,
+    sent: CcSent[],
+    failed: CcOutcome[],
+  ): Promise<void> {
+    const common = {
+      tenantId: delivery.tenantId,
+      kind: "INVOICE_CC" as const,
+      entityType: delivery.entityType,
+      entityId: delivery.entityId,
+      alsoEntityIds: delivery.alsoEntityIds,
+      refToken: null,
+    };
+    for (const s of sent) {
+      await this.deliveries.record({
+        ...common,
+        toAddress: s.address,
+        status: "SENT",
+        providerMessageId: s.id ?? null,
+        error: null,
+        attempts: 1,
+        sentAt: new Date(),
+        route: s.route,
+        fallbackReason: s.route === result.route ? (result.fallbackReason ?? null) : null,
+      });
+    }
+    for (const o of failed) {
+      const reachedServer = ccReachedTransport(o.reason);
+      await this.deliveries.record({
+        ...common,
+        toAddress: ccRowAddress(o),
+        status: "FAILED",
+        providerMessageId: null,
+        error: CC_REFUSAL_TEXT[o.reason],
+        attempts: reachedServer ? 1 : 0,
+        sentAt: null,
+        route: reachedServer ? (result.route ?? "none") : null,
+      });
+    }
   }
 
   /** The transport chain itself (mailbox, tenant SMTP, platform SMTP, Resend), no audit row. PRIVATE: every caller goes through `send`, the one entry a recipient guard can sit on. */
@@ -1467,6 +1665,8 @@ export class EmailService {
     params: EmailSendParams,
     /** W-1286 (SA-1202 C4'): set only on a recorded send; the same value goes into every transport's header. */
     refToken?: string,
+    /** IF-8a: the CC addresses still owed; each route that takes the message settles them. */
+    ledger?: CcLedger,
   ): Promise<EmailSendResult> {
     const refHeaders = refToken ? { headers: { [DELIVERY_REF_HEADER]: refToken } } : {};
     // Security review Phase 2: a platform-class send is a full DELEGATION to `sendPlatform()`
@@ -1521,8 +1721,10 @@ export class EmailService {
         fromName: businessName || undefined,
         attachments: params.attachments,
         ...refHeaders,
+        ...(ledger?.left.length ? { cc: ledger.left } : {}),
       });
       if (mailboxResult.delivered) {
+        if (ledger) settleCcSent(ledger, mailboxResult.id, "mailbox");
         return {
           delivered: true,
           transport: "mailbox",
@@ -1568,20 +1770,30 @@ export class EmailService {
           emailCfg.user,
           emailCfg.pass,
         );
-        const info = await transport.sendMail({
-          from,
-          to: params.to,
-          subject: params.subject,
-          html: params.html,
-          text: params.text,
-          replyTo,
-          attachments: params.attachments,
-          ...refHeaders,
-        });
+        const info = await this.smtpSendWithCc(
+          transport,
+          {
+            from,
+            to: params.to,
+            subject: params.subject,
+            html: params.html,
+            text: params.text,
+            replyTo,
+            attachments: params.attachments,
+            ...refHeaders,
+          },
+          ledger,
+          "tenant-smtp",
+        );
         this.logger.log(
           `Email sent via tenant SMTP to ${this.logRecipient(params.to)} — messageId: ${info.messageId}`,
         );
-        return { delivered: true, transport: "smtp", route: "tenant-smtp", id: info.messageId };
+        return {
+          delivered: true,
+          transport: "smtp",
+          route: "tenant-smtp",
+          id: info.messageId,
+        };
       } catch (err: any) {
         const rawMessage: string = err?.message ?? "SMTP send failed";
         smtpError = redactAddresses(rawMessage);
@@ -1611,15 +1823,20 @@ export class EmailService {
           this.platformSmtp.pass,
         );
         const from = await this.getPlatformSmtpFrom();
-        const info = await transport.sendMail({
-          from,
-          to: params.to,
-          subject: params.subject,
-          html: params.html,
-          replyTo,
-          attachments: params.attachments,
-          ...refHeaders,
-        });
+        const info = await this.smtpSendWithCc(
+          transport,
+          {
+            from,
+            to: params.to,
+            subject: params.subject,
+            html: params.html,
+            replyTo,
+            attachments: params.attachments,
+            ...refHeaders,
+          },
+          ledger,
+          "platform-smtp",
+        );
         this.logger.log(
           `Email sent via platform SMTP to ${this.logRecipient(params.to)} — messageId: ${info.messageId}`,
         );
@@ -1663,6 +1880,7 @@ export class EmailService {
         const result = await this.resend.emails.send({
           from,
           to: params.to,
+          ...(ledger?.left.length ? { cc: ledger.left } : {}),
           subject: params.subject,
           html: params.html,
           text: params.text,
@@ -1690,6 +1908,7 @@ export class EmailService {
         this.logger.log(
           `Email sent via Resend to ${this.logRecipient(params.to)} — id: ${(result.data as any)?.id}`,
         );
+        if (ledger) settleCcSent(ledger, (result.data as any)?.id, "resend");
         // Resend rescued a failing tenant SMTP send — delivered:true is honest (the mail
         // DID go out), but smtpFallbackReason must still ride along: this is exactly the
         // case where, without it, nobody ever learns their own mailbox is broken. The From
@@ -1926,7 +2145,15 @@ export class EmailService {
         baseLabel?: string | null;
         unit?: string | null;
         systemKind?: string | null;
+        /** W-1485: the line's frozen category label (sections of a grouped invoice). */
+        productCategoryLabel?: string | null;
       }[];
+      /** W-1485: "category" prints a heading per category; the stored subtotal gates the section totals. */
+      sectionGrouping?: string | null;
+      storedSubtotal?: number | null;
+      /** W-1485: the tenant's hide-section-subtotals preference, as on the PDF (headings stay). */
+      hideSectionSubtotals?: boolean;
+      showCategorySummary?: boolean;
       pdfUrl?: string;
       isReminder?: boolean;
       /** I-120: the completion email's intro (see sendInvoice's doc). */
@@ -1946,6 +2173,9 @@ export class EmailService {
       accountRows?: InvoiceAccountRow[];
       /** Row 401: no Due Date / Terms rows for a paid-at-sale counter invoice — see sendInvoice's doc. */
       hideTerms?: boolean;
+      /** W-1486: see sendInvoice's doc. */
+      footerText?: string;
+      hideDueTerms?: boolean;
       /** Deposit schedule (display-only, derived server-side) — null/absent renders nothing. */
       depositAmount?: number | null;
       depositDueDate?: string | null;
@@ -1963,8 +2193,23 @@ export class EmailService {
       : (params.changedSinceSent ?? []).map(
           (n) => `Invoice ${n} changed since we last sent it. This is the updated copy.`,
         );
-    const itemRows = params.items
-      .map((it) => {
+    // W-1485 PR-2c: a grouped invoice prints a heading per category (+ a subtotal when it reconciles; invoice-email-sections.ts)
+    const sectionCols = showPerPiece ? 5 : 4;
+    const sectionLabelCols = showPerPiece ? 4 : 3;
+    const sectionCell =
+      "padding:8px 12px;border-bottom:1px solid #f0f0f0;font-size:14px;color:#1D2A3D;font-weight:600;";
+    const itemRows = emailSectionParts(
+      params.items,
+      params.sectionGrouping,
+      params.storedSubtotal,
+      !!params.hideSectionSubtotals,
+    )
+      .map((part) => {
+        if (part.kind === "heading")
+          return `<tr><td colspan="${sectionCols}" style="${sectionCell}background:#f9fafb;">${escapeHtml(part.title)}</td></tr>`;
+        if (part.kind === "subtotal")
+          return `<tr><td colspan="${sectionLabelCols}" style="${sectionCell}">${escapeHtml(part.title)} subtotal</td><td style="${sectionCell}text-align:right;">${fmt(part.total)}</td></tr>`;
+        const it = part.item;
         // F03/R9 — mirrors the web invoice detail renderer and the PDF: name the
         // free units (a BOGO line's reduced subtotal otherwise reads as a pricing
         // error), and delegate the strikethrough decision to the SAME
@@ -2000,7 +2245,22 @@ export class EmailService {
         </tr>`;
       })
       .join("");
-
+    // W-1367 PR-2: Summary by category, after the lines (same guard as the section subtotals)
+    const categorySummary = emailCategorySummary(
+      params.items,
+      params.sectionGrouping,
+      params.storedSubtotal,
+      !!params.showCategorySummary,
+    );
+    const summaryRows = categorySummary
+      ? `<tr><td colspan="${sectionCols}" style="padding:16px 12px 4px;font-size:12px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Summary by category</td></tr>` +
+        categorySummary
+          .map(
+            (r) =>
+              `<tr><td colspan="${sectionLabelCols}" style="${sectionCell}">${escapeHtml(r.title)}</td><td style="${sectionCell}text-align:right;">${fmt(r.total)}</td></tr>`,
+          )
+          .join("")
+      : "";
     const reminderBanner = params.isReminder
       ? `<div style="background:#fff7ed;border-left:4px solid #f97316;padding:12px 16px;margin-bottom:24px;border-radius:4px;">
            <p style="margin:0;font-size:14px;color:#9a3412;font-weight:600;">Payment Reminder</p>
@@ -2034,7 +2294,9 @@ export class EmailService {
     const footSpan = showPerPiece ? 4 : 3;
     // R6a: a switch drops its line only (never a figure); a reminder exists to ask for the balance, so it ignores both.
     const dropPaid = !!params.hideAmountPaid && !params.isReminder;
+    const hideDueLines = !!params.hideTerms || (!!params.hideDueTerms && !params.isReminder); // W-1486: the two rows only
     const dropBalance = !!params.hideBalanceDue && !params.isReminder;
+    const footerText = params.isReminder ? "" : (params.footerText ?? "").trim(); // W-1486: the invoice email only
     const amountPaidRow =
       !dropPaid && params.totalPaid != null && params.totalPaid > 0
         ? `<tr>
@@ -2126,7 +2388,7 @@ export class EmailService {
               <td style="font-size:13px;color:#1D2A3D;text-align:right;padding-top:6px;">${escapeHtml(params.issueDate)}</td>
             </tr>
             ${
-              params.hideTerms
+              hideDueLines
                 ? ""
                 : `<tr>
               <td style="font-size:13px;color:#6b7280;padding-top:6px;">Due Date</td>
@@ -2134,7 +2396,7 @@ export class EmailService {
             </tr>`
             }
             ${
-              params.paymentTermsLabel && !params.hideTerms
+              params.paymentTermsLabel && !hideDueLines
                 ? `<tr>
               <td style="font-size:13px;color:#6b7280;padding-top:6px;">Terms</td>
               <td style="font-size:13px;color:#1D2A3D;text-align:right;padding-top:6px;">${escapeHtml(params.paymentTermsLabel)}</td>
@@ -2158,7 +2420,7 @@ export class EmailService {
                 <th style="padding:10px 12px;font-size:12px;font-weight:600;color:#6b7280;text-align:right;text-transform:uppercase;letter-spacing:0.5px;">Total</th>
               </tr>
             </thead>
-            <tbody>${itemRows}</tbody>
+            <tbody>${itemRows}${summaryRows}</tbody>
             <tfoot>
               ${totalsFooter}
             </tfoot>
@@ -2168,7 +2430,11 @@ export class EmailService {
 
           <p style="margin:24px 0 0;font-size:14px;color:#6b7280;">
             If you have any questions about this invoice, please don't hesitate to contact us.
-          </p>`;
+          </p>${
+            footerText
+              ? `<p style="margin:16px 0 0;font-size:13px;color:#6b7280;white-space:pre-line;">${escapeHtml(footerText)}</p>`
+              : ""
+          }`;
 
     // Plain-text alternative — built from the same figures, not derived from the HTML
     // above, so a tag-stripping approximation can never silently drop a dollar figure.
@@ -2197,20 +2463,40 @@ export class EmailService {
       [
         `Invoice No. ${params.invoiceNumber}`,
         `Issue Date: ${params.issueDate}`,
-        params.hideTerms ? null : `Due Date: ${params.dueDate}`,
-        params.paymentTermsLabel && !params.hideTerms ? `Terms: ${params.paymentTermsLabel}` : null,
+        hideDueLines ? null : `Due Date: ${params.dueDate}`,
+        params.paymentTermsLabel && !hideDueLines ? `Terms: ${params.paymentTermsLabel}` : null,
       ]
         .filter(Boolean)
         .join("\n"),
     );
     bodyText.push(
-      params.items
-        .map((it) => {
+      emailSectionParts(
+        params.items,
+        params.sectionGrouping,
+        params.storedSubtotal,
+        !!params.hideSectionSubtotals,
+      )
+        .map((part) => {
+          if (part.kind === "heading") return part.title;
+          if (part.kind === "subtotal") return `${part.title} subtotal: ${fmt(part.total)}`;
+          const it = part.item;
           const freeUnits = it.promoFreeUnits != null ? Number(it.promoFreeUnits) : 0;
           return `${it.description} — qty ${qtyCellText(it)}${freeUnits > 0 ? ` (${freeUnits} free)` : ""} @ ${fmt(it.unitPrice)}${showPerPiece && it.perBaseUnit ? ` (${formatPerBaseUnitPrice(it.perBaseUnit)})` : ""} = ${fmt(it.subtotal)}`;
         })
         .join("\n"),
     );
+    const textSummary = emailCategorySummary(
+      params.items,
+      params.sectionGrouping,
+      params.storedSubtotal,
+      !!params.showCategorySummary,
+    );
+    if (textSummary)
+      bodyText.push(
+        ["Summary by category", ...textSummary.map((r) => `${r.title}: ${fmt(r.total)}`)].join(
+          "\n",
+        ),
+      );
     bodyText.push(`Items: ${itemCount}`);
     const totalsLines: string[] = [];
     // Owner 2026-11-18 22:28Z: Balance Due off keeps the invoice Total in place, above the Paid / credit lines.
@@ -2231,6 +2517,7 @@ export class EmailService {
     bodyText.push(
       "If you have any questions about this invoice, please don't hesitate to contact us.",
     );
+    if (footerText) bodyText.push(footerText);
 
     return renderBrandedEmail({
       look,

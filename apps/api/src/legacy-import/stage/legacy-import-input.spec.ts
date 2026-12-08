@@ -6,7 +6,7 @@ import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { LegacyBatchService } from "./legacy-batch.service";
-import { CreateLegacyBatchDto } from "./legacy-import.controller";
+import { CreateLegacyBatchDto, StartLegacyBatchDto } from "./legacy-import.controller";
 
 /**
  * R-403 / R-402 m2: what the batch routes accept.
@@ -32,6 +32,19 @@ describe("cutoverDate is a real calendar day", () => {
 
   it("an absent cutover date is accepted (it is optional)", async () => {
     expect(await errorsFor(undefined)).toEqual([]);
+  });
+});
+
+describe("start accepts only an allow-listed dateOrder", () => {
+  const errorsFor = async (dateOrder: unknown) =>
+    validate(plainToInstance(StartLegacyBatchDto, { dateOrder }));
+
+  it.each(["MDY", "DMY", undefined])("%s is accepted", async (d) => {
+    expect(await errorsFor(d)).toEqual([]);
+  });
+
+  it.each(["mdy", "YMD", "", 5, "MDY; drop"])("%p is refused", async (d) => {
+    expect((await errorsFor(d)).length).toBeGreaterThan(0);
   });
 });
 

@@ -25,7 +25,7 @@ const REGISTRY: Record<string, Entry> = {
   "orders/order-merge-fold.ts::forceConsolidateCustomerImpl": { kind: "order" },
   "orders/orders.service.ts::approveChangeRequestAtStop": { kind: "order" },
   "order-templates/order-templates.service.ts::createOrderFromTemplate": { kind: "order" },
-  "invoices/invoices.service.ts::recomputeOrderFromInvoices": { kind: "order" },
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": { kind: "order" }, // R-1711 PR-1: moved out of invoices.service.ts
   "orders/backorder-marker-writes.ts::writeValues": {
     kind: "exempt",
     reason:
@@ -178,6 +178,30 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "invoicedQty only",
   },
+  "invoices/invoice-line-relink.ts::stampOrderItemLinks": {
+    kind: "exempt",
+    reason:
+      "B1659: writes only InvoiceItem.orderItemId (the provenance link) on existing rows; no qty, price or composition column",
+  },
+  "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": {
+    kind: "exempt",
+    reason:
+      "B1659 PR-B: moves only InvoiceItem.orderItemId (a link to a cancelled line becomes its live pair) on existing rows; no qty, price or composition column",
+  },
+  "legacy-import/post/opening-poster.ts::postCustomerChunk": {
+    kind: "exempt",
+    reason:
+      "IF-3c PR 24a: one product-less 'Balance brought forward' line per opening invoice (no recipe, no components, no order); nothing to compose",
+  },
+  "invoices/update-from-order.ts::write": {
+    kind: "exempt",
+    reason:
+      "B1659 C1: a kept row changes only its link, position and an exempt customer's levy; every new row is built by deps.build (buildInvoiceItemData, which carries the component rows) and a removed row takes its components with it; the order side follows through recomputeOrderFromInvoices, an 'order' writer",
+  },
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": {
+    kind: "exempt",
+    reason: "invoicedQty only",
+  },
   "invoices/invoices.service.ts::adjustInvoicedQtyForInvoice": {
     kind: "exempt",
     reason: "invoicedQty only",
@@ -191,7 +215,8 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "post-issue price adjustment; component prices are frozen per document row (SA-589, I5)",
   },
-  "invoices/invoices.service.ts::setCheckStatus": {
+  // hygiene C1b: moved to invoice-payments.ts (module function; the service keeps a delegate)
+  "invoices/invoice-payments.ts::setCheckStatus": {
     kind: "exempt",
     reason: "NSF fee line, no product",
   },

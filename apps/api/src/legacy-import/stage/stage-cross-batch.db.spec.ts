@@ -77,7 +77,14 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       },
     };
     await expect(
-      h.as(T, () => runnerFor(files, dying).run({ tenantId: T, batchId: first, token: "tok-1" })),
+      h.as(T, () =>
+        runnerFor(files, dying).run({
+          tenantId: T,
+          batchId: first,
+          token: "tok-1",
+          dateOrder: "MDY",
+        }),
+      ),
     ).rejects.toThrow("boom");
     expect(
       (await h.prisma.legacyImportBatch.findFirstOrThrow({ where: { id: first } })).status,
@@ -88,7 +95,9 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
 
     // The retry: a new batch with the same file, run to the end by the real job.
     const retry = await parsingBatch(T, "tok-2", "retry");
-    await h.as(T, () => runnerFor(files).run({ tenantId: T, batchId: retry, token: "tok-2" }));
+    await h.as(T, () =>
+      runnerFor(files).run({ tenantId: T, batchId: retry, token: "tok-2", dateOrder: "MDY" }),
+    );
     expect(await docsIn(retry)).toBe(3);
     const confirmed = await h.as(T, () => batches.confirm(retry));
     expect(confirmed).toMatchObject({ status: "CONFIRMED" });
@@ -103,6 +112,7 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
         tenantId: T,
         batchId: bad,
         token: "tok-3",
+        dateOrder: "MDY",
       }),
     );
     const good = await parsingBatch(T, "tok-4", "good");
@@ -111,6 +121,7 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
         tenantId: T,
         batchId: good,
         token: "tok-4",
+        dateOrder: "MDY",
       }),
     );
     await h.as(T, () => batches.remove(good));
@@ -235,7 +246,9 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
         ),
       )) as any);
     try {
-      await h.as(T, () => runnerFor(files).run({ tenantId: T, batchId, token: "tok-m1b" }));
+      await h.as(T, () =>
+        runnerFor(files).run({ tenantId: T, batchId, token: "tok-m1b", dateOrder: "MDY" }),
+      );
     } finally {
       spy.mockRestore();
     }
@@ -253,24 +266,24 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
   });
 
   describe("IF-3a: a history file meets an opening item", () => {
-    const openItems = (T: string, source: string) =>
+    const openItems = (T: string, source: string, number = "1001") =>
       h.as(T, () =>
         new OpeningItemsService(h.svc, { getEffectiveMode: async () => "on" } as any).upload(
           "acme-user",
           { cutoverDate: "2026-11-30", source: source as any },
           {
             bytes: Buffer.from(
-              "Customer,Number,Date,Due Date,Open Balance\r\nAcme Foods,1001,9/15/2026,10/15/2026,75.00\r\n",
+              `Customer,Number,Date,Due Date,Open Balance\r\nAcme Foods,${number},9/15/2026,10/15/2026,75.00\r\n`,
             ),
             fileName: "acme-open-items.csv",
           },
         ),
       );
-    const history = async (T: string) => {
+    const history = async (T: string, number = "1001") => {
       const batchId = await h.seedBatch(T, { status: "PARSING" });
       const fileId = await h.seedFile(T, batchId);
       const read = await readRows([
-        acmeRow("1001", "Acme Foods", "9/15/2026", "Widget", "15", "5.00", "75.00"),
+        acmeRow(number, "Acme Foods", "9/15/2026", "Widget", "15", "5.00", "75.00"),
       ]);
       await h.as(T, () => writer.stageFile(stageInput({ tenantId: T, batchId, fileId }, read)));
       return batchId;
@@ -318,6 +331,40 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
           expect.stringContaining("already brought in as an open item"),
         ],
       ]);
+    });
+
+    // R-1442 (mac-2) / R-1482: the cross-source match uses PR 2's normalised number on BOTH sides, prefilter included.
+    it("R-1442 history after opening: open item 'INV  7' under another source meets history 'INV 7'", async () => {
+      const T = await h.tenant("oi-space-h");
+      await openItems(T, OTHER_SOURCE, "INV  7");
+      const batchId = await history(T, "INV 7");
+      expect(await docsIn(batchId)).toBe(0);
+      expect((await issueCodes(batchId)).map((i) => i[1])).toEqual(["OPENING_ITEM_MATCH"]);
+    });
+
+    it("R-1442 opening after history: history 'INV  7' meets open item 'INV 7' under another source", async () => {
+      const T = await h.tenant("oi-space-o");
+      await history(T, "INV  7");
+      const view = await openItems(T, OTHER_SOURCE, "INV 7");
+      expect(view.staged).toBe(0);
+      expect((await issueCodes(view.batchId)).map((i) => i[1])).toContain("OPENING_ITEM_MATCH");
+    });
+
+    // R-1442 M1 controls: case alone (no spacing difference) still matches in each direction.
+    it("R-1442 control, history after opening: open item 'INV 7' meets history 'inv 7'", async () => {
+      const T = await h.tenant("oi-case-h");
+      await openItems(T, OTHER_SOURCE, "INV 7");
+      const batchId = await history(T, "inv 7");
+      expect(await docsIn(batchId)).toBe(0);
+      expect((await issueCodes(batchId)).map((i) => i[1])).toEqual(["OPENING_ITEM_MATCH"]);
+    });
+
+    it("R-1442 control, opening after history: history 'INV 7' meets open item 'inv 7'", async () => {
+      const T = await h.tenant("oi-case-o");
+      await history(T, "INV 7");
+      const view = await openItems(T, OTHER_SOURCE, "inv 7");
+      expect(view.staged).toBe(0);
+      expect((await issueCodes(view.batchId)).map((i) => i[1])).toContain("OPENING_ITEM_MATCH");
     });
   });
 });

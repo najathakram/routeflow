@@ -327,6 +327,38 @@ describe("InvoicePdfService.generateAndUpload — hide-original-price setting (T
 
     expect(mockCapturedInvoice.hidePerPiece).toBe(false);
   });
+
+  // W-1485 PR2b/2c: invoice.hideSectionSubtotals rides the template payload from the one layout read.
+  it("passes invoice.hideSectionSubtotals through to the template; unset leaves the subtotals on", async () => {
+    const prisma = createMockPrisma();
+    prisma.invoice.findUnique.mockResolvedValue(baseInvoiceFixture() as any);
+    prisma.tenantConfig.findUnique.mockResolvedValue(TENANT_CONFIG as any);
+    const on = await makeService(prisma, makeStorage(), null, null, {
+      "invoice.hideSectionSubtotals": "true",
+    });
+    await on.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.hideSectionSubtotals).toBe(true);
+
+    const off = await makeService(prisma, makeStorage(), null);
+    await off.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.hideSectionSubtotals).toBe(false);
+  });
+
+  // W-1367 PR-3: invoice.showCategorySummary rides the template payload from the same layout read; absent = off.
+  it("passes invoice.showCategorySummary through to the template; unset leaves it off", async () => {
+    const prisma = createMockPrisma();
+    prisma.invoice.findUnique.mockResolvedValue(baseInvoiceFixture() as any);
+    prisma.tenantConfig.findUnique.mockResolvedValue(TENANT_CONFIG as any);
+    const on = await makeService(prisma, makeStorage(), null, null, {
+      "invoice.showCategorySummary": "true",
+    });
+    await on.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.showCategorySummary).toBe(true);
+
+    const off = await makeService(prisma, makeStorage(), null);
+    await off.generateAndUpload("inv-1");
+    expect(mockCapturedInvoice.showCategorySummary).toBe(false);
+  });
 });
 
 // R6a (T10b): the Paid / Balance Due switches ride the template props from the one layout read.
@@ -445,6 +477,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: true,
         statusBadge: true,
         paidDate: true,
+        paymentFact: true,
       },
       {
         amountPaidRow: false,
@@ -452,6 +485,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: false,
         statusBadge: true,
         paidDate: false,
+        paymentFact: false,
       },
       {
         amountPaidRow: true,
@@ -459,6 +493,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: true,
         statusBadge: true,
         paidDate: true,
+        paymentFact: true,
       },
       {
         amountPaidRow: false,
@@ -466,6 +501,7 @@ describe("InvoicePdfService.generateAndUpload - Paid / Balance Due switches (R6a
         paymentHistory: false,
         statusBadge: true,
         paidDate: false,
+        paymentFact: false,
       },
     ]);
   });
@@ -716,5 +752,41 @@ describe("InvoicePdfService.generateAndUpload — tenant scope (REG-B188)", () =
     expect(scopedFind).toHaveBeenCalledTimes(1);
     expect(rootFind).not.toHaveBeenCalled();
     expect(storage.upload).not.toHaveBeenCalled();
+  });
+});
+
+describe("InvoicePdfService.generateAndUpload - section totals guard (W-1485)", () => {
+  const item = (id: string, subtotal: number, productCategoryLabel: string | null) => ({
+    ...baseInvoiceFixture().items[0],
+    id,
+    subtotal,
+    productCategoryLabel,
+  });
+  const grouped = (subtotal: number, lineGrouping: string | null = "category") =>
+    baseInvoiceFixture({
+      lineGrouping,
+      subtotal,
+      total: subtotal,
+      items: [item("i1", 10, "Snacks"), item("i2", 5, null)],
+    });
+
+  async function warnsFor(inv: any) {
+    const prisma = createMockPrisma();
+    prisma.invoice.findUnique.mockResolvedValue(inv as any);
+    prisma.tenantConfig.findUnique.mockResolvedValue(TENANT_CONFIG as any);
+    const service = await makeService(prisma, makeStorage(), null);
+    const warn = jest.spyOn((service as any).logger, "warn").mockImplementation(() => undefined);
+    await service.generateAndUpload("inv-1");
+    return warn.mock.calls.filter(([m]) => String(m).includes("section totals"));
+  }
+
+  it("logs exactly one warning when the sections do not add up to the stored subtotal", async () => {
+    expect(await warnsFor(grouped(16))).toHaveLength(1);
+    expect(await warnsFor(grouped(15.01))).toHaveLength(1); // one cent
+  });
+
+  it("logs nothing when they reconcile or the invoice is not grouped", async () => {
+    expect(await warnsFor(grouped(15))).toHaveLength(0);
+    expect(await warnsFor(grouped(16, null))).toHaveLength(0);
   });
 });

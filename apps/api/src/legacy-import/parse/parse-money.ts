@@ -71,6 +71,18 @@ export function parseMoney(raw: string, limit: number = MONEY_TOTAL_LIMIT): Numb
 }
 
 /**
+ * A unit-price cell: same grammar, up to 4 decimals (the Decimal(12,4) the staged line stores), read exactly. A fifth
+ * decimal is refused, never rounded. Only the Total column stays at whole cents.
+ */
+export const UNIT_PRICE_DECIMALS = 4;
+export function parseUnitPrice(raw: string): NumberParse {
+  const r = parseStrict(raw, UNIT_PRICE_DECIMALS);
+  if (r.ok && Math.abs(r.value) >= MONEY_UNIT_PRICE_LIMIT)
+    return { ok: false, reason: "OUT_OF_RANGE" };
+  return r;
+}
+
+/**
  * A quantity cell: same grammar, up to 3 decimals (the Decimal(14,3) the staged line stores), negative allowed. A finer
  * quantity is refused, never rounded by the database, so what is hashed is what is stored (R-402 m4).
  */

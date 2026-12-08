@@ -409,6 +409,23 @@ export function ownRetailTierBlanks(input: {
 }
 
 /**
+ * `ownRetailTierBlanks` with its two reads (the family's ladder, the variant's), for update() inside its transaction
+ * and for the products-import preview outside one (B1580): one source for which tiers a variant's Retail takes along.
+ */
+export async function ownRetailTierMoves(
+  db: Pick<CatalogTx, "product" | "productTierUnit">,
+  input: { tenantId: string; id: string; familyId: string; dto: PriceColumns; flagged: boolean },
+): Promise<Partial<Record<FamilyPriceColumn, string>>> {
+  const { tenantId, id, familyId, dto, flagged } = input;
+  const family = await db.product.findFirst({
+    where: { id: familyId, tenantId },
+    select: LADDER_SELECT,
+  });
+  const [self] = await loadVariantLadders(db, { tenantId, familyId, ids: [id] });
+  return family && self ? ownRetailTierBlanks({ family, variant: self, dto, flagged }) : {};
+}
+
+/**
  * Copy the family's five columns onto every recipe product without `familyPriceOverride`, inside the caller's
  * transaction. Variants are never written here (SA-1082 A-1). Every many-write carries the tenant id and the recipe ids
  * in its where (an undefined where-key would widen it), so empty ids are refused before any query. One audit row names

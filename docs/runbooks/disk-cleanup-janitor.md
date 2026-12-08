@@ -69,6 +69,19 @@ every tree); HEAD or the index moved in the last 24 hours (the janitor's one idl
 `RECENT_ACTIVITY_HOURS`) or is unknown; any `node_modules` path cannot be read; or the rename probe
 finds it in use. One failed tree is reported and the next still runs; the exit code is 1 if any failed.
 
+### Build and test output (`--caches`, `--nightly`)
+
+`node scripts/janitor.mjs --caches [--paths <file>] [--sizes] [--log <file>] [--apply]` runs the `--modules-only` engine (same refusals, same 24 h idle rule, same rename probe) over every session tree under the wt root, or the listed ones, and clears `apps/*/.next`, `apps/*/dist`, `packages/*/dist`, `apps/web/test-results`, `apps/web/playwright-report`, `coverage` and `.turbo`. A link or junction is never followed, a directory holding a tracked file is skipped, and the main checkout is never touched. Without `--apply` it only reports; `--log` appends one tab-separated line (time, `would-clear`, `clear` or `fail`, path, bytes; report mode writes `-` for bytes unless `--sizes`; an unwritable log is one warning, never an abort) per directory. `--nightly [--log <file>] [--apply]` is `--caches` then `--modules-only` over the same idle trees (a stopped caches phase stops the run before the node_modules phase), ending with one `nightly: free space X GB before, Y GB after` line.
+
+### The desk's prune queue (`--from-queue <file>`, job `tree-prune`)
+
+Owner boxes 3 and 4 of 2026-12-02 (hygiene program step 9, B2). After each CONFIRMED squash the merge desk appends one line to `~/.routeflow/fleet/prune-queue.jsonl`: `machine`, `pr`, `headRef`, `headSha`, `mergeCommit`, `at`. The 15-minute job `tree-prune` (`scripts/fleet/prune-queue.mjs run`) hands the file to `janitor --from-queue`.
+
+- An entry becomes a `--paths` entry only when the tree on that branch (or the tree at the entry's `path`) is on this machine, the branch is the queued `headRef`, and its HEAD is the PR head or an ancestor of it. A tree one commit ahead, a branch that differs, an unregistered path, a malformed line or a protected branch is REFUSED and printed; another machine's entry and one older than 14 days are skipped; a branch with no tree left is "gone". Then the whole `--paths` pipeline runs, so merged, clean, idle, pushed, no process and no junction are checked again at apply time. Those checks are the authority; the queue is only a list.
+- Report-only for the first 24 h: the clock starts at the first entry (`prune-queue.start`) and never moves. After that the job passes `--apply`. An unreadable or future clock stays report-only.
+- A branch is never deleted. The last job result is in `~/.routeflow/fleet/tree-prune.json`. To stop it, remove the job from `scripts/fleet/jobs.json`.
+- Session start folders (owner box 4) join this queue when the session-tree script lands; nothing here handles them yet.
+
 ### The rename probe
 
 Windows has no per-process working-directory API, so a shell or `node dist/main.js` started from inside

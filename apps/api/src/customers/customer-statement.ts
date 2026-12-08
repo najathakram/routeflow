@@ -406,9 +406,12 @@ export async function buildOperatorStatement(
 
   const overdue = statementOverdueAmount(openInvoicesWithPaid, statementZone);
 
-  // SA-1208 D7: the staff tiles stay two (notes, advances); both come from available-credit.ts, never recomputed.
+  // SA-1208 D7: notes and advances come from available-credit.ts, never recomputed. W-1473 C5 (R-948, supersedes
+  // "the staff tiles stay two"): the staff tile also shows advances split by origin; staff-only, buyer view strips it.
   const availableCredit = walletCredit.notes;
   const advanceBalance = walletCredit.advances;
+  const { advancesFromOverpayment, advancesPrepaid, frozenByBouncedCheck } = walletCredit;
+  const { noteReturnCredit, noteOtherAdjustments } = walletCredit; // W-1473 PR-A: staff-only note split
   // SA-1214: the buyer route shows the TOTAL and a list that sums to it, both from this one read (buyer-statement-view.ts).
   const creditTotal = walletCredit.total;
   const creditItemsTruncated = walletCredit.items.length > BUYER_CREDIT_ITEMS_CAP;
@@ -484,6 +487,11 @@ export async function buildOperatorStatement(
     overdueAmount: overdue,
     availableCredit,
     advanceBalance,
+    noteReturnCredit,
+    noteOtherAdjustments,
+    advancesFromOverpayment,
+    advancesPrepaid,
+    frozenByBouncedCheck,
     creditTotal,
     creditItems,
     creditItemsTruncated,

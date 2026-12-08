@@ -46,7 +46,11 @@ describe("MigrationService", () => {
         invoiceNumber: "INV-1",
       });
       await service.stageRecords("j1", [
-        { entityType: "PRODUCT", externalId: "item_1", payload: { name: "X" } },
+        {
+          entityType: "PRODUCT",
+          externalId: "item_1",
+          payload: { name: "X", pricePerUnit: "1.00" },
+        },
         {
           entityType: "INVOICE",
           externalId: "inv_1",
@@ -73,7 +77,11 @@ describe("MigrationService", () => {
       });
       await service.stageRecords("j1", [
         { entityType: "PRODUCT", externalId: "item_1", payload: { name: "=HYPERLINK(1)" } },
-        { entityType: "PRODUCT", externalId: "item_2", payload: { name: "Fine" } },
+        {
+          entityType: "PRODUCT",
+          externalId: "item_2",
+          payload: { name: "Fine", pricePerUnit: "1.00" },
+        },
       ]);
       const rows = prisma.migrationStagingRecord.create.mock.calls.map((c) => c[0].data);
       expect(rows[0]).toMatchObject({ status: "SKIPPED", flags: ["unsafe-name"] });
@@ -92,12 +100,12 @@ describe("MigrationService", () => {
         {
           entityType: "PRODUCT",
           externalId: "item_1",
-          payload: { name: "Fine", category: "=HYPERLINK(1)" },
+          payload: { name: "Fine", pricePerUnit: "1.00", category: "=HYPERLINK(1)" },
         },
         {
           entityType: "PRODUCT",
           externalId: "item_2",
-          payload: { name: "Fine too", category: "Drinks" },
+          payload: { name: "Fine too", pricePerUnit: "1.00", category: "Drinks" },
         },
       ]);
       const rows = prisma.migrationStagingRecord.create.mock.calls.map((c) => c[0].data);

@@ -56,6 +56,16 @@ jest.mock("@/lib/api/invoices", () => {
   };
 });
 
+// IF-8b: the CC list read answers at once with no list, so the send is not held for it (R-1766)
+jest.mock("@/lib/api/invoice-cc", () => ({
+  ...jest.requireActual("@/lib/api/invoice-cc"),
+  useInvoiceCc: () => ({
+    data: { recipients: [], automaticSends: false },
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
+}));
 jest.mock("@/lib/api/tracked-categories", () => ({
   useTrackedCategories: () => ({ data: [] }),
 }));

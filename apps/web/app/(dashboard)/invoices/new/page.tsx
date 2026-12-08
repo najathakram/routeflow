@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useBarHeight } from "./use-bar-height";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -14,9 +13,6 @@ import {
   Eye,
   ChevronRight,
   Download,
-  FileText,
-  ShoppingCart,
-  Receipt,
   Check,
 } from "lucide-react";
 import { Button, Card, Input, useToast, cn, badgeStatusLabel } from "@routeflow/ui/web";
@@ -62,8 +58,13 @@ import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
-import type { UnknownSale } from "@routeflow/types/sale-attempt";
+import {
+  invoiceCreateKeyCopy,
+  isInvoiceCreateKeyReused,
+  type UnknownSale,
+} from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
+import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { displayProductName } from "@/lib/product-display";
@@ -80,6 +81,11 @@ import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-l
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
+import {
+  InvoiceBasisChooser,
+  useInvoiceStartBasis,
+  type InvoiceBasis,
+} from "./_components/InvoiceBasisChooser";
 import { dateIfNotToday } from "@/lib/counter-order-date";
 import { CounterDateChip } from "../../orders/_components/CounterDateChip";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
@@ -96,12 +102,15 @@ import {
   pendingScanDecision,
   pillLabel,
   plural,
+  saleTotals,
   taxRowLabel,
   unitWords,
   type CustomerLayerUnit,
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
+import { adjustmentWire, buildSaleDto } from "@/lib/sale-dto";
+import { saleLinesOf } from "@/lib/sale-lines";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
@@ -144,7 +153,9 @@ import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
+import { useDefaultDeposit } from "./use-default-deposit";
 import { checkDraftReferences } from "./invoice-draft-restore";
+import { useClearableText } from "@/lib/use-clearable-text";
 import {
   DRAFT_CANCELLED_COPY,
   InvoiceDraftBanner,
@@ -529,75 +540,6 @@ function lineTotal(item: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(item));
 }
 
-// ─── Basis chooser ────────────────────────────────────────────────────────────
-// Every invoice should sit on top of an order. The chooser makes the operator
-// pick the basis up front so an order always exists (except the explicit "other
-// charge" exception).
-
-function InvoiceBasisChooser({
-  onPick,
-}: {
-  onPick: (basis: "existing" | "newSale" | "standalone") => void;
-}) {
-  const options = [
-    {
-      key: "existing" as const,
-      icon: FileText,
-      title: "Bill an existing order",
-      desc: "Pick an order you already took for this customer.",
-    },
-    {
-      key: "newSale" as const,
-      icon: ShoppingCart,
-      title: "New sale",
-      desc: "Add products now — delivered today, or billed before delivery.",
-    },
-  ];
-  return (
-    <div className="pb-24">
-      <div className="mx-auto max-w-2xl space-y-5 p-6">
-        <Link
-          href="/invoices"
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" /> Invoices
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold text-navy">Create an invoice</h1>
-          <p className="mt-1 text-sm text-navy/70">What is this invoice for?</p>
-        </div>
-        <div className="space-y-3">
-          {options.map((o) => (
-            <button
-              key={o.key}
-              type="button"
-              onClick={() => onPick(o.key)}
-              className="flex w-full items-center gap-4 rounded-xl border border-surface-border bg-white p-4 text-left transition-colors hover:border-brand-400 hover:bg-brand-50/40"
-            >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
-                <o.icon className="h-5 w-5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-navy">{o.title}</span>
-                <span className="block text-sm text-navy/70">{o.desc}</span>
-              </span>
-              <ChevronRight className="h-5 w-5 shrink-0 text-navy/40" />
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => onPick("standalone")}
-          className="flex items-center gap-2 pt-1 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <Receipt className="h-4 w-4" />
-          Other charge (a fee or correction with no order)
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // ─── Bill an existing order ─────────────────────────────────────────────────────
 
 function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
@@ -606,6 +548,7 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
   const [customer, setCustomer] = React.useState<Customer | null>(null);
   const { orders, isLoading } = useUninvoicedOrders(customer?.id);
   const createFromOrder = useCreateInvoiceFromOrder();
+  const licenseGuard = useInvoiceLicenseGuard(customer); // no form lines here, so no Remove exit
   const [splitOrder, setSplitOrder] = React.useState<{
     id: string;
     orderNumber: string | null;
@@ -623,19 +566,7 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
         router.push(`/invoices/${inv.id}`);
       },
       onError: (err: any) => {
-        // The invoice-time license backstop blocks a regulated line with an
-        // unverified/expired license. This page has no inline guard, so point the
-        // operator to the order where they can capture the license / override.
-        const data = err?.response?.data;
-        if (err?.response?.status === 409 && data?.code === "REGULATED_AUTH_REQUIRED") {
-          toast({
-            title: "License required for a regulated line",
-            description:
-              "Open the order to capture the customer's license or record a responsibility override, then invoice it.",
-            variant: "error",
-          });
-          return;
-        }
+        if (licenseGuard.handle(err, () => billWhole(orderId), orderId)) return; // C-1: the License modal, ORDER scope
         toast({ title: "Could not create the invoice", variant: "error" });
       },
     });
@@ -717,6 +648,7 @@ function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
           }}
         />
       )}
+      {licenseGuard.dialog}
     </div>
   );
 }
@@ -824,7 +756,8 @@ export default function NewInvoicePage() {
   } | null>(null);
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
-  const [basis, setBasis] = React.useState<"existing" | "newSale" | "standalone" | null>(null);
+  const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
   const [deliveredNow, setDeliveredNow] = React.useState(true);
@@ -901,6 +834,9 @@ export default function NewInvoicePage() {
   // date then wins over the tenant-default seed and over an issue-date change.
   const dueDateEditedRef = React.useRef(false);
   const [items, setItems] = React.useState<LineItemState[]>([createEmptyItem()]);
+  const licenseGuard = useInvoiceLicenseGuard(customer, (ids) =>
+    setItems((p) => removeBlockedLines(p, ids, categoryOfPicked, createEmptyItem)),
+  );
   // Live cost/margin — the negotiation floor (pos-cost-roles-spec §1).
   const { data: marginConfig } = useMarginConfig();
   const [floorAcked, setFloorAcked] = React.useState<Set<string>>(new Set());
@@ -912,13 +848,8 @@ export default function NewInvoicePage() {
     rowRefs.current.get(scrollToKey)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     setScrollToKey(null);
   }, [scrollToKey, items]);
-  const [notes, setNotes] = React.useState("");
-  const [termsText, setTermsText] = React.useState("");
-  // Deposit schedule — deliberately minimal (Tier 1), standalone invoices only:
-  // CreateSaleDto has no deposit fields, so this never applies to a "new sale".
-  const [depositOpen, setDepositOpen] = React.useState(false);
-  const [depositPercent, setDepositPercent] = React.useState<number | null>(null);
-  const [depositDueDate, setDepositDueDate] = React.useState("");
+  const [notes, setNotes, notesWire] = useClearableText(); // B1579
+  const [termsText, setTermsText, termsWire] = useClearableText();
   const [adjustment, setAdjustment] = React.useState(0);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [showAvgCost, setShowAvgCost] = React.useState(false);
@@ -1004,6 +935,19 @@ export default function NewInvoicePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer]);
 
+  // Deposit schedule (Tier 1) with the C-3 default prefill: use-default-deposit.ts.
+  const {
+    depositOpen,
+    depositPercent,
+    depositDueDate,
+    setDepositOpen,
+    setDepositPercent,
+    setDepositDueDate,
+    removeDeposit,
+    restoreDeposit,
+    depositPayload,
+  } = useDefaultDeposit(customer, invoiceSettings?.depositDefaultPercent, issueDate);
+
   const customerPricesQuery = useCustomerPrices(customer?.id);
   const { data: customerPricesData } = customerPricesQuery;
   // Per-product PRICE resolved from the CustomerPrice TIER override through
@@ -1058,6 +1002,7 @@ export default function NewInvoicePage() {
   const saveBlocked = priceBlocked || termsInvalid;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
+  const categoryOfPicked = (id: string) => pickedProducts.current.get(id)?.trackedCategoryId;
   // A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
   // prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
   React.useEffect(() => {
@@ -1313,9 +1258,7 @@ export default function NewInvoicePage() {
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
-      setDepositOpen(s.depositOpen);
-      setDepositPercent(s.depositPercent);
-      setDepositDueDate(s.depositDueDate);
+      restoreDeposit(s, !!s.customer);
       setAdjustment(s.adjustment);
       setItems(
         s.lines.length
@@ -1399,12 +1342,40 @@ export default function NewInvoicePage() {
 
   // The builder's "Adjustment" is signed: negative is an invoice discount, positive a surcharge
   // (the same mapping the submit handlers send). All footer money is rounded once, in pricing.
-  const { subtotal, tax, total } = invoiceFooterTotals(items.map(toTotalsLine), {
-    discount: adjustment < 0 ? Math.abs(adjustment) : 0,
-    shipping: adjustment > 0 ? adjustment : 0,
-    taxRate,
-    discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
-  });
+  // W-1755: a New sale is an order, so its footer prices the body it will POST (`buildSaleDto`), by the server's own
+  // formula (`saleTotals`): no line discount or per-line tax, every line taxed unless the customer is exempt.
+  const saleBasis = basis === "newSale";
+  const shownLineTotal = (it: LineItemState) =>
+    computeInvoiceLineTotal(toTotalsLine(saleBasis ? { ...it, discount: 0 } : it));
+  const saleBody = saleBasis ? saleBodyOf(items, false) : null;
+  // The invoice basis previews the rounded values its POST sends; `adjustmentWire` owns the sign rule.
+  const footerWire = adjustmentWire(adjustment);
+  const { subtotal, tax, total } = saleBody
+    ? saleTotals(
+        // W-858: the one cart-line mapping; no categories, so no levy preview (regulated category tax is out of scope).
+        saleLinesOf(
+          soldLinesOf(items).map((it) => ({
+            unitPrice: Number(it.unitPrice),
+            qty: Number(it.qty),
+            boxes: it.boxes ?? null,
+            pieces: it.pieces ?? null,
+            unitsPerBox: it.unitsPerBox ?? null,
+          })),
+        ),
+        {
+          taxRate,
+          isTaxExempt: customer?.isTaxExempt === true,
+          discount: saleBody.discountAmount,
+          shipping: saleBody.shippingFee,
+          discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new order is stamped 'now'
+        },
+      )
+    : invoiceFooterTotals(items.map(toTotalsLine), {
+        discount: footerWire.discountAmount ?? 0,
+        shipping: footerWire.shippingFee ?? 0,
+        taxRate,
+        discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
+      });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const totalQty = items.reduce(
     (s, it) =>
@@ -1749,6 +1720,7 @@ export default function NewInvoicePage() {
   // ── Submit ──────────────────────────────────────────────────────────────────
 
   function buildInvoiceDto(sendNow: boolean, lines: LineItemState[] = items) {
+    const wire = adjustmentWire(adjustment);
     return {
       customerId: customer!.id,
       dueDate: dueDate || undefined,
@@ -1765,7 +1737,7 @@ export default function NewInvoicePage() {
       // dropdown value here was overwriting tenant defaults with "Net 30",
       // making the configured Terms & Conditions invisible on every new
       // invoice. The dropdown's effect is preserved via dueDate above.
-      terms: termsText.trim() || undefined,
+      terms: termsWire(),
       // The structured "Net 30"-style label — distinct from `terms` above.
       // Always agrees with the dueDate above: picking a term derives the date,
       // and hand-typing a date clears the term, so the two can never disagree.
@@ -1788,19 +1760,17 @@ export default function NewInvoicePage() {
           ? { overrideReason: it.overrideReason.trim() }
           : {}),
       })),
-      notes: notes.trim() || undefined,
+      notes: notesWire(),
       referenceNumber: reference.trim() || undefined,
       subject: subject.trim() || undefined,
       // Map adjustment to discount (negative = reduce price) or shippingFee (positive = surcharge)
-      ...(adjustment < 0 ? { discount: Math.abs(adjustment) } : {}),
-      ...(adjustment > 0 ? { shippingFee: adjustment } : {}),
+      ...(wire.discountAmount !== undefined ? { discount: wire.discountAmount } : {}),
+      ...(wire.shippingFee !== undefined ? { shippingFee: wire.shippingFee } : {}),
       // Deposit is deliberately all-or-nothing here: a percent with no due date
       // (or vice versa) isn't a usable schedule, so validate() already blocks
       // submit on that combination — this mirrors the same completeness check
       // rather than silently sending a half-set deposit.
-      ...(depositOpen && depositPercent != null && depositPercent > 0 && depositDueDate
-        ? { depositPercent, depositDueDate }
-        : {}),
+      ...depositPayload(),
       ...(sendNow ? { send: true } : {}),
     };
   }
@@ -1855,10 +1825,14 @@ export default function NewInvoicePage() {
       }
     } catch (err) {
       if (rw.handle(err, () => handlePreview(lines))) return; // row 510
+      if (licenseGuard.handle(err, () => handlePreview(lines))) return; // C-1: the draft save
       toast({
         title: "Couldn't build preview",
         description:
-          staleCopy(err) ?? unitRefusal(err, lines) ?? "Check your inputs and try again.",
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          "Check your inputs and try again.",
         variant: "error",
       });
     } finally {
@@ -1899,9 +1873,14 @@ export default function NewInvoicePage() {
       toast({ title: "Invoice downloaded", variant: "success" });
     } catch (err) {
       if (rw.handle(err, () => handleDownload(lines))) return; // row 510
+      if (licenseGuard.handle(err, () => handleDownload(lines))) return; // C-1
       toast({
         title: "Couldn't generate PDF",
-        description: staleCopy(err) ?? unitRefusal(err, lines) ?? "Please try again.",
+        description:
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          "Please try again.",
         variant: "error",
       });
     } finally {
@@ -1929,6 +1908,45 @@ export default function NewInvoicePage() {
     }
   }
 
+  /** The lines a New sale sells: real products with a quantity (an order needs products). */
+  function soldLinesOf(lines: LineItemState[]): LineItemState[] {
+    return lines.filter((it) => it.productId && Number(it.qty) > 0);
+  }
+
+  /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
+  function saleBodyOf(lines: LineItemState[], send: boolean) {
+    // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
+    // server uses it as deliveredAt, so an untouched date must stay unsent to keep
+    // deliveredAt at the full current timestamp rather than midnight UTC.
+    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
+    return buildSaleDto({
+      customerId: customer?.id ?? "",
+      items: soldLinesOf(lines).map((it) => ({
+        productId: it.productId as string,
+        qty: Number(it.qty),
+        // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
+        // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
+        ...saleUnitPriceField(it),
+        ...unitPayload(it),
+        ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
+          ? { overrideReason: it.overrideReason.trim() }
+          : {}),
+        // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
+        // item state for upb<=1, but a read site should never trust a single write-side guard.
+        ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
+      })),
+      adjustment,
+      deliveredNow,
+      deliveredOn: deliveredOn || undefined,
+      notes: notesWire(),
+      orderDate: backdatedTo,
+      dueDate: (terms || dueDateEditedRef.current) && dueDate ? dueDate : undefined,
+      terms: termsWire(),
+      paymentTermsLabel: terms || undefined,
+      send,
+    });
+  }
+
   /**
    * "New sale" submit — creates an order AND its invoice (POST /orders/sell) so the
    * invoice is always tied to an order. deliveredNow=true issues it immediately (van sale);
@@ -1936,32 +1954,17 @@ export default function NewInvoicePage() {
    */
   function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
     if (saleLocked || priceBlocked) return;
-    const saleLines = lines.filter((it) => it.productId && Number(it.qty) > 0);
+    const saleLines = soldLinesOf(lines);
     // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
     const needsReason = saleLines.find(saleLineNeedsReason);
     if (needsReason) {
       toast({ title: reasonRequiredMessage(needsReason.description), variant: "error" });
       return;
     }
-    // A sale must be made of real products (an order needs products).
-    const saleItems = saleLines.map((it) => ({
-      productId: it.productId as string,
-      qty: Number(it.qty),
-      // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
-      // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
-      ...saleUnitPriceField(it),
-      ...unitPayload(it),
-      ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
-        ? { overrideReason: it.overrideReason.trim() }
-        : {}),
-      // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
-      // item state for upb<=1, but a read site should never trust a single write-side guard.
-      ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
-    }));
 
     const errs: Record<string, string> = {};
     if (!customer) errs.customer = "Please select a customer.";
-    if (saleItems.length === 0)
+    if (saleLines.length === 0)
       errs.items =
         "Add at least one product. (For a fee or charge with no products, go back and choose “Other charge”.)";
     if (Object.keys(errs).length > 0) {
@@ -1970,33 +1973,7 @@ export default function NewInvoicePage() {
       return;
     }
 
-    // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
-    // server uses it as deliveredAt, so an untouched date must stay unsent to keep
-    // deliveredAt at the full current timestamp rather than midnight UTC.
-    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
-
-    const saleDto = {
-      customerId: customer!.id,
-      items: saleItems,
-      deliveredNow,
-      // The delivery-date picker: replaces deliveredNow's binary on the server
-      // (deliveredNow above is still sent for backward compat with older callers).
-      ...(deliveredOn ? { deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
-      notes: notes.trim() || undefined,
-      ...(adjustment < 0 ? { discountAmount: Math.abs(adjustment) } : {}),
-      ...(backdatedTo ? { orderDate: backdatedTo } : {}),
-      // Only post a due date some term actually produced: the operator's
-      // pick, their hand-typed date, or the tenant default once it seeded.
-      // Otherwise this page's provisional +30 would override the server's
-      // resolveDefaultTerms() with a date nobody chose.
-      ...((terms || dueDateEditedRef.current) && dueDate ? { dueDate } : {}),
-      ...(termsText.trim() ? { terms: termsText.trim() } : {}),
-      // Structured "Net 30"-style label — orders.ts's CreateSaleDto isn't
-      // part of this package's file set, so the API-supported field is sent
-      // via a local cast rather than widening that shared type here.
-      ...(terms ? { paymentTermsLabel: terms } : {}),
-      send,
-    } as CreateSaleDto & { paymentTermsLabel?: string };
+    const saleDto = saleBodyOf(lines, send);
     lastSaleRef.current = { saleDto, saleLines, send };
     postSale(saleDto, saleLines, send);
   }
@@ -2086,6 +2063,7 @@ export default function NewInvoicePage() {
           },
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
+            if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
             toast({
               title: "Failed to save invoice",
               description:
@@ -2116,6 +2094,7 @@ export default function NewInvoicePage() {
       },
       onError: (err: unknown) => {
         if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
+        if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
         // Row 466: the draft was committed and only the send failed. Open it; never offer a
         // second create (a retry here would duplicate the invoice).
         const keptId = keptDraftInvoiceId(err);
@@ -2124,6 +2103,18 @@ export default function NewInvoicePage() {
           draft.clear();
           toast({ ...keptDraftToast(err), variant: "warning" }); // C-2: names a credit refusal
           router.push(`/invoices/${keptId}`);
+          return;
+        }
+        // IF-1a R-633d2: the create key's outcome is fixed copy. The 409 means the key's first invoice WAS saved, so
+        // never "try again" (that creates a second one); the 410 means that invoice was voided or deleted.
+        const keyCopy = invoiceCreateKeyCopy(err);
+        if (keyCopy) {
+          const saved = isInvoiceCreateKeyReused(err);
+          toast({
+            title: saved ? "Invoice already saved" : "Failed to create invoice",
+            description: keyCopy,
+            variant: saved ? "warning" : "error",
+          });
           return;
         }
         toast({
@@ -2138,12 +2129,20 @@ export default function NewInvoicePage() {
     });
   }
 
+  // W-1755: a sale line has no discount or per-line tax, so choosing New sale clears whatever an earlier
+  // "Other charge" pass left on the lines; hidden state can never reach a sale request.
+  function pickBasis(next: InvoiceBasis) {
+    if (next === "newSale")
+      setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
+    setBasis(next);
+  }
+
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
   if (basis === null)
     return (
       <>
         <div className="mx-auto max-w-2xl px-6 pt-6">{draftBanner}</div>
-        <InvoiceBasisChooser onPick={setBasis} />
+        <InvoiceBasisChooser onPick={pickBasis} />
       </>
     );
   if (basis === "existing") return <ExistingOrderInvoiceFlow onBack={() => setBasis(null)} />;
@@ -2184,13 +2183,13 @@ export default function NewInvoicePage() {
         )}
       >
         {draftBanner}
-        {/* Back to the basis chooser */}
+        {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         <button
           onClick={() => setBasis(null)}
           className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
-          Change
+          {saleStart && isSale ? "Bill an existing order / Other charge" : "Change"}
         </button>
 
         <h1 className="text-2xl font-bold text-navy">{isSale ? "New sale" : "Other charge"}</h1>
@@ -2411,7 +2410,7 @@ export default function NewInvoicePage() {
                             min={0.01}
                             max={99.99}
                             value={depositPercent}
-                            onChange={(v) => setDepositPercent(v)}
+                            onChange={setDepositPercent}
                             className={cn(
                               "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                               errors.depositPercent ? "border-danger" : "border-surface-border",
@@ -2441,11 +2440,7 @@ export default function NewInvoicePage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setDepositOpen(false);
-                          setDepositPercent(null);
-                          setDepositDueDate("");
-                        }}
+                        onClick={removeDeposit}
                         className="text-xs font-medium text-navy/50 hover:text-danger transition-colors"
                       >
                         Remove deposit
@@ -2625,9 +2620,10 @@ export default function NewInvoicePage() {
                   <span>Item details</span>
                   <span className="text-right">Qty</span>
                   <span className="text-right">Rate</span>
-                  <span className="text-right">Discount</span>
+                  {/* C-7: a sale line carries no discount or tax choice; the slots stay so columns align. */}
+                  {isSale ? <span /> : <span className="text-right">Discount</span>}
                   {showAvgCost && <span className="text-right text-navy/70">Avg. cost</span>}
-                  <span className="text-center">Tax</span>
+                  {isSale ? <span /> : <span className="text-center">Tax</span>}
                   <span />
                 </div>
 
@@ -2942,18 +2938,22 @@ export default function NewInvoicePage() {
                       )}
                     </div>
 
-                    {/* Discount */}
-                    <div className="max-md:col-span-2 md:contents">
-                      <span className={MOBILE_FIELD_LABEL}>Discount</span>
-                      <MoneyInput
-                        aria-label="Line discount"
-                        min={0}
-                        placeholder="0.00"
-                        value={item.discount || null}
-                        onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
-                        className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
-                      />
-                    </div>
+                    {/* Discount (not on a sale line, C-7) */}
+                    {isSale ? (
+                      <span className="max-md:hidden" />
+                    ) : (
+                      <div className="max-md:col-span-2 md:contents">
+                        <span className={MOBILE_FIELD_LABEL}>Discount</span>
+                        <MoneyInput
+                          aria-label="Line discount"
+                          min={0}
+                          placeholder="0.00"
+                          value={item.discount || null}
+                          onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
+                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
+                        />
+                      </div>
+                    )}
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
@@ -2965,16 +2965,20 @@ export default function NewInvoicePage() {
                       </div>
                     )}
 
-                    {/* Taxable checkbox */}
-                    <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2">
-                      <input
-                        type="checkbox"
-                        checked={item.taxable}
-                        onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
-                        className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
-                      />
-                      <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
-                    </label>
+                    {/* Taxable checkbox (not on a sale line: the server taxes it, C-7) */}
+                    {isSale ? (
+                      <span className="max-md:hidden" />
+                    ) : (
+                      <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2">
+                        <input
+                          type="checkbox"
+                          checked={item.taxable}
+                          onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
+                          className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
+                        />
+                        <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
+                      </label>
+                    )}
 
                     {/* Remove */}
                     <button
@@ -2992,7 +2996,7 @@ export default function NewInvoicePage() {
                       className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
-                      {fmt(lineTotal(item))}
+                      {fmt(shownLineTotal(item))}
                     </div>
                   </div>
                 ))}
@@ -3012,7 +3016,7 @@ export default function NewInvoicePage() {
                     <span />
                     <span />
                     <span className="col-span-1 text-right text-xs font-medium text-navy/70">
-                      = {fmt(lineTotal(item))}
+                      = {fmt(shownLineTotal(item))}
                     </span>
                     {showAvgCost && <span />}
                     <span />
@@ -3194,7 +3198,7 @@ export default function NewInvoicePage() {
                   loading={createSale.isPending}
                   disabled={createSale.isPending || saleLocked || priceBlocked}
                 >
-                  Create sale &amp; invoice
+                  {saleStart ? "Create invoice" : "Create sale & invoice"}
                 </WriteButton>
               ) : (
                 // Deliver later → only create the draft. It mirrors the order and
@@ -3333,6 +3337,7 @@ export default function NewInvoicePage() {
         </div>
       ) : null}
       {rw.dialog}
+      {licenseGuard.dialog}
     </div>
   );
 }

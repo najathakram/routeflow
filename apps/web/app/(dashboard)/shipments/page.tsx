@@ -23,7 +23,7 @@ export default function ShipmentsPage() {
   }, [setTitle]);
 
   const [search, setSearch, debouncedSearch] = useUrlSearch();
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [limit, setLimit] = React.useState(20);
 
   // `shipped: true` returns only invoices that carry a tracking number; the

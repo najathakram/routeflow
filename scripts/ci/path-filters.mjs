@@ -33,6 +33,14 @@ export const TEST_SETS = {
       evidence: "'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs'",
       tests: ["scripts/fleet/*.test.mjs", "scripts/ci/*.test.mjs"],
     },
+    {
+      evidence: "'scripts/beta/*.test.mjs'",
+      tests: ["scripts/beta/*.test.mjs"],
+    },
+    {
+      evidence: "'.claude/hooks/*.test.mjs')",
+      tests: [".claude/hooks/*.test.mjs"],
+    },
   ],
   "light-check.yml": [
     {
@@ -102,6 +110,9 @@ const lits = (s) => [...s.matchAll(LIT)].map((m) => m[1] ?? m[2]);
 const TOP =
   /^(?:\.claude|\.github|\.husky|scripts|apps|packages|tools|docs)\/|^(?:package\.json|package-lock\.json|turbo\.json|\.gitignore|\.gitattributes|\.npmrc)$/;
 
+// An installed package (node_modules) is never a change a PR makes, so a read of it cannot start a workflow.
+const isInstalled = (rel) => rel.split("/").includes("node_modules");
+
 /** Repo-relative paths a test file reads (see the header). `exists(rel)` filters literals to real files. */
 export function repoReadsOf(text, testFile, { root, exists }) {
   const dir = path.dirname(path.join(root, testFile));
@@ -109,7 +120,7 @@ export function repoReadsOf(text, testFile, { root, exists }) {
   const reads = new Set();
   const add = (abs) => {
     const rel = path.relative(root, abs).split(path.sep).join("/");
-    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) reads.add(rel);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel) && !isInstalled(rel)) reads.add(rel);
   };
   // literal string args directly after the first argument, stopping at the first non-literal one
   const leadingLits = (argsText) => {
@@ -148,12 +159,13 @@ export function repoReadsOf(text, testFile, { root, exists }) {
     // A bare literal counts only on a line that reads or runs something: path strings are also fixture
     // data (classifier inputs, assertion text), and those are not reads of the real file.
     if (READ_CALL.test(line))
-      for (const s of lits(line)) if (TOP.test(s) && exists(s)) reads.add(s.replace(/\/+$/, ""));
+      for (const s of lits(line))
+        if (TOP.test(s) && !isInstalled(s) && exists(s)) reads.add(s.replace(/\/+$/, ""));
   }
   for (const abs of consts.values()) add(abs);
   for (const d of DECLARED_READS)
     if (d.test === testFile && d.evidence.test(text)) reads.add(d.read);
-  return [...reads].filter((r) => exists(r));
+  return [...reads].filter((r) => !isInstalled(r) && exists(r));
 }
 
 const READ_CALL =
@@ -223,5 +235,46 @@ export function evidenceProblems(workflows) {
       if (workflows[wf] && !code.includes(s.evidence))
         out.push(`${wf}: no longer runs "${s.evidence}"`);
   }
+  return out;
+}
+
+// ── B1628: jest specs that read a file ci.yml's paths-ignore hides ──────────────────────────────────────────────
+// A PR that changes only such a file (.claude/**, docs/**, **.md) never starts ci.yml, so the spec never ran on it:
+// fixture-git-env-scrub reads .claude/hooks/stop.mjs, docs-truth reads .claude/lessons/_meta.json. jest-reads.yml is
+// the check those PRs get. Every such read must be in its `paths:`, every such spec in its run text (named by its path
+// under the workspace, jest's cwd there), and every `paths:` entry must still match a read (no stale trigger).
+export const JEST_SPECS = [
+  "apps/api/**/*.spec.ts",
+  "apps/web/**/*.test.ts",
+  "apps/web/**/*.test.tsx",
+  "packages/**/*.spec.ts",
+  "packages/**/*.test.ts",
+];
+export const JEST_READS_WF = "jest-reads.yml";
+
+/** Problem lines (empty = covered) for the jest specs' reads of files ci.yml ignores. */
+export function hiddenJestReads({ workflows, listFiles, readFile, root, exists }) {
+  const hidden = (prFilter(workflows["ci.yml"] ?? "")?.pathsIgnore ?? []).map(globToRegExp);
+  const code = (workflows[JEST_READS_WF] ?? "")
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  const filter = prFilter(code);
+  const out = [];
+  const reads = new Set();
+  for (const test of listFiles(JEST_SPECS)) {
+    const runs = code.includes(test.replace(/^(?:apps|packages)\/[^/]+\//, ""));
+    for (const { read, via } of transitiveReads(test, { readFile, root, exists })) {
+      if (!hidden.some((re) => re.test(read))) continue;
+      reads.add(read);
+      const by = via === test ? "" : ` (through ${via})`;
+      if (!filter?.paths || !triggers(filter, read))
+        out.push(`${test} reads ${read}${by}: not in ${JEST_READS_WF} paths:`);
+      if (!runs) out.push(`${test} reads ${read}${by}: ${JEST_READS_WF} does not run it`);
+    }
+  }
+  for (const p of (filter?.paths ?? []).filter((p) => p !== `.github/workflows/${JEST_READS_WF}`))
+    if (![...reads].some((r) => triggers({ paths: [p] }, r)))
+      out.push(`${JEST_READS_WF} paths: ${p} matches no hidden jest read (stale)`);
   return out;
 }

@@ -215,10 +215,12 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   const apiSrc = path.join(__dirname, "..");
   const src = (rel: string) => fs.readFileSync(path.join(apiSrc, rel), "utf8");
   const service = src("invoices/invoices.service.ts");
+  // hygiene C1b: moved to invoice-payments.ts (the writeInvoicePayment body; the service delegates)
+  const payments = src("invoices/invoice-payments.ts");
   const guard = src("invoices/invoice-send-guard.ts");
 
   it("writeInvoicePayment refuses through assertPayable, before the review gate and any write", () => {
-    const body = service.slice(service.indexOf("private async writeInvoicePayment("));
+    const body = payments.slice(payments.indexOf("export async function writeInvoicePayment("));
     const at = body.indexOf("assertPayable(inv.status)");
     expect(at).toBeGreaterThan(-1);
     expect(at).toBeLessThan(body.indexOf("assertOrderReviewed"));
@@ -233,7 +235,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   });
 
   it("the service has no refusal of its own: no status compare, no hand-built message", () => {
-    for (const text of [service, src("invoices/standalone-payment-writer.ts")]) {
+    for (const text of [service, payments, src("invoices/standalone-payment-writer.ts")]) {
       expect(text).not.toMatch(/paymentRefusal\(|standalonePaymentRefusal\(/);
       expect(text).not.toMatch(/Cannot record payment on/);
       expect(text).not.toMatch(/is \$\{refused\}/);
@@ -261,12 +263,15 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
       "the history import writes imported payments with their imported invoice (out of scope, SA-1326)",
     "import/import.service.ts#importPayments":
       "the history import's payment file (out of scope, SA-1326)",
-    "invoices/invoices.service.ts#recordDeliveryPaymentInTx":
+    // W-1503 A4: moved from InvoicesService.recordDeliveryPaymentInTx
+    "invoices/delivery-payment-writer.ts#recordDeliveryPayment":
       "the delivery writer's ruled issue-first path: it issues a DRAFT to SENT, then pays",
   };
   it("W-1446: every payment create in apps/api/src is behind the one refusal, or on the named allow-list", () => {
     const CREATE = /\binvoicePayment\s*\.\s*(create|createMany|upsert)\s*\(/g;
-    const METHOD = /^ {2}(?:(?:private|public|protected|static|async)\s+)*([A-Za-z0-9_]+)\s*\(/gm;
+    // a class member, or a top-level function (W-1503 A4's delivery writer); a control keyword is never a declaration
+    const METHOD =
+      /^(?: {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:for|if|while|switch|catch|return)\b)([A-Za-z0-9_]+)\s*\(|(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\()/gm;
     const unguarded: string[] = [];
     const seen = new Set<string>();
     const walk = (dir: string) => {
@@ -286,7 +291,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
           for (const d of text.matchAll(METHOD)) {
             if ((d.index ?? 0) > (m.index ?? 0)) break;
             start = d.index ?? 0;
-            name = d[1];
+            name = d[1] ?? d[2];
           }
           const key = `${rel}#${name}`;
           seen.add(key);

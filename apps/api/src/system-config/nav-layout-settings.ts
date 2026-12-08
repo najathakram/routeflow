@@ -1,5 +1,9 @@
-import { BadRequestException, Logger } from "@nestjs/common";
-import type { NavLayout } from "@routeflow/types";
+import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
+import type { NavLayout, NavPreset } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { LockTimeoutError, withAdvisoryLock } from "../common/db-locks";
+import type { PrismaService } from "../prisma/prisma.service";
 import type { SystemConfigService } from "./system-config.service";
 
 /**
@@ -10,6 +14,14 @@ import type { SystemConfigService } from "./system-config.service";
  */
 export const NAV_LAYOUT_CONFIG_KEY = "settings.navLayout";
 export const NAV_LAYOUT_MAX_PINNED = 5;
+/** W-1500: the menu presets (missing = classic), pinned equal to packages/types by nav-layout-settings.spec.ts. */
+export const NAV_PRESET_VALUES: readonly NavPreset[] = [
+  "classic",
+  "sales-purchasing-finance",
+  "invoice-led",
+];
+const isPreset = (v: unknown): v is NavPreset =>
+  typeof v === "string" && (NAV_PRESET_VALUES as readonly string[]).includes(v);
 /** The Settings leaf is never hidden: the reader drops it from `hidden` (SA-1209 section 2). */
 const NEVER_HIDDEN = "/settings";
 
@@ -23,11 +35,15 @@ const isStringArray = (v: unknown): v is string[] =>
 /** One leading "/", not "//" (a protocol-relative or empty path is not a menu href). */
 const isHref = (v: string): boolean => v.startsWith("/") && !v.startsWith("//");
 
-function shapeOf(v: unknown): NavLayout | null {
+/** The three lists, plus `preset` exactly as given (checked by the writer, filtered by the reader). */
+type RawLayout = { pinned: string[]; order: string[]; hidden: string[]; preset?: unknown };
+function shapeOf(v: unknown): RawLayout | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const { pinned, order, hidden } = v as Record<string, unknown>;
   if (!isStringArray(pinned) || !isStringArray(order) || !isStringArray(hidden)) return null;
-  return { pinned, order, hidden };
+  return "preset" in v
+    ? { pinned, order, hidden, preset: (v as Record<string, unknown>).preset }
+    : { pinned, order, hidden };
 }
 
 /** Never throws: a missing, corrupt or wrong-shaped value is the default layout. Duplicates collapse; `/settings` is not hideable. */
@@ -45,10 +61,12 @@ export function parseNavLayoutSettings(raw: string | null | undefined): NavLayou
     pinned: [...new Set(v.pinned.filter(isHref))].slice(0, NAV_LAYOUT_MAX_PINNED),
     order: [...new Set(v.order)],
     hidden: [...new Set(v.hidden.filter(isHref))].filter((h) => h !== NEVER_HIDDEN),
+    // W-1500: a known preset is kept; anything else reads as classic (no key).
+    ...(isPreset(v.preset) ? { preset: v.preset } : {}),
   };
 }
 
-/** The writer's shape check, and only the shape: three arrays of strings, `pinned` at most 5, every href one leading "/". Else 400. */
+/** The writer's shape check, and only the shape: three arrays of strings, `pinned` at most 5, every href one leading "/", an optional known preset. Else 400. */
 export function validateNavLayoutInput(raw: unknown): NavLayout {
   const v = shapeOf(raw);
   if (!v) {
@@ -64,6 +82,22 @@ export function validateNavLayoutInput(raw: unknown): NavLayout {
       "navLayout pinned and hidden entries must be page paths such as /invoices",
     );
   }
+  if ("preset" in v && !isPreset(v.preset)) {
+    throw new BadRequestException(
+      `navLayout.preset must be one of: ${NAV_PRESET_VALUES.join(", ")}`,
+    );
+  }
+  const { pinned, order, hidden } = v;
+  return "preset" in v
+    ? { pinned, order, hidden, preset: v.preset as NavPreset }
+    : { pinned, order, hidden };
+}
+
+/** `undoOf` on the body: the audit row id an undo claims to reverse. Absent is null; present must be text. */
+function undoOfOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object" || !("undoOf" in raw)) return null;
+  const v = (raw as { undoOf: unknown }).undoOf;
+  if (typeof v !== "string" || v === "") throw new BadRequestException("undoOf must be a row id");
   return v;
 }
 
@@ -76,7 +110,8 @@ export interface NavLayoutWriteDeps {
    * caller census sees and classifies this writer's read and write (R-567).
    */
   svc: Pick<SystemConfigService, "get" | "set">;
-  auditLog: { create(args: { data: Record<string, unknown> }): Promise<unknown> };
+  /** The audit trail (the one write) and, for the undo check and the undo read, the user. */
+  db: HistoryDb;
 }
 
 export interface NavLayoutActor {
@@ -95,14 +130,57 @@ export async function writeNavLayout(
   raw: unknown,
   actor: NavLayoutActor,
 ): Promise<NavLayout> {
+  // R-2553: the undo check, the store and the audit row run as one critical section per business, so a save (or a second
+  // undo) can never land between an undo's check and its write. Taken before anything is read; the shape check above
+  // the lock is only the input's own (a 400 never waits). The store keeps its own transaction and an audit failure stays
+  // best effort, so this is a lock, not one database transaction.
+  validateNavLayoutInput(raw);
+  try {
+    const result = await withAdvisoryLock(
+      { family: "nav-layout", key: actor.tenantId, mode: "wait", waitMs: 10_000 },
+      () => writeNavLayoutLocked(deps, raw, actor),
+    );
+    if (!result.acquired) throw new Error("unreachable: mode wait always acquires");
+    return result.value;
+  } catch (e) {
+    if (e instanceof LockTimeoutError) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.CONCURRENT_UPDATE,
+        message: "Another change to the menu is in progress. Please retry.",
+      });
+    }
+    throw e;
+  }
+}
+
+async function writeNavLayoutLocked(
+  deps: NavLayoutWriteDeps,
+  raw: unknown,
+  actor: NavLayoutActor,
+): Promise<NavLayout> {
   const layout = validateNavLayoutInput(raw);
+  const undoOf = undoOfOf(raw);
+  if (undoOf !== null) {
+    // The server is the check: the client only names the row it means to undo (never trusted blindly).
+    const save = await latestUndoableSave(deps, actor.tenantId);
+    if (
+      !save ||
+      save.id !== undoOf ||
+      !sameMenu(parseNavLayoutSettings(JSON.stringify(layout)), save.before)
+    ) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.NAV_LAYOUT_CHANGED,
+        message: "The menu changed since you opened this page. Reload to see the latest.",
+      });
+    }
+  }
   const before = parseNavLayoutSettings(await deps.svc.get(NAV_LAYOUT_CONFIG_KEY));
   const stored = JSON.stringify(layout);
   await deps.svc.set(NAV_LAYOUT_CONFIG_KEY, stored);
   const after = parseNavLayoutSettings(stored);
   const reset = after.pinned.length === 0 && after.order.length === 0 && after.hidden.length === 0;
   try {
-    await deps.auditLog.create({
+    await deps.db.auditLog.create({
       data: {
         tenantId: actor.tenantId,
         userId: actor.userId,
@@ -111,7 +189,11 @@ export async function writeNavLayout(
         entityType: "SystemConfig",
         entityId: NAV_LAYOUT_CONFIG_KEY,
         impersonatedBy: actor.impersonatedBy ?? null,
-        meta: { before, after },
+        // NavLayout is an interface (optional `preset`), which Prisma's JSON input type does not take as is; the reader
+        // (shapeOf) checks every field it reads back, so the cast only names what is stored.
+        meta: (undoOf !== null
+          ? { before, after, undoOf }
+          : { before, after }) as unknown as Prisma.InputJsonObject,
       },
     });
   } catch (err: unknown) {
@@ -128,4 +210,85 @@ export async function writeNavLayout(
     );
   }
   return after;
+}
+
+// ── IF-7a 7a-2: "Undo last change", one step, checked by the server ─────────────────────────────────────────
+
+type HistoryDb = Pick<PrismaService, "auditLog" | "user">;
+
+/** Same menu: the three lists and the preset, compared as the reader shapes them. */
+const sameMenu = (a: NavLayout, b: NavLayout): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+interface UndoableSave {
+  /** The audit row id: what a client sends back as `undoOf`. */
+  id: string;
+  before: NavLayout;
+  userId: string | null;
+  savedAt: Date;
+}
+
+/**
+ * This tenant's newest `settings.navLayout.*` audit row, but only when it can be undone: it is not itself an undo, and
+ * its `meta.after` is the menu stored now (so a save whose audit row was lost, or a newer save by someone else, offers
+ * nothing). Else null. The one place that rule lives; the read and the undo write both call it.
+ */
+async function latestUndoableSave(
+  deps: { svc: Pick<SystemConfigService, "get">; db: HistoryDb },
+  tenantId: string,
+): Promise<UndoableSave | null> {
+  const row = await deps.db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "SystemConfig",
+      entityId: NAV_LAYOUT_CONFIG_KEY,
+      action: { startsWith: "settings.navLayout." },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, userId: true, createdAt: true, meta: true },
+  });
+  const meta = row?.meta;
+  if (!row || !meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const m = meta as Record<string, unknown>;
+  if ("undoOf" in m) return null; // an undo offers no undo: one step only
+  const before = shapeOf(m.before);
+  const after = shapeOf(m.after);
+  if (!before || !after) return null;
+  const current = parseNavLayoutSettings(await deps.svc.get(NAV_LAYOUT_CONFIG_KEY));
+  if (!sameMenu(parseNavLayoutSettings(JSON.stringify(after)), current)) return null;
+  return {
+    id: row.id,
+    before: parseNavLayoutSettings(JSON.stringify(before)),
+    userId: row.userId,
+    savedAt: row.createdAt,
+  };
+}
+
+export interface PreviousNavLayout {
+  previous: NavLayout | null;
+  /** The audit row to send back as `undoOf`. */
+  undoOf: string | null;
+  /** Display name of who made the save being undone, null when unknown. */
+  savedBy: string | null;
+  savedAt: string | null;
+}
+
+/** What "Undo last change" can restore, and what the screen says about it. All null when there is nothing to undo. */
+export async function readPreviousNavLayout(
+  deps: { svc: Pick<SystemConfigService, "get">; db: HistoryDb },
+  tenantId: string,
+): Promise<PreviousNavLayout> {
+  const save = await latestUndoableSave(deps, tenantId);
+  if (!save) return { previous: null, undoOf: null, savedBy: null, savedAt: null };
+  const user = save.userId
+    ? await deps.db.user.findFirst({
+        where: { id: save.userId, tenantId },
+        select: { username: true },
+      })
+    : null;
+  return {
+    previous: save.before,
+    undoOf: save.id,
+    savedBy: user?.username ?? null,
+    savedAt: save.savedAt.toISOString(),
+  };
 }

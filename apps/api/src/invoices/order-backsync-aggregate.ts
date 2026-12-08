@@ -1,4 +1,5 @@
-import { finiteStoredMoney } from "../common/money-invariants.util";
+import { finiteStoredMoney } from "../common/money-invariants.util"; // discount-source: exempt (line aggregation for the order back-sync; reads no mode)
+import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { resolveProductMatches } from "./finalize-order-recompute";
 
 /**
@@ -21,6 +22,7 @@ export interface OrderBacksyncAgg {
   freeUnits: number; // BUY_N_GET_M: sum of billed free selling units for this source line
   unitPrice: number;
   n: number; // contributing invoice lines
+  itemIds: string[]; // their ids: a target with exactly one is stamped with its order line's link (B1659 B-1)
   packs: Set<number>; // their packs (0 = none), for the shared-pack re-split rule
   sample: any; // an invoice item, for the box/piece + upb snapshot
 }
@@ -85,10 +87,12 @@ export function aggregateInvoiceLines(
         freeUnits: 0,
         unitPrice,
         n: 0,
+        itemIds: [] as string[],
         packs: new Set<number>(),
         sample: it,
       };
       prev.n += 1;
+      prev.itemIds.push(it.id);
       prev.packs.add(Number(it.unitsPerBox ?? 0));
       prev.qty += money("qty", it.qty);
       prev.subtotal += money("subtotal", it.subtotal);
@@ -100,4 +104,24 @@ export function aggregateInvoiceLines(
     }
   }
   return { existingById, ambiguousLineIds, byTarget, freeformSkipped };
+}
+
+/**
+ * B1659 (lens 10:30Z): is this save the sale's ONE live invoice, billed whole, being restated? True when the order has
+ * exactly one live (non-VOID) invoice and every active line with qty above the epsilon held `invoicedQty >= qty` BEFORE
+ * this sync: the stored counters say that invoice billed the whole sale. Then a cut on it is the sale changing, so the
+ * back-sync follows it (the full rewrite), where a partial bill (`createPartialFromOrder`, the order stays the source)
+ * and a sale split over several invoices keep today's coverage rule. Pure; decided before `checkOrderCoverage` writes
+ * any counter. CANCELLED and zero-qty lines are ignored.
+ */
+export function isWholeSaleRestatement(
+  orderLines: Array<{ status?: unknown; qty?: unknown; invoicedQty?: unknown }>,
+  invoices: Array<{ status?: unknown }>,
+): boolean {
+  if (invoices.filter((inv) => inv.status !== "VOID").length !== 1) return false;
+  const live = orderLines.filter(
+    (li) => li.status !== "CANCELLED" && Number(li.qty ?? 0) > QTY_EPSILON,
+  );
+  if (live.length === 0) return false;
+  return live.every((li) => Number(li.invoicedQty ?? 0) >= Number(li.qty) - QTY_EPSILON);
 }

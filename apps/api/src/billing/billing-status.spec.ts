@@ -397,6 +397,53 @@ describe("billingStatusOf: SA-1146 state table (admin)", () => {
   });
 });
 
+/** W-1812: the stale payment-notice link prints "all paid up" ONLY on this server verdict, so `paid_up` must be false here. */
+describe("billingStatusOf: paid_up is never the answer while money is owed (W-1812)", () => {
+  const NEXT = { nextCharge: { amount: 49.5, date: "2026-12-01T03:00:00.000Z" } };
+  it.each([
+    [
+      "an open RouteFlow invoice on a manual tenant (a stored customer reads current, no Stripe subscription)",
+      input({ nextCharge: null }),
+      "none",
+    ],
+    [
+      "a past-due invoice (dunning marker, Stripe overdue)",
+      input({ ...IN_DUNNING, ...NEXT }),
+      "failed",
+    ],
+    [
+      "a payment still processing",
+      input({ billingState: "processing", paymentProcessing: true, ...NEXT }),
+      "processing",
+    ],
+    [
+      "a trial that has ended (still TRIAL past its end)",
+      input({ status: "TRIAL", trialEndsAt: inDays(-1), ...NEXT }),
+      "trial_ended",
+    ],
+    [
+      "a self-cancelled trial (locked, trial_cancelled)",
+      input({ status: "READ_ONLY", readOnlyReason: "trial_cancelled", ...NEXT }),
+      "trial_ended",
+    ],
+    [
+      "a cancelled, read-only workspace",
+      input({ status: "READ_ONLY", readOnlyReason: "subscription_cancelled", ...NEXT }),
+      "none",
+    ],
+    [
+      "an active business with no card that may pay itself",
+      input({
+        paymentMethodSummary: null,
+        selfPay: { eligible: true, reason: "active_no_card" } as never,
+      }),
+      "due",
+    ],
+  ])("%s", (_n, i, want) => {
+    expect(billingStatusOf(i).state).toBe(want);
+  });
+});
+
 describe("BillingStatusAction: the kind union is exactly the SA-1146 B-5 shape", () => {
   // Type-level: a later kind makes the `never` assignment fail to compile here, not in the web's switch.
   const label = (a: BillingStatusAction): string => {
@@ -527,5 +574,54 @@ describe("hasTwoPaySources (SA-1146 section 3: the resolver logs once when both 
     expect(hasTwoPaySources(input(stripe, catchup))).toBe(true);
     expect(hasTwoPaySources(input(stripe, {}))).toBe(false);
     expect(hasTwoPaySources(input({}, catchup))).toBe(false);
+  });
+});
+
+// AUTOPAY-1 PR-A1: an ACTIVE business with no card that the server says may pay itself (switch on, no open invoice).
+describe("AUTOPAY-1 PR-A1: ACTIVE, no card, Pay now", () => {
+  const selfPay = (eligible: boolean, reason: string) =>
+    ({
+      eligible,
+      reason,
+      planKey: "STARTER",
+      planName: "Starter",
+      monthly: 99,
+      addons: [],
+      firstFullChargeAt: null,
+    }) as any;
+  const noCard = { paymentMethodSummary: null, billingState: undefined };
+
+  it("A1.6 ACTIVE, no card, eligible: due, amount null, dueOn null, PAY_NOW", () => {
+    expect(billingStatusOf(input({ ...noCard, selfPay: selfPay(true, "active_no_card") }))).toEqual(
+      {
+        state: "due",
+        amount: null,
+        dueOn: null,
+        action: { kind: "pay_now", target: "self_checkout" },
+      },
+    );
+  });
+
+  it("A1.6 the same business while the switch is off (not eligible) still sees nothing", () => {
+    expect(
+      billingStatusOf(input({ ...noCard, selfPay: selfPay(false, "active_no_card") })).state,
+    ).toBe("none");
+  });
+
+  it("A1.6 a staff viewer sees the state with no action and no figure", () => {
+    expect(
+      billingStatusOf(input({ ...noCard, selfPay: selfPay(true, "active_no_card") }, {}, false)),
+    ).toEqual({ state: "due", amount: null, dueOn: null, action: null });
+  });
+
+  it("A1.6 a card-needed row keeps its Add card action (the card-needed branch comes first)", () => {
+    expect(
+      billingStatusOf(
+        input(
+          { ...noCard, selfPay: selfPay(true, "active_no_card") },
+          { cardNeeded: true, cardBy: "2026-11-20T03:00:00.000Z" },
+        ),
+      ).action,
+    ).toEqual({ kind: "add_card", target: "checkout" });
   });
 });

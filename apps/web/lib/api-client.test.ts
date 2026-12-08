@@ -133,6 +133,47 @@ describe("api-client", () => {
     expect(localStorage.getItem(OP_KEYS.refreshToken)).toBe("new-refresh");
   });
 
+  it("W-1482 D3: a 401 on the receive POST is refreshed and replayed with the SAME Idempotency-Key and body", async () => {
+    localStorage.setItem(OP_KEYS.accessToken, "old-token");
+    localStorage.setItem(OP_KEYS.refreshToken, "refresh-token");
+    axiosPost.mockResolvedValue({
+      data: { accessToken: "new-token", refreshToken: "new-refresh" },
+    });
+    mockInstance.mockResolvedValue({ data: "saved" });
+    const body = JSON.stringify({ items: [{ itemId: "i1", qtyReceived: 7 }] });
+    const original = {
+      url: "/inventory/purchase-orders/po1/receive",
+      method: "post",
+      data: body,
+      headers: { Authorization: "Bearer old-token", "Idempotency-Key": "key-1" },
+    };
+    await expect(errorHandler({ response: { status: 401 }, config: original })).resolves.toEqual({
+      data: "saved",
+    });
+    expect(mockInstance).toHaveBeenCalledTimes(1);
+    const replayed = mockInstance.mock.calls[0][0] as typeof original;
+    expect(replayed.headers["Idempotency-Key"]).toBe("key-1");
+    expect(replayed.data).toBe(body);
+    expect(replayed.headers.Authorization).toBe("Bearer new-token");
+  });
+
+  it("W-1482 D3: when the refresh fails the receive POST rejects with the refresh error (no 401 response), so the page never sees a 401", async () => {
+    localStorage.setItem(OP_KEYS.accessToken, "old-token");
+    localStorage.setItem(OP_KEYS.refreshToken, "refresh-token");
+    axiosPost.mockRejectedValue(new Error("refresh denied"));
+    const original = {
+      url: "/inventory/purchase-orders/po1/receive",
+      method: "post",
+      headers: { Authorization: "Bearer old-token", "Idempotency-Key": "key-1" },
+    };
+    const rejected = await errorHandler({ response: { status: 401 }, config: original }).catch(
+      (e) => e,
+    );
+    expect(rejected).toBeInstanceOf(Error);
+    expect((rejected as { response?: unknown }).response).toBeUndefined();
+    expect(mockInstance).not.toHaveBeenCalled(); // no second POST, under any key
+  });
+
   it("a failed refresh (session over) wipes every stored live counter cart before the redirect", async () => {
     localStorage.setItem(OP_KEYS.accessToken, "old-token");
     localStorage.setItem(OP_KEYS.refreshToken, "refresh-token");

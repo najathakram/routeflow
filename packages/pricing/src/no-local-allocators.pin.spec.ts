@@ -45,19 +45,7 @@ const NAMES = new Set([
 export const ALLOWLIST: Record<string, { count: number; removedBy: string }> = {
   "apps/mobile/lib/payments-logic.ts": { count: 3, removedBy: "mobile twin of A5" },
   "apps/mobile/lib/supplier-payment-logic.ts": { count: 2, removedBy: "A5b mobile" },
-  "apps/web/lib/api/supplier-payments.ts": { count: 1, removedBy: "A5b" },
   "apps/api/src/orders/counter-sale/counter-sale-payment.ts": { count: 1, removedBy: "A3c" },
-  "apps/web/app/(dashboard)/finance/payments/page.tsx": { count: 1, removedBy: "P0b" },
-  // Found by the AST rule at the A1 head (the pack's grep measured these as 0):
-  "apps/web/components/RecordSupplierPaymentModal.tsx": { count: 1, removedBy: "A5b" },
-  "apps/web/components/CustomerAccountStrip.tsx": {
-    count: 1,
-    removedBy: "A5 (the oldest-open display list moves onto sortForAllocation)",
-  },
-  "apps/mobile/lib/order-account-strip.ts": {
-    count: 1,
-    removedBy: "mobile twin of A5 (oldest-open list moves onto sortForAllocation)",
-  },
   // Display orders, not allocators: they match the rule's shape and stay until a display slice touches them.
   "apps/api/src/regulated/tx-report.ts": {
     count: 1,

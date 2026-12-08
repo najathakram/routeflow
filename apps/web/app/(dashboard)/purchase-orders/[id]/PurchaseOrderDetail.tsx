@@ -2,11 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send, X } from "lucide-react";
 import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
 import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { usePlanFlag } from "@/lib/api/plan-flags";
@@ -14,7 +16,9 @@ import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { useProducts, useProductsByIds } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
+  useCancelPurchaseOrder,
   useClosePurchaseOrder,
   usePurchaseOrder,
   usePurchaseOrderPdf,
@@ -23,7 +27,6 @@ import {
 } from "@/lib/api/inventory";
 import { PurchaseOrderReadOnlyLines } from "../../inventory/_components/PurchaseOrderReadOnlyLines";
 import { PurchaseOrdersEditModal } from "../../inventory/_components/PurchaseOrdersEditModal";
-import { ReceivePOModal } from "../../inventory/_components/PurchaseOrdersReceiveModal";
 import { SendPurchaseOrderDialog } from "../../inventory/_components/SendPurchaseOrderDialog";
 import { poStatusBadge } from "../../inventory/_components/PurchaseOrdersTab";
 import {
@@ -32,6 +35,7 @@ import {
   type Supplier,
 } from "../../inventory/_components/purchase-orders-shared";
 import { createBillAction, poActions } from "./po-detail-logic";
+import { PoReconciliation } from "./PoReconciliation";
 
 /** A product row as a PO line picker and the receive modal read it. A FAMILY is a container, never a line (B1215 C7);
  *  a variant reads "<Parent> - <Variant>". */
@@ -59,11 +63,22 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const billsFlag = usePlanFlag("flag.ap_bills");
   const sendPO = useSendPurchaseOrder();
   const closePO = useClosePurchaseOrder();
+  const cancelPO = useCancelPurchaseOrder();
+  const [confirmingCancel, setConfirmingCancel] = React.useState(false);
   const pdf = usePurchaseOrderPdf();
   const [editing, setEditing] = React.useState(false);
   const [sending, setSending] = React.useState(false);
-  const [receiving, setReceiving] = React.useState(false);
-  const [justReceived, setJustReceived] = React.useState(false);
+  // Receive is its own page (W-1482 D); it lands back here with ?received=1 to offer the supplier bill.
+  const router = useRouter();
+  const justReceived = useSearchParams()?.get("received") === "1";
+  // The strip shows once: ?received=1 is cleared at once (reload and Back do not re-show it); Dismiss hides it.
+  const [stripOpen, setStripOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!justReceived) return;
+    setStripOpen(true);
+    router.replace(`/purchase-orders/${id}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [justReceived, id]);
 
   React.useEffect(() => {
     setTitle(po?.poNumber ?? "Purchase Order");
@@ -172,6 +187,14 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   const canOpenBill = !!bill && planFlagVisible(billsFlag);
   const billAction = createBillAction(po, planFlagVisible(billsFlag));
   const receipts = po.receipts ?? [];
+  // W-1477 S2b: a PO with a live supplier bill is not offered Cancel (the server refuses it too).
+  const canCancel = actions.cancel && !(bill && bill.status !== "VOID");
+  // W-1477 S2b: the lifecycle dates each transition stamps; POs from before show none.
+  const lifecycle = [
+    { label: "Sent", at: po.sentAt },
+    { label: "Closed", at: po.closedAt },
+    { label: "Cancelled", at: po.cancelledAt },
+  ].filter((d): d is { label: string; at: string } => !!d.at);
   // A boxed product's cost is per PIECE: show it at 4dp like the lines table does.
   const boxedProductIds = new Set(
     (po.items ?? [])
@@ -226,7 +249,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 size="sm"
                 variant="secondary"
                 leftIcon={<PackageCheck className="h-4 w-4" />}
-                onClick={() => setReceiving(true)}
+                onClick={() => router.push(`/purchase-orders/${po.id}/receive`)}
               >
                 Receive
               </Button>
@@ -244,6 +267,11 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 }
               >
                 Close
+              </Button>
+            )}
+            {canCancel && (
+              <Button size="sm" variant="secondary" onClick={() => setConfirmingCancel(true)}>
+                Cancel PO
               </Button>
             )}
             <Button
@@ -316,7 +344,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         </div>
       </dl>
 
-      {justReceived && billAction && (
+      {stripOpen && billAction && (
         <div
           data-testid="po-received-strip"
           className="flex flex-wrap items-center gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
@@ -325,7 +353,21 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           <Link href={billAction.href} className="font-medium underline">
             {billAction.label}
           </Link>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setStripOpen(false)}
+            className="ml-auto inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-green-800 hover:bg-green-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
+      )}
+
+      {lifecycle.length > 0 && (
+        <p className="text-sm text-navy/70" data-testid="po-lifecycle">
+          {lifecycle.map((d) => `${d.label} ${fmtDate(d.at)}`).join(" · ")}
+        </p>
       )}
 
       {po.notes && (
@@ -345,6 +387,8 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         />
       </section>
 
+      <PoReconciliation poId={po.id} nameById={catalogById} />
+
       <section aria-labelledby="po-receipts-h" className="space-y-2">
         <h3 id="po-receipts-h" className="text-base font-semibold text-navy">
           Receipts
@@ -361,7 +405,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                   <th className="px-3 py-2 text-left font-medium">Entry</th>
                   <th className="px-3 py-2 text-right font-medium">Qty (pcs)</th>
                   <th className="px-3 py-2 text-right font-medium">Unit cost</th>
-                  <th className="px-3 py-2 text-left font-medium">By</th>
+                  <th className="px-3 py-2 text-left font-medium">Received by</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
@@ -387,6 +431,34 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         )}
       </section>
 
+      <ConfirmDialog
+        open={confirmingCancel}
+        onClose={() => setConfirmingCancel(false)}
+        onConfirm={() =>
+          cancelPO.mutate(po.id, {
+            onSuccess: () => {
+              setConfirmingCancel(false);
+              toast({ title: "PO cancelled.", variant: "success" });
+            },
+            // B986: the server's refusal sentences reach the toast only through the closed copy map.
+            onError: (e: unknown) =>
+              toast({
+                title: genericToastCopy(
+                  e,
+                  "Couldn't cancel the purchase order. Refresh and try again.",
+                ),
+                variant: "error",
+              }),
+          })
+        }
+        title="Cancel this purchase order?"
+        description={`${po.poNumber} will be marked cancelled. Nothing was received against it, so no stock moves. This cannot be undone.`}
+        confirmLabel="Yes, cancel PO"
+        cancelLabel="Keep PO"
+        variant="danger"
+        loading={cancelPO.isPending}
+      />
+
       {editing && (
         <PurchaseOrdersEditModal
           po={po}
@@ -397,14 +469,6 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
       )}
       {sending && (
         <SendPurchaseOrderDialog po={po} open={sending} onClose={() => setSending(false)} />
-      )}
-      {receiving && (
-        <ReceivePOModal
-          po={po}
-          products={products}
-          onReceived={() => setJustReceived(true)}
-          onClose={() => setReceiving(false)}
-        />
       )}
     </div>
   );

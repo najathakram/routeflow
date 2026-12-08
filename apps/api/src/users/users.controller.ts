@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Body,
   Param,
   Query,
@@ -24,6 +25,8 @@ import { ChangeUserStatusDto } from "./dto/change-user-status.dto";
 import { PreferencesBodyPipe } from "./dto/update-preferences.dto";
 import { NoImpersonation } from "../auth/decorators/no-impersonation.decorator";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { OperatorPermissionsWriter } from "../auth/permissions/operator-permissions-write";
+import { SetOperatorPermissionsDto } from "./dto/set-operator-permissions.dto";
 
 import { PermissionBase } from "../auth/permissions/permission.decorators";
 @ApiTags("users")
@@ -34,6 +37,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly permissions: OperatorPermissionsService,
+    private readonly permissionsWriter: OperatorPermissionsWriter,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -75,6 +79,22 @@ export class UsersController {
   ) {
     await this.usersService.setPreferences(user.sub, dto);
     return this.usersService.getPreferences(user.sub);
+  }
+
+  /** W-1496 T0: one operator's groups and CAS version. Account admin only; another tenant's user is a 404. */
+  @Get(":id/permissions")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.TENANT_ADMIN)
+  getOperatorPermissions(@Param("id") id: string) {
+    return this.permissionsWriter.read(id);
+  }
+
+  /** W-1496 T0: replace an operator's groups (`granted` = the full set ON), compare-and-set on `expectedVersion`. */
+  @Put(":id/permissions")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.TENANT_ADMIN)
+  setOperatorPermissions(@Param("id") id: string, @Body() dto: SetOperatorPermissionsDto) {
+    return this.permissionsWriter.write(id, dto);
   }
 
   @Get(":id")

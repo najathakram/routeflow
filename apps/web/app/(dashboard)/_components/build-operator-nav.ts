@@ -1,5 +1,5 @@
 import { BadgePercent, Handshake, MapPin, ShieldCheck, Store, Truck } from "lucide-react";
-import type { NavLayout } from "@routeflow/types";
+import type { NavLayout, NavPreset } from "@routeflow/types";
 import { applyNavLayout } from "./nav-layout";
 import { driverNavItemVisible } from "@/lib/portal-routing";
 import { matchPlanGatedRoute, modeGatedVisible, planFlagVisible } from "@/lib/plan-gated-nav";
@@ -7,7 +7,9 @@ import {
   CUSTOMER_NAV,
   DRIVER_NAV,
   INSIGHTS_LEAF,
+  invoiceLedNav,
   OPERATOR_NAV,
+  SALES_FIRST_NAV,
   type NavEntry,
   type NavLeaf,
 } from "./nav-config";
@@ -35,11 +37,22 @@ export type OperatorNavContext = {
   navLayout?: NavLayout;
 };
 
+/** The group that holds orders: `orders` in the classic grouping, `sales` in Sales / Purchasing / Finance (W-1500). */
+const isSalesGroup = (e: NavEntry): boolean =>
+  e.kind === "group" && (e.id === "orders" || e.id === "sales");
+
+/** W-1500: the base menu a preset picks; a missing or unknown preset is classic. */
+function staffBase(preset: NavPreset | undefined): NavEntry[] {
+  if (preset === "invoice-led") return invoiceLedNav();
+  return preset === "sales-purchasing-finance" ? SALES_FIRST_NAV : OPERATOR_NAV;
+}
+
 function getNavForRole(
   role: string | undefined,
   canActAsDriver: boolean | undefined,
   access: { routesAccess: boolean; deliveryAccess: boolean },
   addonsLoading = false,
+  preset?: NavPreset,
 ): NavEntry[] {
   const { routesAccess, deliveryAccess } = access;
   if (role === "CUSTOMER") return CUSTOMER_NAV;
@@ -52,31 +65,36 @@ function getNavForRole(
   }
 
   // Tenants without either addon never see the Dispatch group — it's gated
-  // on having at least one of the two features.
+  // on having at least one of the two features. While the shared addons fetch is in flight the answer is unknown, so
+  // a skeleton holds Dispatch's own place in either grouping and the rail does not grow once it resolves.
   const showDispatchGroup = routesAccess || deliveryAccess;
-  let baseNav = OPERATOR_NAV.filter(
-    (entry) => !(entry.kind === "group" && entry.label === "Dispatch" && !showDispatchGroup),
-  ).map((entry): NavEntry => {
-    if (entry.kind !== "group" || entry.label !== "Dispatch") return entry;
+  let baseNav = staffBase(preset).flatMap((entry): NavEntry[] => {
+    if (entry.kind !== "group" || entry.id !== "dispatch") return [entry];
+    if (!showDispatchGroup)
+      return addonsLoading
+        ? [{ kind: "skeleton", key: "dispatch-skeleton", holds: "dispatch" }]
+        : [];
     // Inside a visible Dispatch group, the routes/delivery leaves are each
     // gated on their own feature; the Dispatch overview and Drivers are shared by both
     // and always render once the group itself is showing.
-    return {
-      ...entry,
-      children: entry.children.filter((c) => {
-        if (c.href === "/routes") return routesAccess;
-        if (c.href === "/deliveries") return deliveryAccess;
-        return true;
-      }),
-    };
+    return [
+      {
+        ...entry,
+        children: entry.children.filter((c) => {
+          if (c.href === "/routes") return routesAccess;
+          if (c.href === "/deliveries") return deliveryAccess;
+          return true;
+        }),
+      },
+    ];
   });
 
-  // Shipments lives in Dispatch; a tenant without that group keeps it at the end of Orders so the page
+  // Shipments lives in Dispatch; a tenant without that group keeps it at the end of Orders (Sales) so the page
   // is still one click away. While the addons query is in flight Dispatch is absent only because it is
   // unresolved, so Shipments waits for the answer instead of hopping groups.
   if (!showDispatchGroup && !addonsLoading) {
     baseNav = baseNav.map((entry): NavEntry => {
-      if (entry.kind !== "group" || entry.label !== "Orders") return entry;
+      if (entry.kind !== "group" || !isSalesGroup(entry)) return entry;
       return {
         ...entry,
         children: [
@@ -91,7 +109,7 @@ function getNavForRole(
   // Dispatch group instead of as a stand-alone top-level item.
   if (canActAsDriver && showDispatchGroup) {
     baseNav = baseNav.map((entry): NavEntry => {
-      if (entry.kind === "group" && entry.label === "Dispatch") {
+      if (entry.kind === "group" && entry.id === "dispatch") {
         const alreadyHasMyRoutes = entry.children.some((c) => c.href === "/routes/my-runs");
         if (alreadyHasMyRoutes) return entry;
         return {
@@ -151,7 +169,7 @@ function filterPlanGatedNav(
 function withInsights(entries: NavEntry[], insightsAccess: boolean): NavEntry[] {
   if (!insightsAccess) return entries;
   return entries.map((entry): NavEntry =>
-    entry.kind === "group" && entry.label === "Reports & analytics"
+    entry.kind === "group" && entry.id === "reports"
       ? { ...entry, children: [...entry.children, INSIGHTS_LEAF] }
       : entry,
   );
@@ -170,42 +188,33 @@ export function buildOperatorNav(ctx: OperatorNavContext): NavEntry[] {
 
 /**
  * The viewer's visible menu BEFORE the business's layout: what the command palette, the g keys, the shortcut help and
- * the quick actions read (display only, L-305: hiding a page only tidies the sidebar).
+ * the quick actions read (display only, L-305: hiding a page only tidies the sidebar). It follows the chosen grouping
+ * (the preset picks the base menu, W-1500) but never the pins, order or hidden pages.
  */
 export function buildOperatorNavIndex(ctx: OperatorNavContext): NavEntry[] {
-  return buildOperatorNav({ ...ctx, navLayout: undefined });
+  return buildBaseNav(ctx);
 }
 
 function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
   const { role, counterEnabled, addonsLoading, hasSalesAgents, regulatedLoading } = ctx;
   const isStaff = role !== "CUSTOMER" && role !== "DRIVER";
-  const nav = getNavForRole(
+  // CUSTOMER/DRIVER menus have neither a Dispatch nor a Sales agents entry and never take a preset. The Dispatch
+  // skeleton (add-ons still loading) is placed by getNavForRole, where Dispatch itself sits in either grouping.
+  let base = getNavForRole(
     role,
     ctx.canActAsDriver,
     { routesAccess: ctx.routesAccess, deliveryAccess: ctx.deliveryAccess },
     addonsLoading,
+    isStaff ? ctx.navLayout?.preset : undefined,
   );
-
-  // CUSTOMER/DRIVER nav has neither a Dispatch nor a Sales Agents entry, so
-  // the skeleton splicing below only applies to the operator-ish (isStaff)
-  // branch. While the shared addons fetch is in flight, `enabled` defaults
-  // false and getNavForRole already omitted Dispatch — hold a skeleton at
-  // its position (right before Customers) so the rail doesn't grow once the
-  // real answer resolves.
-  let base = nav;
-  if (isStaff && addonsLoading) {
-    const idx = base.findIndex((e) => e.kind === "leaf" && e.href === "/customers");
-    const skeleton: NavEntry = { kind: "skeleton", key: "dispatch-skeleton", holds: "dispatch" };
-    base = idx === -1 ? [...base, skeleton] : [...base.slice(0, idx), skeleton, ...base.slice(idx)];
-  }
 
   if (!isStaff) return base;
 
-  // POS-7a: "Counter" is the FIRST child of the Orders group (above All Orders): the single-active
+  // POS-7a: "Counter" is the FIRST child of the Orders (Sales) group (above All Orders): the single-active
   // matcher then lights only Counter on /orders/counter-sale; nothing else moves.
   if (counterEnabled) {
     base = base.map((entry): NavEntry =>
-      entry.kind === "group" && entry.label === "Orders"
+      entry.kind === "group" && isSalesGroup(entry)
         ? {
             ...entry,
             children: [
@@ -240,32 +249,37 @@ function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
     });
   }
 
+  const salesAgents: NavLeaf = {
+    kind: "leaf",
+    label: "Sales agents",
+    href: "/sales-agents",
+    icon: Handshake,
+  };
   if (addonsLoading) {
     // Sales Agents (+ its Commissions child inside Finance) pops in off the
     // same addons fetch as Dispatch — hold a skeleton at the leaf's position
-    // (right after Customers) meanwhile.
+    // (right after a top-level Customers) meanwhile. Inside the Sales group (W-1500) a skeleton cannot sit among
+    // children, so the leaf simply joins the group once the answer lands.
     const idx = base.findIndex((e) => e.kind === "leaf" && e.href === "/customers");
     const skeleton: NavEntry = {
       kind: "skeleton",
       key: "sales-agents-skeleton",
       holds: "/sales-agents",
     };
-    base =
-      idx === -1
-        ? [...base, skeleton]
-        : [...base.slice(0, idx + 1), skeleton, ...base.slice(idx + 1)];
+    if (idx !== -1) base = [...base.slice(0, idx + 1), skeleton, ...base.slice(idx + 1)];
   } else if (hasSalesAgents) {
-    // "Sales Agents" as a top-level leaf right after Customers; "Commissions"
-    // at the end of the Finance group. Same splice style as
+    // "Sales agents" right after Customers (a top-level leaf in classic, a Sales child in Sales first);
+    // "Commissions" at the end of the Finance group. Same splice style as
     // the canActAsDriver Dispatch rewrite above — never mutate OPERATOR_NAV.
     base = base.flatMap((entry): NavEntry[] => {
-      if (entry.kind === "leaf" && entry.href === "/customers") {
-        return [
-          entry,
-          { kind: "leaf", label: "Sales agents", href: "/sales-agents", icon: Handshake },
-        ];
+      if (entry.kind === "leaf" && entry.href === "/customers") return [entry, salesAgents];
+      if (entry.kind === "group" && entry.children.some((c) => c.href === "/customers")) {
+        const i = entry.children.findIndex((c) => c.href === "/customers");
+        const children = [...entry.children];
+        children.splice(i + 1, 0, salesAgents);
+        return [{ ...entry, children }];
       }
-      if (entry.kind === "group" && entry.label === "Finance") {
+      if (entry.kind === "group" && entry.id === "finance") {
         const child: NavLeaf = {
           kind: "leaf",
           label: "Commissions",
@@ -285,7 +299,7 @@ function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
 
   if (inject.length === 0) return base;
 
-  const idx = base.findIndex((e) => e.kind === "group" && e.label === "Reports & analytics");
+  const idx = base.findIndex((e) => e.kind === "group" && e.id === "reports");
   return idx === -1
     ? [...base, ...inject]
     : [...base.slice(0, idx + 1), ...inject, ...base.slice(idx + 1)];

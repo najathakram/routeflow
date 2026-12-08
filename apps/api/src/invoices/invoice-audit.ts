@@ -1,5 +1,12 @@
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
+import type { InvoiceRevisionSource } from "@routeflow/types";
+import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { writeAuditEvent } from "../audit/audit-event";
+import { AUDIT_REASON_MAX } from "../audit/audit-event-registry";
+import { sumConfirmed } from "./payment-predicates";
+import { confirmedBalance } from "./invoice-balance-classify";
+import type { AuditActor } from "../audit/request-actor";
 
 /**
  * SA-763r P-3: the invoice-money audit rows, written IN the writer's own transaction (an audit row for a
@@ -23,48 +30,114 @@ function write(
   });
 }
 
-/** R5.1: a re-sync of a NON-DRAFT invoice (the final document was restated). The issue date never moves. */
-export function auditInvoiceRevised(
-  tx: AuditTx,
-  p: {
-    invoiceId: string;
-    orderId: string | null;
-    actor: string | null;
-    totalBefore: number;
-    totalAfter: number;
-    linesChanged: number;
-  },
-) {
-  const { invoiceId, actor, ...meta } = p;
-  return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, invoiceId, actor, { invoiceId, actor, ...meta });
-}
+/** IF-2b: what a reader must select for `revisionFigures`: a writer that hands over a narrower row records nulls. */
+const selectOf = (fields: string) =>
+  Object.fromEntries(fields.split(" ").map((k) => [k, true])) as Record<string, true>;
+export const REVISION_LINE_SELECT = selectOf(
+  "id productId description notes qty boxes pieces unitPrice discount subtotal",
+);
+export const REVISION_HEADER_SELECT = selectOf(
+  "discount shippingFee taxAmount total dueDate paymentTermsLabel terms referenceNumber subject notes",
+);
+/** Both revision selects under one name, for a reader that spreads them into its own select. */
+export const REVISION_SELECT = { header: REVISION_HEADER_SELECT, line: REVISION_LINE_SELECT };
 
-type EditView = {
+/** IF-2b: an invoice as one revision saw it (a row with its lines). Header fields are read as values, never as a flag. */
+export type RevisionView = {
   lines: Array<Record<string, any>>;
   discount: unknown;
   shippingFee: unknown;
   taxAmount: unknown;
   total: unknown;
-  dueDate: Date | null | undefined;
-  notes?: unknown;
+  dueDate: Date | string | null | undefined;
+  paymentTermsLabel?: string | null;
+  terms?: string | null;
+  referenceNumber?: string | null;
+  subject?: string | null;
+  notes?: string | null;
 };
 const num = (v: unknown) => roundMoney(Number(v ?? 0));
+const text = (v: string | null | undefined) => v ?? null;
+/** A line's own words, null when empty: the product is optional, so the description can be the line's only name. */
+const words = (v: string | null | undefined) => (v == null || v === "" ? null : v);
 const lineView = (l: Record<string, any>) => ({
   id: l.id,
   productId: l.productId ?? null,
+  description: words(l.description),
+  notes: words(l.notes),
   qty: Number(l.qty ?? 0),
   boxes: l.boxes ?? null,
   pieces: l.pieces ?? null,
   unitPrice: num(l.unitPrice),
+  discount: num(l.discount),
   subtotal: num(l.subtotal),
 });
-const figures = (v: EditView) => ({
-  lines: v.lines.map(lineView),
-  discount: num(v.discount),
-  shippingFee: num(v.shippingFee),
-  taxAmount: num(v.taxAmount),
-  dueDate: v.dueDate ? new Date(v.dueDate).toISOString() : null,
-});
+
+/**
+ * IF-2b: THE one figures builder for both `invoice.revised` writers (the audit row is the revision record, section 11).
+ * Money through `roundMoney`; `paid` is the confirmed payments (the status basis), null when the writer did not read them.
+ */
+export function revisionFigures(v: RevisionView, paid: number | null) {
+  return {
+    lines: v.lines.map(lineView),
+    discount: num(v.discount),
+    shippingFee: num(v.shippingFee),
+    taxAmount: num(v.taxAmount),
+    total: num(v.total),
+    dueDate: v.dueDate ? new Date(v.dueDate).toISOString() : null,
+    paid: paid == null ? null : num(paid),
+    paymentTermsLabel: text(v.paymentTermsLabel),
+    terms: text(v.terms),
+    referenceNumber: text(v.referenceNumber),
+    subject: text(v.subject),
+    notes: text(v.notes),
+  };
+}
+
+/** The confirmed payments on a row read with its `payments`, or null when the row carries none. */
+const paidOf = (v: { payments?: unknown }) =>
+  Array.isArray(v.payments) ? roundMoney(sumConfirmed(v.payments as any)) : null;
+
+/** The ONE `invoice.revised` write: both writers build their meta here, through `revisionFigures` (census-pinned). */
+function writeRevised(
+  tx: AuditTx,
+  p: {
+    source: InvoiceRevisionSource;
+    invoiceId: string;
+    orderId?: string | null;
+    actor: string | null;
+    impersonatedBy?: string | null;
+    fromStatus: string;
+    toStatus: string;
+    before: RevisionView;
+    after: RevisionView;
+    paid: number | null;
+    linesChanged: number;
+    /** B1611: an extra's `source` (the sale edit's) overrides the writer's, so it is a shared source too. */
+    extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
+  },
+) {
+  const meta = {
+    source: p.source,
+    invoiceId: p.invoiceId,
+    ...(p.orderId !== undefined && { orderId: p.orderId }),
+    actor: p.actor,
+    fromStatus: p.fromStatus,
+    toStatus: p.toStatus,
+    totalBefore: num(p.before.total),
+    totalAfter: num(p.after.total),
+    linesChanged: p.linesChanged,
+    // A writer's extra (IF-1S PR 3: the sale edit's source, reason and stock lines) rides along, but before and after
+    // are always the full revision figures, never an extra's narrower copy (the revisions read shows them as they are).
+    ...p.extra,
+    before: revisionFigures(p.before, p.paid),
+    after: revisionFigures(p.after, p.paid),
+  };
+  // IF-2b: the support user rides on every writer, passed or read from the request's support session.
+  const impersonatedBy = p.impersonatedBy ?? currentImpersonatedBy();
+  const extra = impersonatedBy ? { impersonatedBy } : {};
+  return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, p.invoiceId, p.actor, meta, extra);
+}
 
 /**
  * SA-1508: an admin edited an ISSUED invoice in place. ONE `invoice.revised` row per real edit, in the editing
@@ -80,50 +153,72 @@ export function auditIssuedInvoiceEdit(
     impersonatedBy?: string | null;
     fromStatus: string;
     toStatus: string;
-    before: EditView;
-    after: EditView;
+    before: RevisionView & { payments?: unknown };
+    after: RevisionView;
     figureFree: boolean;
     consented: boolean;
+    /** W-1721: why the admin changed it (optional); trimmed, blank is null, cut at `AUDIT_REASON_MAX`. */
+    reason?: string | null;
   },
 ) {
   const { before, after } = p;
-  const lineKeys = (v: EditView) =>
+  const lineKeys = (v: RevisionView) =>
     v.lines.map((l) => ({ orderItemId: l.id, qty: l.qty, subtotal: l.subtotal }));
-  const meta = {
+  return writeRevised(tx, {
     source: "invoice-edit",
     invoiceId: p.invoiceId,
     actor: p.actor,
+    impersonatedBy: p.impersonatedBy,
     fromStatus: p.fromStatus,
     toStatus: p.toStatus,
-    totalBefore: num(before.total),
-    totalAfter: num(after.total),
+    before,
+    after,
+    paid: paidOf(before),
     linesChanged: countLinesChanged(lineKeys(before), lineKeys(after)),
-    before: figures(before),
-    after: figures(after),
-    notesChanged: (before.notes ?? null) !== (after.notes ?? null),
-    figureFree: p.figureFree,
-    ...(p.consented && {
-      consented: true,
-      taxBefore: num(before.taxAmount),
-      taxAfter: num(after.taxAmount),
-    }),
-  };
-  return write(
-    tx,
-    AUDIT_ACTIONS.INVOICE_REVISED,
-    p.invoiceId,
-    p.actor,
-    meta,
-    p.impersonatedBy ? { impersonatedBy: p.impersonatedBy } : {},
-  );
+    extra: {
+      notesChanged: (before.notes ?? null) !== (after.notes ?? null),
+      figureFree: p.figureFree,
+      reason: p.reason?.trim() ? p.reason.trim().slice(0, AUDIT_REASON_MAX) : null,
+      ...(p.consented && {
+        consented: true,
+        taxBefore: num(before.taxAmount),
+        taxAfter: num(after.taxAmount),
+      }),
+    },
+  });
 }
 
 /** SA-1050 rule 3: a write-off. `amount` is the confirmed balance written off, `preTax` its pre-tax share (the event's figures). */
 export function auditInvoiceWrittenOff(
-  tx: AuditTx,
-  p: { invoiceId: string; actor: string | null; amount: number; preTax: number; reason: string },
+  tx: Parameters<typeof writeAuditEvent>[0],
+  p: {
+    invoiceId: string;
+    tenantId: string;
+    /** The status read under the write-off's row lock (B884): what the invoice was, not what the pre-read saw. */
+    fromStatus: string;
+    actor: string | null;
+    amount: number;
+    preTax: number;
+    reason: string;
+  },
 ) {
-  return write(tx, AUDIT_ACTIONS.INVOICE_WRITTEN_OFF, p.invoiceId, p.actor, p);
+  // W-1504 PR-2c (R5): the v1 envelope. The old flat keys survive under `meta.extra`; the history reader branches on
+  // `meta.v === 1`, so rows written before this stay on the legacy adapter.
+  return writeAuditEvent(tx, {
+    tenantId: p.tenantId,
+    action: "invoice.written_off",
+    entity: { type: "invoice", id: p.invoiceId },
+    actor: {
+      userId: p.actor,
+      impersonatedBy: currentImpersonatedBy(),
+      via: p.actor ? "STAFF" : "SYSTEM",
+    },
+    before: { status: p.fromStatus, balanceDue: p.amount },
+    after: { status: "WRITTEN_OFF", writtenOff: p.amount },
+    reason: p.reason,
+    refs: [],
+    extra: { amount: p.amount, preTax: p.preTax, reason: p.reason },
+  });
 }
 
 /** M6: a restatement left the invoice paid beyond its new total (it is held out of PAID, `overpaidBy` shows it). */
@@ -140,6 +235,14 @@ export function auditDeliberateOverpayment(
   p: { invoiceId: string; paymentGroupId: string; overpaidBy: number; actor: string | null },
 ) {
   return write(tx, AUDIT_ACTIONS.INVOICE_DELIBERATE_OVERPAYMENT, p.invoiceId, p.actor, p);
+}
+
+/** B1659 F-5 (RECORD mode): a DRAFT was issued at the door while its order was out of step; codes and ids only. */
+export function auditIssuedOutOfStep(
+  tx: AuditTx,
+  p: { invoiceId: string; orderId: string; codes: string },
+) {
+  return write(tx, AUDIT_ACTIONS.INVOICE_ISSUED_OUT_OF_STEP, p.invoiceId, null, p);
 }
 
 type PriorLine = { orderItemId?: string | null; qty?: unknown; subtotal?: unknown };
@@ -172,30 +275,178 @@ export function countLinesChanged(prior: PriorLine[], next: PriorLine[]): number
 export async function auditRestatement(
   tx: AuditTx,
   p: {
-    invoiceId: string;
     orderId: string | null;
     actor: string | null;
-    totalBefore: number;
-    totalAfter: number;
+    /** The invoice row read before the restatement, with its `payments` (the revision's `paid`). */
+    before: RevisionView & { id: string; status: string; payments?: unknown };
+    after: RevisionView & { status: string };
     linesChanged: number;
+    /** External money only: the overpaid judge's basis. */
     paid: number;
+    extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
   },
 ) {
-  await auditInvoiceRevised(tx, {
-    invoiceId: p.invoiceId,
+  const invoiceId = p.before.id;
+  await writeRevised(tx, {
+    source: "order-edit",
+    invoiceId,
     orderId: p.orderId,
     actor: p.actor,
-    totalBefore: p.totalBefore,
-    totalAfter: p.totalAfter,
+    fromStatus: p.before.status,
+    toStatus: p.after.status,
+    before: p.before,
+    after: p.after,
+    paid: paidOf(p.before),
     linesChanged: p.linesChanged,
+    extra: p.extra,
   });
-  const overpaidBy = roundMoney(p.paid - p.totalAfter);
+  const totalAfter = num(p.after.total);
+  const overpaidBy = roundMoney(p.paid - totalAfter);
   if (overpaidBy > OVERPAID_EPSILON)
     await auditOverpaidAfterRestatement(tx, {
-      invoiceId: p.invoiceId,
+      invoiceId,
       paid: roundMoney(p.paid),
-      total: p.totalAfter,
+      total: totalAfter,
       overpaidBy,
       actor: p.actor,
     });
+}
+
+/** W-1504 PR-2 (R4): the money figures an invoice row's before/after carries. Never `total - paid` by hand. */
+export type InvoiceAuditFigures = {
+  status: string;
+  total: number;
+  balanceDue: number;
+  confirmedPaid: number;
+};
+
+/**
+ * W-1504 PR-2 (R4): an invoice as an `invoice.*` row records it, read on the writer's transaction AFTER its lock and
+ * BEFORE its first write (a void reads it before the wallet release, so the money it hands back is still counted).
+ * `total` through `roundMoney`, `confirmedPaid` through `sumConfirmed`, `balanceDue` through `confirmedBalance` (the
+ * write-off's own helper). Also the ids the row's refs name: the advance and credit-note applications it still holds.
+ */
+export async function invoiceAuditSnapshot(tx: any, invoiceId: string) {
+  const inv = await tx.invoice.findUnique({
+    where: { id: invoiceId },
+    select: {
+      tenantId: true,
+      invoiceNumber: true,
+      orderId: true,
+      status: true,
+      total: true,
+      payments: {
+        select: {
+          amount: true,
+          status: true,
+          method: true,
+          advancePaymentId: true,
+          creditNoteId: true,
+        },
+      },
+    },
+  });
+  if (!inv) return null;
+  const live = (inv.payments ?? []).filter((p: { status: string }) => p.status === "PAID");
+  const figures: InvoiceAuditFigures = {
+    status: inv.status,
+    total: roundMoney(Number(inv.total)),
+    balanceDue: confirmedBalance(inv.total, inv.payments),
+    confirmedPaid: sumConfirmed(inv.payments),
+  };
+  return {
+    tenantId: inv.tenantId as string,
+    invoiceNumber: inv.invoiceNumber as string,
+    orderId: (inv.orderId ?? null) as string | null,
+    figures,
+    advanceIds: live
+      .filter(
+        (p: { method: string; advancePaymentId: string | null }) =>
+          p.method === "ADVANCE" && p.advancePaymentId,
+      )
+      .map((p: { advancePaymentId: string }) => p.advancePaymentId),
+    creditNoteIds: live
+      .filter((p: { creditNoteId: string | null }) => p.creditNoteId)
+      .map((p: { creditNoteId: string }) => p.creditNoteId),
+  };
+}
+
+type StatusMoveAction =
+  "invoice.unvoided" | "invoice.reverted-to-draft" | "invoice.reopened" | "invoice.deleted";
+type MovedInvoice = { id: string; tenantId: string; orderId?: string | null };
+
+/**
+ * W-1504 PR-2 commit 3 (R4): one row for an invoice status move, in the writer's own transaction (it commits or rolls
+ * back with the move, L-202). Ids, states and rounded figures only; the refs name the order, plus any the caller adds.
+ */
+function auditStatusMove(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  action: StatusMoveAction,
+  inv: MovedInvoice,
+  actor: AuditActor,
+  before: Record<string, unknown>,
+  after: Record<string, unknown> | null,
+  opts: { reason?: string | null; refs?: Array<{ type: string; id: string; label?: string }> } = {},
+) {
+  return writeAuditEvent(tx, {
+    tenantId: inv.tenantId,
+    action,
+    entity: { type: "invoice", id: inv.id },
+    actor,
+    before,
+    after,
+    reason: opts.reason ?? null,
+    refs: [...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []), ...(opts.refs ?? [])],
+  });
+}
+
+/** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words. */
+export function auditInvoiceUnvoided(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  inv: MovedInvoice & { total: unknown },
+  actor: AuditActor,
+  reason: string | null | undefined,
+) {
+  const total = roundMoney(Number(inv.total));
+  return auditStatusMove(
+    tx,
+    "invoice.unvoided",
+    inv,
+    actor,
+    { status: "VOID", total },
+    { status: "DRAFT", total },
+    { reason },
+  );
+}
+
+/** Revert and reopen: the before is `invoiceAuditSnapshot`, read in the flow's tx before its write; after is DRAFT. */
+export function auditInvoiceBackToDraft(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  action: "invoice.reverted-to-draft" | "invoice.reopened",
+  id: string,
+  before: NonNullable<Awaited<ReturnType<typeof invoiceAuditSnapshot>>>,
+  actor: AuditActor,
+) {
+  const inv = { id, tenantId: before.tenantId, orderId: before.orderId };
+  return auditStatusMove(tx, action, inv, actor, before.figures, { status: "DRAFT" });
+}
+
+/**
+ * Delete: written BEFORE the delete, in its transaction. AuditLog has no FK to Invoice, so the row outlives the
+ * invoice; the invoice ref carries its number as the label, the only name left once it is gone.
+ */
+export function auditInvoiceDeleted(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  inv: MovedInvoice & { status: string; total: unknown; invoiceNumber: string },
+  actor: AuditActor,
+) {
+  return auditStatusMove(
+    tx,
+    "invoice.deleted",
+    inv,
+    actor,
+    { status: inv.status, total: roundMoney(Number(inv.total)) },
+    null,
+    { refs: [{ type: "Invoice", id: inv.id, label: inv.invoiceNumber }] },
+  );
 }

@@ -1,7 +1,7 @@
 import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { calendarDayOf } from "./settled-date-filter";
 import { addCalendarDays, overdueCutoff, tenantTodayDay } from "../common/calendar-date";
-import { type RawSqlDb, overdueInvoiceIds } from "./invoice-balance-sql";
+import { type RawSqlDb, dueWindowInvoiceIds, overdueInvoiceIds } from "./invoice-balance-sql";
 import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
 import { TO_COLLECT_WHERE } from "./to-collect";
 
@@ -80,6 +80,29 @@ export async function applyOverdueBalanceFilter(
     customerId: where.customerId,
   });
   where.id = { in: ids };
+  return true;
+}
+
+/**
+ * B1513: "Due soon" lists invoices that still owe. The status + due-day clauses of `applyDueWithinDays` select by status
+ * and date only, so an invoice already covered by confirmed payments (status not yet PAID) would list. This stage narrows
+ * the list to ids that owe (the one SQL balance predicate), intersected with any id set the overdue stage set. A no-op
+ * unless `dueWithinDays`. Returns false when there is no tenant to scope to (the caller answers an empty page).
+ */
+export async function applyDueSoonBalanceFilter(
+  where: any,
+  query: ListInvoicesDto,
+  db: RawSqlDb,
+  tenantId: string | null,
+): Promise<boolean> {
+  if (query.dueWithinDays === undefined || query.dueWithinDays === null) return true;
+  if (!tenantId) return false;
+  const ids = await dueWindowInvoiceIds(db, tenantId, where.dueDate.gte, where.dueDate.lte, {
+    statuses: where.status.in ?? [...OPEN_INVOICE_STATUSES],
+    customerId: where.customerId,
+  });
+  const had: string[] | undefined = where.id?.in;
+  where.id = { in: had ? ids.filter((id) => had.includes(id)) : ids };
   return true;
 }
 

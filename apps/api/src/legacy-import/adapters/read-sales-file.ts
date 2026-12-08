@@ -1,5 +1,12 @@
 import { parseLegacyCsv } from "../parse/parse-legacy-csv";
 import type { DecodeOptions, LegacySource } from "../parse/decode-stream";
+import {
+  DATE_ORDER_ASK,
+  DATE_ORDER_CONFLICT_MESSAGE,
+  dateOrderQuestion,
+  type DateOrder,
+} from "../parse/parse-date";
+import { assertAdapter } from "./adapter-types";
 import { LegacyParseError, type LegacyIssue, type LegacyIssueCode } from "../parse/legacy-issue";
 import {
   defaultAdapterRegistry,
@@ -25,6 +32,15 @@ export interface SalesFileResult {
   issues: LegacyIssue[];
 }
 
+/** The one sentence a blocked file shows: a date-order block says so, not "a row names no document". */
+export function fileBlockedMessage(reasons: readonly LegacyIssueCode[]): string {
+  if (reasons.includes("DATE_ORDER_CONFLICT")) return DATE_ORDER_CONFLICT_MESSAGE;
+  if (reasons.includes("DATE_ORDER")) {
+    return DATE_ORDER_ASK;
+  }
+  return `A row names no document (${reasons.join(", ")}), so nothing of this file was stored.`;
+}
+
 function droppedRowOf(i: LegacyIssue): DroppedRow | null {
   if ((i.code === "ROW_SHORT" || i.code === "ROW_LONG") && i.sourceDocKey) {
     return { docNumber: i.sourceDocKey, code: i.code };
@@ -40,13 +56,18 @@ function droppedRowOf(i: LegacyIssue): DroppedRow | null {
  */
 export async function readSalesFile(
   source: LegacySource,
-  opts: Pick<DecodeOptions, "encoding"> & { registry?: AdapterRegistry } = {},
+  opts: Pick<DecodeOptions, "encoding"> & {
+    registry?: AdapterRegistry;
+    /** The order a staff member chose for this run; without it an undecidable file is asked about. */
+    dateOrder?: DateOrder;
+  } = {},
 ): Promise<SalesFileResult> {
   const registry = opts.registry ?? defaultAdapterRegistry;
   const issues: LegacyIssue[] = [];
   const lines: CanonicalLine[] = [];
   let adapter: SourceAdapter | null = null;
   let headers: string[] = [];
+  const dateCells: string[] = [];
 
   for await (const ev of parseLegacyCsv(source, { encoding: opts.encoding })) {
     if (ev.type === "issue") {
@@ -54,19 +75,33 @@ export async function readSalesFile(
     } else if (ev.type === "header") {
       const resolved = registry.resolve(ev.headers);
       if (!resolved.ok) throw new LegacyParseError("UNKNOWN_SHAPE", resolved.message, 1);
+      assertAdapter(resolved.adapter);
       adapter = resolved.adapter;
       headers = ev.headers;
     } else if (adapter) {
+      dateCells.push(ev.cells[adapter.dateColumn] ?? "");
       const { line } = adapter.adaptRecord({
         headers,
         cells: ev.cells,
         recordNo: ev.recordNo,
         physicalLine: ev.physicalLine,
+        dateOrder: opts.dateOrder,
       });
       if (line) lines.push(line);
     }
   }
   if (!adapter) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
+
+  const question = dateOrderQuestion(adapter.dateOrder, dateCells, opts.dateOrder);
+  if (question) {
+    issues.push({
+      severity: "ERROR",
+      code: question.code,
+      message: question.message,
+      recordNo: null,
+      physicalLine: null,
+    });
+  }
 
   const dropped = issues.map(droppedRowOf).filter((d): d is DroppedRow => d !== null);
   const grouped = groupDocuments(lines, { dropped });
@@ -78,7 +113,9 @@ export async function readSalesFile(
         .filter(
           (i) =>
             i.severity === "ERROR" &&
-            (i.code === "BLANK_DOCUMENT_NUMBER" ||
+            (i.code === "DATE_ORDER" ||
+              i.code === "DATE_ORDER_CONFLICT" ||
+              i.code === "BLANK_DOCUMENT_NUMBER" ||
               ((i.code === "ROW_SHORT" || i.code === "ROW_LONG") && !i.sourceDocKey)),
         )
         .map((i) => i.code),

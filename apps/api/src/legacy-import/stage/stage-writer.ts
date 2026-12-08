@@ -1,9 +1,12 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { advisoryXactLock } from "../../common/db-locks";
+import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
 import { describeChange, documentLinesTotal } from "./document-hash";
 import { normalizeCustomerName } from "../bind/customer-score";
+import { docNumberProbe, normaliseDocNumber } from "../adapters/sign-class";
 import {
   DEAD_BATCH_STATUSES,
   LEGACY_SOURCE,
@@ -28,6 +31,23 @@ interface PendingIssue {
   recordNo: number | null;
   physicalLine: number;
   sourceDocKey: string | null;
+}
+
+/** Postgres 55P03 (lock_timeout): the business lock was held longer than the wait allows. */
+const isLockTimeout = (e: unknown): boolean => {
+  const x = e as { code?: string; message?: string; meta?: { code?: string } } | null;
+  return x?.meta?.code === "55P03" || x?.code === "55P03" || /55P03/.test(x?.message ?? "");
+};
+/** How many more times the locked redo of a chunk may wait out a 55P03, and the pause before each (times the count). */
+export const LOCKED_REDO_RETRIES = 2;
+export const LOCKED_REDO_BACKOFF_MS = 500;
+
+/** Thrown (the transaction rolls back): the chunk skipped a document another batch holds and is redone under the business lock. */
+class ChunkNeedsLock extends Error {
+  constructor() {
+    super("chunk needs the business lock");
+    this.name = "ChunkNeedsLock";
+  }
 }
 
 interface Placement {
@@ -180,7 +200,9 @@ export class StageWriter {
     heartbeat: boolean | undefined,
     outcome: StageFileOutcome,
   ): Promise<boolean> {
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let locked = false;
+    let lockWaits = 0;
+    for (let attempt = 1; attempt <= 2;) {
       const attemptOutcome: StageFileOutcome = {
         stored: 0,
         lines: 0,
@@ -191,11 +213,30 @@ export class StageWriter {
       try {
         // eslint-disable-next-line no-await-in-loop
         await this.prisma.tenantTransaction(async (tx: any) => {
+          // R-2567 B2: a chunk that skips a document because ANOTHER batch holds it must not race that batch's removal
+          // (the removal deletes the very rows this chunk read). It takes the business's `opening-items` lock, the
+          // poster's and the remover's, BEFORE its batch row (the order every holder uses), and re-reads under it.
+          if (locked) {
+            await advisoryXactLock(tx, "legacy-import-file", `opening-items:${at.tenantId}`);
+          }
           await this.touch(tx, at, heartbeat);
-          await this.stageChunk(tx, at, chunk, attemptOutcome);
+          await this.stageChunk(tx, at, chunk, attemptOutcome, locked);
         });
       } catch (e) {
+        if (e instanceof ChunkNeedsLock) {
+          locked = true; // once: the retry holds the lock, so it never throws this again
+          continue;
+        }
+        // R-2585: ONLY the redo under the business lock waits for it, and a holder can outlast the lock timeout. Two more
+        // tries after a short pause; then it fails exactly as before (the error is rethrown, the job fails the batch).
+        if (locked && isLockTimeout(e) && lockWaits < LOCKED_REDO_RETRIES) {
+          lockWaits += 1;
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((r) => setTimeout(r, LOCKED_REDO_BACKOFF_MS * lockWaits));
+          continue;
+        }
         if ((e as { code?: string } | null)?.code !== "P2002") throw e;
+        attempt += 1;
         continue;
       }
       for (const k of ["stored", "lines", "duplicates", "held", "matched"] as const) {
@@ -294,6 +335,7 @@ export class StageWriter {
     at: Placement,
     chunk: readonly StageDocument[],
     outcome: StageFileOutcome,
+    locked: boolean,
   ): Promise<void> {
     const existingRows = await tx.legacySalesDocument.findMany({
       where: { source: LEGACY_SOURCE, sourceKey: { in: chunk.map((d) => d.sourceKey) } },
@@ -320,14 +362,13 @@ export class StageWriter {
     const lines: ReturnType<typeof toLineRows> = [];
 
     const opening = await this.openingItemsOfOtherSources(tx, at, chunk);
-
     for (const d of chunk) {
       const row = toDocumentRow(d, at);
       const staged = existingByKey.get(d.sourceKey);
 
       // IF-3a never-twice rule 1: an open item already brought in (this key, or another source's same customer and
       // number) is the one staged row for this document; history never adds a second one.
-      const key = `${d.docNumber.trim().toLowerCase()}|${normalizeCustomerName(d.customerKey ?? "")}`;
+      const key = `${normaliseDocNumber(d.docNumber)}|${normalizeCustomerName(d.customerKey ?? "")}`;
       if (
         (staged?.file?.kind === "OPEN_ITEMS" && staged.batchId !== at.batchId) ||
         opening.has(key)
@@ -410,6 +451,12 @@ export class StageWriter {
       }
     }
 
+    // R-2581 B1: the gate is the matcher's own verdict, no separate predicate. A chunk that wrote ANY defer-class issue
+    // skipped a document because another batch holds it; it must not race that batch's removal. Roll back and redo it
+    // under the business lock (nothing of this attempt is kept), and the matcher decides again from what the lock shows.
+    if (!locked && issues.some((i) => DEFER_TO_HELD_DOCUMENT_CODES.includes(i.code))) {
+      throw new ChunkNeedsLock();
+    }
     if (docs.length > 0) {
       await tx.legacySalesDocument.createMany({ data: docs });
       for (let i = 0; i < lines.length; i += STAGE_ISSUE_CHUNK) {
@@ -424,29 +471,32 @@ export class StageWriter {
 
   /**
    * IF-3a: the open items a live opening batch staged under ANOTHER source with one of this chunk's document numbers
-   * (case-insensitive), as `number|normalised customer` keys. The same source meets the row on the key unique instead.
+   * (PR 2's normalised number, R-1442), as `number|normalised customer` keys. The same source meets the row on the key
+   * unique instead. The query is a superset (`docNumberProbe`); the caller's key compare is the exact match.
    */
   private async openingItemsOfOtherSources(
     tx: any,
     at: Placement,
     chunk: readonly StageDocument[],
   ): Promise<Set<string>> {
-    const numbers = [...new Set(chunk.map((d) => d.docNumber.trim()).filter((n) => n !== ""))];
-    if (numbers.length === 0) return new Set();
+    const probes = [...new Set(chunk.map((d) => docNumberProbe(d.docNumber)))].filter(
+      (p) => p !== "",
+    );
+    if (probes.length === 0) return new Set();
     const rows = await tx.legacySalesDocument.findMany({
       where: {
         tenantId: at.tenantId,
         source: { not: LEGACY_SOURCE },
         file: { kind: "OPEN_ITEMS" },
         batch: { status: { notIn: [...DEAD_BATCH_STATUSES] } },
-        OR: numbers.map((n) => ({ sourceNumber: { equals: n, mode: "insensitive" } })),
+        OR: probes.map((p) => ({ sourceNumber: { contains: p, mode: "insensitive" } })),
       },
       select: { sourceNumber: true, sourceCustomerKey: true },
     });
     return new Set(
       rows.map(
         (r: { sourceNumber: string | null; sourceCustomerKey: string }) =>
-          `${(r.sourceNumber ?? "").trim().toLowerCase()}|${normalizeCustomerName(r.sourceCustomerKey)}`,
+          `${normaliseDocNumber(r.sourceNumber ?? "")}|${normalizeCustomerName(r.sourceCustomerKey)}`,
       ),
     );
   }

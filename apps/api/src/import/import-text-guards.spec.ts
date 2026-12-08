@@ -346,7 +346,9 @@ describe("ImportService — formula-led addresses and license numbers (B964-1)",
 
   it("importInvoices rejects an invoice group whose auto-created customer's street/city/ZIP is formula-led, before any write", async () => {
     const res = await service.importInvoices(
-      Buffer.from("Invoice Number,Customer Name,Total,Billing City\nINV-1,Acme,10,=EVIL(1)\n"),
+      Buffer.from(
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Billing City\nINV-1,Acme,2026-09-15,Open,10,=EVIL(1)\n",
+      ),
       "user-1",
     );
     expect(res.errors.some((e: string) => e.endsWith(CITY_MSG))).toBe(true);
@@ -354,21 +356,39 @@ describe("ImportService — formula-led addresses and license numbers (B964-1)",
   });
 
   describe("importInventory (Zoho stock CSV): product names (B964-2)", () => {
-    it("rejects a NEW product whose name is formula-led (readable row error) and still creates the good one", async () => {
-      prisma.product.findFirst.mockResolvedValue(null);
-      prisma.product.create.mockResolvedValue({ id: "p-new" });
-      const res = await service.importInventory(
+    /** One tenant product as the B1562 prefetch reads it. */
+    const row = (id: string, name: string) => ({
+      id,
+      name,
+      sku: null,
+      barcode: null,
+      kind: "STANDARD",
+      isActive: true,
+      parentProductId: null,
+      parent: null,
+      unitsPerBox: null,
+      unit: "each",
+      packLabel: null,
+      baseUnitLabel: null,
+      currentStock: 1,
+    });
+
+    it("B1562 PR-1: a formula-led name that matches no product is skipped and listed; nothing is created", async () => {
+      prisma.product.findMany.mockResolvedValue([row("p-cola", "Cola")]);
+      const res: any = await service.importInventory(
         Buffer.from("Item Name,SKU,Closing Stock\n=HYPERLINK(1),,5\nCola,,5\n"),
         "user-1",
       );
-      expect(res.created).toBe(1);
+      expect(prisma.product.create).not.toHaveBeenCalled();
+      expect(res.created).toBe(0);
+      expect(res.updated).toBe(1);
       expect(res.skipped).toBe(1);
-      expect(res.errors).toEqual([
-        "=HYPERLINK(1): Product name can't start with =, +, -, @ or a tab/line break",
-      ]);
+      expect(res.errors).toEqual(["=HYPERLINK(1): matched no product"]);
+      expect(res.unmatched).toEqual([expect.objectContaining({ row: 2, label: "=HYPERLINK(1)" })]);
     });
 
     it("an EXISTING product with a legacy formula-led name still gets its stock synced (only its stock is written)", async () => {
+      prisma.product.findMany.mockResolvedValue([row("p-1", "=LEGACY")]);
       prisma.product.findFirst.mockResolvedValue({ id: "p-1", name: "=LEGACY", currentStock: 1 });
       prisma.product.update.mockResolvedValue({ id: "p-1" });
       const res = await service.importInventory(

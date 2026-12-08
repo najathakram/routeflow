@@ -85,8 +85,26 @@ const ALLOWED: Record<string, { sites: number; why: string }> = {
     why: "the nested itemised ExpenseLineItem rows of an expense (account / notes / amount): an accounting line that has no product column",
   },
   "invoices/invoices.service.ts": {
-    sites: 9,
+    sites: 7, // R-1711 PR-1: 8 -> 7, recomputeOrderFromInvoices's create moved to order-backsync.ts; hygiene C1b: 9 -> 8, setCheckStatus's NSF fee line moved to invoice-payments.ts (8 + 1 = 9)
     why: "every line it writes comes from an order line, an estimate line (guarded at their writers) or from manual-invoice-context / invoice-edit-plan (both GUARDED above)",
+  },
+  // R-1711 PR-1: moved to order-backsync.ts (recomputeOrderFromInvoices, verbatim from invoices.service.ts)
+  "invoices/order-backsync.ts": {
+    sites: 1,
+    why: "the back-sync's one OrderItem create: its line comes from an invoice line (guarded at the invoice's writers), so it carries no free product id",
+  },
+  // hygiene C1b: moved to invoice-payments.ts (setCheckStatus, verbatim from invoices.service.ts)
+  "invoices/invoice-payments.ts": {
+    sites: 1,
+    why: "setCheckStatus's bounced-check NSF fee line: product-less (no productId), so it can never carry a FAMILY",
+  },
+  "legacy-import/post/opening-poster.ts": {
+    sites: 1,
+    why: "IF-3c PR 24a: one 'Balance brought forward' line per opening invoice, with no product at all (a FAMILY can never reach it)",
+  },
+  "invoices/update-from-order.ts": {
+    sites: 1,
+    why: "B1659 C1: Update from order only writes lines built from the order's own live lines (guarded at their writers) through InvoicesService.buildInvoiceItemData; it has no free product id",
   },
   "inventory/stock-movements.ts": {
     sites: 1,

@@ -338,11 +338,8 @@ describe("checkOrderCoverage", () => {
 // #1185 tier-1 review, finding 3: `unit-line-writers.ast.spec.ts`'s scanner inventories CLASS
 // METHODS only (its own `classMethods`, ~L305) -- `checkOrderCoverage`/`finalizeOrderRecompute`
 // are top-level free functions (extracted out of `InvoicesService.recomputeOrderFromInvoices`
-// for the size ratchet), so they are structurally invisible to it. Widening that scanner to also
-// discover free functions surfaced a SEPARATE, pre-existing, DELIBERATELY-deferred gap
-// (`orders/unit-line-edit.ts`'s own B635 comment: "Filed, not fixed here (do not widen the
-// scanner in this PR)") -- fixing that is out of scope for B667 and belongs to whoever picks up
-// that filed item. Pinning explicitly instead, per the reviewer's own offered alternative: a
+// for the size ratchet), so they are structurally invisible to it (its free-function baseline
+// covers orders/ only). Pinning explicitly instead, per the reviewer's own offered alternative: a
 // narrow, self-contained AST check of ONLY this file's two writers, asserting the exact
 // `orderItem.update` data keys each one writes are a fixed, known-safe set that can never
 // silently gain `unitsPerBox`/`unitPrice`/`boxes`/`pieces` set to a non-zero DERIVED value (the

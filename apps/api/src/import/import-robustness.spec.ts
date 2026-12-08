@@ -153,14 +153,15 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       const csv =
-        "Invoice Number,Customer Name,Total,SubTotal,Entity Discount Amount,Shipping Charge,Item Name,Quantity,Item Price,Item Total\n" +
-        'INV-2001,Acme Corp,"1,234.56","$2,000.00","$34.56","$15.00",Widget,"1,200","$500.25","$1,000.50"\n';
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,SubTotal,Entity Discount Amount,Shipping Charge,Item Name,Quantity,Item Price,Item Total\n" +
+        'INV-2001,Acme Corp,2026-09-15,Open,"1,980.44","$2,000.00","$34.56","$15.00",Widget,"1,200","$500.25","$1,000.50"\n' +
+        'INV-2001,Acme Corp,2026-09-15,Open,"1,980.44","$2,000.00","$34.56","$15.00",Gadget,1,"$999.50","$999.50"\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
       expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
       const data = (prisma.invoice.create.mock.calls[0][0] as any).data;
-      expect(data.total).toBe(1234.56);
+      expect(data.total).toBe(1980.44);
       expect(data.subtotal).toBe(2000);
       expect(data.discount).toBe(34.56);
       expect(data.shippingFee).toBe(15);
@@ -173,15 +174,15 @@ describe("ImportService — import robustness (F17)", () => {
       expect(item.qty).toBe(1200);
     });
 
-    it("REG-B98 (T-B98): a comma/currency line-level Discount Amount is applied cent-exact and drives the derived line subtotal", async () => {
+    it("REG-B98 (T-B98): a comma/currency Discount Amount is read cent-exact and applied once on the invoice, never on the line", async () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       // No "Item Total" column, so the line subtotal must come from the
       // `qty * unitPrice - itemDiscount` fallback — the only path that reads
       // the line-level discount at all.
       const csv =
-        "Invoice Number,Customer Name,Total,Item Name,Quantity,Item Price,Discount Amount\n" +
-        'INV-6001,Acme Corp,"3,000.00",Widget,3,"$1,000.00","$1,250.75"\n';
+        "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Item Name,Quantity,Item Price,Discount Amount\n" +
+        'INV-6001,Acme Corp,2026-09-15,Open,"3,000.00",Widget,3,"$1,000.00","$1,250.75"\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -189,9 +190,9 @@ describe("ImportService — import robustness (F17)", () => {
       const data = (prisma.invoice.create.mock.calls[0][0] as any).data;
       const item = data.items.create[0];
       expect(item.unitPrice).toBe(1000);
-      expect(item.discount).toBe(1250.75);
-      expect(item.subtotal).toBe(1749.25); // 3 × 1000 − 1250.75
-      // "Discount Amount" doubles as the invoice-level discount fallback.
+      // round 7: Discount Amount is invoice-level, applied once on the invoice and never on a line
+      expect(item.discount).toBe(0);
+      expect(item.subtotal).toBe(3000); // 3 × 1000
       expect(data.discount).toBe(1250.75);
     });
 
@@ -237,80 +238,132 @@ describe("ImportService — import robustness (F17)", () => {
       expect(result.imported).toBe(1);
     });
 
-    it("REG-B98 (T-B98): importInventory reads a comma-thousands Closing Stock exactly and skips a non-numeric one instead of zeroing stock", async () => {
-      const csv = "Item Name,Closing Stock\n" + 'Widget A,"2,100.00"\n' + "Widget B,N/A\n";
+    // B1562-B1565 (import-stock decision 2026-12-02, PR-1). One existing product the importer can find: master finds it
+    // with findFirst, the shared resolver with one prefetch (findMany), so each test is red or green on behaviour only.
+    const COLA = {
+      id: "prod-cola",
+      name: "QA Cola 24pk",
+      sku: "QA-COLA24",
+      barcode: null,
+      kind: "STANDARD",
+      isActive: true,
+      parentProductId: null,
+      parent: null,
+      unitsPerBox: 24,
+      unit: "case",
+      packLabel: null,
+      baseUnitLabel: null,
+      currentStock: 50,
+    };
+    const withCola = () => {
+      prisma.product.findFirst.mockResolvedValue(COLA);
+      prisma.product.findMany.mockResolvedValue([COLA]);
+      stock.setState((ids) => ids.map((id) => ({ id, currentStock: 50 })));
+    };
+    const movements = () => prisma.stockMovement.create.mock.calls.map((c: any[]) => c[0].data);
 
-      stock.setState((ids) => ids.map((id) => ({ id, currentStock: 0 }))); // the new product opens at 0
-      const result = await service.importInventory(Buffer.from(csv), "user-1");
+    it("REG-B98 (T-B98): a comma-thousands figure is read exactly, and a non-numeric one skips the row instead of zeroing stock", async () => {
+      withCola();
+      const csv =
+        "Item Name,SKU,Closing Stock\n" +
+        'QA Cola 24pk,QA-COLA24,"2,100.00"\n' +
+        "QA Cola 24pk,QA-COLA24,N/A\n";
 
-      // The NaN-vs-0 contract is load-bearing: an unparseable cell must skip the
-      // row, never fall through and write the stock level down to 0.
-      expect(result.created).toBe(1);
+      const result: any = await service.importInventory(Buffer.from(csv), "user-1");
+
+      // The NaN-vs-0 contract is load-bearing: an unparseable cell must skip the row, never write the stock to 0.
+      expect(result.updated).toBe(1);
       expect(result.skipped).toBe(1);
-      expect(prisma.product.create).toHaveBeenCalledTimes(1);
-      const data = (prisma.product.create.mock.calls[0][0] as any).data;
-      expect(data.name).toBe("Widget A");
-      // SA-927: the product is created at 0 and the opening balance goes in as one PURCHASE row
-      // through the stock writer (stockAfter 2100), so the counter and the ledger agree from the start
-      // the create leaves currentStock to its schema default 0
-      expect(data).not.toHaveProperty("currentStock");
-      const opening = prisma.stockMovement.create.mock.calls[0][0].data;
-      expect(Number(opening.quantity)).toBe(2100);
-      expect(Number(opening.stockAfter)).toBe(2100);
+      expect(movements()).toHaveLength(1);
+      expect(Number(movements()[0].stockAfter)).toBe(2100);
     });
 
-    // B562 follow-up: a new product's opening balance used to land straight
-    // on currentStock with no StockMovement, permanently "gapping" its
-    // ledger — inventory.service.ts's replayProduct (replayed from stock=0)
-    // could never account for that quantity, so it would refuse EVERY future
-    // backdated purchase/adjustment on this product. Modelling the opening
-    // stock as a PURCHASE movement (like a real recordPurchase) gives the
-    // replay a legitimate baseline instead of a permanent false-positive gap.
-    it("B562 follow-up: a NEW product's opening stock is modelled as a PURCHASE movement, not a silent ledger gap", async () => {
-      prisma.product.findFirst.mockResolvedValue(null); // no existing match — creates new
-      prisma.product.create.mockResolvedValue({ id: "new-prod-1" });
-      stock.setState((ids) => ids.map((id) => ({ id, currentStock: 0 }))); // the new product opens at 0
+    it("B1562 `Closing stock` header: the stock is set to the file's figure", async () => {
+      withCola();
 
-      const result = await service.importInventory(
-        Buffer.from("Item Name,Closing Stock\nWidget C,25\n"),
+      await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing stock\nQA Cola 24pk,QA-COLA24,12\n"),
         "user-1",
       );
 
-      expect(result.created).toBe(1);
-      expect(prisma.stockMovement.create).toHaveBeenCalledTimes(1);
-      const data = prisma.stockMovement.create.mock.calls[0][0].data;
-      expect(data.productId).toBe("new-prod-1");
-      expect(data.type).toBe("PURCHASE");
-      expect(Number(data.quantity)).toBe(25);
-      expect(Number(data.stockAfter)).toBe(25); // SA-927a: the row now records the balance it opened
-      expect(data.performedById).toBe("user-1");
-      // Pre-merge review gate Q1: this CSV import carries no cost column at
-      // all, so the movement must carry no unitCost (undefined) — never a
-      // real 0, which would poison the first weighted-average replay.
-      expect(data.unitCost).toBeUndefined();
+      expect(movements()).toHaveLength(1);
+      expect(Number(movements()[0].quantity)).toBe(-38);
+      expect(Number(movements()[0].stockAfter)).toBe(12);
     });
 
-    it("writes no opening movement for a new product with zero stock (unchanged prior behavior)", async () => {
-      prisma.product.findFirst.mockResolvedValue(null);
-      prisma.product.create.mockResolvedValue({ id: "new-prod-2" });
+    it("B1562 blank stock cell: the row is skipped with a reason and the stock is unchanged", async () => {
+      withCola();
 
-      const result = await service.importInventory(
-        Buffer.from("Item Name,Closing Stock\nWidget D,0\n"),
+      const result: any = await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing Stock\nQA Cola 24pk,QA-COLA24,\n"),
         "user-1",
       );
 
-      expect(result.created).toBe(1);
-      expect(prisma.stockMovement.create).not.toHaveBeenCalled();
+      expect(movements()).toHaveLength(0);
+      expect(result.updated).toBe(0);
+      expect(result.skipped).toBe(1);
+      expect(result.errors).toEqual([
+        "QA Cola 24pk: blank Closing Stock cell; stock left as it is",
+      ]);
+    });
+
+    it("no stock column: a 400 naming the accepted headers, nothing written", async () => {
+      withCola();
+
+      await expect(
+        service.importInventory(Buffer.from("Item Name,SKU\nQA Cola 24pk,QA-COLA24\n"), "user-1"),
+      ).rejects.toThrow(/No stock column.*Closing Stock.*Stock On Hand/);
+      expect(movements()).toHaveLength(0);
+    });
+
+    it("two stock columns: a 400 naming both and the accepted headers, nothing written", async () => {
+      withCola();
+
+      await expect(
+        service.importInventory(
+          Buffer.from("Item Name,SKU,Closing Stock,Stock\nQA Cola 24pk,QA-COLA24,12,13\n"),
+          "user-1",
+        ),
+      ).rejects.toThrow(/2 stock columns \(Closing Stock, Stock\)\. Keep one of: Closing Stock/);
+      expect(movements()).toHaveLength(0);
+    });
+
+    it("B1565 unknown item: nothing is created and the row is listed as unmatched", async () => {
+      // no product in the tenant (findFirst null, findMany [] by default)
+      const result: any = await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing Stock\nQA New Gum,QA-GUM-1,30\n"),
+        "user-1",
+      );
+
+      expect(result.created).toBe(0);
+      expect(prisma.product.create).not.toHaveBeenCalled();
+      expect(movements()).toHaveLength(0);
+      expect(result.skipped).toBe(1);
+      expect(result.unmatched).toEqual([
+        { row: 2, label: "QA New Gum", reason: "matched no product" },
+      ]);
+    });
+
+    it("C11 keyword row: a code-less row named like a summary line is skipped WITH its reason", async () => {
+      const result: any = await service.importInventory(
+        Buffer.from("Item Name,SKU,Closing Stock\nQA Purchase Pads,,40\n"),
+        "user-1",
+      );
+
+      expect(result.skipped).toBe(1);
+      expect(result.errors).toEqual([
+        'QA Purchase Pads: name contains "invoice", "purchase" or "account", read as a report summary row; add its SKU to count it',
+      ]);
     });
 
     it("REG-B98 (T-B98): a comma/currency Balance Due drives PAID vs PARTIAL, and an absent Balance Due still falls back to the Zoho status label", async () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       const csv =
-        "Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n" +
-        'INV-5001,Acme Corp,"2,000.00","$0.00",\n' +
-        'INV-5002,Acme Corp,"2,000.00","$772.50",\n' +
-        'INV-5003,Acme Corp,"2,000.00",,Overdue\n';
+        "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+        'INV-5001,Acme Corp,2026-09-15,"2,000.00","$0.00",\n' +
+        'INV-5002,Acme Corp,2026-09-15,"2,000.00","$772.50",\n' +
+        'INV-5003,Acme Corp,2026-09-15,"2,000.00",,Overdue\n';
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -336,8 +389,8 @@ describe("ImportService — import robustness (F17)", () => {
       // both operands are already individually cent-rounded by parseImportMoney,
       // so this artifact comes ONLY from the subtraction itself.
       const csv =
-        "Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n" +
-        "INV-7791,Acme Corp,100.10,55.33,Overdue\n";
+        "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
+        "INV-7791,Acme Corp,2026-09-15,100.10,55.33,Overdue\n";
 
       await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -1078,7 +1131,8 @@ describe("ImportService — import robustness (F17)", () => {
       numbering.reserveNext.mockRejectedValue(new ConflictException("could not reserve"));
 
       // No "Invoice Number" column at all — the fallback branch, keyed on "Invoice ID".
-      const csv = "Invoice ID,Customer Name,Total,Invoice Status\nA1,Acme Corp,100,Open\n";
+      const csv =
+        "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\nA1,Acme Corp,2026-09-15,100,Open\n";
 
       const result = await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -1110,7 +1164,8 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       // A single space in the "Invoice ID" column — truthy before `.trim()`.
-      const csv = 'Invoice ID,Customer Name,Total,Invoice Status\n" ",Acme Corp,100,Open\n';
+      const csv =
+        'Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" ",Acme Corp,2026-09-15,100,Open\n';
 
       const first = await service.importInvoices(Buffer.from(csv), "user-1");
       expect(first.imported).toBe(0);
@@ -1140,7 +1195,7 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.invoice.create.mockResolvedValue({ id: "inv-1" });
 
       const csv =
-        'Invoice Number,Invoice ID,Customer Name,Total,Invoice Status\nINV-9001," ",Acme Corp,100,Open\n';
+        'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\nINV-9001," ",Acme Corp,2026-09-15,100,Open\n';
 
       const result = await service.importInvoices(Buffer.from(csv), "user-1");
 
@@ -1157,7 +1212,7 @@ describe("ImportService — import robustness (F17)", () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
 
       const csv =
-        'Invoice Number,Invoice ID,Customer Name,Total,Invoice Status\n" "," ",Acme Corp,100,Open\n';
+        'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" "," ",Acme Corp,2026-09-15,100,Open\n';
 
       const result = await service.importInvoices(Buffer.from(csv), "user-1");
 

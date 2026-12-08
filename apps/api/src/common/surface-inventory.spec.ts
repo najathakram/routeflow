@@ -88,6 +88,8 @@ const KNOWN_DISAGREEMENTS: Readonly<Record<string, { page: string; server: strin
   "/deliveries": { page: "DISPATCH|ORDERS", server: "DISPATCH" }, // RoutesController.findAll
   "/drivers": { page: "DISPATCH", server: "BASE" }, // DriversController.findAll
   "/customers": { page: "CUSTOMERS", server: "BASE" }, // CustomersController.findAll
+  // IF-5b: the same read and the same pair as /customers; it shrinks with /customers' fix (lead told, 12-03).
+  "/statements": { page: "CUSTOMERS", server: "BASE" }, // CustomersController.findAll
   "/inventory": { page: "CATALOG", server: "BASE" }, // InventoryController.getStockOverview
   "/products": { page: "CATALOG", server: "BASE" }, // ProductsController.findAll
   "/credit-notes": { page: "FINANCE", server: "UNGUARDED" }, // CreditNotesController.findAll

@@ -24,9 +24,10 @@ import type {
 import {
   ACCRUAL_REVENUE_STATUSES,
   buildCostIndex,
-  costAt,
+  knownPieceCostAt,
   roundQty,
   type CostIndex,
+  EXCLUDE_OPENING_INVOICES,
 } from "../common/invoiced-sales";
 import { BACKING_ORDER_STATUSES } from "../invoices/credit-exposure";
 import { PrismaService } from "../prisma/prisma.service";
@@ -265,6 +266,7 @@ export class CustomerPriceHistoryService {
           tenantId,
           customerId,
           status: ISSUED_STATUSES,
+          ...EXCLUDE_OPENING_INVOICES,
           items: { some: { productId } },
           ...(ex ? { OR: [{ orderId: null }, { orderId: { not: ex } }] } : {}),
         },
@@ -363,17 +365,11 @@ export class CustomerPriceHistoryService {
       ]);
       costIndex = buildCostIndex([...(opening ? [opening] : []), ...(span as any[])]);
     }
-    // The resolveUnitCost ladder minus the current-average fallback: a sale before any recorded
-    // movement is unknown (null) unless the product is on STANDARD costing. Zero/negative = unknown.
-    const standard =
-      product.costingMethod === "STANDARD" && product.standardCost != null
-        ? Number(product.standardCost)
-        : null;
-    const pieceCostAt = (at: Date): number | null => {
-      const snap = costAt(costIndex, productId, at);
-      const cost = snap != null ? snap : standard;
-      return cost != null && cost > 0 ? cost : null;
-    };
+    // The known piece cost on the sale day (W-1498, B1610): the snapshot, else STANDARD's standard cost, never the
+    // current average. A sale before any recorded movement is unknown (null) unless the product is on STANDARD
+    // costing. Zero/negative = unknown.
+    const pieceCostAt = (at: Date): number | null =>
+      knownPieceCostAt(costIndex, productId, at, product);
     const perUnit = (pieceCost: number | null, pack: number | null): number | null =>
       pieceCost == null || pack == null ? null : priceInUnit(pieceCost, pack > 1 ? pack : 1);
 
@@ -523,6 +519,7 @@ export class CustomerPriceHistoryService {
       where: {
         tenantId,
         status: ISSUED_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId } },
       },
       orderBy: [{ issueDate: "desc" }, { id: "desc" }],
@@ -660,6 +657,7 @@ export class CustomerPriceHistoryService {
         tenantId,
         customerId,
         status: ISSUED_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId: { in: ids } } },
         ...(ex ? { OR: [{ orderId: null }, { orderId: { not: ex } }] } : {}),
       },

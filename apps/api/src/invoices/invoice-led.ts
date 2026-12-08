@@ -6,11 +6,10 @@
  *   (`getEffectiveMode` answers "unset") or a read error is off.
  * - Read by a closed caller list and by no stock writer (`invoice-led.census.spec.ts`): the switch decides what a line
  *   edit may do (`deliveredLineEditMode`); it never reaches `applyStockMovements`.
- * - The key has no feature-registry row yet, so no tenant can turn it on. The row lands with the settings work, once the
- *   lead settles the prefix for this key and IF-1b's start mode together. Turning it on for a live business is the
- *   owner's yes, after IF-1S PRs 0-5 and PR 8 are on master.
+ * - The key is the registered mode-only row `invoice_edit_moves_stock` (billing/feature-registry.ts, off/on). Turning it on
+ *   for a live business is the owner's yes, after IF-1S PRs 0-5 and PR 8 are on master.
  */
-export const INVOICE_EDIT_MOVES_STOCK_KEY = "invoices.editMovesStock";
+export const INVOICE_EDIT_MOVES_STOCK_KEY = "invoice_edit_moves_stock";
 
 export type InvoiceLedConfig =
   { getEffectiveMode(tenantId: string, key: string): Promise<string> } | undefined;
@@ -25,4 +24,16 @@ export async function isInvoiceLed(
   } catch {
     return false;
   }
+}
+
+/**
+ * B1593 (P2): is an admin's line save of this invoice a sale correction (the translator's test before its first refusal)?
+ * Also the detail read's, so the Edit button and the PATCH answer alike. No lock, no transaction.
+ */
+export async function isSaleEdit(
+  featureConfig: InvoiceLedConfig,
+  tenantId: string | null | undefined,
+  inv: { orderId?: string | null; status?: unknown },
+): Promise<boolean> {
+  return !!inv.orderId && inv.status !== "DRAFT" && (await isInvoiceLed(featureConfig, tenantId));
 }

@@ -108,7 +108,7 @@ function invoiceItemWriters(): Site[] {
 }
 
 /** Every InvoiceItem-creating site in the API. A new one fails here until it stamps a position and the count moves. */
-const INVOICE_ITEM_WRITER_SITES = 10;
+const INVOICE_ITEM_WRITER_SITES = 12;
 
 describe("W1: every InvoiceItem create stamps a position", () => {
   const sites = invoiceItemWriters();
@@ -137,33 +137,47 @@ describe("W1: every InvoiceItem create stamps a position", () => {
         "invoices/invoices.service.ts::duplicate",
         "invoices/invoices.service.ts::reconcileOrderDraftInvoiceLocked",
         "invoices/invoices.service.ts::rebuildSiblingDrafts",
-        "invoices/invoices.service.ts::setCheckStatus",
+        "invoices/invoice-payments.ts::setCheckStatus", // hygiene C1b: moved to invoice-payments.ts
         "invoices/invoices.service.ts::update",
+        "invoices/update-from-order.ts::write", // B1659 C1: new lines through stampFromOrder
+        "legacy-import/post/opening-poster.ts::postCustomerChunk", // IF-3c PR 24a: one stamped "Balance brought forward" line
       ].sort(),
     );
   });
 });
 
 describe("W2: the writers the copier contract lists as not-copiers are pinned by name", () => {
-  const text = fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8");
-  const body = (name: string): string => {
+  // hygiene C1b: setCheckStatus moved to invoice-payments.ts as an exported module function, so the body reader takes the
+  // file and also recognises a top-level function declaration (the class-method lookup is unchanged).
+  const SERVICE = "invoices/invoices.service.ts";
+  const PAYMENTS = "invoices/invoice-payments.ts";
+  const body = (file: string, name: string): string => {
+    const text = fs.readFileSync(path.join(SRC, file), "utf8");
     const sf = ts.createSourceFile("x.ts", text, ts.ScriptTarget.Latest, true);
     let out = "";
     walk(sf, (n) => {
-      if (ts.isMethodDeclaration(n) && n.name.getText() === name && n.body)
+      if (
+        (ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n)) &&
+        n.name?.getText() === name &&
+        n.body
+      )
         out = n.body.getText(sf);
     });
     return out;
   };
 
-  it.each(["create", "update", "setCheckStatus"])("InvoicesService.%s stamps position", (name) => {
-    const b = body(name);
+  it.each([
+    [SERVICE, "create"],
+    [SERVICE, "update"],
+    [PAYMENTS, "setCheckStatus"],
+  ])("%s %s stamps position", (file, name) => {
+    const b = body(file, name);
     expect(b.length).toBeGreaterThan(0);
     expect(STAMPS.test(b) || /\bposition\b/.test(b)).toBe(true);
   });
 
   it("the NSF fee lands LAST: its position comes from nextTailPosition (the invoice's max + 1)", () => {
-    expect(body("setCheckStatus")).toMatch(/position:\s*await nextTailPosition\(/);
+    expect(body(PAYMENTS, "setCheckStatus")).toMatch(/position:\s*await nextTailPosition\(/);
   });
 });
 

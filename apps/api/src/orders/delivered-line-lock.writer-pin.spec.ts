@@ -95,7 +95,8 @@ const REGISTRY: Record<string, Entry> = {
     kind: "status-gated",
     // B692 / SA-814h: the binding B56 refusal (delivered units) now runs under the order lock here;
     // the "Cancelling would erase revenue…" pre-check in order-cancel-impact.ts is advisory.
-    gate: /await assertCancelDeliveryStateUnderLock\(tx, \{ id, status: lockedStatus \}\)/,
+    // IF-1S.5: exactly one optional third argument, the void sale's `refuseDeliveredUnits: false`; nothing broader.
+    gate: /await assertCancelDeliveryStateUnderLock\(\s*tx,\s*\{ id, status: lockedStatus \},?\s*(?:keepDeliveredUnits \? \{ refuseDeliveredUnits: false \} : \{\},?\s*)?\)/,
     gateFile: "orders/order-cancel-tx.ts",
     reason: "B56: an order with delivered units cannot be cancelled (status flip of every line)",
   },
@@ -188,6 +189,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "invoicedQty set to what each draft bills",
   },
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": {
+    kind: "not-a-lock-column",
+    reason: "B1659 C1: invoicedQty set to what the live invoices bill on each line",
+  },
 
   // Whole-order and invoice-driven paths the ruling does not name (SA-814a): excluded or deferred, never open.
   "orders/orders.service.ts::deleteOrder": {
@@ -206,7 +211,7 @@ const REGISTRY: Record<string, Entry> = {
     kind: "excluded",
     reason: "excluded: by design (SA-814a)",
   },
-  "invoices/invoices.service.ts::recomputeOrderFromInvoices": {
+  "invoices/order-backsync.ts::recomputeOrderFromInvoices": {
     kind: "excluded",
     reason:
       "excluded: the invoice is the billing authority (SA-803/B663); B1050 keeps stock booked at max(qty, delivered)",

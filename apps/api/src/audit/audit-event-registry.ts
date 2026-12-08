@@ -124,6 +124,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.reopened", "optional", "Invoice reopened"],
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
+    ["invoice.terms-changed", "none", "Payment terms changed"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [
@@ -131,6 +132,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["credit-note.applied", "optional", "Credit note applied"],
     ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
     ["credit-note.cancelled", "optional", "Credit note cancelled"],
+    ["credit-note.capped", "none", "Credit note reduced to what was used"], // W-1504 PR-3b: invoice void, used note
     ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
     ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
     ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],
@@ -174,6 +176,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ["return.refund-recorded", "optional", "Refund recorded"],
   ]),
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
+  // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
+  ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),
   // People: never a credential in the stored meta (AUDIT_SECRET_WORDS).
   ...area("PEOPLE", "User", TENANT_ADMIN, [
     ["user.created", "none", "Staff member added"],
@@ -188,16 +192,19 @@ export const AUDIT_EVENT_REGISTRY = {
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
     ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
+    // IF-3c PR 24a: one row per customer posted per call (callId, actor, acknowledgement and its source, documents); the entity is the business.
+    ["import.opening-posted", "none", "Opening balances posted", { entityType: "tenant" }],
     // W-1504 PR-5b: W-1499 S1 (#4660) writes these two itself, never-throw as built (SA-Q2); registered so the reader
     // renders them. Same stored strings, same entity type.
     ["settings.navLayout.update", "none", "Sidebar layout changed"],
     ["settings.navLayout.reset", "none", "Sidebar layout reset"],
   ]),
-  // Reserved: SA-1549 H-2 owns the payment rows, SA-1552 the refund rows, W-1496 T3c/T4 the role rows.
+  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded waits for H-5. Reserved: SA-1552
+  // the refund rows, W-1496 T3c/T4 the role rows.
   ...area("PAYMENTS", "payment", FINANCE, [
-    ["payment.edited", "none", "Payment edited", RESERVED],
-    ["payment.voided", "none", "Payment voided", RESERVED],
-    ["payment.bounced", "none", "Payment bounced", RESERVED],
+    ["payment.edited", "none", "Payment edited"],
+    ["payment.voided", "none", "Payment voided"],
+    ["payment.bounced", "none", "Payment bounced"],
     ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support", RESERVED],
   ]),
   ...area("REFUNDS", "CustomerRefund", FINANCE, [

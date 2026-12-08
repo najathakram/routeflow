@@ -53,6 +53,17 @@ export const TAX_STATE_STALE_COPY: Record<TaxStateStalePath, string> = {
     "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
 };
 
+/**
+ * B1659 PR-K (quick-1430): a KEPT hand-added fee row's own totals: its stored subtotal, rate and levy, summed by the
+ * strict builder the invoice editor's save calls. The order's tax is never re-derived here (rows in `feeRows` only).
+ */
+export const keptFeeTotals = (
+  feeRows: ReadonlyArray<StoredTaxLine>,
+  isTaxExempt: boolean,
+  discountBase: DiscountTaxBase,
+): SummedInvoiceTotals =>
+  sumInvoiceTotalsStrict(feeRows, { discount: 0, shipping: 0, isTaxExempt, discountBase });
+
 /** The copy key of an invoice: DRAFT is order-linked (orderId set) or manual; anything else is issued. */
 export function stalePathOf(inv: { status?: unknown; orderId?: unknown }): TaxStateStalePath {
   if (inv.status !== InvoiceStatus.DRAFT) return "ISSUED";
@@ -171,6 +182,21 @@ export async function tenantPreferredRate(db: any): Promise<number | null> {
   return fraction > 0 ? fraction : null;
 }
 
+/**
+ * The ONE sum the stale check judges a stored invoice by: every stored row through the strict totals formula, PRE_TAX under
+ * the STORED discount (the tax was levied under it), LEGACY as is. A writer that rewrites an invoice's tax (the restate)
+ * takes its figure from this same call, so the check and the write can never disagree (W-989).
+ */
+export function judgedTotalsOf(
+  storedLines: ReadonlyArray<StoredTaxLine>,
+  opts: SumInvoiceTotalsOptions,
+  storedDiscount: unknown,
+): SummedInvoiceTotals {
+  return opts.discountBase === "PRE_TAX"
+    ? sumInvoiceTotalsStrict(storedLines, { ...opts, discount: Number(storedDiscount ?? 0) })
+    : sumInvoiceTotalsStrict(storedLines, opts);
+}
+
 /** The verdict, without throwing: callers that must weigh the user's own rate change use this. */
 export function taxStateOf(args: TaxStateArgs): TaxStateVerdict {
   const {
@@ -193,9 +219,7 @@ export function taxStateOf(args: TaxStateArgs): TaxStateVerdict {
   // that moves the discount moves the tax: `totals` carries the NEW figure, the staleness test the stored one). LEGACY: the
   // discount never enters the tax, so the same sum.
   const judged =
-    discountBase === "PRE_TAX"
-      ? sumInvoiceTotalsStrict(storedLines, { ...opts, discount: Number(invoice.discount ?? 0) })
-      : totals;
+    discountBase === "PRE_TAX" ? judgedTotalsOf(storedLines, opts, invoice.discount) : totals;
   const exemptWithLevy =
     !!refuseExemptLevy &&
     !!isTaxExempt &&

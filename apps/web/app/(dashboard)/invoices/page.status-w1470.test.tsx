@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { screen, within, renderWithProviders } from "@/test-utils/render";
+import { invoiceTwoFactView, type InvoiceTwoFactInput } from "@routeflow/types";
 import InvoicesPage from "./page";
 
 /**
@@ -68,7 +69,12 @@ function setRows(rows: Record<string, unknown>[]) {
     isLoading: false,
     isError: false,
   });
+  return rows;
 }
+
+/** W-1470 PR-3: the staff word is the shared two-fact helper's, never re-derived here. */
+const twoFact = (r: Record<string, unknown>) =>
+  invoiceTwoFactView({ ...(r as unknown as InvoiceTwoFactInput), tenantDay: mockTenantDay }).label;
 
 /** Only the clock moves: timers stay real so queries and effects run. */
 function setBrowserClock(iso: string) {
@@ -164,8 +170,8 @@ describe("InvoicesPage status word (W-1470)", () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it("S-1: a SENT invoice the server calls overdue reads 'Overdue by 10 days' in the danger tone", () => {
-    setRows([
+  it("S-1: a SENT invoice the server calls overdue says both facts in the danger tone", () => {
+    const [r] = setRows([
       row({
         id: "inv-1",
         invoiceNumber: "INV-1",
@@ -176,30 +182,34 @@ describe("InvoicesPage status word (W-1470)", () => {
     ]);
     const { container } = renderWithProviders(<InvoicesPage />);
     const card = cardOf(container);
-    const word = within(card).getByText("Overdue by 10 days");
+    const word = within(card).getByText(twoFact(r)); // "Sent · Overdue by 10 days"
     expect(word).toHaveAttribute("data-tone", "danger");
-    expect(within(card).queryByText("Sent")).toBeNull();
   });
 
-  it("S-2: due today is the tenant's day, even when the browser clock is a day ahead", () => {
+  it.each([
+    [40, "Partial · Due today"],
+    [100, "Sent · Due today"], // SA-1554 c1: a stored PARTIAL owing the whole total reads Sent
+  ])("S-2: due today is the tenant's day (balance %i reads %s)", (balanceDue, expected) => {
     setBrowserClock("2026-11-27T12:00:00Z");
-    setRows([
+    const [r] = setRows([
       row({
         id: "inv-2",
         invoiceNumber: "INV-2",
         status: "PARTIAL",
+        balanceDue,
         dueDate: "2026-11-26T00:00:00.000Z",
         isOverdue: false,
       }),
     ]);
     const { container } = renderWithProviders(<InvoicesPage />);
-    const word = within(cardOf(container)).getByText("Partial · Due today");
+    expect(twoFact(r)).toBe(expected);
+    const word = within(cardOf(container)).getByText(twoFact(r));
     expect(word).toHaveAttribute("data-tone", "warning");
   });
 
   it("S-3: with the tenant day unknown a flagged invoice reads 'Overdue' with no number", () => {
     mockTenantDay = undefined;
-    setRows([
+    const [r] = setRows([
       row({
         id: "inv-3",
         invoiceNumber: "INV-3",
@@ -210,12 +220,12 @@ describe("InvoicesPage status word (W-1470)", () => {
     ]);
     const { container } = renderWithProviders(<InvoicesPage />);
     const card = cardOf(container);
-    expect(within(card).getByText("Overdue")).toBeInTheDocument();
+    expect(within(card).getByText(twoFact(r))).toBeInTheDocument(); // "Sent · Overdue"
     expect(within(card).queryByText(/by \d+ day/)).toBeNull();
   });
 
-  it("a sent invoice that is not due reads Sent in the blue (info) tone", () => {
-    setRows([
+  it("a sent invoice that is not due reads Sent and its due count in the blue (info) tone", () => {
+    const [r] = setRows([
       row({
         id: "inv-4",
         invoiceNumber: "INV-4",
@@ -225,7 +235,7 @@ describe("InvoicesPage status word (W-1470)", () => {
       }),
     ]);
     const { container } = renderWithProviders(<InvoicesPage />);
-    expect(within(cardOf(container)).getByText("Sent")).toHaveAttribute("data-tone", "info");
+    expect(within(cardOf(container)).getByText(twoFact(r))).toHaveAttribute("data-tone", "info");
   });
 
   it("the status key opens on request and shows each status once in enum order", async () => {

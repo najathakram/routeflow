@@ -137,7 +137,7 @@ const noLevel = {
   priceTier5: null,
 };
 
-export function packFactorOf(product: LadderProduct): number {
+export function packFactorOf(product: Pick<LadderProduct, "unitsPerBox">): number {
   const upb = Math.trunc(Number(product.unitsPerBox ?? 0));
   return upb > 1 ? upb : 1;
 }

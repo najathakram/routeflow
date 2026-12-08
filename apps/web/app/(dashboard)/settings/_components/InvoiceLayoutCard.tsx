@@ -1,8 +1,31 @@
 import * as React from "react";
-import { Card, useToast } from "@routeflow/ui/web";
+import Link from "next/link";
+import {
+  API_ERROR_CODES,
+  INVOICE_FOOTER_LIMIT_WORDS,
+  INVOICE_TEMPLATE_GROUPS,
+  INVOICE_TEMPLATE_SECTIONS,
+  templateLabel,
+} from "@routeflow/types";
+import { BRAND } from "@routeflow/types/brand";
+import { Button, Card, useToast } from "@routeflow/ui/web";
 import type { InvoiceSettings } from "@/lib/api/invoices";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { isReadOnlyRefusal } from "@/lib/read-only-refusal";
+import {
+  savedValues,
+  switchChecked,
+  switchStored,
+  toPatchBodies,
+  type TemplateValues,
+} from "./invoice-template-draft";
 import { InvoiceLayoutPreview } from "./InvoiceLayoutPreview";
+
+/** A 400 FOOTER_TEXT_TOO_LONG from PATCH /settings/invoice (an axios error body). */
+function isFooterTooLong(err: unknown): boolean {
+  const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+  return code === API_ERROR_CODES.FOOTER_TEXT_TOO_LONG;
+}
 
 type LayoutKey =
   | "hideOriginalPrice"
@@ -10,8 +33,12 @@ type LayoutKey =
   | "hidePerPiece"
   | "hideAmountPaid"
   | "hideBalanceDue"
-  | "showAccountBalance";
-type LayoutSettings = Pick<InvoiceSettings, LayoutKey>;
+  | "showCategorySummary"
+  | "showAccountBalance"
+  | "hideDueTerms"
+  | "showPaymentInstructions"
+  | "footerText";
+type LayoutSettings = Pick<InvoiceSettings, LayoutKey | "accountBalanceMode">;
 
 interface MutateOptions {
   onSuccess: () => void;
@@ -27,78 +54,107 @@ interface Props {
   disabled: boolean;
 }
 
-/** A hide* key is on when absent (the box shows its inverse); the one show* key (SA-1197) is off when absent. */
-const isShowKey = (key: LayoutKey) => key.startsWith("show");
+/** W-1486 PR-1: every locked, switch and link section, in the template list's order (pending and text rows wait). */
+// W-1485 PR2c: the section subtotal switch is hidden until grouping PR-4 ships; PR-4 un-hides it in the same diff
+// that turns grouping on.
+const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
+  (s) =>
+    (s.control.kind === "locked" ||
+      s.control.kind === "switch" ||
+      s.control.kind === "link" ||
+      (s.control.kind === "text" && s.control.store === "invoice")) && // W-1486: the footer text
+    s.id !== "hideSectionSubtotals",
+);
 
-const ROWS: {
-  key: LayoutKey;
-  label: string;
-  help: string;
-  doneDescription: string;
-}[] = [
-  {
-    key: "hideOriginalPrice",
-    label: "Show original price on discounted lines",
-    help: "When off, invoices show only the final unit price — no struck-through original price or badge. Applies to the invoice page, the PDF, the email, reminders and receipts.",
-    doneDescription: "Original price display updated successfully.",
-  },
-  {
-    key: "hideBarcodes",
-    label: "Show barcodes on invoices",
-    help: "Prints each product's barcode and code on its line in the PDF. Turn off to print invoices without them.",
-    doneDescription: "Barcode display updated.",
-  },
-  {
-    key: "hidePerPiece",
-    label: "Show price per piece on invoices",
-    help: "Adds a Per piece column beside pack lines, on the invoice page, the PDF, the email and reminders. Turn off to print invoices without it.",
-    doneDescription: "Per piece column updated.",
-  },
-  {
-    key: "hideAmountPaid",
-    label: "Show amount paid",
-    help: "Prints the Amount Paid line, the list of payments, the Paid or Partial stamp and the paid date on the PDF and the email. Reminders always show the amount paid.",
-    doneDescription: "Amount paid display updated.",
-  },
-  {
-    key: "hideBalanceDue",
-    label: "Show balance due",
-    help: "Prints the Balance Due line on the PDF and the email. Reminders always show it.",
-    doneDescription: "Balance due display updated.",
-  },
-  {
-    key: "showAccountBalance",
-    label: "Show open balance on invoices",
-    help: "Adds the customer's other unpaid invoices and open balance under Balance Due, on the invoice page, the PDF and the email. Appears only when another invoice is unpaid. Not on walk-in or counter sales paid at the till, or on reminders. With Balance Due off, shows just the open balance.",
-    doneDescription: "Open balance display updated.",
-  },
-];
+const ROW_CLASS =
+  "flex flex-wrap items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4";
 
 export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Props) {
   const { toast } = useToast();
+  // W-1486 R3: edits stay in the draft (stored-value form) until Save; Save sends only what differs.
+  const [edits, setEdits] = React.useState<TemplateValues>({});
+  const [modeEdit, setModeEdit] = React.useState<"owed" | "account" | undefined>(undefined);
 
-  const handleChange = (key: LayoutKey, doneDescription: string, checked: boolean) => {
-    onToggle(
-      { [key]: isShowKey(key) ? checked : !checked },
-      {
-        onSuccess: () =>
-          toast({
-            title: "Invoice settings saved",
-            description: doneDescription,
-            variant: "success",
-          }),
-        onError: (err) =>
-          isReadOnlyRefusal(err) ||
-          toast({
-            title: "Failed to save",
-            description: "Could not update invoice settings.",
-            variant: "error",
-          }),
-      },
-    );
+  const saved = savedValues(SECTIONS, settings, undefined);
+  const draft = { ...saved, ...edits };
+  const savedMode = settings?.accountBalanceMode === "account" ? "account" : "owed";
+  const mode = modeEdit ?? savedMode;
+  const shown = { ...settings, ...pending, ...draft, accountBalanceMode: mode };
+  const body = {
+    ...toPatchBodies(SECTIONS, saved, draft).invoice,
+    // The credit mode only matters while open balance is on; with it off the mode is not sent (R-2206 BETA MINOR).
+    ...(mode !== savedMode && draft.showAccountBalance === true
+      ? { accountBalanceMode: mode }
+      : {}),
+  };
+  const dirty = Object.keys(body).length > 0;
+  const [saving, setSaving] = React.useState(false);
+  // W-1486: a 400 FOOTER_TEXT_TOO_LONG shows next to the footer field; editing the footer clears it.
+  const [footerError, setFooterError] = React.useState<string | null>(null);
+  // Unsaved edits are never lost to a link, Back or a tab close without a question; the value is the diff, so
+  // flipping a box back makes the card clean again.
+  const leave = useRecordLeaveGuard({ what: "invoice layout", ready: true, value: body });
+
+  const discard = () => {
+    setEdits({});
+    setModeEdit(undefined);
   };
 
-  const shown = { ...settings, ...pending };
+  const save = () => {
+    setSaving(true);
+    setFooterError(null);
+    onToggle(body, {
+      onSuccess: () => {
+        setSaving(false);
+        discard();
+        toast({
+          title: "Invoice settings saved",
+          description: "Invoice layout updated.",
+          variant: "success",
+        });
+      },
+      onError: (err) => {
+        setSaving(false);
+        if (isReadOnlyRefusal(err)) return;
+        if (isFooterTooLong(err)) {
+          setFooterError(`The footer is too long. ${INVOICE_FOOTER_LIMIT_WORDS}`);
+          return;
+        }
+        toast({
+          title: "Failed to save",
+          description: "Could not update invoice settings.",
+          variant: "error",
+        });
+      },
+    });
+  };
+
+  // Nested under its parent. The saved mode is kept while the parent is off: the box still shows it, and the PATCH
+  // leaves accountBalanceMode out, so the stored value is never rewritten.
+  const parentOn = draft.showAccountBalance === true;
+  const creditRow = (
+    <div className="ml-6 flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
+      <div className="flex-1 space-y-1">
+        <p className="text-sm font-semibold text-navy">
+          Show credit available and balance after credit
+        </p>
+        <p className="text-xs text-navy/70">
+          Adds the customer&apos;s credit and the balance after it, the same figures as the account
+          statement. The block then prints even when nothing else is owed.
+        </p>
+      </div>
+      <label className="inline-flex shrink-0 cursor-pointer items-center">
+        <input
+          type="checkbox"
+          aria-label="Show credit available and balance after credit"
+          checked={mode === "account"}
+          onChange={(e) => setModeEdit(e.target.checked ? "account" : "owed")}
+          disabled={disabled || !parentOn}
+          className="h-4 w-4 rounded border-surface-border"
+        />
+      </label>
+    </div>
+  );
 
   return (
     <Card title="Invoice layout">
@@ -108,31 +164,113 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
         </p>
         <div className="grid gap-5 md:grid-cols-2">
           <div className="space-y-4">
-            {ROWS.map((row) => (
-              <div
-                key={row.key}
-                className="flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4"
+            {SECTIONS.map((sec, i) => {
+              const c = sec.control;
+              const label = templateLabel(sec.label, BRAND.name);
+              const groupLabel =
+                i === 0 || SECTIONS[i - 1].group !== sec.group
+                  ? INVOICE_TEMPLATE_GROUPS.find((g) => g.id === sec.group)?.label
+                  : undefined;
+              return (
+                <React.Fragment key={sec.id}>
+                  {groupLabel ? (
+                    <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-navy/60">
+                      {groupLabel}
+                    </h3>
+                  ) : null}
+                  <div data-testid="template-row" data-section={sec.id} className={ROW_CLASS}>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-sm font-semibold text-navy">{label}</p>
+                      {sec.help ? (
+                        <p id={`${sec.id}-help`} className="text-xs text-navy/70">
+                          {sec.help}
+                        </p>
+                      ) : null}
+                      {c.kind === "locked" ? (
+                        <p id={`${sec.id}-note`} className="text-xs font-medium text-navy/60">
+                          Can&apos;t be turned off
+                        </p>
+                      ) : null}
+                      {c.kind === "link" ? (
+                        <Link href={c.href} className="text-xs font-medium text-brand underline">
+                          {c.linkLabel}
+                        </Link>
+                      ) : null}
+                    </div>
+                    {c.kind === "locked" ? (
+                      <input
+                        type="checkbox"
+                        aria-label={label}
+                        aria-describedby={
+                          sec.help ? `${sec.id}-help ${sec.id}-note` : `${sec.id}-note`
+                        }
+                        checked
+                        disabled
+                        readOnly
+                        className="h-4 w-4 shrink-0 rounded border-surface-border"
+                      />
+                    ) : c.kind === "switch" ? (
+                      <label className="inline-flex shrink-0 cursor-pointer items-center">
+                        <input
+                          type="checkbox"
+                          aria-label={label}
+                          checked={switchChecked(c, draft[c.field] === true)}
+                          onChange={(e) =>
+                            setEdits({ ...edits, [c.field]: switchStored(c, e.target.checked) })
+                          }
+                          disabled={disabled}
+                          className="h-4 w-4 rounded border-surface-border"
+                        />
+                      </label>
+                    ) : c.kind === "text" ? (
+                      <div className="w-full space-y-1">
+                        <textarea
+                          aria-label={label}
+                          value={String(draft[c.field] ?? "")}
+                          onChange={(e) => {
+                            if (c.field === "footerText") setFooterError(null);
+                            setEdits({ ...edits, [c.field]: e.target.value });
+                          }}
+                          aria-invalid={c.field === "footerText" && footerError ? true : undefined}
+                          maxLength={c.max}
+                          rows={2}
+                          disabled={disabled}
+                          className="w-full rounded border border-surface-border p-2 text-sm"
+                        />
+                        <p className="text-xs text-navy/60">
+                          {String(draft[c.field] ?? "").length} / {c.max}
+                        </p>
+                        {c.field === "footerText" && footerError ? (
+                          <p role="alert" className="text-xs font-medium text-red-600">
+                            {footerError}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                  {sec.id === "showAccountBalance" ? creditRow : null}
+                </React.Fragment>
+              );
+            })}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" onClick={save} disabled={!dirty || disabled || saving}>
+                {saving ? "Saving…" : "Save layout"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={discard}
+                disabled={!dirty || disabled}
               >
-                <div className="flex-1 space-y-1">
-                  <p className="text-sm font-semibold text-navy">{row.label}</p>
-                  <p className="text-xs text-navy/70">{row.help}</p>
-                </div>
-                <label className="inline-flex shrink-0 cursor-pointer items-center">
-                  <input
-                    type="checkbox"
-                    aria-label={row.label}
-                    checked={isShowKey(row.key) ? !!shown?.[row.key] : !shown?.[row.key]}
-                    onChange={(e) => handleChange(row.key, row.doneDescription, e.target.checked)}
-                    disabled={disabled}
-                    className="h-4 w-4 rounded border-surface-border"
-                  />
-                </label>
-              </div>
-            ))}
+                Discard
+              </Button>
+              {dirty ? <p className="text-xs font-medium text-navy/60">Unsaved changes</p> : null}
+            </div>
           </div>
           <InvoiceLayoutPreview layout={shown} />
         </div>
       </div>
+      {leave.dialog}
     </Card>
   );
 }

@@ -240,3 +240,27 @@ describe("useListKit header clicks on the default column (R-583 M1)", () => {
     expect(header()).toHaveAttribute("aria-sort", "ascending");
   });
 });
+
+describe("useListKit search and page", () => {
+  it("a search typed from page 2 never asks for the new search on page 2 (no false empty list)", () => {
+    jest.useFakeTimers();
+    try {
+      window.history.replaceState(null, "", "/credit-notes?search=a&page=2");
+      const seen: Array<{ search: string; page: number }> = [];
+      const { result } = renderHook(() => {
+        const kit = useHarness();
+        seen.push({ search: kit.debouncedSearch, page: kit.page });
+        return kit;
+      });
+      expect(result.current.page).toBe(2);
+      act(() => result.current.setSearch("b"));
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(seen.filter((r) => r.search === "b" && r.page !== 1)).toEqual([]);
+      expect(result.current.page).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

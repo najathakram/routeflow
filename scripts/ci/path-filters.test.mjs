@@ -9,8 +9,10 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   DECLARED_READS,
+  JEST_READS_WF,
   TEST_SETS,
   evidenceProblems,
+  hiddenJestReads,
   prFilter,
   repoReadsOf,
   transitiveReads,
@@ -121,6 +123,17 @@ test("the read scan: consts from the test's location, joins, new URL, relative i
   ]);
 });
 
+test("the read scan does not count a read under node_modules (an installed package never starts a workflow)", () => {
+  const text = [
+    'const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");',
+    'const BIN = join(REPO, "node_modules", "jscpd", "run-jscpd.js");',
+    'readFileSync("apps/web/node_modules/jscpd/package.json", "utf8");',
+    'readFileSync("docs/a.md", "utf8");',
+  ].join("\n");
+  const reads = repoReadsOf(text, "scripts/ci/t.test.mjs", { root: "/r", exists: () => true });
+  assert.deepEqual(reads, ["docs/a.md"]);
+});
+
 test("the read scan ignores declarations quoted inside a string (fixture code is not a read)", () => {
   const text = [
     "const fixture = [",
@@ -178,4 +191,22 @@ test("triggers: paths, paths-ignore, folders, GitHub glob meaning", () => {
   assert.equal(triggers(ign, "docs/a.txt"), false);
   assert.equal(triggers(ign, "README.md"), false);
   assert.equal(triggers(null, "x"), false);
+});
+
+test("B1628: every jest spec read that ci.yml's paths-ignore hides starts jest-reads.yml, which runs that spec", () => {
+  const bad = hiddenJestReads({ workflows: realWorkflows(), listFiles, readFile, root, exists });
+  assert.deepEqual(bad, [], `fix .github/workflows/jest-reads.yml:\n${bad.join("\n")}`);
+});
+
+test("B1628: the hidden-read scan sees the known reads (an empty scan cannot pass)", () => {
+  const { [JEST_READS_WF]: _, ...without } = realWorkflows();
+  const bad = hiddenJestReads({ workflows: without, listFiles, readFile, root, exists });
+  for (const known of [
+    "apps/api/src/common/fixture-git-env-scrub.spec.ts reads .claude/hooks/stop.mjs",
+    "apps/api/src/common/docs-truth.spec.ts reads .claude/lessons/_meta.json",
+  ])
+    assert.ok(
+      bad.some((l) => l.startsWith(known) && l.includes(": not in")),
+      `not found: ${known}\n${bad.join("\n")}`,
+    );
 });

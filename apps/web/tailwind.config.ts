@@ -7,6 +7,9 @@ const config: Config = {
     "./pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
+    // lib/ holds components and class maps too (status chips, ribbons); a class used only there was never emitted
+    "./lib/**/*.{js,ts,jsx,tsx,mdx}",
+    "!./lib/**/*.test.*",
     "../../packages/ui/src/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {

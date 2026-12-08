@@ -11,6 +11,7 @@ import { UsersService } from "./users.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { OperatorPermissionsWriter } from "../auth/permissions/operator-permissions-write";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 
@@ -30,6 +31,7 @@ describe("GET /users/me/permissions", () => {
       controllers: [UsersController],
       providers: [
         OperatorPermissionsService,
+        OperatorPermissionsWriter,
         { provide: PrismaService, useValue: prisma },
         { provide: UsersService, useValue: { findById } },
         { provide: AuditService, useValue: { log: jest.fn() } }, // NoImpersonationGuard (SA-778)
@@ -50,7 +52,7 @@ describe("GET /users/me/permissions", () => {
 
   afterEach(() => app.close());
 
-  it("an operator with no denied groups gets all 10 groups and is not an account admin", async () => {
+  it("an operator with no denied groups gets all 11 groups and is not an account admin", async () => {
     prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 0 });
     const res = await request(app.getHttpServer()).get("/users/me/permissions").expect(200);
     expect(res.body).toEqual({
@@ -61,7 +63,7 @@ describe("GET /users/me/permissions", () => {
       mode: "shadow",
       priceEditAllowed: true,
     });
-    expect(res.body.groups).toHaveLength(10);
+    expect(res.body.groups).toHaveLength(11); // SA-1050 added BAD_DEBT, W-1496 T3a COUNTER
   });
 
   it("an operator whose token carries a legacy isAdmin flag is still not an account admin", async () => {
@@ -83,7 +85,7 @@ describe("GET /users/me/permissions", () => {
     expect(res.body.isAccountAdmin).toBe(false);
   });
 
-  it("the account admin gets all 10 groups and isAccountAdmin true, with no user read", async () => {
+  it("the account admin gets all 11 groups and isAccountAdmin true, with no user read", async () => {
     caller = { sub: "ad1", username: "ad", role: "TENANT_ADMIN", tenantId: "t1" };
     const res = await request(app.getHttpServer()).get("/users/me/permissions").expect(200);
     expect(res.body).toEqual({

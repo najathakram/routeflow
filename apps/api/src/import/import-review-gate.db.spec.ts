@@ -226,9 +226,9 @@ describeDb("SA-1130 the import honours the offline price-review gate (real Postg
   };
 
   const numberedCsv = (number: string) =>
-    `Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n${number},QA Import Co,100,0,Paid\n`;
+    `Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${number},QA Import Co,2026-09-15,100,0,Paid\n`;
   const numberlessCsv = (ref: string, balance: string, status: string) =>
-    `Invoice ID,Customer Name,Total,Balance Due,Invoice Status\n${ref},QA Import Co,100,${balance},${status}\n`;
+    `Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${ref},QA Import Co,2026-09-15,100,${balance},${status}\n`;
   const paymentsCsv = (number: string) =>
     `Invoice Number,Amount Applied to Invoice,Mode,Date\n${number},100,Cash,${YEAR}-01-02\n`;
   const importInvoices = (tenantId: string, csv: string) =>
@@ -332,7 +332,7 @@ describeDb("SA-1130 the import honours the offline price-review gate (real Postg
     expect(ri.errors).toEqual([]);
     expect(ri.updated).toBe(1);
     expect((await state(syncInv.id)).status).toBe(InvoiceStatus.PAID);
-  }, 60_000);
+  }, 30_000);
 
   it("I-4: an invoice with no order link behaves as before while another order of the tenant is flagged", async () => {
     const { tenantId, customerId } = await seedTenant("i4");
@@ -372,4 +372,108 @@ describeDb("SA-1130 the import honours the offline price-review gate (real Postg
       references: ["zoho-import"],
     });
   }, 30_000);
+
+  // ---- B1659 PR-F (lens-0710 §7, F-7 / F-T9): a file's status never moves an out-of-step order-linked DRAFT ------------
+  const OUT_OF_STEP_REASON =
+    "This invoice doesn't match its order yet. Update it from the order, then import again.";
+
+  /** An order (one line, 1 x $100) and a DRAFT invoice billing it; `linked: false` leaves the invoice line with no order link. */
+  async function orderWithDraft(
+    tenantId: string,
+    customerId: string,
+    number: string,
+    linked: boolean,
+    status: InvoiceStatus = InvoiceStatus.DRAFT,
+  ) {
+    const product = await prisma.product.create({
+      data: { tenantId, name: `f9 ${RUN}-${(seq += 1)}`, unit: "each", pricePerUnit: 100 },
+    });
+    const order = await prisma.order.create({
+      data: {
+        tenantId,
+        customerId,
+        fulfillPath: "ROUTE",
+        status: "CONFIRMED",
+        subtotal: 100,
+        tax: 0,
+        total: 100,
+      },
+    });
+    const li = await prisma.orderItem.create({
+      data: {
+        tenantId,
+        orderId: order.id,
+        productId: product.id,
+        qty: 1,
+        invoicedQty: 1,
+        unitPrice: 100,
+        subtotal: 100,
+      },
+    });
+    const inv = await seedInvoice(tenantId, customerId, number, status, order.id);
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId,
+        invoiceId: inv.id,
+        orderItemId: linked ? li.id : null,
+        productId: product.id,
+        description: `f9 ${RUN}`,
+        qty: 1,
+        unitPrice: 100,
+        subtotal: 100,
+      },
+    });
+    return inv;
+  }
+
+  it("F-T9 a source-number re-import carrying PAID for an out-of-step order-linked DRAFT is refused: still DRAFT, no payment", async () => {
+    const { tenantId, customerId } = await seedTenant("f9a");
+    const number = `INV-${YEAR}-8301`;
+    const inv = await orderWithDraft(tenantId, customerId, number, false);
+
+    const r = await importInvoices(tenantId, numberedCsv(number));
+
+    // Wrong value at A: the invoice goes PAID (a DRAFT moved past its order by a file).
+    expect(r.errors).toEqual([`${number}: ${OUT_OF_STEP_REASON}`]);
+    expect({ updated: r.updated, skipped: r.skipped }).toEqual({ updated: 0, skipped: 1 });
+    expect(await state(inv.id)).toEqual({
+      status: InvoiceStatus.DRAFT,
+      payments: 0,
+      references: [],
+    });
+  }, 30_000);
+
+  it("F-T9 the Invoice ID branch refuses the same way: no status write, no synthetic payment", async () => {
+    const { tenantId, customerId } = await seedTenant("f9b");
+    const ref = `ZF9-${RUN}-${seq}`;
+    const r1 = await importInvoices(tenantId, numberlessCsv(ref, "100", "Sent"));
+    expect(r1.errors).toEqual([]);
+    const prior = await prisma.invoice.findFirstOrThrow({ where: { tenantId } });
+    // The prior (a live mint carrying the file's id) is now tied to an order with an unlinked line.
+    const linked = await orderWithDraft(tenantId, customerId, `INV-${YEAR}-8302`, false);
+    await prisma.invoice.update({
+      where: { id: prior.id },
+      data: { orderId: linked.orderId, status: "DRAFT" },
+    });
+    await prisma.invoice.delete({ where: { id: linked.id } }).catch(() => undefined);
+
+    const r = await importInvoices(tenantId, numberlessCsv(ref, "0", "Paid"));
+
+    expect(r.errors.join("|")).toContain(OUT_OF_STEP_REASON);
+    expect(await state(prior.id)).toEqual({
+      status: InvoiceStatus.DRAFT,
+      payments: 0,
+      references: [],
+    });
+  }, 30_000);
+
+  it("F-T9 guard: an in-step order-linked DRAFT re-syncs as today", async () => {
+    const { tenantId, customerId } = await seedTenant("f9c");
+    const inStep = `INV-${YEAR}-8303`;
+    const draft = await orderWithDraft(tenantId, customerId, inStep, true);
+    const r = await importInvoices(tenantId, numberedCsv(inStep));
+    expect(r.errors).toEqual([]);
+    expect(r.updated).toBe(1);
+    expect((await state(draft.id)).status).toBe(InvoiceStatus.PAID);
+  }, 60_000);
 });

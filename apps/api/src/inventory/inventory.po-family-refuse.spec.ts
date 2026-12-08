@@ -211,7 +211,7 @@ describe("receive: a FAMILY line is refused only when it receives stock (W-1318,
   it("a FAMILY line at qty > 0 is still refused: 400 FAMILY_NOT_SELLABLE, and the PO fails as a whole", async () => {
     const r = await receiveMixed(5, 3);
     expect(r.code).toBe("FAMILY_NOT_SELLABLE");
-    // the variant line ran first in the same transaction; the throw rolls it back (the tx helper is mocked here)
-    expect(r.updatedItemIds).toEqual(["poi-v"]);
+    // W-1482: every line is checked in a planning pass before any write, so the refusal leaves nothing to roll back
+    expect(r.updatedItemIds).toEqual([]);
   });
 });

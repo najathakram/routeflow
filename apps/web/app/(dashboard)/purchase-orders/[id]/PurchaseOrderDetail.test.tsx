@@ -14,6 +14,7 @@ jest.mock("@routeflow/ui/web", () => {
 const refetch = jest.fn();
 const sendMutate = jest.fn();
 const closeMutate = jest.fn();
+const cancelMutate = jest.fn();
 const pdfMutateAsync = jest.fn();
 const toast = jest.fn();
 let poState: { data?: unknown; isLoading: boolean; isError: boolean; error?: unknown } = {
@@ -27,11 +28,13 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ ...poState, refetch }),
   useSendPurchaseOrder: () => ({ mutate: sendMutate, isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: closeMutate, isPending: false }),
+  useCancelPurchaseOrder: () => ({ mutate: cancelMutate, isPending: false }),
   usePurchaseOrderPdf: () => ({ mutateAsync: pdfMutateAsync, isPending: false }),
   useReceivePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply", isActive: true }] }),
 }));
+jest.mock("./PoReconciliation", () => ({ PoReconciliation: () => null }));
 jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [{ id: "p1", name: "Widget", sku: "W-1" }] } }),
   useProductsByIds: () => ({
@@ -40,21 +43,18 @@ jest.mock("@/lib/api/products", () => ({
     isError: false,
   }),
 }));
-// the existing modals have their own tests; here they are markers
+// the edit modal has its own tests; here it is a marker
 jest.mock("../../inventory/_components/PurchaseOrdersEditModal", () => ({
   PurchaseOrdersEditModal: ({ po }: { po: { poNumber: string } }) => (
     <div data-testid="edit-modal">{po.poNumber}</div>
   ),
 }));
-jest.mock("../../inventory/_components/PurchaseOrdersReceiveModal", () => ({
-  ReceivePOModal: ({ po, onReceived }: { po: { poNumber: string }; onReceived?: () => void }) => (
-    <div data-testid="receive-modal">
-      {po.poNumber}
-      <button type="button" onClick={() => onReceived?.()}>
-        mock received
-      </button>
-    </div>
-  ),
+const push = jest.fn();
+const replace = jest.fn();
+let search = "";
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace }),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 
 const po = (over: Record<string, unknown> = {}) => ({
@@ -89,23 +89,63 @@ const show = (data: unknown) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  search = "";
   poState = { isLoading: false, isError: false };
   planFlag = { enabled: true, resolved: true, failed: false };
 });
 
 describe("poActions (status to actions)", () => {
   it.each([
-    ["DRAFT", { edit: true, send: true, receive: false, close: false }],
-    ["SENT", { edit: true, send: false, receive: true, close: true }],
-    ["PARTIAL", { edit: true, send: false, receive: true, close: true }],
-    ["RECEIVED", { edit: true, send: false, receive: false, close: true }],
-    ["CLOSED", { edit: false, send: false, receive: false, close: false }],
+    ["DRAFT", { edit: true, send: true, receive: false, close: false, cancel: true }],
+    ["SENT", { edit: true, send: false, receive: true, close: true, cancel: true }],
+    ["PARTIAL", { edit: true, send: false, receive: true, close: true, cancel: false }],
+    ["RECEIVED", { edit: true, send: false, receive: false, close: true, cancel: false }],
+    ["CLOSED", { edit: false, send: false, receive: false, close: false, cancel: false }],
+    ["CANCELLED", { edit: false, send: false, receive: false, close: false, cancel: false }],
   ])("%s", (status, expected) => {
     expect(poActions(status as never)).toEqual(expected);
   });
 });
 
 describe("PurchaseOrderDetail", () => {
+  it("W-1477 S2b: DRAFT offers Cancel PO behind a confirm, and the confirm cancels this PO", () => {
+    show(po());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel PO" }));
+    expect(cancelMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel PO" }));
+    expect(cancelMutate).toHaveBeenCalledWith("po1", expect.anything());
+  });
+
+  it("W-1477 S2b: no Cancel PO once anything was received, or while a live bill is linked", () => {
+    const first = show(po({ status: "PARTIAL" }));
+    expect(screen.queryByRole("button", { name: "Cancel PO" })).toBeNull();
+    first.unmount();
+    show(
+      po({
+        status: "SENT",
+        vendorBill: { id: "b1", billNumber: "BILL-2026-0003", status: "DRAFT" },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Cancel PO" })).toBeNull();
+  });
+
+  it("W-1477 S2b: a CANCELLED PO shows its badge and date and offers no action", () => {
+    show(
+      po({
+        status: "CANCELLED",
+        cancelledAt: "2026-12-02T15:00:00.000Z",
+        sentAt: "2026-12-01T09:00:00.000Z",
+      }),
+    );
+    expect(screen.getByText("Cancelled")).toBeInTheDocument();
+    for (const name of ["Edit", "Send", "Receive", "Close", "Cancel PO"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.getByTestId("po-lifecycle")).toHaveTextContent(
+      `Sent ${fmtDate("2026-12-01T09:00:00.000Z")} · Cancelled ${fmtDate("2026-12-02T15:00:00.000Z")}`,
+    );
+  });
+
   it("renders the header, notes, expected date, total and the lines", () => {
     show(po());
     expect(screen.getByRole("heading", { name: "PO-0007" })).toBeInTheDocument();
@@ -275,12 +315,12 @@ describe("PurchaseOrderDetail", () => {
     });
   });
 
-  it("SENT offers Receive and Close, and Receive opens the existing modal for this PO", () => {
+  it("SENT offers Receive and Close, and Receive opens the receive page for this PO", () => {
     show(po({ status: "SENT" }));
     expect(screen.queryByRole("button", { name: "Send to supplier" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Mark as sent" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Receive" }));
-    expect(screen.getByTestId("receive-modal")).toHaveTextContent("PO-0007");
+    expect(push).toHaveBeenCalledWith("/purchase-orders/po1/receive");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(closeMutate).toHaveBeenCalledWith("po1", expect.anything());
   });
@@ -375,7 +415,7 @@ describe("PurchaseOrderDetail", () => {
       }),
     );
     const section = screen.getByRole("region", { name: "Receipts" });
-    expect(within(section).getByRole("columnheader", { name: "By" })).toBeInTheDocument();
+    expect(within(section).getByRole("columnheader", { name: "Received by" })).toBeInTheDocument();
     const rows = within(section).getAllByRole("row").slice(1);
     expect(within(rows[0]).getByText("acme-receiver")).toBeInTheDocument();
     expect(within(rows[1]).getByText("—")).toBeInTheDocument();
@@ -533,13 +573,28 @@ describe("PurchaseOrderDetail", () => {
       expect(screen.getByRole("link", { name: "Create supplier bill" })).toBeInTheDocument();
     });
 
-    it("a full receive offers the same button where the success lands", () => {
-      show(po({ status: "SENT" }));
-      fireEvent.click(screen.getByRole("button", { name: "Receive" }));
-      poState = { data: po({ status: "RECEIVED" }), isLoading: false, isError: false };
-      fireEvent.click(screen.getByRole("button", { name: "mock received" }));
+    it("a full receive offers the same button where the success lands (?received=1)", () => {
+      search = "received=1";
+      show(po({ status: "RECEIVED" }));
       const strip = screen.getByTestId("po-received-strip");
       expect(within(strip).getByRole("link", { name: "Create supplier bill" })).toBeInTheDocument();
+    });
+
+    it("D3: showing the strip clears ?received=1, so a reload or Back does not show it again", () => {
+      search = "received=1";
+      replace.mockClear();
+      show(po({ status: "RECEIVED" }));
+      expect(screen.getByTestId("po-received-strip")).toBeInTheDocument();
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith("/purchase-orders/po1");
+    });
+
+    it("D3: the strip can be dismissed", () => {
+      search = "received=1";
+      show(po({ status: "RECEIVED" }));
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByTestId("po-received-strip")).toBeNull();
+      expect(replace).toHaveBeenCalledWith("/purchase-orders/po1");
     });
   });
 });

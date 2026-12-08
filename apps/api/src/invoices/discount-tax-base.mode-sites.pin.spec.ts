@@ -172,6 +172,13 @@ function scan(): Record<string, string[]> {
 
 /** SA-1153: every mode site, in source order, one key per file. See the PR body's case table for the row each entry belongs to. */
 const MODE_SITES: Record<string, string[]> = {
+  // W-989: the api jest default (dark) for suites whose bare fixtures carry no createdAt.
+  "apps/api/jest.setup-discount-dark.cjs": ["DISCOUNT_PRE_TAX_FROM", "DISCOUNT_PRE_TAX_FROM"],
+  // W-989: refuses to run once the cutover is set (it infers rates with the LEGACY base).
+  "apps/api/scripts/backfill-b294-order-line-taxrate.mjs": [
+    "DISCOUNT_PRE_TAX_FROM",
+    "DISCOUNT_PRE_TAX_FROM",
+  ],
   "apps/api/scripts/report-b1043-stale-tax-state.mjs": [
     "DISCOUNT_PRE_TAX_FROM",
     "discountTaxBaseOf({ createdAt: new Date(at) }, from)",
@@ -189,13 +196,13 @@ const MODE_SITES: Record<string, string[]> = {
     "discountTaxBaseOf({ createdAt: new Date(at) }, from)",
     "newDocumentDiscountMode(now: Date = new Date())",
     "discountModeOf({ createdAt: now })",
+    "newDocumentDiscountMode(now)", // W-989 stampDiscountMode: the one instant
   ],
   "apps/api/src/common/testing/discount-cutover.ts": [
     "DISCOUNT_PRE_TAX_FROM",
     "discountModeOf({ createdAt: probe })",
   ],
   "apps/api/src/estimates/estimates.service.ts": [
-    "newDocumentDiscountMode()",
     // #4386: a draft edit re-prices on the quote's OWN mode, never the new-document one (red:
     // estimates.discount-mode-sites.spec.ts, "update(): a draft edit keeps the quote's OWN mode").
     "discountModeOf(held)",
@@ -203,16 +210,16 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(est)",
   ],
   "apps/api/src/invoices/finalize-order-recompute.ts": ["discountModeOf(order)"],
+  // IF-2p: an items edit's totals (the save and the "What changes" preview, one body) on the invoice's OWN mode; moved
+  // out of invoices.service.ts (was its `discountModeOf(locked.invoice)`).
+  "apps/api/src/invoices/invoice-edit-figures.ts": ["discountModeOf(invoice)"],
   "apps/api/src/invoices/invoices.service.ts": [
-    "newDocumentDiscountMode()",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(inv)",
-    "discountModeOf(locked.invoice)",
     "discountModeOf(inv)",
-    "newDocumentDiscountMode()",
   ],
   "apps/api/src/invoices/locked-invoice-edit.ts": ["discountModeOf(invoice)"],
   "apps/api/src/invoices/partial-price-follow.ts": ["discountModeOf(order)"],
@@ -221,11 +228,17 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(inv)",
   ],
   "apps/api/src/invoices/stored-tax-state.ts": ["discountModeOf(invoice)"],
-  "apps/api/src/order-templates/order-templates.service.ts": ["newDocumentDiscountMode()"],
+  // B1659 C1: Update from order prices a new line on the ORDER's own mode (the same call as the draft-from-order build).
+  "apps/api/src/invoices/update-from-order.ts": ["discountModeOf(order)"],
   "apps/api/src/orders/order-find-one.ts": ["discountModeOf(order)"], // SA-1160: findOne moved here verbatim
   "apps/api/src/orders/order-merge-fold.ts": ["discountModeOf(winner)", "discountModeOf(winner)"], // SA-1162: the merge pair moved here verbatim
   "apps/api/src/orders/order-totals.ts": ["discountModeOf(order)"],
-  "apps/api/src/orders/orders.service.ts": ["newDocumentDiscountMode()"],
+  // C-10: the mobile twin of web's seam below
+  "apps/mobile/lib/discount-tax-base.ts": [
+    "DISCOUNT_PRE_TAX_FROM",
+    "discountTaxBaseOf({ createdAt: now }, DISCOUNT_PRE_TAX_FROM)",
+    "DISCOUNT_PRE_TAX_FROM",
+  ],
   "apps/web/lib/discount-tax-base.ts": [
     "DISCOUNT_PRE_TAX_FROM",
     "discountTaxBaseOf({ createdAt: now }, DISCOUNT_PRE_TAX_FROM)",
