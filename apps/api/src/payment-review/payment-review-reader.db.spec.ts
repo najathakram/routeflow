@@ -202,6 +202,60 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
     expect((await read(s.tenantId, "POSSIBLE_DUPLICATE")).rows).toEqual([]);
   });
 
+  it("POSSIBLE_DUPLICATE: an advance and a payment of one customer with one reference and amount are repeats (G4)", async () => {
+    const s = await seedTenant("dup-adv");
+    const inv = await seedInvoice(s, "a", 300);
+    await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        amount: 100,
+        balance: 0,
+        method: "CHECK",
+        reference: "1001",
+      },
+    });
+    const p = await pay(s, inv, { amount: 100, reference: "1001", method: "CHECK" });
+    expect((await read(s.tenantId, "POSSIBLE_DUPLICATE")).rows.map((r) => r.id)).toEqual([p.id]);
+  });
+
+  it("POSSIBLE_DUPLICATE: a $400 group with its $100 excess advance, then one $500 payment on the reference (SA-879)", async () => {
+    const s = await seedTenant("dup-group");
+    const inv1 = await seedInvoice(s, "g1", 900);
+    const inv2 = await seedInvoice(s, "g2", 900);
+    const inv3 = await seedInvoice(s, "g3", 900);
+    const paidAt = daysAgo(5);
+    const first = await pay(s, inv1, {
+      amount: 200,
+      reference: "R-77",
+      method: "ACH",
+      paymentGroupId: "grp-77",
+      paidAt,
+    });
+    await pay(s, inv2, {
+      amount: 200,
+      reference: "R-77",
+      method: "ACH",
+      paymentGroupId: "grp-77",
+      paidAt,
+    });
+    await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        amount: 100,
+        balance: 100,
+        method: "ACH",
+        reference: "R-77",
+        sourcePaymentId: first.id,
+        receivedAt: paidAt,
+      },
+    });
+    const single = await pay(s, inv3, { amount: 500, reference: "r77", method: "ACH" });
+    const ids = (await read(s.tenantId, "POSSIBLE_DUPLICATE")).rows.map((r) => r.id);
+    expect(ids).toContain(single.id);
+  });
+
   it("POSSIBLE_DUPLICATE: a walk-in pair sharing a reference is never deduped", async () => {
     const s = await seedTenant("dup-walkin");
     await prisma.customer.update({ where: { id: s.customerId }, data: { isWalkIn: true } });
