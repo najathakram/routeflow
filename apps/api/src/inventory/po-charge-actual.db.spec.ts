@@ -404,6 +404,25 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
     expect(await prisma.vendorBill.count({ where: { id: b } })).toBe(1);
   }, 60_000);
 
+  it("fix round 2 row 2: the 409 copy gives void advice only while a charge is live", async () => {
+    const del = (id: string) =>
+      ctx.run(tenantId, () => bills.delete(id, userId)).catch((e) => e.getResponse().message);
+    const advice = /once those charges are voided|can be voided/;
+    const p = await usualPo();
+    const live = await bill(500, { status: "DRAFT" });
+    const c = await create(p.id, { amount: 100, vendorBillId: live });
+    expect(await del(live)).toMatch(advice); // a live charge: today's text
+    await voidCharge(p.id, c.id);
+    const kept = await del(live); // every charge voided: nothing left to void
+    expect(kept).not.toMatch(advice);
+    expect(kept).toMatch(/kept for the record/);
+    // a bill that is already VOID with a voided charge: the same plain copy
+    await prisma.vendorBill.update({ where: { id: live }, data: { status: "VOID" } });
+    const gone = await del(live);
+    expect(gone).not.toMatch(advice);
+    expect(gone).toMatch(/kept for the record/);
+  }, 60_000);
+
   it("fix row 1b: bulkDelete skips a charged bill with its code and still deletes the plain one", async () => {
     const p = await usualPo();
     const charged = await bill(500, { status: "DRAFT" });
