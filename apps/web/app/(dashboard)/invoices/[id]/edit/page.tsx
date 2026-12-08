@@ -797,11 +797,34 @@ export default function EditInvoicePage() {
         });
         return;
       }
-      setReview(null);
+      // W-1757: with the review open, the reason sits in the review (its alert slot) and Save goes away; the person
+      // keeps their input and the one way forward. Without a review (the preview itself failed) the toast stays.
+      if (review) {
+        setReview({
+          ...review,
+          preview: {
+            ...review.preview,
+            wouldRefuse: body.reason,
+            refusal: { reason: body.reason },
+          },
+        });
+        return;
+      }
       toast({
         title: "Can't save this change",
         description: invoiceEditRefusalCopy(body.reason),
         variant: "error",
+      });
+      return;
+    }
+    if (review && body?.code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) {
+      setReview({
+        ...review,
+        preview: {
+          ...review.preview,
+          wouldRefuse: body.code,
+          refusal: { reason: body.code, limit: body.limit, exposure: body.exposure },
+        },
       });
       return;
     }
@@ -874,6 +897,7 @@ export default function EditInvoicePage() {
             issued &&
             (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
               c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
+              c === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
               c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
           )
             return issuedError(err);
