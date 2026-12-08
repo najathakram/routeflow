@@ -82,6 +82,7 @@ export function InvoiceLineAids({
   onUsePrice,
   started,
   onBackToTier,
+  excludeInvoiceId,
 }: {
   item: InvoiceHistoryLine;
   customer: { id: string; businessName: string } | null;
@@ -91,6 +92,8 @@ export function InvoiceLineAids({
   started?: InvoiceStartedLine | null;
   /** The typed-price path of the page: "Back to $tier" is a price change like any other. */
   onBackToTier?: (key: string, price: number) => void;
+  /** The invoice being edited (the edit page): history leaves out that invoice and its order. */
+  excludeInvoiceId?: string | null;
 }) {
   if (!customer || !item.productId || locked) return null;
   const hints = lineHistoryHints(item);
@@ -127,6 +130,7 @@ export function InvoiceLineAids({
         packHint={hints.packHint}
         onUsePrice={(price) => onUsePrice(item.key, price)}
         label="History"
+        excludeInvoiceId={excludeInvoiceId}
       />
       <PriceChips
         entry={entry}

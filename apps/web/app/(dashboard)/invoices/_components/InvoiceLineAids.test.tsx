@@ -311,4 +311,44 @@ describe("InvoiceLineAids", () => {
     expect(chip.textContent).toBe("Last: $18.75 / case · Sep 26");
     expect(chip).toHaveClass("whitespace-nowrap");
   });
+
+  it("excludeInvoiceId reaches the history request, and is absent when not given", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+        excludeInvoiceId="inv-9"
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Price history" }));
+    await screen.findByRole("dialog", { name: "Price history" });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    const historyCalls = mockGet.mock.calls.filter(([u]) => /price-history/.test(String(u)));
+    expect(historyCalls.length).toBeGreaterThan(0);
+    for (const [, cfg] of historyCalls) {
+      expect((cfg as { params: Record<string, string> }).params.excludeInvoiceId).toBe("inv-9");
+    }
+    unmount();
+    mockGet.mockClear();
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Price history" }));
+    await screen.findByRole("dialog", { name: "Price history" });
+    for (const [, cfg] of mockGet.mock.calls) {
+      expect((cfg as { params?: Record<string, string> })?.params).not.toHaveProperty(
+        "excludeInvoiceId",
+      );
+    }
+  });
 });
