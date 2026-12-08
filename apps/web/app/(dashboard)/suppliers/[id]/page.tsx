@@ -24,7 +24,12 @@ import {
 import { Badge, Button, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useToast } from "@routeflow/ui/web";
-import { useSupplier, useUpdateSupplier, type Supplier } from "@/lib/api/suppliers";
+import {
+  useSupplier,
+  useUpdateSupplier,
+  useDeactivateSupplier,
+  type Supplier,
+} from "@/lib/api/suppliers";
 import { useVendorBills, type VendorBill, type VendorBillStatus } from "@/lib/api/vendor-bills";
 import {
   useSupplierStatement,
@@ -376,6 +381,7 @@ function SupplierDetailPageInner() {
   const { data: billsResult } = useVendorBills({ supplierId: params.id, limit: 50 });
   const { data: statement } = useSupplierStatement(params.id);
   const updateSupplier = useUpdateSupplier();
+  const deactivateSupplier = useDeactivateSupplier();
 
   React.useEffect(() => {
     if (supplier?.name) setTitle(supplier.name);
@@ -441,6 +447,20 @@ function SupplierDetailPageInner() {
     }
   };
 
+  // F140: the same mutations the list card uses (deactivate, or update isActive:true)
+  const handleToggleActive = async () => {
+    try {
+      if (supplier.isActive) await deactivateSupplier.mutateAsync(supplier.id);
+      else await updateSupplier.mutateAsync({ id: supplier.id, isActive: true });
+      toast({
+        title: supplier.isActive ? "Supplier deactivated" : "Supplier reactivated",
+        variant: "success",
+      });
+    } catch {
+      toast({ title: "Update failed", variant: "error" });
+    }
+  };
+
   return (
     <div className="space-y-5 p-6">
       {showEdit && (
@@ -500,6 +520,13 @@ function SupplierDetailPageInner() {
               onClick={() => setShowEdit(true)}
             >
               Edit
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={handleToggleActive}
+              disabled={updateSupplier.isPending || deactivateSupplier.isPending}
+            >
+              {supplier.isActive ? "Deactivate" : "Reactivate"}
             </Button>
           </div>
         </div>

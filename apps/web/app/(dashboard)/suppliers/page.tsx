@@ -344,7 +344,11 @@ function SupplierCard({
         "cursor-pointer",
         selected && "ring-2 ring-brand-500 border-brand-500",
       )}
-      onClick={selectMode ? onSelect : onView}
+      onClick={(e) => {
+        // F140: a click on any button, link or menu item inside the card acts in place; only the card body opens it
+        if ((e.target as HTMLElement).closest("button,a,[role=menuitem]")) return;
+        (selectMode ? onSelect : onView)?.();
+      }}
     >
       {/* Checkbox — only in selection mode */}
       {selectMode && (
@@ -449,11 +453,7 @@ function SupplierCard({
       </div>
 
       {/* Footer */}
-      {/* F140: footer clicks act in place; they must not bubble to the card's onClick (open the supplier) */}
-      <div
-        className="border-t border-surface-border pt-2 mt-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="border-t border-surface-border pt-2 mt-auto">
         {confirmDelete ? (
           <div className="flex items-center gap-2">
             <span className="text-xs text-danger">Permanently delete?</span>
@@ -744,14 +744,24 @@ export default function SuppliersPage() {
     if (isDeleting) return;
     setIsDeleting(true);
     try {
-      await Promise.all(Array.from(selected).map((id) => deleteSupplier.mutateAsync(id)));
-      toast({
-        title: `${selected.size} supplier${selected.size !== 1 ? "s" : ""} deleted`,
-        variant: "success",
-      });
-      exitSelectMode();
-    } catch {
-      toast({ title: "Failed to delete some suppliers", variant: "error" });
+      const ids = Array.from(selected);
+      const results = await Promise.allSettled(ids.map((id) => deleteSupplier.mutateAsync(id)));
+      const failed = ids.filter((_, i) => results[i].status === "rejected");
+      if (failed.length === 0) {
+        toast({
+          title: `${ids.length} supplier${ids.length !== 1 ? "s" : ""} deleted`,
+          variant: "success",
+        });
+        exitSelectMode();
+      } else {
+        const names = failed.map((id) => suppliers.find((s) => s.id === id)?.name ?? id).join(", ");
+        toast({
+          title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
+          description: `${failed.length} couldn't be deleted: ${names}`,
+          variant: "error",
+        });
+        setSelected(new Set(failed)); // a retry confirms the right count
+      }
     } finally {
       setIsDeleting(false);
     }
