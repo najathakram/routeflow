@@ -53,7 +53,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: { id: "c1", pricingTier: 3 }, isLoading: false }),
   useCustomerPrices: () => ({ data: [], isLoading: false }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
 const mockGet = jest.fn((url: string) => {
   if (url === "/customers/c1/price-layer") return layerResponder();
   return url.startsWith("/products/barcode/") && mockBarcodeProduct

@@ -30,7 +30,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
 let mockProducts: unknown;
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: mockProducts }) }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: mockProducts }),
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
