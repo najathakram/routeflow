@@ -89,7 +89,7 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     expect(arAging.days1_30).toBe(0);
     expect(arAging.overdue).toBe(100);
     expect(arAging.over30).toBe(100); // 40 days late is more than 30
-    expect(arAging.days31_45).toBe(100); // the legacy 15-day ladder stays until row 26 swaps the cards
+    expect(arAging).not.toHaveProperty("days31_45"); // W-1492 PR-3: the 15-day keys are gone
     const report: any = await service.getArAgingInvoices();
     expect(ids(report.buckets.days31_60)).toEqual(["s1"]);
     expect(report.totals.days31_60).toBe(100);
@@ -160,7 +160,7 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     const report: any = await service.getArAgingInvoices();
     expect(ids(report.buckets.current)).toEqual(["due-today", "due-tomorrow"]);
     const { arAging } = await service.getFinanceDashboard();
-    expect(arAging).toMatchObject({ current: 100, days1_30: 0, days1_15: 0 });
+    expect(arAging).toMatchObject({ current: 100, days1_30: 0 });
     const { data } = await service.getArAgingDetails();
     expect(data.map((r: any) => r.ageDays)).toEqual([0, 0]);
   });
@@ -318,10 +318,6 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
           "overdue",
           "over30",
           "current",
-          "days1_15",
-          "days16_30",
-          "days31_45",
-          "days45plus",
           "days1_30",
           "days31_60",
           "days61_90",

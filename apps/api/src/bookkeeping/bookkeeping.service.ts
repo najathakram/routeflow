@@ -30,7 +30,6 @@ import {
 import {
   AGING_BUCKETS,
   AGING_INTERVAL_DAYS,
-  agingBucketOf,
   agingBucketRanges,
   roundMoney,
   summarizeReceivables,
@@ -1480,15 +1479,6 @@ export class BookkeepingService implements OnModuleInit {
       ...oldestRaw.map((o) => o.customerId),
     ]);
     const nameOf = (id: string) => rankNames.get(id) ?? "";
-    // The 15-day ladder the dashboard cards read today, from the SAME rows (only the edges move, never the total).
-    // Row 26 swaps the cards to the 30-day keys; then these four keys go.
-    const legacy = summarizeReceivables(
-      receivables.rows.map((r) => ({
-        ...r,
-        bucket: r.kind === "OWED" ? agingBucketOf(r.daysPastDue, 15) : null,
-      })),
-    ).byBucket;
-
     const monthlyData: Array<{ month: string; sales: number; receipts: number; expenses: number }> =
       [];
     // B440: gross/creditNotes/externalRefunds summed across the 12 buckets,
@@ -1603,10 +1593,6 @@ export class BookkeepingService implements OnModuleInit {
         over30: aging.over30, // W-1492: "more than 30 days late", one server figure (pricing summarizeReceivables)
         overdue: aging.overdue, // W-1492 PR-2: the one server overdue figure (every non-current bucket), so the web sums nothing
         current: aging.byBucket.current,
-        days1_15: legacy.b1,
-        days16_30: legacy.b2,
-        days31_45: legacy.b3,
-        days45plus: legacy.b4,
         days1_30: aging.byBucket.b1,
         days31_60: aging.byBucket.b2,
         days61_90: aging.byBucket.b3,
