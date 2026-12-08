@@ -129,12 +129,17 @@ export async function loadLockedInvoiceForEdit(
 /**
  * Review hardening: the pre-lock read named an order; the lock was taken on the order the invoice points at NOW.
  * If the link moved in between, the carrier check, ledger resync and order recompute would act on a stale order.
+ * W-1850: the same for the customer. A change-customer move that landed in between makes every judgement the
+ * pre-read fed (the restriction gate, the tax exemption) a judgement of the old customer.
  */
 export function assertSameOrderLink(
-  locked: { orderId?: string | null },
-  pre: { orderId?: string | null },
+  locked: { orderId?: string | null; customerId?: string },
+  pre: { orderId?: string | null; customerId?: string },
 ): void {
-  if ((locked.orderId ?? null) !== (pre.orderId ?? null)) {
+  if (
+    (locked.orderId ?? null) !== (pre.orderId ?? null) ||
+    (locked.customerId ?? null) !== (pre.customerId ?? null)
+  ) {
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
       message: "The invoice changed while it was being edited. Try again.",

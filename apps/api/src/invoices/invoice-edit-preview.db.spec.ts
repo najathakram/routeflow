@@ -405,4 +405,35 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       expect(p).toMatchObject({ route: "in_place", totalBefore: 100, totalAfter: 120 });
     });
   });
+
+  // W-1850 F4: the PATCH body's `customerId` is never written, so a dry run of it must refuse it as the save does.
+  it("edit-preview with a different customerId is refused (W-1850 F4)", async () => {
+    const s = await seed("custmove", { status: "DRAFT", lines: [TEN] });
+    const u = await prisma.user.create({
+      data: {
+        email: `other-${s.tenantId}@example.invalid`,
+        username: `other-${s.tenantId}`,
+        role: "CUSTOMER",
+        tenantId: s.tenantId,
+      },
+    });
+    const other = await prisma.customer.create({
+      data: {
+        userId: u.id,
+        businessName: "acme other",
+        contactName: "other",
+        tenantId: s.tenantId,
+      },
+    });
+    await expect(preview(s, { items: screen(s), customerId: other.id })).rejects.toMatchObject({
+      status: 400,
+      response: { code: "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT" },
+    });
+    // the echo of the stored customer is a no-op, not a refusal
+    await expect(preview(s, { items: screen(s), customerId: s.customerId })).resolves.toMatchObject(
+      {
+        route: "in_place",
+      },
+    );
+  });
 });

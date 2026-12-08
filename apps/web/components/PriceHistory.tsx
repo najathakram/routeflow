@@ -61,6 +61,22 @@ export function canUseHistoryPrice(
   return packHint == null || rowPack === packHint;
 }
 
+/**
+ * The unit and pack a line asks history for. A boxed line's price is the CASE price, so its hint is "case"
+ * at its pack; a level line names its own unit; no unit and no pack gives null hints (a one-unit history only).
+ */
+export function lineHistoryHints(line: {
+  unitLabel?: string | null;
+  unitsPerBox?: number | null;
+  unit?: string | null;
+}): { unitHint: string | null; packHint: number | null } {
+  return {
+    unitHint:
+      line.unitLabel ?? (line.unitsPerBox && line.unitsPerBox > 1 ? "case" : (line.unit ?? null)),
+    packHint: line.unitsPerBox ?? null,
+  };
+}
+
 const PRICE_TYPE_TAG: Record<string, string> = {
   SPECIAL: "Special",
   DISCOUNTED: "Discount",
@@ -755,11 +771,14 @@ export function PriceChips({
   unitHint,
   packHint,
   onUsePrice,
+  showUnit,
 }: {
   entry?: PriceSummaryEntry | null;
   unitHint?: string | null;
   packHint?: number | null;
   onUsePrice: (price: number) => void;
+  /** Name each chip's unit ("$18.75 / case · Sep 26"); off on the order screen, which words it elsewhere. */
+  showUnit?: boolean;
 }) {
   // Each row carries its OWN sale pack (`salePack`: 1 piece, > 1 pack, null unknown), so `canUseHistoryPrice`
   // judges a chip exactly as it judges the same sale in the popover. Never borrow the entry's pack:
@@ -777,11 +796,12 @@ export function PriceChips({
         <button
           key={`${r.date}-${i}`}
           type="button"
-          aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}`}
+          aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}${showUnit ? ` (${r.unitLabel.toLowerCase()})` : ""}`}
           onClick={() => onUsePrice(r.unitPrice)}
           className="min-h-11 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0"
         >
-          {fmt(r.unitPrice)} · {fmtDate(r.date)}
+          {fmt(r.unitPrice)}
+          {showUnit && ` / ${r.unitLabel.toLowerCase()}`} · {fmtDate(r.date)}
         </button>
       ))}
     </span>

@@ -19,6 +19,16 @@ import { BATCH_SHIP_COPY, batchShipDetail, shippedOrderIds } from "@/lib/batch-s
  */
 type Row = { id: string; orderNumber: string; customerName?: string };
 
+/** Why orders got no slip, true under either setting: only NOT_CARRIER_ORDER means "carrier orders only". */
+function slipSkipReason(outcomes: string[]): string {
+  const parts: string[] = [];
+  if (outcomes.includes("NOT_CARRIER_ORDER"))
+    parts.push("Packing slips are set to carrier orders only.");
+  if (outcomes.includes("NOT_CONFIRMED")) parts.push("Cancelled orders have no packing slip.");
+  if (outcomes.includes("NOT_FOUND")) parts.push("Some orders could not be found.");
+  return parts.length ? parts.join(" ") : "These orders have no packing slip.";
+}
+
 export function BatchShipActions({
   orders,
   onDone,
@@ -50,7 +60,7 @@ export function BatchShipActions({
       if (!res.blob) {
         toast({
           title: "No packing slips to print",
-          description: "Only carrier orders have packing slips.",
+          description: slipSkipReason(res.skipped.map((k) => k.outcome)),
           variant: "error",
         });
         return;
@@ -59,7 +69,7 @@ export function BatchShipActions({
       if (res.skipped.length > 0) {
         toast({
           title: `${res.skipped.length} order${res.skipped.length !== 1 ? "s" : ""} skipped`,
-          description: "Packing slips are for carrier orders that are not cancelled.",
+          description: slipSkipReason(res.skipped.map((k) => k.outcome)),
           variant: "error",
         });
       }
