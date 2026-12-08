@@ -17,6 +17,7 @@ import {
   ConflictException,
   Logger,
   Optional,
+  ParseUUIDPipe,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
@@ -680,9 +681,11 @@ export class OrdersController {
   getCustomerPriceHistory(
     @Query("customerId") customerId: string,
     @CurrentUser() user: JwtPayload,
+    // W-1870: the invoice being edited is not its own memory; resolved server-side, never an order id from the client.
+    @Query("excludeInvoiceId", new ParseUUIDPipe({ optional: true })) excludeInvoiceId?: string,
   ) {
     if (!user.tenantId || !customerId) return {};
-    return this.ordersService.getCustomerPriceHistory(customerId);
+    return this.ordersService.getCustomerPriceHistory(customerId, excludeInvoiceId);
   }
 
   /**
