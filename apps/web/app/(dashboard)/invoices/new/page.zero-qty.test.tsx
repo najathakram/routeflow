@@ -22,9 +22,11 @@ jest.mock("@/lib/api-client", () => ({
     get: jest.fn((url: string) =>
       Promise.resolve({
         data: url.startsWith("/products/barcode/")
-          ? url.endsWith("036000291452")
-            ? { id: "prod-2", name: "Gadget", pricePerUnit: "10.00" }
-            : { id: "prod-1", name: "Widget", pricePerUnit: "10.00" }
+          ? url.endsWith("049000028911")
+            ? { id: "prod-6", name: "Sixpack", pricePerUnit: "10.00", unitsPerBox: 6 }
+            : url.endsWith("036000291452")
+              ? { id: "prod-2", name: "Gadget", pricePerUnit: "10.00" }
+              : { id: "prod-1", name: "Widget", pricePerUnit: "10.00" }
           : url === "/settings"
             ? { taxRate: 0 }
             : {},
@@ -187,5 +189,27 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
     await user.tab();
     expect(within(bar).queryByText(BAR_SENTENCE)).not.toBeInTheDocument();
     expect(createButton()).toBeEnabled();
+  });
+
+  it("Go to the marked line focuses a boxed line's count", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    capturedOnScan!("049000028911");
+    await screen.findByDisplayValue("Sixpack");
+    for (const title of ["Boxes", "Extra pieces"]) {
+      const box = screen.getByTitle(title);
+      await user.clear(box);
+      await user.type(box, "0");
+    }
+    await user.tab();
+    const bar = screen.getByTestId("invoice-action-bar");
+    await user.click(within(bar).getByRole("button", { name: /go to the marked line/i }));
+    const el = document.activeElement as HTMLElement;
+    // eslint-disable-next-line no-console
+    console.log("OBSERVED_FOCUS", el.tagName, el.getAttribute("title") ?? el.textContent);
+    expect(el).toBe(screen.getByTitle("Boxes"));
   });
 });

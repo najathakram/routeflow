@@ -2459,7 +2459,7 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
-                    <div className="min-w-0 max-md:col-span-2 md:contents">
+                    <div data-qty-cell className="min-w-0 max-md:col-span-2 md:contents">
                       <span className={MOBILE_FIELD_LABEL}>Qty</span>
                       {item.unitLabel ? (
                         <LevelCount
@@ -2938,7 +2938,7 @@ export default function NewInvoicePage() {
                     row?.scrollIntoView?.({ block: "center" });
                     row
                       ?.querySelector<HTMLElement>(
-                        firstBadLine.productId ? 'input[aria-label="Qty"]' : "input",
+                        firstBadLine.productId ? "[data-qty-cell] input" : "input",
                       )
                       ?.focus();
                   }}
