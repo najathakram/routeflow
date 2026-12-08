@@ -411,6 +411,56 @@ describe("InvoiceLineAids", () => {
     }
   });
 
+  it.each(["America/Chicago", "Pacific/Kiritimati"])(
+    "a date-only issueDate keeps its calendar day on the chip in a %s browser, as the source line does",
+    async (browserZone) => {
+      const real = Date.prototype.toLocaleDateString;
+      const spy = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+        this: Date,
+        l?: Intl.LocalesArgument,
+        o?: Intl.DateTimeFormatOptions,
+      ) {
+        return real.call(this, l, { ...o, timeZone: browserZone });
+      });
+      try {
+        const year = new Date().getFullYear();
+        const queryClient = createTestQueryClient();
+        queryClient.setQueryData(["settings"], { timezone: "America/New_York" });
+        const summary = {
+          "prod-1": {
+            last3: [
+              {
+                date: `${year}-12-08T00:00:00.000Z`,
+                unitPrice: 18.75,
+                unitLabel: "Case",
+                unitsPerBox: 12,
+                salePack: 12,
+              },
+            ],
+            low: 18.75,
+            high: 18.75,
+          },
+        } as unknown as PriceSummaryResponse;
+        renderWithProviders(
+          <InvoiceLineAids
+            customer={CUSTOMER}
+            item={CASE_LINE}
+            locked={false}
+            summary={ready(summary)}
+            onUsePrice={onUse}
+            started={{ lastDay: `${year}-12-08`, tierPrice: 22.5, packWord: "case" }}
+          />,
+          { queryClient },
+        );
+        const chip = await screen.findByRole("button", { name: /^Use last price/ });
+        expect(chip.textContent).toMatch(/Dec 8$/);
+        expect(screen.getByTestId("price-source").textContent).toMatch(/Dec 8/);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
   it("the chip and the source line name the same day for one sale, in the business's zone", async () => {
     // a business zone whose day for this instant is NOT the browser's day, whatever zone the browser is in
     const sale = new Date(`${new Date().getFullYear()}-12-08T03:00:00.000Z`);

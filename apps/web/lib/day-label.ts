@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { calendarDayInZone } from "./calendar-date";
+import { calendarDateFromIso, calendarDayInZone } from "./calendar-date";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -38,8 +38,16 @@ export function useIsoDayLabel(): (iso: string) => string {
   const zone = data ? data.timezone || "UTC" : undefined;
   return (iso) => {
     const d = new Date(iso);
-    const tenant =
-      zone && !Number.isNaN(d.getTime()) ? formatDayLabel(calendarDayInZone(zone, d)) : null;
+    // the server's collectedDayOf rule (apps/api/src/common/calendar-date.ts:306): a day stamp (00:00:00.000Z, how a
+    // date-only issueDate is stored) keeps its literal date in every zone; a real instant takes the business's day
+    const day = Number.isNaN(d.getTime())
+      ? null
+      : d.toISOString().endsWith("T00:00:00.000Z")
+        ? calendarDateFromIso(d)
+        : zone
+          ? calendarDayInZone(zone, d)
+          : null;
+    const tenant = day ? formatDayLabel(day) : null;
     return (
       tenant ??
       d.toLocaleDateString(undefined, {
