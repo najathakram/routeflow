@@ -151,6 +151,11 @@ function EditModalBody({
     ready: true,
   });
   const dirty = leave.dirty;
+  // A failed save puts its error at the bottom of a tall form: bring it into view (the 390 overlay scrolls).
+  const errorRef = React.useRef<HTMLParagraphElement>(null);
+  React.useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
   // The one way out of the form (Escape, X, Cancel). Ignored while a save is in flight, so a half-sent PATCH is
   // never abandoned mid-air and Discard can never close the editor while the save still lands.
@@ -315,7 +320,8 @@ function EditModalBody({
               {received && (
                 <p className="rounded bg-surface-raised px-3 py-2 text-xs text-navy/80">
                   Already received: a received line can&apos;t go below what arrived, change product
-                  or be removed. Extra quantity and new lines stay outstanding.
+                  or be removed.
+                  {!billed && " Extra quantity and new lines stay outstanding."}
                 </p>
               )}
               {billed && (
@@ -333,7 +339,7 @@ function EditModalBody({
                     value={supplierId}
                     onChange={(e) => setSupplierId(e.target.value)}
                     disabled={billed}
-                    className={`${inputCls} disabled:cursor-not-allowed disabled:bg-surface-raised disabled:text-navy/60`}
+                    className={`${inputCls} disabled:cursor-not-allowed disabled:bg-surface-raised disabled:text-navy/70`}
                   >
                     {!suppliers.some((s) => s.id === supplierId) && (
                       <option value={supplierId}>{po.supplier?.name ?? "—"}</option>
@@ -392,7 +398,11 @@ function EditModalBody({
               </div>
 
               {error && (
-                <p role="alert" className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">
+                <p
+                  ref={errorRef}
+                  role="alert"
+                  className="rounded bg-red-50 px-3 py-2 text-xs text-red-700"
+                >
                   {error}
                 </p>
               )}

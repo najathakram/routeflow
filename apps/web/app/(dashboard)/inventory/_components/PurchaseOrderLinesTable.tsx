@@ -24,7 +24,7 @@ export type CatalogProduct = {
 };
 
 const inputCls =
-  "w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
+  "w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-surface-raised disabled:text-navy/70";
 /** A numeric input never shrinks below a readable width, whatever its cell does. */
 const NUM_MIN = "min-w-[3.5rem]";
 /** Stacked (< md) layout: a small visible caption above each control; md+ has a header row instead. */
@@ -96,7 +96,7 @@ export function PurchaseOrderLinesTable({
         <button
           type="button"
           onClick={() => setLines((l) => [...l, emptyEditLine()])}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-brand-600 hover:bg-brand-50"
+          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-brand-600 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Plus className="h-3 w-3" /> Add Row
         </button>

@@ -30,12 +30,12 @@ const suppliers = [
   { id: "s2", name: "Beta Traders", isActive: true },
 ];
 const products = [{ id: "p1", name: "Widget", sku: "W-1", unitsPerBox: null }];
-const make = (vendorBill: unknown = null): PurchaseOrder =>
+const make = (vendorBill: unknown = null, status = "SENT"): PurchaseOrder =>
   ({
     id: "po1",
     poNumber: "PO-0007",
     supplier: suppliers[0],
-    status: "SENT",
+    status,
     totalAmount: "30.00",
     expectedDate: null,
     notes: null,
@@ -154,6 +154,37 @@ describe("fields the bill locks (round 3, row 2)", () => {
     expect(screen.getByLabelText("Quantity")).toBeEnabled();
     expect(screen.getByLabelText(/^Cost per/)).toBeEnabled();
     expect(screen.getByRole("button", { name: "Add Row" })).toBeEnabled();
+  });
+});
+
+describe("locked look and notes (round 4)", () => {
+  const BILL = { id: "b1", billNumber: "BILL-1", status: "OPEN" };
+  it("billed: line inputs and the supplier share the disabled look, Add Row looks disabled", () => {
+    open(make(BILL), true);
+    for (const el of [screen.getByLabelText("Quantity"), screen.getByLabelText(/^Cost per/)]) {
+      expect(el).toHaveClass("disabled:bg-surface-raised", "disabled:text-navy/70");
+    }
+    expect(screen.getByLabelText("Supplier")).toHaveClass("disabled:text-navy/70");
+    expect(screen.getByRole("button", { name: "Add Row" })).toHaveClass(
+      "disabled:cursor-not-allowed",
+      "disabled:opacity-60",
+    );
+  });
+  it("the 'extra quantity stays outstanding' note: absent when billed, present when received and unbilled", () => {
+    open(make(BILL, "RECEIVED"), true);
+    expect(screen.queryByText(/stay outstanding/)).toBeNull();
+  });
+  it("received and unbilled shows the note", () => {
+    open(make(null, "RECEIVED"), true);
+    expect(screen.getByText(/stay outstanding/)).toBeInTheDocument();
+  });
+  it("the scan bar is absent when billed and present when unbilled", () => {
+    open(make(BILL), true);
+    expect(screen.queryByLabelText("Scan or type to add items")).toBeNull();
+  });
+  it("the scan bar is present when unbilled", () => {
+    open(make(), true);
+    expect(screen.getByLabelText("Scan or type to add items")).toBeInTheDocument();
   });
 });
 

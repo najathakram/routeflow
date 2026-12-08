@@ -76,6 +76,19 @@ it("a refused billed save (409) shows the bill-lock sentence once, inline, and n
   expect(mockGlobalToast).not.toHaveBeenCalled();
 });
 
+it("a failed save scrolls the inline error into view (nearest)", async () => {
+  const original = Element.prototype.scrollIntoView;
+  const scroll = jest.fn();
+  Element.prototype.scrollIntoView = scroll;
+  try {
+    setup(refusal(500, { message: "Boom" }));
+    await screen.findByRole("alert");
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 it("a server failure (500) shows exactly one error, inline, and no toast", async () => {
   setup(refusal(500, { message: "Boom" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Boom");
