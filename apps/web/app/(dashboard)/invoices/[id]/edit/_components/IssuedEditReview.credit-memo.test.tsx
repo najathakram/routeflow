@@ -214,10 +214,12 @@ describe("W-1722 fix round: one memo per review, capped, version-checked", () =>
     expect(screen.getByText(/most you can credit/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Give credit" })).toBeNull();
     expect(mockPost).not.toHaveBeenCalled();
-    await typeAmount(user, "12.5");
+    await typeAmount(user, "20");
     await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.queryByText(/most you can credit/i)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Give credit" }));
-    expect(mockPost.mock.calls[0][1].amount).toBe(12.5);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][1].amount).toBe(20);
   });
 
   it("the create carries the invoice version the review was opened on", async () => {
@@ -235,5 +237,53 @@ describe("W-1722 fix round: one memo per review, capped, version-checked", () =>
     expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     expect(screen.queryByText(/created/i)).toBeNull();
     expect(screen.queryByText("Credit memo CN-1 created")).toBeNull();
+  });
+});
+
+describe("W-1722 fix round 2: the prompt survives Back and Review", () => {
+  /** The page's own holder, so the review can unmount (Back) and mount again (Review) without losing the memo state. */
+  function Page({ p }: { p: any }) {
+    const hold = React.useRef({});
+    const [on, setOn] = React.useState(true);
+    return on ? (
+      <IssuedEditReview
+        preview={p}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={() => setOn(false)}
+        creditMemo={{ ...MEMO, hold: hold.current }}
+      />
+    ) : (
+      <button onClick={() => setOn(true)}>Review</button>
+    );
+  }
+
+  it("create, close, Back, Review: the button is gone and the line says the memo is made", async () => {
+    renderWithProviders(<Page p={preview()} />);
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await screen.findByRole("button", { name: "Done" });
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: /back to editing/i }));
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+    expect(screen.getByText("Credit memo CN-1 created")).toBeTruthy();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed try, Back, Review: the retry reuses the same key", async () => {
+    mockPost.mockRejectedValueOnce(new Error("network"));
+    renderWithProviders(<Page p={preview()} />);
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy());
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: /back to editing/i }));
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await openAndGive(user);
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
+      mockPost.mock.calls[0][2].headers["Idempotency-Key"],
+    );
   });
 });

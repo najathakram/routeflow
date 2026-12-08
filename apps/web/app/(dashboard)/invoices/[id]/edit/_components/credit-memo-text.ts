@@ -13,7 +13,12 @@ type ReductionLine = NonNullable<InvoiceEditPreview["reductionLines"]>[number];
 function qtyText(l: ReductionLine): string {
   if (l.boxes != null || l.pieces != null)
     return formatQtySplit({ qty: l.qty, boxes: l.boxes, pieces: l.pieces });
-  if ((l.unitsPerBox ?? 0) > 1) return formatQtySplit({ qty: l.qty, boxes: l.qty, pieces: 0 });
+  if ((l.unitsPerBox ?? 0) > 1)
+    // A box count kept to 3 places: a whole count takes the house split words; a part box keeps its figure (the pack's
+    // `unitsPerBox` is never multiplied in, a pack can change after the sale).
+    return Number.isInteger(l.qty)
+      ? formatQtySplit({ qty: l.qty, boxes: l.qty, pieces: 0 })
+      : `${formatQtySplit({ qty: l.qty })} boxes`;
   return `${formatQtySplit({ qty: l.qty })} pcs`;
 }
 

@@ -12,7 +12,7 @@ import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { invoiceRefusalSentence } from "@/lib/invoice-edit-refusal-copy";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
-import { CreditMemoForDifference } from "./CreditMemoForDifference";
+import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
@@ -88,6 +88,8 @@ export function IssuedEditReview({
     invoice: MemoInvoice;
     /** The invoice's `updatedAt` this review was opened on, sent with the memo so a changed invoice is refused. */
     invoiceUpdatedAt?: string;
+    /** The page's holder for the memo's key and "made" state, so Back and Review again does not lose them. */
+    hold?: MemoHold;
   };
 }) {
   const [reason, setReason] = useState("");
@@ -142,6 +144,7 @@ export function IssuedEditReview({
             customer={creditMemo.customer}
             invoice={creditMemo.invoice}
             invoiceUpdatedAt={creditMemo.invoiceUpdatedAt}
+            hold={creditMemo.hold}
           />
         </div>
       )}

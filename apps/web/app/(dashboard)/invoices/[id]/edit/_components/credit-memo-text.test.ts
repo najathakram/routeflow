@@ -29,6 +29,18 @@ describe("reductionMemoText (W-1722)", () => {
     expect(t).not.toMatch(/pcs|pieces/);
   });
 
+  it("a part box on a pack line stored without a split keeps its figure: 1.5 reads '1.5 boxes', 0.5 never reads '0'", () => {
+    const one = reductionMemoText("INV-1", [
+      line({ description: "Acme 12-pack", qty: 1.5, unitsPerBox: 12 }),
+    ] as never);
+    const half = reductionMemoText("INV-1", [
+      line({ description: "Acme 12-pack", qty: 0.5, unitsPerBox: 12 }),
+    ] as never);
+    expect(one).toContain("Acme 12-pack 1.5 boxes");
+    expect(half).toContain("Acme 12-pack 0.5 boxes");
+    expect(half).not.toMatch(/ 0 /);
+  });
+
   it("a line with no pack (unitsPerBox null or 1) still reads in pieces", () => {
     const t = reductionMemoText("INV-1", [
       line({ description: "Acme bolt", qty: 3 }),

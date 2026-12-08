@@ -17,6 +17,15 @@ const newKey = () =>
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 /**
+ * What must outlive the review step (Back unmounts it): the one key for a difference and the memo made for it. The page holds
+ * one object per invoice; both entries are keyed by `excess`, so a different difference starts clean.
+ */
+export interface MemoHold {
+  key?: { excess: number; value: string };
+  made?: { excess: number; number?: string };
+}
+
+/**
  * W-1722: "Make a credit memo for the difference". Opens the New credit memo form on "Just an amount", pre-filled with the
  * server's `excess` exactly as given (no figure is worked out here, and it is the most the amount may be) and the lines as the
  * reason text. One key stays for this difference however often the form is opened, and once a memo exists the button is
@@ -28,19 +37,23 @@ export function CreditMemoForDifference({
   customer,
   invoice,
   invoiceUpdatedAt,
+  hold,
 }: {
   excess: number;
   reductionLines: InvoiceEditPreview["reductionLines"];
   customer: { id: string; businessName: string };
   invoice: MemoInvoice;
   invoiceUpdatedAt?: string;
+  /** The page's holder; without one this component keeps its own (lost when it unmounts). */
+  hold?: MemoHold;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
-  const [made, setMade] = React.useState<{ excess: number; number?: string } | null>(null);
-  const key = React.useRef<{ excess: number; value: string } | null>(null);
-  if (key.current && key.current.excess !== excess) key.current = null;
-  const memoMade = made?.excess === excess ? made : null;
+  const own = React.useRef<MemoHold>({});
+  const held = hold ?? own.current;
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0);
+  if (held.key && held.key.excess !== excess) held.key = undefined;
+  const memoMade = held.made?.excess === excess ? held.made : null;
   return (
     <>
       {memoMade ? (
@@ -51,7 +64,7 @@ export function CreditMemoForDifference({
         <Button
           variant="secondary"
           onClick={() => {
-            key.current ??= { excess, value: newKey() };
+            held.key ??= { excess, value: newKey() };
             setOpen(true);
           }}
         >
@@ -62,12 +75,15 @@ export function CreditMemoForDifference({
         open={open}
         onClose={() => setOpen(false)}
         onSuccess={() => router.push(`/invoices/${invoice.id}`)}
-        onMemoCreated={(_id, number) => setMade({ excess, number })}
+        onMemoCreated={(_id, number) => {
+          held.made = { excess, number };
+          redraw();
+        }}
         customer={customer}
         invoice={invoice}
         initialAmount={excess}
         initialReason={reductionMemoText(invoice.invoiceNumber, reductionLines)}
-        idempotencyKey={key.current?.value}
+        idempotencyKey={held.key?.value}
         maxAmount={excess}
         expectedInvoiceUpdatedAt={invoiceUpdatedAt}
       />
