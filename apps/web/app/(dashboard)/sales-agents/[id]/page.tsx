@@ -111,8 +111,8 @@ export default function SalesAgentDetailPage() {
   const { data: agent, isLoading } = useSalesAgent(id, { enabled: hasSalesAgents });
 
   React.useEffect(() => {
-    setTitle(agent?.name ?? "Sales Agent");
-  }, [setTitle, agent?.name]);
+    setTitle(agent?.name ?? "Sales Agent", { pageHasH1: !!agent });
+  }, [setTitle, agent?.name, agent]);
 
   if (addonsLoading) {
     return (

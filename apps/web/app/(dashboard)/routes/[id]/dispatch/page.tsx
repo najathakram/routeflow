@@ -512,8 +512,8 @@ export default function DispatchPage() {
 
   const routeName = run?.route?.name ?? "Dispatch";
   React.useEffect(() => {
-    setTitle(`Dispatch — ${routeName}`);
-  }, [setTitle, routeName]);
+    setTitle(`Dispatch — ${routeName}`, { pageHasH1: !!run });
+  }, [setTitle, routeName, run]);
 
   const isLoading = runLoading || packingLoading;
 

@@ -42,10 +42,14 @@ test.describe("One page title per page (OB-13)", () => {
         await expect.soft(page.locator("h1"), `${href}: exactly one h1`).toHaveCount(1);
         const title = ((await page.locator("h1").first().textContent()) ?? "").trim();
         if (!title) return;
+        // Count headings a sighted user sees: the top bar's sr-only h1 is 1x1px (non-empty box,
+        // so Playwright calls it :visible) and must not be counted.
         const visibleCount = await page
           .locator("h1:visible, h2:visible, h3:visible")
           .evaluateAll(
-            (els, t) => els.filter((e) => (e.textContent ?? "").trim() === t).length,
+            (els, t) =>
+              els.filter((e) => !e.closest(".sr-only") && (e.textContent ?? "").trim() === t)
+                .length,
             title,
           );
         expect.soft(visibleCount, `${href}: title "${title}" visible once`).toBe(1);

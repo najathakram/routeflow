@@ -1,6 +1,7 @@
 "use client";
 
 import { endTrialToast } from "./end-trial-toast";
+import { usePageTitle } from "@/lib/page-title-context";
 import { planMoney } from "@/lib/plan-money";
 import * as React from "react";
 import { CreditCard, Check, AlertTriangle, Loader2, Zap } from "lucide-react";
@@ -368,6 +369,10 @@ export default function BillingSettingsPage() {
   const { user } = useAuth();
   const isAdmin = isAccountAdmin(user);
   const sub = useSubscription();
+  const { setTitle } = usePageTitle();
+  React.useEffect(() => {
+    setTitle("Plan & billing", { pageHasH1: !sub.isLoading && !sub.isError && !!sub.data });
+  }, [setTitle, sub.isLoading, sub.isError, sub.data]);
   const usage = useUsage();
   const plans = usePlans();
   // Cancel / End trial / Disable toast their own fixed failure copy for every error, so the global

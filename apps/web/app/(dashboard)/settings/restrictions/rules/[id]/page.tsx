@@ -47,7 +47,6 @@ function useMorePages(id: string, cursors: string[]) {
 
 export default function RuleDetailPage() {
   const { setTitle } = usePageTitle();
-  React.useEffect(() => setTitle("Portal limits & rules"), [setTitle]);
   const { toast } = useToast();
   const id = String(useParams<{ id: string }>()?.id ?? "");
   const role = useAuth().user?.role;
@@ -68,6 +67,10 @@ export default function RuleDetailPage() {
   const [lifting, setLifting] = React.useState(false);
 
   const rule = first.data;
+  React.useEffect(
+    () => setTitle("Portal limits & rules", { pageHasH1: !!rule && !first.isError }),
+    [setTitle, rule, first.isError],
+  );
   const pages: RuleDetailDto[] = [
     ...(rule ? [rule] : []),
     ...more.flatMap((q) => (q.data ? [q.data] : [])),
