@@ -20,8 +20,29 @@ import { scanLevelForHit } from "../../invoice-scan-level";
 import { fmt } from "@/lib/formatting";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import type { SellLevel } from "@routeflow/pricing";
+import { LINE_STOCK_WORDS, stockLeftLabel } from "@/lib/line-stock";
 
 // The line's product search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
+
+/** W-1870 V4: what is on hand, quietly, under the price on a picker row; red at nothing left. Nothing when the list has no figure. */
+function PickerStock({ p }: { p: any }) {
+  const n = p.currentStock == null ? NaN : Number(p.currentStock);
+  if (!Number.isFinite(n)) return null;
+  const onHand = Math.max(0, n);
+  return (
+    <span
+      data-testid="picker-stock"
+      className={cn("block text-[11px]", onHand === 0 ? "text-danger" : "text-navy/50")}
+    >
+      {onHand === 0
+        ? LINE_STOCK_WORDS.none
+        : stockLeftLabel(
+            { key: p.id, productId: p.id, qty: 0, unitsPerBox: p.unitsPerBox, unit: p.unit },
+            onHand,
+          )}
+    </span>
+  );
+}
 
 export function ProductSearchInput({
   value,
@@ -221,8 +242,9 @@ export function ProductSearchInput({
                         )}
                       </div>
                       {!hasVariants && (
-                        <span className="text-xs text-navy/70 shrink-0 ml-2">
+                        <span className="text-xs text-navy/70 shrink-0 ml-2 text-right">
                           {fmt(Number(p.pricePerUnit))}
+                          <PickerStock p={p} />
                         </span>
                       )}
                     </button>
@@ -249,8 +271,9 @@ export function ProductSearchInput({
                               <span className="text-xs text-navy/70 shrink-0">{v.unit}</span>
                             )}
                           </div>
-                          <span className="text-xs text-navy/70 shrink-0 ml-2">
+                          <span className="text-xs text-navy/70 shrink-0 ml-2 text-right">
                             {fmt(Number(v.pricePerUnit))}
+                            <PickerStock p={v} />
                           </span>
                         </button>
                       </li>
