@@ -28,6 +28,7 @@ describe("ImportService.importInventory — existing product stock sync is atomi
     $executeRaw: jest.Mock;
     product: { update: jest.Mock };
     stockMovement: { create: jest.Mock };
+    auditLog: { create: jest.Mock };
   };
   let txRejection: unknown;
   // SA-927: the locked read is the stock helper's own tenant-scoped read (a $queryRaw), served by this spy
@@ -61,6 +62,8 @@ describe("ImportService.importInventory — existing product stock sync is atomi
     order = [];
     txRejection = undefined;
     tx = {
+      // W-1504 PR2: the stock.adjusted row is written through the same tx
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
       $executeRaw: jest.fn(async () => {
         order.push("lock");
         return 0;
@@ -196,6 +199,65 @@ describe("ImportService.importInventory — existing product stock sync is atomi
     const mv = tx.stockMovement.create.mock.calls[0][0].data;
     expect(Number(mv.stockAfter)).toBe(80);
     expect(Number(mv.avgCostAfter)).toBe(2.5);
+  });
+
+  it("R-1127: a SKU that matches nothing never falls through to a name hit with another SKU", async () => {
+    const res = await service.importInventory(
+      Buffer.from("Item Name,SKU,Closing Stock\nWidget A,SKU-B,80\n"),
+      "user-1",
+    );
+
+    expect(lockedRead).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    expect(res.updated).toBe(0);
+    expect(res.skipped).toBe(1);
+    expect(res.unmatched).toEqual([
+      expect.objectContaining({
+        reason: "SKU SKU-B not found; name matches a product with SKU SKU-A",
+      }),
+    ]);
+  });
+
+  it("R-914 (2): a barcode hit whose product carries another SKU is a miss: nothing is written", async () => {
+    prisma.product.findMany.mockResolvedValue([widgetA({ barcode: "BC-A" })]);
+    const res = await service.importInventory(
+      Buffer.from("Item Name,SKU,Barcode,Closing Stock\nOther Widget,SKU-B,BC-A,80\n"),
+      "user-1",
+    );
+
+    expect(lockedRead).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    expect(res.updated).toBe(0);
+    expect(res.skipped).toBe(1);
+    expect(res.unmatched).toEqual([
+      expect.objectContaining({
+        reason: "SKU SKU-B not found; barcode BC-A matches a product with SKU SKU-A",
+      }),
+    ]);
+  });
+
+  it("R-914 (2): a barcode hit on a product with no SKU still writes (guard)", async () => {
+    prisma.product.findMany.mockResolvedValue([widgetA({ barcode: "BC-A", sku: null })]);
+    const res = await service.importInventory(
+      Buffer.from("Item Name,SKU,Barcode,Closing Stock\nWidget A,SKU-B,BC-A,80\n"),
+      "user-1",
+    );
+
+    expect(res.updated).toBe(1);
+    expect(res.unmatched).toEqual([]);
+  });
+
+  it("R-1127: the name still matches when the product has no SKU", async () => {
+    prisma.product.findMany.mockResolvedValue([widgetA({ sku: null })]);
+    const res = await service.importInventory(
+      Buffer.from("Item Name,SKU,Closing Stock\nWidget A,SKU-B,80\n"),
+      "user-1",
+    );
+
+    expect(res.updated).toBe(1);
+    expect(res.unmatched).toEqual([]);
   });
 
   it("U5: a closing stock equal to the locked stock writes nothing", async () => {

@@ -467,6 +467,69 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     expect(await shape(s.invs[0].id)).toEqual(["PAID 100", "VOID 50"]);
   }, 60_000);
 
+  // ── W-1473 C6: a bounced check is final. Its row is VOID with checkStatus BOUNCED; the replacement is a NEW payment. ──
+  const bouncedCheck = async (
+    s: Awaited<ReturnType<typeof seed>>,
+    invoiceId: string,
+    amount: number,
+  ) => {
+    const r = await s.row(invoiceId, amount, "VOID");
+    return prisma.invoicePayment.update({
+      where: { id: r.id },
+      data: { method: "CHECK", checkStatus: "BOUNCED" } as any,
+    });
+  };
+  const checkRow = async (id: string) => {
+    const r = await prisma.invoicePayment.findUniqueOrThrow({ where: { id } });
+    return `${r.status} ${r.method} ${r.checkStatus} ${Number(r.amount)}`;
+  };
+
+  it.each(["PAID", "DRAFT"])(
+    "C6 a bounced check row reopened to %s: 409 PAYMENT_BOUNCED_FINAL and no write",
+    async (to) => {
+      const s = await seed(`c6-${to.toLowerCase()}`);
+      const b = await bouncedCheck(s, s.invs[0].id, 100);
+      const before = await invoiceStatus(s.invs[0].id);
+      const err = await s
+        .asTenant(() =>
+          invoices.updatePayment(
+            s.invs[0].id,
+            b.id,
+            { amount: 100, method: "CHECK", paidAt: "2026-10-02", status: to } as any,
+            { user: TILL_ADMIN },
+          ),
+        )
+        .catch((e) => e);
+      expect(status(err)).toBe(409);
+      expect(err.getResponse()).toMatchObject({ code: "PAYMENT_BOUNCED_FINAL" });
+      expect(await checkRow(b.id)).toBe("VOID CHECK BOUNCED 100");
+      expect(await invoiceStatus(s.invs[0].id)).toBe(before);
+    },
+    60_000,
+  );
+
+  it("C6 a bounced row can still be edited while it stays VOID (a note); a plain VOID still reopens", async () => {
+    const s = await seed("c6-ok");
+    const b = await bouncedCheck(s, s.invs[0].id, 100);
+    await s.asTenant(() =>
+      invoices.updatePayment(
+        s.invs[0].id,
+        b.id,
+        { amount: 100, method: "CHECK", status: "VOID", notes: "NSF" } as any, // B1618: no day move
+        { user: TILL_ADMIN },
+      ),
+    );
+    expect(await checkRow(b.id)).toBe("VOID CHECK BOUNCED 100");
+    const v = await s.row(s.invs[1].id, 100, "VOID");
+    await s.asTenant(() =>
+      // B1618: a reopen passes only as the row was, so no day move
+      invoices.updatePayment(s.invs[1].id, v.id, cash(100, { status: "PAID", paidAt: undefined }), {
+        user: TILL_ADMIN,
+      }),
+    );
+    expect(await shape(s.invs[1].id)).toEqual(["PAID 100"]);
+  }, 60_000);
+
   it("C3 confirming D with no real money stored: PAID, invoice PAID (the unchanged path; green on master)", async () => {
     const s = await seed("w769-c3");
     const d = await s.row(s.invs[0].id, 100, "DRAFT");

@@ -96,6 +96,10 @@ import { SidebarEditor } from "./_components/SidebarEditor";
 import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
+import { CreditAutoApplyCard } from "./_components/CreditAutoApplyCard";
+import { InvoiceStartModeCard } from "./_components/InvoiceStartModeCard";
+import { InvoiceCcCard } from "./_components/InvoiceCcCard"; // IF-8b
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
@@ -2703,6 +2707,7 @@ function TierLabelsCard() {
 
 function InvoicingTab() {
   const { toast } = useToast();
+  const canSetStartMode = isAccountAdmin(useAuth().user); // IF-1b: the api takes it from a tenant admin only
   const qc = useQueryClient();
   const { data: invoiceSettings, isLoading } = useInvoiceSettings();
   const updateSettings = useUpdateInvoiceSettings();
@@ -2924,16 +2929,17 @@ function InvoicingTab() {
           </div>
         </div>
       </Card>
-
       <InvoiceLayoutCard
         settings={invoiceSettings}
         pending={updateSettings.isPending ? updateSettings.variables : undefined}
         onToggle={updateSettings.mutate}
         disabled={isLoading || updateSettings.isPending}
       />
-
       <InvoiceNumberingCard />
-
+      {canSetStartMode && <InvoiceStartModeCard />}
+      {canSetStartMode && <InvoiceCcCard />}{" "}
+      {/* IF-8b: the api takes the list from a tenant admin only */}
+      <CreditAutoApplyCard />
       <Card title="Invoice defaults">
         <div className="space-y-4">
           <div>
@@ -3032,7 +3038,16 @@ function SettingsPageInner() {
   // existing deep-links (?tab=email from invoices, ?tab=regulated from compliance)
   // still land directly on their screen. Regulated stays admin-only.
   const SECTIONS: Record<string, { title: string; node: React.ReactNode; width?: string }> = {
-    profile: { title: "Business profile", node: <BusinessProfileTab />, width: "max-w-3xl" },
+    profile: {
+      title: "Business profile",
+      node: (
+        <div className="space-y-6">
+          <BusinessProfileTab />
+          <ListDefaultPageSizeCard />
+        </div>
+      ),
+      width: "max-w-3xl",
+    },
     notifications: {
       title: "Notifications",
       node: <NotificationsSettingsTab />,

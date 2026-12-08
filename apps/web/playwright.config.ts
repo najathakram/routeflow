@@ -427,6 +427,16 @@ const config = defineConfig({
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
     },
 
+    // ── History panel (W-1504 T37, spec 97) ─────────────────────────────────────
+    // A credit-note void shows in its History panel by label and reason. Writes one throwaway customer and one 1.00
+    // note on the e2e seed tenant. WITHOUT THIS ENTRY THE SPEC NEVER RUNS - see 22-payment-truth's precedent.
+    {
+      name: "audit-history-panel",
+      testMatch: /97-audit-history-panel\.spec\.ts/,
+      dependencies: ["setup"],
+      use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "tenant-admin.json") },
+    },
+
     // ── Run-settlement visibility (F05, spec 23) ───────────────────────────────
     // REG-B167: a COMPLETED run's detail page must surface its settlementNote,
     // the SIGNED settlementVariance, and the legacy run.notes a pre-F05 mobile
@@ -1317,6 +1327,17 @@ const config = defineConfig({
           {
             name: "return-by-line",
             testMatch: /77-return-by-line\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
+          // B1660 PR-3b: a product credit memo in 7 actions from the credit screen. It CREATES a product, a customer and a
+          // delivered order, so it is local lane only like 77.
+          {
+            name: "credit-memo-product",
+            testMatch: /credit-memo-product\.spec\.ts/,
             dependencies: ["setup"],
             use: {
               ...devices["Desktop Chrome"],

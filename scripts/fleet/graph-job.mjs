@@ -31,6 +31,7 @@ import {
   parseLoadPct,
   sampleMachineLoad,
 } from "../lib/heavy-slot.mjs";
+import { staleRunMin } from "../lib/graph-limits.mjs";
 import { HERE, fleetDir, writeAtomic } from "./lib.mjs";
 
 export const DEFAULT_HOST = "C:/ClaudeCode/rf-mobile-release";
@@ -59,10 +60,11 @@ const readText = (f) => {
 
 /**
  * How long a run may stay "running" before it is treated as lost, per mode. A full run includes its wait
- * in the heavy-slot queue (often 40+ min) plus the build; an incremental measured 175-273 s on 12-01.
+ * in the heavy-slot queue (often 40+ min) plus the build; an incremental measured 175-273 s on 12-01 but may
+ * run its whole hour, so both limits derive from the build timeouts (graph-limits.mjs staleRunMin).
  * Past the limit a live pid is most likely a recycled Windows pid, so the run is never trusted again.
  */
-export const STALE_RUN_MIN = { incremental: 30, full: 360 };
+export const STALE_RUN_MIN = staleRunMin();
 
 /**
  * Why the recorded run is lost, or null. Lost = no result was recorded and either its pid is gone (killed,

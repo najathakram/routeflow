@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ensureGitHooks } from "./lib/check-git-hooks.mjs";
 import {
+  DEFAULT_MAX_HOLD_MIN,
   HeavySlotTimeout,
   INSTALL_FLOOR_EXIT_CODE,
   InstallFloorError,
@@ -31,7 +32,7 @@ Usage:
   node scripts/heavy-slot.mjs status
 
 Env: RF_HEAVY_SLOT_DIR, RF_HEAVY_SLOTS (default 1), RF_HEAVY_SLOT_MAX_WAIT_MIN (default 720),
-     RF_HEAVY_SLOT_MAX_HOLD_MIN (default 180), RF_HEAVY_SLOT=off (run unguarded, loud warning), CI (no slot).
+     RF_HEAVY_SLOT_MAX_HOLD_MIN (default ${DEFAULT_MAX_HOLD_MIN}), RF_HEAVY_SLOT=off (run unguarded, loud warning), CI (no slot).
 `;
 
 /** { help } | { status } | { label, branch, cmd, args }; throws on bad usage. */

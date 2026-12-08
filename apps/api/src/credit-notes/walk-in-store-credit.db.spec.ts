@@ -315,6 +315,7 @@ describeDb("W-913 no store credit on the walk-in account", () => {
             { customerId: walkInId, amount: 15 },
             number,
             tenantId,
+            [],
           ),
         );
       }),

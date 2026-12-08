@@ -23,6 +23,7 @@
  *     explicit RF_VERIFY_MODE=fast, and the mode-suffixed verified-tree marker.
  */
 import { readEffectiveVerify } from "./lib/verify-chain.mjs";
+import { diffFiles as chainDiffFiles } from "./verify-chain.mjs";
 import {
   existsSync,
   mkdirSync,
@@ -46,6 +47,7 @@ import {
   currentBranch,
   decideScope,
   fastStampLine,
+  prScopeInput,
   isFastMode,
   isStaticMode,
   STATIC_NOT_PROOF_LINE,
@@ -311,6 +313,7 @@ function runMoveFixture() {
 }
 
 const gitRoot = ROOT;
+const ciYmlText = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
 const someFiles = ["apps/web/lib/a.ts"];
 check(
   "S6a FULL_VERIFY=1 is the only override -> full",
@@ -345,6 +348,68 @@ check(
   decideScope(gitRoot, { VERIFY_SCOPE: "full" }, { branch: "feat/x", files: someFiles, stale: [] })
     .mode,
   "scoped",
+);
+
+// ---- REG-CISCOPE (CI-SCOPE-1, panel decision 2026-12-03-ci-capacity) --------------------------
+// The chain lane's pull_request run passes resolve's base sha as an explicit input: that path skips the CI and
+// detached-HEAD full rules and stale widening (the static lane runs no jest), and nothing else ever narrows CI.
+const PR_IN = { prBase: "1a2b3c4d5e".repeat(4) };
+const ALL_STALE = ["@routeflow/api", "@routeflow/mobile", "@routeflow/pricing", "@routeflow/web"];
+const prRun = (files) =>
+  decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files, stale: ALL_STALE }, PR_IN);
+const cs1 = prRun(["apps/web/app/x.tsx"]);
+check(
+  "REG-CISCOPE-1 PR input scopes the tested merge (CI, branch HEAD and stale widening passed)",
+  [cs1.mode, cs1.workspaces?.map(shortName), cs1.prBase],
+  ["scoped", ["pricing", "web"], PR_IN.prBase],
+);
+check(
+  "REG-CISCOPE-2 no PR input (or an empty one): CI stays full",
+  [
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles, stale: [] }),
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles }, { prBase: "" }),
+  ],
+  [
+    { mode: "full", reason: "CI" },
+    { mode: "full", reason: "CI" },
+  ],
+);
+check(
+  "REG-CISCOPE-3 push and dispatch never narrow: only the chain lane's pull_request run sets the input, only CI reads it",
+  [
+    ciYmlText
+      .split("\n")
+      .filter((l) => l.includes("RF_VERIFY_PR_BASE:"))
+      .map((l) => l.trim()),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: PR_IN.prBase }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "" }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "master" }),
+    prScopeInput({ RF_VERIFY_PR_BASE: PR_IN.prBase }),
+  ],
+  [
+    [
+      "RF_VERIFY_PR_BASE: ${{ github.event_name == 'pull_request' && matrix.lane == 'chain' && needs.resolve.outputs.base || '' }}",
+    ],
+    PR_IN,
+    {},
+    {},
+    {},
+  ],
+);
+check(
+  "REG-CISCOPE-4 relative-import reverse dependency selects api (api spec imports apps/web/lib/payment-due)",
+  prRun(["apps/web/lib/payment-due.ts"]).workspaces?.includes("@routeflow/api"),
+  true,
+);
+check(
+  "REG-CISCOPE-5 FULL_PATTERNS beat the PR input",
+  [prRun([".github/workflows/ci.yml"]).mode, prRun(["package-lock.json"]).mode],
+  ["full", "full"],
+);
+check(
+  "REG-CISCOPE-6 scripts/** selects api under the PR input",
+  prRun(["scripts/x.mjs"]).workspaces?.includes("@routeflow/api"),
+  true,
 );
 
 // ---- SP: stale campaign reports pull their workspace into an AFFECTED-scope run ----------------
@@ -1271,6 +1336,13 @@ check(
   ),
   ["KEEP_ME"],
 );
+// VT0b (12-03, after CI-SCOPE-1 #4983): the chain lane exports RF_VERIFY_PR_BASE on every pull_request run. A nested
+// main() that inherited it took the PR-scoped path, so VX19-VX24 and VT2 saw scoped calls instead of one full call.
+check(
+  "VT0b cleanVerifyEnv drops RF_VERIFY_PR_BASE (the chain lane's PR input)",
+  Object.keys(cleanVerifyEnv({ RF_VERIFY_PR_BASE: "a".repeat(40), KEEP_ME: "1" })),
+  ["KEEP_ME"],
+);
 
 // HS: every heavy local entry point takes the machine-wide slot INSIDE the script (so root
 // package.json, which busts every turbo cache when edited, never changes). A future heavy entry point
@@ -1423,6 +1495,46 @@ check(
       cli({}, "--branch", "master"),
     ],
     ["static", canFast ? "fast" : "full", "full", "full", "full"],
+  );
+  // 12-03: a detached tree (branch "HEAD") is judged by the branch it PUSHES (--refs-stdin).
+  const sha = "a".repeat(40);
+  const zero = "0".repeat(40);
+  const cliRefs = (refs, ...argv) =>
+    spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
+      { cwd: ROOT, encoding: "utf8", input: refs, env: baseEnv },
+    ).stdout.trim();
+  const cliRefsWith = (extraEnv, refs, ...argv) =>
+    spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        input: refs,
+        env: { ...cleanVerifyEnv({ ...process.env, ...extraEnv }) },
+      },
+    ).stdout.trim();
+  check(
+    "FV1i CLI: detached + a pushed feature ref -> static; + a pushed master ref -> full; detached with no pushed ref -> full; a delete line is not a push",
+    [
+      cliRefs(`HEAD ${sha} refs/heads/fix/y ${zero}\n`, "--branch", "HEAD"),
+      cliRefs(`HEAD ${sha} refs/heads/master ${zero}\n`, "--branch", "HEAD"),
+      cliRefs("", "--branch", "HEAD"),
+      cliRefs(`(delete) ${zero} refs/heads/fix/y ${sha}\n`, "--branch", "HEAD"),
+      cliRefs(`HEAD ${sha} refs/heads/fix/y ${zero}\n`, "--branch", "feat/named"),
+    ],
+    ["static", "full", "full", "full", "static"],
+  );
+  // W-1753: the hook exports RF_VERIFY_BRANCH (the pushed feature branch); a detached CLI sub-case must never inherit it.
+  check(
+    "FV1i2 (W-1753) cleanVerifyEnv strips the hook's RF_VERIFY_BRANCH, so a detached CLI case is judged by its own refs",
+    [
+      "RF_VERIFY_BRANCH" in cleanVerifyEnv({ RF_VERIFY_BRANCH: "fix/y", PATH: "p" }),
+      cliRefsWith({ RF_VERIFY_BRANCH: "fix/y" }, "", "--branch", "HEAD"),
+    ],
+    [false, "full"],
   );
 }
 {
@@ -1696,22 +1808,24 @@ check(
 // marker carries the mode (a fast pass can never satisfy FULL_VERIFY=1, nor the reverse).
 {
   const at = (needle) => hook.indexOf(needle);
+  const call = at("node scripts/verify-mode-current.mjs");
   check(
-    "FV7a hook asks scripts/verify-mode.mjs, before the marker comparison and before `npm run verify`",
-    at("scripts/verify-mode.mjs") > -1 &&
-      at("scripts/verify-mode.mjs") < at('[ -f "$marker" ]') &&
-      at("scripts/verify-mode.mjs") < at("scripts/verify-gate.mjs run"),
+    "FV7a hook asks the always-current copy (scripts/verify-mode-current.mjs), before the marker comparison and before `npm run verify`",
+    call > -1 && call < at('[ -f "$marker" ]') && call < at("scripts/verify-gate.mjs run"),
     true,
   );
   check(
-    "FV7b hook exports RF_VERIFY_MODE=fast / =static on that mode, unsets it otherwise, fails to full",
+    "FV7b (owner 12-03) hook pipes the pushed refs, unsets RF_VERIFY_MODE only on an explicit full, and fails to static (never full)",
     [
-      hook.includes(
-        'case "$verify_mode" in fast) export RF_VERIFY_MODE=fast ;; static) export RF_VERIFY_MODE=static ;; *) unset RF_VERIFY_MODE ;; esac',
+      /verify_mode="\$\(printf '%s\\n' "\$refs" \| node scripts\/verify-mode-current\.mjs[^\n]*\|\| verify_mode=static/.test(
+        hook,
       ),
-      /verify_mode="\$\(node scripts\/verify-mode\.mjs[^\n]*\|\| verify_mode=full/.test(hook),
+      hook.includes("  fast) export RF_VERIFY_MODE=fast ;;"),
+      hook.includes("  full) unset RF_VERIFY_MODE ;;"),
+      hook.includes("  *) verify_mode=static; export RF_VERIFY_MODE=static ;;"),
+      /verify_mode=full/.test(hook),
     ],
-    [true, true],
+    [true, true, true, true, false],
   );
   check(
     "FV7c marker keys present: <tree>:fast, <tree>:static (B1), <tree>:affected (S7b), bare <tree> for FULL_VERIFY=1",
@@ -1791,6 +1905,48 @@ check(
       sv.calls.some((c) => c.args.includes("--filter=@routeflow/api")),
     ],
     [true, true, true, false, true],
+  );
+  // R-1410 (#4949): a detached fleet tree reads its branch as "HEAD". The hook exports the branch it PUSHES
+  // (RF_VERIFY_BRANCH, from verify-mode-current.mjs), and every reader judges by that, so a detached push of fix/y plans
+  // static, not planAll. A pushed trunk name, or no resolved branch, stays full; a named checkout ignores the variable.
+  const dEnv = { RF_VERIFY_MODE: "static", RF_VERIFY_BRANCH: "fix/y" };
+  const dScope = decideScope(gitRoot, dEnv, {
+    branch: "HEAD",
+    files: ["apps/api/src/a.ts"],
+    stale: [],
+  });
+  const dPlan = planTurboCalls({
+    scope: dScope,
+    excluded: [],
+    splitJest: true,
+    lane: localLane(dEnv, "HEAD"),
+  });
+  check(
+    "SV3b detached + resolved branch fix/y: lane static, scope not full, plan has no jest; HEAD alone / a pushed master stay full",
+    [
+      localLane(dEnv, "HEAD"),
+      dScope.mode === "full",
+      dPlan.calls.length > 0 && dPlan.calls.every((c) => !c.jest && !c.pins && !c.fsRead),
+      dPlan.calls.some((c) => c.args.includes("test") || c.args.includes("test:repo-truth")),
+      localLane({ RF_VERIFY_MODE: "static" }, "HEAD"),
+      localLane({ RF_VERIFY_MODE: "static", RF_VERIFY_BRANCH: "master" }, "HEAD"),
+      decideScope(gitRoot, { RF_VERIFY_MODE: "static" }, { branch: "HEAD", files: [], stale: [] })
+        .mode,
+      wantsFastVerify({ env: { RF_VERIFY_BRANCH: "fix/y" }, branch: "HEAD" }),
+      wantsFastVerify({ env: { RF_VERIFY_BRANCH: "fix/y", CI: "1" }, branch: "HEAD" }),
+      chainDiffFiles(gitRoot, {
+        branch: "HEAD",
+        files: ["a.ts"],
+        env: { RF_VERIFY_BRANCH: "fix/y" },
+      }),
+      chainDiffFiles(gitRoot, { branch: "HEAD", files: ["a.ts"], env: {} }),
+      chainDiffFiles(gitRoot, {
+        branch: "HEAD",
+        files: ["a.ts"],
+        env: { RF_VERIFY_BRANCH: "main" },
+      }),
+    ],
+    ["static", false, true, false, "", "", "full", true, false, ["a.ts"], null, null],
   );
   check(
     "SV4 a static run never settles campaign reports (it ran no jest)",

@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import type { RestrictionAck } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { LeaderCron } from "../common/cron-lock";
@@ -16,7 +16,9 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { CreateRecurringInvoiceDto } from "./dto/create-recurring-invoice.dto";
 import { UpdateRecurringInvoiceDto } from "./dto/update-recurring-invoice.dto";
 import { RecurringFrequency } from "@prisma/client";
-import { recurringLineSplit } from "./recurring-line-split";
+import { isPartialBoxLine, recurringLineSplit } from "./recurring-line-split";
+import { withSaleShape, withSaleShapes } from "./recurring-sale";
+import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertNsfLinesUntaxed, nsfSafeTaxRate } from "../invoices/nsf-line-tax-guard";
 import { assertSellableLines } from "../products/sellable-lines";
 import { roundMoney } from "@routeflow/pricing";
@@ -56,6 +58,8 @@ export class RecurringInvoicesService {
     private readonly sellingRestrictions: SellingRestrictionsService,
     private readonly notifications: NotificationsService,
     private readonly entitlements: EntitlementsService,
+    // IF-1S.R PR 1: global provider; absent (a spec's module) reads as the switch off, so no template carries a shape
+    @Optional() private readonly featureConfig?: FeatureConfigService,
   ) {}
 
   // ─── Next run calculation ──────────────────────────────────────────────────
@@ -209,11 +213,17 @@ export class RecurringInvoicesService {
   }
 
   async findAll(customerId?: string) {
-    return this.prisma.forTenant().recurringInvoice.findMany({
+    const rows = await this.prisma.forTenant().recurringInvoice.findMany({
       where: customerId ? { customerId } : {},
       include: { customer: { select: { id: true, businessName: true } }, items: true },
       orderBy: { nextRunAt: "asc" },
     });
+    return withSaleShapes(this.prisma, this.featureConfig, rows); // IF-1S.R PR 1: one batched context read, none when off
+  }
+
+  /** The detail read (GET /:id): `findOne` plus its sale shape. The write paths keep the plain `findOne`. */
+  async findOneWithShape(id: string) {
+    return withSaleShape(this.prisma, this.featureConfig, await this.findOne(id));
   }
 
   async findOne(id: string) {
@@ -437,13 +447,7 @@ export class RecurringInvoicesService {
   private boxedSplitOrWarn(ri: any, item: any, livePack: number | null | undefined) {
     const split = recurringLineSplit(item, livePack);
     if (split) return { ...split, packSnapshot: Math.trunc(Number(livePack)) };
-    if (
-      !split &&
-      item.productId &&
-      !item.unitLabel &&
-      Number(livePack ?? 0) > 1 &&
-      Number(item.qty) > 0
-    ) {
+    if (isPartialBoxLine(item, livePack)) {
       this.logger.warn(
         `Recurring invoice ${ri.id}: template line "${item.description}" (product ${item.productId}) qty ${item.qty} is not a whole number of pieces of a ${livePack}-pack; generated as today (qty stored in the pieces column)`,
       );
@@ -559,8 +563,12 @@ export class RecurringInvoicesService {
           ...(run?.ack ?? {}),
           discount: Number(ri.discount),
           shippingFee: Number(ri.shippingFee),
-          notes: archivedNote ? `${ri.notes ? `${ri.notes}\n` : ""}${archivedNote}` : ri.notes,
-          terms: ri.terms,
+          // B1579 / R-1300: a null template column means "none of its own", so send it ABSENT and create() applies
+          // the business default; a sent null would be stored as "no text".
+          notes: archivedNote
+            ? `${ri.notes ? `${ri.notes}\n` : ""}${archivedNote}`
+            : (ri.notes ?? undefined),
+          terms: ri.terms ?? undefined,
           items: ri.items.map((item: any) => ({
             description: item.description,
             productId: item.productId,

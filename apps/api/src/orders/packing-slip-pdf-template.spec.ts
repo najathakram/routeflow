@@ -1,0 +1,18 @@
+/**
+ * IF-6a: the template is mocked under Jest (moduleNameMapper), so its wording is pinned on the source.
+ * The api Jest config runs `*.spec.ts` only, hence this name rather than `.spec.tsx`.
+ */
+import * as fs from "fs";
+import * as path from "path";
+
+const src = fs.readFileSync(path.join(__dirname, "packing-slip-pdf-template.tsx"), "utf8");
+
+describe("PackingSlipPdfTemplate", () => {
+  it("title and header", () => {
+    expect(src).toContain(">Packing slip (to pack)<");
+    // The header line names the source document ("For invoice INV-x" / "For order ORD-y").
+    expect(src).toMatch(/\{p\.heading\}/);
+    expect(src).toContain(">To pack<");
+    expect(src).not.toMatch(/shipped/i);
+  });
+});

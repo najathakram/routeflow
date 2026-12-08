@@ -8,7 +8,8 @@
 // map. This file only says WHICH pages exist, which server read each one makes, and which web gates (plan flag,
 // config mode, add-on) hide it today.
 
-import { routeAccess } from "./permissions";
+import { routeAccess, type RouteAccess } from "./permissions";
+import { OPERATOR_PERMISSION_GROUP_VALUES, type OperatorPermissionGroup } from "./enums";
 import { staffMay, type StaffCapability } from "./staff-capabilities";
 
 /** One OPERATOR menu page. It carries no group and no access level; both come from `routeAccess(href)`. */
@@ -55,6 +56,8 @@ export const PAGE_SURFACES: readonly PageSurface[] = [
   { href: "/shipments", primaryRead: "InvoicesController.findAll" },
   { href: "/drivers", primaryRead: "DriversController.findAll" },
   { href: "/customers", primaryRead: "CustomersController.findAll" },
+  // IF-5b: Customer statements lists customers through the same read.
+  { href: "/statements", primaryRead: "CustomersController.findAll" },
   { href: "/sales-agents", primaryRead: "SalesAgentsController.findAll", addon: "hasSalesAgents" },
   { href: "/inventory", primaryRead: "InventoryController.getStockOverview" },
   { href: "/purchase-orders", primaryRead: "InventoryController.listPOs" },
@@ -149,7 +152,7 @@ function planVisible(row: PageSurface, principal: SurfacePrincipal): boolean {
  * May this principal use this page or action? Pure.
  *
  * action: loading denied groups (`undefined`) -> false; otherwise exactly `staffMay`.
- * page:   only staff (OPERATOR, TENANT_ADMIN) read operator rows; a buyer or driver gets their own menu's verdict.
+ * page:   only staff (OPERATOR, TENANT_ADMIN, SUPER_ADMIN) read operator rows; a buyer or driver gets their own menu's verdict.
  *         A href with no registry row is refused (closed world). Then plan AND permission: a row's plan flag must be
  *         visible (resolved ? enabled : failed, so a failed plan load fails open) AND the role must be permitted
  *         (TENANT_ADMIN always; OPERATOR needs loaded groups, a known non-ADMIN access, and for GROUPS at least one
@@ -162,20 +165,53 @@ export function mayUse(principal: SurfacePrincipal, ref: SurfaceRef): boolean {
     if (principal.deniedGroups === undefined) return false;
     return staffMay(principal.role, ref.action, principal.deniedGroups);
   }
-  if (principal.role !== "OPERATOR" && principal.role !== "TENANT_ADMIN") return false;
   const row = findSurface(ref.page);
   if (!row) return false;
+  if (!isStaffRole(principal.role)) return false;
   if (!planVisible(row, principal)) return false;
-  if (principal.role === "TENANT_ADMIN") return true;
+  return accessAllows(principal, routeAccess(row.href.replace(/:[A-Za-z]+/g, "x")));
+}
+
+const ADMIN_ROLES: readonly string[] = ["TENANT_ADMIN", "SUPER_ADMIN"];
+
+function isStaffRole(role: string | null | undefined): boolean {
+  return role === "OPERATOR" || (role != null && ADMIN_ROLES.includes(role));
+}
+
+/**
+ * The role + groups half of every staff verdict, in one place (W-1497 PR2). TENANT_ADMIN and SUPER_ADMIN (RolesGuard: a
+ * SUPER_ADMIN satisfies every role, and groups only ever apply to an OPERATOR) are served any known access. An OPERATOR needs
+ * loaded groups: BASE is open, GROUPS needs at least one group not denied, ADMIN and UNKNOWN stay closed. Anyone else: no.
+ */
+export function accessAllows(principal: SurfacePrincipal, access: RouteAccess): boolean {
+  if (principal.role != null && ADMIN_ROLES.includes(principal.role))
+    return access.kind !== "UNKNOWN";
+  if (principal.role !== "OPERATOR") return false;
   const denied = principal.deniedGroups;
   if (denied === undefined) return false;
-  const access = routeAccess(row.href.replace(/:[A-Za-z]+/g, "x"));
   switch (access.kind) {
     case "BASE":
       return true;
     case "GROUPS":
       return access.anyOf.some((g) => !denied.includes(g));
     default:
-      return false; // ADMIN (not an operator's page) and UNKNOWN (closed)
+      return false;
   }
+}
+
+/** A pinned PERMISSION_MAP word ("BASE", "ADMIN", "A|B") as a RouteAccess. Anything else (UNGUARDED, "A&B") is UNKNOWN: closed. */
+export function parsePinnedAccess(word: string): RouteAccess {
+  if (word === "BASE") return { kind: "BASE" };
+  if (word === "ADMIN") return { kind: "ADMIN" };
+  const groups = word.split("|");
+  const known: readonly string[] = OPERATOR_PERMISSION_GROUP_VALUES;
+  if (groups.every((g) => known.includes(g))) {
+    return { kind: "GROUPS", anyOf: groups as OperatorPermissionGroup[] };
+  }
+  return { kind: "UNKNOWN" };
+}
+
+/** May this principal read an endpoint whose pinned permission is `word`? Same verdict as a page row (accessAllows). */
+export function endpointAccess(principal: SurfacePrincipal, word: string): boolean {
+  return accessAllows(principal, parsePinnedAccess(word));
 }

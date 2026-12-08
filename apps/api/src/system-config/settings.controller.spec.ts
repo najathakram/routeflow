@@ -332,6 +332,14 @@ describe("SettingsController — GET/PATCH /settings/invoice deposit policy", ()
     expect(result.creditAutoApplyOnSend).toBe(true);
   });
 
+  // B1660 PR-3d T9 (R-1617): "existing businesses stay OFF". A tenant with no config row yet gets one through an
+  // upsert's create branch; that branch never names the setting, so it keeps the column default (false).
+  it("T9: a first save for a tenant with no TenantConfig row never turns Automatically apply credits on", async () => {
+    await controller.updateSettings({ invoiceNotes: "n" });
+    const call = prisma.tenantConfig.upsert.mock.calls[0][0];
+    expect(call.create).not.toHaveProperty("creditAutoApplyOnSend");
+  });
+
   it("PATCH without creditAutoApplyOnSend never writes TenantConfig", async () => {
     await controller.updateInvoiceSettings({ defaultTerms: "Net 15" });
     expect(prisma.tenantConfig.upsert).not.toHaveBeenCalled();
@@ -561,3 +569,109 @@ describe.each(["hideAmountPaid", "hideBalanceDue", "showAccountBalance"] as cons
     });
   },
 );
+
+// W-1485 PR2c: invoice.hideSectionSubtotals, the same SystemConfig KV pattern as hideBarcodes (absent = subtotals shown).
+describe("SettingsController — GET/PATCH /settings/invoice hideSectionSubtotals (W-1485)", () => {
+  let controller: SettingsController;
+  let svc: { get: jest.Mock; set: jest.Mock; getAll: jest.Mock };
+
+  beforeEach(async () => {
+    svc = {
+      get: jest.fn().mockResolvedValue(null),
+      set: jest.fn().mockResolvedValue(undefined),
+      getAll: jest.fn().mockResolvedValue({}),
+    };
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [SettingsController],
+      providers: [
+        { provide: SystemConfigService, useValue: svc },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+        { provide: PrismaService, useValue: createMockPrisma() },
+        { provide: EmailService, useValue: { send: jest.fn().mockResolvedValue(undefined) } },
+        quickKeysSettingsStubProvider,
+      ],
+    }).compile();
+    controller = module.get<SettingsController>(SettingsController);
+  });
+
+  it("GET is false when never written, true only for the string 'true'", async () => {
+    expect((await controller.getInvoiceSettings()).hideSectionSubtotals).toBe(false);
+    svc.getAll.mockResolvedValue({ "invoice.hideSectionSubtotals": "false" });
+    expect((await controller.getInvoiceSettings()).hideSectionSubtotals).toBe(false);
+    svc.getAll.mockResolvedValue({ "invoice.hideSectionSubtotals": "true" });
+    expect((await controller.getInvoiceSettings()).hideSectionSubtotals).toBe(true);
+  });
+
+  it("PATCH writes invoice.hideSectionSubtotals 'true' / 'false', and an absent field touches nothing", async () => {
+    await controller.updateInvoiceSettings({ hideSectionSubtotals: true });
+    expect(svc.set).toHaveBeenCalledWith("invoice.hideSectionSubtotals", "true");
+    await controller.updateInvoiceSettings({ hideSectionSubtotals: false });
+    expect(svc.set).toHaveBeenCalledWith("invoice.hideSectionSubtotals", "false");
+    svc.set.mockClear();
+    await controller.updateInvoiceSettings({ hideBarcodes: true });
+    expect(svc.set).not.toHaveBeenCalledWith("invoice.hideSectionSubtotals", expect.anything());
+  });
+
+  it("the DTO accepts a boolean and rejects a string", async () => {
+    expect(
+      await validate(plainToInstance(UpdateInvoiceSettingsDto, { hideSectionSubtotals: true })),
+    ).toEqual([]);
+    const bad = await validate(
+      plainToInstance(UpdateInvoiceSettingsDto, { hideSectionSubtotals: "yes" }),
+    );
+    expect(bad.map((e) => e.property)).toEqual(["hideSectionSubtotals"]);
+  });
+});
+
+// W-1367 PR-3: invoice.showCategorySummary, a SHOW key (absent = off: no document changes until a tenant turns it on).
+describe("SettingsController — GET/PATCH /settings/invoice showCategorySummary (W-1367)", () => {
+  let controller: SettingsController;
+  let svc: { get: jest.Mock; set: jest.Mock; getAll: jest.Mock };
+
+  beforeEach(async () => {
+    svc = {
+      get: jest.fn().mockResolvedValue(null),
+      set: jest.fn().mockResolvedValue(undefined),
+      getAll: jest.fn().mockResolvedValue({}),
+    };
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [SettingsController],
+      providers: [
+        { provide: SystemConfigService, useValue: svc },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+        { provide: PrismaService, useValue: createMockPrisma() },
+        { provide: EmailService, useValue: { send: jest.fn().mockResolvedValue(undefined) } },
+        quickKeysSettingsStubProvider,
+      ],
+    }).compile();
+    controller = module.get<SettingsController>(SettingsController);
+  });
+
+  it("GET is false when never written, true only for the string 'true'", async () => {
+    expect((await controller.getInvoiceSettings()).showCategorySummary).toBe(false);
+    svc.getAll.mockResolvedValue({ "invoice.showCategorySummary": "false" });
+    expect((await controller.getInvoiceSettings()).showCategorySummary).toBe(false);
+    svc.getAll.mockResolvedValue({ "invoice.showCategorySummary": "true" });
+    expect((await controller.getInvoiceSettings()).showCategorySummary).toBe(true);
+  });
+
+  it("PATCH writes invoice.showCategorySummary 'true' / 'false', and an absent field touches nothing", async () => {
+    await controller.updateInvoiceSettings({ showCategorySummary: true });
+    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySummary", "true");
+    await controller.updateInvoiceSettings({ showCategorySummary: false });
+    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySummary", "false");
+    svc.set.mockClear();
+    await controller.updateInvoiceSettings({ hideBarcodes: true });
+    expect(svc.set).not.toHaveBeenCalledWith("invoice.showCategorySummary", expect.anything());
+  });
+
+  it("the DTO accepts a boolean and rejects a string", async () => {
+    expect(
+      await validate(plainToInstance(UpdateInvoiceSettingsDto, { showCategorySummary: true })),
+    ).toEqual([]);
+    const bad = await validate(
+      plainToInstance(UpdateInvoiceSettingsDto, { showCategorySummary: "yes" }),
+    );
+    expect(bad.map((e) => e.property)).toEqual(["showCategorySummary"]);
+  });
+});

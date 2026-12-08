@@ -1,6 +1,7 @@
 /**
  * SA-1343 (c), real Postgres: what `confirm` refuses, and what it tells the caller.
- *  - a key another LIVE batch of the business already holds: coded 409 that NAMES that batch;
+ *  - a key another LIVE batch of the business already holds is stored there only: the later batch still confirms (C5),
+ *    and removing the holder is a coded 409 that NAMES the later batch;
  *  - a key already bound to a CONFIRMED external ref (history that was already posted): coded 409, reachable once B2a
  *    writes `confirmedAt` (the convention is source "quickbooks", entity INVOICE, external id = the document's source key).
  * An unconfirmed binding, another business's confirmed binding, and an unrelated key do not block. Synthetic `acme` data.
@@ -74,15 +75,16 @@ describeDb(
       }
     };
 
-    it("a key another live batch holds: the 409 names that batch", async () => {
+    it("C5 (supersedes the SA-1343 c pin): a key another live batch holds is stored there, so this batch confirms; removing the holder is the 409 that names this batch", async () => {
       const first = await stagedBatch(A, ["cg-1"]);
       const second = await stagedBatch(A, ["cg-1", "cg-2"]);
-      const blocked = h.as(A, () => svc.confirm(second));
-      await expect(blocked).rejects.toBeInstanceOf(ConflictException);
-      await expect(blocked).rejects.toMatchObject({
+      await expect(h.as(A, () => svc.confirm(second))).resolves.toMatchObject({
+        status: "CONFIRMED",
+      });
+      await expect(h.as(A, () => svc.remove(first))).rejects.toMatchObject({
         response: expect.objectContaining({
           code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
-          batchId: first,
+          batchId: second,
         }),
       });
     });
@@ -123,6 +125,22 @@ describeDb(
       await expect(h.as(A, () => svc.confirm(batchId))).resolves.toMatchObject({
         status: "CONFIRMED",
       });
+    });
+
+    it("REG-IF3B PR6 history confirm refuses an opening batch: coded 409, batch stays STAGED", async () => {
+      const batchId = await stagedBatch(A, ["cg-6"]);
+      await h.as(A, () =>
+        h.svc.tenantTransaction((tx: any) =>
+          tx.legacyImportFile.updateMany({ where: { batchId }, data: { kind: "OPEN_ITEMS" } }),
+        ),
+      );
+      const blocked = h.as(A, () => svc.confirm(batchId));
+      await expect(blocked).rejects.toBeInstanceOf(ConflictException);
+      await expect(blocked).rejects.toMatchObject({
+        response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_OPENING_BATCH }),
+      });
+      const after = await h.prisma.legacyImportBatch.findUniqueOrThrow({ where: { id: batchId } });
+      expect(after.status).toBe("STAGED");
     });
 
     it("another business's confirmed binding of the same key does not block", async () => {

@@ -1,10 +1,12 @@
 import { ConflictException } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { auditActorOf } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
+import { restateOfficeRows } from "./delivered-line-correction";
 import { assertNoCashRefundOnOrder } from "../invoices/invoice-cash-refund-guard";
 import type { InvoicesService } from "../invoices/invoices.service";
 import {
@@ -17,6 +19,7 @@ import {
   throwDeliveryQuantitiesMissing,
 } from "./order-pd-quantities";
 import { CANCELLABLE_FROM } from "./order-status-transitions";
+import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 import { throwIfInTransitUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
 import { STOCK_SETTLE_SELECT, type StockArgs, type settleStockForEdit } from "./order-stock";
 
@@ -25,14 +28,14 @@ export interface CancelOrderTxDeps {
   /** OrdersService.settleStockForEdit (bound: the service's stock deps are not this module's). */
   settleStockForEdit: (...args: StockArgs<typeof settleStockForEdit>) => Promise<void>;
   creditNotes: Pick<CreditNotesService, "releaseOrderCreditsInTx">;
-  invoices: Pick<InvoicesService, "releaseWalletPaymentsInTx" | "voidInvoiceInTx">;
+  invoices: Pick<InvoicesService, "voidInvoiceInTx">;
 }
 
 export interface CancelOrderTxOptions {
   /** The statuses the order may be cancelled FROM (the compare-and-set set). */
   fromStatuses: readonly OrderStatus[];
   /** The order update the claim writes (status CANCELLED + note/stamp fields). */
-  statusUpdateData: Record<string, unknown>;
+  statusUpdateData: Record<string, unknown> & { statusNote?: string };
   /** The carrier guard decided before the tx (null: no carrier check, e.g. a counter sale void). */
   carrier: CarrierEditGuard | null;
   user: JwtPayload;
@@ -50,6 +53,43 @@ export interface CancelOrderTxOptions {
    * void sets it: it undoes its own hand-over first (step 9), so its lines legitimately read delivered.
    */
   skipDeliveryStateCheck?: boolean;
+  /** IF-1S.5: the reason the invoice voids below record on their `invoice.voided` row (absent: none, as the office cancel). */
+  voidReason?: string | null;
+  /**
+   * IF-1S.5: the void sale keeps the delivered units of lines the customer KEPT, so the in-lock delivered-units refusal
+   * (B56) is off for it; the legacy / missing-quantities refusal (B692) stays ON. Absent: unchanged.
+   */
+  keepDeliveredUnits?: boolean;
+  /**
+   * IF-1S.5: lines the customer sent BACK, id -> the delivered figure the records show. The cancel WRITES the return in
+   * its own transaction (`restateOfficeRows` to 0, the delivered column to 0), so the row, the evidence and the stock
+   * agree, then credits that figure like a `bookedFloor`. 409 LINE_ALREADY_DELIVERED when a driver row survives the restate.
+   * Only the void sale passes it (pinned in order-cancel-tx.caller.pin.spec.ts). Absent: unchanged.
+   */
+  cameBackLines?: ReadonlyMap<string, number>;
+  /** IF-1S.5: lines the customer KEPT whose delivery rows say more than the column, id -> the records' figure; the column is raised to it. */
+  keptLines?: ReadonlyMap<string, number>;
+}
+
+/**
+ * IF-1S.5: a came-back line must have no driver-recorded delivery left after the office rows were restated. The 409 names
+ * the refused lines (`orderItemIds`) so the screen can refuse Came back on those lines only.
+ */
+export async function assertCameBackRestated(
+  tx: any,
+  orderId: string,
+  cameBackLines: ReadonlyMap<string, number>,
+): Promise<void> {
+  const left = await deliveredBasisByLine(tx, orderId);
+  const stuck = [...cameBackLines.keys()].filter(
+    (lineId) => (left.byLineId.get(lineId) ?? 0) > 0.001,
+  );
+  if (stuck.length > 0)
+    throw new ConflictException({
+      code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
+      message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
+      orderItemIds: stuck,
+    });
 }
 
 /**
@@ -109,6 +149,10 @@ export async function cancelOrderInTx(
     notes,
     bookedFloor,
     skipDeliveryStateCheck,
+    voidReason,
+    keepDeliveredUnits,
+    cameBackLines,
+    keptLines,
   } = opts;
   const id = order.id;
   await lockOrderForCancel(tx, id);
@@ -118,20 +162,34 @@ export async function cancelOrderInTx(
   throwIfInTransitUnderLock(carrier, lockedStatus); // #3219 S5
   // SA-814h: delivered units / legacy missing quantities, re-read under the lock (the pre-checks are advisory).
   if (!skipDeliveryStateCheck)
-    await assertCancelDeliveryStateUnderLock(tx, { id, status: lockedStatus });
+    await assertCancelDeliveryStateUnderLock(
+      tx,
+      { id, status: lockedStatus },
+      keepDeliveredUnits ? { refuseDeliveredUnits: false } : {},
+    );
+  // IF-1S.5 (void sale only, pinned): the returns and the kept-column raise, written in this tx under this lock.
+  for (const lineId of cameBackLines?.keys() ?? []) {
+    await restateOfficeRows(tx, id, lineId, 0);
+    await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: 0 } });
+  }
+  for (const [lineId, delivered] of keptLines ?? [])
+    await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: delivered } });
+  if (cameBackLines && cameBackLines.size > 0) await assertCameBackRestated(tx, id, cameBackLines);
   const cancelReturnsStock = lockedStatus !== OrderStatus.DRAFT;
   const lockedOrder = { ...order, status: lockedStatus };
   // SA-404f F2: compare-and-set on the cancellable set the pre-check used (`fromStatuses`) — a retry after
   // a 40001 caused by a concurrent DELIVERED must never cancel a delivered order.
   const claimed = await tx.order.updateMany({
     where: { id, status: { in: fromStatuses } },
-    data: statusUpdateData,
+    data: claimData(statusUpdateData),
   });
   if (claimed.count === 0)
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
       message: "The order changed while it was being cancelled — review it and try again.",
     });
+  // B1624: the reason line joins the notes read under the Order lock, never the unlocked pre-read's.
+  await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote);
   const row = (await tx.order.findUnique({ where: { id } }))!; // the locked row, never gone
   // SA-1136 W-1: the status this cancel left, under the lock, in the same tx (a rollback or a 40001 re-run leaves exactly
   // one row per committed cancel). `reopenTarget` reads it: a cancelled DRAFT reopens as a DRAFT.
@@ -153,11 +211,10 @@ export async function cancelOrderInTx(
     });
     // Return the creation-time decrement, clamped to the undelivered remainder (empty final
     // set), AS the status read under the lock (#2472: a stale DRAFT pre-read would no-op).
-    if (bookedFloor)
+    const floor = new Map([...(bookedFloor ?? []), ...(cameBackLines ?? [])]);
+    if (floor.size > 0)
       activeItems = activeItems.map((li: any) =>
-        bookedFloor.has(li.id)
-          ? { ...li, qty: Math.max(Number(li.qty), bookedFloor.get(li.id)!) }
-          : li,
+        floor.has(li.id) ? { ...li, qty: Math.max(Number(li.qty), floor.get(li.id)!) } : li,
       );
     await deps.settleStockForEdit(tx, lockedOrder, activeItems, [], user, {
       notes,
@@ -169,10 +226,13 @@ export async function cancelOrderInTx(
     select: { id: true },
   });
   await deps.creditNotes.releaseOrderCreditsInTx(tx, id);
-  for (const inv of invoices) {
-    await deps.invoices.releaseWalletPaymentsInTx(tx, inv.id);
-    await deps.invoices.voidInvoiceInTx(tx, inv.id, id);
-  }
+  // W-1504 PR-2: each void releases its own wallet money (after its before snapshot) and writes its invoice.voided
+  // row as the cancelling user, no reason. The snapshot follows releaseOrderCreditsInTx above (ruling point 5).
+  for (const inv of invoices)
+    await deps.invoices.voidInvoiceInTx(tx, inv.id, id, {
+      actor: auditActorOf(user),
+      reason: voidReason ?? null,
+    });
   if (cancelReturnsStock) {
     // Mark what this cancel released. Pre-F07 cancels left items untouched
     // and got no stock credit — reopenOrder re-decrements ONLY item-CANCELLED

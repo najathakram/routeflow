@@ -2,7 +2,12 @@ import { roundMoney } from "@routeflow/pricing";
 import type { LegacyIssue, LegacyIssueCode } from "../parse/legacy-issue";
 import type { CanonicalLine, LineKind } from "./canonical";
 import { classifyLine } from "./classify-line";
-import { buildFallbackSourceKey, signClassOf, type SignClass } from "./sign-class";
+import {
+  buildFallbackSourceKey,
+  normaliseDocNumber,
+  signClassOf,
+  type SignClass,
+} from "./sign-class";
 
 export interface GroupedLine extends CanonicalLine {
   /** 1-based position inside the document (file order). */
@@ -48,6 +53,13 @@ export interface DroppedRow {
   code: "ROW_SHORT" | "ROW_LONG";
 }
 
+/** QuickBooks' own marker on a memo line (a line with no item name); case-sensitive. */
+const VOID_MEMO = /^VOID\b/;
+
+function isVoidMemoLine(l: CanonicalLine): boolean {
+  return (l.itemName === null || l.itemName.trim() === "") && VOID_MEMO.test(l.description ?? "");
+}
+
 function isBlankRow(l: CanonicalLine): boolean {
   return (
     l.docNumber === "" &&
@@ -82,7 +94,8 @@ export function groupDocuments(
   const issues: LegacyIssue[] = [];
   const dropped = new Map<string, DroppedRow["code"]>();
   for (const d of opts.dropped ?? [])
-    if (!dropped.has(d.docNumber)) dropped.set(d.docNumber, d.code);
+    if (!dropped.has(normaliseDocNumber(d.docNumber)))
+      dropped.set(normaliseDocNumber(d.docNumber), d.code);
 
   const byDoc = new Map<string, CanonicalLine[]>();
   for (const line of lines) {
@@ -99,15 +112,17 @@ export function groupDocuments(
       });
       continue;
     }
-    const bucket = byDoc.get(line.docNumber);
+    // IF-3b ruling 1c: grouped by the normalised number; the document keeps its first line's text.
+    const bucket = byDoc.get(normaliseDocNumber(line.docNumber));
     if (bucket) bucket.push(line);
-    else byDoc.set(line.docNumber, [line]);
+    else byDoc.set(normaliseDocNumber(line.docNumber), [line]);
   }
 
   const documents: GroupedDocument[] = [];
-  for (const [docNumber, docLines] of byDoc) {
+  for (const [numberKey, docLines] of byDoc) {
     const holds = new Set<LegacyIssueCode>();
     const first = docLines[0];
+    const docNumber = first.docNumber;
     const report = (
       code: LegacyIssueCode,
       message: string,
@@ -126,7 +141,7 @@ export function groupDocuments(
     };
 
     // The parser already reported the dropped row itself (with this document number).
-    const droppedCode = dropped.get(docNumber);
+    const droppedCode = dropped.get(numberKey);
     if (droppedCode) holds.add(droppedCode);
 
     for (const l of docLines) {
@@ -171,10 +186,22 @@ export function groupDocuments(
 
     const totals = docLines.map((l) => l.total).filter((t): t is number => t !== null);
     const netTotal = totals.length ? totals.reduce((a, t) => roundMoney(a + t), 0) : null;
+    const keyFinal = !droppedCode && !docLines.some(lacksUsableTotal);
+    // C11: void only when the net is complete and 0.00 and a memo line (no item) starts with VOID.
+    if (keyFinal && netTotal === 0 && docLines.some(isVoidMemoLine)) {
+      issues.push({
+        severity: "WARNING",
+        code: "VOIDED_NOT_ADDED",
+        message: "The document is marked void in the file: voided, not added.",
+        recordNo: first.recordNo,
+        physicalLine: first.physicalLine,
+        sourceDocKey: docNumber,
+      });
+      continue;
+    }
     const signClass = signClassOf(netTotal);
     const sourceKey = buildFallbackSourceKey(signClass, docNumber);
     const kind: DocumentKind = signClass === "untyped-" ? "NEGATIVE_UNKNOWN" : "INVOICE";
-    const keyFinal = !droppedCode && !docLines.some(lacksUsableTotal);
 
     documents.push({
       sourceKey,

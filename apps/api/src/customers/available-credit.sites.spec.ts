@@ -54,6 +54,7 @@ const CENSUS: Record<string, string> = {
   "bookkeeping/bookkeeping.service.ts": "ledger export of one credit note's remainder",
   "credit-notes/auto-apply-candidates.ts":
     "which notes the send-time sweep may spend (sweepable, not display)",
+  "credit-notes/credit-audit.ts": "W-1504 audit row figures (remaining), never an offer of credit",
   "credit-notes/credit-note-summary.ts": "the credit-notes screen's open-credit tile",
   "credit-notes/credit-notes.service.ts":
     "writers and guards of a note's own spend, void and restore",
@@ -61,7 +62,7 @@ const CENSUS: Record<string, string> = {
   "customers/customer-statement.ts":
     "operator-only autoApplyCredit (the sweep amount), not the wallet",
   "customers/customers.service.ts": "does the customer own any open note (delete guard)",
-  "invoices/invoices.service.ts": "credit-note payment edit headroom",
+  "invoices/invoice-void-tx.ts": "credit-note payment edit headroom",
 };
 
 describe("SA-1208 D7 sites pin: available credit has one home", () => {
@@ -127,6 +128,7 @@ const ADVANCE_READERS: Record<string, string> = {
   "customers/customer-statement.ts": "OFFERS: the ledger rows and tiles, via the helper",
   "customers/customers.service.ts":
     "OFFERS: getAdvancePayments and the apply, via filterAvailableAdvances",
+  "invoices/check-bounce.ts": "W-1473 C3: finds the credit kept from a bounced check, to freeze it",
   "invoices/invoices.service.ts": "writers, restores and voids of advances",
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",
   "invoices/payment-receipt-group.ts": "receipt 'unapplied' line, gated on a confirmed header",

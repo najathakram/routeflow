@@ -20,7 +20,8 @@ const TABLE: Record<string, { writers: string[]; markers: string[] }> = {
     writers: ["voidPaymentInTx: status VOID with voidedAt (the one single-payment void writer)"],
     markers: ["auditPaymentEvent("],
   },
-  "invoices/invoices.service.ts": {
+  // C1b: both writers moved verbatim from invoices.service.ts (L-391: re-pointed, not weakened)
+  "invoices/invoice-payments.ts": {
     writers: [
       "updatePayment: status from the edit, through withVoidStamp (voidedAt set INTO VOID, cleared on a reopen)",
       "setCheckStatus BOUNCED: compare-and-swap to VOID with bouncedAt",

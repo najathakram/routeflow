@@ -26,7 +26,7 @@ function sources(dir: string, out: string[] = []): string[] {
 describe("cancelOrderInTx is the only cancel/restock path (SA-762r)", () => {
   const files = sources(SRC).map((p) => ({ p, src: readFileSync(p, "utf8") }));
 
-  it('only the two callers of cancelOrderInTx name the "CANCEL" stock event: the office cancel and the counter-sale void', () => {
+  it('only the two callers of cancelOrderInTx name the "CANCEL" stock event: the office cancel, the counter-sale void and the void sale (IF-1S.5)', () => {
     const naming = files
       .filter(({ src }) => /notes:\s*"CANCEL"/.test(src))
       .map(({ p }) =>
@@ -37,6 +37,7 @@ describe("cancelOrderInTx is the only cancel/restock path (SA-762r)", () => {
       )
       .sort();
     expect(naming).toEqual([
+      "invoices/correction/void-sale.ts",
       "orders/counter-sale/counter-sale-void.service.ts",
       "orders/orders.service.ts",
     ]);

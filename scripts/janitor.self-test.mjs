@@ -38,6 +38,9 @@ import {
   findOrphanWorktreeDirs,
   findStaleBranches,
   isMergedEvidence,
+  unpushedAfterEvidence,
+  keptOnOriginEvidence,
+  mergeEvidence,
   isRecentlyActive,
   isMergedIntoMaster,
   mergedPrCoversTip,
@@ -85,6 +88,11 @@ import {
   planModulesOnlyTree,
   removeModulesOnlyTree,
   runModulesOnly,
+  findCacheDirs,
+  isTrackedPath,
+  runCaches,
+  runNightly,
+  sessionTreePaths,
   PROBE_SUFFIX,
   probeNameFor,
   probeTreeInUse,
@@ -2773,7 +2781,8 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
     utimesSync(join(gd, "logs", "HEAD"), old, old);
     return gd;
   };
-  const plan = (paths, prs = []) => buildPlan(main, main, wtRoot, { paths, prs });
+  const plan = (paths, prs = [], openHeads = new Set(), originShas = undefined) =>
+    buildPlan(main, main, wtRoot, { paths, prs, openHeads, originShas });
   const removalFor = (r, wt) =>
     r.actions.find((a) => a.kind === "worktree" && samePath(a.worktreePath, wt, true));
   try {
@@ -2817,6 +2826,67 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
       assert.match(a.detachedProof, /origin\/master/);
       assert.equal(a.strictIgnored, true);
     });
+    // W-1398: HEAD reachable from an origin branch (a closed PR, a pushed WIP) loses nothing.
+    git(main, "checkout", "-q", "-b", "feat/kept");
+    writeFileSync(join(main, "k.txt"), "k");
+    git(main, "add", "k.txt");
+    git(main, ...id, "commit", "-q", "-m", "kept work");
+    const keptSha = git(main, "rev-parse", "HEAD");
+    git(main, "push", "-q", "origin", "feat/kept");
+    git(main, "checkout", "-q", "master");
+    const kept = join(wtRoot, "kept");
+    git(main, "worktree", "add", "-q", "--detach", kept, keptSha);
+    idle(kept);
+    t(
+      "W-1398 detached: HEAD on an origin branch (not merged) is proven kept; removal planned",
+      () => {
+        const a = removalFor(plan([kept]), kept);
+        assert.ok(a, "expected a removal for the listed tree whose HEAD is on origin");
+        assert.match(a.detachedProof, /origin branch/);
+      },
+    );
+    t("W-1398 detached: an OPEN PR at the HEAD vetoes it", () => {
+      assert.equal(removalFor(plan([kept], [], new Set([keptSha])), kept), undefined);
+    });
+    t("W-1398 detached: no answer from gh about open PRs fails closed", () => {
+      assert.equal(removalFor(plan([kept], [], null), kept), undefined);
+    });
+    t("W-1398 detached: recent activity and an ignored file still refuse it", () => {
+      const gd = git(kept, "rev-parse", "--absolute-git-dir");
+      const now = new Date();
+      utimesSync(join(gd, "logs", "HEAD"), now, now);
+      try {
+        assert.equal(removalFor(plan([kept]), kept), undefined);
+      } finally {
+        utimesSync(join(gd, "logs", "HEAD"), old, old);
+      }
+      writeFileSync(join(kept, "notes.local"), "mine");
+      try {
+        assert.equal(removalFor(plan([kept]), kept), undefined);
+      } finally {
+        rmSync(join(kept, "notes.local"));
+      }
+    });
+    t("W-1398 detached: ls-remote failing (null) fails closed", () => {
+      assert.equal(removalFor(plan([kept], [], new Set(), null), kept), undefined);
+    });
+    t(
+      "W-1398 detached: a cached origin ref whose branch is gone from ls-remote is not kept",
+      () => {
+        const bare = join(origin);
+        git(bare, "update-ref", "-d", "refs/heads/feat/kept"); // deleted on the remote, cache stale
+        try {
+          assert.ok(
+            git(main, "rev-parse", "refs/remotes/origin/feat/kept"),
+            "cache still holds it",
+          );
+          assert.equal(removalFor(plan([kept]), kept), undefined);
+        } finally {
+          git(bare, "update-ref", "refs/heads/feat/kept", keptSha);
+        }
+        assert.ok(removalFor(plan([kept]), kept), "live branch present again: removable");
+      },
+    );
     t("detached: a listed tree whose HEAD is not merged anywhere is refused", () => {
       const r = plan([unmerged]);
       assert.equal(removalFor(r, unmerged), undefined);
@@ -4042,6 +4112,419 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
     );
     assert.match(planModulesOnlyTree("C:/wt/held", "C:/wt/main", ops, true).refused, /locked/);
   });
+
+  // --caches / --nightly: the same refusals as --modules-only over regenerable build and test output.
+  const cguard = (target, o) =>
+    deleteRefusal({
+      targetReal: join(realpathSync(dirname(target)), basename(target)),
+      mainReal: join(tmpdir(), "janitor-mo-no-such-main"),
+      worktreeReal: realpathSync(o.worktreePath),
+      kind: o.kind,
+      caseInsensitive: ci,
+    });
+  const cacheIo = (log, extra = {}) => ({
+    log: (m) => log.push(m),
+    listProcessPaths: () => [],
+    scanLinkTargets: (trees) => scanLinkTargets(trees),
+    headMs: () => NOW - 100 * HOUR,
+    indexMs: () => NOW - 100 * HOUR,
+    now: () => NOW,
+    freeGb: () => 5,
+    isTracked: () => false,
+    refuseDelete: cguard,
+    ...extra,
+  });
+  const putCaches = (tree) => {
+    for (const rel of [
+      "apps/web/.next/b.js",
+      "apps/api/dist/m.js",
+      "packages/pricing/dist/p.js",
+      "apps/web/test-results/r.txt",
+      "apps/web/playwright-report/i.html",
+      "coverage/c.json",
+      ".turbo/t.log",
+    ])
+      put(join(tree, ...rel.split("/")), "x".repeat(10));
+    put(join(tree, "apps", "web", "src", "keep.ts"), "source");
+  };
+
+  t(
+    "CA1: findCacheDirs lists real cache dirs, leaves links and tracked dirs, reports unreadable",
+    () => {
+      const f = mk();
+      try {
+        putCaches(f.root);
+        put(join(f.root, "elsewhere", "e.txt"));
+        mkdirSync(join(f.root, "packages", "ui"), { recursive: true });
+        symlinkSync(join(f.root, "elsewhere"), join(f.root, "packages", "ui", "dist"), "junction");
+        const isTracked = (_tree, rel) => rel === "apps/api/dist";
+        const r = findCacheDirs(f.root, { isTracked });
+        const rels = r.dirs.map((d) => d.slice(f.root.length + 1).replaceAll("\\", "/")).sort();
+        assert.deepEqual(
+          rels,
+          [
+            ".turbo",
+            "apps/web/.next",
+            "apps/web/playwright-report",
+            "apps/web/test-results",
+            "coverage",
+            "packages/pricing/dist",
+          ].sort(),
+        );
+        assert.deepEqual(r.links, [join(f.root, "packages", "ui", "dist")]);
+        assert.deepEqual(r.unknown, []);
+        const boom = findCacheDirs(f.root, {
+          readdir: () => {
+            throw Object.assign(new Error("x"), { code: "EPERM" });
+          },
+        });
+        assert.ok(boom.unknown.length > 0, "an unreadable group refuses the tree");
+      } finally {
+        f.rm();
+      }
+    },
+  );
+
+  t("CA2: isTrackedPath fails closed when git cannot answer", () => {
+    assert.equal(
+      isTrackedPath("x", "dist", () => null),
+      true,
+    );
+    assert.equal(
+      isTrackedPath("x", "dist", () => ""),
+      false,
+    );
+    assert.equal(
+      isTrackedPath("x", "dist", () => "dist/a.js\n"),
+      true,
+    );
+  });
+
+  t(
+    "CA3: --caches is report-only by default, then --apply clears caches only and logs path + size",
+    () => {
+      const f = mk();
+      try {
+        const idle = join(f.root, "idle");
+        const busy = join(f.root, "busy");
+        const main = join(f.root, "main");
+        for (const tree of [idle, busy, main]) putCaches(tree);
+        put(join(idle, "node_modules", "n", "i.js"));
+        put(join(f.root, "outside", "keep.txt"), "sentinel");
+        mkdirSync(join(idle, "packages", "ui"), { recursive: true });
+        symlinkSync(join(f.root, "outside"), join(idle, "packages", "ui", "dist"), "junction");
+        const worktrees = [idle, busy, main].map((p) => ({ path: p, locked: false }));
+        const ctx = { repoRoot: f.root, mainCheckoutPath: main };
+        const lines = [];
+        const logLines = [];
+        const io = (log) =>
+          cacheIo(log, {
+            listWorktrees: () => worktrees,
+            headMs: (p) => (p === busy ? NOW - HOUR : NOW - 100 * HOUR),
+            appendLog: (_file, line) => logLines.push(line),
+          });
+        const report = runCaches([idle, busy, main], ctx, {
+          sizes: true,
+          logFile: "caches.log",
+          io: io(lines),
+        });
+        assert.equal(report.trees, 1, "only the idle tree is a candidate");
+        assert.deepEqual(
+          report.refused.map((r) => r.reason.slice(0, 9)),
+          ["HEAD or i", "main chec"],
+          JSON.stringify(report.refused),
+        );
+        assert.ok(existsSync(join(idle, "coverage")), "report-only removes nothing");
+        assert.ok(
+          logLines.some((l) => /would-clear\t.*coverage\t10\n$/.test(l)),
+          logLines.join("|"),
+        );
+        assert.ok(lines.some((l) => /Report-only run/.test(l)));
+        const applied = runCaches([idle, busy, main], ctx, {
+          apply: true,
+          logFile: "caches.log",
+          io: io([]),
+        });
+        assert.equal(applied.failed.length, 0, JSON.stringify(applied.failed));
+        for (const rel of ["coverage", ".turbo", join("apps", "web", ".next")])
+          assert.ok(!existsSync(join(idle, rel)), `${rel} cleared`);
+        assert.ok(existsSync(join(idle, "node_modules")), "node_modules is not a cache");
+        assert.ok(existsSync(join(idle, "apps", "web", "src", "keep.ts")), "source survives");
+        assert.ok(existsSync(join(f.root, "outside", "keep.txt")), "a link is never followed");
+        assert.ok(existsSync(join(busy, "coverage")), "a recently active tree is untouched");
+        assert.ok(existsSync(join(main, "coverage")), "the main checkout is untouched");
+        assert.ok(
+          logLines.some((l) => /\tclear\t.*\.turbo\t10\n$/.test(l)),
+          logLines.join("|"),
+        );
+      } finally {
+        f.rm();
+      }
+    },
+  );
+
+  t("CA4: a cache dir that resolves outside its tree is refused by the containment guard", () => {
+    const f = mk();
+    try {
+      const lane = join(f.root, "lane");
+      const main = join(f.root, "main");
+      put(join(main, "apps", "web", ".next", "b.js"));
+      mkdirSync(lane, { recursive: true });
+      symlinkSync(join(main, "apps"), join(lane, "apps"), "junction");
+      const planned = { path: lane, dirs: [join(lane, "apps", "web", ".next")], links: [] };
+      assert.throws(
+        () => removeModulesOnlyTree(planned, { ...realOps, refuseDelete: cguard, kind: "cache" }),
+        /REFUSED/,
+      );
+      assert.ok(existsSync(join(main, "apps", "web", ".next", "b.js")));
+    } finally {
+      f.rm();
+    }
+  });
+
+  t(
+    "CA5: --nightly runs caches then node_modules over idle trees and ends with free GB before/after",
+    () => {
+      const f = mk();
+      try {
+        const idle = join(f.root, "idle");
+        const main = join(f.root, "main");
+        putCaches(idle);
+        put(join(idle, "node_modules", "n", "i.js"));
+        const ctx = { repoRoot: f.root, mainCheckoutPath: main };
+        const lines = [];
+        let free = 5;
+        const io = cacheIo(lines, {
+          listWorktrees: () => [{ path: idle, locked: false }],
+          freeGb: () => free,
+          modulesIo: { removeTree: (planned) => removeModulesOnlyTree(planned, realOps) },
+        });
+        const report = runNightly([idle], ctx, { io });
+        assert.ok(existsSync(join(idle, "node_modules")) && existsSync(join(idle, "coverage")));
+        assert.ok(
+          lines.some((l) => /free space 5\.0 GB before, 5\.0 GB after \(report-only\)/.test(l)),
+        );
+        assert.equal(report.caches.trees, 1);
+        assert.equal(report.modules.trees, 1);
+        const applyIo = {
+          ...io,
+          freeGb: () => {
+            const v = free;
+            free += 1;
+            return v;
+          },
+        };
+        lines.length = 0;
+        runNightly([idle], ctx, { apply: true, io: applyIo });
+        assert.ok(!existsSync(join(idle, "node_modules")) && !existsSync(join(idle, "coverage")));
+        assert.ok(existsSync(join(idle, "apps", "web", "src", "keep.ts")));
+        assert.ok(
+          lines.some((l) => /^nightly: free space \d+\.\d GB before, \d+\.\d GB after$/.test(l)),
+        );
+      } finally {
+        f.rm();
+      }
+    },
+  );
+
+  t(
+    "CA6: sessionTreePaths keeps only trees under the wt root; --caches/--nightly/--log flags parse",
+    () => {
+      const wts = [
+        { path: "C:/ClaudeCode/routeflow" },
+        { path: "C:/ClaudeCode/wt/a" },
+        { path: "C:/ClaudeCode/wt/b" },
+        { path: "C:/ClaudeCode/wtx/c" },
+      ];
+      assert.deepEqual(sessionTreePaths(wts, "C:/ClaudeCode/wt"), [
+        "C:/ClaudeCode/wt/a",
+        "C:/ClaudeCode/wt/b",
+      ]);
+      for (const argv of [
+        ["--caches"],
+        ["--caches", "--apply", "--log", "c.log"],
+        ["--caches", "--paths", "f.txt", "--sizes"],
+        ["--nightly", "--apply", "--log", "c.log"],
+      ])
+        assert.doesNotThrow(() => J.validateCliArgs(argv), argv.join(" "));
+      assert.throws(() => J.validateCliArgs(["--caches", "--log"]), /--log/);
+      assert.throws(() => J.validateCliArgs(["--cache"]), /--cache/);
+    },
+  );
+
+  t("CA7: a tracked dist dir survives a real-git --apply while untracked output is cleared", () => {
+    const f = mk();
+    try {
+      const tree = join(f.root, "tree");
+      put(join(tree, "apps", "api", "dist", "keep.js"), "tracked build output");
+      put(join(tree, "apps", "web", ".next", "b.js"));
+      put(join(tree, "coverage", "c.json"));
+      const git = (...a) =>
+        execFileSync("git", a, { cwd: tree, env: scrubbedGitEnv(), stdio: "pipe" });
+      git("init", "-q");
+      git("add", "-f", "apps/api/dist/keep.js");
+      git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x");
+      const ctx = { repoRoot: f.root, mainCheckoutPath: join(f.root, "main") };
+      const io = cacheIo([], {
+        listWorktrees: () => [{ path: tree, locked: false }],
+        isTracked: undefined, // the real `git ls-files`
+      });
+      delete io.isTracked;
+      const res = runCaches([tree], ctx, { apply: true, io });
+      assert.equal(res.failed.length, 0, JSON.stringify(res.failed));
+      assert.ok(existsSync(join(tree, "apps", "api", "dist", "keep.js")), "tracked dist survives");
+      assert.ok(!existsSync(join(tree, "apps", "web", ".next")), "untracked output is cleared");
+      assert.ok(!existsSync(join(tree, "coverage")));
+    } finally {
+      f.rm();
+    }
+  });
+
+  t("CA8: a junction inside a cache dir is unlinked, never followed", () => {
+    const f = mk();
+    try {
+      const tree = join(f.root, "tree");
+      put(join(f.root, "outside", "sentinel.txt"), "keep");
+      put(join(tree, "apps", "web", ".next", "b.js"));
+      symlinkSync(join(f.root, "outside"), join(tree, "apps", "web", ".next", "link"), "junction");
+      const ctx = { repoRoot: f.root, mainCheckoutPath: join(f.root, "main") };
+      const res = runCaches([tree], ctx, {
+        apply: true,
+        io: cacheIo([], { listWorktrees: () => [{ path: tree, locked: false }] }),
+      });
+      assert.equal(res.failed.length, 0, JSON.stringify(res.failed));
+      assert.ok(!existsSync(join(tree, "apps", "web", ".next")), "the cache dir is gone");
+      assert.ok(existsSync(join(f.root, "outside", "sentinel.txt")), "the link target survives");
+    } finally {
+      f.rm();
+    }
+  });
+
+  t(
+    "CA9: deleteRefusal knows kind cache (outside its worktree, the main checkout, no worktree)",
+    () => {
+      const P = (...p) => join(tmpdir(), "janitor-ca9", ...p);
+      const base = {
+        mainReal: P("m"),
+        worktreeReal: P("wt", "a"),
+        kind: "cache",
+        caseInsensitive: false,
+      };
+      assert.equal(deleteRefusal({ ...base, targetReal: P("wt", "a", "coverage") }), null);
+      assert.match(
+        deleteRefusal({ ...base, targetReal: P("wt", "b", "coverage") }),
+        /^cache resolves outside/,
+      );
+      assert.match(
+        deleteRefusal({ ...base, targetReal: P("wt", "a", "x"), worktreeReal: P("m") }),
+        /^cache of the main checkout/,
+      );
+      assert.match(
+        deleteRefusal({ ...base, targetReal: P("wt", "a", "x"), worktreeReal: null }),
+        /^cache target without/,
+      );
+      assert.match(
+        deleteRefusal({ ...base, kind: "node_modules", targetReal: P("wt", "b", "x") }),
+        /^node_modules resolves outside/,
+      );
+    },
+  );
+
+  t("CA10: a stopped caches phase stops --nightly: the node_modules phase never starts", () => {
+    const f = mk();
+    try {
+      const idle = join(f.root, "idle");
+      putCaches(idle);
+      put(join(idle, "node_modules", "n", "i.js"));
+      mkdirSync(probeNameFor(idle), { recursive: true }); // a leftover probe name stops an --apply run
+      const lines = [];
+      let procScans = 0;
+      const io = cacheIo(lines, {
+        listWorktrees: () => [{ path: idle, locked: false }],
+        listProcessPaths: () => {
+          procScans++;
+          return [];
+        },
+      });
+      const res = runNightly(
+        [idle],
+        { repoRoot: f.root, mainCheckoutPath: join(f.root, "main") },
+        { apply: true, io },
+      );
+      assert.match(res.caches.stopped, /RUN STOPPED/);
+      assert.equal(res.modules, null, "no node_modules phase result");
+      assert.equal(procScans, 1, "only the caches phase scanned processes");
+      assert.ok(existsSync(join(idle, "node_modules")) && existsSync(join(idle, "coverage")));
+    } finally {
+      f.rm();
+    }
+  });
+
+  t(
+    "CA11: a failed removal is logged fail (not clear); a log that cannot be written only warns; report mode sizes nothing",
+    () => {
+      const f = mk();
+      try {
+        const tree = join(f.root, "tree");
+        putCaches(tree);
+        const ctx = { repoRoot: f.root, mainCheckoutPath: join(f.root, "main") };
+        const logLines = [];
+        const sized = [];
+        const res = runCaches([tree], ctx, {
+          apply: true,
+          logFile: "c.log",
+          io: cacheIo([], {
+            listWorktrees: () => [{ path: tree, locked: false }],
+            appendLog: (_f, line) => logLines.push(line),
+            dirSize: (d) => (sized.push(d), 7),
+            removeDir: (d) => {
+              if (/coverage$/.test(d)) throw new Error("EBUSY");
+              safeRemoveTree(d);
+            },
+          }),
+        });
+        assert.equal(res.failed.length, 1, "the summary counts the failed tree");
+        assert.ok(
+          logLines.some((l) => /\tfail\t.*coverage\t7\n$/.test(l)),
+          logLines.join("|"),
+        );
+        assert.ok(!logLines.some((l) => /\tclear\t.*coverage\t/.test(l)));
+        assert.ok(logLines.some((l) => /\tclear\t.*\.turbo\t7\n$/.test(l)));
+        // an unwritable log: one warning, the clear still runs
+        putCaches(tree);
+        const warns = [];
+        const res2 = runCaches([tree], ctx, {
+          apply: true,
+          logFile: "c.log",
+          io: cacheIo([], {
+            listWorktrees: () => [{ path: tree, locked: false }],
+            appendLog: () => {
+              throw new Error("EACCES");
+            },
+            warn: (m) => warns.push(m),
+          }),
+        });
+        assert.equal(res2.failed.length, 0, JSON.stringify(res2.failed));
+        assert.equal(warns.length, 1);
+        assert.ok(!existsSync(join(tree, ".turbo")));
+        // report mode: no sizing unless --sizes
+        putCaches(tree);
+        sized.length = 0;
+        runCaches([tree], ctx, {
+          logFile: "c.log",
+          io: cacheIo([], {
+            listWorktrees: () => [{ path: tree, locked: false }],
+            appendLog: (_f, line) => logLines.push(line),
+            dirSize: (d) => (sized.push(d), 7),
+          }),
+        });
+        assert.equal(sized.length, 0);
+        assert.ok(logLines.some((l) => /\twould-clear\t.*coverage\t-\n$/.test(l)));
+      } finally {
+        f.rm();
+      }
+    },
+  );
 }
 
 // Pass speed (2026-12-01): a pass took ~2 h because every detached tree ran about 6,000 uncached
@@ -4756,6 +5239,153 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
     rmSync(qroot, { recursive: true, force: true });
   }
 }
+// W-1398: the DROP-SAFE trees. Every new eligibility rule below has a test, and each existing
+// refusal is shown to still win over it.
+t("W-1398: mailpit-tls cert.pem/key.pem (regenerated by local:up) do not make a tree dirty", () => {
+  assert.equal(
+    dirtyFromStatus("", "!! docker/mailpit-tls/cert.pem\n!! docker/mailpit-tls/key.pem\n"),
+    false,
+  );
+});
+t("W-1398: any other .pem, or a mailpit-tls file of another name, is still dirty", () => {
+  assert.equal(dirtyFromStatus("", "!! docker/mailpit-tls/ca.pem\n"), true);
+  assert.equal(dirtyFromStatus("", "!! secrets/key.pem\n"), true);
+  assert.equal(dirtyFromStatus("", "!! docker/mailpit-tls/cert.pem.bak\n"), true);
+  assert.equal(dirtyFromStatus("", "!! build.log\n"), true);
+});
+t("W-1398: unpushedAfterEvidence: a merged PR at the tip means nothing is unpushed", () => {
+  assert.equal(unpushedAfterEvidence(true, { prMergedAtTip: true }), false);
+  assert.equal(unpushedAfterEvidence(true, { squashPatchId: true, cherryMatched: true }), true);
+  assert.equal(unpushedAfterEvidence(true, {}), true);
+  assert.equal(unpushedAfterEvidence(false, {}), false);
+});
+t("W-1398: a closed PR counts only when the tip IS the origin tip and no open PR is there", () => {
+  const base = { tip: "a".repeat(40), originTip: "a".repeat(40), closedHeadOids: ["a".repeat(40)] };
+  assert.equal(keptOnOriginEvidence(base), true);
+  assert.equal(keptOnOriginEvidence({ ...base, originTip: "b".repeat(40) }), false);
+  assert.equal(keptOnOriginEvidence({ ...base, originTip: null }), false);
+  assert.equal(keptOnOriginEvidence({ ...base, closedHeadOids: ["b".repeat(40)] }), false);
+  assert.equal(keptOnOriginEvidence({ ...base, closedHeadOids: null }), false);
+  assert.equal(keptOnOriginEvidence({ ...base, openAtTip: true }), false);
+});
+t("W-1398: isMergedEvidence takes keptOnOrigin, and classifyWorktree still refuses first", () => {
+  assert.equal(isMergedEvidence({ keptOnOrigin: true }), true);
+  assert.equal(isMergedEvidence({}), false);
+  const base = {
+    name: "x",
+    branch: "fix/x",
+    isMainCheckout: false,
+    isMerged: true,
+    isDirty: false,
+    isRecent: false,
+    hasUnpushed: false,
+    isLocked: false,
+    linkedFrom: [],
+  };
+  assert.equal(classifyWorktree(base).worktree, "remove");
+  for (const refusal of [
+    { isDirty: true },
+    { isRecent: true },
+    { isLocked: true },
+    { name: "rf-migrate" },
+    { linkedFrom: ["other"] },
+    { linkedFrom: null },
+    { hasUnpushed: true },
+    { isMainCheckout: true },
+  ]) {
+    assert.notEqual(classifyWorktree({ ...base, ...refusal }).worktree, "remove", String(refusal));
+  }
+});
+{
+  const origin = mkdtempSync(join(tmpdir(), "janitor-w1398-origin-"));
+  const dir = mkdtempSync(join(tmpdir(), "janitor-w1398-"));
+  const run = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: fixtureGitEnv(),
+    }).trim();
+  const g = (...args) => run(dir, ...args);
+  const commit = (file) => {
+    writeFileSync(join(dir, file), file);
+    g("add", file);
+    g("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", file);
+  };
+  try {
+    run(origin, "init", "-q", "--bare");
+    g("init", "-q", "-b", "master");
+    g("remote", "add", "origin", origin);
+    commit("a");
+    g("push", "-q", "origin", "master");
+    // b1607 shape: branched from master, upstream is origin/master, pushed under its own name.
+    g("checkout", "-q", "-b", "lane", "origin/master");
+    g("branch", "--set-upstream-to=origin/master", "lane");
+    commit("b");
+    g("push", "-q", "origin", "lane");
+    t(
+      "W-1398: upstream origin/master but the same-named origin branch holds the tip: pushed",
+      () => {
+        assert.equal(hasUnpushedCommits(dir, "lane"), false);
+      },
+    );
+    commit("c");
+    t(
+      "W-1398: a commit past BOTH the upstream and the same-named origin branch is unpushed",
+      () => {
+        assert.equal(hasUnpushedCommits(dir, "lane"), true);
+      },
+    );
+    // keptOnOrigin through mergeEvidence: injected gh lookups, a real repo for the tips.
+    g("push", "-q", "origin", "lane");
+    const tip = g("rev-parse", "HEAD");
+    const noGh = () => false;
+    const closed = () => [tip];
+    const ev = (opts) =>
+      mergeEvidence(dir, "lane", {
+        masterRef: "master",
+        ghLookup: noGh,
+        ghOpenLookup: noGh,
+        ghClosedLookup: closed,
+        ...opts,
+      });
+    t("W-1398: kept-on-origin is off unless the caller (a --paths tree) asks for it", () => {
+      assert.equal(ev({}).keptOnOrigin, false);
+      assert.equal(
+        isMergedIntoMaster(dir, "lane", {
+          masterRef: "master",
+          ghLookup: noGh,
+          ghOpenLookup: noGh,
+          ghClosedLookup: closed,
+        }),
+        false,
+      );
+    });
+    t("W-1398: kept-on-origin: closed PR head == local tip == origin tip", () => {
+      assert.equal(ev({ allowKeptOnOrigin: true }).keptOnOrigin, true);
+    });
+    t("W-1398: an open PR at the tip vetoes kept-on-origin", () => {
+      assert.equal(ev({ allowKeptOnOrigin: true, ghOpenLookup: () => true }).keptOnOrigin, false);
+    });
+    t("W-1398: a closed PR whose head is not the tip does not count", () => {
+      assert.equal(
+        ev({ allowKeptOnOrigin: true, ghClosedLookup: () => ["f".repeat(40)] }).keptOnOrigin,
+        false,
+      );
+    });
+    commit("d"); // local tip now ahead of origin: the work exists only here
+    t("W-1398: a local tip ahead of the origin branch is never kept-on-origin", () => {
+      assert.equal(
+        ev({ allowKeptOnOrigin: true, ghClosedLookup: () => [g("rev-parse", "HEAD")] })
+          .keptOnOrigin,
+        false,
+      );
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(origin, { recursive: true, force: true });
+  }
+}
+
 console.log(`\njanitor self-test: ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   for (const f of failures) console.error(`  FAIL ${f}`);

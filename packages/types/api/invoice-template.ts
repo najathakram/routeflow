@@ -60,6 +60,15 @@ export interface InvoiceTemplateSection {
 /** The default customer notes and terms: no server limit today; the editor counts up to this. */
 export const INVOICE_TEMPLATE_TEXT_MAX = 5000;
 
+/** The footer text limit; the api pins its own copy (INVOICE_FOOTER_TEXT_MAX, invoice-layout.ts) equal in the parity spec. */
+export const INVOICE_FOOTER_TEXT_MAX = 500;
+
+/** The footer text's line cap; the api pins its own copy (INVOICE_FOOTER_MAX_LINES, invoice-layout.ts) equal in invoice-footer-text.spec.ts. */
+export const INVOICE_FOOTER_MAX_LINES = 18;
+
+/** The footer limits in plain words: the field's help line and the answer to a 400 FOOTER_TEXT_TOO_LONG. */
+export const INVOICE_FOOTER_LIMIT_WORDS = `Up to ${INVOICE_FOOTER_MAX_LINES} lines and ${INVOICE_FOOTER_TEXT_MAX} characters.`;
+
 export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
   // Branding
   {
@@ -125,6 +134,13 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     control: { kind: "switch", field: "hidePerPiece", shownWhenAbsent: true },
   },
   {
+    id: "hideSectionSubtotals",
+    group: "lines",
+    label: "Show a subtotal under each category section",
+    help: "Only matters when lines are grouped by category. Turn off to print the section headings without the subtotal rows on the PDF.",
+    control: { kind: "switch", field: "hideSectionSubtotals", shownWhenAbsent: true },
+  },
+  {
     id: "lineGrouping",
     group: "lines",
     label: "Group lines by category",
@@ -163,9 +179,9 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
   {
     id: "sectionSubtotals",
     group: "totals",
-    label: "Category subtotals and summary",
-    help: "",
-    control: { kind: "pending", owner: "W-1367" },
+    label: "Show a summary by category",
+    help: "Only matters when lines are grouped by category. Adds a Summary by category block (one total per category) above the invoice totals, on the invoice page, the PDF, the email and reminders. Off by default.",
+    control: { kind: "switch", field: "showCategorySummary", shownWhenAbsent: false },
   },
   // Account
   {
@@ -198,15 +214,15 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     id: "showPaymentInstructions",
     group: "payment",
     label: "Show how to pay",
-    help: "",
-    control: { kind: "pending", owner: "W-1486 PR-5" },
+    help: "Prints your payment instructions on the PDF of an invoice that still asks for payment. Not on invoices that are paid or were paid at the counter.",
+    control: { kind: "switch", field: "showPaymentInstructions", shownWhenAbsent: false },
   },
   {
     id: "hideDueTerms",
     group: "payment",
     label: "Show due date and terms",
-    help: "",
-    control: { kind: "pending", owner: "W-1486 PR-4" },
+    help: "Prints the Due Date and Terms lines on the invoice PDF and the invoice email. Invoices paid at the counter never print them.",
+    control: { kind: "switch", field: "hideDueTerms", shownWhenAbsent: true },
   },
   // Notes and terms
   {
@@ -240,8 +256,8 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     id: "footerText",
     group: "text",
     label: "Footer text",
-    help: "",
-    control: { kind: "pending", owner: "W-1486 PR-4" },
+    help: `Plain text printed in the PDF footer and at the end of the invoice email. ${INVOICE_FOOTER_LIMIT_WORDS} Leave empty to print nothing.`,
+    control: { kind: "text", field: "footerText", max: INVOICE_FOOTER_TEXT_MAX, store: "invoice" },
   },
   {
     id: "poweredBy",
@@ -264,12 +280,24 @@ export interface InvoiceSettingsDto {
   hideBarcodes?: boolean;
   /** Owner ruling 2026-11-04: true = no Per piece column on the invoice page, PDF or email. Absent/false = shown. */
   hidePerPiece?: boolean;
+  /** W-1485 PR2c: true = a grouped invoice PDF prints no per-section subtotal row. Absent/false = shown. */
+  hideSectionSubtotals?: boolean;
+  /** W-1367 PR-3: true = a category-grouped invoice prints a Summary by category block. Absent/false = off. */
+  showCategorySummary?: boolean;
   /** true = no Amount Paid line or payments list on printed invoices. Absent/false = shown. */
   hideAmountPaid?: boolean;
   /** true = no Balance Due line on printed invoices. Absent/false = shown. */
   hideBalanceDue?: boolean;
   /** SA-1197: true = an account customer's invoices print the open balance block. Absent/false = off. */
   showAccountBalance?: boolean;
+  /** IF-4b: `account` = the open balance block prints the statement's own figures, credit available and balance after credit included. Absent = `owed` (today). */
+  accountBalanceMode?: "owed" | "account";
+  /** W-1486: true = the invoice PDF and email print no Due Date or Terms line. Absent/false = shown. */
+  hideDueTerms?: boolean;
+  /** W-1486: true = an invoice that still asks for payment prints the How to pay block on its PDF. Absent/false = off. */
+  showPaymentInstructions?: boolean;
+  /** W-1486: plain text in the PDF footer and the invoice email; absent/"" = nothing. */
+  footerText?: string;
   /** Tenant-wide deposit default (0–100). null/absent = no tenant deposit policy;
    *  a customer's own `defaultDepositPercent` still wins when set. */
   depositDefaultPercent?: number | null; // GET: null when never set; PATCH: a number (0 clears), never null
@@ -277,6 +305,12 @@ export interface InvoiceSettingsDto {
    *  placement so the deposit can be paid immediately; the order stays
    *  editable until delivery. */
   depositCollectAtOrder?: boolean;
+  /**
+   * "Automatically apply credits" (SA-436, B1660 R-1616): when true, a new credit memo is used right away on the
+   * customer's oldest unpaid invoices and a new invoice uses credit already on the account. A `TenantConfig` column,
+   * read and written through this DTO; a business that never wrote it reads false (new businesses start true, R-1617).
+   */
+  creditAutoApplyOnSend?: boolean;
 }
 
 /**

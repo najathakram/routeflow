@@ -1097,6 +1097,7 @@ describe("RouteFlowGateway on a live Socket.IO server", () => {
     function deleteThrough(status: string) {
       const inv = {
         id: `inv-${status.toLowerCase()}`,
+        tenantId: "t-1", // W-1504 PR-2: the invoice.deleted row names its tenant
         invoiceNumber: `INV-${status}`,
         customerId: "c-b",
         orderId: null,
@@ -1117,6 +1118,7 @@ describe("RouteFlowGateway on a live Socket.IO server", () => {
         },
         return: { findFirst: jest.fn(async () => null) }, // ... and finds no cash refund
         invoiceWriteOffEvent: { findFirst: jest.fn(async () => null) }, // SA-1050: no write-off history
+        auditLog: { create: jest.fn(async () => ({})) }, // W-1504 PR-2: the invoice.deleted row
       };
       const db = {
         tenantTransaction: (fn: (t: typeof tx) => unknown) => fn(tx),

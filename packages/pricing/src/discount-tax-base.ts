@@ -23,8 +23,11 @@ export const LEGACY_DISCOUNT_BASE: DiscountTaxBase = "LEGACY_POST_TAX";
 /**
  * The cutover instant: a document whose own `createdAt` is at or after it uses PRE_TAX. `null` (dark) means
  * every document keeps master's formula. Flipped only in its own diff after the owner's yes (SA-1141 R10).
+ *
+ * W-989 flip: owner ruling "After discount" (2026-12-06). The instant must be at or after the deploy finishes, so no
+ * document is created under the old formula after the new code is live; a document made earlier stays LEGACY for life.
  */
-export const DISCOUNT_PRE_TAX_FROM: Date | null = null;
+export const DISCOUNT_PRE_TAX_FROM: Date | null = new Date("2026-12-09T00:00:00.000Z");
 
 /**
  * The mode of ONE document, a pure function of its immutable `createdAt` (so a document keeps its formula

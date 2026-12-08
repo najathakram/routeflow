@@ -60,6 +60,8 @@ export function useCounterSaleGate(options?: { enabled?: boolean }) {
     deniedGroups,
     /** BO-07: the operator's denied groups are actually known (true for non-operators; false while pending or on error). */
     permsKnown,
+    /** W-1497: the operator's permissions read FAILED (no earlier answer): groups are unknown for good, not still loading. */
+    permsFailed: checkPermissions && perms.isError === true && perms.data === undefined,
     capability: enabled ? cap : null,
     loading: enabled && (isLoading === true || permsPending),
     // CQ-30: the lookup itself FAILED (a server error) or could not even start (React Query PAUSES a query while the browser is

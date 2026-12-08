@@ -1,5 +1,8 @@
 import React from "react";
+import { overdueCutoff, tenantTodayDay } from "../common/calendar-date";
+import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { readInvoiceLayout } from "./invoice-layout";
+import { howToPayApplies, howToPayRows } from "../system-config/how-to-pay";
 import {
   accountBlockRows,
   readInvoiceAccountBalance,
@@ -15,6 +18,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InvoicePdfTemplate } from "./invoice-pdf-template";
+import { planPdfSections } from "./invoice-pdf-sections";
 import type { InvoicePdfVariant } from "./invoice-pdf-variant";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { invoiceBarcodeSource, invoiceItemCode } from "./invoice-item-code";
@@ -22,6 +26,7 @@ import { invoiceDisplayCategoryTax, invoiceDisplayLines, roundMoney } from "@rou
 import { splitConfirmed } from "./payment-predicates";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { bcidFor } from "../common/barcode-bcid";
+import { FALLBACK_ZONE, resolveZone } from "../common/tenant-time-zone";
 import { toLineComponentViews } from "../orders/component-view";
 import { readFamilyPriceMode } from "../products/family-price";
 import { pdfItemDisplay, pdfSubLine } from "./invoice-pdf-item";
@@ -122,24 +127,30 @@ export class InvoicePdfService {
       logoDataUri?: string;
     };
     let tenantInfo: TenantInfo | null = null;
+    let tenantZone = FALLBACK_ZONE; // SA-1209 D3: the "Generated" stamp prints in the tenant's zone, UTC when none
     if (invTenantId) {
-      const cfg = await this.prisma.tenantConfig.findUnique({
-        where: { tenantId: invTenantId },
-        select: {
-          businessName: true,
-          addressLine1: true,
-          addressLine2: true,
-          city: true,
-          state: true,
-          zip: true,
-          country: true,
-          phone: true,
-          website: true,
-          customerEmail: true,
-          primaryColor: true,
-          logoKey: true,
-        },
-      });
+      // SA-738r (R-536): the zone is read by the one reader, beside the letterhead read, never off this row
+      const [cfg, resolved] = await Promise.all([
+        this.prisma.tenantConfig.findUnique({
+          where: { tenantId: invTenantId },
+          select: {
+            businessName: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            zip: true,
+            country: true,
+            phone: true,
+            website: true,
+            customerEmail: true,
+            primaryColor: true,
+            logoKey: true,
+          },
+        }),
+        resolveZone(this.prisma, { tenantId: invTenantId }),
+      ]);
+      tenantZone = resolved.zone;
       if (cfg) {
         tenantInfo = { ...cfg };
         if (cfg.logoKey) {
@@ -171,8 +182,11 @@ export class InvoicePdfService {
     const showBarcodes = !layout.hideBarcodes;
     // SA-1197 C4/C5/C8: the send hands in its one read; a download reads for itself (no query when the switch is off or the
     // invoice cannot carry the block). The rows are decided once here; the template prints what it is given.
+    // One clock per render: the account line's own read and the Generated stamp print the same minute.
+    const renderedAt = new Date();
     const accountRows = accountBlockRows(
-      account ?? (await readInvoiceAccountBalance(this.prisma, inv, layout)),
+      account ??
+        (await readInvoiceAccountBalance(this.prisma, inv, layout, renderedAt, tenantZone)),
       { hideBalanceDue: layout.hideBalanceDue },
     );
 
@@ -254,23 +268,61 @@ export class InvoicePdfService {
     // the PDF payload so a customer-facing document respects it too.
     const { hideOriginalPrice } = layout;
     // Owner ruling 2026-11-04: the Per piece column's switch, read once per render. Absent = shown; only "true" hides.
-    const { hidePerPiece, hideAmountPaid, hideBalanceDue } = layout; // R6a: the Paid / Balance Due lines
+    const {
+      hidePerPiece,
+      hideAmountPaid,
+      hideBalanceDue,
+      hideSectionSubtotals,
+      showCategorySummary,
+    } = layout; // R6a: the Paid / Balance Due lines; W-1485: the section subtotal rows
+    // W-1486: the How to pay rows print only when the switch is on AND the invoice still asks for payment (howToPayApplies).
+    const howToPay =
+      layout.showPaymentInstructions && howToPayApplies(inv)
+        ? howToPayRows(await this.systemConfig.getRemittanceConfig())
+        : [];
+
+    // W-1485 guard: the template plans the same sections; the service only logs, once, when the totals are held back.
+    const sectionPlan = planPdfSections(
+      itemsWithDisplay as any[],
+      (inv as { lineGrouping?: string | null }).lineGrouping,
+      inv.subtotal,
+    );
+    if (sectionPlan && !sectionPlan.totalsPrinted) {
+      this.logger.warn(
+        `Invoice ${invoiceId}: section totals do not add up to the stored subtotal; the PDF prints section headings only`,
+      );
+    }
+
+    // W-1470 PR-B: the badge's two facts are the server's own (the one classifier, the tenant's zone), as the detail read.
+    const { balanceDue, isOverdue } = classifyInvoiceBalance(
+      inv,
+      overdueCutoff(renderedAt, tenantZone),
+    );
 
     const invWithBarcodes = {
       ...inv,
+      balanceDue,
+      isOverdue,
+      tenantDay: tenantTodayDay(tenantZone, renderedAt),
       items: itemsWithDisplay,
       ...(qrDataUri ? { qrDataUri } : {}),
       tenant: tenantInfo,
       variant,
-      generatedAt: new Date(),
+      generatedAt: renderedAt,
+      tenantZone,
       depositAmount,
       totalPaid,
       creditApplied,
       advanceApplied,
       hideOriginalPrice,
       hidePerPiece,
+      hideSectionSubtotals, // W-1485 PR2c
+      showCategorySummary, // W-1367 PR-3
       hideAmountPaid,
       hideBalanceDue,
+      hideDueTerms: layout.hideDueTerms, // W-1486
+      footerText: layout.footerText,
+      ...(howToPay.length > 0 ? { howToPay } : {}),
       ...(accountRows.length > 0 ? { accountRows } : {}), // SA-1197 T18: absent when nothing prints
     };
 

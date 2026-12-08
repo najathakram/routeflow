@@ -147,12 +147,28 @@ describe("Next 15 async route-param props (T3, R3)", () => {
     // Scoped to dynamic-segment folders (path contains "[") — a static-route client page has
     // no route param to read. Also guards against an empty walk reading as "no offenders".
     expect(pageFiles.length).toBeGreaterThan(0);
+    // #4947 (plan-autopay R-1375): only a page whose source mentions `params` reads a route
+    // param. A page under [seller] whose layout guard does the check never touches the param, and
+    // a dead useParams import there would satisfy the rule, not a reader. `\bparams\b` does not
+    // match `searchParams` or `useParams` (no word boundary inside either name).
+    const needsUseParams = (file: string, source: string) =>
+      isClientComponent(source) &&
+      /\[[^/\\]+\]/.test(file) &&
+      /\bparams\b/.test(source) &&
+      !/import\s*\{[^}]*\buseParams\b[^}]*\}\s*from\s*["']next\/navigation["']/.test(source);
+    // The rule is pinned HERE, as in the offender test above: a page under [x] that reads params
+    // without the import is flagged; one that never mentions params is not.
+    const dynamicFile = join(APP_DIR, "fixture", "[x]", "page.tsx");
+    const readsParams = `"use client";\nexport default function P() { return params.x as string; }`;
+    const neverMentions = `"use client";\nimport { useSearchParams } from "next/navigation";\nexport default function P() { return useSearchParams().get("q"); }`;
+    expect({ readsParams: needsUseParams(dynamicFile, readsParams) }).toEqual({
+      readsParams: true,
+    });
+    expect({ neverMentions: needsUseParams(dynamicFile, neverMentions) }).toEqual({
+      neverMentions: false,
+    });
     const offenders = filesWithSource
-      .filter(({ file, source }) => isClientComponent(source) && /\[[^/\\]+\]/.test(file))
-      .filter(
-        ({ source }) =>
-          !/import\s*\{[^}]*\buseParams\b[^}]*\}\s*from\s*["']next\/navigation["']/.test(source),
-      )
+      .filter(({ file, source }) => needsUseParams(file, source))
       .map(({ file }) => toPosix(relative(REPO_ROOT, file)))
       .sort();
     expect(offenders).toEqual([]);

@@ -317,7 +317,9 @@ describe("no sumInvoiceTotals* over stored rows outside the guard's callers", ()
   const ALLOWED: Record<string, string> = {
     "stored-tax-state.ts": "the guard itself: the one sum over stored rows",
     "invoices.service.ts":
-      "create() / duplicate sum the lines they BUILD; update() sums the edited lines after guardItemsEditTaxState",
+      "create() / duplicate sum the lines they BUILD; update() sums the edited lines (editedItemsTotals) after guardEditTax",
+    "invoice-edit-figures.ts":
+      "editedItemsTotals: the items edit's sum over the EDITED lines, called by update() after guardEditTax and by the IF-2p preview after guardItemsEditTaxState / restampEditLines",
     "manual-invoice-context.ts": "foldCategoryTax: the levy of lines being built",
     "price-adjustment-ledger.ts":
       "totalsFromLines: the re-priced lines' totals with the exemption, behind priceAdjustmentTaxState",
@@ -348,16 +350,32 @@ describe("no sumInvoiceTotals* over stored rows outside the guard's callers", ()
     expect(text("locked-invoice-edit.ts")).toMatch(/assertTaxStateRecomputable\(\{/);
   });
 
-  it("invoices.service.ts runs exactly 3 totals sums: create(), duplicate (both on lines they build) and update() AFTER its guard", () => {
+  it("invoices.service.ts runs exactly 2 totals sums: create() and duplicate (both on lines they build); update() sums through editedItemsTotals AFTER its guard", () => {
     const svc = text("invoices.service.ts");
     const calls = [...svc.matchAll(/\bsumInvoiceTotalsStrict\(/g)].map((m) => m.index!);
-    expect(calls).toHaveLength(3);
-    // the middle one is update()'s edited-lines sum: it must come after guardEditTax(
+    expect(calls).toHaveLength(2);
+    // IF-2p: update()'s edited-lines sum is editedItemsTotals (invoice-edit-figures.ts); it must come after guardEditTax(
     const guardAt = svc.indexOf("guardEditTax(tx,");
+    const editSums = [...svc.matchAll(/\beditedItemsTotals\(/g)].map((m) => m.index!);
     expect(guardAt).toBeGreaterThan(0);
+    expect(editSums).toHaveLength(1);
     expect(calls[0]).toBeLessThan(guardAt);
-    expect(calls[1]).toBeGreaterThan(guardAt);
-    expect(calls[2]).toBeGreaterThan(calls[1]);
+    expect(editSums[0]).toBeGreaterThan(guardAt);
+    expect(calls[1]).toBeGreaterThan(editSums[0]);
+  });
+
+  it("invoice-edit-figures.ts holds the one edited-lines sum, and the IF-2p preview calls it only after its tax guard / restamp", () => {
+    expect([
+      ...text("invoice-edit-figures.ts").matchAll(/\bsumInvoiceTotalsStrict\(/g),
+    ]).toHaveLength(1);
+    const preview = text("invoice-edit-preview.ts");
+    const sums = [...preview.matchAll(/\beditedItemsTotals\(/g)].map((m) => m.index!);
+    expect(sums).toHaveLength(1);
+    const guardAt = preview.indexOf("guardItemsEditTaxState(");
+    const restampAt = preview.indexOf("restampEditLines(");
+    expect(guardAt).toBeGreaterThan(0);
+    expect(restampAt).toBeGreaterThan(0);
+    expect(sums[0]).toBeGreaterThan(Math.max(guardAt, restampAt));
   });
 
   it("totalsFromLines (Σ subtotal x stored rate) is only ever called inside the price-adjustment module", () => {

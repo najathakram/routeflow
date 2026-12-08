@@ -14,6 +14,23 @@ export function toBuyerStatement<
     creditItemsTruncated: boolean;
   },
 >(op: T) {
-  const { creditTotal, creditItems, creditItemsTruncated, ...rest } = op;
+  // W-1473 C5: the advance origin split and the frozen figure are staff-only; the buyer shape never grows.
+  const {
+    creditTotal,
+    creditItems,
+    creditItemsTruncated,
+    advancesFromOverpayment: _fromOverpayment,
+    advancesPrepaid: _prepaid,
+    frozenByBouncedCheck: _frozen,
+    noteReturnCredit: _noteReturn,
+    noteOtherAdjustments: _noteOther,
+    ...rest
+  } = op as T & {
+    advancesFromOverpayment?: number;
+    advancesPrepaid?: number;
+    frozenByBouncedCheck?: number;
+    noteReturnCredit?: number;
+    noteOtherAdjustments?: number;
+  };
   return { ...rest, availableCredit: creditTotal, creditItems, creditItemsTruncated };
 }

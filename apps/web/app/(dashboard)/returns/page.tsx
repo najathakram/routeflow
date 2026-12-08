@@ -505,7 +505,7 @@ export default function ReturnsPage() {
   // SA-1060 PR-1: the INLINE returns held for staff (DRIVER_CAP / ALREADY_RETURNED) that nobody has approved or rejected yet
   const [waitingApproval, setWaitingApproval] = React.useState(false);
   const [search, setSearch, debouncedSearch] = useUrlSearch();
-  const [page, setPage] = useUrlPage();
+  const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
   // B1264: a sale found by its number opens the same inline return flow the receipt and the order page use
   const { user } = useAuth(); // REG-B1: the inline capture/refund flow is staff-only in the API

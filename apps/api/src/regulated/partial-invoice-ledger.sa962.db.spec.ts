@@ -149,7 +149,13 @@ describeDb("SA-962 row 721: the partial invoice books its regulated sale (real P
         entitlementAuthorityFromEntitlements,
         { provide: CommissionEngineService, useValue: commission },
         { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(true) } },
-        { provide: InlineReturnsQuoteService, useValue: { priceInlineReturn: jest.fn() } },
+        {
+          provide: InlineReturnsQuoteService,
+          useValue: {
+            gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+            priceInlineReturn: jest.fn(),
+          },
+        },
         { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
       ],
     }).compile();

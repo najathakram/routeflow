@@ -8,6 +8,7 @@ import type {
   DuplicateVendorBillError,
   DuplicateVendorBillInfo,
   PriorScanSummary,
+  PurchaseOrderReconciliation,
   UnlinkedItemsError,
   VendorBillStatus,
 } from "@routeflow/types";
@@ -188,6 +189,18 @@ export function useVendorBill(id: string) {
     queryKey: ["vendor-bills", id],
     queryFn: () => apiClient.get(`/vendor-bills/${id}`).then((r) => r.data),
     enabled: !!id,
+  });
+}
+
+/** W-1477: ordered / received / billed per PO line (FINANCE; a 403 means "show nothing", so no retry).
+ *  The key starts with "vendor-bills", so every bill hook that invalidates ["vendor-bills"] (create, update,
+ *  void, receive, revert, delete) refreshes it already; the PO receive/edit hooks name it explicitly. */
+export function usePoReconciliation(poId: string, opts?: { enabled?: boolean }) {
+  return useQuery<PurchaseOrderReconciliation>({
+    queryKey: ["vendor-bills", "po-reconciliation", poId],
+    queryFn: () => apiClient.get(`/vendor-bills/po-reconciliation/${poId}`).then((r) => r.data),
+    enabled: !!poId && (opts?.enabled ?? true),
+    retry: false,
   });
 }
 

@@ -1,11 +1,14 @@
+import { PurchaseOrderChargeBasis } from "@prisma/client";
 import {
   IsArray,
   IsDateString,
+  IsEnum,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateNested,
   ValidatorConstraint,
@@ -112,6 +115,13 @@ export class ReceivePurchaseOrderItemDto {
   @IsOptional() @IsNumber() @Min(0) qtyReceived?: number;
   @IsOptional() @IsInt() @Min(0) boxes?: number;
   @IsOptional() @IsInt() @Min(0) pieces?: number;
+  /**
+   * W-1482 B: pieces that arrived broken (never stock). Same shapes as the arriving quantity: pieces, or
+   * `damagedBoxes` + `damagedPieces`. The server refuses damaged above arriving.
+   */
+  @IsOptional() @IsNumber() @Min(0) damagedQty?: number;
+  @IsOptional() @IsInt() @Min(0) damagedBoxes?: number;
+  @IsOptional() @IsInt() @Min(0) damagedPieces?: number;
 
   @Validate(HasReceiveIdentifierAndQuantityConstraint)
   private readonly _hasIdentifierAndQuantity?: never;
@@ -123,4 +133,14 @@ export class ReceivePurchaseOrderDto {
   @Type(() => ReceivePurchaseOrderItemDto)
   items: ReceivePurchaseOrderItemDto[];
   @IsOptional() @IsString() notes?: string;
+  /** W-1482: the supplier's own reference for this delivery (stored on the receipt). */
+  @IsOptional() @IsString() @MaxLength(120) vendorReference?: string;
+}
+
+/** W-1482 PR C: an expected extra cost on a PO (freight, duty). ESTIMATE only; the writer rounds once. */
+export class CreatePoChargeDto {
+  @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) amount: number;
+  @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) taxAmount?: number;
+  @IsOptional() @IsEnum(PurchaseOrderChargeBasis) basis?: PurchaseOrderChargeBasis;
+  @IsOptional() @IsString() @MaxLength(120) label?: string;
 }

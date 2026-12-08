@@ -408,7 +408,7 @@ export const COPIERS: Copier[] = [
   // DELIVERED or CANCELLED line is untraced (status and invoicedQty sit under `reset` until it is).
   {
     id: "C17",
-    file: "invoices/invoices.service.ts",
+    file: "invoices/order-backsync.ts", // R-1711 PR-1: moved out of invoices.service.ts
     fn: "recomputeOrderFromInvoices",
     target: "OrderItem",
     anchor: { via: "delegate", model: "orderItem" },
@@ -471,7 +471,12 @@ export const NOT_A_COPIER: Record<string, string> = {
     "consumes C5's builder (buildManualInvoiceLines)",
   "invoices/invoices.service.ts::reconcileOrderDraftInvoiceLocked": "consumes C1's output",
   "invoices/invoices.service.ts::rebuildSiblingDrafts": "consumes C1's output",
-  "invoices/invoices.service.ts::setCheckStatus": "synthesises the NSF fee line, not a copy",
+  "legacy-import/post/opening-poster.ts::postCustomerChunk":
+    "IF-3c PR 24a: builds one synthetic 'Balance brought forward' line per staged item; it copies no source line",
+  "invoices/update-from-order.ts::write":
+    "consumes C1's output (deps.build is buildInvoiceItemData); a kept row is never re-copied",
+  // hygiene C1b: moved to invoice-payments.ts (InvoicesService.setCheckStatus is now a delegate that writes nothing)
+  "invoices/invoice-payments.ts::setCheckStatus": "synthesises the NSF fee line, not a copy",
   "order-templates/order-templates.service.ts::create": "template lines from the request",
   "order-templates/order-templates.service.ts::update": "template lines from the request",
   "orders/orders.service.ts::create": "primary create from request lines",

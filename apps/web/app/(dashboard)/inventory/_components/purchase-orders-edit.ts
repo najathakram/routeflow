@@ -1,4 +1,5 @@
 import {
+  buildEditedPOLine,
   buildPOLine,
   derivedCaseCost,
   normalizeBoxesPieces,
@@ -71,6 +72,7 @@ export function toEditLine(item: POItem, livePack: number): EditLine {
     sku: item.sku ?? null,
     packSize: item.packSize ?? null,
     unitLabel: item.unitLabel ?? null,
+    stored: storedRowOf(item),
   };
   if (unitsPerBox > 1) {
     const split = normalizeBoxesPieces({ qty: ordered, unitsPerBox });
@@ -161,16 +163,33 @@ export function buildUpdateItems(
     });
 }
 
-/** What an update item stores: quantity, per-piece cost and the exact line total (null if it is unusable). */
-function amountsOf(it: UpdatePurchaseOrderItemInput) {
+/** A stored line's row as the kept-line rule reads it (W-1756). */
+function storedRowOf(item: POItem) {
+  return {
+    productId: item.productId,
+    unitCost: Number(item.unitCost ?? 0),
+    packSize: item.packSize ?? null,
+    totalCost: item.totalCost != null ? Number(item.totalCost) : null,
+    qtyOrdered: Number(item.qtyOrdered ?? 0),
+  };
+}
+
+/**
+ * What an update item stores: quantity, per-piece cost and the exact line total (null if it is unusable). A case
+ * line goes through the server's own kept-line rule against its stored row (W-1756, R-2388): no second rule here.
+ */
+function amountsOf(it: UpdatePurchaseOrderItemInput, was: POItem) {
   try {
     return it.caseCost !== undefined
-      ? buildPOLine({
-          packSize: it.packSize ?? 0,
-          caseCost: it.caseCost,
-          cases: it.cases ?? 0,
-          loosePieces: it.loosePieces ?? 0,
-        })
+      ? buildEditedPOLine(
+          {
+            packSize: it.packSize ?? 0,
+            caseCost: it.caseCost,
+            cases: it.cases ?? 0,
+            loosePieces: it.loosePieces ?? 0,
+          },
+          storedRowOf(was),
+        )
       : buildPOLine({ qtyOrdered: it.qtyOrdered ?? 0, unitCost: it.unitCost ?? 0 });
   } catch {
     return null;
@@ -193,7 +212,7 @@ export function linesChanged(
     const was = it.id ? byId.get(it.id) : undefined;
     if (!was) return true;
     if (was.productId !== it.productId) return true;
-    const now = amountsOf(it);
+    const now = amountsOf(it, was);
     if (!now) return true;
     if (Math.abs(Number(was.qtyOrdered) - now.qtyOrdered) > 0.0005) return true;
     if (Math.abs(Number(was.unitCost) - now.unitCost) > 0.00005) return true;
@@ -208,7 +227,9 @@ export const isReceived = (po: Pick<PurchaseOrder, "status">) =>
   po.status === "PARTIAL" || po.status === "RECEIVED";
 
 /** Can this PO be edited at all? (CLOSED can't.) */
-export const isEditable = (po: Pick<PurchaseOrder, "status">) => po.status !== "CLOSED";
+// W-1477 S2b: a cancelled PO is as final as a closed one.
+export const isEditable = (po: Pick<PurchaseOrder, "status">) =>
+  po.status !== "CLOSED" && po.status !== "CANCELLED";
 
 /** Explain the API's refusals in operator terms; null = not one we know, show the server text. */
 export function explainEditError(err: unknown): string | null {

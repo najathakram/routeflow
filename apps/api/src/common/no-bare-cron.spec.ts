@@ -49,6 +49,7 @@ const EXPECTED_NAMES = [
   "billing.addonInvariants",
   "billing.revokeExpiredOverrides",
   "invoices.markOverdue",
+  "invoices.reportOutOfStep",
   "onboarding.refreshAutoChecks",
   "onboarding.sendReminders",
   "onboarding.purgeIntakeFiles",
@@ -155,7 +156,8 @@ describe("no bare @Cron in apps/api/src (T2, R2)", () => {
     // SA-788 (b) added billing.addonInvariants (the daily add-on invariant), 35 -> 36.
     // R25 added billing.warnBillablePilotsEnding (owner email 7 days before a billable free period ends), 36 -> 37.
     // AUTOPAY-1 PR-N1 added billing.paymentDueNotice (hourly admin email: payment due / card needed), 37 -> 38.
-    expect(declared).toBe(38);
+    // B1659 PR-D added invoices.reportOutOfStep (daily read-only out-of-step report), 38 -> 39.
+    expect(declared).toBe(39);
     // A site that does not match the full `(expr, "name")` shape would be invisible to the name
     // assertions below, so pin the two counts together.
     expect(wellFormed).toBe(declared);

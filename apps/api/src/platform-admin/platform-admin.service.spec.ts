@@ -4673,13 +4673,14 @@ describe("PlatformAdminService — audit provenance", () => {
       { tenantId: "gone", createdAt: iso("2026-10-21") },
     ];
     const invoices = [
-      { tenantId: "p1", sentAt: iso("2026-10-28") },
-      { tenantId: "p1", sentAt: iso("2026-10-27") }, // p1's FIRST send is this one
-      { tenantId: "p2", sentAt: null }, // a draft is not sent
-      { tenantId: "p3", sentAt: iso("2026-10-21") },
-      { tenantId: "late", sentAt: iso("2026-10-27") }, // not a window sign-up
-      { tenantId: "qa", sentAt: iso("2026-10-27") },
-      { tenantId: "gone", sentAt: iso("2026-10-27") },
+      { tenantId: "p1", sentAt: iso("2026-10-28"), legacyDocumentId: null },
+      { tenantId: "p1", sentAt: iso("2026-10-27"), legacyDocumentId: null }, // p1's FIRST send is this one
+      { tenantId: "p2", sentAt: null, legacyDocumentId: null }, // a draft is not sent
+      { tenantId: "p3", sentAt: iso("2026-10-21"), legacyDocumentId: null },
+      { tenantId: "late", sentAt: iso("2026-10-27"), legacyDocumentId: null }, // not a window sign-up
+      { tenantId: "qa", sentAt: iso("2026-10-27"), legacyDocumentId: null },
+      { tenantId: "gone", sentAt: iso("2026-10-27"), legacyDocumentId: null },
+      { tenantId: "p2", sentAt: iso("2026-10-28"), legacyDocumentId: "CSV:acme-open-1" }, // IF-3c: imported history is not activity
     ];
     const sent = { sentAt: iso("2026-10-21"), orderId: null };
     const fromOrder = { sentAt: null, orderId: "o1" };
@@ -5507,8 +5508,18 @@ describe("PlatformAdminService — audit provenance", () => {
     it("writes the supplied zone into the new TenantConfig row", async () => {
       await service.createTenant(dto);
       expect(prisma.tenantConfig.create).toHaveBeenCalledWith({
-        data: { tenantId: TENANT_ID, businessName: "Acme Wholesale", timezone: "America/Chicago" },
+        data: {
+          tenantId: TENANT_ID,
+          businessName: "Acme Wholesale",
+          timezone: "America/Chicago",
+          creditAutoApplyOnSend: true,
+        },
       });
+    });
+
+    it("T8 (R-1617): a super-admin created tenant starts with Automatically apply credits ON", async () => {
+      await service.createTenant(dto);
+      expect(prisma.tenantConfig.create.mock.calls[0][0].data.creditAutoApplyOnSend).toBe(true);
     });
 
     it("stores the case-corrected name of a valid zone", async () => {

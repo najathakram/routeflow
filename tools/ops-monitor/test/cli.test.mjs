@@ -268,7 +268,7 @@ test(
     const ls = JSON.parse((await rf("ls", "--json")).stdout);
     assert.equal(a.items.total, ls.length);
     assert.equal(a.items.byStatus.planned >= 1, true);
-    assert.equal(a.ownerQueue.answered, 1);
+    assert.equal(a.ownerQueue.answered, 0);
     assert.equal(a.ownerQueue.open, 0);
 
     const snap = {
@@ -279,7 +279,7 @@ test(
       ownerQueue: [{ state: "open" }, { state: "booked" }, { state: "open" }],
       answeredRecently: [{}, {}],
       prs: { open: [{ item: null }, { item: "3" }], merged: [{ item: null }] },
-      bugs: [{ fix: "none" }, { fix: "merged" }, { fix: "none" }],
+      bugs: [{ fix: { state: "none" } }, { fix: { state: "merged" } }, { fix: { state: "none" } }],
     };
     const file = join(tmp, "snap.json");
     writeFileSync(file, JSON.stringify(snap));

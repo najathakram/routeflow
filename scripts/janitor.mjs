@@ -94,6 +94,15 @@
 //                                               Known limit: on macOS/Linux a rename never fails for a held
 //                                               cwd, so only the `lsof` cwd list and the idle window guard there.
 //
+//   node scripts/janitor.mjs --caches [--paths <file>] [--sizes] [--log <file>] [--apply]   in the session trees
+//                                               under the wt root (or the listed ones), idle as --modules-only
+//                                               (24h; same refusals), clear apps/*/.next, apps/*/dist,
+//                                               packages/*/dist, apps/web/test-results, apps/web/playwright-report,
+//                                               coverage and .turbo. Never a link, a tracked file or the main
+//                                               checkout. Report-only without --apply; --log appends path + bytes.
+//   node scripts/janitor.mjs --nightly [--log <file>] [--apply]   --caches then --modules-only over every idle
+//                                               session tree, ending with one line of free GB before and after.
+//
 // Preflight threshold guidance (enforced for installs by heavy-slot (install class) and install-guard):
 //   > 10 GB  normal — proceed with anything
 //   6-10 GB  reclaim (this tool, report-only or --apply) BEFORE an npm ci
@@ -101,6 +110,7 @@
 //   < 3 GB   stop everything and alert a human
 import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -116,6 +126,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import { entryProblem, machineName } from "./fleet/prune-queue.mjs";
+import { censusLine, installCensus } from "./lib/wt-install-census.mjs";
+import { wtRootFor, wtTreeOf } from "./lib/wt-root.mjs";
 
 export const PROTECTED_WORKTREE_NAMES = new Set(["rf-migrate", "rf-crm-cloud"]);
 export const PROTECTED_BRANCHES = new Set(["master", "main"]);
@@ -187,11 +199,32 @@ export function isMergedEvidence({
   prMergedAtTip,
   squashPatchId,
   cherryMatched,
+  keptOnOrigin,
 }) {
   if (prMergedAtTip) return true;
+  if (keptOnOrigin) return true; // W-1398: a --paths tree whose unmerged work is the origin branch tip
   if (squashPatchId) return true; // B748: squash proof that needs no `gh`
   if (cherryMatched) return true; // #1732: every commit already on master, by patch-id
   return !!tipIsAncestor && !tipOnMainline;
+}
+
+/**
+ * W-1398: a merged PR at the tip means every commit of the tip is on master, so none is unpushed,
+ * even when the branch's own origin ref was deleted at merge. Only that direct proof counts; the
+ * patch-id and cherry proofs are inference and keep the unpushed check.
+ */
+export function unpushedAfterEvidence(hasUnpushed, evidence) {
+  return !!hasUnpushed && !evidence?.prMergedAtTip;
+}
+
+/**
+ * W-1398: a CLOSED (never merged) PR whose head is exactly the local tip AND exactly the same-named
+ * origin branch tip: the work is kept on origin, so removing the tree loses nothing. Any other
+ * relation (tip ahead of or behind origin, an open PR at the tip, no answer) is not proof.
+ */
+export function keptOnOriginEvidence({ tip, originTip, closedHeadOids, openAtTip }) {
+  if (!tip || !originTip || openAtTip || !Array.isArray(closedHeadOids)) return false;
+  return tip === originTip && closedHeadOids.includes(tip);
 }
 
 /**
@@ -221,10 +254,11 @@ export function deleteRefusal({
   if (within(targetReal, mainReal) && !allowedInMainReal.some((root) => within(targetReal, root))) {
     return "target resolves inside the main checkout, outside .claude/worktrees and local-assets";
   }
-  if (kind === "node_modules") {
-    if (!worktreeReal) return "node_modules target without a known worktree";
-    if (worktreeReal === mainReal) return "node_modules of the main checkout";
-    if (!within(targetReal, worktreeReal)) return "node_modules resolves outside its own worktree";
+  if (kind === "node_modules" || kind === "cache") {
+    // `cache` is a --caches build/test output dir: the same containment rule as node_modules.
+    if (!worktreeReal) return `${kind} target without a known worktree`;
+    if (worktreeReal === mainReal) return `${kind} of the main checkout`;
+    if (!within(targetReal, worktreeReal)) return `${kind} resolves outside its own worktree`;
   }
   return null;
 }
@@ -936,6 +970,21 @@ function ghPrMergedAtTip(repoRoot, branch, tip, masterRef = "origin/master") {
   }
 }
 
+/** W-1398: head shas of this branch's CLOSED (unmerged) PRs; null when gh cannot answer. */
+function ghClosedPrHeads(repoRoot, branch) {
+  const out = trySh(
+    "gh",
+    ["pr", "list", "--head", branch, "--state", "closed", "--json", "headRefOid", "--limit", "5"],
+    { cwd: repoRoot, timeout: 15_000 },
+  );
+  if (!out) return null;
+  try {
+    return JSON.parse(out).map((p) => p.headRefOid);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Is there an OPEN PR whose head is exactly this tip?
  *
@@ -1100,7 +1149,13 @@ export function cherryAllMatched(repoRoot, tip, { masterRef = "origin/master" } 
 export function mergeEvidence(
   repoRoot,
   branch,
-  { masterRef = "origin/master", ghLookup = ghPrMergedAtTip, ghOpenLookup = ghOpenPrAtTip } = {},
+  {
+    masterRef = "origin/master",
+    ghLookup = ghPrMergedAtTip,
+    ghOpenLookup = ghOpenPrAtTip,
+    ghClosedLookup = ghClosedPrHeads,
+    allowKeptOnOrigin = false, // W-1398: only for a tree the owner listed in --paths
+  } = {},
 ) {
   const none = {
     tipIsAncestor: false,
@@ -1108,6 +1163,7 @@ export function mergeEvidence(
     prMergedAtTip: false,
     squashPatchId: false,
     cherryMatched: false,
+    keptOnOrigin: false,
   };
   if (!branch) return none; // detached HEAD — cannot prove merged
   const tip = branchTip(repoRoot, branch);
@@ -1130,13 +1186,37 @@ export function mergeEvidence(
   // base, so it must never run on the common already-proven paths. An OPEN PR at this tip vetoes
   // it outright — and the veto is checked FIRST, so a live branch never pays for the scan either.
   // #1732: the same veto and ordering gate the `git cherry` proof, which runs last.
-  const inferenceAllowed = !proven && !prMergedAtTip && !ghOpenLookup(repoRoot, branch, tip);
+  const openAtTip = !proven && !prMergedAtTip && !!ghOpenLookup(repoRoot, branch, tip);
+  const inferenceAllowed = !proven && !prMergedAtTip && !openAtTip;
   const squashPatchId = inferenceAllowed
     ? squashMergedByPatchId(repoRoot, tip, { masterRef })
     : false;
   const cherryMatched =
     inferenceAllowed && !squashPatchId ? cherryAllMatched(repoRoot, tip, { masterRef }) : false;
-  return { tipIsAncestor, tipOnMainline, prMergedAtTip, squashPatchId, cherryMatched };
+  const keptOnOrigin =
+    allowKeptOnOrigin && !proven && !prMergedAtTip && !squashPatchId && !cherryMatched
+      ? keptOnOriginEvidence({
+          tip,
+          originTip: trySh("git", [
+            "-C",
+            repoRoot,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `refs/remotes/origin/${branch}^{commit}`,
+          ]),
+          closedHeadOids: ghClosedLookup(repoRoot, branch),
+          openAtTip,
+        })
+      : false;
+  return {
+    tipIsAncestor,
+    tipOnMainline,
+    prMergedAtTip,
+    squashPatchId,
+    cherryMatched,
+    keptOnOrigin,
+  };
 }
 
 export function isMergedIntoMaster(repoRoot, branch, opts) {
@@ -1169,6 +1249,8 @@ const REGENERABLE_IGNORED = [
   /(^|\/)next-env\.d\.ts$/, // Next regenerates it
   /^\.husky\/_(\/.*)?$/, // husky regenerates it (git lists its files one by one)
   /^\.claude\/settings\.local\.json$/, // per-machine settings copy of a worktree being removed
+  // scripts/lib/mailpit-tls.mjs ensureMailpitTls writes both; scripts/local-env.mjs calls it on every local:up.
+  /^docker\/mailpit-tls\/(cert|key)\.pem$/,
   /(^|\/)\.jest-cache\/?$/, // #2671's per-workspace Jest cache; step 7 already deletes its entries
 ];
 
@@ -1290,14 +1372,35 @@ export function hasUnpushedCommits(worktreePath, branch) {
   // A branch pushed with a bare `git push origin <branch>` records no upstream: compare it with the
   // same-named origin branch instead. Neither one is unknown, treated as unsafe.
   const sameName = `refs/remotes/origin/${branch}`;
-  const upstream =
-    trySh("git", ["-C", worktreePath, "rev-parse", "--abbrev-ref", `${branch}@{u}`]) ||
-    (trySh("git", ["-C", worktreePath, "rev-parse", "--verify", "--quiet", sameName])
-      ? sameName
-      : null);
-  if (!upstream) return true; // no upstream and no origin branch of that name — unsafe
-  const ahead = trySh("git", ["-C", worktreePath, "rev-list", "--count", `${upstream}..${branch}`]);
-  return Number(ahead ?? "1") > 0;
+  // W-1398: every ref that could hold the tip is asked, and one that does settles it. A lane cut
+  // from master keeps origin/master as its upstream, which a squash merge never makes contain it.
+  const upstream = trySh("git", [
+    "-C",
+    worktreePath,
+    "rev-parse",
+    "--symbolic-full-name",
+    `${branch}@{u}`,
+  ]);
+  const hasSameName = trySh("git", [
+    "-C",
+    worktreePath,
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    sameName,
+  ]);
+  const holders = [upstream, hasSameName ? sameName : null].filter(Boolean);
+  if (holders.length === 0) return true; // no upstream and no origin branch of that name — unsafe
+  return holders.every((ref) => {
+    const ahead = trySh("git", [
+      "-C",
+      worktreePath,
+      "rev-list",
+      "--count",
+      `${ref}..refs/heads/${branch}`,
+    ]);
+    return Number(ahead ?? "1") > 0;
+  });
 }
 
 function findNodeModulesDirs(worktreePath) {
@@ -1349,6 +1452,23 @@ export function ghMergedPrs(repoRoot, run = trySh) {
   }
 }
 
+/**
+ * W-1398: the head shas of every OPEN PR, in ONE gh call; null when gh can't answer (the caller
+ * then fails closed). A detached tree whose HEAD is an open PR's head is somebody's live work.
+ */
+export function ghOpenPrHeads(repoRoot, run = trySh) {
+  const out = run(
+    "gh",
+    ["pr", "list", "--state", "open", "--limit", "1000", "--json", "headRefOid"],
+    { cwd: repoRoot, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  try {
+    return out ? new Set(JSON.parse(out).map((p) => p.headRefOid)) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** tree id -> PR, for every merged PR head present locally (ONE `cat-file --batch-check`). */
 export function prHeadTreeMap(repoRoot, prs) {
   const map = new Map();
@@ -1378,7 +1498,13 @@ export function prHeadTreeMap(repoRoot, prs) {
 export function detachedMergeProof(
   repoRoot,
   head,
-  { prs = null, prTrees = null, masterRef = "origin/master" } = {},
+  {
+    prs = null,
+    prTrees = null,
+    openHeads = null,
+    originShas = null,
+    masterRef = "origin/master",
+  } = {},
 ) {
   if (!head) return null;
   if (isAncestorOrSelf(repoRoot, head, masterRef)) return "HEAD is in origin/master";
@@ -1392,6 +1518,11 @@ export function detachedMergeProof(
   }
   if (squashMergedByPatchId(repoRoot, head, { masterRef })) {
     return "patch-id equals a squash on origin/master";
+  }
+  // W-1398: HEAD is reachable from a branch on origin (a closed PR, a pushed WIP): the commits are
+  // kept there, so dropping the tree loses nothing. An open PR at HEAD vetoes it; no answer fails closed.
+  if (openHeads && !openHeads.has(head) && headOnLiveOrigin(repoRoot, head, originShas)) {
+    return "HEAD is on an origin branch (work kept there)";
   }
   return null;
 }
@@ -1414,10 +1545,19 @@ function indexState(worktreePath, nowMs) {
   return read == null ? "damaged" : "ok";
 }
 
-function headAndPlace(repoRoot, worktreePath) {
-  const head = trySh("git", ["-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD"]);
-  const inMaster = isAncestorOrSelf(repoRoot, head, "origin/master");
-  const onOrigin =
+/**
+ * W-1398: is HEAD in the history of a ref origin holds RIGHT NOW (ls-remote shas)? The cached
+ * refs/remotes outlive a branch deleted on GitHub (--paths does not fetch, fetch.prune is off),
+ * so they prove nothing here. No live list: false (fail closed).
+ */
+export function headOnLiveOrigin(repoRoot, head, originShas) {
+  if (!head || !Array.isArray(originShas) || originShas.length === 0) return false;
+  if (originShas.includes(head)) return true;
+  return (commitsAbove(repoRoot, head, originShas)?.size ?? 0) > 0;
+}
+
+function headOnOrigin(repoRoot, head) {
+  return (
     !!head &&
     !!trySh("git", [
       "-C",
@@ -1428,8 +1568,14 @@ function headAndPlace(repoRoot, worktreePath) {
       "--count=1",
       "--format=%(refname)",
       "refs/remotes/origin",
-    ])?.trim();
-  return { head, inMaster, onOrigin };
+    ])?.trim()
+  );
+}
+
+function headAndPlace(repoRoot, worktreePath) {
+  const head = trySh("git", ["-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD"]);
+  const inMaster = isAncestorOrSelf(repoRoot, head, "origin/master");
+  return { head, inMaster, onOrigin: headOnOrigin(repoRoot, head) };
 }
 
 function linkReason(linkedFrom) {
@@ -1477,7 +1623,7 @@ function ignoredStateReason(ign) {
 }
 
 /** A LISTED detached tree: clean, no non-regenerable ignored files, idle, nothing links in, and proven merged. */
-function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees }) {
+function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees, openHeads, originShas }) {
   const bad = ignoredStateReason(allowListIgnoredState(wt.path));
   if (bad) return { reason: bad };
   if (isRecentlyActive(lastActivityMs(wt.path), nowMs))
@@ -1485,7 +1631,7 @@ function detachedVerdict(repoRoot, wt, { nowMs, linkedFrom, prs, prTrees }) {
   const lr = linkReason(linkedFrom);
   if (lr) return { reason: lr };
   const head = trySh("git", ["-C", wt.path, "rev-parse", "--verify", "--quiet", "HEAD"]);
-  const proof = detachedMergeProof(repoRoot, head, { prs, prTrees });
+  const proof = detachedMergeProof(repoRoot, head, { prs, prTrees, openHeads, originShas });
   if (!proof) {
     return {
       reason:
@@ -1510,10 +1656,14 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   const isListed = (p) => !!paths && paths.some((x) => samePath(p, x, isWindows()));
   let prs = opts.prs; // merged PRs, fetched once and only when a listed detached tree needs them
   let prTrees = null;
+  let openHeads = opts.openHeads; // open PR heads (W-1398), same lazy rule as prs
+  let originShas = opts.originShas; // live ls-remote shas (W-1398); null = unlistable, fail closed
   const proofInputs = () => {
+    if (originShas === undefined) originShas = listOriginShas(repoRoot);
+    if (openHeads === undefined) openHeads = ghOpenPrHeads(repoRoot);
     if (prs === undefined) prs = ghMergedPrs(repoRoot);
     if (prTrees === null) prTrees = prHeadTreeMap(repoRoot, prs);
-    return { prs, prTrees };
+    return { prs, prTrees, openHeads, originShas };
   };
   if (paths) {
     for (const p of paths) {
@@ -1589,11 +1739,11 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
     // the `!isMerged` branch those cases never reach.
     const skippedBeforeMerge =
       !!wt.locked || isProtectedWorktreeName(name) || isProtectedBranch(wt.branch);
-    const isMerged = isMainCheckout
-      ? true
-      : skippedBeforeMerge
+    const evidence =
+      isMainCheckout || skippedBeforeMerge
         ? null
-        : isMergedIntoMaster(repoRoot, wt.branch);
+        : mergeEvidence(repoRoot, wt.branch, { allowKeptOnOrigin: isListed(wt.path) });
+    const isMerged = isMainCheckout ? true : evidence ? isMergedEvidence(evidence) : null;
     const info = {
       name,
       branch: wt.branch,
@@ -1602,7 +1752,9 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
       isLocked: !!wt.locked,
       isDirty: isMainCheckout ? false : isDirty(wt.path),
       isRecent: isMainCheckout ? false : isRecentlyActive(lastActivityMs(wt.path), nowMs),
-      hasUnpushed: isMainCheckout ? false : hasUnpushedCommits(wt.path, wt.branch),
+      hasUnpushed: isMainCheckout
+        ? false
+        : unpushedAfterEvidence(hasUnpushedCommits(wt.path, wt.branch), evidence),
       // Row 719: only worth scanning for a tree that would otherwise be cleared.
       linkedFrom:
         isMainCheckout || !isMerged
@@ -2823,7 +2975,7 @@ export function planModulesOnlyTree(listed, mainCheckoutPath, ops, caseInsensiti
   const found = ops.findDirs(wt.path);
   if (found.unknown.length > 0) {
     return {
-      refused: `could not read ${found.unknown.length} node_modules path(s): ${found.unknown[0]}`,
+      refused: `could not read ${found.unknown.length} ${ops.what ?? "node_modules"} path(s): ${found.unknown[0]}`,
     };
   }
   return { tree: { path: wt.path, name, dirs: found.dirs, links: found.links } };
@@ -2835,12 +2987,15 @@ export function planModulesOnlyTree(listed, mainCheckoutPath, ops, caseInsensiti
  * proven gone first, never followed), then must be gone. Every dir is tried; any failure throws once
  * at the end, so one stuck dir never hides the others. Returns the number of dirs removed.
  */
-export function removeModulesOnlyTree(tree, { refuseDelete: refuse, removeTree, exists }) {
+export function removeModulesOnlyTree(
+  tree,
+  { refuseDelete: refuse, removeTree, exists, kind = "node_modules" },
+) {
   const errors = [];
   let removed = 0;
   for (const dir of tree.dirs) {
     try {
-      const why = refuse(dir, { kind: "node_modules", worktreePath: tree.path });
+      const why = refuse(dir, { kind, worktreePath: tree.path });
       if (why) throw new Error(`REFUSED ${dir}: ${why}`);
       removeTree(dir);
       if (exists(dir)) throw new Error(`${dir} survived its removal`);
@@ -2863,7 +3018,13 @@ const gbOf = (bytes) => bytes / 1024 ** 3;
 export function runModulesOnly(
   paths,
   { repoRoot, mainCheckoutPath },
-  { apply = false, sizes = false, idleHours = RECENT_ACTIVITY_HOURS, io = {} } = {},
+  {
+    apply = false,
+    sizes = false,
+    idleHours = RECENT_ACTIVITY_HOURS,
+    what = "node_modules",
+    io = {},
+  } = {},
 ) {
   if (!(idleHours >= MIN_MODULES_IDLE_HOURS)) {
     throw new Error(`--idle-hours must be at least ${MIN_MODULES_IDLE_HOURS}`);
@@ -2889,6 +3050,7 @@ export function runModulesOnly(
     );
   }
   const ops = {
+    what,
     idleHours,
     workReason: (tree) => unpushedOrDirtyReason(tree, originShas),
     worktrees,
@@ -2908,6 +3070,7 @@ export function runModulesOnly(
         refuseDelete: (target, opts) => refuseDelete(target, resolveRepoContext(), opts),
         removeTree: (d) => safeRemoveTree(d),
         exists: pathPresent,
+        kind: what === "node_modules" ? "node_modules" : "cache",
       }));
   const freeGb = io.freeGb ?? getFreeSpaceGb;
   const probe = (p) => probeTreeInUse(p, io.rename ? { rename: io.rename } : {}); // io.rename: tests only
@@ -2949,7 +3112,7 @@ export function runModulesOnly(
     const tree = planned.tree;
     if (tree.dirs.length === 0) {
       log(
-        `${label} ${tree.name}: no real node_modules (${tree.links.length} link(s) left alone) (${secs()} s)`,
+        `${label} ${tree.name}: no real ${what} (${tree.links.length} link(s) left alone) (${secs()} s)`,
       );
       continue;
     }
@@ -2960,8 +3123,9 @@ export function runModulesOnly(
       summary.dirs += tree.dirs.length;
       summary.files += files;
       if (bytes != null) summary.bytes += bytes;
+      if (io.dirNote) for (const d of tree.dirs) io.dirNote(d, false);
       log(
-        `${label} ${tree.name}: would clear ${tree.dirs.length} node_modules dir(s), ${files} files${
+        `${label} ${tree.name}: would clear ${tree.dirs.length} ${what} dir(s), ${files} files${
           bytes == null ? "" : `, ${gbOf(bytes).toFixed(2)} GB`
         } (${secs()} s)`,
       );
@@ -2998,7 +3162,7 @@ export function runModulesOnly(
     }
   }
   log(
-    `\n${apply ? "Cleared" : "Would clear"} node_modules in ${summary.trees} tree(s) (${summary.dirs} dir(s)): ` +
+    `\n${apply ? "Cleared" : "Would clear"} ${what} in ${summary.trees} tree(s) (${summary.dirs} dir(s)): ` +
       `${apply ? `${gbOf(summary.bytes).toFixed(1)} GB freed` : sizes ? `${gbOf(summary.bytes).toFixed(1)} GB` : `${summary.files} files (add --sizes for GB: slow)`}. ` +
       `Refused ${summary.refused.length}. ${apply ? `Failed ${summary.failed.length}. ` : ""}` +
       `Total ${((clock() - t0) / 1000).toFixed(0)} s.`,
@@ -3006,6 +3170,157 @@ export function runModulesOnly(
   if (apply) log(`free space: ${freeBefore.toFixed(1)} GB before, ${freeGb().toFixed(1)} GB after`);
   else log("Report-only run (pass --apply to clear). Nothing was changed.");
   return summary;
+}
+
+// ---------------------------------------------------------------------------
+// --caches / --nightly (owner 2026-12-07): regenerable build and test output in IDLE session trees.
+// Same engine as --modules-only (runModulesOnly): the same refusals (main checkout, protected, locked, links
+// in, running process, HEAD/index idle 24h, rename probe), report-only unless --apply. Only the dirs differ.
+// ---------------------------------------------------------------------------
+
+/** Per-workspace output dirs: [group, dir name] pairs under apps/* and packages/*. */
+const CACHE_WORKSPACE_DIRS = [
+  ["apps", ".next"],
+  ["apps", "dist"],
+  ["packages", "dist"],
+];
+/** Fixed paths relative to a tree root. */
+const CACHE_FIXED_DIRS = [
+  "apps/web/test-results",
+  "apps/web/playwright-report",
+  "coverage",
+  ".turbo",
+];
+
+/** True when git tracks anything at `rel` in `tree`; a git failure counts as tracked (fail closed). */
+export function isTrackedPath(tree, rel, run = trySh) {
+  const out = run("git", ["-C", tree, "ls-files", "--", rel]);
+  return out == null || out.trim() !== "";
+}
+
+/**
+ * The cache dirs of one tree, split like findModulesDirs: REAL directories (to remove), links (left alone, a
+ * junction or symlink is never followed) and `unknown` (an unreadable path refuses the tree). A dir holding any
+ * tracked file is skipped: tracked files are never touched.
+ */
+export function findCacheDirs(
+  tree,
+  { lstat = lstatSync, readdir = readdirSync, isTracked = isTrackedPath } = {},
+) {
+  const candidates = CACHE_FIXED_DIRS.map((rel) => rel);
+  const unknown = [];
+  for (const group of ["apps", "packages"]) {
+    let names;
+    try {
+      names = readdir(join(tree, group));
+    } catch (e) {
+      if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR")
+        unknown.push(`${join(tree, group)}: ${e?.code}`);
+      continue;
+    }
+    for (const [g, dirName] of CACHE_WORKSPACE_DIRS) {
+      if (g === group) for (const n of names) candidates.push(`${group}/${n}/${dirName}`);
+    }
+  }
+  const dirs = [];
+  const links = [];
+  for (const rel of [...new Set(candidates)]) {
+    const full = join(tree, ...rel.split("/"));
+    let st;
+    try {
+      st = lstat(full);
+    } catch (e) {
+      if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR") unknown.push(`${full}: ${e?.code}`);
+      continue;
+    }
+    if (st.isSymbolicLink()) links.push(full);
+    else if (st.isDirectory() && !isTracked(tree, rel)) dirs.push(full);
+  }
+  return { dirs, links, unknown };
+}
+
+/** The registered worktrees under the wt root (never the main checkout). */
+export function sessionTreePaths(worktrees, wtRoot) {
+  return worktrees.filter((w) => wtTreeOf(w.path, wtRoot) !== null).map((w) => w.path);
+}
+
+/**
+ * A `--log` writer: one tab-separated line per path and its bytes. Appends. A log that cannot be written is one
+ * warning, never an abort: the clear it describes still runs.
+ */
+export function makePathLog(file, append = appendFileSync, warn = (m) => console.error(m)) {
+  let warned = false;
+  return (verb, path, bytes) => {
+    try {
+      append(file, `${new Date().toISOString()}\t${verb}\t${path}\t${bytes}\n`);
+    } catch (e) {
+      if (!warned) warn(`janitor: cannot write --log ${file}: ${e.message}`);
+      warned = true;
+    }
+  };
+}
+
+/** --caches: runModulesOnly over cache dirs. `opts.logFile` records each path and size; `io` is for tests. */
+export function runCaches(
+  paths,
+  ctx,
+  { apply = false, sizes = false, logFile = null, io = {} } = {},
+) {
+  const writeLog = logFile ? makePathLog(logFile, io.appendLog, io.warn) : null;
+  const size = io.dirSize ?? ((d) => treeSizeBytes(d));
+  const tracked = io.isTracked ?? isTrackedPath;
+  const removeDir = io.removeDir ?? ((d) => safeRemoveTree(d));
+  const exists = io.exists ?? pathPresent;
+  const refuse = io.refuseDelete ?? ((target, o) => refuseDelete(target, resolveRepoContext(), o));
+  return runModulesOnly(paths, ctx, {
+    apply,
+    sizes,
+    what: "cache",
+    io: {
+      ...io,
+      findDirs: io.findDirs ?? ((tree) => findCacheDirs(tree, { isTracked: tracked })),
+      // Report mode sizes nothing unless --sizes asked (a stat per file takes minutes on a real tree): bytes is "-".
+      dirNote: writeLog ? (d) => writeLog("would-clear", d, sizes ? size(d) : "-") : undefined,
+      removeTree: (tree) =>
+        removeModulesOnlyTree(tree, {
+          refuseDelete: refuse,
+          removeTree: (d) => {
+            const bytes = writeLog ? size(d) : 0;
+            try {
+              removeDir(d);
+              if (exists(d)) throw new Error(`${d} survived its removal`);
+            } catch (e) {
+              if (writeLog) writeLog("fail", d, bytes);
+              throw e;
+            }
+            if (writeLog) writeLog("clear", d, bytes);
+          },
+          exists,
+          kind: "cache",
+        }),
+    },
+  });
+}
+
+/**
+ * --nightly: caches, then node_modules, both over the idle session trees, then one summary line of free GB
+ * before and after (report-only runs change nothing, so the two numbers match).
+ */
+export function runNightly(paths, ctx, { apply = false, logFile = null, io = {} } = {}) {
+  const freeGb = io.freeGb ?? getFreeSpaceGb;
+  const say = io.log ?? ((m) => console.log(m));
+  const before = freeGb();
+  // io is shared (worktree list, clock, probes); io.cacheIo / io.modulesIo add what only one phase takes (tests).
+  const caches = runCaches(paths, ctx, { apply, logFile, io: { ...io, ...io.cacheIo } });
+  // A stopped caches phase stops the whole run: the node_modules phase never starts after it.
+  const modules = caches.stopped
+    ? null
+    : runModulesOnly(paths, ctx, { apply, io: { ...io, ...io.modulesIo } });
+  const after = freeGb();
+  say(
+    `nightly: free space ${before.toFixed(1)} GB before, ${after.toFixed(1)} GB after${apply ? "" : " (report-only)"}`,
+  );
+  return { caches, modules, before, after };
 }
 
 // ---------------------------------------------------------------------------
@@ -3021,6 +3336,8 @@ const FLAGS_PLAIN = new Set([
   "--apply",
   "--worktrees-only",
   "--modules-only",
+  "--caches",
+  "--nightly",
   "--sizes",
   "--report-unlisted",
   "--stale-branches",
@@ -3032,6 +3349,7 @@ const FLAGS_WITH_VALUE = new Set([
   "--only",
   "--idle-hours",
   "--from-queue",
+  "--log",
 ]);
 const FLAGS_NUMERIC = new Set(["--target", "--preflight"]);
 
@@ -3138,6 +3456,10 @@ function main() {
     process.exit(2);
   }
 
+  if (argv.includes("--log") && !argv.includes("--caches") && !argv.includes("--nightly")) {
+    console.error("janitor: --log only works with --caches or --nightly");
+    process.exit(2);
+  }
   const apply = argv.includes("--apply");
   const worktreesOnly = argv.includes("--worktrees-only");
   const queueFile = flagValue(argv, "--from-queue", null);
@@ -3181,6 +3503,27 @@ function main() {
     }
     paths = q.paths;
   }
+  if (argv.includes("--caches") || argv.includes("--nightly")) {
+    const nightly = argv.includes("--nightly");
+    const clash = ["--only", "--modules-only", "--worktrees-only", "--from-queue", "--allow-list"]
+      .concat(nightly ? ["--caches", "--paths", "--idle-hours"] : [])
+      .find((f) => argv.includes(f));
+    if (clash) {
+      console.error(
+        `janitor: ${nightly ? "--nightly" : "--caches"} cannot be combined with ${clash}`,
+      );
+      process.exit(2);
+    }
+    const logFile = flagValue(argv, "--log", null);
+    const targets = paths ?? sessionTreePaths(listWorktrees(repoRoot), wtRootFor({ repoRoot }));
+    const ctx = { repoRoot, mainCheckoutPath };
+    const res = nightly
+      ? runNightly(targets, ctx, { apply, logFile })
+      : runCaches(targets, ctx, { apply, sizes: argv.includes("--sizes"), logFile });
+    const runs = nightly ? [res.caches, res.modules].filter(Boolean) : [res];
+    if (runs.some((r) => r.failed.length || r.stopped)) process.exit(1);
+    return;
+  }
   if (argv.includes("--modules-only")) {
     if (!paths) {
       console.error(
@@ -3206,6 +3549,12 @@ function main() {
 
   const before = getFreeSpaceGb();
   console.log(`free space before: ${before.toFixed(1)} GB (target ${target} GB)`);
+  // 12-02: half the session trees were plain npm ci installs (~2 GB each) instead of store links. Say how many.
+  const census = installCensus(wtRootFor({ repoRoot }));
+  const named = census.plainTrees.slice(0, 10).join(", ");
+  console.log(
+    `${censusLine(census)}${named ? ` (plain: ${named}${census.plain > 10 ? ", ..." : ""})` : ""}`,
+  );
 
   // A probe name left by a run that died mid-rename: reported at the start in every mode, and an
   // --apply run changes nothing while one exists (never guess where the tree is).

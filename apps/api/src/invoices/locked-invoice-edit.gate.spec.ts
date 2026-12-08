@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
+import { isAdminInTenant } from "../common/admin-in-tenant";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
   assertEditableUnderLock,
@@ -27,6 +28,8 @@ const ADMIN = { sub: "u1", role: UserRole.TENANT_ADMIN } as any;
 const OPERATOR = { sub: "u2", role: UserRole.OPERATOR } as any;
 const SUPER = { sub: "u3", role: UserRole.SUPER_ADMIN } as any;
 const T = "tenant-1";
+/** IF-2c: under the default `admins` setting, `mayEditIssuedInvoice` answers exactly the admin predicate. */
+const mayEdit = (actor: unknown, tenant: string | null) => isAdminInTenant(actor as any, tenant);
 
 const inv = (over: Record<string, any> = {}) => ({
   id: "inv-1",
@@ -52,6 +55,7 @@ const ctx = (over: Partial<IssuedEditCtx> = {}): IssuedEditCtx => ({
   mode: "ISSUED",
   actor: ADMIN,
   tenantId: T,
+  mayEdit: true,
   dto: {},
   due: { dueDate: null, depositDueDate: null },
   ...over,
@@ -61,8 +65,8 @@ const fakeTx = (over: { requests?: any[]; credits?: number; returns?: number } =
   buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue(over.requests ?? []) },
   creditNote: { count: jest.fn().mockResolvedValue(over.credits ?? 0) },
   returnItem: { count: jest.fn().mockResolvedValue(over.returns ?? 0) },
-  // IF-2a: the switch, read only for a PAID/PARTIAL invoice or a confirmed payment or credit; off (no row) here
-  systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
+  // IF-2a: the switch, read only for a PAID/PARTIAL invoice or a confirmed payment or credit; stored "false" (opted out) here, since no row now means on
+  systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "false" }) },
   order: { findUnique: jest.fn() },
 });
 const bodyOf = async (p: Promise<unknown>) => {
@@ -78,14 +82,14 @@ beforeEach(() => jest.clearAllMocks());
 
 describe("editModeOf: decided before the transaction", () => {
   it("a DRAFT is DRAFT for anyone (today's rule)", () => {
-    expect(editModeOf({ status: InvoiceStatus.DRAFT }, OPERATOR, T)).toBe("DRAFT");
-    expect(editModeOf({ status: InvoiceStatus.DRAFT }, undefined, null)).toBe("DRAFT");
+    expect(editModeOf({ status: InvoiceStatus.DRAFT }, mayEdit(OPERATOR, T))).toBe("DRAFT");
+    expect(editModeOf({ status: InvoiceStatus.DRAFT }, mayEdit(undefined, null))).toBe("DRAFT");
   });
 
   it.each([InvoiceStatus.SENT, InvoiceStatus.VIEWED, InvoiceStatus.OVERDUE])(
     "an admin of the tenant editing a standalone %s invoice is ISSUED",
     (status) => {
-      expect(editModeOf({ status }, ADMIN, T)).toBe("ISSUED");
+      expect(editModeOf({ status }, mayEdit(ADMIN, T))).toBe("ISSUED");
     },
   );
 
@@ -99,14 +103,14 @@ describe("editModeOf: decided before the transaction", () => {
     ["an admin on a PAID invoice", ADMIN, T, InvoiceStatus.PAID, "PAID"],
     ["an admin on a PARTIAL invoice", ADMIN, T, InvoiceStatus.PARTIAL, "PAID"],
   ])("%s is refused 409 INVOICE_EDIT_REFUSED / %s", async (_n, actor, tenant, status, reason) => {
-    const body = await modeBody(() => editModeOf({ status }, actor, tenant));
+    const body = await modeBody(() => editModeOf({ status }, mayEdit(actor, tenant)));
     expect(body).toMatchObject({ code: "INVOICE_EDIT_REFUSED", reason });
     expect(typeof body.message).toBe("string");
   });
 
   it("an order-linked issued invoice is refused ORDER_LINKED and names the order", async () => {
     const body = await modeBody(() =>
-      editModeOf({ status: InvoiceStatus.SENT, orderId: "o1" }, ADMIN, T),
+      editModeOf({ status: InvoiceStatus.SENT, orderId: "o1" }, mayEdit(ADMIN, T)),
     );
     expect(body).toMatchObject({
       code: "INVOICE_EDIT_REFUSED",
@@ -251,7 +255,9 @@ describe("assertEditableUnderLock: money gates only for a money edit", () => {
   it("an operator never reaches the loader (NOT_ADMIN first)", async () => {
     const tx = fakeTx();
     const body = await bodyOf(
-      assertEditableUnderLock(tx, lockedOf(), ctx({ actor: OPERATOR }), { money: false }),
+      assertEditableUnderLock(tx, lockedOf(), ctx({ actor: OPERATOR, mayEdit: false }), {
+        money: false,
+      }),
     );
     expect(body).toMatchObject({ reason: "NOT_ADMIN" });
     expect(tx.buyerPaymentRequest.findMany).not.toHaveBeenCalled();

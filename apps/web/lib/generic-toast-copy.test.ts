@@ -7,6 +7,8 @@ import {
   INVOICE_TAX_STATE_STALE_COPY,
 } from "@routeflow/types";
 import { INVOICE_NOT_PAYABLE_COPY } from "@routeflow/types/payment-refusal-copy";
+import { UPDATE_FROM_ORDER_REFUSAL_VALUES } from "@routeflow/types";
+import { UFO_REASON_COPY, updateFromOrderCopy } from "./update-from-order-copy";
 import { PROMOTIONS_OFF_COPY, codedToastCopy, genericToastCopy } from "./generic-toast-copy";
 
 /**
@@ -227,6 +229,16 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(copy).not.toMatch(/[–—]/);
   });
 
+  it("PAYMENT_BOUNCED_FINAL (W-1473 C6: a bounced check is final) is one fixed plain sentence", () => {
+    const copy = genericToastCopy(
+      err(409, { code: API_ERROR_CODES.PAYMENT_BOUNCED_FINAL, message: "raw server text" }),
+    );
+    expect(copy).toBe(
+      "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
+    );
+    expect(copy).not.toMatch(/[–—]/);
+  });
+
   it("PAYMENT_TERMS_CHANGED (row 542c: the banner's terms no longer hold) is one fixed plain sentence", () => {
     const copy = genericToastCopy(
       err(409, { code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED, message: "raw server text" }),
@@ -288,15 +300,38 @@ describe("genericToastCopy: codes users rely on", () => {
     );
   });
 
-  it("ORDER_INVOICES_NEED_REVIEW (SA-687) shows the fixed review copy, never the server message", () => {
-    expect(
-      genericToastCopy(
-        err(409, { code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, message: "raw server text" }),
-      ),
-    ).toBe(
-      "This order's invoices don't match its lines. Add the remaining items to the draft, or void and re-split, before billing more.",
+  it("ORDER_INVOICES_NEED_REVIEW (SA-687, B1659 A-21) shows the fixed review copy, never the server message", () => {
+    const copy = genericToastCopy(
+      err(409, { code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, message: "raw server text" }),
     );
+    expect(copy).toBe(
+      "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
+    );
+    // B1659: the old S-23 copy sent people to a dead end; the way out is "Update from order" on the invoice.
+    expect(copy).not.toMatch(/void and re-split/i);
   });
+
+  // lens-1636 W-1: the refusal's next step decides the words; the server's text is never shown (B980).
+  it.each([
+    [
+      "CHANGE_INVOICE",
+      "This order's invoices can't be updated from the order. Make the change on the invoice itself.",
+    ],
+    [
+      "UPDATE_FROM_ORDER",
+      "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
+    ],
+    [
+      undefined,
+      "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
+    ],
+  ])(
+    "ORDER_INVOICES_NEED_REVIEW with nextStep %s words the step that exists",
+    (nextStep, words) => {
+      const body = { code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, message: "raw server text" };
+      expect(genericToastCopy(err(409, nextStep ? { ...body, nextStep } : body))).toBe(words);
+    },
+  );
 
   it("the duplicate-email sentence maps to the fixed copy", () => {
     expect(genericToastCopy(err(409, { message: "Email or username already taken" }))).toBe(
@@ -604,6 +639,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["OVERDUE_FILTER_TOO_BROAD", /Too many invoices are overdue.*customer/],
       ["REMINDER_NO_BALANCE_DUE", /no balance due.*nothing to remind/],
       ["REMINDER_NOT_ISSUED", /issued and is still unpaid/],
+      ["REMINDER_OPENING_INVOICE", /Opening balances imported from your old system.*reminders/],
     ])("%s", (c, re) => {
       const copy = genericToastCopy(code(c));
       expect(copy).toMatch(re);
@@ -1169,5 +1205,71 @@ describe("genericToastCopy: CHECKOUT_PAYMENT_IN_PROGRESS is unchanged (SA-1547 P
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.CHECKOUT_PAYMENT_IN_PROGRESS }))).toBe(
       NEUTRAL_409,
     );
+  });
+});
+
+describe("genericToastCopy: W-1477 S2b purchase-order cancel refusals", () => {
+  const refusal = (message: string) =>
+    Object.assign(new Error("Request failed"), { response: { status: 400, data: { message } } });
+  const FALLBACK = "Couldn't cancel the purchase order. Refresh and try again.";
+
+  it("keeps SA-C's two fixed cancel sentences word for word", () => {
+    for (const s of [
+      "This purchase order is already cancelled.",
+      "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("names the linked bill that blocks the cancel", () => {
+    const s = "Supplier bill VB-0042 is linked to this purchase order. Void the bill first.";
+    expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("an unknown or injected sentence never reaches the toast; the surface fallback does", () => {
+    for (const s of [
+      "Supplier bill <img src=x> is linked to this purchase order. Void the bill first.",
+      "some other server text",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(FALLBACK);
+  });
+});
+
+describe("genericToastCopy: B1659 C2-8 every refusal reason has its own sentence", () => {
+  it.each(UPDATE_FROM_ORDER_REFUSAL_VALUES)("NOT_ALLOWED reason %s", (reason) => {
+    const copy = genericToastCopy(err(409, { code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason }));
+    expect(copy).toBe(UFO_REASON_COPY[reason]);
+    // each reason reads differently, so none falls through to another's words
+    const others = UPDATE_FROM_ORDER_REFUSAL_VALUES.filter((r) => r !== reason);
+    for (const o of others) expect(UFO_REASON_COPY[o]).not.toBe(copy);
+  });
+});
+
+describe("genericToastCopy: B1659 C2-8 Update from order codes", () => {
+  it.each([
+    [{ code: "UPDATE_FROM_ORDER_STALE" }, "This invoice or order changed. Check the lines again."],
+    [
+      { code: "UPDATE_FROM_ORDER_CHOICE_MISSING", keys: ["order:oi-1"] },
+      "Choose for every line first, then update the invoice.",
+    ],
+    [
+      { code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "PAYMENT" },
+      "A payment is recorded on this invoice, so it can't be updated from the order. Open the payment, void or move it, then update the invoice again.",
+    ],
+    [
+      { code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "CITED" },
+      "A credit memo or return names a line on this invoice, so it can't be updated from the order.",
+    ],
+  ])("%j has its own sentence, never the generic 409", (data, copy) => {
+    expect(genericToastCopy(err(409, data))).toBe(copy);
+  });
+
+  // R-1544 note 6: a refusal reason a newer server adds must not read as "already sent".
+  it("an unknown update-from-order refusal reason reads neutrally, never as already sent", () => {
+    const words = updateFromOrderCopy(
+      API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED,
+      "SOME_NEW_REASON",
+    );
+    expect(words).toBe("This invoice can't be updated from the order right now.");
   });
 });

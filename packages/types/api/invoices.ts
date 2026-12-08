@@ -82,6 +82,7 @@ export type InvoiceEditAction = (typeof INVOICE_EDIT_ACTION_VALUES)[number];
 export const INVOICE_EDIT_BLOCK_REASONS = [
   "ORDER_LINKED",
   "PART_OF_ORDER",
+  "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
   "PAYING_CASH",
   "PAYING_ONLINE",
@@ -114,6 +115,10 @@ export interface InvoiceEditFields {
    * DRAFT, an order-linked invoice, or when the stored tax already reproduces. One source for both screens.
    */
   restampRate: number | null;
+  /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
+  issuedEditOn?: boolean;
+  /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
+  voidSaleOffered?: boolean;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -140,4 +145,194 @@ export interface AcceptLineTotal {
   /** The tax half of the same dialog; optional (omitted: the echo confirms only a save whose tax does not move). */
   storedTax?: number;
   newTax?: number;
+}
+
+/**
+ * IF-2p (invoice-first PR 18): the read-only "What changes" answer for an edit body, before anything is written. Figures
+ * are the save's own (the same planner), so a save of the same body matches them to the cent; the save still recomputes
+ * under its locks (a payment between the two moves only the save). `route` is how the change is carried:
+ * `in_place` (the invoice itself), `through_order` (an order-linked invoice: the order's line edit), `credit_note` (the new
+ * total is below what was paid: `excess`), `dated_note` (a line's sale sits in a filed, locked period: `periodKey`).
+ * `stockEffect` lists each product's quantity change; a billing correction never moves stock by itself, so every row is
+ * `applied: false`. Figures are null on `through_order` (the order edit states its own).
+ */
+export const INVOICE_EDIT_ROUTE_VALUES = [
+  "in_place",
+  "through_order",
+  "credit_note",
+  "dated_note",
+] as const;
+export type InvoiceEditRoute = (typeof INVOICE_EDIT_ROUTE_VALUES)[number];
+
+export interface InvoiceEditPreview {
+  route: InvoiceEditRoute;
+  orderId: string | null;
+  periodKey: string | null;
+  /** Who owns stock for this document: the order behind it, or nobody (an order-less invoice). */
+  stockOwner: "order" | "none";
+  statusBefore: string;
+  statusAfter: string | null;
+  totalBefore: number;
+  totalAfter: number | null;
+  subtotalAfter: number | null;
+  taxBefore: number;
+  taxAfter: number | null;
+  /** taxAfter minus taxBefore, at the invoice's stored rates. */
+  taxDifference: number | null;
+  /** Confirmed payments (and applied credit) on the invoice now. */
+  paid: number;
+  balanceAfter: number | null;
+  /** How far the new total falls below what was paid (0 when it does not). */
+  excess: number;
+  /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
+  resyncs: { commission: boolean; ledger: boolean };
+  /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
+  stockEffect: Array<{
+    productId: string | null;
+    description: string;
+    qtyBefore: number;
+    qtyAfter: number;
+    change: number;
+    applied: false;
+  }>;
+  /**
+   * W-1722 (IF-2f): set only on route `credit_note` (an invoice with no order). DISPLAY rows for the credit memo's text, not
+   * memo lines: the memo is an amount (`excess`). One row per stored line the edit cuts or removes. `qty` is the cut in the
+   * stored line's own unit (pieces on a line stored with a box split, boxes on a boxed line stored without one);
+   * `boxes` / `pieces` split that cut by `unitsPerBox` and are null for a line with no stored split. Empty on a price-only
+   * or line-discount cut (excess still > 0).
+   */
+  reductionLines?: Array<{
+    sourceLineId: string;
+    productId: string | null;
+    description: string;
+    qty: number;
+    boxes: number | null;
+    pieces: number | null;
+    unitsPerBox: number | null;
+  }>;
+  /**
+   * IF-1S.4 PR 4a: set only for an invoice-led sale edit (the order-linked route). The dry run of the order edit is rolled
+   * back, once per answer to a shipped cut. The figures and `route` above are the KEPT answer's (the preselected one);
+   * `saleEdit.byAnswer` holds each answer's own result, and `route` is `in_place` for an answer only when it passes.
+   */
+  saleEdit?: InvoiceSaleEditPreview;
+}
+
+/** What happened to a shipped line the edit cuts or removes (the DTO's `shippedLines[].answer`). */
+export const SHIPPED_LINE_ANSWER_VALUES = ["KEPT", "CAME_BACK"] as const;
+export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number];
+
+/** IF-1S.5: the body of `POST /invoices/:id/void-sale` (the API's `VoidSaleDto`). An `Idempotency-Key` header is optional. */
+export interface VoidSaleRequest {
+  reason?: string;
+  shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+}
+
+/** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
+export interface ShippedCut {
+  orderItemId: string;
+  description: string;
+  /** Pieces already out on the truck (the order line's delivered figure). */
+  delivered: number;
+  qtyBefore: number;
+  qtyAfter: number;
+}
+
+/**
+ * One answer's own result. `in_place` only when this answer passes; a refusal the save would give (for example
+ * `ORDER_EDIT_WOULD_OVERPAY`) is `wouldRefuse` with `through_order` and null figures. A transient answer (a lock or busy
+ * error, a save that landed in between) is `retryable` with no refusal: ask again, never show it as a refusal.
+ */
+export interface SaleEditAnswerPreview {
+  route: InvoiceEditRoute;
+  wouldRefuse: string | null;
+  retryable: boolean;
+  statusAfter: string | null;
+  totalAfter: number | null;
+  subtotalAfter: number | null;
+  taxAfter: number | null;
+  /** taxAfter minus the invoice's tax now, rounded by the server (this answer's own). */
+  taxDifference: number | null;
+  balanceAfter: number | null;
+  /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
+  stock: Array<{ productId: string; pieces: number }>;
+}
+
+export interface InvoiceSaleEditPreview {
+  shippedCuts: ShippedCut[];
+  /** Both answers always present; identical when no shipped line is cut. */
+  byAnswer: Record<ShippedLineAnswerValue, SaleEditAnswerPreview>;
+}
+
+// ─── Invoice revisions (IF-2b) ─────────────────────────────────────────────
+//
+// `GET /invoices/:id/revisions`: the invoice's `invoice.revised` audit rows, oldest first. The audit row IS the revision
+// record (no model); `number` is derived from the order of the rows (1, 2, 3...), never stored.
+
+/** One line as a revision saw it. */
+export interface InvoiceRevisionLine {
+  id: string;
+  productId: string | null;
+  /** The line's description, null when empty; the line's name when it has no product. */
+  description: string | null;
+  notes: string | null;
+  qty: number;
+  boxes: number | null;
+  pieces: number | null;
+  unitPrice: number;
+  /** The line's own discount (money). */
+  discount: number;
+  subtotal: number;
+}
+
+/** The invoice's values on one side of a revision. Header fields are values, never a "changed" flag. */
+export interface InvoiceRevisionFigures {
+  lines: InvoiceRevisionLine[];
+  discount: number;
+  shippingFee: number;
+  taxAmount: number;
+  total: number;
+  dueDate: string | null;
+  /** Confirmed payments (the status basis); null when the writer did not read them. */
+  paid: number | null;
+  paymentTermsLabel: string | null;
+  terms: string | null;
+  referenceNumber: string | null;
+  subject: string | null;
+  notes: string | null;
+}
+
+export type InvoiceRevisionSource =
+  /** An admin's in-place edit of an issued invoice (`auditInvoiceRevised`). */
+  | "invoice-edit"
+  /** An order edit restated the invoice (`auditRestatement`); also every row written before `source` existed. */
+  | "order-edit"
+  /** An admin's line edit of an issued invoice, corrected through the sale (`SaleRevision.auditExtra`). */
+  | "sale-edit";
+
+export interface InvoiceRevisionEntry {
+  /** 1 for the oldest; derived from row order, never stored. */
+  number: number;
+  at: string;
+  /** The user who saved the edit (null for a system writer). */
+  byUserId: string | null;
+  /** IF-2.13: the editor's name from one tenant-scoped read; null for a removed user or another tenant's id. */
+  byName?: string | null;
+  /** IF-2.13: true when the edit was made under a support session (the support user is never named). */
+  bySupport?: boolean;
+  /** The support user, when the edit was made under a support session. */
+  impersonatedBy: string | null;
+  source: InvoiceRevisionSource;
+  /** The editor's optional reason (sale edit or in-place edit); null when none was given and for older rows. */
+  reason: string | null;
+  fromStatus: string | null;
+  toStatus: string | null;
+  totalBefore: number;
+  totalAfter: number;
+  /** False for a figure-free save (notes, dates and header only); `revisionCount` counts the true ones. */
+  moneyEdit: boolean;
+  /** Null on a row written before IF-2b by the order-edit writer (totals only). */
+  before: InvoiceRevisionFigures | null;
+  after: InvoiceRevisionFigures | null;
 }

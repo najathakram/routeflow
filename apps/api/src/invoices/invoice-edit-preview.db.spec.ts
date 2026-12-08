@@ -1,0 +1,408 @@
+jest.mock("./invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({
+    getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
+  })),
+}));
+jest.mock("../storage/compress.util", () => ({
+  compressDocument: jest.fn(),
+}));
+
+import { describeDb } from "../common/testing/db-spec";
+import {
+  issuedEditDbHarness,
+  type IssuedEditDbContext,
+  type IssuedEditSeed as S,
+  type LineSeed,
+} from "./testing/issued-edit-db-harness";
+import { previewInvoiceEdit } from "./invoice-edit-preview";
+
+/**
+ * IF-2p (invoice-first PR 18): the read-only "What changes" preview. World: IF-2a's (order-less, untaxed, one line of 10
+ * at 10.00 = 100.00, the switch on, a tenant admin sending the token). The preview writes nothing and its figures are the
+ * save's own.
+ */
+describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (PR 18)", () => {
+  const h = issuedEditDbHarness("if2p", "invoice-edit-preview.db.spec.ts");
+  const { seed, run, token, screen, save, snapshot } = h;
+  const RUN_SUFFIX = h.runSuffix;
+  let prisma: IssuedEditDbContext["prisma"];
+  beforeAll(() => {
+    ({ prisma } = h.ctx);
+  });
+
+  const TEN: LineSeed = { qty: 10, unitPrice: 10, subtotal: 100 };
+  const SWITCH = "invoices.correctIssued";
+  const entitlements = { hasFlag: async () => false } as never;
+
+  const pay = (s: S, amount: number) =>
+    prisma.invoicePayment.create({
+      data: { invoiceId: s.inv.id, amount, method: "CASH", status: "PAID", tenantId: s.tenantId },
+    });
+  const paidInvoice = async (
+    label: string,
+    o: { status?: "PAID" | "PARTIAL"; paid?: number; withOrder?: boolean } = {},
+  ) => {
+    const s = await seed(label, {
+      status: o.status ?? "PAID",
+      lines: [TEN],
+      withOrder: o.withOrder,
+    });
+    await pay(s, o.paid ?? 100);
+    await prisma.systemConfig.create({
+      data: { tenantId: s.tenantId, key: SWITCH, value: "true" },
+    });
+    return s;
+  };
+  const preview = (s: S, dto: Record<string, unknown>) =>
+    run(s.tenantId, async () =>
+      previewInvoiceEdit(
+        { prisma, entitlements },
+        s.inv.id,
+        { expectedUpdatedAt: await token(s.inv.id), ...dto } as never,
+        s.actor("TENANT_ADMIN"),
+      ),
+    ) as Promise<any>;
+  const counts = async (s: S) => ({
+    audit: await prisma.auditLog.count({ where: { tenantId: s.tenantId } }),
+    ledger: await prisma.regulatedSalesLedger.count({ where: { tenantId: s.tenantId } }),
+    accruals: await prisma.commissionAccrual.count({ where: { tenantId: s.tenantId } }),
+    adjustments: await prisma.commissionAdjustment.count({ where: { tenantId: s.tenantId } }),
+  });
+  const balance = (inv: any) =>
+    Math.round(
+      (Number(inv.total) -
+        inv.payments
+          .filter((p: any) => p.status === "PAID")
+          .reduce((a: number, p: any) => a + Number(p.amount), 0)) *
+        100,
+    ) / 100;
+  const read = (s: S) =>
+    prisma.invoice.findUnique({ where: { id: s.inv.id }, include: { payments: true } });
+  /** The seeded line's sale sits in a filed (LOCKED) month, 2031-02. */
+  const fileMonth = async (s: S) => {
+    const cat = await prisma.trackedCategory.create({
+      data: { tenantId: s.tenantId, name: `tracked if2p ${s.tenantId} ${RUN_SUFFIX}` },
+    });
+    await prisma.invoiceItem.update({
+      where: { id: s.rows[0].id },
+      data: { trackedCategoryId: cat.id },
+    });
+    await prisma.regulatedSalesLedger.create({
+      data: {
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+        entryType: "SALE",
+        invoiceId: s.inv.id,
+        invoiceItemId: s.rows[0].id,
+        qty: 10,
+        netSales: 100,
+        soldAt: new Date("2031-02-10T12:00:00Z"),
+        periodBucket: "2031-02",
+      },
+    });
+    await prisma.regulatedFiling.create({
+      data: {
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+        reportTemplate: "GENERIC",
+        periodKey: "2031-02",
+        periodStart: new Date("2031-02-01T00:00:00Z"),
+        periodEnd: new Date("2031-03-01T00:00:00Z"),
+        status: "LOCKED",
+        rows: [],
+        lockedAt: new Date("2031-03-02T00:00:00Z"),
+      },
+    });
+  };
+  /** A call's answer as a client sees it: the refusal's status, code and words, or ok. */
+  const answerOf = (p: Promise<unknown>) =>
+    p.then(
+      () => ({ ok: true }),
+      (e: any) => ({
+        status: e?.getStatus?.() ?? e?.status,
+        code: e?.getResponse?.()?.code ?? null,
+        message: e?.getResponse?.()?.message ?? e?.message,
+      }),
+    );
+  /** The preview is a dry run of the save: the same body gets the save's own refusal, and the preview writes nothing. */
+  const refusedLikeTheSave = async (s: S, dto: Record<string, unknown>) => {
+    const before = { row: await snapshot(s.inv.id), ...(await counts(s)) };
+    const previewed = await answerOf(preview(s, dto));
+    expect({ row: await snapshot(s.inv.id), ...(await counts(s)) }).toEqual(before);
+    const saved = await answerOf(save(s, dto));
+    expect(saved).not.toEqual({ ok: true }); // control: the save refuses this body
+    expect(previewed).toEqual(saved);
+    return saved;
+  };
+
+  it("preview of V4: 100.00 to 130.00, paid 100.00, balance 30.00, PARTIAL, in place, nothing written", async () => {
+    const s = await paidInvoice("v4");
+    const before = { row: await snapshot(s.inv.id), ...(await counts(s)) };
+    const p = await preview(s, { items: screen(s, { qty: 13 }) });
+    expect(p).toMatchObject({
+      route: "in_place",
+      orderId: null,
+      stockOwner: "none",
+      statusBefore: "PAID",
+      statusAfter: "PARTIAL",
+      totalBefore: 100,
+      totalAfter: 130,
+      paid: 100,
+      balanceAfter: 30,
+      taxDifference: 0,
+      excess: 0,
+    });
+    expect(p.stockEffect).toEqual([
+      {
+        productId: s.product.id,
+        description: "widget 0",
+        qtyBefore: 10,
+        qtyAfter: 13,
+        change: 3,
+        applied: false,
+      },
+    ]);
+    // updatedAt, the line rows, audit, ledger and commission rows: all unchanged
+    expect({ row: await snapshot(s.inv.id), ...(await counts(s)) }).toEqual(before);
+  });
+
+  it("preview equals save: every figure of the same body matches the save to the cent", async () => {
+    const s = await paidInvoice("equal", { status: "PARTIAL", paid: 60 });
+    const body = {
+      items: screen(s, { qty: 13, unitPrice: 10.37 }),
+      discount: 4.5,
+      shippingFee: 7.25,
+    };
+    const p = await preview(s, body);
+    await save(s, body);
+    const after = (await read(s))!;
+    expect({
+      subtotal: p.subtotalAfter,
+      tax: p.taxAfter,
+      total: p.totalAfter,
+      status: p.statusAfter,
+      balance: p.balanceAfter,
+    }).toEqual({
+      subtotal: Number(after.subtotal),
+      tax: Number(after.taxAmount),
+      total: Number(after.total),
+      status: after.status,
+      balance: balance(after),
+    });
+  });
+
+  it("preview of PAID 100.00 cut to 80.00: 200 with route credit note and excess 20.00, never a 409", async () => {
+    const s = await paidInvoice("cut");
+    const p = await preview(s, { items: screen(s, { qty: 8 }) });
+    expect(p).toMatchObject({ route: "credit_note", totalAfter: 80, paid: 100, excess: 20 });
+  });
+
+  it("W-1722: a cut below the paid amount lists the line cut: its own line id and the quantity removed", async () => {
+    const s = await paidInvoice("redlines");
+    const p = await preview(s, { items: screen(s, { qty: 8 }) });
+    expect(p.route).toBe("credit_note");
+    expect(p.excess).toBe(20);
+    expect(p.reductionLines).toEqual([
+      {
+        sourceLineId: s.rows[0].id,
+        productId: s.product.id,
+        description: "widget 0",
+        qty: 2,
+        boxes: null,
+        pieces: null,
+        unitsPerBox: null,
+      },
+    ]);
+  });
+
+  it("W-1722: an invoice discount (LEGACY mode today) does not change the quantities listed", async () => {
+    const s = await paidInvoice("redlines-disc");
+    const disc = await preview(s, { items: screen(s, { qty: 8 }), discount: 5 });
+    expect(disc.route).toBe("credit_note");
+    expect(disc.reductionLines).toEqual([expect.objectContaining({ qty: 2 })]);
+  });
+
+  it("W-1722: a price-only cut below paid is credit_note with excess > 0 and no rows", async () => {
+    const s = await paidInvoice("redlines-price");
+    const p = await preview(s, { items: screen(s, { unitPrice: 8 }) });
+    expect(p).toMatchObject({ route: "credit_note", excess: 20 });
+    expect(p.reductionLines).toEqual([]);
+  });
+
+  it("W-1722: a line-discount cut below paid is credit_note with excess > 0 and no rows", async () => {
+    const s = await paidInvoice("redlines-linedisc");
+    const p = await preview(s, { items: screen(s, { discount: 25 }) });
+    expect(p).toMatchObject({ route: "credit_note", excess: 25 });
+    expect(p.reductionLines).toEqual([]);
+  });
+
+  it("W-1722: no reductionLines on an in-place edit", async () => {
+    const s = await paidInvoice("redlines-none");
+    const p = await preview(s, { items: screen(s, { qty: 13 }) });
+    expect(p.route).toBe("in_place");
+    expect(p.reductionLines).toBeUndefined();
+  });
+
+  it("a payment of 30.00 lands between preview and save: the save recomputes, PAID with balance 0.00", async () => {
+    const s = await paidInvoice("race");
+    const body = { items: screen(s, { qty: 13 }) };
+    const p = await preview(s, body);
+    expect(p).toMatchObject({ statusAfter: "PARTIAL", balanceAfter: 30 });
+    await pay(s, 30);
+    await save(s, body);
+    const after = (await read(s))!;
+    expect(after.status).toBe("PAID");
+    expect(balance(after)).toBe(0);
+  });
+
+  it("filed month: route dated note with the period", async () => {
+    const s = await paidInvoice("filed");
+    await fileMonth(s);
+    const before = { row: await snapshot(s.inv.id), ...(await counts(s)) };
+    const p = await preview(s, { items: screen(s, { qty: 13 }) });
+    expect(p).toMatchObject({ route: "dated_note", periodKey: "2031-02" });
+    expect({ row: await snapshot(s.inv.id), ...(await counts(s)) }).toEqual(before);
+  });
+
+  it("order-linked invoice: route through the order, with the order id and stock owner order", async () => {
+    const s = await paidInvoice("order", { status: "PARTIAL", paid: 40, withOrder: true });
+    const p = await preview(s, { items: screen(s, { qty: 13 }) });
+    expect(p).toMatchObject({
+      route: "through_order",
+      orderId: s.orderId,
+      stockOwner: "order",
+      totalAfter: null,
+    });
+  });
+
+  describe("a DRAFT is never figure-free: the save takes that shortcut only for an issued invoice", () => {
+    it("a DRAFT whose stored tax its lines do not explain, sent back unchanged: the save's recomputed figures, never 'no change'", async () => {
+      const s = await seed("dstale", {
+        status: "DRAFT",
+        lines: [TEN],
+        header: { taxAmount: 7, total: 107 },
+      });
+      const p = await preview(s, { items: screen(s) });
+      const u: any = await save(s, { items: screen(s) });
+      expect({ total: p.totalAfter, tax: p.taxAfter }).toEqual({
+        total: Number(u.total),
+        tax: Number(u.taxAmount),
+      });
+    });
+
+    it("a DRAFT whose line sits in a filed month, sent back unchanged: the save's refusal, never 'no change'", async () => {
+      const s = await seed("dfiled", { status: "DRAFT", lines: [TEN] });
+      await fileMonth(s);
+      const refused = await refusedLikeTheSave(s, { items: screen(s) });
+      expect(refused).toMatchObject({ status: 409, code: "FILED_PERIOD_LOCKED" });
+    });
+  });
+
+  describe("the save's refusals answer the preview too, from the save's own checks", () => {
+    const sent = (label: string) => seed(label, { status: "SENT", lines: [TEN] });
+
+    it("a line id sent twice: the save's 400", async () => {
+      const s = await sent("dup");
+      const [line] = screen(s);
+      const refused = await refusedLikeTheSave(s, { items: [line, { ...line, qty: 2 }] });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+
+    it("a unit line on a sent invoice: the save's 400", async () => {
+      const s = await sent("unit");
+      const refused = await refusedLikeTheSave(s, { items: screen(s, { unitLabel: "each" }) });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+
+    it("a line discount above the line: the save's negative-subtotal 400", async () => {
+      const s = await sent("neg");
+      const refused = await refusedLikeTheSave(s, { items: screen(s, { discount: 150 }) });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+
+    it("a quantity that is not a number: the save's 400", async () => {
+      const s = await sent("nan");
+      const refused = await refusedLikeTheSave(s, { items: screen(s, { qty: Number.NaN }) });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+  });
+
+  describe("who may preview: the save's own who-may-edit answer (IF-2c), asked once before any line read", () => {
+    const setPolicy = (s: S, value: "admins" | "admins-and-finance") =>
+      prisma.policyValue.create({
+        data: {
+          tenantId: s.tenantId,
+          key: "invoicing.issuedEditBy",
+          scopeType: "TENANT",
+          value,
+          reason: "IF-2p spec",
+        },
+      });
+    /** An OPERATOR of the seeded tenant holding every group (Finance included); its JWT shape. */
+    const operator = async (s: S) => {
+      const u = await prisma.user.create({
+        data: {
+          email: `${s.tenantId}-if2p-op@example.invalid`,
+          username: `${s.tenantId}-if2p-op`,
+          role: "OPERATOR" as any,
+          tenantId: s.tenantId,
+        },
+      });
+      return { sub: u.id, role: "OPERATOR", tenantId: s.tenantId } as any;
+    };
+    /** The tenant client the preview reads through, recording every model it touches. */
+    const recording = (touched: string[]) =>
+      new Proxy(prisma as any, {
+        get(target, key) {
+          if (key === "forTenant")
+            return () =>
+              new Proxy(target.forTenant(), {
+                get(db, model) {
+                  if (typeof model === "string") touched.push(model);
+                  return db[model];
+                },
+              });
+          const v = target[key];
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+    const previewAs = async (s: S, actor: unknown, touched: string[] = []) => {
+      const dto = { expectedUpdatedAt: await token(s.inv.id), items: screen(s, { qty: 12 }) };
+      return run(s.tenantId, () =>
+        previewInvoiceEdit(
+          { prisma: recording(touched), entitlements },
+          s.inv.id,
+          dto as never,
+          actor as never,
+        ),
+      ) as Promise<any>;
+    };
+
+    it("a Finance operator the setting refuses gets the save's refusal on a SENT invoice, and nothing past the invoice row is read", async () => {
+      const s = await seed("deny", { status: "SENT", lines: [TEN] });
+      await setPolicy(s, "admins");
+      const touched: string[] = [];
+      await expect(previewAs(s, await operator(s), touched)).rejects.toMatchObject({
+        status: 409,
+        response: { code: "INVOICE_EDIT_REFUSED", reason: "NOT_ADMIN" },
+      });
+      expect(touched).toContain("invoice");
+      for (const model of ["invoiceItem", "invoicePayment", "customer", "product", "category"])
+        expect(touched).not.toContain(model);
+    });
+
+    it("the same operator previews a DRAFT: 200 (a draft never asks)", async () => {
+      const s = await seed("draft", { status: "DRAFT", lines: [TEN] });
+      await setPolicy(s, "admins");
+      const p = await previewAs(s, await operator(s));
+      expect(p).toMatchObject({ route: "in_place", totalBefore: 100, totalAfter: 120 });
+    });
+
+    it("with admins-and-finance, that operator previews the SENT invoice: 200", async () => {
+      const s = await seed("allow", { status: "SENT", lines: [TEN] });
+      await setPolicy(s, "admins-and-finance");
+      const p = await previewAs(s, await operator(s));
+      expect(p).toMatchObject({ route: "in_place", totalBefore: 100, totalAfter: 120 });
+    });
+  });
+});

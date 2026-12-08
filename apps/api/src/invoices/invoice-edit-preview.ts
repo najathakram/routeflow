@@ -1,0 +1,333 @@
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { InvoiceStatus } from "@prisma/client";
+import { roundMoney } from "@routeflow/pricing";
+import type {
+  InvoiceEditPreview,
+  SaleEditAnswerPreview,
+  ShippedLineAnswerValue,
+} from "@routeflow/types";
+import type { SalePreview } from "./correction/invoice-line-to-order-edit";
+import type { EntitlementsService } from "../billing/entitlements.service";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
+import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
+import {
+  assertFiniteInvoiceInput,
+  assertInvoiceTotalsSane,
+  assertNoNegativeLineSubtotal,
+  storedInvoiceTotals,
+} from "../common/money-invariants.util";
+import { tenantTimeZone } from "../common/tenant-time-zone";
+import type { PrismaService } from "../prisma/prisma.service";
+import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
+import {
+  correctionRoute,
+  reductionLinesOf,
+  stockEffectOf,
+  stockOwnerFor,
+} from "./correction/correction-plan";
+import type { SaleEditPort } from "./correction/sale-revision";
+import type { UpdateInvoiceDto } from "./dto/update-invoice.dto";
+import { dueDateStamps } from "./invoice-due-dates";
+import {
+  assertNoUnitLineOnIssuedEdit,
+  editedItemsTotals,
+  isFigureFreeEdit,
+  planEditedLines,
+} from "./invoice-edit-figures";
+import { assertEditAuthoredPrices, loadEditCatalog } from "./invoice-edit-plan";
+import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
+import { loadOverride } from "./invoice-line-override";
+import { invoiceEditRefusal } from "./invoice-edit-policy";
+import { mayEditIssuedInvoice } from "./issued-edit-permission";
+import { statusFromPayments } from "./invoice-status";
+import { sumConfirmed } from "./payment-predicates";
+import {
+  guardItemsEditTaxState,
+  issuedRecomputeOf,
+  restampEditLines,
+  tenantPreferredRate,
+} from "./stored-tax-state";
+
+/**
+ * IF-2p (invoice-first PR 18): the read-only "What changes" step of an invoice edit, `POST /invoices/:id/edit-preview`.
+ * Runs the save's own figure steps (`invoice-edit-figures.ts`) on plain reads: no transaction, no row lock, no writer
+ * (pinned by `invoice-edit-preview.pins.spec.ts`). Advisory only: the save re-reads and re-judges everything under its
+ * locks and never trusts a preview (L-400, L-301), so a payment landing in between changes the save, not the preview.
+ * Who may preview an issued invoice is who may edit it (`mayEditIssuedInvoice`, IF-2c), with the save's own refusal; the
+ * status rules stay the save's call, so a cut below what was paid answers 200 with the credit-note route and the excess,
+ * never the save's 409.
+ */
+export async function previewInvoiceEdit(
+  deps: { prisma: PrismaService; entitlements?: EntitlementsService; saleEditor?: SaleEditPort },
+  id: string,
+  dto: UpdateInvoiceDto,
+  actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
+): Promise<InvoiceEditPreview> {
+  const items = dto.items;
+  if (!items?.length)
+    throw new BadRequestException("Send the invoice's lines to see what the edit changes.");
+  // The save's refusals, from the save's own checks and in its order: the preview is a dry run of the save, so the same
+  // body gets the same answer (only the save's below-paid 409 becomes the credit-note route, by design).
+  assertFiniteInvoiceInput(dto); // N4
+  assertNoDuplicateLineIds(items, { keys: ["id"] }); // F3
+  const db: any = deps.prisma.forTenant();
+  const tenantId = deps.prisma.getTenantId() as string;
+  const invoice = await db.invoice.findUnique({ where: { id }, include: DISCOUNT_SOURCE_SELECT });
+  if (!invoice) throw new NotFoundException("Invoice not found");
+  assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
+  // IF-2c: the preview states edit consequences (the filed period, the ledger resync, credit and stock), so it answers
+  // only a caller the save would let edit this issued invoice, asked once before any line, payment or catalog read. The
+  // refusal is the save's own (editModeOf). A DRAFT never asks; the status rules stay the save's (a cut below paid
+  // still answers 200 with the credit-note route).
+  if (
+    invoice.status !== InvoiceStatus.DRAFT &&
+    !(await mayEditIssuedInvoice(deps.prisma, actor as any, tenantId))
+  )
+    throw invoiceEditRefusal({
+      reason: "NOT_ADMIN",
+      ...(invoice.orderId ? { orderId: invoice.orderId, orderNumber: null } : {}),
+    });
+  const storedRows: any[] = await db.invoiceItem.findMany({ where: { invoiceId: id } });
+  const payments = await db.invoicePayment.findMany({
+    where: { invoiceId: id },
+    select: { amount: true, status: true },
+  });
+  const paid = roundMoney(sumConfirmed(payments as any));
+  const totalBefore = roundMoney(Number(invoice.total ?? 0));
+  const taxBefore = roundMoney(Number(invoice.taxAmount ?? 0));
+  const base = {
+    orderId: (invoice.orderId as string | null) ?? null,
+    stockOwner: stockOwnerFor(invoice),
+    statusBefore: String(invoice.status),
+    totalBefore,
+    taxBefore,
+    paid,
+  };
+
+  // An order-linked invoice is corrected through its order: the order editor owns its figures and its stock.
+  if (invoice.orderId) {
+    // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
+    const sale = await deps.saleEditor?.preview(invoice, dto, actor);
+    if (sale) return saleEditPreview(base, sale, storedRows, items, paid);
+    const lines = items.map((it: any) => ({
+      rowId: storedRows.some((r) => r.id === it.id) ? it.id : null,
+      productId: it.productId,
+      description: it.description,
+      qty: Number(it.qty),
+    }));
+    return {
+      ...base,
+      ...correctionRoute({ orderId: invoice.orderId, filedPeriodKey: null, paid, newTotal: null }),
+      periodKey: null,
+      statusAfter: null,
+      totalAfter: null,
+      subtotalAfter: null,
+      taxAfter: null,
+      taxDifference: null,
+      balanceAfter: null,
+      resyncs: { commission: false, ledger: false },
+      stockEffect: stockEffectOf(storedRows, lines),
+    };
+  }
+
+  // B297 PR5 (D4a), the save's DRAFT rule: a line edit of a draft whose regulated sale sits in a filed month is refused
+  // outright (an issued edit instead takes the dated-note route below).
+  if (invoice.status === InvoiceStatus.DRAFT)
+    await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: id });
+  await assertRefsInTenant(deps.prisma, { productIds: items.map((it: any) => it.productId) }); // 681 (R5-5)
+  const customer = await db.customer.findFirst({
+    where: { id: invoice.customerId },
+    select: { isTaxExempt: true },
+  });
+  const isTaxExempt = !!customer?.isTaxExempt;
+  const recompute = await issuedRecomputeOf(db, invoice, storedRows, isTaxExempt);
+  const { productMap, categoryMap, unitsByProduct } = await loadEditCatalog(db, items, {
+    isStaff: true,
+    prisma: deps.prisma,
+    entitlements: deps.entitlements,
+  } as any);
+  const override = await loadOverride(
+    deps.prisma,
+    { ...invoice, items },
+    unitsByProduct,
+    actor,
+    "request",
+    deps.entitlements,
+  );
+  const { matches, editLines } = await planEditedLines({
+    readDb: db,
+    items,
+    storedRows,
+    restampRate: recompute?.restampRate,
+    productMap,
+    categoryMap,
+    unitsByProduct,
+    override,
+    warn: () => undefined,
+    // The save's beforeBuild refusals (its carrier check needs an order, and an order-linked invoice answered above).
+    beforeBuild: (m) => {
+      assertEditAuthoredPrices(items, m, override); // SA-1034 rule 4
+      assertNsfLinesUntaxed(
+        items,
+        m.map((x) => x.row),
+      ); // #2656
+    },
+  });
+  // The save takes the figure-free shortcut only for an issued invoice (writeIfFigureFree); a DRAFT always runs its tax
+  // guard and totals.
+  const figureFree =
+    invoice.status !== InvoiceStatus.DRAFT && isFigureFreeEdit(editLines, storedRows, invoice, dto);
+  let figures = {
+    subtotal: roundMoney(Number(invoice.subtotal ?? 0)),
+    tax: taxBefore,
+    total: totalBefore,
+  };
+  if (!figureFree) {
+    // The save's tax step, then its totals (one body, invoice-edit-figures.ts).
+    if (invoice.status === "DRAFT")
+      guardItemsEditTaxState({
+        locked: {
+          invoice,
+          storedRows,
+          isTaxExempt,
+          orderInvoiceCount: null,
+          preferredRate: await tenantPreferredRate(db),
+        },
+        items,
+        matches,
+        editLines,
+      });
+    else restampEditLines(editLines, storedRows, recompute?.restampRate);
+    // B1026: the save's discount-exceeds-line guard over the lines the edit writes (changed or new)
+    assertNoNegativeLineSubtotal(editLines.filter((l) => !l.untouched).map((l) => l.data as any));
+    const t = editedItemsTotals(
+      editLines.map((l) => l.data),
+      invoice,
+      dto,
+      isTaxExempt,
+    );
+    // B1030 / SA-651: not worse than stored
+    assertInvoiceTotalsSane(
+      { discount: t.discount, subtotal: t.subtotal, total: t.total },
+      storedInvoiceTotals(invoice),
+    );
+    figures = { subtotal: t.subtotal, tax: t.tax, total: t.total };
+  }
+  const filedPeriodKey = figureFree ? null : await lockedPeriodOf(db, tenantId, id);
+  const zone = await tenantTimeZone(
+    { tenantConfig: db.tenantConfig, getTenantId: () => tenantId } as any,
+    { tenantId },
+  );
+  const dueDate = dueDateStamps(dto).dueDate ?? invoice.dueDate ?? null;
+  const route = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
+  const regulated = (r: any) => !!r?.trackedCategoryId;
+  const moved = editLines.filter((l) => !l.untouched);
+  const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
+  const stockLines = editLines.map((l) => ({
+    rowId: l.rowId,
+    productId: (l.data as any).productId,
+    description: (l.data as any).description,
+    qty: Number((l.data as any).qty),
+  }));
+  const stockEffect = stockEffectOf(storedRows, stockLines);
+  return {
+    ...base,
+    ...route,
+    periodKey: filedPeriodKey,
+    statusAfter: statusFromPayments(paid, figures.total, dueDate, invoice.status, zone, "NOT_PAID"),
+    totalAfter: figures.total,
+    subtotalAfter: figures.subtotal,
+    taxAfter: figures.tax,
+    taxDifference: roundMoney(figures.tax - taxBefore),
+    balanceAfter: Math.max(0, roundMoney(figures.total - paid)),
+    resyncs: {
+      commission: route.route === "in_place" && roundMoney(figures.total - totalBefore) !== 0,
+      ledger:
+        route.route === "in_place" &&
+        !figureFree &&
+        (moved.some(
+          (l) => regulated(l.data) || regulated(storedRows.find((r) => r.id === l.rowId)),
+        ) ||
+          storedRows.some((r) => !keptIds.has(r.id) && regulated(r))),
+    },
+    stockEffect,
+    ...(route.route === "credit_note"
+      ? { reductionLines: reductionLinesOf(storedRows, stockLines) }
+      : {}),
+  };
+}
+
+/**
+ * The order-linked answer of an invoice-led sale edit: each answer's dry-run figures or the refusal the save would
+ * answer (`in_place` only when that answer passes). The top-level figures are the KEPT answer's (the preselected one).
+ */
+function saleEditPreview(
+  base: Pick<
+    InvoiceEditPreview,
+    "orderId" | "stockOwner" | "statusBefore" | "totalBefore" | "taxBefore" | "paid"
+  >,
+  sale: NonNullable<Awaited<ReturnType<SaleEditPort["preview"]>>>,
+  storedRows: any[],
+  items: any[],
+  paid: number,
+): InvoiceEditPreview {
+  const lines = items.map((it) => ({
+    rowId: storedRows.some((r) => r.id === it.id) ? (it.id as string) : null,
+    productId: it.productId,
+    description: it.description,
+    qty: Number(it.qty),
+  }));
+  const answer = (r: SalePreview["byAnswer"][ShippedLineAnswerValue]): SaleEditAnswerPreview => {
+    const f = r.figures;
+    return {
+      route: f ? "in_place" : "through_order",
+      wouldRefuse: r.wouldRefuse,
+      retryable: r.retryable,
+      statusAfter: f ? f.status : null,
+      totalAfter: f ? f.total : null,
+      subtotalAfter: f ? f.subtotal : null,
+      taxAfter: f ? f.tax : null,
+      taxDifference: f ? roundMoney(f.tax - base.taxBefore) : null,
+      balanceAfter: f ? Math.max(0, roundMoney(f.total - paid)) : null,
+      stock: f ? f.stock : [],
+    };
+  };
+  const byAnswer = { KEPT: answer(sale.byAnswer.KEPT), CAME_BACK: answer(sale.byAnswer.CAME_BACK) };
+  const top = byAnswer.KEPT;
+  return {
+    ...base,
+    route: top.route,
+    excess: 0,
+    periodKey: null,
+    statusAfter: top.statusAfter,
+    totalAfter: top.totalAfter,
+    subtotalAfter: top.subtotalAfter,
+    taxAfter: top.taxAfter,
+    taxDifference: top.taxDifference,
+    balanceAfter: top.balanceAfter,
+    resyncs: {
+      commission: top.totalAfter != null && roundMoney(top.totalAfter - base.totalBefore) !== 0,
+      ledger: false, // known: not read on a sale edit yet
+    },
+    stockEffect: stockEffectOf(storedRows, lines), // known: the order-owner rows; `saleEdit.byAnswer[x].stock` is the real effect
+    saleEdit: { shippedCuts: sale.shippedCuts, byAnswer },
+  };
+}
+
+/** The filed (LOCKED) period this edit would move money in, read through the save's own guard; null when none. */
+async function lockedPeriodOf(
+  db: any,
+  tenantId: string,
+  invoiceId: string,
+): Promise<string | null> {
+  try {
+    await assertSalesNotLockedForEdit(db, { tenantId, invoiceId });
+    return null;
+  } catch (e) {
+    const body = e instanceof ConflictException ? (e.getResponse() as any) : null;
+    if (body?.code === API_ERROR_CODES.FILED_PERIOD_LOCKED) return String(body.periodKey);
+    throw e;
+  }
+}

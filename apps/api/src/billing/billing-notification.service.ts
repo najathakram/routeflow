@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { accountAdminsOf } from "./account-admins";
+import { AUTO_LOCK_SKIP_MILESTONE_PREFIX } from "./auto-lock-gate";
 import { resolveZone } from "../common/tenant-time-zone";
 import { EmailService } from "../email/email.service";
 import { roundMoney } from "@routeflow/pricing";
@@ -21,12 +22,16 @@ import {
   RfInvoiceEmailInput,
   RfInvoiceEmailKind,
   billingSettingsUrl,
+  paymentNoticeUrl,
 } from "./billing-notification.templates";
 import {
   type PaymentNotice,
+  type PlanNotice,
   noticeClaim,
   noticeDeadlineDay,
   paymentNoticeEmail,
+  planNoticeClaim,
+  planNoticeEmail,
 } from "./payment-due-notice";
 import { feeChangeEmail } from "./fee-change-notice";
 import { toCents } from "@routeflow/pricing";
@@ -209,7 +214,7 @@ export class BillingNotificationService {
     facts: PaymentNoticeFacts,
   ): Promise<RfInvoiceDeliveryResult> {
     const { milestone, key } = noticeClaim(notice, facts);
-    const billingUrl = billingSettingsUrl();
+    const billingUrl = paymentNoticeUrl();
     const { zone } = await resolveZone(this.prisma, { tenantId });
     // R-596 F3: worded as a reminder only when the first email's claim exists (a first contact inside the 72 h is not one)
     const first = noticeClaim({ ...notice, reminder: false }, facts);
@@ -219,6 +224,37 @@ export class BillingNotificationService {
     };
     return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
       paymentNoticeEmail({ notice: wording, facts, businessName, zone, billingUrl }),
+    );
+  }
+
+  /** #4963 M2: true when this claim was already taken (a notice went out); a failed read is false, so the walk reads on. */
+  async alreadyClaimed(tenantId: string, c: { milestone: string; key: string }): Promise<boolean> {
+    return this.claimed(tenantId, c);
+  }
+
+  /**
+   * #4963 M1: `tenantId|trialEnd` of each self-cancel the rollout pause recorded (`recordAutoLockSkip`), for a whole
+   * page in one read. Throws on a failed read; the caller fails closed.
+   */
+  async pauseSkippedSelfCancels(tenantIds: string[]): Promise<Set<string>> {
+    if (!tenantIds.length) return new Set();
+    const rows: { tenantId: string; key: string }[] =
+      await this.prisma.billingNotificationLog.findMany({
+        where: {
+          tenantId: { in: tenantIds },
+          milestone: `${AUTO_LOCK_SKIP_MILESTONE_PREFIX}trial_cancelled`,
+        },
+        select: { tenantId: true, key: true },
+      });
+    return new Set(rows.map((r) => `${r.tenantId}|${r.key}`));
+  }
+
+  /** AUTOPAY-1 PR-N2: the `trial_ended` / `no_card` email through N1's claim; the link is built before the claim. */
+  async notifyPlanNotice(tenantId: string, notice: PlanNotice): Promise<RfInvoiceDeliveryResult> {
+    const { milestone, key } = planNoticeClaim(notice);
+    const billingUrl = billingSettingsUrl();
+    return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
+      planNoticeEmail({ notice, businessName, billingUrl }),
     );
   }
 

@@ -1,6 +1,9 @@
 import { InvoiceStatus } from "@prisma/client";
+import { orderLineTest } from "@routeflow/pricing";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
+import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
+// discount-source: exempt (isPreTaxDoc reads the ORDER's own createdAt (an order has no source); the invoice rows it loads never reach the mode)
 
 /**
  * The pure planning half of `InvoicesService.resyncOrderInvoicesForEdit` (post-delivery order edit
@@ -22,7 +25,61 @@ export const RESYNC_ITEM_SELECT = {
   description: true,
 } as const;
 
-type ResyncItem = NsfLineFacts & { orderItemId?: string | null };
+type ResyncItem = NsfLineFacts & {
+  orderItemId?: string | null;
+  productId?: string | null;
+  qty?: unknown;
+};
+type ResyncInvoice = { id: string; status?: string; items?: ResyncItem[] };
+
+/**
+ * B1659 PR-K (quick-1430): what the fee rule reads of the order. `lines` are ALL its lines, cancelled ones too. The reach judge and the writer both build it from the SAME post-edit read.
+ */
+export type KeepFacts = {
+  lines: ReadonlyArray<{
+    id?: string;
+    name?: string | null;
+    productId?: string | null;
+    status?: string;
+    invoicedQty?: unknown;
+  }>;
+};
+
+/**
+ * B1659 PR-K: the hand-added fee lines a restate KEEPS (INV-1 (a): they are not order lines): an unlinked, non-NSF line
+ * that fails `orderLineTest`, when ALL hold. (i) it sits on a DRAFT; (ii) every live custom order line is linked by a
+ * line on a live invoice (a renamed one, B1138, stays loud); (iii) the counts are clean (linked billed qty equals invoicedQty on
+ * every live line, and no cancelled line with invoicedQty > 0 lacks a linked line). The discount mode is not read (W-989).
+ */
+export function keptFeeLines(
+  invoices: ResyncInvoice[],
+  facts?: KeepFacts,
+): (it: ResyncItem, inv: ResyncInvoice) => boolean {
+  if (!facts) return () => false;
+  const live = facts.lines.filter((l) => l.status !== "CANCELLED");
+  const billed = new Map<string, number>();
+  for (const inv of invoices)
+    for (const it of inv.items ?? []) {
+      if (!it.orderItemId) continue;
+      billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty ?? 0));
+    }
+  const clean =
+    live.every((l) => l.productId || billed.has(l.id ?? "")) &&
+    live.every(
+      (l) => Math.abs((billed.get(l.id ?? "") ?? 0) - Number(l.invoicedQty ?? 0)) <= 0.001,
+    ) &&
+    facts.lines.every(
+      (l) =>
+        l.status !== "CANCELLED" || !(Number(l.invoicedQty ?? 0) > 0) || billed.has(l.id ?? ""),
+    );
+  const isOrderLine = orderLineTest(live);
+  return (it, inv) =>
+    clean &&
+    inv.status === InvoiceStatus.DRAFT &&
+    !it.orderItemId &&
+    !isNsfLine(it) &&
+    !isOrderLine(it);
+}
 
 /**
  * Map each order line → the ONE invoice that already bills it, or null when the partition is
@@ -33,14 +90,16 @@ type ResyncItem = NsfLineFacts & { orderItemId?: string | null };
  *
  * #2268: a system NSF fee line (`isNsfLine`, the shared predicate) is NOT an order line and never
  * makes the partition unclean. It is skipped here, and `rebuildSiblingDrafts` keeps the same row
- * untouched (`preservedNsfLines`, #2242), adding its fee to the rebuilt subtotal and total outside
+ * untouched (`keptLines`, #2242), adding its fee to the rebuilt subtotal and total outside
  * the tax. Before this, one bounced check froze the invoice against every later order edit.
  */
 export function partitionInvoiceLines(
-  invoices: Array<{ id: string; items?: ResyncItem[] }>,
+  invoices: ResyncInvoice[],
+  facts?: KeepFacts,
 ): Map<string, string> | null {
-  const orderLines = (i: { items?: ResyncItem[] }) =>
-    (i.items ?? []).filter((it) => !isNsfLine(it));
+  const kept = keptFeeLines(invoices, facts); // B1659 PR-K: a vouched hand-added fee is no order line either
+  const orderLines = (i: ResyncInvoice) =>
+    (i.items ?? []).filter((it) => !isNsfLine(it) && !kept(it, i));
   if (invoices.some((i) => orderLines(i).some((it) => !it.orderItemId))) return null;
 
   const invoiceByLine = new Map<string, string>();
@@ -107,13 +166,15 @@ export function planResyncPairs(
 export async function loadResyncInputs(
   db: any,
   orderId: string,
-): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[] }> } | null> {
+): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
+    // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     // invoiceNumber tiebreak: split siblings share a createdAt (one tx timestamp),
     // so createdAt alone is non-deterministic for picking the primary/base.
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
     select: {
+      ...REVISION_HEADER_SELECT, // IF-2b: the order-edit revision row's `before`
       id: true,
       invoiceNumber: true,
       status: true,
@@ -122,20 +183,62 @@ export async function loadResyncInputs(
       discount: true,
       shippingFee: true,
       dueDate: true,
-      items: { select: RESYNC_ITEM_SELECT }, // #2268: + the NSF-line reads
+      items: { select: { ...RESYNC_ITEM_SELECT, ...REVISION_LINE_SELECT } }, // #2268: + the NSF-line reads
       payments: { select: { amount: true, status: true, method: true } },
     },
   });
   if (invoices.length === 0) return null;
+  // B1659 PR-K: the order's lines (cancelled ones too) are read BEFORE the partition only when an invoice holds a loose
+  // (unlinked, non-NSF) line the fee rule must vouch for; the reach judge reads the same facts in the same transaction.
+  const readOrder = () =>
+    db.order.findUnique({
+      where: { id: orderId },
+      include: { lineItems: { include: ORDER_LINE_INCLUDE } },
+    });
+  const loose = invoices.some((i: any) =>
+    (i.items ?? []).some((it: any) => !it.orderItemId && !isNsfLine(it)),
+  );
+  let all = loose ? await readOrder() : null;
+  if (loose && !all) return null;
+  const facts: KeepFacts | undefined = all && { lines: all.lineItems };
   // Partition lines to invoices; null = unclean (untracked or shared line) -> bail.
-  const invoiceByLine = partitionInvoiceLines(invoices);
+  const invoiceByLine = partitionInvoiceLines(invoices, facts);
   if (!invoiceByLine) return null;
-  const order = await db.order.findUnique({
-    where: { id: orderId },
-    include: {
-      lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
+  all ??= await readOrder();
+  if (!all) return null;
+  const order = { ...all, lineItems: all.lineItems.filter((l: any) => l.status !== "CANCELLED") };
+  const kept = keptFeeLines(invoices, facts);
+  const feeIdsOf = (inv: any): string[] =>
+    (inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id);
+  const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine);
+  return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
+}
+
+/**
+ * B1659 PR-K: the fee rows of the order's sole DRAFT the pre-delivery reconcile (B1661) keeps, by the SAME rule and
+ * facts as the partition above (rule (i) to (iii)); empty when nothing vouches for them.
+ */
+export async function handFeeIds(
+  db: any,
+  order: any,
+  draft: { id: string; status?: string },
+): Promise<string[]> {
+  const items = await db.invoiceItem.findMany({
+    where: { invoiceId: draft.id },
+    select: {
+      id: true,
+      orderItemId: true,
+      productId: true,
+      qty: true,
+      systemKind: true,
+      description: true,
     },
   });
-  if (!order) return null;
-  return { order, pairs: planResyncPairs(invoices, order.lineItems, invoiceByLine) };
+  const lines = await db.orderItem.findMany({
+    where: { orderId: order.id },
+    select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
+  });
+  const inv = { id: draft.id, status: draft.status, items };
+  const kept = keptFeeLines([inv], { lines });
+  return items.filter((it: any) => kept(it, inv)).map((it: any) => it.id);
 }

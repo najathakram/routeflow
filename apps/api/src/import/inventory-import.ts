@@ -11,6 +11,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import { retryStockTx } from "../common/tx-retry";
 import { applyStockMovements, type LockedStock } from "../inventory/stock-movements";
+import { writeStockAdjusted } from "../inventory/stock-audit";
 import { composedProductName } from "../vendor-bills/product-matcher";
 import { parseImportNumber } from "./parse-import-number";
 import { normalizeHeader, resolveColumns } from "./import-columns";
@@ -229,6 +230,21 @@ export async function importInventory(
       continue;
     }
     const product: MatchCandidate = outcome.product;
+    // R-1127 / R-914 (2): a SKU that matched nothing never falls through to a name OR barcode hit carrying another
+    // SKU (the products import's I1 and W1 rules); the row is unmatched and writes nothing (owner: skip unmatched).
+    const rowSku = (keys.sku ?? "").trim();
+    if (
+      (outcome.by === "name" || outcome.by === "barcode") &&
+      rowSku &&
+      product.sku &&
+      product.sku.toLowerCase() !== rowSku.toLowerCase()
+    ) {
+      const via = outcome.by === "name" ? "name" : `barcode ${(keys.barcode ?? "").trim()}`;
+      const reason = `SKU ${rowSku} not found; ${via} matches a product with SKU ${product.sku}`;
+      skip(reason);
+      result.unmatched.push({ row: line, label, reason });
+      continue;
+    }
     planRow.productId = product.id;
     planRow.productName = composedProductName(product);
     planRow.kind = product.kind;
@@ -279,19 +295,21 @@ export async function importInventory(
       const productId = product.id;
       const tenantId = deps.prisma.getTenantId();
       let lockedFrom = previewFrom;
+      let moveQty = new Prisma.Decimal(0);
       await retryStockTx("import.importInventory", () =>
         deps.prisma.tenantTransaction(async (tx: any) => {
-          await applyStockMovements(
+          const applied = await applyStockMovements(
             tx,
             tenantId as string,
             (lockedRows) => {
               const locked = (lockedRows.get(productId) as LockedStock).currentStock;
               lockedFrom = Number(locked);
+              moveQty = new Prisma.Decimal(closing).minus(locked);
               return [
                 {
                   productId,
                   type: MovementType.ADJUSTMENT,
-                  quantity: new Prisma.Decimal(closing).minus(locked),
+                  quantity: moveQty,
                   average: "keep",
                   reference,
                   notes: "Zoho stock sync",
@@ -301,6 +319,14 @@ export async function importInventory(
             },
             { productIds: [productId] },
           );
+          // W-1504 PR2: setting stock to a closing figure is a count; its row commits with the movement.
+          await writeStockAdjusted(tx, {
+            tenantId: tenantId as string,
+            planned: [{ quantity: moveQty }],
+            applied,
+            performedById: userId,
+            via: "IMPORT",
+          });
         }, STOCK_TX_OPTIONS),
       );
       planRow.fromPieces = lockedFrom;

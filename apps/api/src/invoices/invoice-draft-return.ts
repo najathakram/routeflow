@@ -1,6 +1,8 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
+import type { AuditActor } from "../audit/request-actor";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { auditInvoiceBackToDraft, invoiceAuditSnapshot } from "./invoice-audit";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import { loadReopenableInvoice } from "./invoice-reopen-guard";
 import { lockInvoiceRow, REVERTABLE_STATUSES, revertRefusal } from "./invoice-send-guard";
@@ -19,6 +21,8 @@ export interface InvoiceDraftReturnDeps {
   commissionEngine: CommissionEngineService;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the invoice row, as the service reads it
   findOneOrThrow: (id: string) => Promise<any>;
+  /** W-1504 PR-2 (R4): who moved the invoice back to DRAFT, for its audit row. */
+  actor: AuditActor;
 }
 
 export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id: string) {
@@ -51,12 +55,15 @@ export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id:
       locked.payments.filter((p: any) => p.status !== "VOID").length,
     );
     if (lockedRefusal) throw new BadRequestException(lockedRefusal);
+    const before = await invoiceAuditSnapshot(tx, id); // W-1504 PR-2: under the lock, before the write
     const reverted = await tx.invoice.update({
       where: { id, status: { in: REVERTABLE_STATUSES } },
       data: { status: InvoiceStatus.DRAFT, sentAt: null, pdfUrl: null },
     });
     await du.clearIssueDisplayUnits(tx, id); // SA-827: a DRAFT renders live; a re-issue freezes afresh
     await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
+    if (before)
+      await auditInvoiceBackToDraft(tx, "invoice.reverted-to-draft", id, before, deps.actor);
     return reverted;
   });
 }
@@ -74,6 +81,7 @@ export async function reopenInvoiceFlow(deps: InvoiceDraftReturnDeps, id: string
   // atomically with the status flip.
   return deps.prisma.tenantTransaction(async (tx: any) => {
     await du.clearIssueDisplayUnits(tx, id); // SA-827 rule 5 / B1275: BEFORE the update, whose items must not carry the old word
+    const before = await invoiceAuditSnapshot(tx, id); // W-1504 PR-2: before the write (no lock here: W-1458)
     const reopened = await tx.invoice.update({
       where: { id },
       data: { status: InvoiceStatus.DRAFT, paidAt: null },
@@ -84,6 +92,7 @@ export async function reopenInvoiceFlow(deps: InvoiceDraftReturnDeps, id: string
       },
     });
     await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
+    if (before) await auditInvoiceBackToDraft(tx, "invoice.reopened", id, before, deps.actor);
     return reopened;
   });
 }

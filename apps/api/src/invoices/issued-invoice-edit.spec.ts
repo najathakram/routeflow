@@ -62,6 +62,7 @@ const ctx = (over: Partial<IssuedEditCtx> = {}): IssuedEditCtx => ({
   mode: "ISSUED",
   actor: ADMIN,
   tenantId: "t1",
+  mayEdit: true,
   dto: {},
   due: { dueDate: null, depositDueDate: null },
   ...over,
@@ -77,7 +78,7 @@ const fakeTx = (): any => ({
   buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([]) },
   creditNote: { count: jest.fn().mockResolvedValue(0) },
   returnItem: { count: jest.fn().mockResolvedValue(0) },
-  systemConfig: { findFirst: jest.fn().mockResolvedValue(null) }, // IF-2a: the switch, off (no row)
+  systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "false" }) }, // IF-2a: the switch, opted out
   order: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn() },
   // stampEditedPositions reads the order's line ranks only for an order-linked invoice (none here)
 });
@@ -159,7 +160,7 @@ describe("writeIfFigureFree (items branch)", () => {
 
   it("the gate runs first: an operator, a moved issue date and a paid invoice are refused before any write", async () => {
     for (const [over, lk, reason] of [
-      [{ actor: { role: UserRole.OPERATOR } as any }, locked(), "NOT_ADMIN"],
+      [{ actor: { role: UserRole.OPERATOR } as any, mayEdit: false }, locked(), "NOT_ADMIN"],
       [{ issueDate: new Date("2026-11-09T00:00:00Z") }, locked(), "ISSUE_DATE"],
       [{}, { ...locked(), invoice: { ...cur, status: InvoiceStatus.PAID } }, "PAID"],
     ] as const) {

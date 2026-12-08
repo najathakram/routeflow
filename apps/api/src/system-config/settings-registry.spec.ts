@@ -33,6 +33,7 @@ import { EncryptionService } from "../common/encryption.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { PREFERENCE_KEYS } from "../users/dto/update-preferences.dto";
 import { NAV_LAYOUT_CONFIG_KEY } from "./nav-layout-settings";
+import { INVOICE_CC_AUTOMATIC_CONFIG_KEY, INVOICE_CC_RECIPIENTS_CONFIG_KEY } from "./invoice-cc";
 import { QUICK_KEYS_CONFIG_KEY } from "./quick-keys-settings";
 import { TOBACCO_EXCLUDE_KEY } from "../analytics/analytics.service";
 import {
@@ -43,7 +44,13 @@ import {
   SYSTEM_CONFIG_ENABLED,
   SYSTEM_CONFIG_GOVERNING_ADDRESS,
 } from "../selling-restrictions/selling-restrictions.service";
-import { INVOICE_LAYOUT_KEYS } from "../invoices/invoice-layout";
+import {
+  ACCOUNT_BALANCE_MODE_KEY,
+  INVOICE_LAYOUT_KEYS,
+  INVOICE_TEXT_KEYS,
+} from "../invoices/invoice-layout";
+import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY } from "./list-page-size";
+import { INVOICE_START_MODE_CONFIG_KEY } from "./invoice-start-mode";
 
 const row = (over: Partial<SettingRow>): SettingRow => ({
   key: "x.y",
@@ -166,17 +173,24 @@ describe("settings registry — rules", () => {
     }
   });
 
-  it("seeds the policy rows by the SA's camelCase names; only the credit rows are still pending #1337", () => {
+  it("seeds the policy rows by the SA's camelCase names; only the credit and payment-method rows are still pending #1337", () => {
     const policy = SETTINGS_REGISTRY.filter((r) => r.home === "policy");
     expect(policy.map((r) => r.key).sort()).toEqual([
       "credit.enforceDelivery",
       "credit.enforceNewOrders",
+      "invoicing.defaultPaymentMethod",
+      "invoicing.paymentMethods",
       "notifications.staffOrderEmail",
       "orders.buyerOversell",
     ]);
+    // W-1474 R3: the two payment-method keys wait for their Settings screen (R4w), like the credit rows.
+    const pending = (k: string) =>
+      k.startsWith("credit.") ||
+      k === "invoicing.paymentMethods" ||
+      k === "invoicing.defaultPaymentMethod";
     for (const r of policy) {
       expect(r).toMatchObject({
-        status: r.key.startsWith("credit.") ? "pending #1337" : "live",
+        status: pending(r.key) ? "pending #1337" : "live",
         kind: "behaviour",
       });
     }
@@ -246,6 +260,7 @@ describe("settings registry — every SystemConfig key the settings writers writ
       taxRate: 5,
       logoUrl: "u",
       receiptFooter: "Thank you",
+      listDefaultPageSize: 100, // IF-9b
       // Every other field the handler accepts is NOT tenant-editable: none may reach SystemConfig.
       // businessName and email are refused outright since B1231 (settings.controller.spec pins that).
       ownerName: "o",
@@ -280,6 +295,11 @@ describe("settings registry — every SystemConfig key the settings writers writ
       hideAmountPaid: true,
       hideBalanceDue: true,
       showAccountBalance: true,
+      hideSectionSubtotals: true,
+      showCategorySummary: true,
+      hideDueTerms: true,
+      showPaymentInstructions: true,
+      footerText: "Thank you",
       depositDefaultPercent: 10,
       depositCollectAtOrder: true,
     } as any);
@@ -290,6 +310,14 @@ describe("settings registry — every SystemConfig key the settings writers writ
     });
     await controller.updateRemittanceConfig({ payToName: "x" } as any);
     await controller.updatePricingTierLabels({ tier1: "Retail" } as any);
+  });
+
+  it("writes EVERY invoice layout key and the footer text (a key the controller loop misses fails here)", () => {
+    for (const k of Object.values(INVOICE_LAYOUT_KEYS)) {
+      expect(isRegisteredSettingKey(k)).toBe(true);
+      expect(written).toContain(k);
+    }
+    expect(written).toContain(INVOICE_TEXT_KEYS.footerText);
   });
 
   it("drove the writers (guard against a silent no-op harness)", () => {
@@ -493,12 +521,18 @@ describe("settings registry — structural source scan of every SystemConfig wri
     "system-config/nav-layout-settings.ts": { NAV_LAYOUT_CONFIG_KEY: [NAV_LAYOUT_CONFIG_KEY] },
     // the invoice display switches are written by PATCH /settings/invoice under the one layout key map
     "system-config/settings.controller.ts": {
-      "INVOICE_LAYOUT_KEYS.hideBarcodes": [INVOICE_LAYOUT_KEYS.hideBarcodes],
-      "INVOICE_LAYOUT_KEYS.hideOriginalPrice": [INVOICE_LAYOUT_KEYS.hideOriginalPrice],
-      "INVOICE_LAYOUT_KEYS.hidePerPiece": [INVOICE_LAYOUT_KEYS.hidePerPiece],
-      "INVOICE_LAYOUT_KEYS.hideAmountPaid": [INVOICE_LAYOUT_KEYS.hideAmountPaid],
-      "INVOICE_LAYOUT_KEYS.hideBalanceDue": [INVOICE_LAYOUT_KEYS.hideBalanceDue],
-      "INVOICE_LAYOUT_KEYS.showAccountBalance": [INVOICE_LAYOUT_KEYS.showAccountBalance],
+      // one loop in the controller writes every layout switch; the per-key proof is the "writes EVERY invoice layout key" test
+      "INVOICE_LAYOUT_KEYS[name]": Object.values(INVOICE_LAYOUT_KEYS),
+      // IF-8b: the business CC list and its automatic-sends switch (constants from ./invoice-cc)
+      INVOICE_CC_RECIPIENTS_CONFIG_KEY: [INVOICE_CC_RECIPIENTS_CONFIG_KEY],
+      INVOICE_CC_AUTOMATIC_CONFIG_KEY: [INVOICE_CC_AUTOMATIC_CONFIG_KEY],
+      "INVOICE_TEXT_KEYS.footerText": [INVOICE_TEXT_KEYS.footerText],
+      // IF-4b: how the account block reads
+      ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
+      // IF-9b: the business default rows per page
+      LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY: [LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY],
+      // IF-1b: what New invoice opens on
+      INVOICE_START_MODE_CONFIG_KEY: [INVOICE_START_MODE_CONFIG_KEY],
     },
     // static key constants inside SystemConfigService itself (the generic set(key) is a definition)
     "system-config/system-config.service.ts": {

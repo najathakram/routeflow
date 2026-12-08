@@ -161,7 +161,9 @@ import { issueSetPasswordLink } from "../users/set-password-token";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { normalizeMailWallEntry, readMailWall, writeMailWall } from "../email/recipient-wall";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
+import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { STAFF_ACCESS_AUDIENCE } from "../auth/session-token";
+import { newTenantConfigData } from "../tenants/new-tenant-config";
 
 /** 409 TENANT_TRIAL_EXTEND_NOT_ALLOWED: an ACTIVE tenant is never moved to TRIAL. */
 function activeTenantTrialRefusal(): ConflictException {
@@ -515,7 +517,7 @@ export class PlatformAdminService {
       });
 
       await tx.tenantConfig.create({
-        data: { tenantId: tenant.id, businessName, timezone },
+        data: newTenantConfigData({ tenantId: tenant.id, businessName, timezone }),
       });
 
       await tx.expenseCategory.createMany({
@@ -2246,7 +2248,8 @@ export class PlatformAdminService {
         this.prisma.route.groupBy(firstEver),
         this.prisma.invoice.groupBy({
           by: firstEver.by,
-          where: { ...firstEver.where, sentAt: { not: null } },
+          // IF-3c: imported opening balances are history, not activity, so they never mark a tenant's first send.
+          where: { ...firstEver.where, sentAt: { not: null }, ...EXCLUDE_OPENING_INVOICES },
           _min: { sentAt: true as const },
         }),
         this.prisma.invoicePayment.groupBy({

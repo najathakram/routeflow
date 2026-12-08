@@ -23,7 +23,11 @@ const statement = {
   overdueAmount: 300,
   creditTotal: 75,
   availableCredit: 50,
+  noteReturnCredit: 30,
+  noteOtherAdjustments: 20,
   advanceBalance: 25,
+  advancesFromOverpayment: 20,
+  advancesPrepaid: 5,
   dueSoon: { count: 2, balance: 410.5, nextDueDate: "2026-12-03", windowDays: 7 },
   lifetimeInvoiced: 5400,
   lifetimeReceived: 4200,
@@ -68,8 +72,75 @@ describe("CustomerMoneyOverview", () => {
     expect(screen.getByText(/2 invoices/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(fmtCalendarDate("2026-12-03")))).toBeInTheDocument();
     expect(screen.getByText("$75.00")).toBeInTheDocument();
-    expect(screen.getByText(/Credit notes \$50\.00/)).toBeInTheDocument();
-    expect(screen.getByText(/Advances \$25\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/Credit from returns \$30\.00/)).toBeInTheDocument();
+  });
+
+  it("B4 (W-1473 C5): the credit tile shows the server's four buckets, which add up to its total", () => {
+    renderIt(statement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    expect(within(tile).getByText("$75.00")).toBeInTheDocument();
+    expect(within(tile).getByText(/Credit from returns \$30\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Other adjustments \$20\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Kept from overpayments \$20\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Paid in advance \$5\.00/)).toBeInTheDocument();
+  });
+
+  it("B4: a zero bucket reads $0.00, never hidden", () => {
+    renderIt({
+      ...statement,
+      creditTotal: 50,
+      advanceBalance: 0,
+      advancesFromOverpayment: 0,
+      advancesPrepaid: 0,
+    } as CustomerStatement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    expect(within(tile).getByText(/Kept from overpayments \$0\.00/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Paid in advance \$0\.00/)).toBeInTheDocument();
+  });
+
+  it("B4: an older API without the buckets reads an em dash for them, never $0.00", () => {
+    const {
+      advancesFromOverpayment: _a,
+      advancesPrepaid: _b,
+      noteReturnCredit: _c,
+      noteOtherAdjustments: _d,
+      ...old
+    } = statement as any;
+    renderIt(old as CustomerStatement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    expect(within(tile).getByText(/Kept from overpayments —/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Paid in advance —/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Credit from returns —/)).toBeInTheDocument();
+    expect(within(tile).getByText(/Other adjustments —/)).toBeInTheDocument();
+  });
+
+  it("B5 (ruling B): a frozen amount above 0 shows its own line, apart from the three buckets", () => {
+    renderIt({ ...statement, frozenByBouncedCheck: 300 } as CustomerStatement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    const line = within(tile).getByTestId("credit-frozen");
+    expect(line).toHaveTextContent(/^Frozen: check returned \$300\.00$/);
+    expect(within(tile).getByText("$75.00")).toBeInTheDocument();
+  });
+
+  it("B5: no frozen line at 0", () => {
+    renderIt({ ...statement, frozenByBouncedCheck: 0 } as CustomerStatement);
+    expect(screen.queryByTestId("credit-frozen")).toBeNull();
+    expect(screen.queryByText(/Frozen: check returned/)).toBeNull();
+  });
+
+  it("B5: no frozen line on an older API without the field", () => {
+    renderIt(statement);
+    expect(screen.queryByTestId("credit-frozen")).toBeNull();
+  });
+
+  it("B4: the component does no arithmetic at all, so it never adds or nets money figures (static)", () => {
+    const src = require("fs")
+      .readFileSync(require("path").join(__dirname, "CustomerMoneyOverview.tsx"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|\s)\/\/.*$/gm, "$1")
+      .replace(/^import \* as \w+ from .*$/gm, "");
+    // Prettier spaces every binary operator, so a sum or a difference shows as " + " or " - ".
+    expect(src).not.toMatch(/\s[-+*/]\s|[-+*/]=|\+\+|--(?![\w-])|\.reduce\(|Math\.(?!abs\b)/);
   });
 
   it("T5: View invoices on the Overdue tile calls onViewInvoices", async () => {
