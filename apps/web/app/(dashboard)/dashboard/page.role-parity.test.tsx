@@ -1,6 +1,7 @@
 import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import DashboardPage from "./page";
+import { MODE_STORAGE_KEY } from "./_widgets/ModeSwitcher";
 
 /**
  * W-1497 B1 guard: with nothing saved, every role sees exactly the sections the page had before the sections became
@@ -13,7 +14,7 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), prefetch: jest.fn() }),
   usePathname: () => "/dashboard",
 }));
-let authUser: { id: string; role: string; tenantSlug: string } = {
+let authUser: { id: string; role: string; tenantSlug: string; canActAsDriver?: boolean } = {
   id: "u1",
   role: "OPERATOR",
   tenantSlug: "acme",
@@ -110,6 +111,13 @@ describe("W-1497 B1 each role with nothing saved shows exactly today's sections,
     expect(sectionsInDomOrder()).toEqual(
       STAFF_ORDER.filter((id) => id !== "route-runs" && id !== "driver-status"),
     );
+  });
+
+  it("a dual-role OPERATOR in driver mode sees the key figures, route runs and Recent orders (C15)", () => {
+    authUser = { id: "u4", role: "OPERATOR", tenantSlug: "acme", canActAsDriver: true };
+    window.localStorage.setItem(MODE_STORAGE_KEY, "driver");
+    renderWithProviders(<DashboardPage />);
+    expect(sectionsInDomOrder()).toEqual(["stat-cards", "route-runs", "recent-orders"]);
   });
 
   it("a CUSTOMER sees the key figures and Recent orders", () => {
