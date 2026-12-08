@@ -1,7 +1,7 @@
 import { Prisma, PaymentMethod, PaymentStatus, InvoiceStatus } from "@prisma/client";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaService } from "../prisma/prisma.service";
 import { roundMoney } from "@routeflow/pricing";
-import { confirmedPaidSql, type RawSqlDb } from "../invoices/invoice-balance-sql";
+import { confirmedPaidSql } from "../invoices/invoice-balance-sql";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { normalizePaymentRef } from "../invoices/payment-ref-dedupe";
 import type { PaymentReviewCategory } from "../invoices/payment-review-categories";
@@ -55,7 +55,10 @@ export interface PaymentReviewPage {
   hasMore: boolean;
 }
 
-export type PaymentReviewDb = RawSqlDb & Pick<PrismaClient, "invoicePayment" | "advancePayment">;
+export type PaymentReviewDb = Pick<
+  PrismaService,
+  "invoicePayment" | "advancePayment" | "$queryRaw" | "$executeRaw"
+>;
 
 export interface PaymentReviewDeps {
   db: PaymentReviewDb;

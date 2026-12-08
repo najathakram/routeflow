@@ -76,10 +76,12 @@ const ALLOWED: Record<string, string> = {
   "import/import.service.ts": "the importer maps a source status to InvoiceStatus and writes it",
   "buyer/statement.service.ts":
     "the buyer's monthly statement: the month's payments split by method",
+  "payment-review/payment-review-reader.ts":
+    "W-1491 OVERPAID: invoices paid PAST their total, which readReceivables clamps out by design; the excess per invoice, never summed",
 };
 
 /** The size of `ALLOWED`. Lower it when a site moves to the reader; never raise it. */
-const PINNED = 30; // W-1503 A4: +1 is the stop writer MOVED out of invoices.service.ts (already allowed there), not a new read
+const PINNED = 31; // W-1491 PR-1: +1 is the OVERPAID reader (excess above total, which the reader clamps out); W-1503 A4: +1 is the stop writer MOVED out of invoices.service.ts (already allowed there), not a new read
 
 /**
  * Hygiene C1b: files that hold bodies moved verbatim out of a listed file count as that file's ONE site (the same reads,
