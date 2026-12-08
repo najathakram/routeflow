@@ -130,15 +130,15 @@ import {
   type InvoiceUnitFields,
 } from "./invoice-line-unit-adapter";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
-import { MarginHint } from "@/components/MarginHint";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
 import { CustomerSearch } from "./_components/CustomerSearch";
 import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
-  InvoiceLinePriceHistory,
+  InvoiceLineAids,
+  InvoiceLineCost,
   useInvoiceLineSummary,
-} from "./_components/InvoiceLinePriceHistory";
+} from "../_components/InvoiceLineAids";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
@@ -2571,7 +2571,7 @@ export default function NewInvoicePage() {
                         aria-label="Unit price"
                         className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
                       />
-                      <InvoiceLinePriceHistory
+                      <InvoiceLineAids
                         item={item}
                         customer={customer}
                         summary={priceSummary}
@@ -2602,22 +2602,13 @@ export default function NewInvoicePage() {
                         </p>
                       )}
                       {/* Live cost & margin — the negotiation floor (shared component) */}
-                      {item.productId && (
-                        <div className="mt-0.5 max-md:[&_button]:min-h-11">
-                          <MarginHint
-                            unitPrice={item.unitPrice}
-                            unitCost={item.avgCost}
-                            unitsPerBox={item.unitsPerBox}
-                            productId={item.productId}
-                            floor={floorForCategory(marginConfig, item.category)}
-                            acked={floorAcked.has(item.key)}
-                            onSetToFloor={(fp) => setLinePrice(item.key, fp)}
-                            onSellAnyway={() =>
-                              setFloorAcked((prev) => new Set(prev).add(item.key))
-                            }
-                          />
-                        </div>
-                      )}
+                      <InvoiceLineCost
+                        item={item}
+                        floor={floorForCategory(marginConfig, item.category)}
+                        acked={floorAcked.has(item.key)}
+                        onSetToFloor={setLinePrice}
+                        onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
+                      />
                     </div>
 
                     {/* Discount (not on a sale line, C-7) */}
