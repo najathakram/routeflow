@@ -72,6 +72,9 @@ const PRICE_BELOW_ZERO_COPY = "A price can't be below $0.00.";
 const PRICE_DECIMALS_COPY = "Use at most two decimals, like 12.50.";
 const UNITS_PER_BOX_COPY = "Enter a whole number, 1 or more.";
 
+/** The price field writes the product's sell price (`pricePerUnit`), never its cost: a purchase order must not read it as the cost. */
+export const SELL_PRICE_LABEL = "Sell price ($)";
+
 type FieldErrors = { name?: string; unit?: string; price?: string; units?: string };
 
 export function InlineCreateProductModal({
@@ -494,7 +497,7 @@ export function InlineCreateProductModal({
           {/* ── Price + Category ── */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-navy">Price ($)</label>
+              <label className="mb-1 block text-xs font-medium text-navy">{SELL_PRICE_LABEL}</label>
               <input
                 ref={priceRef}
                 type="number"
