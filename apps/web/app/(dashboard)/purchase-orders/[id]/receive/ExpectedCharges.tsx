@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { ChargeRow } from "@routeflow/types";
-import { roundMoney, sumMoney } from "@routeflow/pricing";
+import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useAddPoCharge, useVoidPoCharge } from "@/lib/api/inventory";
 import { formatMoney } from "@/lib/format";
@@ -46,7 +46,7 @@ export function ExpectedCharges({
   const busyRef = React.useRef(false);
   const value = amount == null ? NaN : roundMoney(amount);
   const ready = Number.isFinite(value) && value > 0;
-  const total = sumMoney(charges.map((c) => c.amount));
+  const total = sumSignedMoney(charges.map((c) => c.amount));
   const draft = !locked && open && (label.trim() !== "" || amount != null);
   React.useEffect(() => {
     onDraftChange?.(draft);
