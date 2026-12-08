@@ -35,6 +35,21 @@ const STATEMENT: AccountStatement = {
   credits: [],
 };
 const PDF = Buffer.from("%PDF-1.4 statement");
+const sec = (key: string, original: number, paid: number, remaining: number) => ({
+  key,
+  rows: [],
+  totals: { original, paid, remaining },
+});
+/** W-1475 PR-B: the grouped view the email and the page both read (one object, built once). */
+const VIEW: any = {
+  kind: "OPEN",
+  asOf: "2026-10-31",
+  grouping: "status",
+  sections: [sec("unpaid", 250, 0, 250), sec("not_sent", 100, 0, 100)],
+  totalDue: 350,
+  overdue: 100,
+  overpaid: 0,
+};
 
 function arrange(
   over: {
@@ -70,6 +85,7 @@ function arrange(
   const renderCurrent = over.renderFails
     ? jest.fn().mockRejectedValue(new Error("react-pdf blew up"))
     : jest.fn().mockResolvedValue(PDF);
+  const forCustomer = jest.fn().mockResolvedValue(VIEW);
   const prisma = {
     forTenant: () => ({ customer: { findFirst } }),
     getTenantId: () => "tenant-test",
@@ -78,9 +94,18 @@ function arrange(
     prisma,
     emailService: { isEmailConfigured, send },
     statementPdf: { loadTenant, renderCurrent },
+    statementView: { forCustomer },
     now: over.now,
   };
-  return { deps: deps as any, findFirst, send, isEmailConfigured, renderCurrent, statement };
+  return {
+    deps: deps as any,
+    findFirst,
+    send,
+    isEmailConfigured,
+    renderCurrent,
+    statement,
+    forCustomer,
+  };
 }
 
 describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
@@ -94,14 +119,14 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
     expect(a.renderCurrent.mock.calls[0][0]).toBe(a.statement); // the page is drawn from that same object
     const sent = a.send.mock.calls[0][0];
     expect(sent.to).toBe("ap@acme.example");
-    expect(sent.subject).toBe("Your statement from Test Wholesale");
+    expect(sent.subject).toBe("Test Wholesale: statement as of Oct 31, 2026"); // SA-C C5
     // W-1163: the send carries the layout spec that makes EmailService dress it in the tenant's look.
     expect(sent.layout).toMatchObject({ heading: "Your statement" });
     expect(sent.attachments).toEqual([
       { filename: expect.stringMatching(/\.pdf$/), content: PDF, contentType: "application/pdf" },
     ]);
     // the body is built from the very statement the PDF was rendered from
-    expect(sent.text).toContain("Open balance: $350.00");
+    expect(sent.text).toContain("Balance due: $350.00");
     expect(sent.html).toContain("$350.00");
   });
 
@@ -192,10 +217,11 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
 
   it("E8: $0 owed says so in the body (and still sends)", async () => {
     const a = arrange({ statement: { openBalance: 0, overdue: 0, afterCredit: 0 } });
+    a.forCustomer.mockResolvedValue({ ...VIEW, sections: [], totalDue: 0, overdue: 0 });
     await sendCustomerStatementEmail(a.deps, "cust-1");
     const sent = a.send.mock.calls[0][0];
     expect(sent.text).toContain("You have no open balance as of Oct 31, 2026.");
-    expect(sent.text).not.toContain("Open balance:");
+    expect(sent.text).not.toContain("Balance due:");
   });
 
   it("E12: one clock — the read, the page's stamp, the subject and the body all read the same instant", async () => {
@@ -204,7 +230,7 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
     await sendCustomerStatementEmail(a.deps, "cust-1");
     expect(mockBuild.mock.calls[0][2]).toEqual({ staff: false, now });
     expect(a.renderCurrent.mock.calls[0][2]).toBe(now);
-    expect(a.send.mock.calls[0][0].text).toContain("as of Oct 31, 2026");
+    expect(a.send.mock.calls[0][0].subject).toContain("as of Oct 31, 2026");
   });
 
   it("E13: the attachment is the rendered buffer itself — storage is never read back", async () => {
@@ -265,31 +291,76 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
   });
 });
 
-describe("buildStatementEmail (SA-1078 PR-4)", () => {
-  it("subject and body use the spec's words, from the one statement", () => {
-    const m = buildStatementEmail(STATEMENT, "Test Wholesale");
-    expect(m.subject).toBe("Your statement from Test Wholesale");
+describe("buildStatementEmail (SA-1078 PR-4, W-1475 PR-B words)", () => {
+  it("PB7: SA-C's subject (C5), the heading first, Balance due, Overdue, and each section's own total", () => {
+    const m = buildStatementEmail(STATEMENT, "Test Wholesale", VIEW);
+    expect(m.subject).toBe("Test Wholesale: statement as of Oct 31, 2026");
+    expect(m.text.split("\n")).toEqual([
+      "Statement as of Oct 31, 2026",
+      "Balance due: $350.00",
+      "Overdue: $100.00",
+      "Unpaid total: $250.00",
+      "Not sent yet total: $100.00",
+      "The PDF is attached. Reply to this email with any questions.",
+    ]);
+  });
+
+  it("PB8: every section key prints its C1 name in the email, for both groupings", () => {
+    const keys = [
+      [
+        "status",
+        ["unpaid", "partly_paid", "not_sent", "paid"],
+        ["Unpaid", "Partly paid", "Not sent yet", "Paid"],
+      ],
+      [
+        "aging",
+        ["current", "b1", "b2", "b3", "b4", "not_sent"],
+        ["Current", "1-30 days", "31-60 days", "61-90 days", "Over 90 days", "Not sent yet"],
+      ],
+    ] as const;
+    for (const [grouping, ks, names] of keys) {
+      const v = { ...VIEW, grouping, sections: ks.map((k) => sec(k, 10, 0, 10)), totalDue: 60 };
+      const text = buildStatementEmail(STATEMENT, "Test Wholesale", v).text;
+      for (const n of names) expect(text).toContain(`${n} total: $10.00`);
+    }
+  });
+
+  it("no balance: the plain no-balance line, no section lines", () => {
+    const v = { ...VIEW, sections: [], totalDue: 0, overdue: 0 };
+    const m = buildStatementEmail(
+      { ...STATEMENT, openBalance: 0, overdue: 0 },
+      "Test Wholesale",
+      v,
+    );
     expect(m.text).toBe(
-      "Here's your statement as of Oct 31, 2026. Open balance: $350.00. Overdue: $100.00. The PDF is attached. Reply to this email with any questions.",
+      "Statement as of Oct 31, 2026\nYou have no open balance as of Oct 31, 2026.\nThe PDF is attached. Reply to this email with any questions.",
     );
   });
 
   it("falls back to a plain subject when the business has no name on file", () => {
-    expect(buildStatementEmail(STATEMENT, null).subject).toBe("Your account statement");
+    expect(buildStatementEmail(STATEMENT, null, VIEW).subject).toBe("Statement as of Oct 31, 2026");
   });
 
   it("a business name with markup goes in the subject only; the HTML body never carries it", () => {
-    // the body holds a date and two figures, so nothing a tenant types can reach it; this row says so rather than claim escaping
-    const m = buildStatementEmail(STATEMENT, `<script>alert("x")</script>`);
-    expect(m.subject).toBe(`Your statement from <script>alert("x")</script>`);
+    const m = buildStatementEmail(STATEMENT, `<script>alert("x")</script>`, VIEW);
+    expect(m.subject).toBe(`<script>alert("x")</script>: statement as of Oct 31, 2026`);
     expect(m.html).not.toContain("script");
     expect(m.text).not.toContain("script");
   });
 
-  it("the PDF's file name names the customer's day, not the clock", () => {
-    expect(buildStatementEmail(STATEMENT, "Test Wholesale").pdfFilename).toBe(
-      "statement-2026-10-31.pdf",
+  it("the PDF's file name is SA-C's, and names the customer's day, not the clock", () => {
+    expect(buildStatementEmail(STATEMENT, "Test Wholesale", VIEW).pdfFilename).toBe(
+      "statement-as-of-2026-10-31.pdf",
     );
+  });
+
+  it("PB9: the page, the subject and the body are one view, built once with the one clock", async () => {
+    const now = new Date("2026-11-01T04:30:00.000Z");
+    const a = arrange({ now });
+    await sendCustomerStatementEmail(a.deps, "cust-1");
+    expect(a.forCustomer).toHaveBeenCalledTimes(1);
+    expect(a.forCustomer).toHaveBeenCalledWith("cust-1", {}, now);
+    expect(a.renderCurrent.mock.calls[0][3]).toBe(VIEW);
   });
 });
 

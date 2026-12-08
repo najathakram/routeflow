@@ -14,6 +14,7 @@ import {
   type PriceSummaryEntry,
 } from "@/lib/api/price-history";
 import { fmt } from "@/lib/formatting";
+import { useIsoDayLabel } from "@/lib/day-label";
 import { countNoun } from "@/lib/plural";
 import { PriceHistoryChart } from "@/components/price-history/PriceHistoryChart";
 import {
@@ -82,14 +83,6 @@ const PRICE_TYPE_TAG: Record<string, string> = {
   DISCOUNTED: "Discount",
   MANUAL: "Override",
 };
-
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
-  });
-}
 
 function Skeleton() {
   return (
@@ -186,6 +179,7 @@ function PanelBody({
   /** The panel's key handler, handed up so the popover SHELL (where focus really lands) can call it: a key pressed on a parent never reaches a child's handler. */
   keyRef: React.MutableRefObject<((e: React.KeyboardEvent) => void) | null>;
 }) {
+  const fmtDate = useIsoDayLabel();
   const [showCost, setShowCost] = React.useState(false);
   // -1 = nothing chosen. A scanner's keyboard ends in Enter and cannot press arrows, so Enter alone must never commit a row.
   const [active, setActive] = React.useState(-1);
@@ -551,6 +545,7 @@ function Panel({
   onClose,
   onUsePrice,
   excludeOrderId,
+  excludeInvoiceId,
 }: {
   customerId: string;
   customerName?: string | null;
@@ -562,6 +557,7 @@ function Panel({
   onClose: (reason: CloseReason) => void;
   onUsePrice: (price: number) => void;
   excludeOrderId?: string | null;
+  excludeInvoiceId?: string | null;
 }) {
   const [compare, setCompare] = React.useState(false);
   // SA-1067 P4: AnchoredPopover focuses its own shell once placed, so Down and Enter arrive there, not on the panel body.
@@ -570,9 +566,25 @@ function Panel({
   // history is always shown; `?compare=all` is a separate query that only adds the aggregate (and its
   // average line, which the chart always draws). Both leave the order being edited out of the history
   // (hunt2 F6).
-  const q = usePriceHistory(customerId, productId, true, 25, excludeOrderId);
+  const q = usePriceHistory(
+    customerId,
+    productId,
+    true,
+    25,
+    excludeOrderId,
+    false,
+    excludeInvoiceId,
+  );
   // The compare query also carries this customer's rows up to the API's cap (100) for the chart's own line (W-1058 H-2.7).
-  const cmp = usePriceHistory(customerId, productId, true, 100, excludeOrderId, true);
+  const cmp = usePriceHistory(
+    customerId,
+    productId,
+    true,
+    100,
+    excludeOrderId,
+    true,
+    excludeInvoiceId,
+  );
   const shown = q.data
     ? { ...q.data, aggregate: cmp.data?.aggregate ?? null, comparison: cmp.data?.comparison }
     : undefined;
@@ -651,6 +663,7 @@ export function PriceHistoryButton({
   focusSelector,
   className,
   excludeOrderId,
+  excludeInvoiceId,
   label,
 }: {
   customerId?: string | null;
@@ -669,12 +682,14 @@ export function PriceHistoryButton({
   className?: string;
   /** The order being edited (order-edit screen): its own price is not history (hunt2 F6). */
   excludeOrderId?: string | null;
+  /** W-1870: the invoice being edited; the server leaves out that invoice and its order. */
+  excludeInvoiceId?: string | null;
 }) {
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = React.useState(false);
   const ready = !!customerId && !!productId;
   const slot = useAutoFetchSlot(customerId, productId);
-  usePrefetchPriceHistory(customerId, productId, 25, slot, excludeOrderId);
+  usePrefetchPriceHistory(customerId, productId, 25, slot, excludeOrderId, excludeInvoiceId);
 
   // Alt+H from the price field (or anywhere on the line) opens the panel.
   React.useEffect(() => {
@@ -754,6 +769,7 @@ export function PriceHistoryButton({
           onClose={close}
           onUsePrice={onUsePrice}
           excludeOrderId={excludeOrderId}
+          excludeInvoiceId={excludeInvoiceId}
         />
       )}
     </>
@@ -783,6 +799,7 @@ export function PriceChips({
   /** W-1870 V5: the newest chip says what it is ("Last: $18.75 / case · Sep 26"). Off elsewhere. */
   labelNewest?: boolean;
 }) {
+  const fmtDate = useIsoDayLabel();
   // Each row carries its OWN sale pack (`salePack`: 1 piece, > 1 pack, null unknown), so `canUseHistoryPrice`
   // judges a chip exactly as it judges the same sale in the popover. Never borrow the entry's pack:
   // the server groups by label and pack, and two pack sizes can share a label ("Box").
@@ -794,18 +811,26 @@ export function PriceChips({
     .slice(0, 3);
   if (rows.length === 0) return null;
   return (
-    <span className="flex flex-wrap items-center gap-1" aria-label="Recent prices">
+    <span
+      className={cn("flex flex-wrap items-center gap-1", labelNewest && "min-w-0 max-w-full")}
+      aria-label="Recent prices"
+    >
       {rows.map((r, i) => (
         <button
           key={`${r.date}-${i}`}
           type="button"
           aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}${showUnit ? ` (${r.unitLabel.toLowerCase()})` : ""}`}
           onClick={() => onUsePrice(r.unitPrice)}
-          className="min-h-11 whitespace-nowrap rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0"
+          className={cn(
+            "min-h-11 bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0",
+            // W-1870: a chip in a narrow price cell wraps inside the cell (the date stays whole), never into the next column
+            labelNewest ? "max-w-full rounded-xl text-left" : "rounded-full",
+          )}
         >
           {labelNewest && i === 0 && "Last: "}
           {fmt(r.unitPrice)}
-          {showUnit && ` / ${r.unitLabel.toLowerCase()}`} · {fmtDate(r.date)}
+          {showUnit && ` / ${r.unitLabel.toLowerCase()}`}{" "}
+          <span className={labelNewest ? "whitespace-nowrap" : undefined}>· {fmtDate(r.date)}</span>
         </button>
       ))}
     </span>

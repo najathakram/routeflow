@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { formatDayLabel } from "@/lib/day-label";
+import { MarginHint } from "@/components/MarginHint";
 import { PriceChips, PriceHistoryButton, lineHistoryHints } from "@/components/PriceHistory";
 import { usePriceSummary, type PriceSummaryResponse } from "@/lib/api/price-history";
 
@@ -34,25 +36,8 @@ export interface InvoiceHistoryLine {
   unit?: string | null;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/**
- * A server `lastDay` ("YYYY-MM-DD", the tenant-zone day) as "Sep 26"; a year other than this one adds it ("Dec 31, 2025").
- * Built from the parts, never through `new Date(string)`, so no time zone can move the day. Anything else is null.
- */
-export function formatLastDay(
-  day: string | null | undefined,
-  now: Date = new Date(),
-): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day ?? "");
-  if (!m) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const date = Number(m[3]);
-  if (month < 1 || month > 12 || date < 1 || date > 31) return null;
-  const base = `${MONTHS[month - 1]} ${date}`;
-  return year === now.getFullYear() ? base : `${base}, ${year}`;
-}
+/** The server `lastDay` as "Sep 26" (the one shared day formatter, also used by the chips). */
+export const formatLastDay = formatDayLabel;
 
 /** The query state the page hands in (one batched read for every line; `usePriceSummary`'s result fits). */
 export interface InvoiceSummaryState {
@@ -81,6 +66,7 @@ export function InvoiceLineAids({
   onUsePrice,
   started,
   onBackToTier,
+  excludeInvoiceId,
 }: {
   item: InvoiceHistoryLine;
   customer: { id: string; businessName: string } | null;
@@ -90,6 +76,8 @@ export function InvoiceLineAids({
   started?: InvoiceStartedLine | null;
   /** The typed-price path of the page: "Back to $tier" is a price change like any other. */
   onBackToTier?: (key: string, price: number) => void;
+  /** The invoice being edited (the edit page): history leaves out that invoice and its order. */
+  excludeInvoiceId?: string | null;
 }) {
   if (!customer || !item.productId || locked) return null;
   const hints = lineHistoryHints(item);
@@ -126,6 +114,7 @@ export function InvoiceLineAids({
         packHint={hints.packHint}
         onUsePrice={(price) => onUsePrice(item.key, price)}
         label="History"
+        excludeInvoiceId={excludeInvoiceId}
       />
       <PriceChips
         entry={entry}
@@ -156,5 +145,49 @@ export function InvoiceLineAids({
         </span>
       )}
     </>
+  );
+}
+
+/**
+ * The live cost and margin under a line's price (the negotiation floor). `onDemand` puts the cost text behind the eye
+ * (W-1870: "if they want to check"); the below-floor warning and its actions always show, the floor being a selling price.
+ */
+export function InvoiceLineCost({
+  item,
+  floor,
+  acked,
+  onSetToFloor,
+  onSellAnyway,
+  onDemand,
+}: {
+  item: {
+    key: string;
+    productId?: string | null;
+    unitPrice: number;
+    avgCost?: number | null;
+    unitsPerBox?: number | null;
+  };
+  floor: number;
+  acked: boolean;
+  onSetToFloor: (key: string, price: number) => void;
+  onSellAnyway: (key: string) => void;
+  onDemand?: boolean;
+}) {
+  const [shown, setShown] = React.useState(false);
+  if (!item.productId) return null;
+  return (
+    <div className="mt-0.5 max-md:[&_button]:min-h-11">
+      <MarginHint
+        unitPrice={item.unitPrice}
+        unitCost={item.avgCost}
+        unitsPerBox={item.unitsPerBox}
+        productId={item.productId}
+        floor={floor}
+        acked={acked}
+        onSetToFloor={(fp) => onSetToFloor(item.key, fp)}
+        onSellAnyway={() => onSellAnyway(item.key)}
+        {...(onDemand ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) } : {})}
+      />
+    </div>
   );
 }

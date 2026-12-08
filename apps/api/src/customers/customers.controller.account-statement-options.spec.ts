@@ -52,6 +52,15 @@ describe("CustomersController.getAccountStatement options", () => {
     expect(statementView.forCustomer.mock.calls[0][2]).toBe(docNow);
   });
 
+  it("PB6: the pdf is drawn from the same view and clock: the view is built once and handed to the render", async () => {
+    const { controller, statementView, statementPdf } = make();
+    await controller.getAccountStatementPdf("c1", { asOf: "2026-11-30" });
+    expect(statementView.forCustomer).toHaveBeenCalledTimes(1);
+    const [, opts, now] = statementView.forCustomer.mock.calls[0];
+    expect(opts).toEqual({ asOf: "2026-11-30" });
+    expect(statementPdf.generateCurrent).toHaveBeenCalledWith("c1", expect.anything(), now);
+  });
+
   it("refuses options on the pdf before it is made", async () => {
     const { controller, statementView, statementPdf } = make();
     statementView.refuseUntilRendered.mockImplementationOnce(() => {
