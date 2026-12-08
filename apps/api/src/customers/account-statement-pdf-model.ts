@@ -134,13 +134,16 @@ export function buildAccountStatementPdfModel(
       ];
   const overdue = view ? view.overdue : s.overdue;
   if (overdue > 0) summary.push({ label: "Overdue", value: fmtMoney(overdue), tone: "danger" });
-  if (!past && s.creditAvailable > 0) {
+  // SA-1557 B3 (a): the credit block stays on a past-dated page, read at the request's one `now` (today's), under today's
+  // date; it is never netted from any figure, so a sectioned page has no "After credit" (B6).
+  if (s.creditAvailable > 0) {
     summary.push({
-      label: "Credit available",
+      label: past ? `Credit on account on ${dayOf(s.asOf)}` : "Credit available",
       value: fmtMoney(s.creditAvailable),
       tone: "success",
     });
-    summary.push({ label: "After credit", value: fmtMoney(s.afterCredit), tone: "plain" });
+    if (!view)
+      summary.push({ label: "After credit", value: fmtMoney(s.afterCredit), tone: "plain" });
   }
   if (!past && s.waitingToClear > 0) {
     summary.push({ label: "Waiting to clear", value: fmtMoney(s.waitingToClear), tone: "plain" });
@@ -183,7 +186,7 @@ export function buildAccountStatementPdfModel(
         })
       : null,
     pastNote: past
-      ? `Invoice amounts are shown as they are today, not as they were on ${dayOf(day)}.`
+      ? `Invoices are shown as they are today, with today's amounts and status, not as they were on ${dayOf(day)}.`
       : null,
     invoices: s.openInvoices.map((i) => ({
       key: i.id,

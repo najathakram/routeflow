@@ -247,8 +247,9 @@ describe("PD4: a long statement wraps and the foot stays whole at the end", () =
 
   it("every row and the foot are unbreakable blocks, and the foot is the last block before the page footer", () => {
     // every table row View carries wrap={false}
-    // (the one `Row` piece carries wrap={false}; every table row is drawn through it)
-    expect(source).toMatch(/const Row = [^]*?<View wrap=\{false\}/);
+    // (the one `Row` piece carries wrap={false}: read its own body, up to its closing paren)
+    const rowBody = source.match(/const Row = \([^]*?\n {2}\);/)?.[0] ?? "";
+    expect(rowBody).toContain("<View wrap={false}");
     const rowViews = source.match(/<Row\s+key=\{[^}]+\}/g) ?? [];
     expect(rowViews.length).toBeGreaterThanOrEqual(3);
     // the foot: an unbreakable totals block that sits directly before the fixed page footer
@@ -554,6 +555,24 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     expect(m.foot).toEqual({ label: "Balance due", value: "$160.00" });
     expect(m.sections!.map((s) => s.title)).toEqual(["Current", "31-60 days"]);
   });
+  it("PB2c: a sectioned page never prints 'After credit' or a net figure, credit or not", () => {
+    const v = viewOf("status", [["unpaid", [vrow()]]]);
+    const m = buildAccountStatementPdfModel(statement({ creditAvailable: 30, afterCredit: 70 }), v);
+    const words = m.summary.map((l) => `${l.label} ${l.value}`).join(" | ");
+    expect(words).not.toContain("After credit");
+    expect(words).not.toContain("$70.00");
+    expect(m.summary[0]).toEqual({ label: "Balance due", value: "$100.00", tone: "danger" });
+  });
+  it("PB2d: a past day keeps the credit block at today's date, and Balance due is not netted by it", () => {
+    const v = viewOf("status", [["unpaid", [vrow()]]], { asOf: "2026-10-15" });
+    const m = buildAccountStatementPdfModel(statement({ creditAvailable: 30 }), v);
+    expect(m.summary).toEqual([
+      { label: "Balance due", value: "$100.00", tone: "danger" },
+      { label: "Credit on account on Oct 31, 2026", value: "$30.00", tone: "success" },
+    ]);
+    const none = buildAccountStatementPdfModel(statement({ creditAvailable: 0 }), v);
+    expect(none.summary.map((l) => l.label)).toEqual(["Balance due"]);
+  });
   it("no view: the old open-invoices page, unchanged", () => {
     const m = buildAccountStatementPdfModel(statement());
     expect(m.sections).toBeNull();
@@ -565,7 +584,7 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     expect(m.payments).toEqual([]);
     expect(m.credits).toEqual([]);
     expect(m.pastNote).toBe(
-      "Invoice amounts are shown as they are today, not as they were on Oct 15, 2026.",
+      "Invoices are shown as they are today, with today's amounts and status, not as they were on Oct 15, 2026.",
     );
     expect(m.asOfLabel).toBe("As of Oct 15, 2026");
     expect(
@@ -580,5 +599,13 @@ describe("PB3: the template prints the sections (layout pinned from source)", ()
     expect(src).toContain("m.sections");
     expect(src).toContain("totalLabel");
     expect(src).toMatch(/view\??:\s*StatementView/);
+  });
+  it("PB3b: the past-day note sits under the summary and above the first section", () => {
+    const summary = src.indexOf("m.summary.map");
+    const note = src.indexOf("m.pastNote");
+    const first = src.indexOf("m.sections ?");
+    expect(summary).toBeGreaterThan(-1);
+    expect(note).toBeGreaterThan(summary);
+    expect(first).toBeGreaterThan(note);
   });
 });

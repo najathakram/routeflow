@@ -118,6 +118,10 @@ export function AccountStatementPdfTemplate({
           </View>
         </View>
 
+        {m.pastNote ? (
+          <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.pastNote}</Text>
+        ) : null}
+
         {m.sections ? (
           m.sections.length > 0 ? (
             m.sections.map((sec) => (
@@ -174,10 +178,6 @@ export function AccountStatementPdfTemplate({
             )}
           </>
         )}
-        {m.pastNote ? (
-          <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.pastNote}</Text>
-        ) : null}
-
         {m.payments.length > 0 ? (
           <>
             <Text style={styles.sectionTitle}>Paid in the last 30 days</Text>
