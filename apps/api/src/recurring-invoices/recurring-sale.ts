@@ -355,7 +355,7 @@ function saleDraft(ri: any, ctx: RecurringSaleContext, key: string, ack: Restric
       ),
       priceEditAllowed: true, // nobody types a price here, so no denied-groups read runs
       invoiceNotes: ri.notes ?? null, // always set: the template's notes, never "Order #N" (rule 6)
-      plainTerms: true, // the run's invoice stores exactly today's terms: no default due date or "Net 30" label
+      plainTerms: true as const, // the run's invoice stores exactly today's terms: no default due date or "Net 30" label
     },
   };
 }
