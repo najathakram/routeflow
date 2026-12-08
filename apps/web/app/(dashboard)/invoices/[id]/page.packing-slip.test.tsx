@@ -7,7 +7,7 @@ import { PackingSlipButton } from "@/components/PackingSlipButton";
 
 /**
  * IF-6a: the invoice and order detail pages carry a "Packing slip" button. It is shown to admins and to
- * operators holding ORDERS or DISPATCH, and HIDDEN (not disabled) for everyone else. The pages are too
+ * operators who can open the document (IF-6b), and HIDDEN (not disabled) for everyone else. The pages are too
  * large to mount here, so the button is rendered alone and a source pin checks both pages mount it.
  */
 let mockRole = "OPERATOR";
@@ -37,19 +37,36 @@ beforeEach(() => {
 });
 
 describe("PackingSlipButton", () => {
+  // IF-6b (box 6 = A): shown to anyone who can open the document. An invoice opens for FINANCE or ORDERS, an
+  // order for ORDERS; DISPATCH keeps the slip it has. Customers and drivers never see it.
   it.each([
-    ["OPERATOR", ["ORDERS"], true],
-    ["OPERATOR", ["DISPATCH"], true],
-    ["TENANT_ADMIN", [], true],
-    ["OPERATOR", ["FINANCE", "PRICING"], false],
-    ["OPERATOR", [], false],
-    ["DRIVER", [], false],
+    ["invoice", "OPERATOR", ["ORDERS"], true],
+    ["invoice", "OPERATOR", ["DISPATCH"], true],
+    ["invoice", "OPERATOR", ["FINANCE"], true],
+    ["invoice", "TENANT_ADMIN", [], true],
+    ["invoice", "OPERATOR", ["PRICING", "CATALOG"], false],
+    ["invoice", "OPERATOR", [], false],
+    ["invoice", "DRIVER", [], false],
+    ["invoice", "CUSTOMER", [], false],
+    ["order", "OPERATOR", ["ORDERS"], true],
+    ["order", "OPERATOR", ["DISPATCH"], true],
+    ["order", "TENANT_ADMIN", [], true],
+    ["order", "OPERATOR", ["FINANCE"], false],
+    ["order", "OPERATOR", ["FINANCE", "PRICING"], false],
+    ["order", "OPERATOR", [], false],
+    ["order", "DRIVER", [], false],
   ])(
-    "button shown for ORDERS or DISPATCH, hidden for others (%s %j)",
-    async (role, groups, shown) => {
+    "the %s button: shown to anyone who can open it, hidden for others (%s %j)",
+    async (doc, role, groups, shown) => {
       mockRole = role as string;
       mockGroups = groups as string[];
-      renderWithProviders(<PackingSlipButton invoiceId="inv1" />);
+      renderWithProviders(
+        doc === "invoice" ? (
+          <PackingSlipButton invoiceId="inv1" />
+        ) : (
+          <PackingSlipButton orderId="o1" />
+        ),
+      );
       await waitFor(() => expect(mockGet).toHaveBeenCalled());
       if (shown) {
         expect(await screen.findByRole("button", { name: /packing slip/i })).toBeEnabled();

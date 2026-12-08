@@ -125,24 +125,51 @@ describeDb("#2190 invoice import: a bad Total writes nothing (real Postgres)", (
     tenantCtx.run(tenantId, () => importService.importInvoices(Buffer.from(csv), "user-1"));
 
   const csv = (total: string) =>
-    "Invoice Number,Customer Name,Total,Item Name,Quantity,Item Price\n" +
-    `INV-${YEAR}-9190,QA Import Co,"${total}",Widget,1,10\n`;
+    "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Item Name,Quantity,Item Price\n" +
+    `INV-${YEAR}-9190,QA Import Co,2026-09-15,Open,"${total}",Widget,1,10\n`;
 
-  it("Total '12abc' is skipped with a reason; no invoice, no $0 line", async () => {
-    const { tenantId } = await seed("bad-total");
-    const r = await importInvoices(tenantId, csv("12abc"));
-    expect(r.imported).toBe(0);
-    expect(r.skipped).toBe(1);
-    expect(r.errors).toEqual([expect.stringContaining("Total: not a number")]);
-    expect(await prisma.invoice.count({ where: { tenantId } })).toBe(0);
-    expect(await prisma.invoiceItem.count({ where: { invoice: { tenantId } } })).toBe(0);
-  }, 30_000);
+  /** Every row a refused file could have written, counted for the tenant (invoice, lines, payments, customers, users, audit). */
+  const writeCounts = async (tenantId: string) => ({
+    invoices: await prisma.invoice.count({ where: { tenantId } }),
+    items: await prisma.invoiceItem.count({ where: { invoice: { tenantId } } }),
+    payments: await prisma.invoicePayment.count({ where: { invoice: { tenantId } } }),
+    customers: await prisma.customer.count({ where: { tenantId } }),
+    users: await prisma.user.count({ where: { tenantId } }),
+    audit: await prisma.auditLog.count({ where: { tenantId } }),
+    refs: await prisma.importExternalRef.count({ where: { tenantId } }),
+  });
+
+  it.each([
+    ["Total '12abc'", csv("12abc")],
+    ["Total '10,50'", csv("10,50")],
+    [
+      "a Payment Date that is not a day, on a new customer",
+      "Invoice Number,Customer Name,Invoice Date,Invoice Status,Payment Date,Total,Item Name,Quantity,Item Price\n" +
+        `INV-${YEAR}-9193,QA New Buyer,2026-09-15,Paid,45678,10,Widget,1,10\n`,
+    ],
+    [
+      "a repeated Total column",
+      "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Total,Item Name,Quantity,Item Price\n" +
+        `INV-${YEAR}-9194,QA New Buyer,2026-09-15,Open,10,99,Widget,1,10\n`,
+    ],
+  ])(
+    "%s refuses the file and writes no invoice, line, payment, customer, user, audit or ref row",
+    async (_n, file) => {
+      const { tenantId } = await seed("refused");
+      const before = await writeCounts(tenantId);
+      await expect(importInvoices(tenantId, file)).rejects.toMatchObject({
+        response: { code: "IMPORT_INVOICE_FILE_REFUSED" },
+      });
+      expect(await writeCounts(tenantId)).toEqual(before);
+    },
+    30_000,
+  );
 
   it("W-924: a stated Item Total of 0.00 is stored at 0.00; an empty cell keeps qty x price", async () => {
     const { tenantId } = await seed("item-total-zero");
     const lines = (itemTotal: string, number: number) =>
-      "Invoice Number,Customer Name,Total,Item Name,Quantity,Item Price,Item Total\n" +
-      `INV-${YEAR}-${number},QA Import Co,"10.00",Widget,2,5.00,"${itemTotal}"\n`;
+      "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Item Name,Quantity,Item Price,Item Total\n" +
+      `INV-${YEAR}-${number},QA Import Co,2026-09-15,Open,"10.00",Widget,2,5.00,"${itemTotal}"\n`;
     expect((await importInvoices(tenantId, lines("0.00", 9191))).imported).toBe(1);
     expect((await importInvoices(tenantId, lines("", 9192))).imported).toBe(1);
     const stated = await prisma.invoiceItem.findFirstOrThrow({

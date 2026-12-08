@@ -5,8 +5,9 @@ import {
   salesCsv,
 } from "../testing/synthetic-sales-file";
 import { createAdapterRegistry, defaultAdapterRegistry, defineAdapter } from "./adapter-registry";
+import type { SourceAdapter } from "./adapter-types";
 import { SALES_LINES_SAMPLE_ADAPTER } from "./sales-lines-sample";
-import { readSalesFile } from "./read-sales-file";
+import { fileBlockedMessage, readSalesFile } from "./read-sales-file";
 
 type Row = string[];
 const row = (over: Partial<Record<number, string>> = {}): Row => {
@@ -56,6 +57,11 @@ describe("sample-signature adapter: registry", () => {
     expect(() => defineAdapter(noLinks as Parameters<typeof defineAdapter>[0])).toThrow(
       /linksKnown/,
     );
+  });
+
+  it("refuses to register an adapter object that was never checked", () => {
+    const unchecked = { ...SALES_LINES_SAMPLE_ADAPTER, dateColumn: undefined } as unknown;
+    expect(() => createAdapterRegistry([unchecked as SourceAdapter])).toThrow(/dateColumn/);
   });
 
   it("refuses a registry with a duplicate key", () => {
@@ -109,11 +115,27 @@ describe("sample-signature adapter: money (T4)", () => {
     expect(adapt(row({ 5: "" }))?.quantity).toBeNull();
   });
 
-  it("records a refused money cell as a defect, never as a rounded or zero value", () => {
-    const line = adapt(row({ 6: "12.345" }));
+  it("accepts a 4-decimal unit price exactly", () => {
+    const three = adapt(row({ 5: "3", 6: "0.333", 7: "1.00" }));
+    expect(three?.unitPrice).toBe(0.333);
+    expect(three?.total).toBe(1);
+    expect(three?.defects).toEqual([]);
+    expect(adapt(row({ 6: "0.3333" }))?.unitPrice).toBe(0.3333);
+  });
+
+  it("refuses a 5-decimal unit price, never rounds", () => {
+    const line = adapt(row({ 6: "12.34567" }));
     expect(line?.unitPrice).toBeNull();
     expect(line?.defects).toEqual([
       expect.objectContaining({ code: "BAD_MONEY", column: "Item Price" }),
+    ]);
+  });
+
+  it("guard: a 3-decimal Total is still refused", () => {
+    const line = adapt(row({ 7: "10.005" }));
+    expect(line?.total).toBeNull();
+    expect(line?.defects).toEqual([
+      expect.objectContaining({ code: "BAD_MONEY", column: "Total" }),
     ]);
   });
 
@@ -148,13 +170,184 @@ describe("sample-signature adapter: money (T4)", () => {
 });
 
 // T7, adapter half: an all-negative document that matches nothing is history only.
+describe("readSalesFile date order", () => {
+  it("a day-first file is blocked with a date-order question, never read month-first", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes);
+    expect(out.blocked).toBe(true);
+    expect(out.blockReasons).toContain("DATE_ORDER");
+    expect(out.documents).toEqual([]);
+  });
+});
+
+const dayFirstFile = () =>
+  salesCsv(
+    [
+      ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+    ],
+    { lead: [0xa0] },
+  );
+
+describe("defineAdapter validates every required field from one list (R-2571)", () => {
+  const FIELDS = [
+    "key",
+    "version",
+    "fileKind",
+    "linksKnown",
+    "dateOrder",
+    "dateColumn",
+    "matches",
+    "adaptRecord",
+  ] as const;
+
+  it.each(FIELDS)("an adapter with no %s is refused", (field) => {
+    const bad = { ...SALES_LINES_SAMPLE_ADAPTER, [field]: undefined } as unknown;
+    expect(() => defineAdapter(bad as Parameters<typeof defineAdapter>[0])).toThrow(
+      new RegExp(field),
+    );
+  });
+
+  it.each([
+    ["key", ""],
+    ["version", 1.5],
+    ["version", 0],
+    ["fileKind", "OTHER"],
+    ["matches", "yes"],
+    ["adaptRecord", {}],
+  ])("%s = %p is refused", (field, value) => {
+    const bad = { ...SALES_LINES_SAMPLE_ADAPTER, [field as string]: value } as unknown;
+    expect(() => defineAdapter(bad as Parameters<typeof defineAdapter>[0])).toThrow(
+      new RegExp(field as string),
+    );
+  });
+});
+
+describe("date order comes from the adapter, once (R-2569)", () => {
+  const dayFirst = () =>
+    salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+
+  it("defineAdapter refuses an adapter with no dateColumn", () => {
+    const bad = { ...SALES_LINES_SAMPLE_ADAPTER, dateColumn: undefined } as unknown;
+    expect(() => defineAdapter(bad as Parameters<typeof defineAdapter>[0])).toThrow(/dateColumn/);
+    const neg = { ...SALES_LINES_SAMPLE_ADAPTER, dateColumn: -1 } as unknown;
+    expect(() => defineAdapter(neg as Parameters<typeof defineAdapter>[0])).toThrow(/dateColumn/);
+  });
+
+  it("an adapter object with no dateColumn never stages a day-first file", async () => {
+    const broken = {
+      ...SALES_LINES_SAMPLE_ADAPTER,
+      dateColumn: undefined,
+    } as unknown as SourceAdapter;
+    const registry = {
+      adapters: [broken],
+      resolve: () => ({ ok: true as const, adapter: broken }),
+    };
+    const out = await readSalesFile(dayFirst(), { registry }).catch((e: Error) => e);
+    const staged = out instanceof Error ? [] : out.documents.map((d) => d.issueDate);
+    expect(staged).not.toContain("2025-04-05");
+  });
+
+  it("adaptRecord reads the order the adapter declares", () => {
+    const dmy = defineAdapter({ ...SALES_LINES_SAMPLE_ADAPTER, key: "dmy", dateOrder: "DMY" });
+    const line = dmy.adaptRecord({
+      headers: [...SAMPLE_HEADERS],
+      cells: row({ 2: "25/03/2025" }),
+      recordNo: 2,
+      physicalLine: 2,
+    }).line;
+    expect(line?.issueDate).toBe("2025-03-25");
+  });
+
+  it("a trailing time does not hide the order: 25/03/2025 00:00 plus 04/05/2025 is blocked", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025 00:00", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes);
+    expect(out.blocked).toBe(true);
+    expect(out.blockReasons).toContain("DATE_ORDER");
+  });
+
+  it("a file that contradicts itself is not asked 'choose the order'; it says the dates contradict", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "03/25/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes, { dateOrder: "DMY" });
+    expect(out.blockReasons).toContain("DATE_ORDER_CONFLICT");
+    const m = fileBlockedMessage(out.blockReasons);
+    expect(m).toMatch(/contradict each other/);
+    expect(m).not.toMatch(/choose the order/);
+  });
+
+  it("a 2-digit year is refused but still counts for the order check", async () => {
+    const bytes = salesCsv(
+      [
+        ["3001", "ACME", "25/03/25", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["3002", "ACME", "04/05/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+    const out = await readSalesFile(bytes);
+    expect(out.blockReasons).toContain("DATE_ORDER");
+  });
+});
+
+describe("a file of only ambiguous days asks, and a chosen order answers (R-2568)", () => {
+  const ambiguous = () =>
+    salesCsv(
+      [
+        ["4001", "ACME", "01/02/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+        ["4002", "ACME", "03/04/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ],
+      { lead: [0xa0] },
+    );
+
+  it("returns the date-order question and stages nothing", async () => {
+    const out = await readSalesFile(ambiguous());
+    expect(out.blocked).toBe(true);
+    expect(out.blockReasons).toContain("DATE_ORDER");
+    expect(out.documents).toEqual([]);
+  });
+
+  it("with DMY chosen it stages 01/02/2025 as 2025-02-01", async () => {
+    const out = await readSalesFile(ambiguous(), { dateOrder: "DMY" });
+    expect(out.blocked).toBe(false);
+    expect(out.documents.map((d) => d.issueDate)).toEqual(["2025-02-01", "2025-04-03"]);
+  });
+
+  it("a chosen order the file's own days contradict is still blocked", async () => {
+    const out = await readSalesFile(dayFirstFile(), { dateOrder: "MDY" });
+    expect(out.blockReasons).toContain("DATE_ORDER");
+  });
+});
+
 describe("readSalesFile (T7 adapter half, end to end)", () => {
   it("stages an all-negative document as NEGATIVE_UNKNOWN, history only, never a credit", async () => {
     const bytes = salesCsv(
       [
-        ["2001", "ACME", "1/5/2025", "Acme Widget", "", "2", "5.00", "10.00", ""],
-        ["2002", "ACME", "1/6/2025", "Acme Widget", "", "-1", "5.00", "-5.00", ""],
-        ["2002", "ACME", "1/6/2025", "", "Discount", "", "", "-2.00", ""],
+        ["2001", "ACME", "1/15/2025", "Acme Widget", "", "2", "5.00", "10.00", ""],
+        ["2002", "ACME", "1/16/2025", "Acme Widget", "", "-1", "5.00", "-5.00", ""],
+        ["2002", "ACME", "1/16/2025", "", "Discount", "", "", "-2.00", ""],
       ],
       { lead: [0xa0] },
     );
@@ -184,9 +377,9 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("holds a document whose positive row was dropped, so its key sign cannot silently flip", async () => {
     const bytes = salesCsv([
-      ["1001", "ACME", "1/5/2025", "Acme Widget", "", "6", "20.00", "120.00", "", "extra"],
-      ["1001", "ACME", "1/5/2025", "", "Discount", "", "", "-20.00", ""],
-      ["1002", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["1001", "ACME", "1/15/2025", "Acme Widget", "", "6", "20.00", "120.00", "", "extra"],
+      ["1001", "ACME", "1/15/2025", "", "Discount", "", "", "-20.00", ""],
+      ["1002", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
     ]);
     const out = await readSalesFile(bytes);
     const d1001 = out.documents.find((d) => d.docNumber === "1001");
@@ -200,8 +393,8 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("holds a document whose negative row was dropped (net would read +10, file says -20)", async () => {
     const bytes = salesCsv([
-      ["3001", "ACME", "1/5/2025", "Acme Widget", "", "1", "10.00", "10.00", ""],
-      ["3001", "ACME", "1/5/2025", "", "Discount", "", "", "-30.00"],
+      ["3001", "ACME", "1/15/2025", "Acme Widget", "", "1", "10.00", "10.00", ""],
+      ["3001", "ACME", "1/15/2025", "", "Discount", "", "", "-30.00"],
     ]);
     const out = await readSalesFile(bytes);
     expect(out.documents[0]).toMatchObject({ docNumber: "3001", held: true, keyFinal: false });
@@ -209,8 +402,8 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("BLOCKS the file, with no documents out, when a row has no document number", async () => {
     const bytes = salesCsv([
-      ["1001", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
-      ["", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["1001", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
     ]);
     const out = await readSalesFile(bytes);
     expect(out.blocked).toBe(true);
@@ -221,7 +414,7 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("BLOCKS the file when a short row has a blank first cell", async () => {
     const bytes = salesCsv([
-      ["1001", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
+      ["1001", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""],
       ["", "ACME"],
     ]);
     const out = await readSalesFile(bytes);
@@ -232,7 +425,7 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("does not block on a blank line or an all-empty row", async () => {
     const bytes = Buffer.concat([
-      salesCsv([["1001", "ACME", "1/5/2025", "Acme Widget", "", "1", "5.00", "5.00", ""]]),
+      salesCsv([["1001", "ACME", "1/15/2025", "Acme Widget", "", "1", "5.00", "5.00", ""]]),
       Buffer.from("\r\n,,,,,,,,\r\n"),
     ]);
     const out = await readSalesFile(bytes);
@@ -242,8 +435,8 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
 
   it("holds a document with a priced line and a blank Total (issue raised, key provisional)", async () => {
     const bytes = salesCsv([
-      ["4001", "ACME", "1/5/2025", "Acme Widget", "", "2", "5.00", "", ""],
-      ["4001", "ACME", "1/5/2025", "", "Discount", "", "", "-1.00", ""],
+      ["4001", "ACME", "1/15/2025", "Acme Widget", "", "2", "5.00", "", ""],
+      ["4001", "ACME", "1/15/2025", "", "Discount", "", "", "-1.00", ""],
     ]);
     const out = await readSalesFile(bytes);
     expect(out.documents[0]).toMatchObject({ held: true, keyFinal: false });

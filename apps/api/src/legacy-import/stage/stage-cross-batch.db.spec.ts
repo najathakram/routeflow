@@ -77,7 +77,14 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       },
     };
     await expect(
-      h.as(T, () => runnerFor(files, dying).run({ tenantId: T, batchId: first, token: "tok-1" })),
+      h.as(T, () =>
+        runnerFor(files, dying).run({
+          tenantId: T,
+          batchId: first,
+          token: "tok-1",
+          dateOrder: "MDY",
+        }),
+      ),
     ).rejects.toThrow("boom");
     expect(
       (await h.prisma.legacyImportBatch.findFirstOrThrow({ where: { id: first } })).status,
@@ -88,7 +95,9 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
 
     // The retry: a new batch with the same file, run to the end by the real job.
     const retry = await parsingBatch(T, "tok-2", "retry");
-    await h.as(T, () => runnerFor(files).run({ tenantId: T, batchId: retry, token: "tok-2" }));
+    await h.as(T, () =>
+      runnerFor(files).run({ tenantId: T, batchId: retry, token: "tok-2", dateOrder: "MDY" }),
+    );
     expect(await docsIn(retry)).toBe(3);
     const confirmed = await h.as(T, () => batches.confirm(retry));
     expect(confirmed).toMatchObject({ status: "CONFIRMED" });
@@ -103,6 +112,7 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
         tenantId: T,
         batchId: bad,
         token: "tok-3",
+        dateOrder: "MDY",
       }),
     );
     const good = await parsingBatch(T, "tok-4", "good");
@@ -111,6 +121,7 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
         tenantId: T,
         batchId: good,
         token: "tok-4",
+        dateOrder: "MDY",
       }),
     );
     await h.as(T, () => batches.remove(good));
@@ -235,7 +246,9 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
         ),
       )) as any);
     try {
-      await h.as(T, () => runnerFor(files).run({ tenantId: T, batchId, token: "tok-m1b" }));
+      await h.as(T, () =>
+        runnerFor(files).run({ tenantId: T, batchId, token: "tok-m1b", dateOrder: "MDY" }),
+      );
     } finally {
       spy.mockRestore();
     }

@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { fmt, fmtShort } from "@/lib/formatting";
+import { KPI_TILE } from "@/lib/kpi-tile";
+import { ArDeliveredLine, ArRankCards } from "./_components/ar-rank-cards";
 
 const CHART_COLORS = ["#1e3a5f", "#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
 
@@ -173,7 +175,7 @@ export default function FinanceDashboardPage() {
     setTitle("Finance overview");
   }, [setTitle]);
   const router = useRouter();
-  const { data, isLoading, refetch } = useFinanceDashboard();
+  const { data, isLoading, isError, refetch } = useFinanceDashboard();
   const arLink = arAgingLink(usePlanFlag("flag.reports"), "finance");
 
   const summaryRows = [
@@ -192,27 +194,77 @@ export default function FinanceDashboardPage() {
     );
   }
 
+  // One flag: the query errored and there is nothing to show. The whole page is then one not-loaded state (no figure
+  // falls back to $0.00); a failed refresh that still has data keeps showing it.
+  const failed = isError && !data;
+  if (failed) {
+    return (
+      <div className="space-y-6 p-6">
+        <h2 className="text-2xl font-bold text-navy">Finance overview</h2>
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-paper px-5 py-4 shadow-card"
+        >
+          <p className="text-sm font-semibold text-navy">Couldn&apos;t load receivables.</p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="inline-flex h-[34px] items-center rounded-ctl border border-line-strong bg-paper px-3.5 text-[13px] font-medium text-navy hover:bg-surface-raised"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const ar = data?.arAging;
   const sales = data?.monthlySales;
   const table = data?.summaryTable;
   const totalAr = ar?.total ?? 0;
 
-  // Derived AR headline figures (all from existing bindings — no re-derivation of money).
-  const pastDueTotal =
-    (ar?.days1_15 ?? 0) + (ar?.days16_30 ?? 0) + (ar?.days31_45 ?? 0) + (ar?.days45plus ?? 0);
+  // The Overdue figure is the server's `arAging.overdue`: the web never sums or re-buckets aging money.
   const collectedThisWeek = table?.thisWeek?.receipts ?? 0;
 
-  // AR aging bar percentages
-  const arPcts =
-    totalAr > 0
-      ? {
-          current: ((ar?.current ?? 0) / totalAr) * 100,
-          d1_15: ((ar?.days1_15 ?? 0) / totalAr) * 100,
-          d16_30: ((ar?.days16_30 ?? 0) / totalAr) * 100,
-          d31_45: ((ar?.days31_45 ?? 0) / totalAr) * 100,
-          d45plus: ((ar?.days45plus ?? 0) / totalAr) * 100,
-        }
-      : { current: 0, d1_15: 0, d16_30: 0, d31_45: 0, d45plus: 0 };
+  // AR aging bar widths (display only: each is one server bucket over the server total)
+  const pct = (v: number | undefined) => (totalAr > 0 ? ((v ?? 0) / totalAr) * 100 : 0);
+  const arBars = [
+    {
+      key: "current",
+      label: "Current",
+      value: ar?.current ?? 0,
+      href: "/invoices?status=SENT",
+      swatch: "bg-brand-500",
+    },
+    {
+      key: "d30",
+      label: "1 to 30 days",
+      value: ar?.days1_30 ?? 0,
+      href: "/invoices?status=OVERDUE",
+      swatch: "bg-warning",
+    },
+    {
+      key: "d60",
+      label: "31 to 60 days",
+      value: ar?.days31_60 ?? 0,
+      href: "/invoices?status=OVERDUE",
+      swatch: "bg-[#EA580C]",
+    },
+    {
+      key: "d90",
+      label: "61 to 90 days",
+      value: ar?.days61_90 ?? 0,
+      href: "/invoices?status=OVERDUE",
+      swatch: "bg-danger/80",
+    },
+    {
+      key: "d90p",
+      label: "90+ days",
+      value: ar?.days90plus ?? 0,
+      href: "/invoices?status=OVERDUE",
+      swatch: "bg-danger",
+    },
+  ];
 
   return (
     <div className="space-y-6 p-6">
@@ -233,8 +285,8 @@ export default function FinanceDashboardPage() {
       </div>
 
       {/* KPI stat row */}
-      <div className="grid grid-cols-4 gap-3.5">
-        <div className="rounded-card border border-line bg-paper p-4 shadow-card">
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        <div className={cn(KPI_TILE, "rounded-card border border-line bg-paper p-4 shadow-card")}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Outstanding AR
           </p>
@@ -243,16 +295,26 @@ export default function FinanceDashboardPage() {
           </p>
           <p className="mt-1 text-xs text-navy/70">Across all open invoices</p>
         </div>
-        <div className="rounded-card border border-danger/40 bg-paper p-4 shadow-card ring-2 ring-danger/10">
+        <div
+          className={cn(
+            KPI_TILE,
+            "rounded-card border border-danger/40 bg-paper p-4 shadow-card ring-2 ring-danger/10",
+          )}
+        >
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Overdue
           </p>
           <p className="mt-1.5 font-mono tabular-nums text-2xl font-semibold tracking-[-0.02em] text-danger">
-            {fmt(pastDueTotal)}
+            {fmt(ar?.overdue ?? 0)}
           </p>
-          <p className="mt-1 text-xs text-navy/70">Past due — all ages</p>
+          <p className="mt-1 text-xs text-navy/70">Past due, all ages</p>
         </div>
-        <div className="rounded-card border border-success/40 bg-paper p-4 shadow-card ring-2 ring-success/10">
+        <div
+          className={cn(
+            KPI_TILE,
+            "rounded-card border border-success/40 bg-paper p-4 shadow-card ring-2 ring-success/10",
+          )}
+        >
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Collected this week
           </p>
@@ -261,7 +323,7 @@ export default function FinanceDashboardPage() {
           </p>
           <p className="mt-1 text-xs text-navy/70">Payments received</p>
         </div>
-        <div className="rounded-card border border-line bg-paper p-4 shadow-card">
+        <div className={cn(KPI_TILE, "rounded-card border border-line bg-paper p-4 shadow-card")}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
             Collected this month
           </p>
@@ -292,87 +354,32 @@ export default function FinanceDashboardPage() {
             </span>
             <span className="text-[12.5px] text-navy/70">total outstanding</span>
           </div>
+          <ArDeliveredLine amount={ar?.deliveredNotInvoiced ?? 0} />
 
           {/* AR Aging stacked bar */}
           {totalAr > 0 && (
             <>
               <div className="mt-3.5 mb-4 flex h-4 overflow-hidden rounded-full">
-                {arPcts.current > 0 && (
-                  <div
-                    onClick={() => router.push("/invoices?status=SENT")}
-                    style={{ width: `${arPcts.current}%` }}
-                    className="cursor-pointer bg-brand-500 hover:brightness-90 transition-all"
-                    title={`Current: ${fmt(ar?.current ?? 0)} — click to view`}
-                  />
-                )}
-                {arPcts.d1_15 > 0 && (
-                  <div
-                    onClick={() => router.push("/invoices?status=OVERDUE")}
-                    style={{ width: `${arPcts.d1_15}%` }}
-                    className="cursor-pointer bg-info hover:brightness-90 transition-all"
-                    title={`1 to 15 days overdue: ${fmt(ar?.days1_15 ?? 0)} — click to view`}
-                  />
-                )}
-                {arPcts.d16_30 > 0 && (
-                  <div
-                    onClick={() => router.push("/invoices?status=OVERDUE")}
-                    style={{ width: `${arPcts.d16_30}%` }}
-                    className="cursor-pointer bg-warning hover:brightness-90 transition-all"
-                    title={`16 to 30 days overdue: ${fmt(ar?.days16_30 ?? 0)} — click to view`}
-                  />
-                )}
-                {arPcts.d31_45 > 0 && (
-                  <div
-                    onClick={() => router.push("/invoices?status=OVERDUE")}
-                    style={{ width: `${arPcts.d31_45}%` }}
-                    className="cursor-pointer bg-[#EA580C] hover:brightness-90 transition-all"
-                    title={`31 to 45 days overdue: ${fmt(ar?.days31_45 ?? 0)} — click to view`}
-                  />
-                )}
-                {arPcts.d45plus > 0 && (
-                  <div
-                    onClick={() => router.push("/invoices?status=OVERDUE")}
-                    style={{ width: `${arPcts.d45plus}%` }}
-                    className="cursor-pointer bg-danger hover:brightness-90 transition-all"
-                    title={`45+ days overdue: ${fmt(ar?.days45plus ?? 0)} — click to view`}
-                  />
+                {arBars.map(
+                  (b) =>
+                    pct(b.value) > 0 && (
+                      <div
+                        key={b.key}
+                        onClick={() => router.push(b.href)}
+                        style={{ width: `${pct(b.value)}%` }}
+                        className={cn(
+                          "cursor-pointer transition-all hover:brightness-90",
+                          b.swatch,
+                        )}
+                        title={`${b.label}: ${fmt(b.value)} — click to view`}
+                      />
+                    ),
                 )}
               </div>
-              <div className="grid grid-cols-5 gap-2">
-                {[
-                  {
-                    label: "Current",
-                    value: ar?.current ?? 0,
-                    swatch: "bg-brand-500",
-                    href: "/invoices?status=SENT",
-                  },
-                  {
-                    label: "1 to 15 days",
-                    value: ar?.days1_15 ?? 0,
-                    swatch: "bg-info",
-                    href: "/invoices?status=OVERDUE",
-                  },
-                  {
-                    label: "16 to 30 days",
-                    value: ar?.days16_30 ?? 0,
-                    swatch: "bg-warning",
-                    href: "/invoices?status=OVERDUE",
-                  },
-                  {
-                    label: "31 to 45 days",
-                    value: ar?.days31_45 ?? 0,
-                    swatch: "bg-[#EA580C]",
-                    href: "/invoices?status=OVERDUE",
-                  },
-                  {
-                    label: "45+ days",
-                    value: ar?.days45plus ?? 0,
-                    swatch: "bg-danger",
-                    href: "/invoices?status=OVERDUE",
-                  },
-                ].map((b) => (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {arBars.map((b) => (
                   <button
-                    key={b.label}
+                    key={b.key}
                     onClick={() => router.push(b.href)}
                     className="flex flex-col gap-0.5 text-left transition-opacity hover:opacity-75"
                   >
@@ -389,6 +396,8 @@ export default function FinanceDashboardPage() {
           {totalAr === 0 && <p className="mt-3 text-sm text-navy/70">No outstanding receivables</p>}
         </div>
       </div>
+
+      <ArRankCards topOwers={ar?.topOwers ?? []} oldestOverdue={ar?.oldestOverdue ?? []} />
 
       {/* Sales and Expenses + Top Expenses row */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -498,7 +507,7 @@ export default function FinanceDashboardPage() {
       </div>
 
       {/* Action Stats */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {(() => {
           const body = (
             <>
@@ -511,23 +520,29 @@ export default function FinanceDashboardPage() {
                 )}
               </div>
               <p className="mt-3 font-mono tabular-nums text-lg font-bold text-navy">
-                {fmt((ar?.days31_45 ?? 0) + (ar?.days45plus ?? 0))}
+                {fmt(ar?.over30 ?? 0)}
               </p>
-              <p className="text-xs text-navy/70">Overdue ({">"}30 days)</p>
+              <p className="text-xs text-navy/70">Over 30 days late</p>
             </>
           );
           // B8: a plan without Reports keeps the figure and loses only the navigation.
           return arLink ? (
             <Link
               href={arLink.href}
-              className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-orange-200 hover:shadow-dropdown"
+              className={cn(
+                "min-w-0 [&_p]:break-words",
+                "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-orange-200 hover:shadow-dropdown",
+              )}
             >
               {body}
             </Link>
           ) : (
             <div
               data-testid="overdue-tile"
-              className="rounded-card border border-line bg-paper p-4 shadow-card"
+              className={cn(
+                "min-w-0 [&_p]:break-words",
+                "rounded-card border border-line bg-paper p-4 shadow-card",
+              )}
             >
               {body}
             </div>
@@ -536,7 +551,10 @@ export default function FinanceDashboardPage() {
 
         <Link
           href="/finance/payments"
-          className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-green-200 hover:shadow-dropdown"
+          className={cn(
+            "min-w-0 [&_p]:break-words",
+            "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-green-200 hover:shadow-dropdown",
+          )}
         >
           <div className="flex items-center justify-between">
             <span className="flex h-9 w-9 items-center justify-center rounded-ctl text-success bg-success-bg">
@@ -552,7 +570,10 @@ export default function FinanceDashboardPage() {
 
         <Link
           href="/vendor-bills?tab=other"
-          className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-red-200 hover:shadow-dropdown"
+          className={cn(
+            "min-w-0 [&_p]:break-words",
+            "group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-red-200 hover:shadow-dropdown",
+          )}
         >
           <div className="flex items-center justify-between">
             <span className="flex h-9 w-9 items-center justify-center rounded-ctl text-danger bg-danger-bg">
@@ -568,7 +589,7 @@ export default function FinanceDashboardPage() {
 
         <Link
           href="/invoices?status=OVERDUE"
-          className="group rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-brand-200 hover:shadow-dropdown"
+          className="group min-w-0 [&_p]:break-words rounded-card border border-line bg-paper p-4 shadow-card transition-all hover:border-brand-200 hover:shadow-dropdown"
         >
           <div className="flex items-center justify-between">
             <span className="flex h-9 w-9 items-center justify-center rounded-ctl text-brand-500 bg-brand-50">

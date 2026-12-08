@@ -1,9 +1,5 @@
-import {
-  MONEY_UNIT_PRICE_LIMIT,
-  parseMoney,
-  parseQuantity,
-  type NumberParse,
-} from "../parse/parse-money";
+import { parseMoney, parseQuantity, parseUnitPrice, type NumberParse } from "../parse/parse-money";
+import { parseDate } from "../parse/parse-date";
 import { defineAdapter, type AdaptInput } from "./adapter-types";
 import type { CanonicalLine, LineDefect } from "./canonical";
 
@@ -42,22 +38,13 @@ function blankToNull(s: string): string | null {
   return t === "" ? null : t;
 }
 
-function isoDate(raw: string): string | null {
-  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw.trim());
-  if (!m) return null;
-  const [month, day, year] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const d = new Date(Date.UTC(year, month - 1, day));
-  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
-    return null;
-  }
-  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
 export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
   key: "desktop-sales-lines-sample",
   version: 1,
   fileKind: "SALES_LINES",
   linksKnown: false,
+  dateOrder: "MDY",
+  dateColumn: COL.date,
 
   matches(headers) {
     if (headers.length !== NAMES.length) return false;
@@ -69,7 +56,8 @@ export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
     );
   },
 
-  adaptRecord({ headers, cells, recordNo, physicalLine }: AdaptInput) {
+  adaptRecord({ headers, cells, recordNo, physicalLine, dateOrder: chosen }: AdaptInput) {
+    const dateOrder = chosen ?? this.dateOrder;
     const defects: LineDefect[] = [];
     const cell = (i: number) => cells[i] ?? "";
 
@@ -88,17 +76,18 @@ export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
     };
 
     const rawDate = cell(COL.date);
-    const issueDate = rawDate.trim() === "" ? null : isoDate(rawDate);
-    if (rawDate.trim() !== "" && issueDate === null) {
+    const date = parseDate(rawDate, dateOrder);
+    const issueDate = date.ok ? date.iso : null;
+    if (!date.ok && date.reason !== "EMPTY") {
       defects.push({
         code: "BAD_DATE",
         column: headers[COL.date],
-        message: `"${rawDate.trim()}" is not a month/day/year date.`,
+        message: `"${rawDate.trim()}" is not a date in the declared order (${date.reason}).`,
       });
     }
 
     const quantity = read(COL.quantity, parseQuantity, "BAD_QUANTITY");
-    const unitPrice = read(COL.price, (s) => parseMoney(s, MONEY_UNIT_PRICE_LIMIT), "BAD_MONEY");
+    const unitPrice = read(COL.price, parseUnitPrice, "BAD_MONEY");
     const total = read(COL.total, parseMoney, "BAD_MONEY");
     // A priced line with no Total is never rebuilt (T4), but it is never silent either: the
     // document's net is incomplete (R-176 F2).

@@ -31,19 +31,24 @@ import {
   AGING_BUCKETS,
   AGING_INTERVAL_DAYS,
   agingBucketOf,
+  agingBucketRanges,
   roundMoney,
   summarizeReceivables,
+  sumMoney,
   type AgingBucket,
 } from "@routeflow/pricing";
+import type { ArAgingColumnWire, ArAgingCustomerRowWire } from "@routeflow/types";
 import { buildRefundHistory, voidDatedIn } from "./refund-history";
 import {
   readReceivables,
   type ReceivableRow,
   type ReceivablesScope,
 } from "../receivables/receivables-reader";
+import { oldestOverdue, topOwers } from "../receivables/receivables-rank";
 import { isOpenCreditNote } from "../credit-notes/sourced-credit-guard";
 import {
   ACCRUAL_REVENUE_STATUSES,
+  EXCLUDE_OPENING_INVOICES,
   estimateCogs,
   fetchAccrualNetSales,
   fetchAccrualNetSalesByCustomer,
@@ -171,6 +176,7 @@ export class BookkeepingService implements OnModuleInit {
     if (dateFrom || dateTo) where.issueDate = calendarDayRange(dateFrom, dateTo);
 
     const [invoices, total] = await Promise.all([
+      // census: I invoice list: every issued invoice is a row
       this.prisma.forTenant().invoice.findMany({
         where,
         include: {
@@ -182,6 +188,7 @@ export class BookkeepingService implements OnModuleInit {
         take: limit,
         orderBy: { issueDate: "desc" },
       }),
+      // census: I invoice list count
       this.prisma.forTenant().invoice.count({ where }),
     ]);
 
@@ -1359,8 +1366,10 @@ export class BookkeepingService implements OnModuleInit {
     const [invoiceAgg, paymentAgg, expenseAgg, receivables, netSales, badDebtExpense] =
       await Promise.all([
         // Total invoiced (YTD, non-draft/void)
+        // census: X YTD total invoiced is sales
         this.prisma.forTenant().invoice.aggregate({
           where: {
+            ...EXCLUDE_OPENING_INVOICES,
             issueDate: { gte: startOfYear },
             status: {
               notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
@@ -1463,6 +1472,14 @@ export class BookkeepingService implements OnModuleInit {
     // a delivered, unsent DRAFT is its own line (deliveredNotInvoiced), never aged. Buckets are on the tenant's day (B331).
     const receivables = await readReceivables(this.prisma, this.receivablesScope(tz, now));
     const aging = receivables.summary;
+    // W-1492: the two ranking cards, from the same rows (the top owers tie to the total only when there are 5 or fewer); names are one read.
+    const topOwersRaw = topOwers(aging.byCustomer);
+    const oldestRaw = oldestOverdue(receivables.rows);
+    const rankNames = await this.customerNames([
+      ...topOwersRaw.map((o) => o.customerId),
+      ...oldestRaw.map((o) => o.customerId),
+    ]);
+    const nameOf = (id: string) => rankNames.get(id) ?? "";
     // The 15-day ladder the dashboard cards read today, from the SAME rows (only the edges move, never the total).
     // Row 26 swaps the cards to the 30-day keys; then these four keys go.
     const legacy = summarizeReceivables(
@@ -1583,6 +1600,8 @@ export class BookkeepingService implements OnModuleInit {
     return {
       arAging: {
         total: aging.owed,
+        over30: aging.over30, // W-1492: "more than 30 days late", one server figure (pricing summarizeReceivables)
+        overdue: aging.overdue, // W-1492 PR-2: the one server overdue figure (every non-current bucket), so the web sums nothing
         current: aging.byBucket.current,
         days1_15: legacy.b1,
         days16_30: legacy.b2,
@@ -1593,6 +1612,8 @@ export class BookkeepingService implements OnModuleInit {
         days61_90: aging.byBucket.b3,
         days90plus: aging.byBucket.b4,
         deliveredNotInvoiced: aging.deliveredNotInvoiced,
+        topOwers: topOwersRaw.map((o) => ({ ...o, customerName: nameOf(o.customerId) })),
+        oldestOverdue: oldestRaw.map((o) => ({ ...o, customerName: nameOf(o.customerId) })),
       },
       monthlySales: { data: monthlyData, totalSales, totalReceipts, totalExpenses },
       topExpenses,
@@ -1620,13 +1641,23 @@ export class BookkeepingService implements OnModuleInit {
     const names = await this.customerNames(rows.map((r) => r.customerId));
 
     // The wire keys as shipped (dynamic on the interval): current, days1_N, daysN+1_2N, days2N+1_3N, days3Nplus.
-    const keyOf: Record<AgingBucket, string> = {
-      current: "current",
-      b1: `days1_${interval}`,
-      b2: `days${interval + 1}_${interval * 2}`,
-      b3: `days${interval * 2 + 1}_${interval * 3}`,
-      b4: `days${interval * 3}plus`,
-    };
+    // W-1503 R2w: each key is built from its pricing range (`agingBucketRanges`), so key and day edges cannot disagree.
+    const ranges = agingBucketRanges(interval);
+    const keyOf = Object.fromEntries(
+      ranges.map((r) => [
+        r.bucket,
+        r.bucket === "current"
+          ? "current"
+          : r.toDay === null
+            ? `days${r.fromDay - 1}plus`
+            : `days${r.fromDay}_${r.toDay}`,
+      ]),
+    ) as Record<AgingBucket, string>;
+    const columns: ArAgingColumnWire[] = ranges.map((r) => ({
+      key: keyOf[r.bucket],
+      fromDay: r.fromDay,
+      toDay: r.toDay,
+    }));
     const buckets: Record<string, any[]> = {};
     const totals: Record<string, number> = {};
     for (const b of AGING_BUCKETS) {
@@ -1678,6 +1709,24 @@ export class BookkeepingService implements OnModuleInit {
       }
     }
 
+    // W-1503 R2w: the Summary's per-customer rows come from the reader (`byCustomerBucket`, `byCustomer`), so no client
+    // sums invoice balances. The deposit marker is a flag on the rows, never an amount.
+    const depositCustomers = new Set(rows.filter((r) => r.depositOverdue).map((r) => r.customerId));
+    const customerRows: ArAgingCustomerRowWire[] = Object.entries(summary.byCustomerBucket)
+      .map(([customerId, perBucket]) => ({
+        customerId,
+        businessName: names.get(customerId) ?? "",
+        buckets: Object.fromEntries(
+          AGING_BUCKETS.filter((b) => perBucket[b] !== undefined).map((b) => [
+            keyOf[b],
+            perBucket[b] as number,
+          ]),
+        ),
+        owed: summary.byCustomer[customerId]?.owed ?? 0,
+        depositOverdue: depositCustomers.has(customerId),
+      }))
+      .sort((a, b) => b.owed - a.owed || a.businessName.localeCompare(b.businessName));
+
     // #1529: `depositOverdue` is its own top-level key, never a `totals` key (totals stay the owed buckets, the finance
     // dashboard's aging to the cent). SA-1026: the To collect column, per customer (staff only).
     return {
@@ -1689,6 +1738,8 @@ export class BookkeepingService implements OnModuleInit {
       deliveredNotInvoiced: summary.deliveredNotInvoiced,
       deliveredInvoices,
       byCustomer: summary.byCustomer,
+      customerRows,
+      columns,
     };
   }
 
@@ -1710,8 +1761,10 @@ export class BookkeepingService implements OnModuleInit {
       // DRAFT/VOID excluded), not the narrower REAL_INVOICE_STATUSES-style
       // filter — otherwise a customer's row could show sales from an invoice
       // its own invoiceCount didn't count.
+      // census: X sales by customer
       this.prisma.forTenant().invoice.findMany({
         where: {
+          ...EXCLUDE_OPENING_INVOICES,
           status: { notIn: [...ACCRUAL_REVENUE_STATUSES.notIn] },
           issueDate: { gte: fromDate, lte: toDate },
         },
@@ -1742,8 +1795,10 @@ export class BookkeepingService implements OnModuleInit {
     // Direct invoiceItem.findMany with forTenant() would inject tenantId on InvoiceItem,
     // but older nested-created items (written before nested creates were stamped) may have
     // tenantId=null, so we go through Invoice.
+    // census: X sales by item
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where: {
+        ...EXCLUDE_OPENING_INVOICES,
         status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF] },
         issueDate: { gte: fromDate, lte: toDate },
       },
@@ -1778,6 +1833,7 @@ export class BookkeepingService implements OnModuleInit {
     // Get all non-void invoices (a DRAFT only when delivered, RECEIVABLE_DRAFT_WHERE) for full invoiced + received calculation
     const [receivables, allInvoices] = await Promise.all([
       readReceivables(this.prisma, this.receivablesScope(tz, now)),
+      // census: I customer balances: the customer owes it
       this.prisma.forTenant().invoice.findMany({
         where: {
           // SA-1164 22:05Z: plus a delivered, unsent DRAFT (RECEIVABLE_DRAFT_WHERE)
@@ -1858,7 +1914,11 @@ export class BookkeepingService implements OnModuleInit {
       else cust.indicator = "\u2014";
     }
 
-    return { data: Object.values(byCustomer).sort((a, b) => b.balance - a.balance) };
+    // W-1503 R2w: the footer's figures, summed by the reader (pricing), never in the browser.
+    return {
+      data: Object.values(byCustomer).sort((a, b) => b.balance - a.balance),
+      totals: { balance: receivables.summary.openBalance, overdue: receivables.summary.overdue },
+    };
   }
 
   async getInvoiceDetailsReport(from?: string, to?: string, status?: string, customerId?: string) {
@@ -1866,6 +1926,7 @@ export class BookkeepingService implements OnModuleInit {
     const where: any = { issueDate: { gte: fromDate, lte: toDate } };
     if (status) where.status = status as (typeof InvoiceStatus)[keyof typeof InvoiceStatus];
     if (customerId) where.customerId = customerId;
+    // census: I invoice details report lists every invoice
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where,
       include: {
@@ -1914,6 +1975,7 @@ export class BookkeepingService implements OnModuleInit {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 
     const [invoices, expense] = await Promise.all([
+      // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
       this.prisma.forTenant().invoice.findMany({
         where: { status: InvoiceStatus.WRITTEN_OFF },
         include: {
@@ -2010,8 +2072,13 @@ export class BookkeepingService implements OnModuleInit {
       new Date(),
       !!to,
     ); // paidAt is a receipts column: master's bounds (SA-1057 F-4)
+    // census: X time to get paid is sales activity (same as DSO)
     const invoices = await this.prisma.forTenant().invoice.findMany({
-      where: { status: InvoiceStatus.PAID, paidAt: { gte: fromDate, lte: toDate } },
+      where: {
+        ...EXCLUDE_OPENING_INVOICES,
+        status: InvoiceStatus.PAID,
+        paidAt: { gte: fromDate, lte: toDate },
+      },
       select: {
         id: true,
         invoiceNumber: true,
@@ -2151,8 +2218,10 @@ export class BookkeepingService implements OnModuleInit {
   async getSalesByDriver(from?: string, to?: string) {
     const { fromDate, toDate } = await this.reportPeriod(from, to);
 
+    // census: X sales by driver
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where: {
+        ...EXCLUDE_OPENING_INVOICES,
         status: { notIn: [InvoiceStatus.VOID, InvoiceStatus.DRAFT] },
         issueDate: { gte: fromDate, lte: toDate },
       },
@@ -2243,7 +2312,14 @@ export class BookkeepingService implements OnModuleInit {
       toCollect: toCollectState(r), // SA-1026: staff only
     }));
 
-    return { data };
+    // W-1503 R2w: the footer's figures for the rows shown (window and customer filter applied), summed in cents.
+    return {
+      data,
+      totals: {
+        amount: sumMoney(data.map((d) => d.amount)),
+        balance: sumMoney(data.map((d) => d.balance)),
+      },
+    };
   }
 
   // ── Estimate Details Report ──
@@ -2312,6 +2388,7 @@ export class BookkeepingService implements OnModuleInit {
     const { period, fromDate, toDate } = await this.reportPeriod(from, to);
 
     const [invoices, creditNotes, payments] = await Promise.all([
+      // census: I receivable summary and aging
       this.prisma.forTenant().invoice.findMany({
         where: {
           status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] },

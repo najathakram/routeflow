@@ -3,14 +3,11 @@
  * (pre tax and levy). GUARD: if the totals do not sum (in cents) to the stored subtotal, headings stay and totals are null.
  */
 import {
-  categoryTotals,
   groupInvoiceLines,
-  toCents,
+  reconcileCategoryTotals,
   type GroupableLine,
   type TotalableLine,
 } from "@routeflow/pricing";
-
-const signedCents = (n: number): number => (n < 0 ? -toCents(-n) : toCents(n));
 
 /** `null` when not grouped. */
 export function planPdfSections<T extends GroupableLine & TotalableLine>(
@@ -22,12 +19,10 @@ export function planPdfSections<T extends GroupableLine & TotalableLine>(
   totalsPrinted: boolean;
 } | null {
   const sections = groupInvoiceLines(items, lineGrouping);
-  const totals = categoryTotals(items, lineGrouping);
-  if (!sections || !totals) return null;
-  const stored = Number(storedSubtotal);
-  const sumCents = totals.reduce((sum, t) => sum + signedCents(t.subtotal), 0);
-  const totalsPrinted = Number.isFinite(stored) && sumCents === signedCents(stored);
-  const byKey = new Map(totals.map((t) => [t.key, t.subtotal]));
+  const rec = reconcileCategoryTotals(items, lineGrouping, storedSubtotal);
+  if (!sections || !rec) return null;
+  const totalsPrinted = rec.reconciled;
+  const byKey = new Map(rec.totals.map((t) => [t.key, t.subtotal]));
   return {
     totalsPrinted,
     sections: sections.map((s) => ({
@@ -37,4 +32,21 @@ export function planPdfSections<T extends GroupableLine & TotalableLine>(
       total: totalsPrinted ? (byKey.get(s.key) ?? null) : null,
     })),
   };
+}
+
+/**
+ * W-1367 PR-2: the "Summary by category" rows for the PDF and the email: one per section, in section order, with the
+ * section totals `planPdfSections` already reconciled. Null (print nothing) unless the tenant turned `showCategorySummary` on
+ * (the live layout setting, off by default), the totals reconciled, the invoice is grouped and there are two or more categories.
+ * Independent of `hideSectionSubtotals`.
+ */
+export function categorySummaryRows(
+  plan: ReturnType<typeof planPdfSections>,
+  showCategorySummary = false,
+): { title: string; total: number }[] | null {
+  if (!plan || !showCategorySummary || !plan.totalsPrinted) return null;
+  const rows = plan.sections.flatMap((s) =>
+    s.total == null ? [] : [{ title: s.title, total: s.total }],
+  );
+  return rows.length >= 2 ? rows : null;
 }

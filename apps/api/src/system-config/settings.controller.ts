@@ -42,6 +42,7 @@ import { requestAuditActor } from "../audit/request-actor";
 import {
   NAV_LAYOUT_CONFIG_KEY,
   parseNavLayoutSettings,
+  readPreviousNavLayout,
   writeNavLayout,
 } from "./nav-layout-settings";
 
@@ -49,6 +50,7 @@ import { RequirePermission, PermissionBase } from "../auth/permissions/permissio
 import {
   ACCOUNT_BALANCE_MODE_KEY,
   INVOICE_LAYOUT_KEYS,
+  INVOICE_TEXT_KEYS,
   readInvoiceLayout,
 } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
@@ -804,12 +806,17 @@ export class SettingsController {
       hideBarcodes: layout.hideBarcodes,
       // Owner ruling 2026-11-04: only the string "true" hides the Per piece column; a business that never wrote the key keeps it.
       hidePerPiece: layout.hidePerPiece,
+      hideSectionSubtotals: layout.hideSectionSubtotals, // W-1485 PR2c: only "true" hides
+      showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: absent = off
       // R6a: only the string "true" hides the Amount Paid / Balance Due lines of the invoice PDF and email.
       hideAmountPaid: layout.hideAmountPaid,
       hideBalanceDue: layout.hideBalanceDue,
       // SA-1197: the account block, absent = off (the same parse: only "true" turns it on).
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
+      hideDueTerms: layout.hideDueTerms, // W-1486
+      showPaymentInstructions: layout.showPaymentInstructions,
+      footerText: layout.footerText,
       // WP-D1: absent/unset -> null (no tenant deposit default). Row 652: the web clears the field by sending 0, so a
       // stored "0" is also "no tenant default" (every reader treats it as no deposit; the form shows both as blank).
       depositDefaultPercent:
@@ -828,23 +835,13 @@ export class SettingsController {
     if (dto.defaultTerms !== undefined) {
       await this.svc.set("invoice.defaultTerms", dto.defaultTerms);
     }
-    if (dto.hideOriginalPrice !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideOriginalPrice, String(dto.hideOriginalPrice));
+    // Every invoice layout switch is a "true"/"false" string under its INVOICE_LAYOUT_KEYS key; one loop, not a copy per switch.
+    for (const name of Object.keys(INVOICE_LAYOUT_KEYS) as (keyof typeof INVOICE_LAYOUT_KEYS)[]) {
+      const value = dto[name];
+      if (value !== undefined) await this.svc.set(INVOICE_LAYOUT_KEYS[name], String(value));
     }
-    if (dto.hideBarcodes !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideBarcodes, String(dto.hideBarcodes));
-    }
-    if (dto.hidePerPiece !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hidePerPiece, String(dto.hidePerPiece));
-    }
-    if (dto.hideAmountPaid !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideAmountPaid, String(dto.hideAmountPaid));
-    }
-    if (dto.hideBalanceDue !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.hideBalanceDue, String(dto.hideBalanceDue));
-    }
-    if (dto.showAccountBalance !== undefined) {
-      await this.svc.set(INVOICE_LAYOUT_KEYS.showAccountBalance, String(dto.showAccountBalance));
+    if (dto.footerText !== undefined) {
+      await this.svc.set(INVOICE_TEXT_KEYS.footerText, dto.footerText.trim());
     }
     if (dto.accountBalanceMode !== undefined) {
       await this.svc.set(ACCOUNT_BALANCE_MODE_KEY, dto.accountBalanceMode); // IF-4b
@@ -909,11 +906,24 @@ export class SettingsController {
       );
     }
     // W-1499 S1: the one writer (shape check, store, one audit row with before and after; a reset is its own action).
-    return writeNavLayout({ svc: this.svc, auditLog: this.prisma.auditLog }, dto, {
+    return writeNavLayout({ svc: this.svc, db: this.prisma }, dto, {
       tenantId,
       userId: user?.sub ?? null,
       impersonatedBy: user?.impersonatedBy ?? null,
     });
+  }
+
+  /** IF-7a 7a-2: the layout before the latest save, for "Undo last change". Same TENANT_ADMIN role check as the save. */
+  @Get("nav-layout/previous")
+  @Roles(UserRole.TENANT_ADMIN)
+  async getPreviousNavLayout() {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) {
+      throw new ForbiddenException(
+        "The sidebar layout is saved per business; no business is selected",
+      );
+    }
+    return readPreviousNavLayout({ svc: this.svc, db: this.prisma }, tenantId);
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ────────────────────────────────

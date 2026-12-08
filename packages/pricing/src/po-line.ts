@@ -119,3 +119,108 @@ export function derivedCaseCost(
   }
   return roundUnitCost((Number(unitCost) || 0) * pack);
 }
+
+/**
+ * W-1756 (SA-1556): is a sent case cost just the STORED row read back? A form shows a stored case line at
+ * `derivedCaseCost` (from the 2 dp total) and sends that figure back unchanged. With a loose piece it is not the
+ * figure typed (13.33 x 3 / 4 = 9.9975, not 10), so rebuilding the line from it would move the stored per-piece
+ * cost (3.3333 to 3.3325) on a save that changed nothing. True only when the pack is unchanged and the sent case
+ * cost equals the read-back exactly at 4 dp; then the caller keeps the stored per-piece cost. The server judges it
+ * against the row it read under the PO lock, never a figure from the client (a case cost derived from an older copy
+ * does not match the fresh row, so it is treated as entered).
+ */
+export function keepsStoredCost(
+  stored: {
+    unitCost: number;
+    packSize: number | null;
+    totalCost?: number | null;
+    qtyOrdered?: number | null;
+  },
+  sent: { packSize: number; caseCost: number },
+): boolean {
+  // a row with no stored pack is read back at the pack the form used (the product's live pack, B699): the sent one
+  const pack = stored.packSize == null ? Number(sent.packSize) : Number(stored.packSize);
+  if (!Number.isInteger(pack) || pack <= 1) return false;
+  if (Number(sent.packSize) !== pack) return false;
+  const caseCost = Number(sent.caseCost);
+  if (!Number.isFinite(caseCost)) return false;
+  return roundUnitCost(caseCost) === derivedCaseCost(Number(stored.unitCost), pack, stored);
+}
+
+/**
+ * W-1756 (SA-1556 c1, SA-B 7296901810): the case cost K that a KEPT line (`keepsStoredCost`) is totalled at when its
+ * quantity changes; its stored per-piece cost stays. First the total-derived case cost (`derivedCaseCost`), kept
+ * when it reproduces the stored per-piece cost: exact for every whole-box row (1,000 cases of 12 at $11,000.00 reads
+ * 11). Otherwise the per-piece cost x pack at 4 dp: a loose-piece row's 2 dp total bent its read-back (13.33 x 3 / 4
+ * = 9.9975), so 3.3333 x 3 = 9.9999. Never per-piece x pieces. The stated limit: the typed case cost is not stored,
+ * so a loose-piece row grown to 1,001 boxes reads 10,009.90 against 10,010.00 typed; storing it is its own item.
+ */
+export function keptCaseCost(stored: {
+  unitCost: number;
+  packSize: number | null;
+  totalCost?: number | null;
+  qtyOrdered?: number | null;
+}): number {
+  const unitCost = Number(stored.unitCost) || 0;
+  const pack = Number(stored.packSize);
+  const fromTotal = derivedCaseCost(unitCost, pack, stored);
+  if (roundUnitCost(fromTotal / pack) === roundUnitCost(unitCost)) return fromTotal;
+  return roundUnitCost(unitCost * pack);
+}
+
+/** A PO line's stored row as an edit reads it (numbers). */
+export interface StoredPOLineRow {
+  unitCost: number;
+  packSize: number | null;
+  totalCost: number | null;
+  qtyOrdered: number;
+}
+
+/**
+ * W-1756 (R-2388): an EDITED case line's stored amounts, the ONE rule the server save, the web save check and the web
+ * preview all use. `stored` is the line's stored row, or null for a new line (or a line whose product changed: the
+ * caller passes null then). When the sent case cost is just that row read back (`keepsStoredCost`), its stored
+ * per-piece cost is kept: with the quantity unchanged the stored total too; with a changed quantity the total is built at
+ * `keptCaseCost`, never from the read-back figure. Otherwise the line is built as entered. `caseCost` is always the
+ * figure entered, so a client sends it back unchanged.
+ */
+export function buildEditedPOLine(
+  input: POCaseLineInput,
+  stored: StoredPOLineRow | null,
+): POLineAmounts {
+  const built = buildPOLine(input);
+  if (!stored) return built;
+  if (!keepsStoredCost(stored, { packSize: built.packSize!, caseCost: built.caseCost! }))
+    return built;
+  if (built.qtyOrdered === stored.qtyOrdered)
+    return { ...built, unitCost: stored.unitCost, totalCost: stored.totalCost ?? built.totalCost };
+  const atK = buildPOLine({
+    ...input,
+    caseCost: keptCaseCost({ ...stored, packSize: built.packSize }),
+  });
+  return { ...atK, unitCost: stored.unitCost, caseCost: built.caseCost };
+}
+
+export interface POLineValueInput {
+  /** The line's stored document total (2 dp). */
+  totalCost: number;
+  /** Pieces ordered. */
+  qtyOrdered: number;
+  /** Per-piece cost (4 dp). */
+  unitCost: number;
+  /** Non-null marks a case line: its total is the entered figure, so a part is prorated from it. */
+  packSize: number | null;
+}
+
+/**
+ * W-1482 B: the money value of `qty` pieces of one PO line (the damaged value, shown live from the line's stored cost).
+ * A case line prorates from its stored total (12 pieces at 60.00, 2 pieces = 10.00, never the 4 dp piece cost times 2
+ * re-rounded); a per-piece line is qty x unitCost. Always rounded to cents.
+ */
+export function poLineValueOf(line: POLineValueInput, qty: number): number {
+  if (!(qty > 0)) return 0;
+  if (line.packSize != null && line.qtyOrdered > 0) {
+    return roundMoney((line.totalCost * qty) / line.qtyOrdered);
+  }
+  return roundMoney(qty * line.unitCost);
+}

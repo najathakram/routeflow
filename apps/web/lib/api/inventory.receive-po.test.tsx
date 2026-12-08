@@ -31,4 +31,18 @@ describe("REG-B1477 useReceivePurchaseOrder refreshes the products cache", () =>
     expect(qc.getQueryState(["products", "ids", ["p1"]])?.isInvalidated).toBe(true);
     expect(qc.getQueryState(["inventory", "stock"])?.isInvalidated).toBe(true);
   });
+
+  it("owns its error toast (no second, generic toast from the app-wide handler)", async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    const qc = new QueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useReceivePurchaseOrder(), { wrapper });
+    await act(async () => {
+      result.current.mutate({ id: "po-1", items: [{ id: "l1", receivedQty: 1 }] });
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(qc.getMutationCache().getAll()[0].options.meta).toMatchObject({ localErrorToast: true });
+  });
 });

@@ -88,6 +88,7 @@ describeDb("B568 Zoho stock sync is atomic and serialized with sales (real Postg
         .catch(() => [] as Array<{ id: string }>);
       const ids = products.map((p) => p.id);
       await prisma.stockMovement.deleteMany({ where: { productId: { in: ids } } }).catch(() => {});
+      await prisma.auditLog.deleteMany({ where: { tenantId } }).catch(() => {});
       await prisma.stockMovement.deleteMany({ where: { tenantId } }).catch(() => {});
       await prisma.product.deleteMany({ where: { tenantId } }).catch(() => {});
       await prisma.user.deleteMany({ where: { tenantId } }).catch(() => {});
@@ -208,6 +209,8 @@ describeDb("B568 Zoho stock sync is atomic and serialized with sales (real Postg
     // pre-fix the writes were ambient (no tx), so the injection never reached them: the run ended at
     // stock 80 with an ADJUSTMENT row; the permanent gap needed a real movement failure after the update
     expect(await drift(productId)).toEqual({ stock: 100, ledger: 100, movements: 1, drift: 0 });
+    // W-1504 PR2: the audit row rolls back with the movement
+    expect(await prisma.auditLog.count({ where: { tenantId, action: "stock.adjusted" } })).toBe(0);
 
     const rerun = await tenantCtx.run(tenantId, () =>
       importService.importInventory(Buffer.from(csv), userId),
@@ -219,6 +222,16 @@ describeDb("B568 Zoho stock sync is atomic and serialized with sales (real Postg
     });
     expect(Number(adj.quantity)).toBe(-20);
     expect(Number(adj.stockAfter)).toBe(80);
+    // W-1504 PR2: and the re-import writes ONE stock.adjusted row, via IMPORT, in the same tx
+    const audit = await prisma.auditLog.findMany({ where: { tenantId, action: "stock.adjusted" } });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ userId, entityId: productId });
+    expect(audit[0].meta).toMatchObject({
+      via: "IMPORT",
+      before: { stock: 100 },
+      after: { stock: 80 },
+      refs: [{ type: "StockMovement", id: adj.id }],
+    });
   }, 30_000);
 
   it("(2) a sale committed while the import waits on the Product lock is not lost: ledger drift 0", async () => {

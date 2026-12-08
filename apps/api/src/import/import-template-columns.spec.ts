@@ -16,6 +16,7 @@ import {
 
 // The download template must never carry a column the importer would ignore.
 const serviceSource = readFileSync(join(__dirname, "import.service.ts"), "utf8");
+const invoiceRulesSource = readFileSync(join(__dirname, "invoice-import-preconditions.ts"), "utf8");
 const readByName = (header: string) => serviceSource.includes(`row["${header}"]`);
 
 describe("import template columns", () => {
@@ -65,8 +66,8 @@ describe("import template columns", () => {
       payments: ["Amount"],
       expenses: ["Total"],
     };
-    expect(serviceSource).toContain('read(first, ["Total"], 0)');
-    expect(serviceSource).toContain('read(row, ["Item Price"], 0)');
+    expect(invoiceRulesSource).toContain('read(first, ["Total"], 0)');
+    expect(invoiceRulesSource).toContain('read(row, ["Item Price"], 0)');
     for (const [card, names] of Object.entries(zeroDefault)) {
       for (const name of names) {
         expect(LEGACY_IMPORT_KEY_COLUMNS[card as keyof typeof LEGACY_IMPORT_KEY_COLUMNS]).toContain(
@@ -79,7 +80,7 @@ describe("import template columns", () => {
   it("the key columns named on the invoices, payments and expenses cards are read by the service", () => {
     for (const names of Object.values(LEGACY_IMPORT_KEY_COLUMNS)) {
       for (const name of names) {
-        expect(serviceSource).toContain(`["${name}"]`);
+        expect(serviceSource + invoiceRulesSource).toContain(`["${name}"]`);
       }
     }
   });

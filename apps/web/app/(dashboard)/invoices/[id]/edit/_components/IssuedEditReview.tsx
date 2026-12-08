@@ -1,6 +1,13 @@
 "use client";
 
-import type { InvoiceEditPreview, InvoiceStatus } from "@routeflow/types";
+import { useState } from "react";
+import {
+  SHIPPED_LINE_ANSWER_VALUES,
+  type InvoiceEditPreview,
+  type InvoiceStatus,
+  API_ERROR_CODES,
+  type ShippedLineAnswerValue,
+} from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 
@@ -38,8 +45,19 @@ const monthOf = (periodKey: string | null) => {
   return m ? `${MONTHS[Number(m[2]) - 1]} ${m[1]}` : "That month";
 };
 
+/** IF-1S.4 PR 4b: the words for each answer (the values are the DTO's enum, `SHIPPED_LINE_ANSWER_VALUES`). */
+const ANSWER_COPY: Record<ShippedLineAnswerValue, { label: string; hint: string }> = {
+  KEPT: { label: "They were kept", hint: "The customer keeps them. You bill less." },
+  CAME_BACK: {
+    label: "They came back",
+    hint: "You bill less and the pieces go back on the shelf.",
+  },
+};
+const OVERPAY_COPY =
+  "This would take the invoice below what was already paid. Add a credit memo for the difference instead.";
+
 export function IssuedEditReview({
-  preview,
+  preview: serverPreview,
   saving,
   consent,
   stale,
@@ -54,10 +72,33 @@ export function IssuedEditReview({
   /** A 409 INVOICE_STALE on save: the same notice the editor shows, here, since this step replaces it. */
   stale?: boolean;
   onReload?: () => void;
-  onSave: () => void;
+  /** W-1721: the optional reason, trimmed; undefined when left empty. IF-1S.4 PR 4b: `shippedLines` only when a shipped line is cut. */
+  onSave: (
+    reason?: string,
+    shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>,
+  ) => void;
   onBack: () => void;
 }) {
-  const canSave = preview.route === "in_place";
+  const [reason, setReason] = useState("");
+  const [answer, setAnswer] = useState<ShippedLineAnswerValue>("KEPT");
+  // An invoice-led sale edit: the server priced each answer; show the chosen one's own figures, as given.
+  const sale = serverPreview.saleEdit;
+  const cuts = sale?.shippedCuts ?? [];
+  const chosen = sale?.byAnswer[answer];
+  const preview: InvoiceEditPreview = chosen
+    ? {
+        ...serverPreview,
+        route: chosen.route,
+        statusAfter: chosen.statusAfter,
+        totalAfter: chosen.totalAfter,
+        subtotalAfter: chosen.subtotalAfter,
+        taxAfter: chosen.taxAfter,
+        taxDifference: chosen.taxDifference,
+        balanceAfter: chosen.balanceAfter,
+      }
+    : serverPreview;
+  const retryable = !!chosen?.retryable;
+  const canSave = preview.route === "in_place" && !retryable && !chosen?.wouldRefuse;
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
@@ -76,7 +117,7 @@ export function IssuedEditReview({
       {preview.route === "credit_note" && (
         <p className="text-sm text-navy">
           Paid {fmt(preview.paid)}. The new total {fmt(preview.totalAfter)} is {fmt(preview.excess)}{" "}
-          less than that. Add a credit note for the difference instead.
+          less than that. Add a credit memo for the difference instead.
         </p>
       )}
       {preview.route === "dated_note" && (
@@ -85,7 +126,47 @@ export function IssuedEditReview({
           in place.
         </p>
       )}
-      {preview.route === "through_order" && (
+      {cuts.length > 0 && (
+        <fieldset className="flex flex-col gap-2 text-sm text-navy" data-testid="shipped-answer">
+          <legend className="font-medium">What happened to them?</legend>
+          <ul className="flex flex-col gap-1 text-navy/80">
+            {cuts.map((c) => (
+              <li key={c.orderItemId} data-testid={`shipped-cut-${c.orderItemId}`}>
+                {c.description}: {c.delivered} delivered, on the invoice {c.qtyBefore} →{" "}
+                {c.qtyAfter}
+              </li>
+            ))}
+          </ul>
+          {SHIPPED_LINE_ANSWER_VALUES.map((v) => (
+            <label key={v} className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="shipped-answer"
+                className="mt-1"
+                checked={answer === v}
+                onChange={() => setAnswer(v)}
+              />
+              <span>
+                {ANSWER_COPY[v].label}
+                <span className="block text-xs text-navy/70">{ANSWER_COPY[v].hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {retryable && (
+        <p role="status" className="text-sm text-navy">
+          We couldn&apos;t check this just now. Go back to editing and try again.
+        </p>
+      )}
+      {!retryable && chosen?.wouldRefuse && (
+        <p className="text-sm text-navy">
+          {chosen.wouldRefuse === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY
+            ? OVERPAY_COPY
+            : "This change can't be saved."}
+        </p>
+      )}
+      {!chosen && preview.route === "through_order" && (
         <p className="text-sm text-navy">This invoice changes through its order.</p>
       )}
       {canSave && consent && (
@@ -120,19 +201,52 @@ export function IssuedEditReview({
           </dd>
         </dl>
       )}
-      {canSave && preview.stockEffect.length > 0 && preview.stockOwner === "order" && (
+      {canSave && chosen && (
+        <p className="text-xs text-navy/70">
+          {chosen.stock.some((r) => r.pieces > 0)
+            ? "The pieces go back on the shelf."
+            : chosen.stock.some((r) => r.pieces < 0)
+              ? "Stock goes out."
+              : "Stock doesn't change."}
+        </p>
+      )}
+      {canSave && !chosen && preview.stockEffect.length > 0 && preview.stockOwner === "order" && (
         <p className="text-xs text-navy/70">
           Stock stays with the order. This edit doesn&apos;t move it.
         </p>
       )}
-      {canSave && preview.stockEffect.length > 0 && preview.stockOwner === "none" && (
+      {canSave && !chosen && preview.stockEffect.length > 0 && preview.stockOwner === "none" && (
         <p className="text-xs text-navy/70">
           This invoice doesn&apos;t track stock, so nothing moves.
         </p>
       )}
+      {canSave && (
+        <label className="flex flex-col gap-1 text-sm text-navy">
+          Why are you changing this? (optional)
+          <input
+            type="text"
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="rounded-md border border-navy/20 px-2 py-1"
+          />
+          <span className="text-xs text-navy/70">{reason.length}/500</span>
+        </label>
+      )}
       <div className="flex gap-2">
         {canSave && (
-          <Button onClick={onSave} loading={saving} disabled={saving}>
+          <Button
+            onClick={() =>
+              cuts.length > 0
+                ? onSave(
+                    reason.trim() || undefined,
+                    cuts.map((c) => ({ orderItemId: c.orderItemId, answer })),
+                  )
+                : onSave(reason.trim() || undefined)
+            }
+            loading={saving}
+            disabled={saving}
+          >
             {consent ? `Save at ${fmt(consent.newTotal)}` : "Save changes"}
           </Button>
         )}

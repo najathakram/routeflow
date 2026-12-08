@@ -68,6 +68,11 @@ describe("cancelOrderInTx: the stock credit honours the booked floor (counter sa
     expect(await cancel([line()])).toEqual([10]);
   });
 
+  it("IF-1S.5 came-back line (written to 0): floor 10 credits all 10 even at qty 0 or cut to 8", async () => {
+    expect(await cancel([line({ qty: 0, deliveredQty: 0 })], new Map([["l1", 10]]))).toEqual([10]);
+    expect(await cancel([line({ qty: 8, deliveredQty: 0 })], new Map([["l1", 10]]))).toEqual([10]);
+  });
+
   it("a box-unaware boxed line (qty in boxes, pack 6): 3 boxes booked, cut to 2, back = 3 x 6 pieces", async () => {
     expect(await cancel([line({ qty: 2 })], new Map([["l1", 3]]), 6 as never)).toEqual([18]);
   });

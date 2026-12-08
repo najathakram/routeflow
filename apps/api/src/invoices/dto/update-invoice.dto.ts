@@ -14,14 +14,19 @@ import {
   ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
+import type { ShippedLineAnswerValue } from "@routeflow/types";
 import { Trim } from "../../common/transforms/trim.transform";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { MAX_SHIPPING_CARRIER, MAX_SHIPPING_TRACKING } from "../../orders/shipment-text";
 import { CreateInvoiceDto, CreateInvoiceItemDto } from "./create-invoice.dto";
 
 /** IF-1S PR 3: what happened to a shipped line an invoice-led sale correction cuts or removes. */
-export const SHIPPED_LINE_ANSWERS = ["KEPT", "CAME_BACK"] as const;
-export type ShippedLineAnswer = (typeof SHIPPED_LINE_ANSWERS)[number];
+// A local literal (L-261: the API never value-imports @routeflow/types); pinned to the shared values by shipped-line-answers-parity.spec.ts.
+export const SHIPPED_LINE_ANSWERS = [
+  "KEPT",
+  "CAME_BACK",
+] as const satisfies readonly ShippedLineAnswerValue[];
+export type ShippedLineAnswer = ShippedLineAnswerValue;
 
 /**
  * SA-184/186: a line of the PATCH body. `id` is the stored InvoiceItem this line came from; the server
@@ -69,7 +74,12 @@ export class AcceptLineTotalDto {
  * qty/unitPrice's @Min) and the whitelist still apply when `items` is sent.
  */
 export class UpdateInvoiceDto extends PartialType(
-  OmitType(CreateInvoiceDto, ["items", "shippingCarrier", "shippingTrackingNumber"] as const),
+  OmitType(CreateInvoiceDto, [
+    "items",
+    "shippingCarrier",
+    "shippingTrackingNumber",
+    "send",
+  ] as const),
 ) {
   // PartialType() re-adds @IsOptional() to every inherited field, and @IsOptional() lets a JSON null skip
   // @IsNumber() (row 602). Redeclared so a present null is refused; own metadata replaces the inherited kind.

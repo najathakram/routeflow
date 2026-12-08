@@ -47,6 +47,16 @@ function itemPerBaseUnit(it: any) {
   );
 }
 
+/** W-1485 PR-2c: what the email needs to print category sections (a null/blank stored subtotal stays null, never 0). */
+function emailGroupingFields(inv: any) {
+  const raw = inv.subtotal;
+  const stored = raw == null || String(raw).trim() === "" ? null : Number(raw);
+  return {
+    sectionGrouping: (inv.lineGrouping ?? null) as string | null,
+    storedSubtotal: stored != null && Number.isFinite(stored) ? stored : null,
+  };
+}
+
 export function buildInvoiceEmailPayload(
   inv: any,
   ctx: {
@@ -57,6 +67,13 @@ export function buildInvoiceEmailPayload(
     hidePerPiece?: boolean;
     hideAmountPaid?: boolean; // R6a: the invoice email only; the reminder keeps both lines
     hideBalanceDue?: boolean;
+    /** W-1486: the tenant's footer text (plain), printed at the end of the invoice email. */
+    footerText?: string;
+    hideDueTerms?: boolean; // W-1486: the PDF's hideDueTerms; the two rows only
+    /** W-1485: the PDF's hideSectionSubtotals, so the body never prints subtotals the attached PDF hides. */
+    hideSectionSubtotals?: boolean;
+    /** W-1367 PR-3: the tenant's showCategorySummary (off by default); the body prints the summary only when on. */
+    showCategorySummary?: boolean;
     /** SA-1197 C4: the send's one account read (the same object the PDF got); absent = nothing to print. */
     account?: InvoiceAccountBalance;
   },
@@ -92,15 +109,21 @@ export function buildInvoiceEmailPayload(
       promoFreeUnits: it.promoFreeUnits != null ? Number(it.promoFreeUnits) : null,
       ...invoiceItemQtyFields(it),
       perBaseUnit: itemPerBaseUnit(it),
+      productCategoryLabel: it.productCategoryLabel ?? null,
     })),
+    ...emailGroupingFields(inv),
     pdfUrl: ctx.pdfUrl,
     attachment: ctx.attachment,
     isReminder: false,
     hideTerms: isPaidAtSale(inv),
     hideOriginalPrice: ctx.hideOriginalPrice,
     hidePerPiece: !!ctx.hidePerPiece,
+    hideSectionSubtotals: !!ctx.hideSectionSubtotals,
+    showCategorySummary: !!ctx.showCategorySummary,
     hideAmountPaid: !!ctx.hideAmountPaid,
     hideBalanceDue: !!ctx.hideBalanceDue,
+    footerText: ctx.footerText ?? "",
+    hideDueTerms: !!ctx.hideDueTerms,
     // Deposit schedule (display-only): derive with the same read-time math the detail endpoint uses; null when the
     // invoice carries no deposit.
     depositAmount: computeDepositFields(inv, 0, new Date().toISOString().slice(0, 10))
@@ -117,11 +140,21 @@ export interface EmailPayloadParts {
   attachment: InvoiceEmailAttachment | undefined;
   hideOriginalPrice: boolean;
   hidePerPiece?: boolean;
+  hideSectionSubtotals?: boolean;
+  showCategorySummary?: boolean;
 }
 
 /** `InvoicesService.sendReminder`'s payload (the same item table, without the sendEmail-only terms / deposit fields). */
 export function buildReminderEmailPayload(inv: any, x: EmailPayloadParts) {
-  const { recipientEmail, pdfUrl, attachment, hideOriginalPrice, hidePerPiece } = x;
+  const {
+    recipientEmail,
+    pdfUrl,
+    attachment,
+    hideOriginalPrice,
+    hidePerPiece,
+    hideSectionSubtotals,
+    showCategorySummary,
+  } = x;
   const { totalPaid, creditApplied, advanceApplied, creditNoteNumbers, balanceDue } =
     emailPaidBasis(inv);
   return {
@@ -151,11 +184,15 @@ export function buildReminderEmailPayload(inv: any, x: EmailPayloadParts) {
       promoFreeUnits: it.promoFreeUnits != null ? Number(it.promoFreeUnits) : null,
       ...invoiceItemQtyFields(it),
       perBaseUnit: itemPerBaseUnit(it),
+      productCategoryLabel: it.productCategoryLabel ?? null,
     })),
+    ...emailGroupingFields(inv),
     pdfUrl,
     attachment,
     isReminder: true,
     hideOriginalPrice,
     hidePerPiece: !!hidePerPiece,
+    hideSectionSubtotals: !!hideSectionSubtotals,
+    showCategorySummary: !!showCategorySummary,
   };
 }
