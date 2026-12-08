@@ -313,6 +313,7 @@ async function readOrderFacts(
       source: true,
       sourceRecorded: true,
       taxRateSource: true,
+      createdAt: true, // the order-loader census: every order read selects it
     },
   });
   if (!o) return null;
