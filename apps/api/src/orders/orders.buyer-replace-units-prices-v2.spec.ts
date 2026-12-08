@@ -286,7 +286,13 @@ describe("S19: a BUYER replace-all prices a pack line from the customer layer (p
     v2On = true;
     typed(["pack", 9]);
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-a": { lastPrice: 15, stickyPrice: 15, listPriceAtTime: 12 },
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await replace();
     expect(created()[0]).toMatchObject({ unitPrice: 9, priceType: "SPECIAL", originalPrice: 12 });
@@ -296,7 +302,13 @@ describe("S19: a BUYER replace-all prices a pack line from the customer layer (p
     v2On = false;
     typed(["pack", 9]);
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-a": { lastPrice: 15, stickyPrice: 15, listPriceAtTime: 12 },
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await replace();
     expect(created()[0]).toMatchObject({ unitPrice: 15, priceType: "MANUAL" });
@@ -306,7 +318,13 @@ describe("S19: a BUYER replace-all prices a pack line from the customer layer (p
   it("SA-1072: a price remembered from a line staff didn't choose doesn't price a buyer's edit", async () => {
     v2On = false;
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-a": { lastPrice: 15, stickyPrice: null, listPriceAtTime: 12 },
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: null,
+        listPriceAtTime: 12,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await replace();
     expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD" });

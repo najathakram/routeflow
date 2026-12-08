@@ -37,6 +37,7 @@ export const priceHistoryKey = (
   limit: number,
   excludeOrderId?: string | null,
   compare = false,
+  excludeInvoiceId?: string | null,
 ) =>
   [
     "customers",
@@ -47,11 +48,13 @@ export const priceHistoryKey = (
     limit,
     excludeOrderId ?? null,
     ...(compare ? (["compare"] as const) : []),
+    ...(excludeInvoiceId ? (["invoice", excludeInvoiceId] as const) : []),
   ] as const;
 
 /**
  * `excludeOrderId`: the order being edited, so its own price is never shown as history (hunt2 F6).
  * `compare` adds `?compare=all`: the server then returns the anonymous other-customers `aggregate`.
+ * `excludeInvoiceId` (W-1870): the invoice being edited; the server leaves out that invoice and its order.
  */
 const fetchPriceHistory = (
   customerId: string,
@@ -59,12 +62,14 @@ const fetchPriceHistory = (
   limit: number,
   excludeOrderId?: string | null,
   compare = false,
+  excludeInvoiceId?: string | null,
 ) =>
   apiClient
     .get(`/customers/${customerId}/products/${productId}/price-history`, {
       params: {
         limit,
         ...(excludeOrderId ? { excludeOrderId } : {}),
+        ...(excludeInvoiceId ? { excludeInvoiceId } : {}),
         ...(compare ? { compare: "all" } : {}),
       },
     })
@@ -77,10 +82,19 @@ export function usePriceHistory(
   limit = 25,
   excludeOrderId?: string | null,
   compare = false,
+  excludeInvoiceId?: string | null,
 ) {
   return useQuery<PriceHistoryResponse>({
-    queryKey: priceHistoryKey(customerId, productId, limit, excludeOrderId, compare),
-    queryFn: () => fetchPriceHistory(customerId!, productId!, limit, excludeOrderId, compare),
+    queryKey: priceHistoryKey(
+      customerId,
+      productId,
+      limit,
+      excludeOrderId,
+      compare,
+      excludeInvoiceId,
+    ),
+    queryFn: () =>
+      fetchPriceHistory(customerId!, productId!, limit, excludeOrderId, compare, excludeInvoiceId),
     enabled: enabled && !!customerId && !!productId,
     staleTime: 30_000,
     retry: false,
@@ -131,29 +145,48 @@ export function usePrefetchPriceHistory(
   limit = 25,
   enabled = true,
   excludeOrderId?: string | null,
+  excludeInvoiceId?: string | null,
 ) {
   const qc = useQueryClient();
   React.useEffect(() => {
     if (!enabled || !customerId || !productId) return;
     void qc.prefetchQuery({
-      queryKey: priceHistoryKey(customerId, productId, limit, excludeOrderId),
-      queryFn: () => fetchPriceHistory(customerId, productId, limit, excludeOrderId),
+      queryKey: priceHistoryKey(
+        customerId,
+        productId,
+        limit,
+        excludeOrderId,
+        false,
+        excludeInvoiceId,
+      ),
+      queryFn: () =>
+        fetchPriceHistory(customerId, productId, limit, excludeOrderId, false, excludeInvoiceId),
       staleTime: 30_000,
     });
-  }, [qc, customerId, productId, limit, enabled, excludeOrderId]);
+  }, [qc, customerId, productId, limit, enabled, excludeOrderId, excludeInvoiceId]);
 }
 
 const priceSummaryKey = (
   customerId: string | null | undefined,
   sortedIds: readonly string[],
   excludeOrderId?: string | null,
-) => ["customers", customerId, "price-summary", sortedIds, excludeOrderId ?? null] as const;
+  excludeInvoiceId?: string | null,
+) =>
+  [
+    "customers",
+    customerId,
+    "price-summary",
+    sortedIds,
+    excludeOrderId ?? null,
+    ...(excludeInvoiceId ? (["invoice", excludeInvoiceId] as const) : []),
+  ] as const;
 
 const fetchPriceSummary = async (
   customerId: string,
   sortedIds: readonly string[],
   excludeOrderId?: string | null,
   signal?: AbortSignal,
+  excludeInvoiceId?: string | null,
 ): Promise<PriceSummaryResponse> => {
   const chunks: string[][] = [];
   for (let i = 0; i < sortedIds.length; i += PRICE_SUMMARY_MAX_PRODUCTS) {
@@ -166,6 +199,7 @@ const fetchPriceSummary = async (
           params: {
             productIds: ids.join(","),
             ...(excludeOrderId ? { excludeOrderId } : {}),
+            ...(excludeInvoiceId ? { excludeInvoiceId } : {}),
           },
           signal,
         })
@@ -178,20 +212,23 @@ const fetchPriceSummary = async (
 /**
  * ONE batched request for every line's "Recent prices" chips (replaces a price-history request per
  * line). Ids are de-duplicated and sorted so the key is stable across line reordering; more than 50
- * ids are chunked into <= 50-id requests and merged. `excludeOrderId`: the order being edited.
+ * ids are chunked into <= 50-id requests and merged. `excludeOrderId`: the order being edited;
+ * `excludeInvoiceId` (W-1870): the invoice being edited (the server resolves its order).
  */
 export function usePriceSummary(
   customerId: string | null | undefined,
   productIds: readonly (string | null | undefined)[],
   excludeOrderId?: string | null,
+  excludeInvoiceId?: string | null,
 ) {
   const idKey = Array.from(new Set(productIds.filter((id): id is string => !!id)))
     .sort()
     .join(",");
   const sortedIds = React.useMemo(() => (idKey ? idKey.split(",") : []), [idKey]);
   return useQuery<PriceSummaryResponse>({
-    queryKey: priceSummaryKey(customerId, sortedIds, excludeOrderId),
-    queryFn: ({ signal }) => fetchPriceSummary(customerId!, sortedIds, excludeOrderId, signal),
+    queryKey: priceSummaryKey(customerId, sortedIds, excludeOrderId, excludeInvoiceId),
+    queryFn: ({ signal }) =>
+      fetchPriceSummary(customerId!, sortedIds, excludeOrderId, signal, excludeInvoiceId),
     enabled: !!customerId && sortedIds.length > 0,
     staleTime: 30_000,
     retry: false,
