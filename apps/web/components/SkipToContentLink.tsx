@@ -14,8 +14,13 @@ export function SkipToContentLink() {
       onClick={(e) => {
         e.preventDefault();
         const main = document.getElementById("main-content");
-        // K12 F10: a list page's search is its first real job, so land there when it exists.
-        (main?.querySelector<HTMLElement>('input[type="search"]') ?? main)?.focus();
+        // K12 F10: a list page's search is its first real job, so land there when it exists. A form marks
+        // its first field `data-skip-target` and wins (W-1870 B-skip: New sale was 23 Tabs from the main region).
+        (
+          main?.querySelector<HTMLElement>("[data-skip-target]") ??
+          main?.querySelector<HTMLElement>('input[type="search"]') ??
+          main
+        )?.focus();
       }}
       className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand-500 focus:px-4 focus:py-2 focus:text-white focus:shadow-lg"
     >

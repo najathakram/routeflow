@@ -11,15 +11,12 @@ import {
   Search,
   Loader2,
   Eye,
-  ChevronRight,
   Download,
   Check,
 } from "lucide-react";
 import { Button, Card, Input, useToast, cn, badgeStatusLabel } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
-import { countNoun } from "@/lib/plural";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,12 +31,7 @@ import { useCreateSale, useUninvoicedOrders, type CreateSaleDto } from "@/lib/ap
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { SplitInvoiceModal } from "../../orders/_components/SplitInvoiceModal";
 import { toSplitInvoiceLine, type SplitInvoiceLine } from "@/lib/split-invoice-line";
-import {
-  useCustomers,
-  useCustomerPrices,
-  type Customer,
-  type CustomerPrice,
-} from "@/lib/api/customers";
+import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
 import { ladderProductOf } from "@/lib/order-line-unit";
@@ -69,15 +61,7 @@ import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/Invoic
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { displayProductName } from "@/lib/product-display";
-import {
-  attachParent,
-  groupSearchRows,
-  isFamilyProduct,
-  isGroupExpanded,
-  pickerProductName,
-  sellableFlat,
-} from "@/lib/product-search-groups";
-import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
+import { sellableFlat } from "@/lib/product-search-groups";
 import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-level";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -149,6 +133,8 @@ import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { MarginHint } from "@/components/MarginHint";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
+import { CustomerSearch } from "./_components/CustomerSearch";
+import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLinePriceHistory,
   useInvoiceLineSummary,
@@ -168,326 +154,6 @@ import {
   draftSummary,
 } from "./InvoiceDraftBanner";
 
-// ─── Customer search dropdown ─────────────────────────────────────────────────
-
-function CustomerSearch({
-  value,
-  onSelect,
-  error,
-}: {
-  value: Customer | null;
-  onSelect: (c: Customer | null) => void;
-  error?: string;
-}) {
-  const [query, setQuery] = React.useState("");
-  const [debouncedQuery, setDebouncedQuery] = React.useState("");
-  const [open, setOpen] = React.useState(false);
-  const ref = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(query), 300);
-    return () => clearTimeout(t);
-  }, [query]);
-
-  const { data } = useCustomers({ search: debouncedQuery || undefined });
-  const customers: Customer[] = data?.data ?? [];
-
-  // Close on outside click
-  React.useEffect(() => {
-    function handle(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
-  if (value) {
-    return (
-      <div
-        className={cn(
-          "flex items-center justify-between rounded-lg border px-3 py-2.5",
-          error ? "border-danger" : "border-surface-border",
-        )}
-      >
-        <div>
-          <p className="text-sm font-semibold text-navy">{value.businessName}</p>
-          {value.contactName && <p className="text-xs text-navy/70">{value.contactName}</p>}
-        </div>
-        <button
-          onClick={() => onSelect(null)}
-          className="rounded p-1 text-navy/70 hover:text-danger transition-colors"
-          title="Remove customer"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={ref} className="relative">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
-        <input
-          type="text"
-          placeholder="Search customers…"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          className={cn(
-            "h-10 w-full rounded-lg border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-            error ? "border-danger" : "border-surface-border",
-          )}
-        />
-      </div>
-      {error && <p className="mt-1 text-xs text-danger">{error}</p>}
-      {open && (
-        <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
-          {customers.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-navy/70">No customers found.</p>
-          ) : (
-            <ul className="max-h-48 overflow-y-auto">
-              {customers.map((c) => (
-                <li key={c.id}>
-                  <button
-                    className="flex w-full flex-col px-3 py-2 text-left hover:bg-surface-raised"
-                    onClick={() => {
-                      onSelect(c);
-                      setOpen(false);
-                      setQuery("");
-                    }}
-                  >
-                    <span className="text-sm font-medium text-navy">{c.businessName}</span>
-                    {c.contactName && <span className="text-xs text-navy/70">{c.contactName}</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Product search dropdown (inline) ────────────────────────────────────────
-
-function ProductSearchInput({
-  value,
-  onChange,
-  onCreateProduct,
-  onBarcodeNotFound,
-}: {
-  value: string;
-  onChange: (
-    description: string,
-    productId: string,
-    unitPrice: string,
-    avgCost?: number,
-    unitsPerBox?: number,
-    /** #2696(c): the picked product itself — its tier ladder prices the line (SA-558e). */
-    product?: Record<string, unknown>,
-    /** #2717 M4a-1: the level a SCAN resolved (undefined for a picker tap). */
-    scanLevel?: SellLevel,
-    /** W-745: false = the pick was refused (the customer's prices are not confirmed); the box keeps what was typed. */
-  ) => boolean | void;
-  onCreateProduct?: (searchTerm: string) => void;
-  onBarcodeNotFound?: (barcode: string) => void;
-}) {
-  const [query, setQuery] = React.useState(value);
-  const [debouncedQuery, setDebouncedQuery] = React.useState("");
-  const [open, setOpen] = React.useState(false);
-  const [expandedParentId, setExpandedParentId] = React.useState<string | null>(null);
-  const ref = React.useRef<HTMLDivElement>(null);
-  const inputRef = React.useRef<HTMLInputElement>(null);
-  const leave = useDismissOnLeave(setOpen);
-
-  React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(query), 300);
-    return () => clearTimeout(t);
-  }, [query]);
-
-  const { data } = useProducts({
-    search: debouncedQuery || undefined,
-    isActive: true,
-    limit: 20,
-    includeVariants: true,
-  });
-  // Top-level products (parents + standalones) with variants as children. A variant that matched on
-  // its own gets its parent re-attached and opened (B1215 C6); a FAMILY is never a line (C7).
-  const groups = React.useMemo(() => groupSearchRows<any>(data?.data ?? []), [data]);
-  const products = groups.rows;
-
-  React.useEffect(() => {
-    function handle(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
-  function selectProduct(p: any, scanLevel?: SellLevel) {
-    if (isFamilyProduct(p)) return; // a FAMILY is a container, never a line (B1215 C7)
-    const label = displayProductName(p);
-    const accepted = onChange(
-      label,
-      p.id,
-      String(p.pricePerUnit),
-      p.averageCost ? parseFloat(String(p.averageCost)) : undefined,
-      p.unitsPerBox ? Number(p.unitsPerBox) : undefined,
-      p,
-      scanLevel,
-    );
-    if (accepted !== false) setQuery(label);
-    setOpen(false);
-    setExpandedParentId(null);
-  }
-
-  return (
-    <div ref={ref} className="relative flex items-center gap-1">
-      <input
-        ref={inputRef}
-        type="text"
-        placeholder="Description / product…"
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          onChange(e.target.value, "", "0", undefined, undefined);
-          setOpen(true);
-          setExpandedParentId(null);
-        }}
-        onFocus={() => setOpen(true)}
-        {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
-      />
-      <BarcodeScannerButton
-        inputRef={inputRef}
-        className="max-md:h-11 max-md:w-11 max-md:shrink-0"
-        onScan={async (code) => {
-          try {
-            const product = await apiClient
-              .get(`/products/barcode/${encodeURIComponent(code)}`)
-              .then((r) => r.data);
-            if (product) {
-              selectProduct(product, scanLevelForHit(code, product));
-              return;
-            }
-          } catch {
-            // product not found by barcode
-          }
-          // Not found — open create-product modal with scanned code as SKU
-          if (onBarcodeNotFound) {
-            onBarcodeNotFound(code);
-          }
-        }}
-      />
-      {open && debouncedQuery.length > 0 && (products.length > 0 || onCreateProduct) && (
-        <div
-          {...leave.listProps}
-          className="absolute left-0 top-full z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
-        >
-          <ul className="max-h-48 overflow-y-auto">
-            {products.length === 0 && (
-              <li className="px-3 py-2 text-sm text-navy/70">No products found.</li>
-            )}
-            {products.map((p: any) => {
-              const hasVariants = p.variants?.length > 0;
-              const isExpanded = isGroupExpanded(expandedParentId, groups.expandedIds, p.id);
-              return (
-                <React.Fragment key={p.id}>
-                  <li>
-                    <button
-                      className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-surface-raised"
-                      onClick={() => {
-                        if (hasVariants) {
-                          setExpandedParentId(isExpanded ? "" : p.id);
-                        } else {
-                          selectProduct(p);
-                        }
-                      }}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {hasVariants && (
-                          <ChevronRight
-                            className={cn(
-                              "h-3.5 w-3.5 shrink-0 text-navy/70 transition-transform",
-                              isExpanded && "rotate-90",
-                            )}
-                          />
-                        )}
-                        <span className="text-sm font-medium text-navy truncate">{p.name}</span>
-                        {p.sku && (
-                          <span className="ml-1 text-xs text-navy/70 shrink-0">{p.sku}</span>
-                        )}
-                        {hasVariants && (
-                          <span className="text-[10px] text-navy/70 shrink-0">
-                            {countNoun(p.variants.length, "variant")}
-                          </span>
-                        )}
-                      </div>
-                      {!hasVariants && (
-                        <span className="text-xs text-navy/70 shrink-0 ml-2">
-                          {fmt(Number(p.pricePerUnit))}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                  {hasVariants &&
-                    isExpanded &&
-                    p.variants.map((v: any) => (
-                      <li key={v.id} className="bg-surface-raised/50">
-                        <button
-                          className="flex w-full items-center justify-between pl-8 pr-3 py-2 text-left hover:bg-surface-raised"
-                          onClick={() => selectProduct(attachParent(v, p))}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-sm font-medium text-navy truncate">
-                              {pickerProductName(v, p)}
-                            </span>
-                            {v.sku && (
-                              <span className="text-xs text-navy/70 shrink-0">{v.sku}</span>
-                            )}
-                            {v.unit && (
-                              <span className="text-xs text-navy/70 shrink-0">{v.unit}</span>
-                            )}
-                          </div>
-                          <span className="text-xs text-navy/70 shrink-0 ml-2">
-                            {fmt(Number(v.pricePerUnit))}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                </React.Fragment>
-              );
-            })}
-            {onCreateProduct && (
-              <li className="border-t border-surface-border">
-                <button
-                  className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-brand-500 hover:bg-surface-raised font-medium"
-                  onClick={() => {
-                    onCreateProduct(debouncedQuery);
-                    setOpen(false);
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Create new product{debouncedQuery ? `: "${debouncedQuery}"` : ""}
-                </button>
-              </li>
-            )}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ─── Line item row ────────────────────────────────────────────────────────────
 
 interface LineItemState extends InvoiceUnitFields {
@@ -498,6 +164,30 @@ interface LineItemState extends InvoiceUnitFields {
 
 /** Visible per-field label of the stacked (below md) line card; the table header carries them from md up. */
 const MOBILE_FIELD_LABEL = "mb-1 block text-xs font-medium text-navy/70 md:hidden";
+
+/**
+ * W-1870 V1: why a New sale line cannot be sold, or null. THE one predicate: a line the sale sends, the footer counts and
+ * Create allows is a line with no issue; a blank untouched row is ignored. A sale never drops a line silently.
+ */
+const QTY_MISSING_COPY = "Enter a quantity of 1 or more, or remove this line.";
+const QTY_WHOLE_COPY = "Enter a whole number of 1 or more.";
+const PICK_PRODUCT_COPY = "Pick a product from the list, or remove this line.";
+const SALE_BLOCKED_COPY = "Fix the marked line to create the sale.";
+const saleLineIssue = (it: {
+  productId?: string;
+  description?: string;
+  unitPrice: number | string;
+  qty: number | string;
+}): string | null => {
+  if (!it.productId) {
+    return (it.description ?? "").trim() !== "" || Number(it.unitPrice) > 0
+      ? PICK_PRODUCT_COPY
+      : null;
+  }
+  const q = Number(it.qty);
+  if (!(q > 0)) return QTY_MISSING_COPY;
+  return Number.isInteger(q) ? null : QTY_WHOLE_COPY;
+};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -970,6 +660,8 @@ export default function NewInvoicePage() {
     openSuggestions: items.some((i) => !!i.productId && !i.priceEdited),
   });
   const priceBlocked = pricingGate.blockSave;
+  const firstBadLine = basis === "newSale" ? items.find((it) => saleLineIssue(it)) : undefined;
+  const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
   const saveBlocked = priceBlocked || termsInvalid;
@@ -1884,7 +1576,7 @@ export default function NewInvoicePage() {
 
   /** The lines a New sale sells: real products with a quantity (an order needs products). */
   function soldLinesOf(lines: LineItemState[]): LineItemState[] {
-    return lines.filter((it) => it.productId && Number(it.qty) > 0);
+    return lines.filter((it) => it.productId && !saleLineIssue(it));
   }
 
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
@@ -1927,7 +1619,7 @@ export default function NewInvoicePage() {
    * otherwise a PENDING order + DRAFT invoice is created (sent now only when `send`).
    */
   function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
-    if (saleLocked || priceBlocked) return;
+    if (saleLocked || priceBlocked || lines.some((it) => saleLineIssue(it))) return;
     const saleLines = soldLinesOf(lines);
     // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
     const needsReason = saleLines.find(saleLineNeedsReason);
@@ -2620,7 +2312,7 @@ export default function NewInvoicePage() {
                     className={cn(
                       // Below md: a 4-column stacked card (item + delete / qty + rate / discount + tax
                       // / total). From md up: the table row it always was.
-                      "grid grid-cols-4 items-start gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-center md:gap-y-2 md:border-b md:pb-2",
+                      "grid grid-cols-4 items-start max-md:scroll-mb-60 gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-center md:gap-y-2 md:border-b md:pb-2",
                       showAvgCost
                         ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
                         : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
@@ -2767,7 +2459,7 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
-                    <div className="min-w-0 max-md:col-span-2 md:contents">
+                    <div data-qty-cell className="min-w-0 max-md:col-span-2 md:contents">
                       <span className={MOBILE_FIELD_LABEL}>Qty</span>
                       {item.unitLabel ? (
                         <LevelCount
@@ -2798,7 +2490,7 @@ export default function NewInvoicePage() {
                           </div>
                         ) : (
                           <div className="flex flex-col gap-0.5">
-                            <div className="flex items-center gap-0.5 max-md:flex-wrap [@media(hover:none)_and_(pointer:coarse)]:flex-wrap">
+                            <div className="flex flex-wrap items-center gap-0.5">
                               <input
                                 type="number"
                                 min={0}
@@ -2986,31 +2678,19 @@ export default function NewInvoicePage() {
                       className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
-                      {fmt(shownLineTotal(item))}
+                      {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
                     </div>
-                  </div>
-                ))}
-
-                {/* Row totals strip */}
-                {items.map((item) => (
-                  <div
-                    key={item.key + "-total"}
-                    className={cn(
-                      "hidden gap-2 px-1 md:grid",
-                      showAvgCost
-                        ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
-                        : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
-                    )}
-                  >
-                    <span />
-                    <span />
-                    <span />
-                    <span className="col-span-1 text-right text-xs font-medium text-navy/70">
-                      = {fmt(shownLineTotal(item))}
+                    {/* From md up the total sits in its own row (W-1870 V3); below md the card carries it above. */}
+                    <span className="hidden text-right text-xs font-medium text-navy/70 md:col-span-full md:block">
+                      {isSale && saleLineIssue(item)
+                        ? "Not counted"
+                        : `= ${fmt(shownLineTotal(item))}`}
                     </span>
-                    {showAvgCost && <span />}
-                    <span />
-                    <span />
+                    {isSale && saleLineIssue(item) && (
+                      <p className="col-span-full text-xs font-medium text-danger">
+                        {saleLineIssue(item)}
+                      </p>
+                    )}
                   </div>
                 ))}
 
@@ -3186,7 +2866,7 @@ export default function NewInvoicePage() {
                   className="min-h-11"
                   onClick={() => withResolvedItems((l) => handleSubmitSale(true, l))}
                   loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked}
+                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
                 >
                   {saleStart ? "Create invoice" : "Create sale & invoice"}
                 </WriteButton>
@@ -3197,7 +2877,7 @@ export default function NewInvoicePage() {
                   className="min-h-11"
                   onClick={() => withResolvedItems((l) => handleSubmitSale(false, l))}
                   loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked}
+                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
                 >
                   Save draft invoice
                 </WriteButton>
@@ -3248,6 +2928,26 @@ export default function NewInvoicePage() {
                   Save and send
                 </WriteButton>
               </>
+            )}
+            {firstBadLine && (
+              <span className="flex items-center gap-2 text-xs font-medium text-danger">
+                <span className="max-md:sr-only">{SALE_BLOCKED_COPY}</span>
+                <button
+                  type="button"
+                  className="min-h-11 underline"
+                  onClick={() => {
+                    const row = rowRefs.current.get(firstBadLine.key);
+                    row?.scrollIntoView?.({ block: "center" });
+                    row
+                      ?.querySelector<HTMLElement>(
+                        firstBadLine.productId ? "[data-qty-cell] input" : "input",
+                      )
+                      ?.focus();
+                  }}
+                >
+                  Go to the marked line
+                </button>
+              </span>
             )}
             <PriceLayerNotice
               layer={gateNoticeLayer(

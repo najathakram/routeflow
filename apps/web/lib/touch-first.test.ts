@@ -75,6 +75,8 @@ describe("the 16px field rule", () => {
     );
     const variant = `[@media${TOUCH_FIRST_QUERY.replace(/: /g, ":").replace(/ /g, "_")}]`;
     expect(page.split(`${variant}:w-11`)).toHaveLength(3); // boxes and pieces
-    expect(page).toContain(`${variant}:flex-wrap`);
+    // W-1870 BETA: the boxes/pieces row wraps at EVERY width now, so the touch-only wrap variant is gone on purpose.
+    expect(page).not.toContain(`${variant}:flex-wrap`);
+    expect(page).toContain('<div className="flex flex-wrap items-center gap-0.5">');
   });
 });
