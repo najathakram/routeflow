@@ -573,6 +573,22 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     const none = buildAccountStatementPdfModel(statement({ creditAvailable: 0 }), v);
     expect(none.summary.map((l) => l.label)).toEqual(["Balance due"]);
   });
+  it("PB2e: a payment taken after the past day is not in the row: as-of paid and unpaid, with the note", () => {
+    // today's read says $50.00 paid; the view is as of Oct 15, before that payment
+    const v = viewOf(
+      "status",
+      [["unpaid", [vrow({ total: 120, balance: 120, paid: 0, paidShown: 0 })]]],
+      { asOf: "2026-10-15" },
+    );
+    const today = statement({
+      openInvoices: [{ ...statement().openInvoices[0], total: 120, paid: 50, unpaid: 70 }],
+    });
+    const m = buildAccountStatementPdfModel(today, v);
+    expect(m.sections![0].rows[0]).toMatchObject({ paid: "$0.00", unpaid: "$120.00" });
+    expect(m.pastNote).toBe(
+      "Balances are as of Oct 15, 2026. Payments received after that day are not counted.",
+    );
+  });
   it("no view: the old open-invoices page, unchanged", () => {
     const m = buildAccountStatementPdfModel(statement());
     expect(m.sections).toBeNull();
@@ -584,7 +600,7 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     expect(m.payments).toEqual([]);
     expect(m.credits).toEqual([]);
     expect(m.pastNote).toBe(
-      "Invoices are shown as they are today, with today's amounts and status, not as they were on Oct 15, 2026.",
+      "Balances are as of Oct 15, 2026. Payments received after that day are not counted.",
     );
     expect(m.asOfLabel).toBe("As of Oct 15, 2026");
     expect(
