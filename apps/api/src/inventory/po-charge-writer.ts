@@ -5,6 +5,7 @@ import {
   allocatePoCharge,
   computeLineSubtotal,
   roundMoney,
+  toCents,
 } from "@routeflow/pricing";
 import type { PurchaseOrderChargeBasis } from "@prisma/client";
 import type { ChargeRow } from "@routeflow/types";
@@ -199,11 +200,11 @@ export async function createActualCharge(
   const taxAmount = roundMoney(input.taxAmount ?? 0);
   if (!(amount > 0)) throw new BadRequestException("A charge amount must be above zero.");
   if (taxAmount < 0) throw new BadRequestException("Tax cannot be negative.");
-  const billBeforeTaxCents = Math.round(
-    roundMoney(Number(bill.totalOwed) - Number(bill.taxAmount ?? 0)) * 100,
+  const billBeforeTaxCents = toCents(
+    Math.max(0, Number(bill.totalOwed) - Number(bill.taxAmount ?? 0)),
   );
   const live = await liveChargeCents(tx as never, tenantId, input.vendorBillId);
-  if (live + Math.round(amount * 100) > billBeforeTaxCents) {
+  if (live + toCents(amount) > billBeforeTaxCents) {
     throw new ConflictException("The charges on this bill would be more than the bill before tax.");
   }
 

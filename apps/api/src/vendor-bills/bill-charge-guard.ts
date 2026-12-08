@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
+import { toCents } from "@routeflow/pricing";
 
 /**
  * W-1483 P4a-2 (SA-1208 D2): a vendor bill that backs live ACTUAL purchase-order charges. Both readers run UNDER the bill row
@@ -21,7 +22,7 @@ export async function liveChargeCents(tx: Tx, tenantId: string, billId: string):
     },
     select: { amount: true },
   });
-  return rows.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0);
+  return rows.reduce((sum, r) => sum + toCents(Number(r.amount)), 0);
 }
 
 /** A bill with live charges may not be voided or deleted until they are voided (409). */

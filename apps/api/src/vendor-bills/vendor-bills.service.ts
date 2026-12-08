@@ -57,7 +57,7 @@ import { documentStockDate, type DocumentStockDate } from "../inventory/stock-wr
 import { qtyUsedSinceReceipt } from "../inventory/po-use-since-receipt";
 import { assertBillWithinPo, type BillLinePieces } from "./po-bill-match";
 import { assertPackSizeKnownOrLog } from "./pack-size-gate";
-import { billLineUnit, roundMoney } from "@routeflow/pricing";
+import { billLineUnit, roundMoney, toCents } from "@routeflow/pricing";
 import {
   billItemData,
   billItemPack,
@@ -1258,7 +1258,7 @@ export class VendorBillsService {
           tx,
           this.prisma.getTenantId() as string,
           id,
-          Math.round(beforeTax * 100),
+          toCents(Math.max(0, beforeTax)),
         );
       }
       // A bill linked to a purchase order can't be edited past what the PO
