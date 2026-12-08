@@ -499,6 +499,11 @@ interface LineItemState extends InvoiceUnitFields {
 /** Visible per-field label of the stacked (below md) line card; the table header carries them from md up. */
 const MOBILE_FIELD_LABEL = "mb-1 block text-xs font-medium text-navy/70 md:hidden";
 
+/** W-1870 V1: a picked product whose quantity is 0, empty or negative sells nothing; a sale never drops it silently. */
+const QTY_MISSING_COPY = "Enter a quantity of 1 or more, or remove this line.";
+const qtyMissing = (it: { productId?: string; qty: number | string }) =>
+  !!it.productId && !(Number(it.qty) > 0);
+
 function createEmptyItem(): LineItemState {
   return {
     key: Math.random().toString(36).slice(2),
@@ -970,6 +975,7 @@ export default function NewInvoicePage() {
     openSuggestions: items.some((i) => !!i.productId && !i.priceEdited),
   });
   const priceBlocked = pricingGate.blockSave;
+  const saleQtyBlocked = basis === "newSale" && items.some(qtyMissing);
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
   const saveBlocked = priceBlocked || termsInvalid;
@@ -1927,7 +1933,7 @@ export default function NewInvoicePage() {
    * otherwise a PENDING order + DRAFT invoice is created (sent now only when `send`).
    */
   function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
-    if (saleLocked || priceBlocked) return;
+    if (saleLocked || priceBlocked || lines.some(qtyMissing)) return;
     const saleLines = soldLinesOf(lines);
     // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
     const needsReason = saleLines.find(saleLineNeedsReason);
@@ -2988,6 +2994,11 @@ export default function NewInvoicePage() {
                       <span className="text-xs font-medium text-navy/70">Line total</span>
                       {fmt(shownLineTotal(item))}
                     </div>
+                    {isSale && qtyMissing(item) && (
+                      <p className="col-span-full text-xs font-medium text-danger">
+                        {QTY_MISSING_COPY}
+                      </p>
+                    )}
                   </div>
                 ))}
 
@@ -3186,7 +3197,7 @@ export default function NewInvoicePage() {
                   className="min-h-11"
                   onClick={() => withResolvedItems((l) => handleSubmitSale(true, l))}
                   loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked}
+                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
                 >
                   {saleStart ? "Create invoice" : "Create sale & invoice"}
                 </WriteButton>
@@ -3197,7 +3208,7 @@ export default function NewInvoicePage() {
                   className="min-h-11"
                   onClick={() => withResolvedItems((l) => handleSubmitSale(false, l))}
                   loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked}
+                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
                 >
                   Save draft invoice
                 </WriteButton>
