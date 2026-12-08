@@ -30,6 +30,7 @@ import {
 } from "./purchase-orders-edit";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
+import { useRevealOnOpen } from "../../products/[id]/units-v2/units/usePanelDisclosure";
 import { PurchaseOrderLinesTable, type CatalogProduct } from "./PurchaseOrderLinesTable";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
 import { usePurchaseOrderScan } from "./use-po-scan";
@@ -153,9 +154,7 @@ function EditModalBody({
   const dirty = leave.dirty;
   // A failed save puts its error at the bottom of a tall form: bring it into view (the 390 overlay scrolls).
   const errorRef = React.useRef<HTMLParagraphElement>(null);
-  React.useEffect(() => {
-    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [error]);
+  useRevealOnOpen(errorRef, !!error);
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
   // The one way out of the form (Escape, X, Cancel). Ignored while a save is in flight, so a half-sent PATCH is
   // never abandoned mid-air and Discard can never close the editor while the save still lands.
