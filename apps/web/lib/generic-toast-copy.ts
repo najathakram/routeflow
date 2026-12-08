@@ -321,6 +321,9 @@ const CODE_COPY: Record<string, string> = {
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
+  // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
+  [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
+    "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",
   // P-4: the one overpay copy (order-overpay.ts); a surface with the structured numbers uses orderOverpayCopy.
   [API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY]: ORDER_OVERPAY_GENERIC_COPY,
   // B1595: a surface with the fields uses parseOrderEditBelowCredit
