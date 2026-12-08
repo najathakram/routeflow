@@ -8,5 +8,5 @@
 - `apps/web/components/list-kit/ListTable.tsx`: `interface ListTableProps`, `ListTable({…})`
 - `apps/web/components/list-kit/ListToolbar.tsx`: `interface ListToolbarProps`, `ListToolbar({…})`
 - `apps/web/components/list-kit/switch.ts`: `type ListKitBusinessEntry`, `type ListKitView`, `resolveListKitView(registry, entry, mapLoading)`, `interface ListKitSwitch`, `useListKitEnabled(screenId)`
-- `apps/web/components/list-kit/useListKit.ts`: `interface ListKitColumn`, `interface ListSort`, `interface ColumnStore`, `useMemoryColumnStore(initialHidden)`, `interface UseListKitOptions`, `useListKit({…})`, `type ListKit`
+- `apps/web/components/list-kit/useListKit.ts`: `interface ListKitColumn`, `interface ListSort`, `interface ColumnStore`, `useMemoryColumnStore(initialHidden)`, `useServerColumnStore(screenId)`, `interface UseListKitOptions`, `useListKit({…})`, `type ListKit`
 - `apps/web/components/list-kit/useListPageSize.ts`: `interface ListPageSizeState`, `useListPageSize(screen)`
