@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 import {
   DECLARED_READS,
   JEST_READS_WF,
@@ -35,6 +36,7 @@ const listFiles = (globs) =>
   execFileSync("git", ["ls-files", "--", ...globs.map((g) => `:(glob)${g}`)], {
     cwd: root,
     encoding: "utf8",
+    env: scrubbedGitEnv(),
   })
     .split(/\r?\n/)
     .filter(Boolean);
@@ -216,7 +218,8 @@ test("B1628: the hidden-read scan sees the known reads (an empty scan cannot pas
 test("trackedExists counts only git-tracked files and their directories (W-1858)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tracked-exists-"));
   try {
-    const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: dir, stdio: "pipe", env: scrubbedGitEnv() });
     const put = (rel, body) => {
       fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
       fs.writeFileSync(path.join(dir, rel), body);
