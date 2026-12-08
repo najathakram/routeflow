@@ -137,6 +137,26 @@ describe("bill-lock line (row 4)", () => {
   });
 });
 
+describe("fields the bill locks (round 3, row 2)", () => {
+  it("a billed PO: supplier and every line control are disabled; date and notes stay editable", () => {
+    open(make({ id: "b1", billNumber: "BILL-1", status: "OPEN" }), true);
+    expect(screen.getByLabelText("Supplier")).toBeDisabled();
+    expect(screen.getByLabelText("Quantity")).toBeDisabled();
+    expect(screen.getByLabelText(/^Cost per/)).toBeDisabled();
+    expect(screen.getByLabelText("Product")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add Row" })).toBeDisabled();
+    expect(screen.getByLabelText("Expected date")).toBeEnabled();
+    expect(screen.getByLabelText("Notes")).toBeEnabled();
+  });
+  it("an unbilled PO: they are all enabled", () => {
+    open(make(), true);
+    expect(screen.getByLabelText("Supplier")).toBeEnabled();
+    expect(screen.getByLabelText("Quantity")).toBeEnabled();
+    expect(screen.getByLabelText(/^Cost per/)).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add Row" })).toBeEnabled();
+  });
+});
+
 describe("Subtotal at 390px (row 5)", () => {
   it("its cell wraps and the row may wrap instead of cutting it off", () => {
     open(make(), true);

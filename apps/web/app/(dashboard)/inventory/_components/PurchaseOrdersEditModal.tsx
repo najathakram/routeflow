@@ -29,6 +29,7 @@ import {
   type EditLine,
 } from "./purchase-orders-edit";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { PurchaseOrderLinesTable, type CatalogProduct } from "./PurchaseOrderLinesTable";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
 import { usePurchaseOrderScan } from "./use-po-scan";
@@ -143,9 +144,13 @@ function EditModalBody({
   const supplierChanged = supplierId !== (po.supplier?.id ?? "");
 
   // Unsaved edits: Escape, X and Cancel ask first (same copy as the record kit's leave guard), never throw input away.
-  const snapshotNow = JSON.stringify({ supplierId, expectedDate, notes, lines });
-  const openedAs = React.useRef(snapshotNow);
-  const dirty = snapshotNow !== openedAs.current;
+  // The record kit's guard owns `dirty` (and asks before a link, Back or a tab close takes the person away).
+  const leave = useRecordLeaveGuard({
+    what: "purchase order",
+    value: { supplierId, expectedDate, notes, lines },
+    ready: true,
+  });
+  const dirty = leave.dirty;
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
   // The one way out of the form (Escape, X, Cancel). Ignored while a save is in flight, so a half-sent PATCH is
   // never abandoned mid-air and Discard can never close the editor while the save still lands.
@@ -184,12 +189,7 @@ function EditModalBody({
         },
         onError: (err) => {
           const message = explainEditError(err) ?? "Failed to update purchase order.";
-          setError(message);
-          toast({
-            title: "Couldn't update the purchase order.",
-            description: message,
-            variant: "error",
-          });
+          setError(message); // the one error: inline, in the editor (no toast, the global one is silenced too)
         },
       },
     );
@@ -332,7 +332,8 @@ function EditModalBody({
                     id="po-edit-supplier"
                     value={supplierId}
                     onChange={(e) => setSupplierId(e.target.value)}
-                    className={inputCls}
+                    disabled={billed}
+                    className={`${inputCls} disabled:cursor-not-allowed disabled:bg-surface-raised disabled:text-navy/60`}
                   >
                     {!suppliers.some((s) => s.id === supplierId) && (
                       <option value={supplierId}>{po.supplier?.name ?? "—"}</option>
@@ -360,12 +361,13 @@ function EditModalBody({
                 </div>
               </div>
 
-              <PurchaseOrderScanBar {...scan.barProps} />
+              {!billed && <PurchaseOrderScanBar {...scan.barProps} />}
               <PurchaseOrderLinesTable
                 lines={lines}
                 setLines={setLines}
                 products={scan.allProducts}
                 received={received}
+                frozen={billed}
                 fallbackName={nameFor}
                 stock={{
                   byId: stock.data ?? new Map(),
@@ -406,6 +408,7 @@ function EditModalBody({
           </form>
         )}
       </>
+      {leave.dialog}
       <ConfirmDialog
         open={confirmDiscard}
         onClose={() => setConfirmDiscard(false)}

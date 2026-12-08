@@ -1,15 +1,11 @@
 /**
- * W-1484 PR2 beta round, row 2: a billed PO save the server refuses (409) raises ONE message, the editor's own,
- * carrying the page's bill-lock sentence. `useUpdatePurchaseOrder`'s `meta.localErrorToast` keeps the app-wide
- * generic "That conflicts..." toast quiet.
+ * W-1484 PR2 beta rounds: a refused save raises ONE message, the editor's inline error, and no toast at all:
+ * `useUpdatePurchaseOrder`'s `meta.localErrorToast` keeps the app-wide generic toast quiet and the editor does not
+ * toast its own error. A 409 shows the page's bill-lock sentence; any other failure shows one inline error.
  */
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
-import {
-  expectOnlyThePageToasted,
-  queryClientWithGlobalErrorToast,
-  refusal,
-} from "@/test-utils/global-error-toast";
+import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import type { PurchaseOrder } from "./purchase-orders-shared";
 
@@ -41,7 +37,9 @@ jest.mock("@/lib/api/products", () => ({
 const LOCKED = "PO-0007 has already been billed (BILL-1), so its lines and supplier are locked.";
 const supplier = { id: "s1", name: "Acme Supply", isActive: true };
 
-it("a refused billed save toasts once, from the editor, with the bill-lock sentence", async () => {
+beforeEach(() => jest.clearAllMocks());
+
+const setup = (rejection: Error) => {
   mockDetail = {
     id: "po1",
     poNumber: "PO-0007",
@@ -55,7 +53,7 @@ it("a refused billed save toasts once, from the editor, with the bill-lock sente
       { id: "i1", productId: "p1", qtyOrdered: "10", qtyReceived: "0", unitCost: "3", sku: null },
     ],
   } as unknown as PurchaseOrder;
-  mockPatch.mockRejectedValue(refusal(409, { message: LOCKED }));
+  mockPatch.mockRejectedValue(rejection);
   renderWithProviders(
     <PurchaseOrdersEditModal
       po={mockDetail}
@@ -68,5 +66,20 @@ it("a refused billed save toasts once, from the editor, with the bill-lock sente
   );
   fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "12" } });
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-  await expectOnlyThePageToasted(mockToast, mockGlobalToast, { description: LOCKED });
+};
+
+it("a refused billed save (409) shows the bill-lock sentence once, inline, and no toast", async () => {
+  setup(refusal(409, { message: LOCKED }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(LOCKED);
+  expect(screen.getAllByText(LOCKED)).toHaveLength(1);
+  expect(mockToast).not.toHaveBeenCalled();
+  expect(mockGlobalToast).not.toHaveBeenCalled();
+});
+
+it("a server failure (500) shows exactly one error, inline, and no toast", async () => {
+  setup(refusal(500, { message: "Boom" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Boom");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(mockToast).not.toHaveBeenCalled();
+  expect(mockGlobalToast).not.toHaveBeenCalled();
 });

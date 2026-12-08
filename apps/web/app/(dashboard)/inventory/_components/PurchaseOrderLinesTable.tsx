@@ -53,6 +53,7 @@ export function PurchaseOrderLinesTable({
   setLines,
   products,
   received,
+  frozen,
   fallbackName,
   stock,
 }: {
@@ -61,6 +62,8 @@ export function PurchaseOrderLinesTable({
   products: CatalogProduct[];
   /** The order is PARTIAL/RECEIVED — lines that have arrived are protected. */
   received: boolean;
+  /** A supplier bill locks every line (the server refuses any change): all controls disabled. */
+  frozen?: boolean;
   /** A line's product may be missing from the catalog list (archived) — name it from the order. */
   fallbackName: (line: EditLine) => string;
   /** W-1478: the stock read for these lines (the modal owns the hook, so this table stays pure). */
@@ -87,7 +90,7 @@ export function PurchaseOrderLinesTable({
   );
 
   return (
-    <div>
+    <fieldset disabled={frozen} className="m-0 min-w-0 border-0 p-0">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-semibold text-navy">Line Items</span>
         <button
@@ -283,6 +286,6 @@ export function PurchaseOrderLinesTable({
           <span className="text-sm font-semibold text-navy">{formatMoney(total)}</span>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }
