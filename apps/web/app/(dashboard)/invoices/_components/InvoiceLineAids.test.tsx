@@ -368,31 +368,47 @@ describe("InvoiceLineAids", () => {
   });
 
   it("a business with no zone set reads the UTC day on the chip, as the server's source line does", async () => {
-    const year = new Date().getFullYear();
-    const sale = `${year}-09-27T00:30:00.000Z`;
-    const queryClient = createTestQueryClient();
-    queryClient.setQueryData(["settings"], { timezone: null });
-    const summary = {
-      "prod-1": {
-        last3: [{ date: sale, unitPrice: 18.75, unitLabel: "Case", unitsPerBox: 12, salePack: 12 }],
-        low: 18.75,
-        high: 18.75,
-      },
-    } as unknown as PriceSummaryResponse;
-    renderWithProviders(
-      <InvoiceLineAids
-        customer={CUSTOMER}
-        item={CASE_LINE}
-        locked={false}
-        summary={ready(summary)}
-        onUsePrice={onUse}
-        started={{ lastDay: `${year}-09-27`, tierPrice: 22.5, packWord: "case" }}
-      />,
-      { queryClient },
-    );
-    const chip = await screen.findByRole("button", { name: /^Use last price/ });
-    expect(chip.textContent).toMatch(/Sep 27$/);
-    expect(screen.getByTestId("price-source").textContent).toMatch(/Sep 27/);
+    // the browser is in Chicago whatever zone the runner is in (jest's sandboxed process.env cannot move TZ), so the
+    // browser-day fallback would say Sep 26
+    const real = Date.prototype.toLocaleDateString;
+    const spy = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+      this: Date,
+      l?: Intl.LocalesArgument,
+      o?: Intl.DateTimeFormatOptions,
+    ) {
+      return real.call(this, l, { ...o, timeZone: "America/Chicago" });
+    });
+    try {
+      const year = new Date().getFullYear();
+      const sale = `${year}-09-27T00:30:00.000Z`;
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["settings"], { timezone: null });
+      const summary = {
+        "prod-1": {
+          last3: [
+            { date: sale, unitPrice: 18.75, unitLabel: "Case", unitsPerBox: 12, salePack: 12 },
+          ],
+          low: 18.75,
+          high: 18.75,
+        },
+      } as unknown as PriceSummaryResponse;
+      renderWithProviders(
+        <InvoiceLineAids
+          customer={CUSTOMER}
+          item={CASE_LINE}
+          locked={false}
+          summary={ready(summary)}
+          onUsePrice={onUse}
+          started={{ lastDay: `${year}-09-27`, tierPrice: 22.5, packWord: "case" }}
+        />,
+        { queryClient },
+      );
+      const chip = await screen.findByRole("button", { name: /^Use last price/ });
+      expect(chip.textContent).toMatch(/Sep 27$/);
+      expect(screen.getByTestId("price-source").textContent).toMatch(/Sep 27/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("the chip and the source line name the same day for one sale, in the business's zone", async () => {
