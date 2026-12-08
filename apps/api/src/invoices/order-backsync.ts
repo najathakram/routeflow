@@ -1,4 +1,4 @@
-import type { Logger } from "@nestjs/common";
+import type { Logger } from "@nestjs/common"; // discount-source: exempt (order back-sync figures come from the invoice rows; reads no mode)
 import { InvoiceStatus } from "@prisma/client";
 import { copyCategoryTaxSnapshot, roundMoney } from "@routeflow/pricing";
 import type { FeatureConfigService } from "../billing/feature-config.service";
@@ -15,7 +15,7 @@ import {
   withOrderRecomputeLock,
 } from "./finalize-order-recompute";
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
-import { aggregateInvoiceLines } from "./order-backsync-aggregate";
+import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
 import { logSkippedMatches } from "./order-item-provenance";
 
@@ -64,6 +64,7 @@ export async function recomputeOrderFromInvoices(
   if (!order) return null;
 
   const invoices = await db.invoice.findMany({
+    // discount-source: exempt (back-sync reads no mode)
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     include: { items: true },
   });
@@ -78,15 +79,18 @@ export async function recomputeOrderFromInvoices(
 
   const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
   // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.
-  const coverage = await checkOrderCoverage({
-    db,
-    orderId,
-    order,
-    byTarget,
-    invoices,
-    deliveredBasis,
-    ambiguousLineIds,
-  });
+  // B1659 R1: the sale's one live invoice, billed whole, restated: the order follows it (decided before any counter moves).
+  const coverage = isWholeSaleRestatement(order.lineItems as any[], invoices as any[])
+    ? ({ fullyCovered: true } as const)
+    : await checkOrderCoverage({
+        db,
+        orderId,
+        order,
+        byTarget,
+        invoices,
+        deliveredBasis,
+        ambiguousLineIds,
+      });
   logSkippedMatches(host.logger, orderId, freeformSkipped, coverage);
   const touched = { lines: false }; // row 372 MF2: any order line sale field written below
   const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates

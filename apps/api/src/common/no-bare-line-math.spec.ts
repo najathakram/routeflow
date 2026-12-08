@@ -19,7 +19,7 @@ const SRC_ROOT = path.resolve(__dirname, "..");
 
 /** file (relative to apps/api/src) -> [hits, why none of them is a boxed line's amount] */
 const PINNED: Record<string, [number, string]> = {
-  "import/import.service.ts": [
+  "import/invoice-import-preconditions.ts": [
     1,
     "imported CSV line fallback: no case pack, the file's Item Total wins, plain qty x price only when absent (scan-ok: money-rederive)",
   ],
@@ -30,10 +30,6 @@ const PINNED: Record<string, [number, string]> = {
   "billing/subscription.service.ts": [
     1,
     "subscription add-on monthly = SKU monthlyPrice x seat quantity (not a product line)",
-  ],
-  "vendor-bills/bill-lines-total.ts": [
-    1,
-    "an AP vendor-bill line: qty x unitCost (falling back to unitPrice), summed and rounded for the BILL total; not a sale line",
   ],
 };
 

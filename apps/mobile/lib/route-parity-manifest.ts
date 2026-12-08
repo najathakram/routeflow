@@ -73,6 +73,10 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   "(dashboard)/customers/[id]": { mobile: ["(operator)/customers/[id]"] },
   "(dashboard)/customers/create": { mobile: ["(operator)/customers/create"] },
   "(dashboard)/customers": { mobile: ["(operator)/customers/index"] },
+  "(dashboard)/statements": {
+    missing:
+      "IF-5b customer statements page: web only for now (owner pause on mobile work 2026-12-05); the mobile customer detail opens a statement already",
+  },
   "(dashboard)/inventory/movements": { mobile: ["(operator)/movements"] },
   "(dashboard)/inventory/stock-counts/[id]": {
     mobile: ["(operator)/products/stock-count/[id]"],
@@ -81,6 +85,9 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   "(dashboard)/inventory": { mobile: ["(operator)/(tabs)/warehouse"] },
   "(dashboard)/purchase-orders": { mobile: ["(operator)/purchase-orders/index"] },
   "(dashboard)/purchase-orders/[id]": { mobile: ["(operator)/purchase-orders/[id]"] },
+  "(dashboard)/purchase-orders/[id]/receive": {
+    missing: "full-page PO receiving is web-first; mobile parity is a later owner call",
+  },
   "(dashboard)/products/[id]": { mobile: ["(operator)/products/[id]"] },
   "(dashboard)/products/create": { mobile: ["(operator)/products/create"] },
   "(dashboard)/products": { mobile: ["(operator)/products/index"] },

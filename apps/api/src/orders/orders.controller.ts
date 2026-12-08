@@ -17,10 +17,15 @@ import {
   ConflictException,
   Logger,
   Optional,
+  ParseUUIDPipe,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
+import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
+import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
+import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
+import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
@@ -68,6 +73,12 @@ import { StockAvailabilityQueryDto } from "./dto/stock-availability-query.dto";
 import { MAX_STOCK_AVAILABILITY_IDS } from "./stock-availability";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { permissionDeniedException } from "../auth/permissions/permission-errors";
+import type { OperatorPermissionGroup } from "@routeflow/types";
+
+/** Who may print an order's slip; an invoice's slip adds FINANCE. */
+const ORDER_SLIP_GROUPS: OperatorPermissionGroup[] = ["ORDERS", "DISPATCH"];
 @RequirePermission("ORDERS")
 @ApiTags("orders")
 @ApiBearerAuth()
@@ -83,6 +94,8 @@ export class OrdersController {
     private readonly stockAvailability: StockAvailabilityService,
     // SA-1063: tell the office when a CUSTOMER principal places, edits or cancels an order (see the pin spec).
     @Optional() private readonly staffOrderEmail?: StaffOrderEmailService,
+    // IF-6b: the per-document rule on POST /orders/packing-slips (a Global module; absent only in bare unit builds).
+    @Optional() private readonly permissions?: OperatorPermissionsService,
   ) {}
 
   private readonly logger = new Logger(OrdersController.name);
@@ -516,6 +529,7 @@ export class OrdersController {
    * creates a PENDING order + linked DRAFT invoice. Returns the created Invoice so the UI can open it.
    */
   @Post("sell")
+  @RequirePermission("ORDERS", "FINANCE") // IF-1S.7 7b: billing too, behind the invoice-first door below
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
   @ApiHeader({ name: "Idempotency-Key", required: false })
@@ -527,10 +541,36 @@ export class OrdersController {
     // Row 485: an optional per-attempt key (the body field stays internal and is refused). With it a
     // retried ring resumes the stored order instead of writing a second one.
     const idempotencyKey = this.normalizeIdempotencyKey(rawIdempotencyKey);
-    return this.ordersService.createSale(
-      idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto,
-      user,
+    const sale = idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto;
+    // IF-1S.7 7a: `asDraft` saves an invoice-led business's sale as a draft (no stock); any other sale rings as before.
+    return assertInvoiceFirstSaleDoor(this.saleDoor(), user).then(() =>
+      dto.asDraft
+        ? draftInvoiceFirstSale(this.ordersService, sale, user)
+        : this.ordersService.createSale(sale, user),
     );
+  }
+
+  /**
+   * IF-1S.7 7b: finalize the draft sale saved under this Idempotency-Key (required): promote it (stock is taken there),
+   * deliver it now and send its invoice, resuming wherever a crash stopped. Billing may call it only while invoice-first is on.
+   */
+  @Post("sell/finalize")
+  @RequirePermission("ORDERS", "FINANCE")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR)
+  @ApiHeader({ name: "Idempotency-Key", required: true })
+  async finalizeSell(
+    @Headers("Idempotency-Key") rawIdempotencyKey: string | undefined,
+    @CurrentUser() user: JwtPayload,
+    @Body() ack: RestrictionAckDto,
+  ) {
+    const key = requireIdempotencyKey(rawIdempotencyKey, "finalize a sale");
+    await assertInvoiceFirstSaleDoor(this.saleDoor(), user);
+    return finalizeInvoiceFirstSale(this.ordersService, user, key, ack);
+  }
+
+  private saleDoor() {
+    return { permissions: this.permissions, featureConfig: this.ordersService.featureConfig };
   }
 
   /** #3168: mark several carrier orders shipped in one request (per-order outcomes, never all-or-nothing). */
@@ -549,12 +589,48 @@ export class OrdersController {
     );
   }
 
-  /** #3168: one PDF with a packing slip page per carrier order (no prices). */
-  @RequirePermission("ORDERS", "DISPATCH")
+  /** Mirrors RolesGuard.checkGroups for one document kind; a bare unit build (no permissions service) skips it. */
+  private async slipGroups(
+    user: JwtPayload,
+    groups: OperatorPermissionGroup[],
+    doc: "order" | "invoice",
+  ): Promise<void> {
+    const permissions = this.permissions;
+    if (!permissions) return;
+    const where = `handler=OrdersController.packingSlips doc=${doc} tenant=${user.tenantId ?? "-"}`;
+    let mode: ReturnType<OperatorPermissionsService["mode"]> | undefined;
+    let allowed: boolean;
+    try {
+      mode = permissions.mode();
+      allowed = await permissions.hasAny(user, groups);
+    } catch (err) {
+      if (mode === "shadow") {
+        this.logger.error(
+          `permission lookup failed (shadow, allowed) groups=${groups.join("|")} ${where}`,
+        );
+        return;
+      }
+      throw err;
+    }
+    if (allowed) return;
+    if (mode !== "shadow") throw permissionDeniedException(groups);
+    this.logger.warn(`would-deny groups=${groups.join("|")} ${where}`);
+  }
+
+  /**
+   * #3168: one PDF with a packing slip page per carrier order (no prices). IF-6b: anyone who can open the document.
+   * An invoice's slip needs FINANCE, ORDERS or DISPATCH; an order's keeps ORDERS or DISPATCH (billing-only staff cannot
+   * open orders). Customers and drivers stay out through @Roles.
+   */
+  @RequirePermission("ORDERS", "DISPATCH", "FINANCE")
   @Post("packing-slips")
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
-  packingSlips(@Body() dto: PackingSlipsDto) {
+  async packingSlips(@Body() dto: PackingSlipsDto, @CurrentUser() user: JwtPayload) {
+    // The per-document rule, run through the guard's own mode rule (roles.guard.ts checkGroups): shadow logs, live refuses.
+    if (dto.orderIds?.length) await this.slipGroups(user, ORDER_SLIP_GROUPS, "order");
+    if (dto.invoiceIds?.length)
+      await this.slipGroups(user, [...ORDER_SLIP_GROUPS, "FINANCE"], "invoice");
     return this.packingSlipService.generate(dto.orderIds, dto.invoiceIds);
   }
 
@@ -605,9 +681,11 @@ export class OrdersController {
   getCustomerPriceHistory(
     @Query("customerId") customerId: string,
     @CurrentUser() user: JwtPayload,
+    // W-1870: the invoice being edited is not its own memory; resolved server-side, never an order id from the client.
+    @Query("excludeInvoiceId", new ParseUUIDPipe({ optional: true })) excludeInvoiceId?: string,
   ) {
     if (!user.tenantId || !customerId) return {};
-    return this.ordersService.getCustomerPriceHistory(customerId);
+    return this.ordersService.getCustomerPriceHistory(customerId, excludeInvoiceId);
   }
 
   /**

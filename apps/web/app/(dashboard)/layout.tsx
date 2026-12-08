@@ -33,6 +33,7 @@ import { TenantLogo } from "@/components/TenantLogo";
 import { EmbeddedCheckoutHost } from "@/components/billing/EmbeddedCheckoutHost";
 import { PortalSwitchLink } from "@/components/PortalSwitchLink";
 import { setLastPortalCookie } from "@/lib/presence-cookies";
+import { loginUrlWithRedirect } from "@/lib/portal-routing";
 import { createNavShortcutHandler } from "@/lib/nav-shortcuts";
 import { CommandPalette, useCommandPalette } from "@/components/CommandPalette";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
@@ -95,11 +96,13 @@ import { type NavEntry, type NavGroup, type NavLeaf } from "./_components/nav-co
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, user } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
 
   React.useEffect(() => {
     if (isLoading) return;
     if (!isAuthenticated) {
-      router.push("/login");
+      // W-1812: keep the page (and its query) so sign-in lands back on it; read here, not via useSearchParams
+      router.push(loginUrlWithRedirect(pathname, window.location.search));
       return;
     }
     if (user?.forcePasswordChange) {
@@ -109,7 +112,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     // "/" opens the portal used last when both a buyer and an operator session
     // are live (lib/portal-routing.ts) — record that this one rendered.
     setLastPortalCookie("op");
-  }, [isAuthenticated, isLoading, user, router]);
+  }, [isAuthenticated, isLoading, user, router, pathname]);
 
   if (isLoading) {
     return (

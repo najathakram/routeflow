@@ -45,6 +45,8 @@ export interface OpenOrderLinesQuery {
   take: number;
   /** Drop one order (the one being edited). */
   excludeOrderId?: string | null;
+  /** W-1870: drop several orders (the one being edited, and the order behind an edited invoice). */
+  excludeOrderIds?: readonly string[];
   /** Skip `counterSale: true` orders (they are paid on the spot, never "to bill"). */
   excludeCounterSales?: boolean;
 }
@@ -78,6 +80,7 @@ export async function openOrderLinesWithOrderCount(
 ): Promise<{ lines: OpenOrderLine[]; ordersRead: number }> {
   const { tenantId, customerId, statuses, take } = q;
   const productFilter = Array.isArray(q.productId) ? { in: q.productId } : q.productId;
+  const skip = [...(q.excludeOrderIds ?? []), ...(q.excludeOrderId ? [q.excludeOrderId] : [])];
   const orders = await db.order.findMany({
     where: {
       tenantId,
@@ -87,7 +90,7 @@ export async function openOrderLinesWithOrderCount(
       // Order-level: any line of the product, whatever its status (CPH behaviour, 4c6e1c76d);
       // the CANCELLED cut is made at line level below.
       lineItems: { some: { productId: productFilter } },
-      ...(q.excludeOrderId ? { id: { not: q.excludeOrderId } } : {}),
+      ...(skip.length ? { id: skip.length === 1 ? { not: skip[0] } : { notIn: skip } } : {}),
     },
     orderBy: [
       { orderDate: { sort: "desc", nulls: "last" } },

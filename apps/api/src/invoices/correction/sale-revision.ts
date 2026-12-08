@@ -1,7 +1,16 @@
+import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import { orderStockReference } from "../../orders/order-stock";
-import { assertInvoiceCurrent } from "../locked-invoice-edit";
+import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
+import {
+  correctIssuedMatters,
+  invoiceEditDecision,
+  paymentCountsOf,
+  readCorrectIssued,
+} from "../invoice-edit-policy";
+import { assertInvoiceCurrent, invoiceEditRefusal } from "../locked-invoice-edit";
 
 /**
  * IF-1S PR 3: what a sale correction sent through PATCH /invoices/:id carries into the order edit. Never a transaction:
@@ -16,6 +25,27 @@ export interface SaleRevisionInput {
   reason: string | null;
   /** IF-1S PR 8: the other invoices of the sale's sibling group, each with the token the translator read. */
   siblings?: ReadonlyArray<{ invoiceId: string; expectedUpdatedAt: string }>;
+  /**
+   * IF-1S.4 PR 4a: the "What changes" preview. The engine runs the whole edit and the restatement, then throws
+   * `SaleEditDryRun` (the transaction rolls back); only `previewSaleEdit` sets it.
+   */
+  dryRun?: boolean;
+}
+
+/** What the restated invoice and the stock rows read, in the edit transaction, just before a dry run rolls back. */
+export interface SaleEditDryRunFigures {
+  status: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  stock: Array<{ productId: string; pieces: number }>;
+}
+
+/** The dry run's answer travels as this error, thrown inside the edit transaction so it rolls back (like `EditDryRun`). */
+export class SaleEditDryRun extends Error {
+  constructor(readonly figures: SaleEditDryRunFigures) {
+    super("sale edit dry run");
+  }
 }
 
 /**
@@ -25,6 +55,16 @@ export interface SaleRevisionInput {
 export interface SaleRevision {
   /** Before the invoice is written: the editor's token must still be the invoice's, else 409 INVOICE_STALE. */
   assertCurrent(db: any): Promise<void>;
+  /**
+   * B1593 (R3): before `invoiceId`'s rows are rewritten, in the edit transaction under the billing lock: the sale profile of
+   * the edit decision on the stored status and payments with the tenant's `invoices.correctIssued`, ZERO_TOTAL on the planned
+   * total, then the filed month (the invoice door's own check). A refusal rolls the whole edit back. Nothing for any other invoice.
+   */
+  assertEditable(
+    db: any,
+    invoice: { id: string; status: unknown; payments?: ReadonlyArray<{ status?: unknown }> },
+    plannedTotal: number,
+  ): Promise<void>;
   /**
    * The extra meta for the `invoice.revised` row of `invoiceId` (undefined for any other invoice). The row's before and
    * after are `writeRevised`'s full revision figures (IF-2b), so the extra carries none.
@@ -79,6 +119,7 @@ export function stockLinesOf(
 export function saleRevisionOf(
   input: SaleRevisionInput,
   stock: Array<{ productId: string; pieces: number }>,
+  tenantId?: string | null,
 ): SaleRevision {
   return {
     async assertCurrent(db) {
@@ -95,6 +136,29 @@ export function saleRevisionOf(
         assertInvoiceCurrent(invoice ?? {}, t.expectedUpdatedAt);
       }
     },
+    async assertEditable(db, invoice, plannedTotal) {
+      if (invoice.id !== input.invoiceId) return;
+      if (!tenantId)
+        throw new InternalServerErrorException({
+          code: API_ERROR_CODES.TENANT_CONTEXT_REQUIRED,
+          message: "A sale edit was judged without a business. This is a RouteFlow bug.",
+        });
+      const payments = paymentCountsOf(invoice.payments ?? []);
+      const status = String(invoice.status);
+      const d = invoiceEditDecision(
+        {
+          admin: true, // the translator refused a non-admin before the engine
+          status,
+          saleEdit: true,
+          payments,
+          correctIssued:
+            correctIssuedMatters(status, { payments }) && (await readCorrectIssued(db, tenantId)),
+        },
+        { money: true, newTotal: plannedTotal },
+      );
+      if (d.blocked) throw invoiceEditRefusal(d.blocked);
+      await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: invoice.id });
+    },
     auditExtra(invoiceId) {
       // IF-1S PR 8: a sibling restated by an edit made on another invoice of the same sale names that invoice.
       if (input.siblings?.some((s) => s.invoiceId === invoiceId))
@@ -108,4 +172,10 @@ export function saleRevisionOf(
 /** IF-1S PR 3: the sale editor InvoicesService calls for an admin's issued line edit (`null`: not a sale correction). */
 export interface SaleEditPort {
   edit(inv: Record<string, any>, dto: object, actor?: object): Promise<unknown>; // null: not a sale correction
+  /** IF-1S.4 PR 4a: the read-only answer for the same body (`null`: not a sale correction). */
+  preview(
+    inv: Record<string, any>,
+    dto: object,
+    actor?: object,
+  ): Promise<import("./invoice-line-to-order-edit").SalePreview | null>;
 }

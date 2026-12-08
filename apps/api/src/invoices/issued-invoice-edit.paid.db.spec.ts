@@ -73,6 +73,8 @@ describeDb(
         header?: { taxAmount: number; total: number };
         withOrder?: boolean;
         off?: boolean;
+        /** IF-2a: store no switch row at all (the default, on). */
+        noRow?: boolean;
       } = {},
     ) => {
       const status = o.status ?? "PAID";
@@ -85,7 +87,10 @@ describeDb(
       if (status === "PAID")
         await prisma.invoice.update({ where: { id: s.inv.id }, data: { paidAt: PAID_AT } });
       await pay(s, o.paid ?? Number(s.inv.total));
-      if (!o.off) await switchOn(s);
+      if (!o.noRow)
+        await prisma.systemConfig.create({
+          data: { tenantId: s.tenantId, key: SWITCH, value: o.off ? "false" : "true" },
+        });
       return s;
     };
     const read = (s: S) =>
@@ -150,6 +155,17 @@ describeDb(
         toStatus: "PARTIAL",
       });
       expect(await prisma.invoice.count({ where: { tenantId: s.tenantId } })).toBe(1); // no second invoice
+    });
+
+    it("IF-2a default: with NO switch row a PAID save works (absent means on)", async () => {
+      const s = await paidInvoice("norow", { noRow: true });
+      expect(
+        await prisma.systemConfig.count({ where: { tenantId: s.tenantId, key: SWITCH } }),
+      ).toBe(0);
+      await save(s, { items: screen(s, { qty: 13 }) });
+      const after = (await read(s))!;
+      expect(Number(after.total)).toBe(130);
+      expect(after.status).toBe("PARTIAL"); // wrong value (switch read as off): 409 PAID, total stays 100
     });
 
     it("PARTIAL, paid 60.00 of 100.00, quantity 10 to 8", async () => {
@@ -487,6 +503,131 @@ describeDb(
         await refusedUntouched(s, { issueDate: "2031-01-02", notes: "x" }, refused("ISSUE_DATE"));
         await refusedUntouched(s, { depositPercent: 50, notes: "x" }, refused("DEPOSIT"));
       });
+      it("W-1761: a delivered order and its one invoice, totals equal, paid in full: the detail never says PART_OF_ORDER", async () => {
+        const s = await paidInvoice("g-whole", { withOrder: true });
+        const line = await prisma.orderItem.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId!,
+            productId: s.product.id,
+            qty: 10,
+            deliveredQty: 10,
+            invoicedQty: 10,
+            unitPrice: 10,
+            subtotal: 100,
+            status: "DELIVERED",
+          },
+        });
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { orderItemId: line.id },
+        });
+        await prisma.order.update({ where: { id: s.orderId! }, data: { deliveredAt: new Date() } });
+        expect((await detail(s)).editBlocked?.reason).not.toBe("PART_OF_ORDER");
+      });
+      it("W-1761: a paid invoice that covers its whole order, order reopened after delivery: the detail says ORDER_REOPENED_AFTER_PAYMENT", async () => {
+        const s = await paidInvoice("g-reopen", { withOrder: true });
+        const line = await prisma.orderItem.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId!,
+            productId: s.product.id,
+            qty: 10,
+            deliveredQty: 10,
+            invoicedQty: 10,
+            unitPrice: 10,
+            subtotal: 100,
+          },
+        });
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { orderItemId: line.id },
+        });
+        await prisma.order.update({
+          where: { id: s.orderId! },
+          data: { status: "PENDING", deliveredAt: null },
+        });
+        expect((await detail(s)).editBlocked).toMatchObject({
+          reason: "ORDER_REOPENED_AFTER_PAYMENT",
+          orderId: s.orderId,
+        });
+      });
+      it("W-1761: prepaid, part delivered, never reopened: still PART_OF_ORDER", async () => {
+        const s = await paidInvoice("g-prepaid-part", { withOrder: true });
+        const line = await prisma.orderItem.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId!,
+            productId: s.product.id,
+            qty: 10,
+            deliveredQty: 4,
+            invoicedQty: 10,
+            unitPrice: 10,
+            subtotal: 100,
+          },
+        });
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { orderItemId: line.id },
+        });
+        await prisma.order.update({
+          where: { id: s.orderId! },
+          data: { status: "PARTIALLY_DELIVERED", deliveredAt: null },
+        });
+        expect((await detail(s)).editBlocked).toMatchObject({ reason: "PART_OF_ORDER" });
+      });
+      it("W-1761: prepaid, part delivered, the undelivered rest struck off: still PART_OF_ORDER", async () => {
+        const s = await paidInvoice("g-struck", { withOrder: true });
+        const mk = (qty: number, deliveredQty: number, status: "PENDING" | "CANCELLED") =>
+          prisma.orderItem.create({
+            data: {
+              tenantId: s.tenantId,
+              orderId: s.orderId!,
+              productId: s.product.id,
+              qty,
+              deliveredQty,
+              invoicedQty: deliveredQty,
+              unitPrice: 10,
+              subtotal: qty * 10,
+              status,
+            },
+          });
+        const line = await mk(4, 4, "PENDING");
+        await mk(6, 0, "CANCELLED");
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { orderItemId: line.id },
+        });
+        await prisma.order.update({
+          where: { id: s.orderId! },
+          data: { status: "PARTIALLY_DELIVERED", deliveredAt: null },
+        });
+        expect((await detail(s)).editBlocked).toMatchObject({ reason: "PART_OF_ORDER" });
+      });
+      it("W-1761: never delivered, every line at qty 0: not read as reopened", async () => {
+        const s = await paidInvoice("g-zero", { withOrder: true });
+        const line = await prisma.orderItem.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId!,
+            productId: s.product.id,
+            qty: 0,
+            deliveredQty: 0,
+            invoicedQty: 0,
+            unitPrice: 10,
+            subtotal: 0,
+          },
+        });
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { orderItemId: line.id },
+        });
+        await prisma.order.update({
+          where: { id: s.orderId! },
+          data: { status: "CONFIRMED", deliveredAt: null },
+        });
+        expect((await detail(s)).editBlocked?.reason).not.toBe("ORDER_REOPENED_AFTER_PAYMENT");
+      });
       it("part of an order: the detail says PART_OF_ORDER; the save is refused ORDER_LINKED (today's save reason)", async () => {
         // an undelivered order (no deliveredAt) whose invoice holds a live payment: orderReachOf => PART
         const s = await paidInvoice("g-part", { status: "PARTIAL", paid: 50, withOrder: true });
@@ -542,6 +683,10 @@ describeDb(
       });
       it("a credit note citing a line still refuses a money edit CREDIT on a SENT invoice, whatever the line", async () => {
         const s = await seed("off-credit", { status: "SENT", lines: [TEN] });
+        // IF-2a: no row now means on, so the off case stores the opt-out.
+        await prisma.systemConfig.create({
+          data: { tenantId: s.tenantId, key: SWITCH, value: "false" },
+        });
         await creditNote(s, 20, [{ invoiceItemId: s.rows[0].id, qty: 2, amount: 20 }]);
         await refusedUntouched(s, { items: screen(s, { qty: 12 }) }, refused("CREDIT"));
       });

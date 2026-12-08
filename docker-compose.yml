@@ -24,6 +24,9 @@ name: routeflow
 x-api-build: &api-build
   context: .
   dockerfile: apps/api/Dockerfile
+  # `nest build` runs out of heap in a 6 GiB Docker VM; the Dockerfile default (empty) leaves Railway untouched.
+  args:
+    NODE_BUILD_HEAP_MB: "4096"
   # #2491: the commit the image was built from, stamped by `npm run local:up` / `local:build`
   # (scripts/local-env.mjs --build-sha). `local-env.mjs --proof-stack` refuses a proof against an
   # image whose build commit does not contain the commit under proof ("stale image").

@@ -1,0 +1,116 @@
+import { Prisma } from "@prisma/client";
+import { roundMoney } from "@routeflow/pricing";
+import type { AgingBucket } from "@routeflow/pricing";
+import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
+import { pendingAmountOf } from "../invoices/invoice-pending-amount";
+import type { RawSqlDb } from "../invoices/invoice-balance-sql";
+import {
+  readReceivables,
+  type ReceivableRow,
+  type ReceivablesScope,
+} from "../receivables/receivables-reader";
+import type { PolicyService } from "../policy/policy.service";
+import { FOLLOW_UP_DAILY_BATCH_VALUES } from "../policy/policy-registry";
+
+/**
+ * W-1490 PR-A1: the Follow up worklist reader. The tenant's OVERDUE invoices that still owe, in the order staff chase
+ * them, read through the one receivables reader (`readReceivables`, SA-1551: it owns the confirmed balance and the
+ * tenant-day overdue days) and ordered by a pure function:
+ *   1. how late: over 90 days, then 61-90, then 31-60, then 1-30 (the reader's aging buckets, one source);
+ *   2. the higher open balance first;
+ *   3. the older due date first;
+ *   4. the id (a stable page order).
+ * Read only. It never writes an invoice or a payment; money answers open the existing payment flows (the structural
+ * pin in PR-B keeps `collections/` that way). Amendment 1 (decision.md): no balance SQL of its own.
+ */
+
+/** Oldest bucket first. `current` is not overdue and never reaches the list. */
+const BUCKET_RANK: Record<AgingBucket, number> = { b4: 4, b3: 3, b2: 2, b1: 1, current: 0 };
+
+/** The overdue, still-owing rows of a receivables read, in chase order (pure; ties end on the invoice id). */
+export function followUpOrder(rows: readonly ReceivableRow[]): ReceivableRow[] {
+  return rows
+    .filter((r) => r.kind === "OWED" && r.dueDate !== null && r.daysPastDue > 0 && r.balance > 0)
+    .sort(
+      (a, b) =>
+        BUCKET_RANK[b.bucket ?? "current"] - BUCKET_RANK[a.bucket ?? "current"] ||
+        b.balance - a.balance ||
+        (a.dueDate as Date).getTime() - (b.dueDate as Date).getTime() ||
+        (a.invoiceId < b.invoiceId ? -1 : a.invoiceId > b.invoiceId ? 1 : 0),
+    );
+}
+
+/** The longest page a caller may ask for (the largest daily batch). */
+export const MAX_FOLLOW_UP_PAGE = 50;
+
+export type { FollowUpRow, FollowUpPage };
+
+/** The tenant's daily batch: the policy value when it is one of the offered sizes, else today's 10. */
+async function dailyBatch(
+  policies: Pick<PolicyService, "resolve">,
+  tenantId: string,
+): Promise<number> {
+  const raw: unknown = await policies.resolve(tenantId, "invoicing.followUpDailyBatch");
+  return (FOLLOW_UP_DAILY_BATCH_VALUES as readonly unknown[]).includes(raw) ? (raw as number) : 10;
+}
+
+export async function followUpWorklist(
+  deps: {
+    db: RawSqlDb;
+    policies: Pick<PolicyService, "resolve">;
+    /** The request's tenant context (a request path), or null on a cron or system path (the reader's rule). */
+    tenantContext: ReceivablesScope["tenantContext"];
+  },
+  tenantId: string,
+  opts: { timeZone?: string | null; limit?: number; offset?: number; now?: Date } = {},
+): Promise<FollowUpPage> {
+  if (!tenantId)
+    throw new Error("the follow-up worklist needs a tenant id (never an unscoped read)");
+  const batch = await dailyBatch(deps.policies, tenantId);
+  const limit = Math.min(Math.max(1, Math.floor(opts.limit ?? batch)), MAX_FOLLOW_UP_PAGE);
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+
+  const { rows: read } = await readReceivables(deps.db, {
+    tenantId,
+    now: opts.now ?? new Date(),
+    zone: opts.timeZone ?? null,
+    tenantContext: deps.tenantContext,
+  });
+  const ordered = followUpOrder(read);
+  const page = ordered.slice(offset, offset + limit);
+
+  // One read of the page's customer names (never per row).
+  const ids = [...new Set(page.map((r) => r.customerId))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT "id", "businessName" FROM "Customer" WHERE "tenantId" = ${tenantId} AND "id" IN (${Prisma.join(ids)})`,
+    )) as Array<{ id: string; businessName: string }>;
+    for (const c of found) names.set(c.id, c.businessName);
+  }
+
+  // Display only: the page's PENDING payments by invoice id (as the list does; legacy rows may lack a tenantId), one read (never a balance, never subtracted).
+  const pending = new Map<string, Array<{ amount: unknown; status: string }>>();
+  if (page.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT "invoiceId", "amount", "status" FROM "InvoicePayment" WHERE "status" = 'PENDING' AND "invoiceId" IN (${Prisma.join(page.map((r) => r.invoiceId))})`,
+    )) as Array<{ invoiceId?: string; amount: unknown; status: string }>;
+    for (const p of found)
+      if (p.invoiceId) pending.set(p.invoiceId, [...(pending.get(p.invoiceId) ?? []), p]);
+  }
+
+  return {
+    rows: page.map((r) => ({
+      invoiceId: r.invoiceId,
+      invoiceNumber: r.invoiceNumber || null,
+      customerId: r.customerId,
+      customerName: names.get(r.customerId) ?? "",
+      dueDate: (r.dueDate as Date).toISOString().slice(0, 10),
+      balanceDue: roundMoney(r.balance),
+      pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),
+      daysOverdue: r.daysPastDue,
+    })),
+    batch,
+    hasMore: ordered.length > offset + limit,
+  };
+}

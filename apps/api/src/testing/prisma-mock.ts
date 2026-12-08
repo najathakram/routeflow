@@ -52,10 +52,14 @@ export type MockPrisma = jest.Mocked<PrismaService> & {
  * raw SQL for its audit row. Every raw read of "AdvancePayment" answers one row; any other raw read answers [].
  */
 const ADVANCE_ROW = { tenantId: "test-tenant", balance: 0 };
+// PR-3b: credit-audit.ts reads the note the same way (numbering's own "CreditNote" reads keep []).
+const NOTE_ROW = { tenantId: "test-tenant", status: "ISSUED", amount: 0, amountUsed: 0 };
 const rawRead = () =>
-  jest.fn(async (sql?: TemplateStringsArray) =>
-    /"AdvancePayment"/.test(sql?.join?.("") ?? "") ? [{ ...ADVANCE_ROW }] : [],
-  );
+  jest.fn(async (sql?: TemplateStringsArray) => {
+    const text = sql?.join?.("") ?? "";
+    if (/"AdvancePayment"/.test(text)) return [{ ...ADVANCE_ROW }];
+    return /"amountUsed" FROM "CreditNote" WHERE id =/.test(text) ? [{ ...NOTE_ROW }] : [];
+  });
 
 export function createMockPrisma(): MockPrisma {
   const modelMethods = MODEL_METHODS;
@@ -189,6 +193,12 @@ export function createMockPrisma(): MockPrisma {
     invoiceItemComponent: modelProxy(),
     invoicePayment: modelProxy(),
     invoiceWriteOffEvent: modelProxy(), // SA-1050 (read by assertNoWriteOffHistory)
+    // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2 collections tables).
+    collectionEntry: modelProxy(),
+    invoiceFollowUpState: modelProxy(),
+    customerCollectionState: modelProxy(),
+    staffAlertDay: modelProxy(),
+    paymentReviewDismissal: modelProxy(),
     paymentCounter: modelProxy(),
     creditNote: modelProxy(),
     advancePayment: modelProxy(),
@@ -222,6 +232,8 @@ export function createMockPrisma(): MockPrisma {
     productMapping: modelProxy(),
     purchaseOrder: modelProxy(),
     purchaseOrderItem: modelProxy(),
+    purchaseOrderReceipt: modelProxy(), // W-1482 PR A: the receive writes the receipt record
+    purchaseOrderReceiptLine: modelProxy(),
     purchaseOrderCharge: modelProxy(), // SA-1268 (cleared by the financial-data wipe)
     purchaseOrderChargePosting: modelProxy(), // W-1483 P2 (cleared by the wipe, before the charges)
     tenantAddon: modelProxy(),
@@ -324,6 +336,12 @@ export function createMockPrisma(): MockPrisma {
     invoiceItemComponent: modelProxy(),
     invoicePayment: modelProxy(),
     invoiceWriteOffEvent: modelProxy(), // SA-1050 (read by assertNoWriteOffHistory)
+    // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2 collections tables).
+    collectionEntry: modelProxy(),
+    invoiceFollowUpState: modelProxy(),
+    customerCollectionState: modelProxy(),
+    staffAlertDay: modelProxy(),
+    paymentReviewDismissal: modelProxy(),
     paymentCounter: modelProxy(),
     creditNote: modelProxy(),
     vendorBill: modelProxy(),

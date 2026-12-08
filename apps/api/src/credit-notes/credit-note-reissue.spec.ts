@@ -1,3 +1,4 @@
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { Test } from "@nestjs/testing";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -540,7 +541,7 @@ describe("CreditNoteReissueService (#2648)", () => {
       new ConflictException("This credit note backs a return (RET-0004). Edit the return instead."),
     );
     expect(prisma.return.findFirst).toHaveBeenCalledWith({
-      where: { creditNoteId: "cn-old", status: { notIn: ["CANCELLED", "REJECTED"] } },
+      where: { creditNoteId: "cn-old", status: { notIn: DEAD_RETURN_STATUSES } },
       select: { returnNumber: true },
     });
     expect(numbering.reserveNext).not.toHaveBeenCalled();
@@ -592,18 +593,28 @@ describe("CreditNoteReissueService (#2648)", () => {
     expect(auditOf("SUPERSEDED")).toEqual({
       tenantId: "test-tenant",
       userId: "user-1",
+      impersonatedBy: null,
       action: "SUPERSEDED",
       entityType: "CreditNote",
       entityId: "cn-old",
-      meta: { replacedById: "cn-new", replacedByNumber: "CN-2026-0012" },
+      meta: expect.objectContaining({
+        v: 1,
+        refs: [{ type: "CreditNote", id: "cn-new" }],
+        extra: { replacedById: "cn-new", replacedByNumber: "CN-2026-0012" },
+      }),
     });
     expect(auditOf("REISSUED")).toEqual({
       tenantId: "test-tenant",
       userId: "user-1",
+      impersonatedBy: null,
       action: "REISSUED",
       entityType: "CreditNote",
       entityId: "cn-new",
-      meta: { replaces: "cn-old", replacesNumber: "CN-2026-0007", unapplied: REOPENED },
+      meta: expect.objectContaining({
+        v: 1,
+        refs: [{ type: "CreditNote", id: "cn-old" }],
+        extra: { replaces: "cn-old", replacesNumber: "CN-2026-0007", unapplied: REOPENED },
+      }),
     });
   });
 

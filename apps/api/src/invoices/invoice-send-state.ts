@@ -406,6 +406,12 @@ export interface SendEmailOpts {
    * support session). Absent = no copy: automatic sends, the pickup completion email and every other caller.
    */
   copyActorId?: string | null;
+  /**
+   * IF-8b (PR 27): present ONLY on the send-email route (staff pressed Send): the business CC list goes on the email, minus
+   * the addresses staff removed in the send dialog for this one send. Absent = an automatic send: the list rides only when
+   * `invoice.ccAutomaticSends` is on.
+   */
+  staffCc?: { remove?: string[] };
   /** C-2: who pressed Send, for the credit gate's denial (staff see the figures). Absent = generic (automatic sends). */
   principal?: ChannelPrincipal | null;
 }

@@ -24,7 +24,9 @@ export type SettingStatus =
   | "moves to policy (PR-3)"
   | "pending WS4"
   // Units program S6: registered dark, no reader or writer until the settings slice (S18) ships.
-  | "pending units S18";
+  | "pending units S18"
+  // W-1374 P-61c: the list kit's server column store; no screen reads it until its first screen ships.
+  | "pending W-1374";
 
 export interface SettingRow {
   /** Exact key, or a prefix pattern ending in `*` (e.g. `margin.floor.category.*`). */
@@ -113,6 +115,9 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
   // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
   cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
+  // IF-8b: who is copied on the invoice email (0-3 addresses) and whether automatic sends copy them; a tenant admin sets both on Settings > Invoicing.
+  cfg("invoice.ccRecipients", "/settings?tab=invoicing", { adminOnly: true }),
+  cfg("invoice.ccAutomaticSends", "/settings?tab=invoicing", { adminOnly: true }),
   ...[
     "fromName",
     "fromEmail",
@@ -136,9 +141,15 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("invoice.hideOriginalPrice", "/settings?tab=invoicing"),
   cfg("invoice.hideBarcodes", "/settings?tab=invoicing"),
   cfg("invoice.hidePerPiece", "/settings?tab=invoicing"),
+  cfg("invoice.hideSectionSubtotals", "/settings?tab=invoicing"),
+  cfg("invoice.showCategorySummary", "/settings?tab=invoicing"), // W-1367 PR-3
   cfg("invoice.hideAmountPaid", "/settings?tab=invoicing"),
   cfg("invoice.hideBalanceDue", "/settings?tab=invoicing"),
   cfg("invoice.showAccountBalance", "/settings?tab=invoicing"), // SA-1197
+  cfg("invoice.accountBalanceMode", "/settings?tab=invoicing"), // IF-4b
+  cfg("invoice.hideDueTerms", "/settings?tab=invoicing"), // W-1486
+  cfg("invoice.showPaymentInstructions", "/settings?tab=invoicing"),
+  cfg("invoice.footerText", "/settings?tab=invoicing"),
   cfg("invoice.depositDefaultPercent", "/settings?tab=invoicing"),
   {
     key: "invoice.depositCollectAtOrder",
@@ -405,6 +416,28 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     kind: "preference",
     status: "live",
     screen: "/customers/[id]",
+  },
+  // W-1374 P-61c: the list kit's hidden columns, one JSON ListPrefV1 per kit screen.
+  {
+    key: "list.creditNotes",
+    home: "userPref",
+    kind: "preference",
+    status: "pending W-1374",
+    plannedSurface: "List kit column picker",
+  },
+  {
+    key: "list.invoices",
+    home: "userPref",
+    kind: "preference",
+    status: "pending W-1374",
+    plannedSurface: "List kit column picker",
+  },
+  {
+    key: "list.customers",
+    home: "userPref",
+    kind: "preference",
+    status: "pending W-1374",
+    plannedSurface: "List kit column picker",
   },
 ];
 

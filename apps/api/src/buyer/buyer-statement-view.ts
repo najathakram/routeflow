@@ -22,11 +22,15 @@ export function toBuyerStatement<
     advancesFromOverpayment: _fromOverpayment,
     advancesPrepaid: _prepaid,
     frozenByBouncedCheck: _frozen,
+    noteReturnCredit: _noteReturn,
+    noteOtherAdjustments: _noteOther,
     ...rest
   } = op as T & {
     advancesFromOverpayment?: number;
     advancesPrepaid?: number;
     frozenByBouncedCheck?: number;
+    noteReturnCredit?: number;
+    noteOtherAdjustments?: number;
   };
   return { ...rest, availableCredit: creditTotal, creditItems, creditItemsTruncated };
 }

@@ -12,7 +12,8 @@ import { StatementPdfService } from "../buyer/statement-pdf.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { escapeHtml } from "../common/html-escape";
 import { resolveRecipientEmail } from "../invoices/invoice-reminder-email";
-import { dayOf, fmtMoney } from "./account-statement-pdf-model";
+import { dayOf, fmtMoney, sectionTitle, sectionTotalWords } from "./account-statement-pdf-model";
+import { StatementViewService, type StatementView } from "./statement-view";
 import { buildAccountStatement } from "./account-statement";
 
 /**
@@ -25,6 +26,8 @@ export interface StatementEmailDeps {
   prisma: PrismaService;
   emailService: Pick<EmailService, "isEmailConfigured" | "send">;
   statementPdf: Pick<StatementPdfService, "loadTenant" | "renderCurrent">;
+  /** W-1475 PR-B: the grouped sections the page and the body both print (built once, with the one clock). */
+  statementView: Pick<StatementViewService, "forCustomer">;
   /** The one clock for this email (tests pass it; default is the wall clock, read once). */
   now?: Date;
 }
@@ -38,29 +41,43 @@ export interface StatementEmail {
   pdfFilename: string;
 }
 
-/** The words a customer reads, from the statement they are about to receive (the spec's table, "Words"). */
+/**
+ * The words a customer reads, from the statement and the view they are about to receive. SA-C's (C5): the subject is
+ * "{Business}: statement as of {date}", the body's first line is the statement's heading, and the file is
+ * `statement-as-of-{date}.pdf`. The figures are the view's (pricing's), each section's total as the page prints it.
+ */
 export function buildStatementEmail(
   statement: AccountStatement,
   businessName: string | null | undefined,
+  view: StatementView,
 ): StatementEmail {
-  const date = dayOf(statement.asOf);
+  const date = dayOf(view.asOf);
   const name = businessName?.trim();
-  const what =
-    statement.openBalance > 0
-      ? `Here's your statement as of ${date}. Open balance: ${fmtMoney(statement.openBalance)}. Overdue: ${fmtMoney(statement.overdue)}.`
-      : `You have no open balance as of ${date}.`;
-  const text = `${what} The PDF is attached. Reply to this email with any questions.`;
+  const heading = `Statement as of ${date}`;
+  const lines =
+    view.totalDue > 0 || view.sections.length > 0
+      ? [
+          heading,
+          `Balance due: ${fmtMoney(view.totalDue)}`,
+          ...(view.overdue > 0 ? [`Overdue: ${fmtMoney(view.overdue)}`] : []),
+          ...view.sections.map(
+            (sec) =>
+              `${sectionTotalWords(sectionTitle(sec.key))}: ${fmtMoney(sec.totals.remaining)}`,
+          ),
+        ]
+      : [heading, `You have no open balance as of ${date}.`];
+  lines.push("The PDF is attached. Reply to this email with any questions.");
   return {
-    subject: name ? `Your statement from ${name}` : "Your account statement",
-    text,
-    html: emailParagraph(escapeHtml(text)),
+    subject: name ? `${name}: statement as of ${date}` : heading,
+    text: lines.join("\n"),
+    html: lines.map((l) => emailParagraph(escapeHtml(l))).join(""),
     layout: {
       heading: "Your statement",
       footerNote: name
         ? `You are getting this because ${name} sent you your account statement.`
         : "You are getting this because your supplier sent you your account statement.",
     },
-    pdfFilename: `statement-${statement.asOf}.pdf`,
+    pdfFilename: `statement-as-of-${view.asOf}.pdf`,
   };
 }
 
@@ -94,8 +111,9 @@ export async function sendCustomerStatementEmail(
   const statement = await buildAccountStatement(deps.prisma, customer, { staff: false, now });
   const tenant = await deps.statementPdf.loadTenant();
   // A render that throws is a 500: nothing is sent, because the body says the PDF is attached (and no delivery row is written).
-  const pdf = await deps.statementPdf.renderCurrent(statement, tenant, now);
-  const mail = buildStatementEmail(statement, tenant?.businessName);
+  const view = await deps.statementView.forCustomer(customer.id, {}, now);
+  const pdf = await deps.statementPdf.renderCurrent(statement, tenant, now, view);
+  const mail = buildStatementEmail(statement, tenant?.businessName, view);
 
   const tenantId = deps.prisma.getTenantId();
   const result = await deps.emailService.send({
@@ -140,11 +158,17 @@ export class CustomerStatementEmailService {
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly statementPdf: StatementPdfService,
+    private readonly statementView: StatementViewService,
   ) {}
 
   send(customerId: string, overrideEmail?: string) {
     return sendCustomerStatementEmail(
-      { prisma: this.prisma, emailService: this.emailService, statementPdf: this.statementPdf },
+      {
+        prisma: this.prisma,
+        emailService: this.emailService,
+        statementPdf: this.statementPdf,
+        statementView: this.statementView,
+      },
       customerId,
       overrideEmail,
     );

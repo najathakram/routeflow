@@ -204,6 +204,7 @@ describe("InlineReturnsService in-transaction core (#2094)", () => {
         expect.objectContaining({ customerId: "cust-1", amount: 30 }),
         "CN-2026-0042",
         "test-tenant",
+        [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
       );
       expect(prisma.return.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -234,6 +235,7 @@ describe("InlineReturnsService in-transaction core (#2094)", () => {
         expect.anything(),
         "CN-2026-0099",
         "test-tenant",
+        [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
       );
     });
 
@@ -248,6 +250,7 @@ describe("InlineReturnsService in-transaction core (#2094)", () => {
         expect.objectContaining({ amount: 30 }),
         "CN-2026-0042",
         "test-tenant",
+        [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
       );
       expect(prisma.orderCreditNote.create).toHaveBeenCalledWith({
         data: { orderId: "ord-new", creditNoteId: "cn-1", amount: 30 },

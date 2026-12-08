@@ -20,7 +20,14 @@ import {
 } from "./invoice-pdf-item";
 import { CREDIT_NOTE_METHOD, resolveConfirmedAmounts } from "./payment-predicates";
 import { pdfTermsView } from "./invoice-pdf-terms";
+import { FOOTER_TEXT_SIZE, footerTextForPrint, footerTextLineCount } from "./invoice-footer-text";
+
+export { footerTextForPrint, footerTextLineCount } from "./invoice-footer-text";
+import { PdfHowToPay } from "../common/pdf-how-to-pay";
+import type { HowToPayRow } from "../system-config/how-to-pay";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
+import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
+import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
 
 type DecimalLike = { toNumber(): number } | number | string;
@@ -29,6 +36,10 @@ export interface InvoicePdfData {
   id: string;
   invoiceNumber: string;
   status: string;
+  /** W-1470 PR-B: the server's balance and overdue rule (`classifyInvoiceBalance`) and the tenant's day; the badge reads them, never works out lateness. Absent = the stored status's own word. */
+  balanceDue?: number | null;
+  isOverdue?: boolean | null;
+  tenantDay?: string | null;
   /** Row 401: the paid-at-sale rule reads the invoice's creation instant, the order's `counterSale` and each payment's. */
   createdAt?: Date | string | null;
   order?: { counterSale?: boolean | null } | null;
@@ -52,6 +63,8 @@ export interface InvoicePdfData {
    */
   paymentTermsLabel?: string | null;
   paidAt?: Date | string | null;
+  /** W-1485: frozen at create ("category" or null); the section headings and totals read it, never a live setting. */
+  lineGrouping?: string | null;
   subtotal: DecimalLike;
   taxAmount: DecimalLike;
   discount: DecimalLike;
@@ -85,6 +98,12 @@ export interface InvoicePdfData {
   /** R6a: the tenant's Paid / Balance Due switches (absent = shown); see pdfTotalsVisibility. */
   hideAmountPaid?: boolean;
   hideBalanceDue?: boolean;
+  /** W-1486: true leaves the Due Date and Terms lines off (a paid-at-sale invoice has none either way). */
+  hideDueTerms?: boolean;
+  /** W-1486: plain text for the footer; absent or empty prints nothing. */
+  footerText?: string | null;
+  /** W-1486: the How to pay rows, handed in only when the switch is on and howToPayApplies. */
+  howToPay?: HowToPayRow[];
   /** SA-1197: the server's account rows (accountBlockRows), printed as given under Balance Due; absent = none. */
   accountRows?: InvoiceAccountRow[];
   /** Tenant's "hide original/pre-promo price" setting (F03/R9) — same source as
@@ -92,6 +111,10 @@ export interface InvoicePdfData {
   hideOriginalPrice?: boolean | null;
   /** Tenant's `invoice.hidePerPiece` (owner ruling 2026-11-04): true leaves the Per piece column off. */
   hidePerPiece?: boolean | null;
+  /** W-1485 PR2b: true leaves the per-section subtotal rows off a grouped invoice (headings and lines still print). Absent = shown. */
+  hideSectionSubtotals?: boolean | null;
+  /** W-1367 PR-3: the tenant's showCategorySummary (off by default): prints the Summary by category block. */
+  showCategorySummary?: boolean | null;
   notes?: string | null;
   terms?: string | null;
   shippingCarrier?: string | null;
@@ -126,6 +149,8 @@ export interface InvoicePdfData {
     packLabel?: string | null;
     baseLabel?: string | null;
     systemKind?: string | null;
+    /** W-1485: the line's frozen section heading (null = "Other items" when the invoice is grouped). */
+    productCategoryLabel?: string | null;
     /**
      * Suggested retail price snapshot, per PIECE, taken when this line was
      * created — display-only, never re-read from the live product. Null/undefined
@@ -238,7 +263,25 @@ function darken(hex: string, factor = 0.55): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
-function buildStyles(primary: string, navy: string) {
+// W-1486: the tenant footer text is a `fixed` block at FOOTER_TEXT_BOTTOM that grows upward, so the page's bottom space
+// must grow with it or a long text prints over the line items and totals. The line estimate, the clamp (to
+// INVOICE_FOOTER_MAX_LINES and INVOICE_FOOTER_TEXT_MAX) and the write-time refusal live in invoice-footer-text.ts; the clamped
+// text is what prints, so what is measured is what is drawn.
+const PAGE_BOTTOM_BASE = 50;
+const FOOTER_TEXT_BOTTOM = 38;
+const FOOTER_TEXT_LINE_HEIGHT = FOOTER_TEXT_SIZE * 1.2;
+
+/** The page's bottom space: 50 as before with no footer text, else enough to clear the text block (never less than 50). */
+export function pageBottomSpace(footerText: string | null | undefined): number {
+  const lines = footerTextLineCount(footerText);
+  if (lines === 0) return PAGE_BOTTOM_BASE;
+  return Math.max(
+    PAGE_BOTTOM_BASE,
+    Math.ceil(FOOTER_TEXT_BOTTOM + lines * FOOTER_TEXT_LINE_HEIGHT + 4),
+  );
+}
+
+function buildStyles(primary: string, navy: string, bottomSpace: number) {
   return StyleSheet.create({
     page: {
       fontFamily: "Helvetica",
@@ -247,7 +290,7 @@ function buildStyles(primary: string, navy: string) {
       paddingTop: 40,
       // Extra room at the bottom so the fixed footer + the floating Terms
       // block both fit without colliding with line items or totals.
-      paddingBottom: 50,
+      paddingBottom: bottomSpace,
       paddingHorizontal: 44,
       backgroundColor: "#ffffff",
       // Column flex lets `marginTop: "auto"` on the Terms wrapper push it
@@ -428,38 +471,18 @@ function buildStyles(primary: string, navy: string) {
 }
 
 function StatusBadge({
-  status,
+  badge,
   styles,
 }: {
-  status: string;
+  status: string; // kept as a prop: the paid-switch spec reads it off the element
+  badge: PdfStatusBadge;
   styles: ReturnType<typeof buildStyles>;
 }) {
-  let bg = LIGHT_GRAY;
-  let color = GRAY;
-  const label = status;
-  if (status === "PAID") {
-    bg = "#dcfce7";
-    color = SUCCESS;
-  }
-  if (status === "PARTIAL") {
-    bg = "#fef3c7";
-    color = WARNING;
-  }
-  if (status === "OVERDUE") {
-    bg = "#fee2e2";
-    color = DANGER;
-  }
-  if (status === "VOID") {
-    bg = "#f1f5f9";
-    color = GRAY;
-  }
-  if (status === "WRITTEN_OFF") {
-    bg = "#f5f5f4";
-    color = "#78716c";
-  }
   return (
-    <View style={[styles.badge, { backgroundColor: bg }]}>
-      <Text style={{ color, fontSize: 8, fontFamily: "Helvetica-Bold" }}>{label}</Text>
+    <View style={[styles.badge, { backgroundColor: badge.bg }]}>
+      <Text style={{ color: badge.color, fontSize: 8, fontFamily: "Helvetica-Bold" }}>
+        {badge.label}
+      </Text>
     </View>
   );
 }
@@ -471,6 +494,41 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   // CQ-03: the header tax holds the regular tax plus the levy; the document names the levy apart (CRV deposit, excise).
   const taxSplit = invoiceTaxSplit(invoice.taxAmount, invoice.items);
   const taxAmount = taxSplit.tax;
+  // W-1485: a grouped invoice prints each section's heading and (when the totals reconcile) its total.
+  const sectionPlan = planPdfSections(invoice.items, invoice.lineGrouping, invoice.subtotal);
+  const categorySummary = categorySummaryRows(sectionPlan, !!invoice.showCategorySummary);
+  const sectionedRows = (
+    render: (item: InvoicePdfData["items"][number], idx: number) => React.ReactNode,
+  ) => {
+    if (!sectionPlan) return invoice.items.map(render);
+    let idx = 0;
+    const bold = { fontFamily: "Helvetica-Bold" };
+    return sectionPlan.sections.map((section) => (
+      <View key={`section-${section.key}`}>
+        <View
+          wrap={false}
+          minPresenceAhead={40}
+          style={[styles.tableRow, { backgroundColor: LIGHT_GRAY }]}
+        >
+          <Text style={[styles.cellText, bold, { flex: 1 }]}>{section.title}</Text>
+        </View>
+        {section.lines.map((item) => render(item, idx++))}
+        {section.total != null && !invoice.hideSectionSubtotals ? (
+          <View wrap={false} style={[styles.tableRow, { borderTopWidth: 1, borderTopColor: GRAY }]}>
+            <View style={styles.colDescription}>
+              <Text style={[styles.cellText, bold]}>{section.title} subtotal</Text>
+            </View>
+            <View style={styles.colQty} />
+            <View style={styles.colUnit} />
+            {showPerPiece ? <View style={styles.colPerUnit} /> : null}
+            <Text style={[styles.cellTextRight, styles.colSubtotal, bold]}>
+              {fmt(section.total)}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    ));
+  };
   const discount = toNum(invoice.discount);
   const shippingFee = toNum(invoice.shippingFee);
   const total = toNum(invoice.total);
@@ -493,11 +551,22 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
   // settled by a mix of cash/credit/advance can leave a sub-cent float
   // remnant that would otherwise render a red "Balance Due $0.00".
   const balance = roundMoney(total - totalPaid - creditApplied - advanceApplied);
+  // W-1470 PR-B: the stamp is decided on the server's payment state; the Amount Paid switch is read only in pdfTotalsVisibility.
+  const badgeInput = {
+    status: invoice.status,
+    total: toNum(invoice.total),
+    balanceDue: invoice.balanceDue,
+    isOverdue: invoice.isOverdue,
+    dueDate: invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null,
+    tenantDay: invoice.tenantDay,
+  };
   const show = pdfTotalsVisibility({
     ...invoice,
+    paymentState: pdfPaymentState(badgeInput),
     totalPaid,
     paymentCount: invoice.payments.length,
   });
+  const badge = pdfStatusBadge(badgeInput, !show.paymentFact);
   // B421: customer-facing wording is "Credit issued — CN-…" (brief ruling #3),
   // never folded into Amount Paid. Dedup + list every confirmed credit note
   // number applied to this invoice; falls back to the plain label if the
@@ -536,7 +605,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
       ? tenant.primaryColor
       : DEFAULT_BRAND;
   const navy = primary === DEFAULT_BRAND ? DEFAULT_NAVY : darken(primary);
-  const styles = buildStyles(primary, navy);
+  const styles = buildStyles(primary, navy, pageBottomSpace(invoice.footerText));
 
   const variant = invoice.variant;
   const generatedAt = invoice.generatedAt ?? new Date();
@@ -608,7 +677,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                   <Text style={[styles.docBadgeText, { color: SUCCESS }]}>FINAL</Text>
                 </View>
               ) : null}
-              {show.statusBadge ? <StatusBadge status={invoice.status} styles={styles} /> : null}
+              {show.statusBadge ? (
+                <StatusBadge status={invoice.status} badge={badge} styles={styles} />
+              ) : null}
             </View>
           </View>
 
@@ -632,10 +703,10 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
             <View style={{ flex: 1, alignItems: "flex-end" }}>
               <Text style={styles.billLabel}>Invoice Details</Text>
               <Text style={styles.billSub}>Invoice Date: {fmtDate(invoice.issueDate)}</Text>
-              {terms.showDueAndTerms && invoice.dueDate ? (
+              {terms.showDueAndTerms && !invoice.hideDueTerms && invoice.dueDate ? (
                 <Text style={styles.billSub}>Due Date: {fmtDate(invoice.dueDate)}</Text>
               ) : null}
-              {terms.showDueAndTerms && invoice.paymentTermsLabel ? (
+              {terms.showDueAndTerms && !invoice.hideDueTerms && invoice.paymentTermsLabel ? (
                 <Text style={styles.billSub}>Terms: {invoice.paymentTermsLabel}</Text>
               ) : null}
               {show.paidDate && invoice.paidAt ? (
@@ -657,7 +728,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
             ) : null}
             <Text style={[styles.tableHeaderText, styles.colSubtotal]}>Subtotal</Text>
           </View>
-          {invoice.items.map((item, idx) => {
+          {sectionedRows((item, idx) => {
             // Plain numeric shape for the shared display-decision helpers — item's
             // own fields are `DecimalLike` (a Prisma Decimal is a valid member),
             // which InvoicePdfItemLike (a pure-function contract) doesn't accept.
@@ -850,6 +921,23 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               <Text style={{ fontSize: 6.5, color: "#64748b", marginTop: 2 }}>
                 Scan to view this order
               </Text>
+            </View>
+          ) : null}
+
+          {/* W-1367: Summary by category, only when the section totals reconciled */}
+          {categorySummary ? (
+            <View style={styles.totalsWrapper} wrap={false}>
+              <View style={styles.totalsBox}>
+                <Text style={[styles.totalLabel, { fontFamily: "Helvetica-Bold" }]}>
+                  Summary by category
+                </Text>
+                {categorySummary.map((row) => (
+                  <View key={row.title} style={styles.totalRow}>
+                    <Text style={styles.totalLabel}>{row.title}</Text>
+                    <Text style={styles.totalValue}>{fmt(row.total)}</Text>
+                  </View>
+                ))}
+              </View>
             </View>
           ) : null}
 
@@ -1070,7 +1158,17 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
           </View>
         ) : null}
 
+        <PdfHowToPay rows={invoice.howToPay} color={navy} />
+
         {/* Footer */}
+        {footerTextForPrint(invoice.footerText) ? (
+          <View
+            style={{ position: "absolute", bottom: FOOTER_TEXT_BOTTOM, left: 44, right: 44 }}
+            fixed
+          >
+            <Text style={styles.footerText}>{footerTextForPrint(invoice.footerText)}</Text>
+          </View>
+        ) : null}
         <View style={styles.footer} fixed>
           <Text style={styles.footerText}>
             {hasTenant

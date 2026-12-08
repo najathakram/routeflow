@@ -618,8 +618,8 @@ test("a step whose script (or anything it imports) git-greps / ls-files the whol
 
 test("diffFiles: master, main and a detached HEAD mean 'run everything'", () => {
   for (const branch of ["master", "main", "HEAD", ""])
-    assert.equal(diffFiles(ROOT, { branch, files: ["a"] }), null);
-  assert.deepEqual(diffFiles(ROOT, { branch: "ci/x", files: ["a"] }), ["a"]);
+    assert.equal(diffFiles(ROOT, { branch, files: ["a"], env: {} }), null);
+  assert.deepEqual(diffFiles(ROOT, { branch: "ci/x", files: ["a"], env: {} }), ["a"]);
 });
 
 test("runChain stops at the first failure with its exit code and prints the timing table (items 1-2)", () => {

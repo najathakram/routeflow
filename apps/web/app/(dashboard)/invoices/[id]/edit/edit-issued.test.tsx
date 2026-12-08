@@ -1,0 +1,300 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, screen } from "@/test-utils/render";
+import EditInvoicePage from "./page";
+
+/** IF-2.13: the editor opens an issued invoice, shows the server's "What changes" before any write, and saves from it. */
+let mockInvoice: Record<string, unknown>;
+const updateMutate = jest.fn();
+const previewMutate = jest.fn();
+const toast = jest.fn();
+const push = jest.fn();
+
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "inv-1" }),
+  useRouter: () => ({ push, replace: jest.fn(), back: jest.fn() }),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast }),
+}));
+jest.mock("@/lib/api/invoices", () => ({
+  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/invoice-issued-edit", () => ({
+  useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: undefined }),
+  useCustomer: () => ({ data: undefined, isLoading: false }),
+  useCustomerPrices: () => ({ data: undefined, isLoading: false }),
+}));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: () => null,
+}));
+jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+
+const invoice = (extra: Record<string, unknown> = {}) => ({
+  id: "inv-1",
+  invoiceNumber: "INV-x",
+  customerId: "c1",
+  status: "PAID",
+  issueDate: "2026-09-20T00:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+  discount: 0,
+  shippingFee: 0,
+  issuedEditOn: true,
+  editAction: "EDIT",
+  items: [{ id: "li-1", description: "Gum", qty: 10, unitPrice: 10, taxRate: 0, discount: 0 }],
+  ...extra,
+});
+const preview = (extra: Record<string, unknown> = {}) => ({
+  route: "in_place",
+  orderId: null,
+  periodKey: null,
+  stockOwner: "none",
+  statusBefore: "PAID",
+  statusAfter: "PARTIAL",
+  totalBefore: 100,
+  totalAfter: 130,
+  subtotalAfter: 130,
+  taxBefore: 0,
+  taxAfter: 0,
+  taxDifference: 0,
+  paid: 100,
+  balanceAfter: 30,
+  excess: 0,
+  resyncs: { commission: false, ledger: false },
+  stockEffect: [],
+  ...extra,
+});
+const review = async (p: Record<string, unknown> = preview()) => {
+  previewMutate.mockImplementation((_dto, o) => o.onSuccess(p));
+  renderWithProviders(<EditInvoicePage />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /review changes/i }));
+};
+
+describe("IF-2.13 editing an issued invoice", () => {
+  beforeEach(() => {
+    [updateMutate, previewMutate, toast, push].forEach((m) => m.mockReset());
+    mockInvoice = invoice();
+  });
+
+  it("the editor opens a PAID invoice when issuedEditOn and EDIT", () => {
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.queryByText("Only draft invoices can be edited.")).toBeNull();
+    expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
+  });
+
+  it("Review changes shows the preview's figures before anything is written", async () => {
+    await review();
+    expect(screen.getByText("100.00 → 130.00")).toBeInTheDocument();
+    const figures = screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent!;
+    expect(figures).toMatch(/Paid100\.00/);
+    expect(figures).toMatch(/New balance30\.00/);
+    expect(figures).not.toMatch(/Paid\s*Paid|New balance\s*New balance/);
+    expect(screen.getByText("Part paid")).toBeInTheDocument();
+    expect(previewMutate.mock.calls[0][0]).toMatchObject({ id: "inv-1" });
+    expect(updateMutate).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0]).toMatchObject({
+      expectedUpdatedAt: "2026-12-01T10:00:00.000Z",
+    });
+  });
+
+  it("a typed reason rides in the save body; no reason leaves the key out (W-1721)", async () => {
+    await review();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0]).not.toHaveProperty("revisionReason");
+    await user.click(screen.getByRole("button", { name: /back to editing/i }));
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.type(screen.getByLabelText(/why are you changing this/i), " price was wrong ");
+    expect(screen.getByText("17/500")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[1][0]).toMatchObject({ revisionReason: "price was wrong" });
+  });
+
+  it("an invoice-led sale edit posts the answer for each cut shipped line (IF-1S.4 PR 4b)", async () => {
+    const a = {
+      route: "in_place",
+      wouldRefuse: null,
+      retryable: false,
+      statusAfter: "SENT",
+      totalAfter: 130,
+      subtotalAfter: 130,
+      taxAfter: 0,
+      balanceAfter: 30,
+      stock: [],
+    };
+    await review(
+      preview({
+        stockOwner: "order",
+        orderId: "o1",
+        saleEdit: {
+          shippedCuts: [
+            { orderItemId: "oi-1", description: "Gum", delivered: 10, qtyBefore: 10, qtyAfter: 8 },
+          ],
+          byAnswer: { KEPT: a, CAME_BACK: { ...a, stock: [{ productId: "p", pieces: 2 }] } },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /came back/i }));
+    await user.type(screen.getByLabelText(/why are you changing this/i), "returned");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0]).toMatchObject({
+      revisionReason: "returned",
+      shippedLines: [{ orderItemId: "oi-1", answer: "CAME_BACK" }],
+    });
+  });
+
+  it("no shipped cut: the save body has no shippedLines key", async () => {
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0]).not.toHaveProperty("shippedLines");
+  });
+
+  it("the toast reads the save's status, not the preview's", async () => {
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "PAID" }));
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(toast.mock.calls[0][0].description).toMatch(/paid/i);
+    expect(toast.mock.calls[0][0].description).not.toMatch(/part paid/i);
+  });
+
+  it("cut below what was paid: no save, back to editing", async () => {
+    await review(preview({ route: "credit_note", totalAfter: 80, excess: 20 }));
+    expect(
+      screen.getByText(/Paid 100\.00\. The new total 80\.00 is 20\.00 less than that/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: /back to editing/i }));
+    expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
+  });
+
+  it("filed month", async () => {
+    await review(preview({ route: "dated_note", periodKey: "2026-11" }));
+    expect(screen.getByText(/November 2026 is a filed tax month/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+
+  it("consent echoes the server's figures", async () => {
+    updateMutate.mockImplementationOnce((_d, o) =>
+      o.onError({
+        response: {
+          status: 409,
+          data: {
+            code: "INVOICE_EDIT_REFUSED",
+            reason: "TOTAL_NOT_FROM_LINES",
+            storedTotal: 99.99,
+            newTotal: 100,
+            storedTax: 0,
+            newTax: 0,
+          },
+        },
+      }),
+    );
+    await review();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await user.click(await screen.findByRole("button", { name: "Save at 100.00" }));
+    expect(updateMutate.mock.calls[1][0].acceptLineTotal).toEqual({
+      storedTotal: 99.99,
+      newTotal: 100,
+      storedTax: 0,
+      newTax: 0,
+    });
+  });
+
+  it("a save-time refusal uses fixed copy, keeps the review and keeps the input (W-1757)", async () => {
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({
+        response: {
+          status: 409,
+          data: { code: "INVOICE_EDIT_REFUSED", reason: "CREDIT", message: "SENTINEL" },
+        },
+      }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByRole("alert").textContent).toMatch(/credit note or return/i);
+    expect(JSON.stringify(toast.mock.calls)).not.toContain("SENTINEL");
+    expect(document.body.textContent).not.toContain("SENTINEL");
+    expect(toast).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole("button", { name: /back to editing/i }));
+    expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
+  });
+
+  it("a save-time cut below paid shows the step's credit-note text from the body", async () => {
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({
+        response: {
+          status: 409,
+          data: { code: "INVOICE_TOTAL_BELOW_PAID", paid: 100, newTotal: 80, excess: 20 },
+        },
+      }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      screen.getByText(/Paid 100\.00\. The new total 80\.00 is 20\.00 less than that/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+
+  it("a save-time filed month shows the filed-month text", async () => {
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({
+        response: { status: 409, data: { code: "FILED_PERIOD_LOCKED", periodKey: "2026-11" } },
+      }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByText(/November 2026 is a filed tax month/)).toBeInTheDocument();
+  });
+
+  it("consent shows the server's sentence with its cause", async () => {
+    updateMutate.mockImplementationOnce((_d, o) =>
+      o.onError({
+        response: {
+          status: 409,
+          data: {
+            code: "INVOICE_EDIT_REFUSED",
+            reason: "TOTAL_NOT_FROM_LINES",
+            cause: "OLDER_TAX",
+            storedTotal: 99.99,
+            newTotal: 100,
+            storedTax: 0,
+            newTax: 0,
+          },
+        },
+      }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(/total was set at an older tax rate: 99\.99 now becomes 100\.00/),
+    ).toBeInTheDocument();
+  });
+
+  it("a stale save shows the stale notice on the review step itself", async () => {
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    const notice = await screen.findByTestId("invoice-stale-notice");
+    expect(notice).toHaveTextContent(/not saved/);
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
+});

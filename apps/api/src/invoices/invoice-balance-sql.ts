@@ -1,5 +1,6 @@
 import { BadRequestException, UnprocessableEntityException } from "@nestjs/common";
 import { InvoiceStatus, PaymentStatus, Prisma } from "@prisma/client";
+import { isOpeningInvoice } from "../common/invoiced-sales";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { confirmedBalance } from "./invoice-balance-classify";
 import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
@@ -159,6 +160,39 @@ export async function overdueInvoiceIds(
   return rows.map((r) => r.id);
 }
 
+/**
+ * B1513: the ids of the tenant's invoices in `statuses` that are due from `from` through `to` (both literal stamps of
+ * the tenant's calendar days) AND still owe a balance. The "Due soon" list pages over `id IN ids`, so an invoice whose
+ * confirmed payments already cover its total (status not yet PAID) is not listed. Capped like `overdueInvoiceIds`.
+ */
+export async function dueWindowInvoiceIds(
+  db: RawSqlDb,
+  tenantId: string,
+  from: Date,
+  to: Date,
+  scope: OverdueScope,
+): Promise<string[]> {
+  requireTenant(tenantId);
+  if (scope.statuses.length === 0) return [];
+  const rows = (await db.$queryRaw(
+    Prisma.sql`SELECT "i"."id" AS "id" FROM "Invoice" "i"
+      WHERE "i"."tenantId" = ${tenantId}
+        AND "i"."status" IN (${statusIn(scope.statuses)})
+        AND "i"."dueDate" >= ${cutoffSql(from)} AND "i"."dueDate" <= ${cutoffSql(to)}
+        ${scope.customerId ? Prisma.sql`AND "i"."customerId" = ${scope.customerId}` : Prisma.empty}
+        AND ${balanceDueSql("i")}
+      ORDER BY "i"."id"
+      LIMIT ${OVERDUE_IDS_CAP + 1}`,
+  )) as { id: string }[];
+  if (rows.length > OVERDUE_IDS_CAP) {
+    throw new UnprocessableEntityException({
+      code: API_ERROR_CODES.OVERDUE_FILTER_TOO_BROAD,
+      message: "Too many invoices are due to list at once. Filter by customer and try again.",
+    });
+  }
+  return rows.map((r) => r.id);
+}
+
 /** How many invoices `overdueInvoiceIds` would select — uncapped (a dashboard number must not 422). */
 export async function overdueInvoiceCount(
   db: RawSqlDb,
@@ -225,6 +259,20 @@ export function assertReminderIssued(status: string): void {
   throw new BadRequestException({
     code: API_ERROR_CODES.REMINDER_NOT_ISSUED,
     message: "A reminder can only be sent for an invoice that has been issued and is still unpaid.",
+  });
+}
+
+/**
+ * IF-3c: a reminder skips an opening-balance invoice by default (it is carried-over history the customer may not expect an
+ * email about). The tenant key `import.openingItemsReminders` is LATER; until it lands the default is a hard skip.
+ * Statements still list the row (it is owed money); only the reminder is refused.
+ */
+export function assertReminderNotOpening(inv: { legacyDocumentId?: string | null }): void {
+  if (!isOpeningInvoice(inv)) return;
+  throw new BadRequestException({
+    code: API_ERROR_CODES.REMINDER_OPENING_INVOICE,
+    message:
+      "This invoice is an opening balance carried over from before RouteFlow, so no reminder is sent for it. It still appears on the customer's statement.",
   });
 }
 

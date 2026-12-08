@@ -5,7 +5,7 @@
  * one live invoice (partial bill, delivery batch, remainder bill, mixed or missing group) keeps the typed refusal.
  *
  * After PR 3 and before PR 8 every grouped case below is 409 INVOICE_SALE_HAS_SIBLINGS. The switch
- * (`invoices.editMovesStock`) reads "on" only for the tenants a case seeds with it.
+ * (`invoice_edit_moves_stock`) reads "on" only for the tenants a case seeds with it.
  *
  * Every write case ends with the per-order parity: Σ the order's SALE rows (`ORDER:<orderId>`) per product =
  * -Σ pieces of max(qty, deliveredQty) over its lines.
@@ -102,6 +102,10 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     const tenantId = (await prisma.tenant.create({ data: { slug, name: `if1s8 ${slug}` } })).id;
     createdTenantIds.push(tenantId);
     h.switchOn.add(tenantId);
+    // B1593 (R3): a sale edit on a PARTIAL or PAID invoice needs the IF-2a switch, so the paid rows seed it on
+    await prisma.systemConfig.create({
+      data: { tenantId, key: "invoices.correctIssued", value: "true" },
+    });
     const user = async (tag: string, role: string) =>
       (
         await prisma.user.create({

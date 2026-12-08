@@ -82,6 +82,7 @@ export type InvoiceEditAction = (typeof INVOICE_EDIT_ACTION_VALUES)[number];
 export const INVOICE_EDIT_BLOCK_REASONS = [
   "ORDER_LINKED",
   "PART_OF_ORDER",
+  "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
   "PAYING_CASH",
   "PAYING_ONLINE",
@@ -114,6 +115,10 @@ export interface InvoiceEditFields {
    * DRAFT, an order-linked invoice, or when the stored tax already reproduces. One source for both screens.
    */
   restampRate: number | null;
+  /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
+  issuedEditOn?: boolean;
+  /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
+  voidSaleOffered?: boolean;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -179,6 +184,14 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /**
+   * W-1757: the reason the SAVE would refuse this body (an `InvoiceEditBlockReason`, or the credit-limit code), from
+   * the save's own judge; null when it would pass. Same meaning as `SaleEditAnswerPreview.wouldRefuse`. A consent ask
+   * (total not from lines) is never a refusal: it is null here and the save's 409 opens the consent step.
+   */
+  wouldRefuse: string | null;
+  /** The numbers behind a credit-limit `wouldRefuse`, or the reason again; null when nothing would be refused. */
+  refusal: { reason?: string; limit?: number; exposure?: number } | null;
   /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
   resyncs: { commission: boolean; ledger: boolean };
   /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
@@ -190,6 +203,74 @@ export interface InvoiceEditPreview {
     change: number;
     applied: false;
   }>;
+  /**
+   * W-1722 (IF-2f): set only on route `credit_note` (an invoice with no order). DISPLAY rows for the credit memo's text, not
+   * memo lines: the memo is an amount (`excess`). One row per stored line the edit cuts or removes. `qty` is the cut in the
+   * stored line's own unit (pieces on a line stored with a box split, boxes on a boxed line stored without one);
+   * `boxes` / `pieces` split that cut by `unitsPerBox` and are null for a line with no stored split. Empty on a price-only
+   * or line-discount cut (excess still > 0).
+   */
+  reductionLines?: Array<{
+    sourceLineId: string;
+    productId: string | null;
+    description: string;
+    qty: number;
+    boxes: number | null;
+    pieces: number | null;
+    unitsPerBox: number | null;
+  }>;
+  /**
+   * IF-1S.4 PR 4a: set only for an invoice-led sale edit (the order-linked route). The dry run of the order edit is rolled
+   * back, once per answer to a shipped cut. The figures and `route` above are the KEPT answer's (the preselected one);
+   * `saleEdit.byAnswer` holds each answer's own result, and `route` is `in_place` for an answer only when it passes.
+   */
+  saleEdit?: InvoiceSaleEditPreview;
+}
+
+/** What happened to a shipped line the edit cuts or removes (the DTO's `shippedLines[].answer`). */
+export const SHIPPED_LINE_ANSWER_VALUES = ["KEPT", "CAME_BACK"] as const;
+export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number];
+
+/** IF-1S.5: the body of `POST /invoices/:id/void-sale` (the API's `VoidSaleDto`). An `Idempotency-Key` header is optional. */
+export interface VoidSaleRequest {
+  reason?: string;
+  shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+}
+
+/** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
+export interface ShippedCut {
+  orderItemId: string;
+  description: string;
+  /** Pieces already out on the truck (the order line's delivered figure). */
+  delivered: number;
+  qtyBefore: number;
+  qtyAfter: number;
+}
+
+/**
+ * One answer's own result. `in_place` only when this answer passes; a refusal the save would give (for example
+ * `ORDER_EDIT_WOULD_OVERPAY`) is `wouldRefuse` with `through_order` and null figures. A transient answer (a lock or busy
+ * error, a save that landed in between) is `retryable` with no refusal: ask again, never show it as a refusal.
+ */
+export interface SaleEditAnswerPreview {
+  route: InvoiceEditRoute;
+  wouldRefuse: string | null;
+  retryable: boolean;
+  statusAfter: string | null;
+  totalAfter: number | null;
+  subtotalAfter: number | null;
+  taxAfter: number | null;
+  /** taxAfter minus the invoice's tax now, rounded by the server (this answer's own). */
+  taxDifference: number | null;
+  balanceAfter: number | null;
+  /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
+  stock: Array<{ productId: string; pieces: number }>;
+}
+
+export interface InvoiceSaleEditPreview {
+  shippedCuts: ShippedCut[];
+  /** Both answers always present; identical when no shipped line is cut. */
+  byAnswer: Record<ShippedLineAnswerValue, SaleEditAnswerPreview>;
 }
 
 // ─── Invoice revisions (IF-2b) ─────────────────────────────────────────────
@@ -244,10 +325,14 @@ export interface InvoiceRevisionEntry {
   at: string;
   /** The user who saved the edit (null for a system writer). */
   byUserId: string | null;
+  /** IF-2.13: the editor's name from one tenant-scoped read; null for a removed user or another tenant's id. */
+  byName?: string | null;
+  /** IF-2.13: true when the edit was made under a support session (the support user is never named). */
+  bySupport?: boolean;
   /** The support user, when the edit was made under a support session. */
   impersonatedBy: string | null;
   source: InvoiceRevisionSource;
-  /** The editor's reason: a sale edit's optional reason; null for the other writers and for older rows. */
+  /** The editor's optional reason (sale edit or in-place edit); null when none was given and for older rows. */
   reason: string | null;
   fromStatus: string | null;
   toStatus: string | null;

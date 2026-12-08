@@ -12,14 +12,12 @@ import * as unitAware from "../orders/unit-aware-guard";
 import {
   invoiceEditDecision,
   invoiceEditRefusal,
-  loadInvoiceEditInputs,
-  correctIssuedMatters,
   creditByLineOf,
-  readCorrectIssued,
+  cutsOf,
   type InvoiceEditChange,
 } from "./invoice-edit-policy";
+import { issuedEditVerdict, lineChangesOf } from "./issued-edit-verdict";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
-import { issuedConsent } from "./issued-edit-consent";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
 import { intakeMoney } from "./invoice-edit-figures";
@@ -128,12 +126,17 @@ export async function loadLockedInvoiceForEdit(
 /**
  * Review hardening: the pre-lock read named an order; the lock was taken on the order the invoice points at NOW.
  * If the link moved in between, the carrier check, ledger resync and order recompute would act on a stale order.
+ * W-1850: the same for the customer. A change-customer move that landed in between makes every judgement the
+ * pre-read fed (the restriction gate, the tax exemption) a judgement of the old customer.
  */
 export function assertSameOrderLink(
-  locked: { orderId?: string | null },
-  pre: { orderId?: string | null },
+  locked: { orderId?: string | null; customerId?: string },
+  pre: { orderId?: string | null; customerId?: string },
 ): void {
-  if ((locked.orderId ?? null) !== (pre.orderId ?? null)) {
+  if (
+    (locked.orderId ?? null) !== (pre.orderId ?? null) ||
+    (locked.customerId ?? null) !== (pre.customerId ?? null)
+  ) {
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
       message: "The invoice changed while it was being edited. Try again.",
@@ -261,6 +264,8 @@ export interface IssuedEditCtx {
     discount?: number | null;
     shippingFee?: number | null;
     acceptLineTotal?: AcceptLineTotal | null;
+    /** W-1721: the optional reason the admin gave; kept on the `invoice.revised` row. */
+    revisionReason?: string | null;
   };
   issueDate?: Date;
   due: { dueDate: Date | null; depositDueDate: Date | null };
@@ -336,108 +341,39 @@ export async function assertEditableUnderLock(
   edit: IssuedEditCtx,
   change: InvoiceEditChange & { newTax?: number; lines?: ReadonlyArray<EditedLine> | null },
 ): Promise<void> {
-  if (edit.mode === "DRAFT") return;
-  const { invoice: inv } = locked;
-  const admin = edit.mayEdit; // IF-2c: who may edit, decided once before the transaction
-  // The loader reads only what a MONEY edit is judged on; an order-linked invoice is refused before it matters.
-  const loaded: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
-    admin && change.money && !inv.orderId
-      ? await loadInvoiceEditInputs(
-          tx,
-          {
-            id: inv.id,
-            customerId: inv.customerId,
-            orderId: inv.orderId,
-            items: locked.storedRows,
-          },
-          { payments: locked.payments },
-        )
-      : {};
-  // IF-2a: the switch is read under the lock, through the tenant transaction, only where it can change the decision;
-  // this read decides. The per-line credit is read only when there is credit to judge.
-  const correctIssued =
-    admin &&
-    !inv.orderId &&
-    correctIssuedMatters(String(inv.status), loaded) &&
-    (await readCorrectIssued(tx, edit.tenantId));
-  const perLine =
-    correctIssued && loaded.creditAgainst
-      ? await creditByLineOf(
-          tx,
-          inv.id,
-          locked.storedRows.map((r) => r.id),
-        )
-      : {};
-  // A2-N1 rule 6: a money edit of an invoice whose stored figures its lines do not explain needs the admin's consent.
-  const consent =
-    admin && change.money && !inv.orderId && change.newTotal !== undefined
-      ? issuedConsent({
-          recompute: locked.recompute,
-          invoice: inv,
-          storedRows: locked.storedRows,
-          written: { total: change.newTotal, tax: change.newTax, lines: change.lines },
-          accept: edit.dto.acceptLineTotal,
-        })
-      : { body: null, consented: false };
-  const keys = headerKeysChanged(invoiceHeaderData(edit.dto, edit.due, edit.issueDate), inv);
-  const { blocked } = invoiceEditDecision(
-    {
-      admin,
-      status: String(inv.status),
-      orderId: inv.orderId,
-      ...loaded,
-      ...perLine,
-      totalNotFromLines: !!consent.body,
-      correctIssued,
-    },
-    {
-      ...change,
-      ...(correctIssued && change.lines
-        ? { lineChanges: lineChangesOf(locked.storedRows, change.lines) }
-        : {}),
-      issueDateChanged: keys.includes("issueDate"),
-      depositChanged: keys.includes("depositPercent") || keys.includes("depositDueDate"),
-    },
-  );
+  if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change.lines); // B1536
+  const { blocked, consentBody, consented } = await issuedEditVerdict(tx, locked, edit, change);
   if (blocked)
     throw invoiceEditRefusal(
       blocked,
-      blocked.reason === "TOTAL_NOT_FROM_LINES" ? consent.body : null,
+      blocked.reason === "TOTAL_NOT_FROM_LINES" ? consentBody : null,
     );
-  edit.consented = consent.consented;
+  edit.consented = consented;
   if (!change.money) return;
+  const { invoice: inv } = locked;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
   await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal); // C-2: a raise vs the limit
 }
 
-/**
- * IF-2a: per STORED line the save CHANGES, what it writes: a kept line's quantity and its planner subtotal (rounded), and
- * whether its product changed; a line the payload dropped is `{ qty: 0, subtotal: 0 }`. A line the planner marks
- * untouched is left out, so credit already on it never refuses an edit of another line.
- */
-export function lineChangesOf(
-  storedRows: ReadonlyArray<{ id: string; productId?: string | null }>,
-  lines: ReadonlyArray<EditedLine>,
-): NonNullable<InvoiceEditChange["lineChanges"]> {
-  const out: NonNullable<InvoiceEditChange["lineChanges"]> = {};
-  for (const row of storedRows) out[row.id] = { qty: 0, subtotal: 0 };
-  const byId = new Map(storedRows.map((r) => [r.id, r]));
-  for (const l of lines) {
-    const row = l.rowId ? byId.get(l.rowId) : undefined;
-    if (!row) continue;
-    if (l.untouched) {
-      delete out[row.id];
-      continue;
-    }
-    out[row.id] = {
-      qty: Number(l.data.qty ?? 0),
-      subtotal: roundMoney(Number(l.data.subtotal ?? 0)),
-      productChanged: (l.data.productId ?? null) !== (row.productId ?? null),
-    };
-  }
-  return out;
+/** B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them). */
+async function assertDraftKeepsCredit(
+  tx: any,
+  locked: LockedInvoiceForEdit,
+  lines: ReadonlyArray<EditedLine> | null | undefined,
+): Promise<void> {
+  const cuts = lines ? cutsOf(locked.storedRows, lineChangesOf(locked.storedRows, lines)) : {};
+  if (Object.keys(cuts).length === 0) return;
+  const ids = locked.storedRows.map((r) => r.id);
+  const credit = await creditByLineOf(tx, locked.invoice.id, ids);
+  const { blocked } = invoiceEditDecision(
+    { admin: true, status: InvoiceStatus.DRAFT, orderId: locked.invoice.orderId, ...credit },
+    { money: true, lineChanges: cuts },
+  );
+  if (blocked) throw invoiceEditRefusal(blocked);
 }
+
+export { lineChangesOf }; // moved to issued-edit-verdict.ts (W-1757); the save's own callers keep this path
 
 // B1047's intake rounding lives with the other writer-free figure steps (IF-2p); re-exported for this module's callers.
 export { intakeMoney };

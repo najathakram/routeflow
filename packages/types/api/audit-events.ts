@@ -124,6 +124,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.voided", "optional", "Invoice voided"],
     ["invoice.unvoided", "optional", "Void undone"],
     ["invoice.reverted-to-draft", "optional", "Invoice returned to draft"],
+    ["invoice.customer-changed", "optional", "Invoice moved to another customer"],
     ["invoice.reopened", "optional", "Invoice reopened"],
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
@@ -135,6 +136,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["credit-note.applied", "optional", "Credit note applied"],
     ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
     ["credit-note.cancelled", "optional", "Credit note cancelled"],
+    ["credit-note.capped", "none", "Credit note reduced to what was used"], // W-1504 PR-3b: invoice void, used note
     ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
     ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
     ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],
@@ -178,6 +180,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ["return.refund-recorded", "optional", "Refund recorded"],
   ]),
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
+  // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
+  ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),
   // People: never a credential in the stored meta (AUDIT_SECRET_WORDS).
   ...area("PEOPLE", "User", TENANT_ADMIN, [
     ["user.created", "none", "Staff member added"],
@@ -192,6 +196,8 @@ export const AUDIT_EVENT_REGISTRY = {
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
     ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
+    // IF-3c PR 24a: one row per customer posted per call (callId, actor, acknowledgement and its source, documents); the entity is the business.
+    ["import.opening-posted", "none", "Opening balances posted", { entityType: "tenant" }],
     // W-1504 PR-5b: W-1499 S1 (#4660) writes these two itself, never-throw as built (SA-Q2); registered so the reader
     // renders them. Same stored strings, same entity type.
     ["settings.navLayout.update", "none", "Sidebar layout changed"],

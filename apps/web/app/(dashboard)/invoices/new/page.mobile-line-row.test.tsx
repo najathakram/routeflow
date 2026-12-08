@@ -196,8 +196,24 @@ describe("new invoice — the line-item row stacks below md (390px clipping)", (
     const mobileTotal = within(row).getByTestId("line-total-mobile");
     expect(cls(mobileTotal)).toContain("md:hidden");
     expect(mobileTotal).toHaveTextContent("$5.00");
-    const strip = screen.getByText("= $5.00").closest("div")!;
-    expect(cls(strip)).toEqual(expect.arrayContaining(["hidden", "md:grid"]));
+    // W-1870 V3: at md the total is a child of its OWN row (it used to sit in a strip below ALL the rows).
+    const mdTotal = within(row).getByText("= $5.00");
+    expect(cls(mdTotal)).toEqual(
+      expect.arrayContaining(["hidden", "md:block", "md:col-span-full"]),
+    );
+  });
+
+  it("with two lines each md total is inside its own row", async () => {
+    const user = await openBuilderWithOneLine();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const totals = screen.getAllByText(/^= \$/);
+    const rows = screen.getAllByLabelText("Unit price").map((el) => {
+      let r: HTMLElement | null = el;
+      while (r && !r.className.toString().includes("grid-cols")) r = r.parentElement;
+      return r!;
+    });
+    expect(rows).toHaveLength(2);
+    rows.forEach((row, i) => expect(row).toContainElement(totals[i]));
   });
 });
 
@@ -234,7 +250,7 @@ describe("new invoice — boxed, ladder and Case|Unit controls fit the 130px qty
       expect(cls(el)).toEqual(expect.arrayContaining(["w-8", "max-md:h-11", "max-md:w-11"]));
       expect(cls(el)).not.toContain("max-md:w-14");
     }
-    expect(cls(boxes.parentElement!)).toContain("max-md:flex-wrap");
+    expect(cls(boxes.parentElement!)).toContain("flex-wrap");
   });
 
   it("the Case | Unit pills are 44px tall on mobile", async () => {

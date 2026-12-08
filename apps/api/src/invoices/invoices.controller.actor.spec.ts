@@ -16,7 +16,12 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
     reopenInvoice: jest.fn(),
     deleteInvoice: jest.fn(),
   };
-  const controller = new InvoicesController(service as never, {} as never, {} as never);
+  const controller = new InvoicesController(
+    service as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
   const user = { sub: "user-1" } as JwtPayload;
 
   beforeEach(() => jest.clearAllMocks());
@@ -66,7 +71,12 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
 /** W-1443 (R-239 M1): the private copy goes to the person who pressed Send, never in a support session. */
 describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
   const service = { sendEmail: jest.fn() };
-  const controller = new InvoicesController(service as never, {} as never, {} as never);
+  const controller = new InvoicesController(
+    service as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
   beforeEach(() => jest.clearAllMocks());
 
   it("names the sender as copyActorId", async () => {
@@ -75,6 +85,7 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-ops", {
       copyActorId: "u-ops",
       principal: user, // C-2: the credit gate's denial shows staff the figures
+      staffCc: { remove: undefined }, // IF-8b: a staff send carries the dialog's CC choices
     });
   });
 
@@ -84,6 +95,7 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-admin", {
       copyActorId: null,
       principal: user,
+      staffCc: { remove: undefined },
     });
   });
 });
@@ -91,7 +103,12 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
 /** W-1503 A3: the staff record route, and only it, asks for the hand-split check, naming the person. */
 describe("InvoicesController.recordStandalonePayment - handSplit (W-1503 A3)", () => {
   const service = { recordStandalonePayment: jest.fn() };
-  const controller = new InvoicesController(service as never, {} as never, {} as never);
+  const controller = new InvoicesController(
+    service as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
 
   it("passes the acting user as the hand-split principal, with SEEN_MATCHES", async () => {
     const user = { sub: "op-1", role: "OPERATOR", tenantId: "t-1" } as JwtPayload;

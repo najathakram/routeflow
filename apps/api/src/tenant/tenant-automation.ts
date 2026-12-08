@@ -137,6 +137,12 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
     reason:
       "a notification over existing stock; already not SUSPENDED / CANCELLED, now via the shared constant",
   },
+  "invoices.dueAlerts": {
+    class: "RECORD_KEEPING",
+    filter: "RECORD_KEEPING",
+    reason:
+      "W-1489: a staff digest over existing invoices (read only); not SUSPENDED / CANCELLED via the shared constant",
+  },
   "invoices.reportOutOfStep": {
     class: "RECORD_KEEPING",
     filter: "RECORD_KEEPING",

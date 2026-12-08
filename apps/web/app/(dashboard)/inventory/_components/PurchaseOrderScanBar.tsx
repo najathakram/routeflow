@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { useToast } from "@routeflow/ui/web";
 import type { SellLevel } from "@routeflow/pricing";
 import {
@@ -10,6 +11,7 @@ import {
 import { useScanCodeHandler } from "../../orders/_components/scan/useScanCodeHandler";
 import { playScanCue, unlockScanCue } from "@/lib/scan-cue";
 import { poScanCue } from "./po-scan-lines";
+import { useCounterNewItem } from "../../orders/_components/CounterNewItem";
 
 /**
  * "Scan or type to add items" for Create purchase order: the till's live match list and the shared scan
@@ -23,13 +25,19 @@ export function PurchaseOrderScanBar({
   disabled = false,
   hint,
   onRetry,
+  canCreateProduct = false,
 }: {
   /** `level` is what the scanned code carries (absent for a name pick). */
-  onAdd: (product: any, level?: SellLevel) => { created: boolean; refused?: boolean };
+  onAdd: (
+    product: any,
+    level?: SellLevel,
+  ) => { created: boolean; refused?: boolean; missed?: boolean };
   disabled?: boolean;
   hint?: string;
   /** Shown beside the hint as "Try again" (a failed catalog read). */
   onRetry?: () => void;
+  /** Create and Edit offer "Create product" on an unknown code; Receive refuses off-order products, so it stays off. */
+  canCreateProduct?: boolean;
   hasLine: (productId: string) => boolean;
   addedIds: ReadonlySet<string>;
 }) {
@@ -45,10 +53,19 @@ export function PurchaseOrderScanBar({
   const pendingRef = React.useRef(0);
   const [pending, setPending] = React.useState(0);
   const [unknown, setUnknown] = React.useState<string | null>(null);
+  // W-1481: "Create product" mounts the new-product flow (it reads tracked categories, so it is mounted only on demand).
+  const [creating, setCreating] = React.useState<{ code: string; n: number } | null>(null);
   // `fromScan`: the bar was already cleared on Enter, and a queued lookup can land while the NEXT code is
   // being typed, so a scan result never touches the text; only a live-list pick clears or restores it.
   const add = (product: any, level?: SellLevel, fromScan = false) => {
     const r = onAdd(product, level);
+    if (r.missed) {
+      // Not taken by the caller (it shows its own hint): clear the bar so the next scan lands on its own.
+      if (!fromScan) setText("");
+      setNote("");
+      inputRef.current?.focus();
+      return r;
+    }
     if (r.refused) {
       // A family is a container: keep what was typed and say what to do.
       // A scan puts its own code back only into an empty bar (scans are serial, so `scanning` is this one).
@@ -69,6 +86,32 @@ export function PurchaseOrderScanBar({
     hasLine,
     toast,
   });
+  // The panel takes a list of actions, so another door (W-1480) adds one entry.
+  const unknownActions: { label: string; run: () => void }[] = [
+    {
+      label: "Search by name",
+      run: () => {
+        setUnknown(null);
+        setNote("Type the product name");
+        inputRef.current?.focus();
+      },
+    },
+    ...(canCreateProduct
+      ? [
+          {
+            label: "Create product",
+            run: () => setCreating((c) => ({ code: unknown ?? "", n: (c?.n ?? 0) + 1 })),
+          },
+        ]
+      : []),
+    {
+      label: "Skip",
+      run: () => {
+        setUnknown(null);
+        inputRef.current?.focus();
+      },
+    },
+  ];
   return (
     <div className="mb-3">
       <input
@@ -77,7 +120,7 @@ export function PurchaseOrderScanBar({
         aria-label="Scan or type to add items"
         placeholder="Scan or type to add items"
         autoComplete="off"
-        className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+        className="min-h-[44px] w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
         {...live.nav.inputProps}
         value={text}
         disabled={disabled}
@@ -121,27 +164,17 @@ export function PurchaseOrderScanBar({
           className="mt-1 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-navy"
         >
           No product has the code {unknown}.{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setUnknown(null);
-              setNote("Type the product name");
-              inputRef.current?.focus();
-            }}
-            className="font-medium text-brand-600 underline"
-          >
-            Search by name
-          </button>{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setUnknown(null);
-              inputRef.current?.focus();
-            }}
-            className="font-medium text-brand-600 underline"
-          >
-            Skip
-          </button>
+          {unknownActions.map((a) => (
+            <React.Fragment key={a.label}>
+              <button
+                type="button"
+                onClick={a.run}
+                className="font-medium text-brand-600 underline"
+              >
+                {a.label}
+              </button>{" "}
+            </React.Fragment>
+          ))}
         </div>
       ) : (
         (hint || note || pending > 0) && (
@@ -164,6 +197,57 @@ export function PurchaseOrderScanBar({
         )
       )}
       <CounterLiveMatches live={live} onPick={(p) => add(p)} />
+      {creating && (
+        <PoCreateProduct
+          key="po-create"
+          request={creating}
+          add={(p, level) => add(p, level, true)}
+          refocus={() => inputRef.current?.focus()}
+          onAdded={() => {
+            setCreating(null);
+            setUnknown(null);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** The counter's new-product flow (tracked-category question, then the window) for a purchase order's scan box. */
+function PoCreateProduct({
+  request,
+  add,
+  refocus,
+  onAdded,
+}: {
+  request: { code: string; n: number };
+  add: (product: any, level: SellLevel) => void;
+  refocus: () => void;
+  onAdded: () => void;
+}) {
+  const refocusRef = React.useRef(refocus);
+  refocusRef.current = refocus;
+  const stableRefocus = React.useCallback(() => refocusRef.current(), []);
+  const item = useCounterNewItem({
+    allowed: true,
+    add,
+    refocus: stableRefocus,
+    onAdded,
+    requirePrice: false,
+  });
+  const open = item.open;
+  React.useEffect(() => {
+    open?.(request.code, "scanBox");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.n]);
+  // Outside the order's form element in the DOM, and its submit stops here: React bubbles a portal's events to the
+  // React parent, so the window's Save would otherwise reach the order form's onSubmit (creating or saving the PO); keydown
+  // stops too, or the order form's Enter guard would block Enter in the window's fields.
+  if (typeof document === "undefined" || !item.modal) return null;
+  return createPortal(
+    <div onSubmit={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      {item.modal}
+    </div>,
+    document.body,
   );
 }

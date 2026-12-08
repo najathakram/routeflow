@@ -119,6 +119,8 @@ const INVOICE_CREATE_CALLERS: Record<string, string> = {
   "invoices/invoices.controller.ts#createFromOrder": "own-tx: office from-order route",
   "invoices/invoices.service.ts#createInvoiceFromOrder": "own-tx or the caller's: see below",
   "invoices/invoices.service.ts#createInvoiceFromOrderWithTenant": "own-tx: fire-and-forget path",
+  "orders/invoice-first-sale.ts#finalizeInvoiceFirstSale":
+    "own-tx: no tx argument (createInvoiceFromOrder(id)), under the invoice-first-sale session lock",
   "orders/orders.service.ts#createSale":
     "own-tx: no tx argument (createInvoiceFromOrder(id, undefined, ...))",
   "invoices/delivered-reconcile.ts#reconcileDeliveredOrdersInTx":
@@ -630,6 +632,8 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#markSent": "Order > Invoice > CreditNote",
     "invoices/invoices.service.ts#rebuildIssuedDepositMirrorOnDelivery": "Order > Invoice",
+    "invoices/correction/void-sale.ts#voidSale": "Order > Invoice", // IF-1S.5: the cancel's own lock, taken first to judge under it
+    "invoices/invoice-customer-move.ts#writeMove": "Order > Invoice", // W-1850 PR-1 / W-1854: lockInvoiceRow(tx, id, orderId) first (Order, then Invoice); an order-less invoice has no Order; the order-merge advisories and both customers' returns locks are taken before the tx body
     "invoices/invoice-draft-return.ts#revertInvoiceToDraftFlow": "Order > Invoice", // SA-1508: lockInvoiceRow first
     "invoices/invoice-order-match.ts#assertDoorReachesInvoices": "Order > Invoice", // B1659: withOrderBillingLock, then reads
     "invoices/invoice-order-match.ts#assertEditReachesInvoices": "Order > Invoice", // B1659: withOrderBillingLock, then reads
@@ -644,6 +648,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "orders/counter-sale/counter-sale-void.service.ts#voidInTx": "Order > Invoice",
     "orders/edit-overpay-judge.ts#assertEditCannotOverpay": "Order > Invoice",
     "orders/edit-overpay-judge.ts#judgeEditTail": "Order > Invoice", // B1659 C1b: withOrderBillingLock before the combined write
+    "orders/edit-overpay-judge.ts#assertNoCutBelowCredit": "Order > Invoice", // B1595: the credit floor, withOrderBillingLock first
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",
     "orders/order-cancel-impact.ts#lockOrderForCancel": "Order > Invoice",
     "orders/order-cancel-tx.ts#cancelOrderInTx": "Order > Invoice",
@@ -677,7 +682,13 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
   const KNOWN_INVERSE: Record<string, string> = {};
 
   it("the order is the one constant: Return -> Order -> Invoice -> CreditNote", () => {
-    expect([...ROW_LOCK_ORDER]).toEqual(["Return", "Order", "Invoice", "CreditNote"]);
+    expect([...ROW_LOCK_ORDER]).toEqual([
+      "Return",
+      "Order",
+      "Invoice",
+      "CreditNote",
+      "PurchaseOrder",
+    ]);
   });
 
   it("every transaction that touches two of the tables is classified, and no classification is stale", () => {

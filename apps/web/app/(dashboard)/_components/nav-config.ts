@@ -17,6 +17,7 @@ import {
   Receipt,
   RotateCcw,
   ScanSearch,
+  ScrollText,
   Settings,
   ShoppingCart,
   Truck,
@@ -114,6 +115,8 @@ export const OPERATOR_NAV: NavEntry[] = [
         icon: LayoutDashboard,
       },
       { kind: "leaf", label: "Invoices", href: "/invoices", icon: FileText },
+      // IF-5b (AZ-005): one click from the menu to a customer's statement.
+      { kind: "leaf", label: "Customer statements", href: "/statements", icon: ScrollText },
       { kind: "leaf", label: "Payments", href: "/finance/payments", icon: CreditCard },
       {
         kind: "leaf",
@@ -169,7 +172,7 @@ function classicGroup(id: NavGroup["id"]): NavGroup {
 /**
  * W-1500 (item 35): the Sales / Purchasing / Finance grouping, chosen by the stored preset (`sales-purchasing-finance`
  * or `invoice-led`). The SAME pages as OPERATOR_NAV, regrouped: Customers joins Sales, Purchasing leaves Warehouse, and
- * Invoices leads Finance. Dispatch, Reports & analytics and Settings are unchanged. `build-operator-nav.preset.test.ts`
+ * Invoices leads Finance. (`invoice-led` is derived by `invoiceLedNav()` below: Invoices and Statements sit in Sales.) Dispatch, Reports & analytics and Settings are unchanged. `build-operator-nav.preset.test.ts`
  * pins the page set equal to classic for every viewer.
  */
 export const SALES_FIRST_NAV: NavEntry[] = [
@@ -199,6 +202,7 @@ export const SALES_FIRST_NAV: NavEntry[] = [
     ...classicGroup("finance"),
     children: [
       "/invoices",
+      "/statements",
       "/finance/payments",
       "/finance/payment-requests",
       "/credit-notes",
@@ -208,6 +212,28 @@ export const SALES_FIRST_NAV: NavEntry[] = [
   classicGroup("reports"),
   classicLeaf("/settings"),
 ];
+
+/**
+ * IF-7a: the invoice-led menu is SALES_FIRST_NAV with Invoices and Statements moved from Finance into Sales, right after
+ * All Orders (Counter Sale is injected before it at build time). Derived, never hand-copied; the page set is unchanged.
+ * The leaf order is provisional pending client confirmation.
+ */
+const INVOICE_LED_LEAVES = ["/invoices", "/statements"];
+export function invoiceLedNav(): NavEntry[] {
+  return SALES_FIRST_NAV.map((e) => {
+    if (e.kind !== "group") return e;
+    if (e.id === "finance")
+      return { ...e, children: e.children.filter((c) => !INVOICE_LED_LEAVES.includes(c.href)) };
+    if (e.id !== "sales") return e;
+    const anchor = e.children.findIndex((c) => c.href === "/orders");
+    if (anchor < 0) throw new Error("SALES_FIRST_NAV Sales group has no /orders");
+    const moved = INVOICE_LED_LEAVES.map(classicLeaf);
+    return {
+      ...e,
+      children: [...e.children.slice(0, anchor + 1), ...moved, ...e.children.slice(anchor + 1)],
+    };
+  });
+}
 
 /** Customer nav — orders, invoices, returns and their own account only */
 export const CUSTOMER_NAV: NavEntry[] = [

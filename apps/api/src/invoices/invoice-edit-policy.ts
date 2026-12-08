@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import type {
   InvoiceEditAction,
@@ -12,7 +12,8 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
-import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { QTY_EPSILON, shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { holdsLiveDeliveredLine } from "../orders/delivered-line-lock";
 import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
@@ -20,6 +21,8 @@ import { configReaderOf } from "./invoice-line-grouping";
 import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
+import { isSaleEdit } from "./invoice-led";
+// discount-source: exempt (its invoice is findOne's read, which selects order.createdAt and estimate.createdAt; a manual invoice only)
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -36,12 +39,17 @@ import { roundQty } from "../common/invoiced-sales";
  *    FILED, PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
  * A DRAFT is judged by today's rule (an order's pending mirror edits on the order), unchanged.
  *
- * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on, PARTIAL and PAID are editable in place, a confirmed
+ * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on (the default; a tenant opts out with "false"), PARTIAL and PAID are editable in place, a confirmed
  * payment no longer refuses by itself, and CREDIT is judged per cited line (quantity, money and product) instead of
  * "any credit". Off, every answer is today's.
  */
 
-/** IF-2a: the tenant switch. On only for the exact string "true"; absent or anything else is off. */
+const correctIssuedLogger = new Logger("InvoiceCorrectIssued");
+
+/**
+ * IF-2a: the tenant switch. Absent or "true" is on (owner, 2026-12-05). Trimmed and lower-cased, "false" opts out, and
+ * any other stored value is off too (fail closed, one warn naming the tenant and the raw value).
+ */
 export const CORRECT_ISSUED_KEY = "invoices.correctIssued";
 
 /** Read the switch through the tenant-scoped client or the tenant transaction (never the base client). */
@@ -49,7 +57,16 @@ export async function readCorrectIssued(
   db: { systemConfig: { findFirst(args: any): Promise<{ value: string } | null> } },
   tenantId?: string | null,
 ): Promise<boolean> {
-  return (await configReaderOf(db, tenantId).get(CORRECT_ISSUED_KEY)) === "true";
+  const raw = await configReaderOf(db, tenantId).get(CORRECT_ISSUED_KEY);
+  if (raw === null) return true;
+  const value = raw.trim().toLowerCase();
+  if (value === "true") return true;
+  // Fail closed: "false" is the opt-out, and any other stored value ("0", "", "off", garbage) reads as off too.
+  if (value !== "false")
+    correctIssuedLogger.warn(
+      `invoices.correctIssued has an unrecognised value; reading it as off (tenantId=${tenantId}, value=${JSON.stringify(raw)})`,
+    );
+  return false;
 }
 
 /**
@@ -77,7 +94,10 @@ export interface InvoiceEditChange {
    * IF-2a: per STORED line id, what the save would write (a removed line is `{ qty: 0, subtotal: 0 }`). The subtotal
    * is the planner's `computeLineSubtotal` figure, rounded; `productChanged` is the matcher's flag.
    */
-  lineChanges?: Record<string, { qty: number; subtotal: number; productChanged?: boolean }>;
+  lineChanges?: Record<
+    string,
+    { qty: number; subtotal: number; productChanged?: boolean; unitChanged?: boolean }
+  >;
 }
 
 export interface InvoiceEditInputs {
@@ -91,13 +111,16 @@ export interface InvoiceEditInputs {
   orderNumber?: string | null;
   /**
    * IF-1S PR 3: the invoice is an invoice-led sale's, and the save goes through the sale translator (one order edit,
-   * `invoices/correction/`). VOID, WRITTEN_OFF and NOT_ADMIN still refuse; ORDER_LINKED does not. Only the translator sets it.
+   * `invoices/correction/`). VOID, WRITTEN_OFF and NOT_ADMIN still refuse; ORDER_LINKED does not. B1593 (R3): the sale
+   * profile judges status (with `correctIssued`), PAID, FILED and ZERO_TOTAL; set by the translator, the write seam
+   * (`SaleRevision.assertEditable`, under the lock) and the detail read (`isSaleEdit`).
    */
   saleEdit?: boolean;
   /** DRAFT only: the order's pending mirror (an order-linked DRAFT that edits on the order). */
   pendingMirror?: boolean;
-  /** Order-linked issued invoice: does an order edit provably reach it? Set by `loadInvoiceEditInputs`. */
-  orderReach?: "REACHES" | "PART";
+  /** Order-linked issued invoice: does an order edit provably reach it? REOPENED (W-1761): paid, then the order was reopened.
+   *   Set by `loadInvoiceEditInputs`. */
+  orderReach?: "REACHES" | "PART" | "REOPENED";
   /** Live (non-VOID) payment rows on the invoice, and how many of them are confirmed. */
   payments?: { live: number; confirmed: number };
   /** An open buyer payment request for the invoice's customer, by kind (they are per customer). */
@@ -110,7 +133,7 @@ export interface InvoiceEditInputs {
   filedBlocked?: boolean;
   /** Set by the consent step (commit 6): the stored total is not what the lines sum to. */
   totalNotFromLines?: boolean;
-  /** IF-2a: the tenant switch `invoices.correctIssued` (absent = off). */
+  /** IF-2a: the tenant switch `invoices.correctIssued` (absent = on). */
   correctIssued?: boolean;
   /**
    * IF-2a: per invoice line, the quantity credited plus returned (in the line's own unit, 3 places), the money credited by
@@ -150,18 +173,20 @@ export function invoiceEditDecision(
   change?: InvoiceEditChange,
 ): InvoiceEditDecision {
   if (i.status === InvoiceStatus.DRAFT) {
+    // B1536: a draft save's `lineChanges` are its cuts only (`cutsOf`); the detail read (none) is EDIT as before
+    if (Object.keys(change?.lineChanges ?? {}).length && creditRefusalOf(i, change))
+      return refuse("CREDIT", i);
     return { action: i.orderId && i.pendingMirror ? "EDIT_ORDER" : "EDIT", blocked: null };
   }
   if (i.status === InvoiceStatus.VOID) return refuse("VOID", i);
   if (i.status === InvoiceStatus.WRITTEN_OFF) return refuse("WRITTEN_OFF", i);
   if (!i.admin) return refuse("NOT_ADMIN", i, true);
 
-  if (i.orderId) {
-    // IF-1S PR 3: the sale edit goes to the order engine, which judges stock, delivered lines and FILED under its locks.
-    // It does NOT make the money refusals below (PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, CREDIT): that gap is B1593,
-    // pre-existing on the order door, and it gates the invoice-led stock switch (invoice-led.ts).
-    if (i.saleEdit) return { action: "EDIT", blocked: null };
+  // B1593 (R3): a sale edit is judged on the sale profile below, at the write seam under the lock (sale-revision.ts)
+  const sale = i.saleEdit === true;
+  if (i.orderId && !sale) {
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
+    if (i.orderReach === "REOPENED") return refuse("ORDER_REOPENED_AFTER_PAYMENT", i, true);
     return {
       action: "EDIT_ORDER",
       blocked: { reason: "ORDER_LINKED", orderId: i.orderId, orderNumber: i.orderNumber ?? null },
@@ -172,20 +197,30 @@ export function invoiceEditDecision(
 
   const money = change?.money ?? true;
   const on = i.correctIssued === true;
-  // Off: the in-place edit is for an invoice nobody has paid. On (IF-2a): PARTIAL and PAID too.
-  if (!EDITABLE_ISSUED_STATUSES.includes(i.status) && !(on && PAID_STATUSES.includes(i.status)))
+  // Off: the in-place edit is for an invoice nobody has paid. On (IF-2a): PARTIAL and PAID too. A sale's door check
+  // before the engine (`money: false`, no switch read) judges only who may; its status is judged at the write seam.
+  if (
+    (money || !sale) &&
+    !EDITABLE_ISSUED_STATUSES.includes(i.status) &&
+    !(on && PAID_STATUSES.includes(i.status))
+  )
     return refuse("PAID", i);
   if (money) {
     if (i.filedBlocked) return refuse("FILED", i);
-    if (i.openRequests?.cash) return refuse("PAYING_CASH", i);
-    if (i.openRequests?.online) return refuse("PAYING_ONLINE", i);
+    // B1593 R1: an open request is money-neutral on a sale (the settle re-allocates, the excess is account credit)
+    if (!sale && i.openRequests?.cash) return refuse("PAYING_CASH", i);
+    if (!sale && i.openRequests?.online) return refuse("PAYING_ONLINE", i);
     const live = i.payments?.live ?? 0;
     const confirmed = i.payments?.confirmed ?? 0;
-    if (live > confirmed) return refuse("PENDING_PAYMENT", i);
+    // B1593 R1: a sale's in-flight check is the overpay judge's (edit-overpay-judge.ts counts it against a cut)
+    if (!sale && live > confirmed) return refuse("PENDING_PAYMENT", i);
     if (!on && confirmed > 0) return refuse("PAID", i);
-    if (on ? creditRefuses(i, change) : i.creditAgainst) return refuse("CREDIT", i);
-    if (i.hasUnitLine) return refuse("UNIT_LINE", i);
-    if (i.totalNotFromLines) return refuse("TOTAL_NOT_FROM_LINES", i);
+    // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
+    if (!sale && (on ? creditRefusalOf(i, change) : i.creditAgainst)) return refuse("CREDIT", i);
+    // B1593: a sale's unit line is the translator's (assertCarriable) and the unit-aware order engine's
+    if (!sale && i.hasUnitLine) return refuse("UNIT_LINE", i);
+    // B1593: the restatement rebuilds a sale from its lines; a line it cannot place is ORDER_INVOICES_NEED_REVIEW
+    if (!sale && i.totalNotFromLines) return refuse("TOTAL_NOT_FROM_LINES", i);
     if (change?.newTotal !== undefined && change.newTotal <= 0) return refuse("ZERO_TOTAL", i);
   }
   return { action: "EDIT", blocked: null };
@@ -197,27 +232,49 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * IF-2a: does a money edit cut into what a credit note or a return already took? A cited line refuses when its new
  * quantity is below credited plus returned, its new subtotal is below the money credited, or its product changes
  * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
- * increases, pass. The detail read (no `lineChanges`) judges only the uncited case.
+ * increases, pass. The detail read (no `lineChanges`) judges only the uncited case. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
 
-function creditRefuses(i: InvoiceEditInputs, change?: InvoiceEditChange): boolean {
-  if (i.uncitedCredit) return true;
+export function creditRefusalOf(
+  i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
+  change?: InvoiceEditChange,
+): { lineId: string; by: "product" | "unit" | "qty" | "money" } | { uncited: true } | null {
+  if (i.uncitedCredit) return { uncited: true };
   const changes = change?.lineChanges ?? {};
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
-    if (next.productChanged) return true;
-    if (next.qty < credited.qty - QTY_EPS) return true;
+    if (next.productChanged) return { lineId, by: "product" };
+    // B1595 M2 (R-1781): a credit item's qty sits on its line's own axis, so a unit or pack change on a cited line is refused, never converted
+    if (next.unitChanged) return { lineId, by: "unit" };
+    if (next.qty < credited.qty - QTY_EPS) return { lineId, by: "qty" };
     // The credit-note headroom lets a line's credits exceed its subtotal by its drift allowance (SA-1054 A-3): same here.
     if (
       roundMoney(credited.amount) >
       roundMoney(next.subtotal) + creditDriftTol(credited.items ?? 0)
     )
-      return true;
+      return { lineId, by: "money" };
   }
-  return false;
+  return null;
+}
+
+/** B1595 (decision R2): only the lines a change lowers, drops or re-products, so an increase never meets the floor. */
+export function cutsOf(
+  stored: ReadonlyArray<{ id: string; qty?: unknown; subtotal?: unknown }>,
+  changes: NonNullable<InvoiceEditChange["lineChanges"]>,
+): NonNullable<InvoiceEditChange["lineChanges"]> {
+  const out: NonNullable<InvoiceEditChange["lineChanges"]> = {};
+  for (const s of stored) {
+    const n = changes[s.id];
+    if (!n) continue;
+    const lower =
+      n.qty < Number(s.qty ?? 0) - QTY_EPS ||
+      roundMoney(n.subtotal) < roundMoney(Number(s.subtotal ?? 0));
+    if (lower || n.productChanged || n.unitChanged) out[s.id] = n;
+  }
+  return out;
 }
 
 /** Plain server-side words for the 409 body (the clients render their own fixed copy from `reason`). */
@@ -225,6 +282,8 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
     "This invoice covers only part of its order, so changing the order won't update it. Void it and make a new one, or add a credit note.",
+  ORDER_REOPENED_AFTER_PAYMENT:
+    "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit note.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
   PAYING_CASH:
     "This customer has a cash payment waiting for your approval. Approve or reject it, then you can edit.",
@@ -271,6 +330,19 @@ type InvoiceForInputs = {
 };
 
 /**
+ * The payment counts the decision reads, from the invoice's payment rows. The invoice door and the sale seam
+ * (`SaleRevision.assertEditable`) both use this one predicate.
+ */
+export function paymentCountsOf(rows: ReadonlyArray<{ status?: unknown }>): {
+  live: number;
+  confirmed: number;
+} {
+  // scan-ok: draft-payment-not-void — existence counts on payment rows, not a money sum: a pending row blocks too.
+  const live = rows.filter((p) => p.status !== "VOID");
+  return { live: live.length, confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length };
+}
+
+/**
  * Every read the decision needs, through `db` = the tenant-scoped client or the tenant transaction (never the base
  * client). The caller has already passed the admin check. `preloaded.payments` is the lock's own read, reused so a
  * save judges the rows it holds under the lock.
@@ -286,12 +358,7 @@ export async function loadInvoiceEditInputs(
   const rows: ReadonlyArray<{ status?: unknown }> =
     preloaded?.payments ??
     (await db.invoicePayment.findMany({ where: { invoiceId: inv.id }, select: { status: true } }));
-  // scan-ok: draft-payment-not-void — existence counts on payment rows, not a money sum: a pending row blocks too.
-  const live = rows.filter((p) => p.status !== "VOID");
-  const payments = {
-    live: live.length,
-    confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length,
-  };
+  const payments = paymentCountsOf(rows);
 
   const requests: Array<{ kind: string }> = await db.buyerPaymentRequest.findMany({
     where: { customerId: inv.customerId, status: { in: ["PENDING", "SETTLING"] } },
@@ -315,15 +382,22 @@ export async function loadInvoiceEditInputs(
       })
     : 0;
 
-  let orderReach: "REACHES" | "PART" | undefined;
+  let orderReach: "REACHES" | "PART" | "REOPENED" | undefined;
   let orderNumber: string | null | undefined;
   if (inv.orderId) {
     const order = await db.order.findUnique({
+      // discount-source: exempt (reads orderNumber and deliveredAt only; no mode)
       where: { id: inv.orderId },
-      select: { orderNumber: true, deliveredAt: true },
+      select: { orderNumber: true, deliveredAt: true, status: true },
     });
     orderNumber = order?.orderNumber ?? null;
-    orderReach = await orderReachOf(db, inv.orderId, !!order?.deliveredAt, payments.live);
+    orderReach = await orderReachOf(
+      db,
+      inv.orderId,
+      !!order?.deliveredAt,
+      payments.live,
+      order?.status,
+    );
   }
 
   return {
@@ -409,6 +483,28 @@ export async function creditByLineOf(
 }
 
 /**
+ * W-1761: "this order was delivered in full, then reopened" (the Reopen Order action, DELIVERED to CONFIRMED, and a
+ * later CONFIRMED to PENDING). The reopen clears only deliveredAt and keeps the delivered stamps
+ * (delivered-stamp.ts:23-24) and writes no row of its own, so the stamp is the signal: the order is back at CONFIRMED or
+ * PENDING (a PARTIALLY_DELIVERED order is not a reopen: the office may strike off or cut its undelivered rest,
+ * delivered-line-lock.ts:18-33), at least one live line shows delivered goods (`holdsLiveDeliveredLine`), and every
+ * counted line (qty above the epsilon, not cancelled) is still delivered in full. Known gap: a stop reopen recomputes
+ * deliveredQty from the route rows, so that order reads PART as before.
+ */
+export function wasReopenedAfterDelivery(
+  orderStatus: string | undefined,
+  lines: ReadonlyArray<{ qty?: unknown; deliveredQty?: unknown; status?: unknown }>,
+): boolean {
+  if (orderStatus !== "CONFIRMED" && orderStatus !== "PENDING") return false;
+  const counted = lines.filter((l) => l.status !== "CANCELLED" && Number(l.qty ?? 0) > QTY_EPSILON);
+  return (
+    counted.length > 0 &&
+    holdsLiveDeliveredLine(lines) &&
+    counted.every((l) => Number(l.deliveredQty ?? 0) >= Number(l.qty ?? 0) - QTY_EPSILON)
+  );
+}
+
+/**
  * SA-1508 section 6: an order edit provably reaches this invoice when, after delivery, the partition of the order's
  * lines to its invoices is clean and the order is fully invoiced (the R1 in-place restatement); before delivery, when
  * the invoice carries no live payment row (the B1372 revert set and the deposit lockstep). Otherwise it does not.
@@ -418,8 +514,18 @@ async function orderReachOf(
   orderId: string,
   delivered: boolean,
   livePayments: number,
-): Promise<"REACHES" | "PART"> {
-  if (!delivered) return livePayments === 0 ? "REACHES" : "PART";
+  orderStatus?: string,
+): Promise<"REACHES" | "PART" | "REOPENED"> {
+  if (!delivered) {
+    if (livePayments === 0) return "REACHES";
+    const lines: Array<{ qty: unknown; deliveredQty: unknown; status?: unknown }> =
+      await db.orderItem.findMany({
+        where: { orderId },
+        select: { qty: true, deliveredQty: true, status: true },
+      });
+    const reopened = wasReopenedAfterDelivery(orderStatus, lines);
+    return reopened ? "REOPENED" : "PART";
+  }
   const plan = await loadResyncInputs(db, orderId);
   return plan && !shouldSkipInPlaceResync(plan.order.lineItems) ? "REACHES" : "PART";
 }
@@ -459,16 +565,18 @@ export async function invoiceStaffDetailFields(
     admin && inv.status !== InvoiceStatus.DRAFT
       ? await loadInvoiceEditInputs(prisma.forTenant(), inv)
       : {};
+  // B1593 (P2): the translator's own test, so a sale invoice's Edit button answers what its PATCH answers (no lock)
+  const saleEdit = admin && (await isSaleEdit(featureConfig, prisma.getTenantId(), inv));
   // IF-2a: the switch, so the Edit button agrees with the save (which re-reads it under the lock); read only where it
-  // can change the decision, and the per-line credit only when there is credit to judge.
+  // can change the decision, and the per-line credit only when there is credit to judge (a sale's is the engine's).
   const correctIssued =
     admin &&
     inv.status !== InvoiceStatus.DRAFT &&
-    !inv.orderId &&
+    (!inv.orderId || saleEdit) &&
     correctIssuedMatters(inv.status, read) &&
     (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId()));
   const perLine =
-    correctIssued && read.creditAgainst
+    correctIssued && read.creditAgainst && !saleEdit
       ? await creditByLineOf(
           prisma.forTenant(),
           inv.id,
@@ -489,6 +597,7 @@ export async function invoiceStaffDetailFields(
     ...read,
     ...perLine,
     correctIssued,
+    saleEdit,
   });
   // A3-M1: the rate the screen shows and sends on a stored-rate-0 goods line; the lock reads the same value.
   const rate =
@@ -505,8 +614,28 @@ export async function invoiceStaffDetailFields(
           )?.isTaxExempt,
         )
       : null;
+  // IF-2.13: the switch itself, so the web can open the issued editor only where the save agrees.
+  const issuedEditOn =
+    inv.status !== InvoiceStatus.DRAFT &&
+    !!prisma.getTenantId() &&
+    (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
+  // IF-1S.5 PR 5b: the void sale's own acceptance (`voidSaleAccepts`, the very code the route runs before any lock), so the
+  // menu item shows where the route would take the invoice. Not admin-gated here: the route is FINANCE's. Loaded lazily:
+  // void-sale.ts imports InvoicesService, which imports this file. A tenant that is not invoice-led reads nothing.
+  const tenantId = prisma.getTenantId();
+  const voidSaleOffered =
+    !!tenantId &&
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: a top-level import is a load cycle
+    (require("./correction/void-sale") as typeof import("./correction/void-sale")).voidSaleAccepts(
+      featureConfig,
+      tenantId,
+      prisma.forTenant(),
+      inv,
+    );
   return {
     ...send,
+    issuedEditOn,
+    voidSaleOffered: await voidSaleOffered,
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,

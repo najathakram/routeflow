@@ -40,6 +40,7 @@ import {
   isEditableSaleGroup,
 } from "../invoices/correction/sibling-group";
 import {
+  SaleEditDryRun,
   saleRevisionOf,
   saleRowsByProduct,
   stockLinesOf,
@@ -124,12 +125,17 @@ export interface DeliveredLineEdit {
     held: DeliveredModeInput["held"],
     items: T[] | undefined,
   ): T[] | undefined;
-  /** The two judge inputs (B4/B6): see `judgeEditTail`. Call after `assertLocked`. */
+  /** The judge inputs (B4/B6, B1593 `sale`): see `judgeEditTail`. Call after `assertLocked`. */
   judgeFlags(
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
-  ): { routedByHeldLines: boolean; hasCorrectEntry: boolean; markRestated: () => void };
+  ): {
+    routedByHeldLines: boolean;
+    hasCorrectEntry: boolean;
+    sale: boolean;
+    markRestated: () => void;
+  };
   applyCorrections(
     tx: any,
     modes: DeliveredModes,
@@ -260,6 +266,21 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
     async restateInvoices(tx, corrected) {
+      // IF-1S.4 PR 4a: a preview stops here, whatever the restatement did: it reads the figures and throws, so the tx rolls back
+      const dryRunStop = async (db: any): Promise<void> => {
+        if (!i.sale?.dryRun) return;
+        const inv = await db.invoice.findUnique({
+          where: { id: i.sale.invoiceId },
+          select: { status: true, subtotal: true, taxAmount: true, total: true },
+        });
+        throw new SaleEditDryRun({
+          status: String(inv?.status ?? ""),
+          subtotal: roundMoney(Number(inv?.subtotal ?? 0)),
+          tax: roundMoney(Number(inv?.taxAmount ?? 0)),
+          total: roundMoney(Number(inv?.total ?? 0)),
+          stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
+        });
+      };
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
@@ -282,7 +303,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         },
         orderBy: { id: "asc" },
       });
-      if (live.length === 0) return; // nothing bills these pieces: nothing to restate
+      // B1593: a sale whose invoice was voided since the translator's read is stale (409 INVOICE_STALE), never a 200
+      if (live.length === 0 && i.sale) await saleRevisionOf(i.sale, [], tenantId).assertCurrent(tx);
+      if (live.length === 0) return dryRunStop(tx); // nothing bills these pieces: nothing to restate
       if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
       if (i.sale) assertNoWrittenOffSibling(live); // PR 8 (plan-w1504): re-judged under the lock
       if (i.sale) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
@@ -293,7 +316,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
         });
       const sale = i.sale // IF-1S PR 3: the stock lines are this attempt's SALE rows (every writer holds the Order lock)
-        ? saleRevisionOf(i.sale, stockLinesOf(saleBefore!, await saleRowsByProduct(tx, i.order.id)))
+        ? saleRevisionOf(
+            i.sale,
+            stockLinesOf(saleBefore!, await saleRowsByProduct(tx, i.order.id)),
+            tenantId,
+          )
         : undefined;
       const rebuilt = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
         i.order.id,
@@ -304,6 +331,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) throw needReview(); // an unclean partition: the invoice cannot be restated
       restated = true;
+      await dryRunStop(tx);
     },
     flushAfterCommit() {
       after.flush();
@@ -341,6 +369,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return {
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
+        sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },

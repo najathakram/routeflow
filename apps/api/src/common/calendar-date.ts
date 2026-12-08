@@ -317,12 +317,23 @@ export function collectedDayOf(value: Date, zone: string | null | undefined): st
  * Same count as web's `daysPastDue` (apps/web/lib/days-past-due.ts).
  */
 export function daysLateOn(tenantDay: string, dueDate: Date | string | null | undefined): number {
+  const diff = signedDaysAfter(tenantDay, dueDate);
+  return diff !== null && diff > 0 ? diff : 0;
+}
+
+/**
+ * Signed whole calendar days from `dueDate` to `tenantDay` (both calendar days): 3 days before = -3, the day = 0, 7 days
+ * after = 7. Null when there is no due date. `daysLateOn` is this, clamped at 0.
+ */
+export function signedDaysAfter(
+  tenantDay: string,
+  dueDate: Date | string | null | undefined,
+): number | null {
   const due = calendarDateFromIso(dueDate);
-  if (!due) return 0;
-  const diff = Math.round(
+  if (!due) return null;
+  return Math.round(
     (Date.parse(`${tenantDay}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000,
   );
-  return diff > 0 ? diff : 0;
 }
 
 /**

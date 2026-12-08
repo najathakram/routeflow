@@ -397,6 +397,53 @@ describe("billingStatusOf: SA-1146 state table (admin)", () => {
   });
 });
 
+/** W-1812: the stale payment-notice link prints "all paid up" ONLY on this server verdict, so `paid_up` must be false here. */
+describe("billingStatusOf: paid_up is never the answer while money is owed (W-1812)", () => {
+  const NEXT = { nextCharge: { amount: 49.5, date: "2026-12-01T03:00:00.000Z" } };
+  it.each([
+    [
+      "an open RouteFlow invoice on a manual tenant (a stored customer reads current, no Stripe subscription)",
+      input({ nextCharge: null }),
+      "none",
+    ],
+    [
+      "a past-due invoice (dunning marker, Stripe overdue)",
+      input({ ...IN_DUNNING, ...NEXT }),
+      "failed",
+    ],
+    [
+      "a payment still processing",
+      input({ billingState: "processing", paymentProcessing: true, ...NEXT }),
+      "processing",
+    ],
+    [
+      "a trial that has ended (still TRIAL past its end)",
+      input({ status: "TRIAL", trialEndsAt: inDays(-1), ...NEXT }),
+      "trial_ended",
+    ],
+    [
+      "a self-cancelled trial (locked, trial_cancelled)",
+      input({ status: "READ_ONLY", readOnlyReason: "trial_cancelled", ...NEXT }),
+      "trial_ended",
+    ],
+    [
+      "a cancelled, read-only workspace",
+      input({ status: "READ_ONLY", readOnlyReason: "subscription_cancelled", ...NEXT }),
+      "none",
+    ],
+    [
+      "an active business with no card that may pay itself",
+      input({
+        paymentMethodSummary: null,
+        selfPay: { eligible: true, reason: "active_no_card" } as never,
+      }),
+      "due",
+    ],
+  ])("%s", (_n, i, want) => {
+    expect(billingStatusOf(i).state).toBe(want);
+  });
+});
+
 describe("BillingStatusAction: the kind union is exactly the SA-1146 B-5 shape", () => {
   // Type-level: a later kind makes the `never` assignment fail to compile here, not in the web's switch.
   const label = (a: BillingStatusAction): string => {

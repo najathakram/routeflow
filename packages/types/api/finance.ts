@@ -78,6 +78,8 @@ export interface SendInvoiceEmailResult {
   sentTo: string;
   /** W-1443: the staff address that got a private copy; set ONLY when that copy was delivered. */
   copiedTo?: string;
+  /** IF-8b: the business CC addresses this email was sent to copy (the send asked for them; each has its own delivery row). */
+  ccTo?: string[];
   /**
    * Non-blocking warning: the tenant's own SMTP failed but Resend (RouteFlow's
    * platform mail service) rescued the send, so `success` is still true. Set by
@@ -114,6 +116,10 @@ export interface StandalonePaymentDto<TMethod = string> {
   settledAt?: string | null;
   bankCharges?: number;
   reference?: string;
+  /** W-1474 R4w: a CHECK's details (the server stores them only for CHECK). */
+  checkNumber?: string;
+  bankName?: string;
+  checkDate?: string;
   notes?: string;
   /** DRAFT records the rows without touching invoice statuses. */
   status?: "DRAFT" | "PAID";
@@ -213,6 +219,8 @@ export interface RecurringInvoice {
    * starting with `RUN_SEND_FAILED_PREFIX` (the invoice exists as a draft; only its auto-send email failed).
    */
   lastError?: string | null;
+  /** B351: the template's products that are archived NOW (read time, staff-only; never what a past run billed). */
+  archivedProducts?: { id: string; name: string }[];
   items: RecurringInvoiceItem[];
   createdAt: string;
 }

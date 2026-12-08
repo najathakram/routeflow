@@ -22,7 +22,7 @@ import {
 } from "@routeflow/pricing";
 import { ESTIMATE_MOVES, canMoveEstimate, type EstimateAction } from "./estimate-moves";
 import { loadMsrpMap } from "../common/msrp";
-import { discountModeOf, newDocumentDiscountMode } from "../common/discount-tax-mode";
+import { discountModeOf, stampDiscountMode } from "../common/discount-tax-mode";
 import { configuredTaxRateFraction } from "../common/tax-rate";
 import { assertNsfLinesUntaxed } from "../invoices/nsf-line-tax-guard";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -174,15 +174,17 @@ export class EstimatesService {
   }
 
   async create(dto: CreateEstimateDto, actor: JwtPayload) {
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const issueDate = parseIssueDate(dto.issueDate);
     const priced = await this.priceEstimate(dto.customerId, dto.items ?? [], actor, [], {
       discount: Number((dto as any).discount ?? 0),
-      discountBase: newDocumentDiscountMode(), // SA-1141 R3: a new quote is stamped now
+      discountBase: discountStamp.discountMode, // SA-1141 R3: a new quote is stamped now
     });
 
     try {
       return await this.prisma.forTenant().estimate.create({
         data: {
+          createdAt: discountStamp.createdAt, // W-989
           estimateNumber: await this.nextEstNumber(),
           customerId: dto.customerId,
           status: "DRAFT",

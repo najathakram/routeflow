@@ -60,11 +60,15 @@ export type OrderToCollectField = { toCollect?: ToCollectState };
 
 export interface CustomerPriceHistory {
   [productId: string]: {
-    /** The newest remembered line's price, what "Last:" shows. The api and web never price from it. Old native pre-fills from it, on a Retail-tier line only. */
+    /** The newest remembered line's price, what "Last:" shows. Order create prices from it (a prior discount, and the sticky upsell below); old native pre-fills from it, on a Retail-tier line only. */
     lastPrice: number;
     /** SA-1072: that same line's price when staff chose it (MANUAL), else null. The only value that sticks. */
     stickyPrice: number | null;
     listPriceAtTime: number;
+    /** W-1870: the tenant-zone day (YYYY-MM-DD) of the same winning row as `lastPrice`; null when it has no usable date. Never an empty string. Absent from an older server. */
+    lastDay?: string | null;
+    /** W-1870: that row's pack snapshot (`unitsPerBox`), so a pack line starts only from a price paid for the same pack; null for a pre-snapshot or loose row. */
+    lastUnitsPerBox?: number | null;
   };
 }
 
@@ -163,17 +167,23 @@ export interface PackingSlipsRequest {
 }
 
 /**
- * IF-6a: is the "Packing slip" button shown? Admins always; an OPERATOR only while holding ORDERS or
- * DISPATCH (the same groups `POST /orders/packing-slips` requires). Everyone else, and a read that is
- * still pending, gets no button (hidden, not disabled). Shared by web and mobile.
+ * IF-6a / IF-6b: is the "Packing slip" button shown? Admins always; an OPERATOR for the document they can open.
+ * An ORDER's slip: ORDERS or DISPATCH. An INVOICE's slip (`doc: "invoice"`): also FINANCE, since billing staff open
+ * invoices (box 6 = A). The default is the order rule, so a caller that passes no document keeps today's answer.
+ * Everyone else, and a read that is still pending, gets no button (hidden, not disabled). Shared by web and mobile.
  */
 export function mayPrintPackingSlip(
   perms: { role: string; groups: readonly string[] } | null | undefined,
+  doc: "order" | "invoice" = "order",
 ): boolean {
   if (!perms) return false;
   if (perms.role === "TENANT_ADMIN" || perms.role === "SUPER_ADMIN") return true;
   if (perms.role !== "OPERATOR") return false;
-  return perms.groups.includes("ORDERS") || perms.groups.includes("DISPATCH");
+  return (
+    perms.groups.includes("ORDERS") ||
+    perms.groups.includes("DISPATCH") ||
+    (doc === "invoice" && perms.groups.includes("FINANCE"))
+  );
 }
 
 export interface PackingSlipsResult {

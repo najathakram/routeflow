@@ -109,7 +109,7 @@ describe("statementSections, STATUS grouping (R6)", () => {
     });
   });
 
-  it("B5: a delivered draft sits in Unpaid (even part-paid after a reopen), and is never overdue", () => {
+  it("B5: a delivered draft sits in Not sent yet (even part-paid after a reopen), never Unpaid, never overdue, and still in totalDue", () => {
     const s = statementSections(
       [
         row({
@@ -126,7 +126,8 @@ describe("statementSections, STATUS grouping (R6)", () => {
       { kind: "OPEN" },
     );
     expect(s.sections.map((x) => [x.key, x.rows.map((r) => r.invoiceId)])).toEqual([
-      ["unpaid", ["draft", "late"]],
+      ["unpaid", ["late"]],
+      ["not_sent", ["draft"]],
     ]);
     expect(s.totalDue).toBe(80);
     expect(s.overdue).toBe(60);

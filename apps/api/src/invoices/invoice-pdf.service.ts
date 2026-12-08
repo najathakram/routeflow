@@ -1,5 +1,8 @@
 import React from "react";
+import { overdueCutoff, tenantTodayDay } from "../common/calendar-date";
+import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { readInvoiceLayout } from "./invoice-layout";
+import { howToPayApplies, howToPayRows } from "../system-config/how-to-pay";
 import {
   accountBlockRows,
   readInvoiceAccountBalance,
@@ -15,6 +18,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InvoicePdfTemplate } from "./invoice-pdf-template";
+import { planPdfSections } from "./invoice-pdf-sections";
 import type { InvoicePdfVariant } from "./invoice-pdf-variant";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { invoiceBarcodeSource, invoiceItemCode } from "./invoice-item-code";
@@ -264,10 +268,42 @@ export class InvoicePdfService {
     // the PDF payload so a customer-facing document respects it too.
     const { hideOriginalPrice } = layout;
     // Owner ruling 2026-11-04: the Per piece column's switch, read once per render. Absent = shown; only "true" hides.
-    const { hidePerPiece, hideAmountPaid, hideBalanceDue } = layout; // R6a: the Paid / Balance Due lines
+    const {
+      hidePerPiece,
+      hideAmountPaid,
+      hideBalanceDue,
+      hideSectionSubtotals,
+      showCategorySummary,
+    } = layout; // R6a: the Paid / Balance Due lines; W-1485: the section subtotal rows
+    // W-1486: the How to pay rows print only when the switch is on AND the invoice still asks for payment (howToPayApplies).
+    const howToPay =
+      layout.showPaymentInstructions && howToPayApplies(inv)
+        ? howToPayRows(await this.systemConfig.getRemittanceConfig())
+        : [];
+
+    // W-1485 guard: the template plans the same sections; the service only logs, once, when the totals are held back.
+    const sectionPlan = planPdfSections(
+      itemsWithDisplay as any[],
+      (inv as { lineGrouping?: string | null }).lineGrouping,
+      inv.subtotal,
+    );
+    if (sectionPlan && !sectionPlan.totalsPrinted) {
+      this.logger.warn(
+        `Invoice ${invoiceId}: section totals do not add up to the stored subtotal; the PDF prints section headings only`,
+      );
+    }
+
+    // W-1470 PR-B: the badge's two facts are the server's own (the one classifier, the tenant's zone), as the detail read.
+    const { balanceDue, isOverdue } = classifyInvoiceBalance(
+      inv,
+      overdueCutoff(renderedAt, tenantZone),
+    );
 
     const invWithBarcodes = {
       ...inv,
+      balanceDue,
+      isOverdue,
+      tenantDay: tenantTodayDay(tenantZone, renderedAt),
       items: itemsWithDisplay,
       ...(qrDataUri ? { qrDataUri } : {}),
       tenant: tenantInfo,
@@ -280,8 +316,13 @@ export class InvoicePdfService {
       advanceApplied,
       hideOriginalPrice,
       hidePerPiece,
+      hideSectionSubtotals, // W-1485 PR2c
+      showCategorySummary, // W-1367 PR-3
       hideAmountPaid,
       hideBalanceDue,
+      hideDueTerms: layout.hideDueTerms, // W-1486
+      footerText: layout.footerText,
+      ...(howToPay.length > 0 ? { howToPay } : {}),
       ...(accountRows.length > 0 ? { accountRows } : {}), // SA-1197 T18: absent when nothing prints
     };
 

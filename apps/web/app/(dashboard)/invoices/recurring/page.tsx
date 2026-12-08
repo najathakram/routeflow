@@ -184,6 +184,13 @@ export default function RecurringInvoicesPage() {
                     </span>
                   </div>
                 )}
+                {/* B351: staff-only, computed at read time (the products archived now), never "what this run billed". */}
+                {ri.archivedProducts && ri.archivedProducts.length > 0 && (
+                  <p className="text-warning">
+                    Archived products on this template:{" "}
+                    {ri.archivedProducts.map((p) => p.name).join(", ")}
+                  </p>
+                )}
               </div>
 
               {ri.lastRunStatus === "FAILED" && ri.lastError && (

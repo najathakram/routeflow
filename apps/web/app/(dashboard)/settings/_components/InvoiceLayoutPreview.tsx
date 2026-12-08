@@ -13,6 +13,10 @@ export interface InvoiceLayoutFlags {
   hideAmountPaid?: boolean;
   hideBalanceDue?: boolean;
   showAccountBalance?: boolean;
+  accountBalanceMode?: "owed" | "account";
+  hideDueTerms?: boolean; // W-1486
+  showPaymentInstructions?: boolean; // W-1486
+  footerText?: string; // W-1486
 }
 
 const BARS = [2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 3, 2, 1];
@@ -27,6 +31,8 @@ const TOTALS = [
 // SA-1197: a fixed sample of the account block (the real one is the server's figures, never added on a screen).
 const SAMPLE_OTHERS = "$30.00";
 const SAMPLE_OPEN = "$55.00";
+const SAMPLE_CREDIT = "$20.00";
+const SAMPLE_AFTER_CREDIT = "$35.00";
 // SA-1209 D3: a fixed sample instant, printed by the same formatter as the real block, in the business's zone
 // (America/Chicago only until /settings has answered).
 const SAMPLE_INSTANT = "2026-11-21T22:46:00.000Z";
@@ -102,6 +108,11 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
             ) : null}
           </div>
         </div>
+        {layout.hideDueTerms ? null : (
+          <p data-testid="preview-due-terms" className="text-xs text-navy/70">
+            Due Date: Dec 21, 2026 · Terms: Net 30
+          </p>
+        )}
         <dl data-testid="preview-totals" className="space-y-1">
           {TOTALS.filter(
             ([label]) =>
@@ -133,6 +144,12 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
                     [INVOICE_ACCOUNT_LABELS.others, SAMPLE_OTHERS],
                     [INVOICE_ACCOUNT_LABELS.thisInvoice, SAMPLE_BALANCE],
                     [INVOICE_ACCOUNT_LABELS.openBalance, SAMPLE_OPEN],
+                    ...(layout.accountBalanceMode === "account"
+                      ? [
+                          [INVOICE_ACCOUNT_LABELS.creditAvailable, SAMPLE_CREDIT],
+                          [INVOICE_ACCOUNT_LABELS.afterCredit, SAMPLE_AFTER_CREDIT],
+                        ]
+                      : []),
                   ]
               ).map(([label, amount]) => (
                 <div key={label} className="flex justify-between">
@@ -142,6 +159,16 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
               ))}
             </dl>
           </div>
+        ) : null}
+        {layout.showPaymentInstructions ? (
+          <p data-testid="preview-how-to-pay" className="text-xs font-semibold">
+            How to pay (your payment details print here)
+          </p>
+        ) : null}
+        {layout.footerText?.trim() ? (
+          <p data-testid="preview-footer-text" className="whitespace-pre-line text-xs text-navy/70">
+            {layout.footerText.trim()}
+          </p>
         ) : null}
       </div>
       <p className="mt-2 text-xs text-navy/70">

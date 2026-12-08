@@ -197,6 +197,11 @@ const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
 
   // SA-1304 PR-2: BillingCycle, an EXISTING enum (no count change) whose union was hand-typed in four client files.
   ["BILLING_CYCLE_VALUES", "BillingCycle"],
+
+  // SA-1313 / SA-1313 A1 (group N collections tables, migration 20261206000100_collections_tables): three brand-new enums.
+  ["COLLECTION_ENTRY_KIND_VALUES", "CollectionEntryKind"],
+  ["COLLECTION_OUTCOME_VALUES", "CollectionOutcome"],
+  ["CONTACT_CHANNEL_VALUES", "ContactChannel"],
 ];
 
 describe("enum parity: packages/types/api/enums.ts vs @prisma/client", () => {

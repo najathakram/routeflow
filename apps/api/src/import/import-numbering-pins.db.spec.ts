@@ -161,8 +161,8 @@ describeDb("B268 import-fallback numbering — green regression pins (T3b)", () 
     await seedCustomer(tenantA.id, "B268 Sourced Co");
 
     const csvFirst =
-      "Invoice ID,Invoice Number,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "Z-200,INV-08841,B268 Sourced Co,25,Open,25\n";
+      "Invoice ID,Invoice Number,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "Z-200,INV-08841,B268 Sourced Co,2026-09-15,25,Open,25\n";
     const first = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(csvFirst), "user-1"),
     );
@@ -177,8 +177,8 @@ describeDb("B268 import-fallback numbering — green regression pins (T3b)", () 
     // branch must find the row by its ORIGINAL, verbatim number and repair the drift, never mint
     // a fresh reserveNext() number for it.
     const csvRepaired =
-      "Invoice ID,Invoice Number,Customer Name,Total,Invoice Status,Balance Due\n" +
-      "Z-200,INV-08841,B268 Sourced Co,25,Paid,0\n";
+      "Invoice ID,Invoice Number,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
+      "Z-200,INV-08841,B268 Sourced Co,2026-09-15,25,Paid,0\n";
     const second = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(csvRepaired), "user-1"),
     );

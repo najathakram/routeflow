@@ -7,6 +7,7 @@ import { planOpeningPost, type OpeningPlan, type OpeningPlanItem } from "./openi
  */
 const item = (over: Partial<OpeningPlanItem>): OpeningPlanItem => ({
   marker: "QUICKBOOKS:untyped+:INV-1",
+  markers: [over.marker ?? "QUICKBOOKS:untyped+:INV-1"],
   kind: "INVOICE",
   sourceNumber: "INV-1",
   docDate: "2026-10-01",
@@ -85,6 +86,9 @@ describe("REG-IF3B PR6 dry run", () => {
     );
     expect(one({ code: "AMOUNT_TOO_LARGE", amountCents: 10000000000 })).toBe(
       "Acme Foods: An item of $100,000,000.00 is larger than one invoice or credit can hold. Split it in your file, then upload again.",
+    );
+    expect(one({ code: "NEGATIVE_AMOUNT", amountCents: -500 })).toBe(
+      "Acme Foods: An item has a negative balance of -$5.00. Fix the sign in your file, then upload again.",
     );
     expect(one({ code: "HAS_ERROR_ITEM" })).toBe(
       "Acme Foods: An item for this customer has an error in the file. Fix the file, then upload again.",

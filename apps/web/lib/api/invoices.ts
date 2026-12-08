@@ -1,4 +1,5 @@
 import type {
+  ChangeInvoiceCustomerRequest,
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
@@ -21,7 +22,13 @@ import {
   type DiscountTaxBaseValue,
 } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { FulfillPath } from "@routeflow/types";
+import type {
+  AcceptLineTotal,
+  ShippedLineAnswerValue,
+  InvoiceEditAction,
+  InvoiceEditBlocked,
+  FulfillPath,
+} from "@routeflow/types";
 import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -44,8 +51,10 @@ import type {
   SetCheckStatusDto,
   StandalonePaymentDto,
   UpdateInvoiceItem,
+  VoidSaleRequest,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import { keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
@@ -66,6 +75,7 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
     qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", invoiceId) }); // W-1504 R16: History shows the write
   }
   qc.invalidateQueries({ queryKey: ["orders"] });
+  qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -213,6 +223,13 @@ export interface Invoice {
   /** #2088: the tracked email state ("emailed, modified since" ...) and the pre-delivery lock; staff reads only. */
   sendState?: InvoiceSendState;
   sendLocked?: InvoiceSendLock | null;
+  /** IF-2.13: the server's edit decision for the viewing staff user (never derived here), the switch, and the money-edit count. */
+  editAction?: InvoiceEditAction | null;
+  editBlocked?: InvoiceEditBlocked | null;
+  issuedEditOn?: boolean;
+  /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
+  voidSaleOffered?: boolean;
+  revisionCount?: number;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. Never computed from a client clock. */
   discountTaxBase?: DiscountTaxBaseValue;
   customerId: string;
@@ -256,6 +273,8 @@ export interface Invoice {
   hideOriginalPrice?: boolean;
   /** The business's "Show price per piece on invoices" switch: true = the Per piece column is off (owner ruling 2026-11-04). */
   hidePerPiece?: boolean;
+  /** W-1367 PR-3: the business's "Show a summary by category" switch (off by default): the page prints the summary only when true. */
+  showCategorySummary?: boolean;
   pdfUrl?: string;
   writeOffReason?: string;
   writtenOffAt?: string;
@@ -455,8 +474,9 @@ export interface CreateInvoiceDto extends RestrictionAck {
    */
   paymentTermsLabel?: string;
   /** Deliberately minimal deposit schedule (Tier 1): percent of the total due
-   *  by `depositDueDate`. The dollar amount is always derived server-side. */
-  depositPercent?: number;
+   *  by `depositDueDate`. The dollar amount is always derived server-side.
+   *  C-3: absent = the server applies the default deposit; null = staff cleared it. */
+  depositPercent?: number | null;
   depositDueDate?: string;
 }
 
@@ -511,11 +531,36 @@ export function useUpdateInvoice() {
         items?: UpdateInvoiceItem[];
         /** H4: the invoice's `updatedAt` when the editor opened it; behind the server's it is 409 INVOICE_STALE. */
         expectedUpdatedAt?: string;
+        /** IF-2.13: the server's own figures echoed from a 409 TOTAL_NOT_FROM_LINES, once the user agrees to save at them. */
+        acceptLineTotal?: AcceptLineTotal;
+        /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
+        revisionReason?: string;
+        /** IF-1S.4 PR 4b: on an invoice-led sale, what happened to each shipped line the edit cuts (the DTO's enum). */
+        shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
+    meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
+    },
+  });
+}
+
+/**
+ * W-1850: bill a DRAFT invoice to another customer. The dialog words every refusal itself (the 409 body carries
+ * `reason`, `message` and `nextStep`), so the global error toast stays off.
+ */
+export function useChangeInvoiceCustomer() {
+  const qc = useQueryClient();
+  return useMutation<Invoice, Error, { id: string } & ChangeInvoiceCustomerRequest>({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      invalidateInvoiceMoney(qc, id);
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["orders"] }); // a New-sale move changes the order's customer too (W-1854)
     },
   });
 }
@@ -604,11 +649,18 @@ export function useSendInvoiceEmail(options?: LocalErrorToastOption) {
   return useMutation<
     SendInvoiceEmailResult,
     Error,
-    { id: string; email?: string; variant?: InvoicePdfVariant }
+    { id: string; email?: string; variant?: InvoicePdfVariant; ccRemove?: string[] }
   >({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: ({ id, email, variant }) =>
-      apiClient.post(`/invoices/${id}/send-email`, { email, variant }).then((r) => r.data),
+    mutationFn: ({ id, email, variant, ccRemove }) =>
+      apiClient
+        .post(`/invoices/${id}/send-email`, {
+          email,
+          variant,
+          // IF-8b: the CC addresses staff dropped in the send dialog, for this one send
+          ...(ccRemove?.length ? { ccRemove } : {}),
+        })
+        .then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
@@ -634,6 +686,28 @@ export function useVoidInvoice(options?: { localErrorToast?: boolean }) {
       // "Split into invoice…" button should reappear immediately.
       invalidateInvoiceMoney(qc, id);
     },
+  });
+}
+
+/**
+ * IF-1S.5 PR 5b: "Void sale" (POST /invoices/:id/void-sale): cancels the order and voids its one invoice in one step. The
+ * server names the shipped lines it needs answered (409 INVOICE_VOID_SALE_ANSWER_MISSING), so the screen decides nothing.
+ * One Idempotency-Key per attempt (reused while the body is unchanged or the outcome unknown); the page words the failure.
+ */
+export function useVoidSale() {
+  const qc = useQueryClient();
+  const [keys] = useState(createAttemptKeyHolder);
+  return useMutation<Invoice, Error, VoidSaleRequest & { id: string }>({
+    meta: { localErrorToast: true },
+    mutationFn: (v) => {
+      const { id, ...body } = v;
+      return withAttemptKey(keys, v, (key) =>
+        apiClient
+          .post(`/invoices/${id}/void-sale`, body, { headers: { "Idempotency-Key": key } })
+          .then((r) => r.data),
+      );
+    },
+    onSuccess: (_, v) => invalidateInvoiceMoney(qc, v.id),
   });
 }
 
@@ -742,6 +816,10 @@ export interface RecordInvoicePaymentDto {
   bankCharges?: number;
   status?: "DRAFT" | "PAID";
   reference?: string;
+  /** W-1474 R4w: a CHECK's details (the server stores them only for CHECK). */
+  checkNumber?: string;
+  bankName?: string;
+  checkDate?: string;
   notes?: string;
   /** SA-824: the dialog's Idempotency-Key holder (never sent in the body). */
   submitKey?: PaymentKeyHolder;
@@ -790,8 +868,9 @@ export function useUpdateInvoicePayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}`, data).then((r) => r.data),
     // W-718: the invoice page also answers a duplicate-reference refusal itself ("Record anyway").
     meta: { localErrorToast: isRecordPaymentLocalRefusal },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -893,9 +972,10 @@ export function useVoidPayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}/void`).then((r) => r.data),
     // Row 348: both void surfaces toast a closed-day refusal themselves; the global toast stays quiet for it.
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -913,9 +993,10 @@ export function useSetCheckStatus() {
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)
         .then((r) => r.data),
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }

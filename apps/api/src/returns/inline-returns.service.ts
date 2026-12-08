@@ -1335,6 +1335,7 @@ export class InlineReturnsService {
       },
       creditNoteNumber,
       tenantId,
+      [{ type: "Return", id: fresh.id }], // W-1504 PR-3b
     );
 
     // N-1 guarded link: under the row lock the caller already holds this can only ever match
