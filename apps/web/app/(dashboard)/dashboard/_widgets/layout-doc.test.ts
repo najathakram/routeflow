@@ -74,3 +74,50 @@ describe("id list parity", () => {
     expect(DASHBOARD_WIDGETS.map((w) => w.id)).toEqual(ALL);
   });
 });
+
+describe("W-1497 B1 role defaults and the merge rule", () => {
+  const STAFF = [
+    "stat-cards",
+    "pipeline",
+    "ar-aging",
+    "overdue-invoices",
+    "urgent-orders",
+    "route-runs",
+    "driver-status",
+    "low-stock",
+    "recent-orders",
+  ];
+  it("a widget added to the role default appears after its nearest kept predecessor for a personalised doc", () => {
+    const doc = resolveLayoutDoc(
+      { version: 2, widgets: ["stat-cards", "low-stock", "ar-aging"], hidden: [] },
+      defaultLayoutFor("builtin:OPERATOR"),
+    );
+    expect(doc.widgets).toEqual([
+      "stat-cards",
+      "pipeline",
+      "low-stock",
+      "recent-orders",
+      "ar-aging",
+      "overdue-invoices",
+      "urgent-orders",
+      "route-runs",
+      "driver-status",
+    ]);
+  });
+  it("a hidden default id stays hidden", () => {
+    const doc = resolveLayoutDoc(
+      { version: 1, widgets: ["low-stock"], hidden: ["pipeline"] },
+      defaultLayoutFor("builtin:OPERATOR"),
+    );
+    expect(doc.widgets).not.toContain("pipeline");
+    expect(doc.hidden).toEqual(["pipeline"]);
+    expect(doc.widgets[0]).toBe("low-stock");
+  });
+  it("a custom StaffRole id gets the staff default", () => {
+    expect(defaultLayoutFor("some-staff-role-id").widgets).toEqual(STAFF);
+  });
+  it("CUSTOMER and DRIVER defaults are today's page", () => {
+    expect(defaultLayoutFor("builtin:CUSTOMER").widgets).toEqual(["stat-cards", "recent-orders"]);
+    expect(defaultLayoutFor("builtin:DRIVER").widgets).toEqual(["stat-cards"]);
+  });
+});
