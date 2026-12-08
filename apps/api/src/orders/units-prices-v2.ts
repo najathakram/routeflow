@@ -14,6 +14,7 @@ import {
   type PriceTier,
   type UnitRef,
 } from "@routeflow/pricing";
+import { resolveHistoryExclusion } from "../customers/price-history-exclusion";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { asLadderProduct } from "../products/line-units";
 import {
@@ -337,8 +338,15 @@ export async function customerPricing(
 export async function buyerRememberedPrices(
   svc: PricingSvc,
   customerId: string,
+  excludeInvoiceId?: string,
 ): Promise<CustomerPriceHistory> {
-  const history = await loadCustomerPriceHistory(svc.prisma.forTenant(), customerId);
+  const db = svc.prisma.forTenant();
+  // W-1870: the invoice being edited (and its order) is not its own memory; the server resolves the id.
+  const tenantId = excludeInvoiceId ? svc.prisma.getTenantId?.() : null;
+  const exclusion = tenantId
+    ? await resolveHistoryExclusion(db, tenantId, { excludeInvoiceId })
+    : undefined;
+  const history = await loadCustomerPriceHistory(db, customerId, exclusion);
   // S19 R3 (SA-811a): a pack in the customer layer pre-fills the resolver's price, never the last-given one.
   return omitCustomerLayerHistory(svc, customerId, history);
 }

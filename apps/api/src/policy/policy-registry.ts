@@ -17,7 +17,7 @@
  * `schema` validates stored JSON at read AND write. It is a zod v4 schema so `GET /policies` can
  * hand the admin UI a JSON-schema of it (`z.toJSONSchema`).
  */
-import { isWholeCents } from "@routeflow/pricing";
+import { isWholeCents, STATEMENT_GROUPINGS } from "@routeflow/pricing";
 import { z, type ZodType } from "zod/v4";
 import type { OperatorPermissionGroup, PolicyScopeType } from "@prisma/client";
 
@@ -99,6 +99,14 @@ export type IssuedEditBy = (typeof ISSUED_EDIT_BY_VALUES)[number];
 /** W-1490: the sizes of the daily Follow up batch a business may choose; `invoicing.followUpDailyBatch` defaults to 10. */
 export const FOLLOW_UP_DAILY_BATCH_VALUES = [5, 10, 20, 50] as const;
 export type FollowUpDailyBatch = (typeof FOLLOW_UP_DAILY_BATCH_VALUES)[number];
+
+/** W-1489: when the daily "invoices due" digest lists an invoice (preset of day offsets, see invoices/due-alert-rules.ts). */
+export const DUE_ALERT_OFFSET_VALUES = ["off", "due-day", "standard"] as const;
+export type DueAlertOffsets = (typeof DUE_ALERT_OFFSET_VALUES)[number];
+
+/** W-1475: how a business groups the invoices on its customer statements; pricing's list, pinned to the shared one by its spec. */
+export const STATEMENT_GROUPING_MODES = STATEMENT_GROUPINGS;
+export type StatementGroupingMode = (typeof STATEMENT_GROUPING_MODES)[number];
 
 export const BUYER_OVERSELL_MODES = ["off", "backorder"] as const;
 export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
@@ -209,13 +217,15 @@ export const POLICY_REGISTRY = [
     area: "orders",
     kind: "enum",
     schema: z.enum(PACKING_SLIP_PATH_MODES),
-    default: "ship_only",
+    // Owner ruling 2026-12-07 (I-213): every order gets a slip unless the admin narrows it.
+    default: "all_paths",
     scopes: ["TENANT"],
-    // Read only by the packing-slip service; no client renders it.
+    // Read by the packing-slip service; Settings reads it from GET /policies (staff-only, which
+    // does not filter on this flag), so no client-facing surface renders it.
     clientVisible: false,
     description:
-      "Which orders get a packing slip: 'ship_only' = carrier (SHIP) orders only; 'all_paths' = " +
-      "route and pickup orders too. A slip never changes the order, stock or any payment.",
+      "Which orders get a packing slip: 'all_paths' = every order (route, pickup and carrier); " +
+      "'ship_only' = carrier (SHIP) orders only. A slip never changes the order, stock or any payment.",
     added: "2026-12-02",
   }),
   entry<StaffPaymentMethod[]>({
@@ -296,6 +306,38 @@ export const POLICY_REGISTRY = [
       "How many overdue invoices the Follow up list shows each day: 5, 10, 20 or 50. Every staff " +
       "member sees the same day's list.",
     added: "2026-12-05",
+  }),
+  entry<DueAlertOffsets>({
+    key: "invoicing.dueAlertOffsets",
+    // W-1489: one business-wide cadence for the staff digest of invoices coming due and overdue.
+    group: "FINANCE",
+    area: "invoicing",
+    kind: "enum",
+    schema: z.enum(DUE_ALERT_OFFSET_VALUES),
+    default: "off",
+    scopes: ["TENANT"],
+    // The office's own rule; a buyer or driver client never renders it.
+    clientVisible: false,
+    description:
+      "When staff get the daily email of invoices that are coming due or late: 'off' = never (today); " +
+      "'due-day' = on the due day; 'standard' = 3 days before, on the due day, then 1 and 7 days after.",
+    added: "2026-12-06",
+  }),
+  entry<StatementGroupingMode>({
+    key: "invoicing.statementGrouping",
+    // W-1475: one business-wide choice, so every statement a business sends reads the same way.
+    group: "FINANCE",
+    area: "invoicing",
+    kind: "enum",
+    schema: z.enum(STATEMENT_GROUPING_MODES),
+    default: "status",
+    scopes: ["TENANT"],
+    // The office's own rule; the statement route carries the result, a client never renders the policy.
+    clientVisible: false,
+    description:
+      "How customer statements group invoices: 'status' = Unpaid, Partly paid, Paid (today); " +
+      "'aging' = by days late, with delivered-not-yet-invoiced orders apart.",
+    added: "2026-12-06",
   }),
 ] as const;
 

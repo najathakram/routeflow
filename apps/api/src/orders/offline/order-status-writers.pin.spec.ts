@@ -92,6 +92,9 @@ const INVENTORY: Record<string, Row> = {
     needs: [
       "orders/orders.service.ts::OrdersService.createSale:PENDING",
       "orders/replay-same-cart.ts::assertReplaySameCart:draftMismatchConflict",
+      // IF-1S.7 7b: the finalize's caller writes only from PENDING (the guarded update), after its own promote; a draft
+      // sale delivered on the spot is refused before its order exists.
+      "orders/sale-options.ts::resolveSaleDelivery:assertDraftNotDelivered",
     ],
   },
   "orders/orders.service.ts::OrdersService.create": {
@@ -99,7 +102,8 @@ const INVENTORY: Record<string, Row> = {
     n: 1,
     why: "a DRAFT never reaches the CONFIRMED write: the online create refuses DRAFT + immediateDelivery (400) and the write reads !isDraft; offline refuses immediateDelivery",
     needs: [
-      "ORDER_DRAFT_CANNOT_DELIVER_NOW",
+      "assertDraftNotDelivered", // R-2413/R-2414: the one owner of the 400, pinned to carry the code below
+      "orders/sale-options.ts::assertDraftNotDelivered:ORDER_DRAFT_CANNOT_DELIVER_NOW",
       "isDraft",
       "orders/offline/offline-create.ts::resolveOfflineRequest:OFFLINE_IMMEDIATE_DELIVERY_ONLINE_ONLY",
     ],

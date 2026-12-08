@@ -34,6 +34,7 @@ jest.mock("@/lib/api/inventory", () => ({
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply", isActive: true }] }),
 }));
+jest.mock("./PoReconciliation", () => ({ PoReconciliation: () => null }));
 jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [{ id: "p1", name: "Widget", sku: "W-1" }] } }),
   useProductsByIds: () => ({

@@ -24,6 +24,7 @@ const walk = (dir: string): string[] =>
 /** One row per call site: the file (relative to src) and the literal reason. */
 export const ALLOWED: ReadonlyArray<{ file: string; reason: string }> = [
   { file: "inventory/low-stock-digest.service.ts", reason: "low-stock digest: cross-tenant scan" },
+  { file: "invoices/due-alert.service.ts", reason: "due alerts: cross-tenant scan" },
   {
     file: "billing/billing-cron.service.ts",
     reason: "billing cron: expire ended trials across businesses",
@@ -535,6 +536,7 @@ describe("C-2 the SA-619a cron jobs run inside forSystem", () => {
     const rest = ALLOWED.map(key).filter((k) => !converted.has(k));
     expect(rest).toEqual([
       "inventory/low-stock-digest.service.ts :: low-stock digest: cross-tenant scan",
+      "invoices/due-alert.service.ts :: due alerts: cross-tenant scan",
     ]);
   });
 

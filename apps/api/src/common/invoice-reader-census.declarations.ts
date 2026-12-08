@@ -55,10 +55,14 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "I",
     why: "duplicate detection compares against every real document, marked ones included",
   },
+  "legacy-import/post/opening-poster.ts": {
+    v: "I",
+    why: "reads back only the marked rows it just wrote, for its own reconcile gate and the one-batch check",
+  },
   "import/import.service.ts": { v: "N/A", why: "import sync reads one invoice by number or id" },
   "invoices/credit-exposure.ts": {
-    v: "I",
-    why: "credit exposure counts what the customer owes (tenant key for opening rows is LATER)",
+    v: "X",
+    why: "D6: opening-balance invoices are outside the credit limit by default (tenant key to count them is LATER)",
   },
   "invoices/delivered-reconcile.ts": {
     v: "N/A",
@@ -67,6 +71,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
   "invoices/delivery-payment-writer.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
+  },
+  "invoices/invoice-customer-move.ts": {
+    v: "N/A",
+    why: "one invoice by id: reads its stored figures to prove a move changes none (W-1850, W-1854)",
   },
   "invoices/invoice-balance-sql.ts": {
     v: "I",

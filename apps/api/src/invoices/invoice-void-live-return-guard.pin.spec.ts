@@ -42,8 +42,9 @@ describe("B1664: voidInvoiceAndAuditInTx checks the live-return credit cut betwe
     expect(SRC.slice(coreAt)).not.toContain("creditNote.findMany");
   });
 
-  it("the dead-return set is the shared one, not a second literal", () => {
-    expect(SRC).toContain("DEAD_RETURN_STATUSES");
-    expect(SRC).toContain('from "../returns/return-statuses"');
+  it("the live-return rule is the shared helper, not a second literal", () => {
+    expect(SRC).toContain("returnBackingNotesWhere(");
+    expect(SRC).toContain('from "../credit-notes/return-backed-note"');
+    expect(SRC).not.toMatch(/["']CANCELLED["']|["']REJECTED["']|DEAD_RETURN_STATUSES/);
   });
 });

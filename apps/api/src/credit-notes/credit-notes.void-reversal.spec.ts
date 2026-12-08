@@ -1,3 +1,4 @@
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { Test } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -153,7 +154,7 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
 
       expect(res.refusal).toMatch(/backs a return \(RET-9\)/);
       expect(prisma.return.findFirst).toHaveBeenCalledWith({
-        where: { creditNoteId: "cn-a", status: { notIn: ["CANCELLED", "REJECTED"] } },
+        where: { creditNoteId: "cn-a", status: { notIn: DEAD_RETURN_STATUSES } },
         select: { returnNumber: true },
       });
     });
@@ -177,7 +178,7 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
         status: "REFUNDED",
       });
       expect(prisma.return.findFirst).toHaveBeenCalledWith({
-        where: { creditNoteId: "cn-a", status: { notIn: ["CANCELLED", "REJECTED"] } },
+        where: { creditNoteId: "cn-a", status: { notIn: DEAD_RETURN_STATUSES } },
         select: { id: true, returnNumber: true, kind: true, status: true },
       });
     });

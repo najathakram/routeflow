@@ -34,6 +34,10 @@ describe("UpdateInvoiceDto", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it("PATCH body with send is refused (W-1850 F4b)", async () => {
+    await expect(pipe.transform({ send: true }, meta)).rejects.toMatchObject({ status: 400 });
+  });
+
   it("REG-B777: an unknown key (e.g. status) is rejected — whitelist is live", async () => {
     await expect(pipe.transform({ status: "PAID" }, meta)).rejects.toMatchObject({ status: 400 });
   });
@@ -72,7 +76,7 @@ describe("UpdateInvoiceDto", () => {
       notes: undefined,
       referenceNumber: undefined,
       subject: undefined,
-      send: true,
+      // no `send`: the draft is saved with buildInvoiceDto(false), and Send is its own POST /invoices/:id/send
     };
     await expect(pipe.transform({ ...body }, meta)).resolves.toBeDefined();
   });

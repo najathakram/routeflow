@@ -9,15 +9,19 @@ export type OpeningHoldCode =
   | "TOTALS_DIFFER"
   | "HAS_ERROR_ITEM"
   | "AMOUNT_TOO_LARGE"
+  | "NEGATIVE_AMOUNT"
   | "MONEY_SINCE_CUTOVER";
 export interface OpeningPlanItem {
   marker: string;
+  /** Every marker form this item may already carry (`markerCandidates`); `marker` is the one a post writes. */
+  markers: string[];
   kind: "INVOICE" | "CREDIT";
   sourceNumber: string;
   docDate: string;
   dueDate: string | null;
   amountCents: number;
-  state: "WILL_POST" | "POSTED" | "REVERSED";
+  /** ZERO_AMOUNT: a 0.00 balance posts nothing (no PAID 0.00 invoice, no number burned); it stays visible in the plan. */
+  state: "WILL_POST" | "POSTED" | "REVERSED" | "ZERO_AMOUNT";
 }
 export interface OpeningPlanCustomer {
   customerId: string | null;
@@ -86,6 +90,17 @@ const signed = (i: OpeningPlanItem) => (i.kind === "CREDIT" ? -i.amountCents : i
 const sum = (items: OpeningPlanItem[]) => items.reduce((a, i) => a + signed(i), 0);
 const sortKeys = (keys: Set<string>) => [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
+/** The items a post would write for this customer. The ONE reading of WILL_POST. */
+export const willPostItems = (c: OpeningPlanCustomer): OpeningPlanItem[] =>
+  c.items.filter((i) => i.state === "WILL_POST");
+
+/**
+ * "Which customers post": not held, matched to a RouteFlow customer, and with something left to write. The ONE
+ * predicate: the plan's totals, the dry-run text and the poster all read it, never a copy of it.
+ */
+export const isPostingCustomer = (c: OpeningPlanCustomer): boolean =>
+  !c.hold && c.customerId !== null && willPostItems(c).length > 0;
+
 /**
  * IF-3b PR6: what posting a staged opening batch would do, per RouteFlow customer (rule 5 is per customerId, not per
  * file text). Pure: no read, no write, no number reserved. A row whose marker already exists is POSTED or REVERSED and
@@ -132,27 +147,33 @@ export function planOpeningPost(input: OpeningPlanInput): OpeningPlan {
   const money = new Map(input.moneySinceCutover.map((m) => [m.customerId, m]));
 
   const customers = [...groups.entries()].map(([id, g]): OpeningPlanCustomer => {
-    const items = g.rows.map((r): OpeningPlanItem => ({
-      marker: openingMarker(r),
-      kind: r.kind === "CREDIT_MEMO" ? "CREDIT" : "INVOICE",
-      sourceNumber: r.sourceNumber,
-      docDate: r.docDate,
-      dueDate: r.dueDate,
-      amountCents: signedCents(r.balance),
-      state:
-        markerCandidates(r)
-          .map((m) => input.posted.get(m))
-          .find(Boolean) ?? "WILL_POST",
-    }));
+    const items = g.rows.map((r): OpeningPlanItem => {
+      const amountCents = signedCents(r.balance);
+      const candidates = markerCandidates(r);
+      return {
+        marker: openingMarker(r),
+        markers: candidates,
+        kind: r.kind === "CREDIT_MEMO" ? "CREDIT" : "INVOICE",
+        sourceNumber: r.sourceNumber,
+        docDate: r.docDate,
+        dueDate: r.dueDate,
+        amountCents,
+        state:
+          candidates.map((m) => input.posted.get(m)).find(Boolean) ??
+          (amountCents === 0 ? "ZERO_AMOUNT" : "WILL_POST"),
+      };
+    });
     const reversed = sum(items.filter((i) => i.state === "REVERSED"));
     const stagedNetCents = sum(items.filter((i) => i.state !== "REVERSED"));
     const sourceNetCents = (sourceCents.get(id) ?? 0) - reversed;
     const m = g.customerId === null ? undefined : money.get(g.customerId);
     const tooBig = items.find((i) => i.amountCents > MAX_CENTS);
+    const negative = items.find((i) => i.amountCents < 0 && i.state === "WILL_POST");
     let hold: OpeningPlanCustomer["hold"] = null;
     if (g.customerId === null) hold = { code: "NO_CUSTOMER" };
     else if (removed.has(g.customerId)) hold = { code: "CUSTOMER_REMOVED" };
     else if (tooBig) hold = { code: "AMOUNT_TOO_LARGE", amountCents: tooBig.amountCents };
+    else if (negative) hold = { code: "NEGATIVE_AMOUNT", amountCents: negative.amountCents };
     else if (stagedNetCents !== sourceNetCents)
       hold = { code: "TOTALS_DIFFER", amountCents: Math.abs(sourceNetCents - stagedNetCents) };
     else if (withError.has(id)) hold = { code: "HAS_ERROR_ITEM" };
@@ -183,8 +204,7 @@ export function planOpeningPost(input: OpeningPlanInput): OpeningPlan {
     });
   }
 
-  const posting = customers.filter((c) => !c.hold).flatMap((c) => c.items);
-  const willPost = posting.filter((i) => i.state === "WILL_POST");
+  const willPost = customers.filter(isPostingCustomer).flatMap(willPostItems);
   const invoices = willPost.filter((i) => i.kind === "INVOICE");
   return {
     batchId: input.batchId,

@@ -14,6 +14,8 @@ export const AUDIT_ACTIONS = {
   ORDER_REOPENED: "order.reopened",
   /** W-1188: an order whose business date differs from the day it was entered; meta {orderNumber, orderDay, enteredDay, direction, days, surface, registerKey}. One row per dated order, in create()'s own transaction. */
   ORDER_DATED: "order.dated",
+  /** IF-1S.7 7b: an order that begins as an invoice-first DRAFT (the draft wrapper's createSale); no meta. One row per draft, in create()'s own transaction; the finalize door reads it as the order's origin. */
+  ORDER_INVOICE_FIRST_DRAFT: "order.invoice-first-draft",
   /** Row 430 (SA-958): a tracked (regulated) category created; meta {before: null, after: {name, taxType, rate, unitBasis, priceIncludesTax, invoiceTreatment, requiresLicense, active}, via?}. */
   TRACKED_CATEGORY_CREATED: "tracked-category.created",
   /** Row 430 (SA-958): a tracked category edited or toggled; meta {before, after} as TRACKED_CATEGORY_CREATED. */

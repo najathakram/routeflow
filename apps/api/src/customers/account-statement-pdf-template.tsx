@@ -11,6 +11,7 @@ import {
   type StatementTenantInfo,
 } from "../buyer/statement-pdf-shared";
 import { buildAccountStatementPdfModel, type Tone } from "./account-statement-pdf-model";
+import type { StatementView } from "./statement-view";
 import { PdfHowToPay } from "../common/pdf-how-to-pay";
 
 /**
@@ -23,13 +24,16 @@ export function AccountStatementPdfTemplate({
   statement,
   tenant,
   generatedAt,
+  view,
 }: {
   statement: AccountStatement;
   tenant: StatementTenantInfo | null;
   generatedAt: Date;
+  /** W-1475 PR-B: the grouped sections; absent on a page drawn without one (the old open-invoices table). */
+  view?: StatementView;
 }) {
   const { navy, styles } = statementBrand(tenant);
-  const m = buildAccountStatementPdfModel(statement);
+  const m = buildAccountStatementPdfModel(statement, view);
   const tone = (t: Tone) => (t === "danger" ? DANGER : t === "success" ? SUCCESS : navy);
 
   // Column widths (flex).
@@ -38,6 +42,41 @@ export function AccountStatementPdfTemplate({
     due: { flex: 1.6 },
     money: { flex: 1.1, textAlign: "right" as const },
   };
+
+  // Layout pieces the sectioned page and the old open-invoices page share (one copy of each).
+  const BoldMoney = ({ children }: { children: React.ReactNode }) => (
+    <Text style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}>
+      {children}
+    </Text>
+  );
+  const MoneyHead = ({ credit }: { credit: boolean }) => (
+    <View style={styles.tableHeader}>
+      <Text style={[styles.tableHeaderText, col.invoice]}>Invoice</Text>
+      <Text style={[styles.tableHeaderText, col.due]}>Due</Text>
+      <Text style={[styles.tableHeaderText, col.money]}>Total</Text>
+      <Text style={[styles.tableHeaderText, col.money]}>Paid</Text>
+      {credit ? <Text style={[styles.tableHeaderText, col.money]}>Credit</Text> : null}
+      <Text style={[styles.tableHeaderText, col.money]}>Unpaid</Text>
+    </View>
+  );
+  const DueCell = ({ row }: { row: { due: string; late: string | null } }) => (
+    <View style={col.due}>
+      <Text style={styles.cellText}>{row.due}</Text>
+      {row.late ? (
+        <Text style={{ fontSize: 7, color: DANGER, marginTop: 1 }}>{row.late}</Text>
+      ) : null}
+    </View>
+  );
+  const Row = ({ idx, children }: { idx: number; children: React.ReactNode }) => (
+    <View wrap={false} style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}>
+      {children}
+    </View>
+  );
+  const NoRows = () => (
+    <View style={styles.tableRow}>
+      <Text style={styles.cellText}>No open invoices.</Text>
+    </View>
+  );
 
   return (
     <Document title={m.title} author={tenant?.businessName ?? undefined}>
@@ -79,52 +118,66 @@ export function AccountStatementPdfTemplate({
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>Open invoices</Text>
-        <View style={styles.tableHeader}>
-          <Text style={[styles.tableHeaderText, col.invoice]}>Invoice</Text>
-          <Text style={[styles.tableHeaderText, col.due]}>Due</Text>
-          <Text style={[styles.tableHeaderText, col.money]}>Total</Text>
-          <Text style={[styles.tableHeaderText, col.money]}>Paid</Text>
-          {m.showCreditColumn ? (
-            <Text style={[styles.tableHeaderText, col.money]}>Credit</Text>
-          ) : null}
-          <Text style={[styles.tableHeaderText, col.money]}>Unpaid</Text>
-        </View>
-        {m.invoices.length > 0 ? (
-          m.invoices.map((row, idx) => (
-            <View
-              key={row.key}
-              wrap={false}
-              style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-            >
-              <View style={col.invoice}>
-                <Text style={styles.cellText}>{row.invoice}</Text>
-                {row.notSent ? (
-                  <Text style={{ fontSize: 7, color: GRAY, marginTop: 1 }}>{row.notSent}</Text>
-                ) : null}
-              </View>
-              <View style={col.due}>
-                <Text style={styles.cellText}>{row.due}</Text>
-                {row.late ? (
-                  <Text style={{ fontSize: 7, color: DANGER, marginTop: 1 }}>{row.late}</Text>
-                ) : null}
-              </View>
-              <Text style={[styles.cellTextRight, col.money]}>{row.total}</Text>
-              <Text style={[styles.cellTextRight, col.money]}>{row.paid}</Text>
-              {m.showCreditColumn ? (
-                <Text style={[styles.cellTextRight, col.money]}>{row.credit}</Text>
-              ) : null}
-              <Text style={[styles.cellTextRight, col.money, { fontFamily: "Helvetica-Bold" }]}>
-                {row.unpaid}
-              </Text>
-            </View>
-          ))
-        ) : (
-          <View style={styles.tableRow}>
-            <Text style={styles.cellText}>No open invoices.</Text>
-          </View>
-        )}
+        {m.pastNote ? (
+          <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.pastNote}</Text>
+        ) : null}
 
+        {m.sections ? (
+          m.sections.length > 0 ? (
+            m.sections.map((sec) => (
+              <View key={sec.key}>
+                <Text style={styles.sectionTitle}>{sec.title}</Text>
+                <MoneyHead credit={false} />
+                {sec.rows.map((row, idx) => (
+                  <Row key={row.key} idx={idx}>
+                    <Text style={[styles.cellText, col.invoice]}>{row.invoice}</Text>
+                    <DueCell row={row} />
+                    <Text style={[styles.cellTextRight, col.money]}>{row.total}</Text>
+                    <Text style={[styles.cellTextRight, col.money]}>{row.paid}</Text>
+                    <BoldMoney>{row.unpaid}</BoldMoney>
+                  </Row>
+                ))}
+                <View wrap={false} style={styles.tableRow}>
+                  <Text style={[styles.cellText, col.invoice, { fontFamily: "Helvetica-Bold" }]}>
+                    {sec.totalLabel}
+                  </Text>
+                  <View style={col.due} />
+                  <BoldMoney>{sec.total.original}</BoldMoney>
+                  <BoldMoney>{sec.total.paid}</BoldMoney>
+                  <BoldMoney>{sec.total.remaining}</BoldMoney>
+                </View>
+              </View>
+            ))
+          ) : (
+            <NoRows />
+          )
+        ) : (
+          <>
+            <Text style={styles.sectionTitle}>Open invoices</Text>
+            <MoneyHead credit={m.showCreditColumn} />
+            {m.invoices.length > 0 ? (
+              m.invoices.map((row, idx) => (
+                <Row key={row.key} idx={idx}>
+                  <View style={col.invoice}>
+                    <Text style={styles.cellText}>{row.invoice}</Text>
+                    {row.notSent ? (
+                      <Text style={{ fontSize: 7, color: GRAY, marginTop: 1 }}>{row.notSent}</Text>
+                    ) : null}
+                  </View>
+                  <DueCell row={row} />
+                  <Text style={[styles.cellTextRight, col.money]}>{row.total}</Text>
+                  <Text style={[styles.cellTextRight, col.money]}>{row.paid}</Text>
+                  {m.showCreditColumn ? (
+                    <Text style={[styles.cellTextRight, col.money]}>{row.credit}</Text>
+                  ) : null}
+                  <BoldMoney>{row.unpaid}</BoldMoney>
+                </Row>
+              ))
+            ) : (
+              <NoRows />
+            )}
+          </>
+        )}
         {m.payments.length > 0 ? (
           <>
             <Text style={styles.sectionTitle}>Paid in the last 30 days</Text>
@@ -134,17 +187,13 @@ export function AccountStatementPdfTemplate({
               <Text style={[styles.tableHeaderText, styles.colAmount]}>Amount</Text>
             </View>
             {m.payments.map((p, idx) => (
-              <View
-                key={p.key}
-                wrap={false}
-                style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-              >
+              <Row key={p.key} idx={idx}>
                 <Text style={[styles.cellText, styles.colDate]}>{p.date}</Text>
                 <Text style={[styles.cellText, styles.colDescription]}>{p.what}</Text>
                 <Text style={[styles.cellTextRight, styles.colAmount, { color: SUCCESS }]}>
                   {p.amount}
                 </Text>
-              </View>
+              </Row>
             ))}
             {m.paymentsNote ? (
               <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.paymentsNote}</Text>
@@ -161,17 +210,13 @@ export function AccountStatementPdfTemplate({
               <Text style={[styles.tableHeaderText, styles.colAmount]}>Available</Text>
             </View>
             {m.credits.map((c, idx) => (
-              <View
-                key={c.key}
-                wrap={false}
-                style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-              >
+              <Row key={c.key} idx={idx}>
                 <Text style={[styles.cellText, styles.colDate]}>{c.date}</Text>
                 <Text style={[styles.cellText, styles.colDescription]}>{c.what}</Text>
                 <Text style={[styles.cellTextRight, styles.colAmount, { color: SUCCESS }]}>
                   {c.amount}
                 </Text>
-              </View>
+              </Row>
             ))}
           </>
         ) : null}

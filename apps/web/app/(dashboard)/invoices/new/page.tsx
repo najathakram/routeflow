@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useBarHeight } from "./use-bar-height";
+import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -11,15 +11,12 @@ import {
   Search,
   Loader2,
   Eye,
-  ChevronRight,
   Download,
   Check,
 } from "lucide-react";
 import { Button, Card, Input, useToast, cn, badgeStatusLabel } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
-import { countNoun } from "@/lib/plural";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,16 +31,12 @@ import { useCreateSale, useUninvoicedOrders, type CreateSaleDto } from "@/lib/ap
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { SplitInvoiceModal } from "../../orders/_components/SplitInvoiceModal";
 import { toSplitInvoiceLine, type SplitInvoiceLine } from "@/lib/split-invoice-line";
-import {
-  useCustomers,
-  useCustomerPrices,
-  type Customer,
-  type CustomerPrice,
-} from "@/lib/api/customers";
+import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
 import { ladderProductOf } from "@/lib/order-line-unit";
 import { correctLayerLevelLines } from "./invoice-layer-correct";
+import { alignFailed, useDraftCustomerAlign } from "./invoice-draft-customer";
 import { usePricesV2Enabled } from "@/lib/api/units-v2";
 import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { PriceLayerNotice } from "@/components/PriceLayerNotice";
@@ -68,20 +61,16 @@ import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/Invoic
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { displayProductName } from "@/lib/product-display";
-import {
-  attachParent,
-  groupSearchRows,
-  isFamilyProduct,
-  isGroupExpanded,
-  pickerProductName,
-  sellableFlat,
-} from "@/lib/product-search-groups";
-import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
+import { sellableFlat } from "@/lib/product-search-groups";
 import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-level";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
-import { InvoiceBasisChooser, useInvoiceStartBasis } from "./_components/InvoiceBasisChooser";
+import {
+  InvoiceBasisChooser,
+  useInvoiceStartBasis,
+  type InvoiceBasis,
+} from "./_components/InvoiceBasisChooser";
 import { dateIfNotToday } from "@/lib/counter-order-date";
 import { CounterDateChip } from "../../orders/_components/CounterDateChip";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
@@ -97,13 +86,15 @@ import {
   perUnitPrice,
   pendingScanDecision,
   pillLabel,
-  plural,
+  saleTotals,
   taxRowLabel,
   unitWords,
   type CustomerLayerUnit,
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
+import { adjustmentWire, buildSaleDto } from "@/lib/sale-dto";
+import { saleLinesOf } from "@/lib/sale-lines";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
@@ -139,8 +130,16 @@ import {
   type InvoiceUnitFields,
 } from "./invoice-line-unit-adapter";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
-import { MarginHint } from "@/components/MarginHint";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
+import { LevelCount } from "./_components/LevelCount";
+import { CustomerSearch } from "./_components/CustomerSearch";
+import { ProductSearchInput } from "./_components/ProductSearchInput";
+import {
+  InvoiceLineAids,
+  InvoiceLineCost,
+  useInvoiceLineSummary,
+} from "../_components/InvoiceLineAids";
+import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
@@ -156,326 +155,6 @@ import {
   draftSummary,
 } from "./InvoiceDraftBanner";
 
-// ─── Customer search dropdown ─────────────────────────────────────────────────
-
-function CustomerSearch({
-  value,
-  onSelect,
-  error,
-}: {
-  value: Customer | null;
-  onSelect: (c: Customer | null) => void;
-  error?: string;
-}) {
-  const [query, setQuery] = React.useState("");
-  const [debouncedQuery, setDebouncedQuery] = React.useState("");
-  const [open, setOpen] = React.useState(false);
-  const ref = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(query), 300);
-    return () => clearTimeout(t);
-  }, [query]);
-
-  const { data } = useCustomers({ search: debouncedQuery || undefined });
-  const customers: Customer[] = data?.data ?? [];
-
-  // Close on outside click
-  React.useEffect(() => {
-    function handle(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
-  if (value) {
-    return (
-      <div
-        className={cn(
-          "flex items-center justify-between rounded-lg border px-3 py-2.5",
-          error ? "border-danger" : "border-surface-border",
-        )}
-      >
-        <div>
-          <p className="text-sm font-semibold text-navy">{value.businessName}</p>
-          {value.contactName && <p className="text-xs text-navy/70">{value.contactName}</p>}
-        </div>
-        <button
-          onClick={() => onSelect(null)}
-          className="rounded p-1 text-navy/70 hover:text-danger transition-colors"
-          title="Remove customer"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={ref} className="relative">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
-        <input
-          type="text"
-          placeholder="Search customers…"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          className={cn(
-            "h-10 w-full rounded-lg border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-            error ? "border-danger" : "border-surface-border",
-          )}
-        />
-      </div>
-      {error && <p className="mt-1 text-xs text-danger">{error}</p>}
-      {open && (
-        <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
-          {customers.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-navy/70">No customers found.</p>
-          ) : (
-            <ul className="max-h-48 overflow-y-auto">
-              {customers.map((c) => (
-                <li key={c.id}>
-                  <button
-                    className="flex w-full flex-col px-3 py-2 text-left hover:bg-surface-raised"
-                    onClick={() => {
-                      onSelect(c);
-                      setOpen(false);
-                      setQuery("");
-                    }}
-                  >
-                    <span className="text-sm font-medium text-navy">{c.businessName}</span>
-                    {c.contactName && <span className="text-xs text-navy/70">{c.contactName}</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Product search dropdown (inline) ────────────────────────────────────────
-
-function ProductSearchInput({
-  value,
-  onChange,
-  onCreateProduct,
-  onBarcodeNotFound,
-}: {
-  value: string;
-  onChange: (
-    description: string,
-    productId: string,
-    unitPrice: string,
-    avgCost?: number,
-    unitsPerBox?: number,
-    /** #2696(c): the picked product itself — its tier ladder prices the line (SA-558e). */
-    product?: Record<string, unknown>,
-    /** #2717 M4a-1: the level a SCAN resolved (undefined for a picker tap). */
-    scanLevel?: SellLevel,
-    /** W-745: false = the pick was refused (the customer's prices are not confirmed); the box keeps what was typed. */
-  ) => boolean | void;
-  onCreateProduct?: (searchTerm: string) => void;
-  onBarcodeNotFound?: (barcode: string) => void;
-}) {
-  const [query, setQuery] = React.useState(value);
-  const [debouncedQuery, setDebouncedQuery] = React.useState("");
-  const [open, setOpen] = React.useState(false);
-  const [expandedParentId, setExpandedParentId] = React.useState<string | null>(null);
-  const ref = React.useRef<HTMLDivElement>(null);
-  const inputRef = React.useRef<HTMLInputElement>(null);
-  const leave = useDismissOnLeave(setOpen);
-
-  React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(query), 300);
-    return () => clearTimeout(t);
-  }, [query]);
-
-  const { data } = useProducts({
-    search: debouncedQuery || undefined,
-    isActive: true,
-    limit: 20,
-    includeVariants: true,
-  });
-  // Top-level products (parents + standalones) with variants as children. A variant that matched on
-  // its own gets its parent re-attached and opened (B1215 C6); a FAMILY is never a line (C7).
-  const groups = React.useMemo(() => groupSearchRows<any>(data?.data ?? []), [data]);
-  const products = groups.rows;
-
-  React.useEffect(() => {
-    function handle(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
-  function selectProduct(p: any, scanLevel?: SellLevel) {
-    if (isFamilyProduct(p)) return; // a FAMILY is a container, never a line (B1215 C7)
-    const label = displayProductName(p);
-    const accepted = onChange(
-      label,
-      p.id,
-      String(p.pricePerUnit),
-      p.averageCost ? parseFloat(String(p.averageCost)) : undefined,
-      p.unitsPerBox ? Number(p.unitsPerBox) : undefined,
-      p,
-      scanLevel,
-    );
-    if (accepted !== false) setQuery(label);
-    setOpen(false);
-    setExpandedParentId(null);
-  }
-
-  return (
-    <div ref={ref} className="relative flex items-center gap-1">
-      <input
-        ref={inputRef}
-        type="text"
-        placeholder="Description / product…"
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          onChange(e.target.value, "", "0", undefined, undefined);
-          setOpen(true);
-          setExpandedParentId(null);
-        }}
-        onFocus={() => setOpen(true)}
-        {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
-      />
-      <BarcodeScannerButton
-        inputRef={inputRef}
-        className="max-md:h-11 max-md:w-11 max-md:shrink-0"
-        onScan={async (code) => {
-          try {
-            const product = await apiClient
-              .get(`/products/barcode/${encodeURIComponent(code)}`)
-              .then((r) => r.data);
-            if (product) {
-              selectProduct(product, scanLevelForHit(code, product));
-              return;
-            }
-          } catch {
-            // product not found by barcode
-          }
-          // Not found — open create-product modal with scanned code as SKU
-          if (onBarcodeNotFound) {
-            onBarcodeNotFound(code);
-          }
-        }}
-      />
-      {open && debouncedQuery.length > 0 && (products.length > 0 || onCreateProduct) && (
-        <div
-          {...leave.listProps}
-          className="absolute left-0 top-full z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
-        >
-          <ul className="max-h-48 overflow-y-auto">
-            {products.length === 0 && (
-              <li className="px-3 py-2 text-sm text-navy/70">No products found.</li>
-            )}
-            {products.map((p: any) => {
-              const hasVariants = p.variants?.length > 0;
-              const isExpanded = isGroupExpanded(expandedParentId, groups.expandedIds, p.id);
-              return (
-                <React.Fragment key={p.id}>
-                  <li>
-                    <button
-                      className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-surface-raised"
-                      onClick={() => {
-                        if (hasVariants) {
-                          setExpandedParentId(isExpanded ? "" : p.id);
-                        } else {
-                          selectProduct(p);
-                        }
-                      }}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {hasVariants && (
-                          <ChevronRight
-                            className={cn(
-                              "h-3.5 w-3.5 shrink-0 text-navy/70 transition-transform",
-                              isExpanded && "rotate-90",
-                            )}
-                          />
-                        )}
-                        <span className="text-sm font-medium text-navy truncate">{p.name}</span>
-                        {p.sku && (
-                          <span className="ml-1 text-xs text-navy/70 shrink-0">{p.sku}</span>
-                        )}
-                        {hasVariants && (
-                          <span className="text-[10px] text-navy/70 shrink-0">
-                            {countNoun(p.variants.length, "variant")}
-                          </span>
-                        )}
-                      </div>
-                      {!hasVariants && (
-                        <span className="text-xs text-navy/70 shrink-0 ml-2">
-                          {fmt(Number(p.pricePerUnit))}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                  {hasVariants &&
-                    isExpanded &&
-                    p.variants.map((v: any) => (
-                      <li key={v.id} className="bg-surface-raised/50">
-                        <button
-                          className="flex w-full items-center justify-between pl-8 pr-3 py-2 text-left hover:bg-surface-raised"
-                          onClick={() => selectProduct(attachParent(v, p))}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-sm font-medium text-navy truncate">
-                              {pickerProductName(v, p)}
-                            </span>
-                            {v.sku && (
-                              <span className="text-xs text-navy/70 shrink-0">{v.sku}</span>
-                            )}
-                            {v.unit && (
-                              <span className="text-xs text-navy/70 shrink-0">{v.unit}</span>
-                            )}
-                          </div>
-                          <span className="text-xs text-navy/70 shrink-0 ml-2">
-                            {fmt(Number(v.pricePerUnit))}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                </React.Fragment>
-              );
-            })}
-            {onCreateProduct && (
-              <li className="border-t border-surface-border">
-                <button
-                  className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-brand-500 hover:bg-surface-raised font-medium"
-                  onClick={() => {
-                    onCreateProduct(debouncedQuery);
-                    setOpen(false);
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Create new product{debouncedQuery ? `: "${debouncedQuery}"` : ""}
-                </button>
-              </li>
-            )}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ─── Line item row ────────────────────────────────────────────────────────────
 
 interface LineItemState extends InvoiceUnitFields {
@@ -486,6 +165,30 @@ interface LineItemState extends InvoiceUnitFields {
 
 /** Visible per-field label of the stacked (below md) line card; the table header carries them from md up. */
 const MOBILE_FIELD_LABEL = "mb-1 block text-xs font-medium text-navy/70 md:hidden";
+
+/**
+ * W-1870 V1: why a New sale line cannot be sold, or null. THE one predicate: a line the sale sends, the footer counts and
+ * Create allows is a line with no issue; a blank untouched row is ignored. A sale never drops a line silently.
+ */
+const QTY_MISSING_COPY = "Enter a quantity of 1 or more, or remove this line.";
+const QTY_WHOLE_COPY = "Enter a whole number of 1 or more.";
+const PICK_PRODUCT_COPY = "Pick a product from the list, or remove this line.";
+const SALE_BLOCKED_COPY = "Fix the marked line to create the sale.";
+const saleLineIssue = (it: {
+  productId?: string;
+  description?: string;
+  unitPrice: number | string;
+  qty: number | string;
+}): string | null => {
+  if (!it.productId) {
+    return (it.description ?? "").trim() !== "" || Number(it.unitPrice) > 0
+      ? PICK_PRODUCT_COPY
+      : null;
+  }
+  const q = Number(it.qty);
+  if (!(q > 0)) return QTY_MISSING_COPY;
+  return Number.isInteger(q) ? null : QTY_WHOLE_COPY;
+};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -685,52 +388,10 @@ function LineUnitControl({
   );
 }
 
-/** A level line's quantity: a whole count of the unit, with the piece total under it (none at factor 1). */
-function LevelCount({
-  item,
-  enabled,
-  locked,
-  onCount,
-}: {
-  item: LineItemState;
-  enabled: boolean;
-  locked: boolean;
-  onCount: (n: number) => void;
-}) {
-  const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
-  const factor = units.data?.find((u) => u.label === item.unitLabel)?.factorToBase ?? 0;
-  return (
-    <div className="flex flex-col gap-0.5" data-testid="level-count">
-      <div className="flex items-center gap-1">
-        <DecimalInput
-          decimals={0}
-          min={0}
-          readOnly={locked}
-          aria-disabled={locked || undefined}
-          aria-label={`${item.unitLabel} count`}
-          value={item.qty}
-          onChange={(v) => onCount(Math.max(0, Math.trunc(v ?? 0)))}
-          className="h-9 min-w-0 flex-1 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
-        />
-        {/* The unit the count is in, worded by the vocabulary helper (apple-ux 2026-10-13: Qty never said "Case"). */}
-        <span className="shrink-0 text-xs text-navy/70">
-          {plural(item.unitLabel ?? "", item.qty)}
-        </span>
-      </div>
-      {factor > 1 && (
-        <span className="text-right text-xs text-navy/70">
-          {item.qty * factor} {unitWords().baseShortFor(item.qty * factor)}
-        </span>
-      )}
-    </div>
-  );
-}
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function NewInvoicePage() {
   const w = unitWords();
-  const [actionBarH, actionBarRef] = useBarHeight();
   const router = useRouter();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -749,7 +410,8 @@ export default function NewInvoicePage() {
   } | null>(null);
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
-  const [basis, setBasis] = React.useState<"existing" | "newSale" | "standalone" | null>(null);
+  const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
@@ -776,21 +438,23 @@ export default function NewInvoicePage() {
   const draftToken = React.useRef<string | undefined>(undefined);
   /** Creates the preview draft, or saves the dto onto it; returns its id and keeps the token current. */
   async function upsertDraft(dto: unknown): Promise<string> {
-    if (currentDraftId) {
+    const liveId = await alignDraft(dto, currentDraftId);
+    if (liveId) {
       const saved: any = await updateInvoice.mutateAsync(
         rw.attach({
-          id: currentDraftId,
+          id: liveId,
           ...(dto as object),
           expectedUpdatedAt: draftToken.current,
         }) as any, // row 510: the ack, after a restriction warning
       );
       draftToken.current = saved?.updatedAt;
-      return currentDraftId;
+      return liveId;
     }
     const created: any = await createInvoice.mutateAsync(
       rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
     );
     draftToken.current = created?.updatedAt;
+    draftCustomer.current = (dto as { customerId?: string }).customerId;
     setCurrentDraftId(created.id);
     draft.clear(); // the invoice now exists as a server draft (ROW 447)
     return created.id;
@@ -811,6 +475,13 @@ export default function NewInvoicePage() {
   }, [setTitle]);
 
   const [customer, setCustomer] = React.useState<Customer | null>(null);
+  const { alignDraft, draftCustomer } = useDraftCustomerAlign({
+    pickedId: customer?.id,
+    token: draftToken,
+    api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
+    fresh: (dto) => createInvoice.mutateAsync(rw.attach(dto as object) as any),
+    setDraftId: setCurrentDraftId,
+  }); // F5: the draft follows the customer picked last
   const [reference, setReference] = React.useState("");
   const [subject, setSubject] = React.useState("");
   const [terms, setTerms] = React.useState("");
@@ -990,6 +661,8 @@ export default function NewInvoicePage() {
     openSuggestions: items.some((i) => !!i.productId && !i.priceEdited),
   });
   const priceBlocked = pricingGate.blockSave;
+  const firstBadLine = basis === "newSale" ? items.find((it) => saleLineIssue(it)) : undefined;
+  const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
   const saveBlocked = priceBlocked || termsInvalid;
@@ -1005,13 +678,14 @@ export default function NewInvoicePage() {
       const next = prev.map((it) => {
         const product = it.productId ? pickedProducts.current.get(it.productId) : undefined;
         if (!product || it.priceEdited || it.unitLabel) return it;
+        if (it.startedFrom?.customerId === customer.id) return it; // W-1870: this customer's own start stays
         const fresh = catalogPricing(product, {
           customerTier: customerTierFor(undefined, customer.pricingTier),
           customerPrice: priceMap[product.id],
           lineTier: tierFor(product.id),
           layerLine: layerLineFor(product),
         });
-        if (fresh.effectivePrice === it.unitPrice) return it;
+        if (fresh.effectivePrice === it.unitPrice && !it.startedFrom) return it;
         changed = true;
         const special = fresh.effectivePrice !== fresh.listPrice;
         return {
@@ -1024,6 +698,7 @@ export default function NewInvoicePage() {
           priceType: fresh.priceType,
           tierPrices: fresh.tierPrices,
           overrideReason: undefined,
+          startedFrom: undefined, // a start never follows a customer switch, nor re-starts
         };
       });
       return changed ? next : prev;
@@ -1093,6 +768,8 @@ export default function NewInvoicePage() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- layerLevelLine reads the current layer; items is the trigger
   }, [items, priceLayer.ready, priceLayer.enabled]);
+  const priceSummary = useInvoiceLineSummary(customer?.id, items);
+  const { startOf, stockNote } = useInvoiceLineStart(items, customer?.id);
   /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
   const pendingUnitOf = (it: LineItemState) => {
     const status = statusFor(toUnitLine(it));
@@ -1335,12 +1012,40 @@ export default function NewInvoicePage() {
 
   // The builder's "Adjustment" is signed: negative is an invoice discount, positive a surcharge
   // (the same mapping the submit handlers send). All footer money is rounded once, in pricing.
-  const { subtotal, tax, total } = invoiceFooterTotals(items.map(toTotalsLine), {
-    discount: adjustment < 0 ? Math.abs(adjustment) : 0,
-    shipping: adjustment > 0 ? adjustment : 0,
-    taxRate,
-    discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
-  });
+  // W-1755: a New sale is an order, so its footer prices the body it will POST (`buildSaleDto`), by the server's own
+  // formula (`saleTotals`): no line discount or per-line tax, every line taxed unless the customer is exempt.
+  const saleBasis = basis === "newSale";
+  const shownLineTotal = (it: LineItemState) =>
+    computeInvoiceLineTotal(toTotalsLine(saleBasis ? { ...it, discount: 0 } : it));
+  const saleBody = saleBasis ? saleBodyOf(items, false) : null;
+  // The invoice basis previews the rounded values its POST sends; `adjustmentWire` owns the sign rule.
+  const footerWire = adjustmentWire(adjustment);
+  const { subtotal, tax, total } = saleBody
+    ? saleTotals(
+        // W-858: the one cart-line mapping; no categories, so no levy preview (regulated category tax is out of scope).
+        saleLinesOf(
+          soldLinesOf(items).map((it) => ({
+            unitPrice: Number(it.unitPrice),
+            qty: Number(it.qty),
+            boxes: it.boxes ?? null,
+            pieces: it.pieces ?? null,
+            unitsPerBox: it.unitsPerBox ?? null,
+          })),
+        ),
+        {
+          taxRate,
+          isTaxExempt: customer?.isTaxExempt === true,
+          discount: saleBody.discountAmount,
+          shipping: saleBody.shippingFee,
+          discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new order is stamped 'now'
+        },
+      )
+    : invoiceFooterTotals(items.map(toTotalsLine), {
+        discount: footerWire.discountAmount ?? 0,
+        shipping: footerWire.shippingFee ?? 0,
+        taxRate,
+        discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
+      });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const totalQty = items.reduce(
     (s, it) =>
@@ -1435,6 +1140,7 @@ export default function NewInvoicePage() {
       tierPrices: fresh.tierPrices,
       startOnDefaultUnit: dflt || undefined,
       pendingTaps: dflt ? 1 : undefined,
+      ...startOf(product.id, fresh, !!layerLineFor(product), upb),
     };
 
     // With units on a re-add matches the PACK line of the product (a Case line is a different line); a unit line
@@ -1685,6 +1391,7 @@ export default function NewInvoicePage() {
   // ── Submit ──────────────────────────────────────────────────────────────────
 
   function buildInvoiceDto(sendNow: boolean, lines: LineItemState[] = items) {
+    const wire = adjustmentWire(adjustment);
     return {
       customerId: customer!.id,
       dueDate: dueDate || undefined,
@@ -1728,8 +1435,8 @@ export default function NewInvoicePage() {
       referenceNumber: reference.trim() || undefined,
       subject: subject.trim() || undefined,
       // Map adjustment to discount (negative = reduce price) or shippingFee (positive = surcharge)
-      ...(adjustment < 0 ? { discount: Math.abs(adjustment) } : {}),
-      ...(adjustment > 0 ? { shippingFee: adjustment } : {}),
+      ...(wire.discountAmount !== undefined ? { discount: wire.discountAmount } : {}),
+      ...(wire.shippingFee !== undefined ? { shippingFee: wire.shippingFee } : {}),
       // Deposit is deliberately all-or-nothing here: a percent with no due date
       // (or vice versa) isn't a usable schedule, so validate() already blocks
       // submit on that combination — this mirrors the same completeness check
@@ -1872,39 +1579,63 @@ export default function NewInvoicePage() {
     }
   }
 
+  /** The lines a New sale sells: real products with a quantity (an order needs products). */
+  function soldLinesOf(lines: LineItemState[]): LineItemState[] {
+    return lines.filter((it) => it.productId && !saleLineIssue(it));
+  }
+
+  /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
+  function saleBodyOf(lines: LineItemState[], send: boolean) {
+    // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
+    // server uses it as deliveredAt, so an untouched date must stay unsent to keep
+    // deliveredAt at the full current timestamp rather than midnight UTC.
+    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
+    return buildSaleDto({
+      customerId: customer?.id ?? "",
+      items: soldLinesOf(lines).map((it) => ({
+        productId: it.productId as string,
+        qty: Number(it.qty),
+        // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
+        // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
+        ...saleUnitPriceField(it),
+        ...unitPayload(it),
+        ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
+          ? { overrideReason: it.overrideReason.trim() }
+          : {}),
+        // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
+        // item state for upb<=1, but a read site should never trust a single write-side guard.
+        ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
+      })),
+      adjustment,
+      deliveredNow,
+      deliveredOn: deliveredOn || undefined,
+      notes: notesWire(),
+      orderDate: backdatedTo,
+      dueDate: (terms || dueDateEditedRef.current) && dueDate ? dueDate : undefined,
+      terms: termsWire(),
+      paymentTermsLabel: terms || undefined,
+      send,
+    });
+  }
+
   /**
    * "New sale" submit — creates an order AND its invoice (POST /orders/sell) so the
    * invoice is always tied to an order. deliveredNow=true issues it immediately (van sale);
    * otherwise a PENDING order + DRAFT invoice is created (sent now only when `send`).
    */
   function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
-    if (saleLocked || priceBlocked) return;
-    const saleLines = lines.filter((it) => it.productId && Number(it.qty) > 0);
+    if (saleLocked || priceBlocked || lines.some((it) => saleLineIssue(it))) return;
+    const saleLines = soldLinesOf(lines);
     // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
     const needsReason = saleLines.find(saleLineNeedsReason);
     if (needsReason) {
       toast({ title: reasonRequiredMessage(needsReason.description), variant: "error" });
       return;
     }
-    // A sale must be made of real products (an order needs products).
-    const saleItems = saleLines.map((it) => ({
-      productId: it.productId as string,
-      qty: Number(it.qty),
-      // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
-      // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
-      ...saleUnitPriceField(it),
-      ...unitPayload(it),
-      ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
-        ? { overrideReason: it.overrideReason.trim() }
-        : {}),
-      // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
-      // item state for upb<=1, but a read site should never trust a single write-side guard.
-      ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
-    }));
 
     const errs: Record<string, string> = {};
     if (!customer) errs.customer = "Please select a customer.";
-    if (saleItems.length === 0)
+    if (saleLines.length === 0)
       errs.items =
         "Add at least one product. (For a fee or charge with no products, go back and choose “Other charge”.)";
     if (Object.keys(errs).length > 0) {
@@ -1913,33 +1644,7 @@ export default function NewInvoicePage() {
       return;
     }
 
-    // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
-    // server uses it as deliveredAt, so an untouched date must stay unsent to keep
-    // deliveredAt at the full current timestamp rather than midnight UTC.
-    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
-
-    const saleDto = {
-      customerId: customer!.id,
-      items: saleItems,
-      deliveredNow,
-      // The delivery-date picker: replaces deliveredNow's binary on the server
-      // (deliveredNow above is still sent for backward compat with older callers).
-      ...(deliveredOn ? { deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
-      notes: notesWire(),
-      ...(adjustment < 0 ? { discountAmount: Math.abs(adjustment) } : {}),
-      ...(backdatedTo ? { orderDate: backdatedTo } : {}),
-      // Only post a due date some term actually produced: the operator's
-      // pick, their hand-typed date, or the tenant default once it seeded.
-      // Otherwise this page's provisional +30 would override the server's
-      // resolveDefaultTerms() with a date nobody chose.
-      ...((terms || dueDateEditedRef.current) && dueDate ? { dueDate } : {}),
-      terms: termsWire(),
-      // Structured "Net 30"-style label — orders.ts's CreateSaleDto isn't
-      // part of this package's file set, so the API-supported field is sent
-      // via a local cast rather than widening that shared type here.
-      ...(terms ? { paymentTermsLabel: terms } : {}),
-      send,
-    } as CreateSaleDto & { paymentTermsLabel?: string };
+    const saleDto = saleBodyOf(lines, send);
     lastSaleRef.current = { saleDto, saleLines, send };
     postSale(saleDto, saleLines, send);
   }
@@ -1998,22 +1703,30 @@ export default function NewInvoicePage() {
     );
   }
 
-  function handleSubmit(sendNow: boolean, lines: LineItemState[] = items) {
+  function handleSubmit(sendNow: boolean, lines: LineItemState[] = items, live = currentDraftId) {
     if (saveBlocked) return;
     if (!validate()) return;
 
     // If we already have a preview draft, just update it and optionally send.
-    if (currentDraftId) {
+    if (live) {
       const dto = buildInvoiceDto(false, lines);
+      if (customer && draftCustomer.current !== customer.id) {
+        // F5: the draft was made for another customer: move it (or start a fresh one), then save on it.
+        alignDraft(dto, live).then(
+          (id) => handleSubmit(sendNow, lines, id),
+          alignFailed(toast, (e) => rw.handle(e, () => handleSubmit(sendNow, lines, live))),
+        );
+        return;
+      }
       updateInvoice.mutate(
-        rw.attach({ id: currentDraftId, ...dto, expectedUpdatedAt: draftToken.current }) as any,
+        rw.attach({ id: live, ...dto, expectedUpdatedAt: draftToken.current }) as any,
         {
           onSuccess: async () => {
             draft.clear(); // saved to the server draft (ROW 447)
             let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
               try {
-                await apiClient.post(`/invoices/${currentDraftId}/send`);
+                await apiClient.post(`/invoices/${live}/send`);
               } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
                 sendFailed = { err };
@@ -2023,9 +1736,10 @@ export default function NewInvoicePage() {
             else
               toast({
                 title: sendNow ? "Invoice sent" : "Draft saved",
+                description: `Billed to ${customer?.businessName}.`,
                 variant: "success",
               });
-            router.push(`/invoices/${currentDraftId}`);
+            router.push(`/invoices/${live}`);
           },
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
@@ -2095,12 +1809,20 @@ export default function NewInvoicePage() {
     });
   }
 
+  // W-1755: a sale line has no discount or per-line tax, so choosing New sale clears whatever an earlier
+  // "Other charge" pass left on the lines; hidden state can never reach a sale request.
+  function pickBasis(next: InvoiceBasis) {
+    if (next === "newSale")
+      setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
+    setBasis(next);
+  }
+
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
   if (basis === null)
     return (
       <>
         <div className="mx-auto max-w-2xl px-6 pt-6">{draftBanner}</div>
-        <InvoiceBasisChooser onPick={setBasis} />
+        <InvoiceBasisChooser onPick={pickBasis} />
       </>
     );
   if (basis === "existing") return <ExistingOrderInvoiceFlow onBack={() => setBasis(null)} />;
@@ -2578,9 +2300,10 @@ export default function NewInvoicePage() {
                   <span>Item details</span>
                   <span className="text-right">Qty</span>
                   <span className="text-right">Rate</span>
-                  <span className="text-right">Discount</span>
+                  {/* C-7: a sale line carries no discount or tax choice; the slots stay so columns align. */}
+                  {isSale ? <span /> : <span className="text-right">Discount</span>}
                   {showAvgCost && <span className="text-right text-navy/70">Avg. cost</span>}
-                  <span className="text-center">Tax</span>
+                  {isSale ? <span /> : <span className="text-center">Tax</span>}
                   <span />
                 </div>
 
@@ -2594,7 +2317,7 @@ export default function NewInvoicePage() {
                     className={cn(
                       // Below md: a 4-column stacked card (item + delete / qty + rate / discount + tax
                       // / total). From md up: the table row it always was.
-                      "grid grid-cols-4 items-start gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-center md:gap-y-2 md:border-b md:pb-2",
+                      "grid grid-cols-4 items-start max-md:scroll-mb-60 gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-center md:gap-y-2 md:border-b md:pb-2",
                       showAvgCost
                         ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
                         : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
@@ -2688,6 +2411,19 @@ export default function NewInvoicePage() {
                             priceEdited: false,
                             startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
                             pendingTaps: unitsOn && !!pid ? 1 : undefined,
+                            ...startOf(
+                              pid,
+                              {
+                                effectivePrice,
+                                listPrice: price ? parseFloat(price) : undefined,
+                                priceType:
+                                  layerLine?.priceType ??
+                                  (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                pricing,
+                              },
+                              !!layerLine,
+                              upb,
+                            ),
                             ...(upb
                               ? seedLineQty(upb, scanLevel)
                               : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
@@ -2741,7 +2477,7 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
-                    <div className="min-w-0 max-md:col-span-2 md:contents">
+                    <div data-qty-cell className="min-w-0 max-md:col-span-2 md:contents">
                       <span className={MOBILE_FIELD_LABEL}>Qty</span>
                       {item.unitLabel ? (
                         <LevelCount
@@ -2772,7 +2508,7 @@ export default function NewInvoicePage() {
                           </div>
                         ) : (
                           <div className="flex flex-col gap-0.5">
-                            <div className="flex items-center gap-0.5 max-md:flex-wrap [@media(hover:none)_and_(pointer:coarse)]:flex-wrap">
+                            <div className="flex flex-wrap items-center gap-0.5">
                               <input
                                 type="number"
                                 min={0}
@@ -2829,6 +2565,7 @@ export default function NewInvoicePage() {
                           className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11 max-md:w-full"
                         />
                       )}
+                      {stockNote(item.key)}
                     </div>
 
                     {/* Unit price */}
@@ -2852,6 +2589,15 @@ export default function NewInvoicePage() {
                         aria-disabled={!!pendingUnitOf(item) || undefined}
                         aria-label="Unit price"
                         className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                      />
+                      <InvoiceLineAids
+                        item={item}
+                        customer={customer}
+                        summary={priceSummary}
+                        locked={!!pendingUnitOf(item)}
+                        onUsePrice={setLinePrice}
+                        started={startedView(item)}
+                        onBackToTier={setLinePrice}
                       />
                       {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
@@ -2877,36 +2623,32 @@ export default function NewInvoicePage() {
                         </p>
                       )}
                       {/* Live cost & margin — the negotiation floor (shared component) */}
-                      {item.productId && (
-                        <div className="mt-0.5 max-md:[&_button]:min-h-11">
-                          <MarginHint
-                            unitPrice={item.unitPrice}
-                            unitCost={item.avgCost}
-                            unitsPerBox={item.unitsPerBox}
-                            productId={item.productId}
-                            floor={floorForCategory(marginConfig, item.category)}
-                            acked={floorAcked.has(item.key)}
-                            onSetToFloor={(fp) => setLinePrice(item.key, fp)}
-                            onSellAnyway={() =>
-                              setFloorAcked((prev) => new Set(prev).add(item.key))
-                            }
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Discount */}
-                    <div className="max-md:col-span-2 md:contents">
-                      <span className={MOBILE_FIELD_LABEL}>Discount</span>
-                      <MoneyInput
-                        aria-label="Line discount"
-                        min={0}
-                        placeholder="0.00"
-                        value={item.discount || null}
-                        onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
-                        className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
+                      <InvoiceLineCost
+                        item={item}
+                        floor={floorForCategory(marginConfig, item.category)}
+                        acked={floorAcked.has(item.key)}
+                        onDemand
+                        onSetToFloor={setLinePrice}
+                        onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
                       />
                     </div>
+
+                    {/* Discount (not on a sale line, C-7) */}
+                    {isSale ? (
+                      <span className="max-md:hidden" />
+                    ) : (
+                      <div className="max-md:col-span-2 md:contents">
+                        <span className={MOBILE_FIELD_LABEL}>Discount</span>
+                        <MoneyInput
+                          aria-label="Line discount"
+                          min={0}
+                          placeholder="0.00"
+                          value={item.discount || null}
+                          onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
+                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
+                        />
+                      </div>
+                    )}
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
@@ -2918,16 +2660,20 @@ export default function NewInvoicePage() {
                       </div>
                     )}
 
-                    {/* Taxable checkbox */}
-                    <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2">
-                      <input
-                        type="checkbox"
-                        checked={item.taxable}
-                        onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
-                        className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
-                      />
-                      <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
-                    </label>
+                    {/* Taxable checkbox (not on a sale line: the server taxes it, C-7) */}
+                    {isSale ? (
+                      <span className="max-md:hidden" />
+                    ) : (
+                      <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2">
+                        <input
+                          type="checkbox"
+                          checked={item.taxable}
+                          onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
+                          className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
+                        />
+                        <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
+                      </label>
+                    )}
 
                     {/* Remove */}
                     <button
@@ -2945,31 +2691,19 @@ export default function NewInvoicePage() {
                       className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
-                      {fmt(lineTotal(item))}
+                      {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
                     </div>
-                  </div>
-                ))}
-
-                {/* Row totals strip */}
-                {items.map((item) => (
-                  <div
-                    key={item.key + "-total"}
-                    className={cn(
-                      "hidden gap-2 px-1 md:grid",
-                      showAvgCost
-                        ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
-                        : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
-                    )}
-                  >
-                    <span />
-                    <span />
-                    <span />
-                    <span className="col-span-1 text-right text-xs font-medium text-navy/70">
-                      = {fmt(lineTotal(item))}
+                    {/* From md up the total sits in its own row (W-1870 V3); below md the card carries it above. */}
+                    <span className="hidden text-right text-xs font-medium text-navy/70 md:col-span-full md:block">
+                      {isSale && saleLineIssue(item)
+                        ? "Not counted"
+                        : `= ${fmt(shownLineTotal(item))}`}
                     </span>
-                    {showAvgCost && <span />}
-                    <span />
-                    <span />
+                    {isSale && saleLineIssue(item) && (
+                      <p className="col-span-full text-xs font-medium text-danger">
+                        {saleLineIssue(item)}
+                      </p>
+                    )}
                   </div>
                 ))}
 
@@ -3119,6 +2853,7 @@ export default function NewInvoicePage() {
                       boxes: upb ? 1 : undefined,
                       pieces: upb ? 0 : undefined,
                       qty: upb ? upb : item.qty || 1,
+                      startedFrom: undefined,
                     }
                   : item,
               ),
@@ -3134,7 +2869,7 @@ export default function NewInvoicePage() {
       {/* Sticky bottom bar (Zoho-style) */}
       <div
         data-testid="invoice-action-bar"
-        ref={actionBarRef}
+        ref={actionBarCb}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -3145,7 +2880,7 @@ export default function NewInvoicePage() {
                   className="min-h-11"
                   onClick={() => withResolvedItems((l) => handleSubmitSale(true, l))}
                   loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked}
+                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
                 >
                   {saleStart ? "Create invoice" : "Create sale & invoice"}
                 </WriteButton>
@@ -3156,7 +2891,7 @@ export default function NewInvoicePage() {
                   className="min-h-11"
                   onClick={() => withResolvedItems((l) => handleSubmitSale(false, l))}
                   loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked}
+                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
                 >
                   Save draft invoice
                 </WriteButton>
@@ -3207,6 +2942,26 @@ export default function NewInvoicePage() {
                   Save and send
                 </WriteButton>
               </>
+            )}
+            {firstBadLine && (
+              <span className="flex items-center gap-2 text-xs font-medium text-danger">
+                <span className="max-md:sr-only">{SALE_BLOCKED_COPY}</span>
+                <button
+                  type="button"
+                  className="min-h-11 underline"
+                  onClick={() => {
+                    const row = rowRefs.current.get(firstBadLine.key);
+                    row?.scrollIntoView?.({ block: "center" });
+                    row
+                      ?.querySelector<HTMLElement>(
+                        firstBadLine.productId ? "[data-qty-cell] input" : "input",
+                      )
+                      ?.focus();
+                  }}
+                >
+                  Go to the marked line
+                </button>
+              </span>
             )}
             <PriceLayerNotice
               layer={gateNoticeLayer(

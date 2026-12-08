@@ -7,6 +7,7 @@ import type {
   RecentOrderSummary,
   UsuallyBuysItem,
 } from "@routeflow/types";
+import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { PrismaService } from "../prisma/prisma.service";
 import { tenantSafeParent } from "../products/product-parent";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
@@ -89,7 +90,8 @@ function toSuggestionProduct(p: ProductRow, tenantId: string): OrderSuggestionPr
 }
 
 /**
- * Staff "Usually buys" + "Order again" for the selected customer in New Order. Reads WHAT was
+ * Staff "Usually buys" + "Order again" for the selected customer in New Order (and the invoice composer's New sale).
+ * "Usually buys" counts order lines and plain-invoice lines (n3); "Order again" offers orders only. Reads WHAT was
  * bought (product, quantity, unit) and the products' CURRENT catalog columns. A historical price is
  * never selected or returned: the order builder prices every added line today.
  *
@@ -120,7 +122,7 @@ export class CustomerOrderSuggestionsService {
     if (!customer) throw new NotFoundException("Customer not found");
 
     const since = new Date(Date.now() - USUALLY_BUYS_DAYS * DAY_MS);
-    const [counts, orders] = await Promise.all([
+    const [counts, invoiceCounts, orders] = await Promise.all([
       // The ranking happens in the database and is bounded: never a customer's whole history in memory.
       this.prisma.orderItem.groupBy({
         by: ["productId"],
@@ -134,6 +136,26 @@ export class CustomerOrderSuggestionsService {
             status: NOT_PLACED,
             // The business date when set, else the entry timestamp (a back-dated order counts when it happened).
             OR: [{ orderDate: { gte: since } }, { orderDate: null, createdAt: { gte: since } }],
+          },
+        },
+        _count: { _all: true },
+        orderBy: [{ _count: { productId: "desc" } }, { productId: "asc" }],
+        take: USUALLY_BUYS_CANDIDATES,
+      }),
+      // n3 (owner ruling 12-01): lines on a PLAIN invoice count too. Only an invoice with no order behind it is read, so a
+      // line billed from an order (already counted above) is never counted twice. Scoped THROUGH the invoice's tenant,
+      // like the order count (InvoiceItem.tenantId is nullable too), and in the window by the invoice's business date.
+      this.prisma.invoiceItem.groupBy({
+        by: ["productId"],
+        where: {
+          productId: { not: null },
+          product: { tenantId, isActive: true },
+          invoice: {
+            tenantId,
+            customerId,
+            orderId: null,
+            status: REAL_INVOICE_STATUSES,
+            issueDate: { gte: since },
           },
         },
         _count: { _all: true },
@@ -175,10 +197,19 @@ export class CustomerOrderSuggestionsService {
       }),
     ]);
 
-    const candidates: UsuallyBuysItem[] = [];
-    for (const c of counts) {
-      if (c.productId) candidates.push({ productId: c.productId, orderLineCount: c._count._all });
+    // Both bounded lists summed per product, then ranked again the database's way (most lines, then productId).
+    const lineCounts = new Map<string, number>();
+    for (const c of [...counts, ...invoiceCounts]) {
+      if (c.productId)
+        lineCounts.set(c.productId, (lineCounts.get(c.productId) ?? 0) + c._count._all);
     }
+    const candidates: UsuallyBuysItem[] = [...lineCounts]
+      .map(([productId, orderLineCount]) => ({ productId, orderLineCount }))
+      .sort(
+        (a, b) =>
+          b.orderLineCount - a.orderLineCount ||
+          (a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0),
+      );
     const wanted = [
       ...new Set([
         ...candidates.map((c) => c.productId),

@@ -8,7 +8,9 @@
  * promotes once and a second finalize (and 20 parallel ones) resumes with no second stock row or send; (4) a crash mid-run
  * resumes (after the promote; before the invoice); (5) `asDraft` on a business that is not invoice-led is a 400 (a plain sale
  * rings exactly as before); (6) the restriction-override ack is required at finalize (the draft never stamps it); (7) finalize refuses
- * an unknown key and a non-invoice-led business.
+ * an unknown key and a non-invoice-led business; (8) W-1806: the finalize restamps a draft saved days ago onto the finalize
+ * day (Net 30 counts from it, money untouched) through the real update, EXCEPT an invoice that holds a regulated SALE row,
+ * which keeps its issue date so it still equals the ledger row's soldAt (the ledger is append-only).
  *
  * Collected only by jest.db.config.js. SAFETY: throwaway `qa-if1s7a-<run>-<n>` tenants approved by `assertTestTenant`;
  * `afterAll` deletes exactly the tenants this run created, in FK order.
@@ -61,6 +63,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     await h.prisma.order.deleteMany(w);
     await h.prisma.customer.deleteMany(w);
     await h.prisma.product.deleteMany(w);
+    await h.prisma.trackedCategory.deleteMany(w);
     await h.prisma.user.deleteMany(w);
     await h.prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -133,7 +136,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       ({
         customerId: customer.id,
         items,
-        deliveredNow: true,
+        deliveredNow: false,
         idempotencyKey: key,
         asDraft: true,
         ...extra,
@@ -208,7 +211,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.onHand()).toEqual([97, 98]);
   }, 120_000);
 
-  it("(2) a draft moves no stock: DRAFT order, DRAFT invoice billing every line, deliveredNow ignored", async () => {
+  it("(2) a draft moves no stock: DRAFT order, DRAFT invoice billing every line; asDraft with deliveredNow is a 400", async () => {
     const t = await seed();
     const key = `if1s7a-${randomUUID()}`;
     const invoice: any = await t.draft(key);
@@ -224,6 +227,13 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.onHand()).toEqual([100, 100]);
     const lines = await h.prisma.orderItem.findMany({ where: { orderId: order.id } });
     expect(lines.map((l) => Number(l.invoicedQty)).sort()).toEqual([2, 3]);
+    // 7b fix 4: a draft is never delivered on the spot: the pair is a 400 and writes nothing.
+    const bad = `if1s7b-${randomUUID()}`;
+    await expect(t.draft(bad, { deliveredNow: true })).rejects.toMatchObject({
+      status: 400,
+      response: { code: "ORDER_DRAFT_CANNOT_DELIVER_NOW" },
+    });
+    expect(await t.orders(bad)).toHaveLength(0);
   }, 60_000);
 
   it("(3) finalize promotes once (stock there), delivers, sends; the same key again resumes with no second row or send", async () => {
@@ -285,7 +295,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
           idempotencyKey: keyB,
         } as never,
         t.user,
-        { skipAutoMerge: true },
+        { skipAutoMerge: true, invoiceFirstDraft: true }, // the marker commits with the order, so the crash left it
       ),
     );
     const [orderB] = await t.orders(keyB);
@@ -353,6 +363,114 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(await t.moves()).toHaveLength(2);
   }, 120_000);
 
+  it("(9) 7b fix 2: a cancel that lands between the promote and the delivery wins: 409, the order stays CANCELLED", async () => {
+    const t = await seed();
+    const key = `if1s7b-${randomUUID()}`;
+    await t.draft(key);
+    const real = h.orders.changeStatus.bind(h.orders) as (...a: unknown[]) => Promise<unknown>;
+    jest.spyOn(h.orders, "changeStatus").mockImplementation((async (...a: unknown[]) => {
+      const done = await real(...a);
+      const [id, dto, user] = a as [string, { status: string }, unknown];
+      if (dto.status === "PENDING") await real(id, { status: "CANCELLED" }, user, { silent: true });
+      return done;
+    }) as never);
+    await expect(t.finalize(key)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_ORDER_CHANGED" },
+    });
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("CANCELLED");
+    expect(order.deliveredAt).toBeNull(); // the guarded write wrote nothing
+    expect(await t.onHand()).toEqual([100, 100]); // the promote's stock came back with the cancel
+    const invoices = await t.invoicesOf(order.id);
+    expect(invoices.length).toBeGreaterThan(0);
+    expect(invoices.map((i) => i.status)).toEqual(invoices.map(() => "VOID")); // the draft's invoice voided, none sent
+    expect(invoices.map((i) => i.sentAt)).toEqual(invoices.map(() => null));
+  }, 120_000);
+
+  it("(10) 7b fix 1: a draft writes ONE order.invoice-first-draft audit row for its order (a replay no second); an ordinary sale none", async () => {
+    const t = await seed();
+    const marker = () =>
+      h.prisma.auditLog.findMany({
+        where: { tenantId: t.tenantId, action: "order.invoice-first-draft" },
+      });
+    const key = `if1s7b-${randomUUID()}`;
+    await t.draft(key);
+    await t.draft(key); // a replay of the same key
+    const [order] = await t.orders(key);
+    expect((await marker()).map((r) => [r.entityType, r.entityId])).toEqual([["Order", order.id]]);
+    const plain = `if1s7b-${randomUUID()}`;
+    await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: plain,
+        } as never,
+        t.user,
+      ),
+    );
+    expect(await marker()).toHaveLength(1); // the ordinary sale left no marker
+  }, 120_000);
+
+  it("(8) 7b fix 1: finalize refuses a keyed ordinary sale (PENDING, with its DRAFT invoice): 409, no stock, delivery or send", async () => {
+    const t = await seed();
+    const key = `if1s7b-${randomUUID()}`;
+    await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: key,
+        } as never,
+        t.user,
+      ),
+    );
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("PENDING");
+    const movesBefore = (await t.moves()).length;
+    await expect(t.finalize(key)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_KEY_CONFLICT" },
+    });
+    expect((await t.orders(key))[0].status).toBe("PENDING");
+    expect(await t.moves()).toHaveLength(movesBefore);
+    expect((await t.invoicesOf(order.id)).map((i) => i.status)).toEqual(["DRAFT"]);
+  }, 120_000);
+
+  it("(11) 7b fix 1: a keyed DRAFT with a DRAFT invoice but NO marker is refused; the same draft made by the wrapper finalizes", async () => {
+    const t = await seed();
+    const unmarked = `if1s7b-${randomUUID()}`;
+    await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          asDraft: true,
+          idempotencyKey: unmarked,
+        } as never,
+        t.user, // createSale directly: no wrapper, so no invoiceFirstDraft option and no marker row
+      ),
+    );
+    const [order] = await t.orders(unmarked);
+    expect(order.status).toBe("DRAFT");
+    expect(await t.invoicesOf(order.id)).toHaveLength(1);
+    await expect(t.finalize(unmarked)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_KEY_CONFLICT" },
+    });
+    expect((await t.orders(unmarked))[0].status).toBe("DRAFT");
+    expect(await t.moves()).toHaveLength(0);
+
+    const marked = `if1s7b-${randomUUID()}`;
+    await t.draft(marked); // the wrapper: the marker is written with the order
+    const done: any = await t.finalize(marked);
+    expect(done.status).toBe("SENT");
+  }, 120_000);
+
   it("(7) finalize refuses an unknown key (404) and a business that is not invoice-led (nothing delivered)", async () => {
     const t = await seed();
     await expect(t.finalize(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({ status: 404 });
@@ -371,5 +489,165 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     await expect(off.finalize(key)).rejects.toMatchObject({ status: 400 });
     expect((await off.orders(key))[0].status).toBe("PENDING");
     expect(await off.moves()).toHaveLength(moved);
+  }, 120_000);
+
+  it("(8) W-1806: finalize restamps a draft saved 20 days ago (Net 30 from the finalize day); a regulated sibling keeps its issue date = its ledger soldAt", async () => {
+    const t = await seed();
+    const { prisma } = h;
+    const cat = await prisma.trackedCategory.create({
+      data: {
+        tenantId: t.tenantId,
+        name: `Excise ${RUN}`,
+        taxType: "EXCISE_PER_UNIT",
+        rate: 0.5,
+        priceIncludesTax: false,
+      },
+    });
+    const excise = await prisma.product.create({
+      data: {
+        name: `Cigar ${RUN}`,
+        unit: "ea",
+        pricePerUnit: 8,
+        currentStock: 100,
+        trackedCategoryId: cat.id,
+        tenantId: t.tenantId,
+      },
+    });
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key, { items: [...t.items, { productId: excise.id, qty: 1 }] });
+    const [order] = await t.orders(key);
+    expect(await t.invoicesOf(order.id)).toHaveLength(2); // the standard invoice and its regulated -R1 sibling
+    const held = await prisma.regulatedSalesLedger.findMany({
+      where: { tenantId: t.tenantId, orderId: order.id, entryType: "SALE" },
+    });
+    const regulatedId = held[0].invoiceId as string;
+    const standardId = (await t.invoicesOf(order.id)).find((i) => i.id !== regulatedId)!.id;
+    const day = (offset: number) => {
+      const d = new Date();
+      d.setUTCHours(0, 0, 0, 0);
+      d.setUTCDate(d.getUTCDate() + offset);
+      return d;
+    };
+    const dayStr = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+    // the draft was saved 20 days ago: the dates AND the excise row's soldAt were booked on that day
+    await prisma.invoice.updateMany({
+      where: { orderId: order.id },
+      data: { issueDate: day(-20), dueDate: day(10), paymentTermsLabel: "Net 30" },
+    });
+    await prisma.regulatedSalesLedger.updateMany({
+      where: { tenantId: t.tenantId, orderId: order.id },
+      data: { soldAt: day(-20) },
+    });
+    const money = (rows: Array<{ id: string; total: unknown; subtotal: unknown }>) =>
+      rows.map((i) => [i.id, Number(i.total), Number(i.subtotal)]);
+    const moneyBefore = money(await t.invoicesOf(order.id));
+
+    await t.finalize(key);
+
+    const after = await t.invoicesOf(order.id);
+    const std = after.find((i) => i.id === standardId)!;
+    const reg = after.find((i) => i.id === regulatedId)!;
+    expect([dayStr(day(0)), dayStr(new Date())]).toContain(dayStr(std.issueDate)); // onto the finalize day
+    expect(dayStr(std.dueDate)).toBe(dayStr(new Date(+std.issueDate! + 30 * 86_400_000))); // Net 30 from it
+    // the regulated sibling is NOT restamped: its issue date still equals the ledger row's soldAt day
+    const sold = await prisma.regulatedSalesLedger.findMany({
+      where: { tenantId: t.tenantId, invoiceId: regulatedId, entryType: "SALE" },
+    });
+    expect(dayStr(reg.issueDate)).toBe(dayStr(day(-20)));
+    expect(dayStr(reg.issueDate)).toBe(dayStr(sold[0].soldAt));
+    expect(dayStr(reg.dueDate)).toBe(dayStr(day(10))); // exactly as on master
+    expect(after.every((i) => i.status === "SENT")).toBe(true);
+    expect(money(after)).toEqual(moneyBefore); // no money field moved
+  }, 120_000);
+
+  it("(11) R-2543: a label no rule reads (Due on receipt, Net 0, NET 7) never overrides the stored due date at finalize: it keeps its typed gap", async () => {
+    for (const label of ["Due on receipt", "Net 0", "NET 7"]) {
+      const t = await seed();
+      const { prisma } = h;
+      const key = `if1s7a-${randomUUID()}`;
+      await t.draft(key);
+      const [order] = await t.orders(key);
+      const day = (offset: number) => {
+        const d = new Date();
+        d.setUTCHours(0, 0, 0, 0);
+        d.setUTCDate(d.getUTCDate() + offset);
+        return d;
+      };
+      const dayStr = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+      // saved 20 days ago with a due date typed 8 days later; the stored label is one termDays cannot read
+      await prisma.invoice.updateMany({
+        where: { orderId: order.id },
+        data: { issueDate: day(-20), dueDate: day(-12), paymentTermsLabel: label },
+      });
+
+      await t.finalize(key);
+
+      const after = await t.invoicesOf(order.id);
+      expect(after.length).toBeGreaterThan(0);
+      for (const inv of after) {
+        const issued = dayStr(inv.issueDate)!;
+        expect([dayStr(day(0)), dayStr(new Date())]).toContain(issued); // onto the finalize day
+        expect(dayStr(inv.dueDate)).toBe(dayStr(new Date(+inv.issueDate! + 8 * 86_400_000))); // the 8-day gap, not Net 30
+      }
+    }
+  }, 240_000);
+
+  it("(12) W-1855: an invoice-first draft never prints Order #N: no business default notes stores null, a default stores the default", async () => {
+    const { prisma } = h;
+    const none = await seed();
+    const keyNone = `if1s7a-${randomUUID()}`;
+    await none.draft(keyNone);
+    const [orderNone] = await none.orders(keyNone);
+    const noneInvoices = await none.invoicesOf(orderNone.id);
+    expect(noneInvoices.length).toBeGreaterThan(0);
+    expect(noneInvoices.map((i) => i.notes)).toEqual(noneInvoices.map(() => null)); // master: "Order #<n>"
+
+    const withDefault = await seed();
+    await prisma.tenantConfig.upsert({
+      where: { tenantId: withDefault.tenantId },
+      update: { invoiceNotes: "Thank you from Acme" },
+      create: { tenantId: withDefault.tenantId, invoiceNotes: "Thank you from Acme" },
+    });
+    const keyDefault = `if1s7a-${randomUUID()}`;
+    await withDefault.draft(keyDefault);
+    const [orderDefault] = await withDefault.orders(keyDefault);
+    const defaultInvoices = await withDefault.invoicesOf(orderDefault.id);
+    expect(defaultInvoices.map((i) => i.notes)).toEqual(
+      defaultInvoices.map(() => "Thank you from Acme"),
+    );
+  }, 120_000);
+
+  it("(13) W-1855 R-2651: void an invoice-first sale's invoice, then create from order: no Order #N; an ordinary order keeps it", async () => {
+    const invoices = h.orders.invoicesService;
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key);
+    await t.finalize(key);
+    const [order] = await t.orders(key);
+    const [sent] = await t.invoicesOf(order.id);
+    await t.inTenant(() => invoices.voidInvoice(sent.id, t.user));
+    // POST /invoices/from-order (invoices.controller.ts) calls createInvoiceFromOrder with no overrides
+    await t.inTenant(() => invoices.createInvoiceFromOrder(order.id));
+    const rebuilt = (await t.invoicesOf(order.id)).filter((i) => i.status !== "VOID");
+    expect(rebuilt).toHaveLength(1);
+    expect(rebuilt[0].notes).toBeNull(); // before the fix: "Order #<n>"
+
+    // guard: an ordinary sale (no invoice-first marker) still prints its order number
+    const plainTenant = await seed({ on: false });
+    const plainKey = `if1s7a-${randomUUID()}`;
+    await plainTenant.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: plainTenant.customerId,
+          items: plainTenant.items,
+          deliveredNow: true,
+          idempotencyKey: plainKey,
+        },
+        plainTenant.user,
+      ),
+    );
+    const [plainOrder] = await plainTenant.orders(plainKey);
+    const [plainInvoice] = await plainTenant.invoicesOf(plainOrder.id);
+    expect(plainInvoice.notes).toBe(`Order #${plainOrder.orderNumber}`);
   }, 120_000);
 });

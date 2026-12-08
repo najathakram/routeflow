@@ -41,8 +41,10 @@ import {
   PAYMENT_METHOD_LABELS as METHOD_LABELS,
   PAYMENT_METHOD_COLORS as METHOD_COLORS,
   BANK_DATE_LABEL,
+  type PaymentCheckFields,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
+import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPicker";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import {
   PAYMENT_PHOTO_LATER_COPY,
@@ -122,6 +124,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
   const [settledAt, setSettledAt] = React.useState("");
   const [method, setMethod] = React.useState<SelectablePaymentMethod>("CASH");
+  const [check, setCheck] = React.useState<PaymentCheckFields>({});
   const [reference, setReference] = React.useState("");
   const [notes, setNotes] = React.useState("");
   const [file, setFile] = React.useState<File | null>(null);
@@ -161,7 +164,8 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       paidAt,
       settledAt: settledAt || undefined,
       bankCharges: bankCharges ? parseFloat(bankCharges) : undefined,
-      reference: reference || undefined,
+      ...checkFieldsOf(check),
+      reference: method === "CHECK" ? undefined : reference || undefined,
       notes: notes || undefined,
       status,
       ...(recordAnyway ? { recordAnyway: true } : {}),
@@ -296,30 +300,25 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
               />
               <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
             </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Payment method *</label>
-              <select
-                value={method}
-                onChange={(e) => setMethod(e.target.value as SelectablePaymentMethod)}
-                className={fieldCls}
-              >
-                {SELECTABLE_PAYMENT_METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {METHOD_LABELS[m]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
-              <input
-                type="text"
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                placeholder="Check #, transaction ID…"
-                className={fieldCls}
-              />
-            </div>
+            <PaymentMethodPicker
+              method={method}
+              onMethodChange={setMethod}
+              check={check}
+              onCheckChange={setCheck}
+              applyDefault
+            />
+            {method !== "CHECK" && (
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
+                <input
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="Transaction ID…"
+                  className={fieldCls}
+                />
+              </div>
+            )}
             <div className="col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
               <textarea
