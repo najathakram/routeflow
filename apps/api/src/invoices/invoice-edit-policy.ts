@@ -12,7 +12,8 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
-import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { QTY_EPSILON, shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { holdsLiveDeliveredLine } from "../orders/delivered-line-lock";
 import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
@@ -21,6 +22,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
+// discount-source: exempt (its invoice is findOne's read, which selects order.createdAt and estimate.createdAt; a manual invoice only)
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -116,8 +118,9 @@ export interface InvoiceEditInputs {
   saleEdit?: boolean;
   /** DRAFT only: the order's pending mirror (an order-linked DRAFT that edits on the order). */
   pendingMirror?: boolean;
-  /** Order-linked issued invoice: does an order edit provably reach it? Set by `loadInvoiceEditInputs`. */
-  orderReach?: "REACHES" | "PART";
+  /** Order-linked issued invoice: does an order edit provably reach it? REOPENED (W-1761): paid, then the order was reopened.
+   *   Set by `loadInvoiceEditInputs`. */
+  orderReach?: "REACHES" | "PART" | "REOPENED";
   /** Live (non-VOID) payment rows on the invoice, and how many of them are confirmed. */
   payments?: { live: number; confirmed: number };
   /** An open buyer payment request for the invoice's customer, by kind (they are per customer). */
@@ -183,6 +186,7 @@ export function invoiceEditDecision(
   const sale = i.saleEdit === true;
   if (i.orderId && !sale) {
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
+    if (i.orderReach === "REOPENED") return refuse("ORDER_REOPENED_AFTER_PAYMENT", i, true);
     return {
       action: "EDIT_ORDER",
       blocked: { reason: "ORDER_LINKED", orderId: i.orderId, orderNumber: i.orderNumber ?? null },
@@ -278,6 +282,8 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
     "This invoice covers only part of its order, so changing the order won't update it. Void it and make a new one, or add a credit note.",
+  ORDER_REOPENED_AFTER_PAYMENT:
+    "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit note.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
   PAYING_CASH:
     "This customer has a cash payment waiting for your approval. Approve or reject it, then you can edit.",
@@ -376,15 +382,22 @@ export async function loadInvoiceEditInputs(
       })
     : 0;
 
-  let orderReach: "REACHES" | "PART" | undefined;
+  let orderReach: "REACHES" | "PART" | "REOPENED" | undefined;
   let orderNumber: string | null | undefined;
   if (inv.orderId) {
     const order = await db.order.findUnique({
+      // discount-source: exempt (reads orderNumber and deliveredAt only; no mode)
       where: { id: inv.orderId },
-      select: { orderNumber: true, deliveredAt: true },
+      select: { orderNumber: true, deliveredAt: true, status: true },
     });
     orderNumber = order?.orderNumber ?? null;
-    orderReach = await orderReachOf(db, inv.orderId, !!order?.deliveredAt, payments.live);
+    orderReach = await orderReachOf(
+      db,
+      inv.orderId,
+      !!order?.deliveredAt,
+      payments.live,
+      order?.status,
+    );
   }
 
   return {
@@ -470,6 +483,28 @@ export async function creditByLineOf(
 }
 
 /**
+ * W-1761: "this order was delivered in full, then reopened" (the Reopen Order action, DELIVERED to CONFIRMED, and a
+ * later CONFIRMED to PENDING). The reopen clears only deliveredAt and keeps the delivered stamps
+ * (delivered-stamp.ts:23-24) and writes no row of its own, so the stamp is the signal: the order is back at CONFIRMED or
+ * PENDING (a PARTIALLY_DELIVERED order is not a reopen: the office may strike off or cut its undelivered rest,
+ * delivered-line-lock.ts:18-33), at least one live line shows delivered goods (`holdsLiveDeliveredLine`), and every
+ * counted line (qty above the epsilon, not cancelled) is still delivered in full. Known gap: a stop reopen recomputes
+ * deliveredQty from the route rows, so that order reads PART as before.
+ */
+export function wasReopenedAfterDelivery(
+  orderStatus: string | undefined,
+  lines: ReadonlyArray<{ qty?: unknown; deliveredQty?: unknown; status?: unknown }>,
+): boolean {
+  if (orderStatus !== "CONFIRMED" && orderStatus !== "PENDING") return false;
+  const counted = lines.filter((l) => l.status !== "CANCELLED" && Number(l.qty ?? 0) > QTY_EPSILON);
+  return (
+    counted.length > 0 &&
+    holdsLiveDeliveredLine(lines) &&
+    counted.every((l) => Number(l.deliveredQty ?? 0) >= Number(l.qty ?? 0) - QTY_EPSILON)
+  );
+}
+
+/**
  * SA-1508 section 6: an order edit provably reaches this invoice when, after delivery, the partition of the order's
  * lines to its invoices is clean and the order is fully invoiced (the R1 in-place restatement); before delivery, when
  * the invoice carries no live payment row (the B1372 revert set and the deposit lockstep). Otherwise it does not.
@@ -479,8 +514,18 @@ async function orderReachOf(
   orderId: string,
   delivered: boolean,
   livePayments: number,
-): Promise<"REACHES" | "PART"> {
-  if (!delivered) return livePayments === 0 ? "REACHES" : "PART";
+  orderStatus?: string,
+): Promise<"REACHES" | "PART" | "REOPENED"> {
+  if (!delivered) {
+    if (livePayments === 0) return "REACHES";
+    const lines: Array<{ qty: unknown; deliveredQty: unknown; status?: unknown }> =
+      await db.orderItem.findMany({
+        where: { orderId },
+        select: { qty: true, deliveredQty: true, status: true },
+      });
+    const reopened = wasReopenedAfterDelivery(orderStatus, lines);
+    return reopened ? "REOPENED" : "PART";
+  }
   const plan = await loadResyncInputs(db, orderId);
   return plan && !shouldSkipInPlaceResync(plan.order.lineItems) ? "REACHES" : "PART";
 }
@@ -574,9 +619,23 @@ export async function invoiceStaffDetailFields(
     inv.status !== InvoiceStatus.DRAFT &&
     !!prisma.getTenantId() &&
     (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
+  // IF-1S.5 PR 5b: the void sale's own acceptance (`voidSaleAccepts`, the very code the route runs before any lock), so the
+  // menu item shows where the route would take the invoice. Not admin-gated here: the route is FINANCE's. Loaded lazily:
+  // void-sale.ts imports InvoicesService, which imports this file. A tenant that is not invoice-led reads nothing.
+  const tenantId = prisma.getTenantId();
+  const voidSaleOffered =
+    !!tenantId &&
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: a top-level import is a load cycle
+    (require("./correction/void-sale") as typeof import("./correction/void-sale")).voidSaleAccepts(
+      featureConfig,
+      tenantId,
+      prisma.forTenant(),
+      inv,
+    );
   return {
     ...send,
     issuedEditOn,
+    voidSaleOffered: await voidSaleOffered,
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,

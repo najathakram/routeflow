@@ -215,7 +215,7 @@ describe("PR-N1 the payment notice", () => {
     expect(h.sendPlatform).toHaveBeenCalledTimes(1);
   });
 
-  it("N1.11 the button is the web base + /settings/billing, never a stripe.com URL", async () => {
+  it("N1.11 the button is the web base + /settings/billing?from=payment-notice, never a stripe.com URL", async () => {
     const before = process.env.WEB_URL;
     process.env.WEB_URL = "https://app.example.test/";
     try {
@@ -223,7 +223,9 @@ describe("PR-N1 the payment notice", () => {
       await h.cron.runAt(DEC_9);
       const [m] = h.sent();
       expect(m.text).toContain("https://app.example.test/settings/billing");
-      expect(m.html).toContain('href="https://app.example.test/settings/billing"');
+      expect(m.html).toContain(
+        'href="https://app.example.test/settings/billing?from=payment-notice"',
+      );
       for (const body of [m.text, m.html]) expect(body.toLowerCase()).not.toContain("stripe.com");
     } finally {
       if (before === undefined) delete process.env.WEB_URL;

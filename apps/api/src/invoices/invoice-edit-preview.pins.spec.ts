@@ -14,6 +14,7 @@ const MODULES = [
   "invoice-edit-preview.ts",
   "correction/correction-plan.ts",
   "invoice-edit-figures.ts",
+  "issued-edit-verdict.ts", // W-1757: the issued edit's one judge, shared by the save and the preview
 ];
 const source = (f: string) =>
   fs

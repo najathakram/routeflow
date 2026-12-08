@@ -193,6 +193,12 @@ export function createMockPrisma(): MockPrisma {
     invoiceItemComponent: modelProxy(),
     invoicePayment: modelProxy(),
     invoiceWriteOffEvent: modelProxy(), // SA-1050 (read by assertNoWriteOffHistory)
+    // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2 collections tables).
+    collectionEntry: modelProxy(),
+    invoiceFollowUpState: modelProxy(),
+    customerCollectionState: modelProxy(),
+    staffAlertDay: modelProxy(),
+    paymentReviewDismissal: modelProxy(),
     paymentCounter: modelProxy(),
     creditNote: modelProxy(),
     advancePayment: modelProxy(),
@@ -226,6 +232,8 @@ export function createMockPrisma(): MockPrisma {
     productMapping: modelProxy(),
     purchaseOrder: modelProxy(),
     purchaseOrderItem: modelProxy(),
+    purchaseOrderReceipt: modelProxy(), // W-1482 PR A: the receive writes the receipt record
+    purchaseOrderReceiptLine: modelProxy(),
     purchaseOrderCharge: modelProxy(), // SA-1268 (cleared by the financial-data wipe)
     purchaseOrderChargePosting: modelProxy(), // W-1483 P2 (cleared by the wipe, before the charges)
     tenantAddon: modelProxy(),
@@ -328,6 +336,12 @@ export function createMockPrisma(): MockPrisma {
     invoiceItemComponent: modelProxy(),
     invoicePayment: modelProxy(),
     invoiceWriteOffEvent: modelProxy(), // SA-1050 (read by assertNoWriteOffHistory)
+    // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2 collections tables).
+    collectionEntry: modelProxy(),
+    invoiceFollowUpState: modelProxy(),
+    customerCollectionState: modelProxy(),
+    staffAlertDay: modelProxy(),
+    paymentReviewDismissal: modelProxy(),
     paymentCounter: modelProxy(),
     creditNote: modelProxy(),
     vendorBill: modelProxy(),

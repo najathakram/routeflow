@@ -11,6 +11,7 @@ import { UsersService } from "./users.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { OperatorPermissionsWriter } from "../auth/permissions/operator-permissions-write";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 
@@ -30,6 +31,7 @@ describe("GET /users/me/permissions", () => {
       controllers: [UsersController],
       providers: [
         OperatorPermissionsService,
+        OperatorPermissionsWriter,
         { provide: PrismaService, useValue: prisma },
         { provide: UsersService, useValue: { findById } },
         { provide: AuditService, useValue: { log: jest.fn() } }, // NoImpersonationGuard (SA-778)

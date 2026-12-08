@@ -146,8 +146,8 @@ check(
 const sqls = clean.calls.map((c) => c.sql);
 const invoiceSums = sqls.filter((s) => /\) p ON p\."invoiceId" = i\.id/.test(s));
 check(
-  "three invoice payment-sum checks found",
-  invoiceSums.length === 3,
+  "four invoice payment-sum checks found",
+  invoiceSums.length === 4,
   `found ${invoiceSums.length}`,
 );
 for (const s of invoiceSums) {

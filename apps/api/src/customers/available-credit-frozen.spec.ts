@@ -67,6 +67,7 @@ const PAYMENTS: Pay[] = [
 function db(advances: Adv[], uses: Use[] = []) {
   return {
     creditNote: { findMany: jest.fn(async () => []) },
+    return: { findMany: jest.fn(async () => []) },
     advancePayment: {
       findMany: jest.fn(async (args: any) => {
         const w = args?.where ?? {};

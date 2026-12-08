@@ -64,3 +64,14 @@ describe("sendReminder: the Paid / Balance Due switches never reach the reminder
     expect(on.sendInvoice.mock.calls[0][0]).toEqual(off.sendInvoice.mock.calls[0][0]);
   });
 });
+
+describe("sendReminder: the category summary switch (W-1367 PR-3)", () => {
+  it("carries the tenant's showCategorySummary into the reminder payload, off when never written", async () => {
+    const on = deps({ "invoice.showCategorySummary": "true" });
+    const off = deps({});
+    await sendReminder(on.d, "inv-1");
+    await sendReminder(off.d, "inv-1");
+    expect(on.sendInvoice.mock.calls[0][0].showCategorySummary).toBe(true);
+    expect(off.sendInvoice.mock.calls[0][0].showCategorySummary).toBe(false);
+  });
+});

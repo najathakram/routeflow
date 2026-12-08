@@ -99,6 +99,9 @@ const TABLE: Record<string, Row> = {
   [f("invoices/standalone-payment-writer.ts", "StandalonePaymentWriter.writeStandalonePayment")]: G(
     ["customerIds"],
   ),
+  // IF-3c PR 24a: the opening poster proves the customer is a row of this business (outside the transaction, on its own
+  // connection) before the chunk transaction writes the advance and invoices for it.
+  [f("legacy-import/post/opening-poster.ts", "postCustomerChunk")]: G(["customerIds"]),
   [f("drafts/drafts.service.ts", "DraftsService.create")]: G(["customerIds"]),
   [f("drafts/drafts.service.ts", "DraftsService.update")]: G(["customerIds"], { seen: false }),
   [f("products/products.service.ts", "ProductsService.create")]: G(["trackedCategoryIds"]),

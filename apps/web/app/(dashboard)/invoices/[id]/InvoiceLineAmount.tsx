@@ -11,7 +11,7 @@ import { storedOrComputedLineSubtotal, type StoredOrComputedLineInput } from "@/
  */
 export function InvoiceLineAmount({ item }: { item: StoredOrComputedLineInput }) {
   return (
-    <td className="px-8 py-3 text-right">
+    <td className="px-4 py-3 text-right sm:px-8">
       <span className="money text-navy">{fmt(storedOrComputedLineSubtotal(item))}</span>
     </td>
   );

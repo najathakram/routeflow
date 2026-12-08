@@ -27,12 +27,14 @@ import {
   knownPieceCostAt,
   roundQty,
   type CostIndex,
+  EXCLUDE_OPENING_INVOICES,
 } from "../common/invoiced-sales";
 import { BACKING_ORDER_STATUSES } from "../invoices/credit-exposure";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { customerPricing } from "../orders/units-prices-v2";
 import { openOrderLinesForProduct } from "../orders/open-order-lines";
+import { invoiceExclusionWhere, resolveHistoryExclusion } from "./price-history-exclusion";
 import { salePackOf } from "../sales-facts/sales-facts.rules";
 import {
   compareMinCustomers,
@@ -200,6 +202,8 @@ export class CustomerPriceHistoryService {
       role?: UserRole | null;
       compare?: unknown;
       excludeOrderId?: string | null;
+      /** W-1870: the invoice being edited; the server resolves it to its own id and its order. */
+      excludeInvoiceId?: string | null;
       /**
        * The caller's denied permission groups (`operatorDeniedGroups`), read by the controller. Decides the compare
        * floor (W-1058 H-2.10); undefined for an OPERATOR fails closed.
@@ -214,7 +218,7 @@ export class CustomerPriceHistoryService {
     const db = this.prisma.forTenant();
     // The order being edited is not its own history: drop its open lines and its invoices (an
     // invoice with no order stays), so "Last" and the summary never show the price being edited.
-    const ex = opts.excludeOrderId || null;
+    const ex = await resolveHistoryExclusion(db, tenantId, opts);
 
     const [customer, product] = await Promise.all([
       db.customer.findFirst({
@@ -265,8 +269,9 @@ export class CustomerPriceHistoryService {
           tenantId,
           customerId,
           status: ISSUED_STATUSES,
+          ...EXCLUDE_OPENING_INVOICES,
           items: { some: { productId } },
-          ...(ex ? { OR: [{ orderId: null }, { orderId: { not: ex } }] } : {}),
+          ...invoiceExclusionWhere(ex),
         },
         orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
         take: limit,
@@ -286,7 +291,7 @@ export class CustomerPriceHistoryService {
         customerId,
         statuses: BACKING_ORDER_STATUSES,
         take: limit * 2,
-        excludeOrderId: ex,
+        excludeOrderIds: ex.orderIds,
       }),
     ]);
 
@@ -517,6 +522,7 @@ export class CustomerPriceHistoryService {
       where: {
         tenantId,
         status: ISSUED_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId } },
       },
       orderBy: [{ issueDate: "desc" }, { id: "desc" }],
@@ -630,7 +636,11 @@ export class CustomerPriceHistoryService {
   async getPriceSummary(
     customerId: string,
     rawProductIds: unknown,
-    opts: { role?: UserRole | null; excludeOrderId?: string | null } = {},
+    opts: {
+      role?: UserRole | null;
+      excludeOrderId?: string | null;
+      excludeInvoiceId?: string | null;
+    } = {},
   ): Promise<PriceSummaryResponse> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
@@ -648,14 +658,15 @@ export class CustomerPriceHistoryService {
 
     // The order being edited is not its own history (hunt2 F6): same rule as getHistory, an invoice
     // with no order stays.
-    const ex = opts.excludeOrderId || null;
+    const ex = await resolveHistoryExclusion(db, tenantId, opts);
     const invoices = (await db.invoice.findMany({
       where: {
         tenantId,
         customerId,
         status: ISSUED_STATUSES,
+        ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId: { in: ids } } },
-        ...(ex ? { OR: [{ orderId: null }, { orderId: { not: ex } }] } : {}),
+        ...invoiceExclusionWhere(ex),
       },
       orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: SUMMARY_INVOICE_CAP,

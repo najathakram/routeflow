@@ -11,7 +11,11 @@ import { isInternalEmail } from "../common/internal-email";
 import { buildInvoiceEmailAttachment, type InvoiceEmailAttachment } from "./invoice-attachment";
 import { buildReminderEmailPayload } from "./invoice-email-payload";
 import { LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
-import { assertReminderIssued, assertReminderOwes } from "./invoice-balance-sql";
+import {
+  assertReminderIssued,
+  assertReminderNotOpening,
+  assertReminderOwes,
+} from "./invoice-balance-sql";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 import { readInvoiceLayout } from "./invoice-layout";
 
@@ -77,6 +81,7 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
   });
   if (!inv) throw new NotFoundException("Invoice not found");
   assertReminderIssued(inv.status); // row 318a: only SENT / VIEWED / PARTIAL / OVERDUE
+  assertReminderNotOpening(inv); // IF-3c: opening balances get no reminder by default
   // SA-1124 PR-1b: driver cash at the door (exempt) can issue a flagged order's invoice; no dunning for the unreviewed price
   if (inv.orderId) await assertOrderReviewed(deps.prisma.forTenant(), inv.orderId);
   assertReminderOwes(inv.total, inv.payments); // SA-770: an exactly-paid or overpaid SENT invoice owes nothing
@@ -106,7 +111,11 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
 
   // F03/R9: see sendEmail's matching comment — the reminder renders the same item
   // table, so it honours the same hide-original-price setting.
-  const { hideOriginalPrice, hidePerPiece } = await readInvoiceLayout(deps.systemConfig);
+  const layout = await readInvoiceLayout(deps.systemConfig);
+  const { hideOriginalPrice, hidePerPiece } = layout;
+  // W-1485: the PDF's section-subtotal switch; the layout reader gains the key with #5153 (absent = false until then)
+  const hideSectionSubtotals =
+    (layout as { hideSectionSubtotals?: boolean }).hideSectionSubtotals === true;
 
   const reminderPayload = buildReminderEmailPayload(inv, {
     recipientEmail,
@@ -114,6 +123,8 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
     attachment,
     hideOriginalPrice,
     hidePerPiece,
+    hideSectionSubtotals,
+    showCategorySummary: layout.showCategorySummary,
   });
   const sendResult = await deps.emailService.sendInvoice(reminderPayload);
 

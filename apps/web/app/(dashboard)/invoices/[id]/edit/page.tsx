@@ -14,6 +14,13 @@ import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
+import { useStartCarry } from "./_components/useStartCarry";
+import {
+  EditPriceAids,
+  EditStockNote,
+  useEditLineAids,
+  type StartedFrom,
+} from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
@@ -40,6 +47,7 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { ChangeCustomerCard } from "@/components/invoices/ChangeCustomerDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import {
   isSpecialTier,
@@ -50,10 +58,32 @@ import {
   customerLinePrice,
   customerTierFor,
   isNsfLine,
-  TAX_RATE_FRACTION_DECIMALS,
+  TAX_PERCENT_DECIMALS,
+  taxFractionToPercent,
+  taxPercentToFraction,
+  taxPercentRangeError,
 } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** W-1752: under the line Tax % field: the range sentence above 100, else a non-blocking hint below 1%. */
+function TaxPercentNote({ fraction }: { fraction: number }) {
+  const percent = taxFractionToPercent(fraction);
+  const range = taxPercentRangeError(percent);
+  if (range) {
+    return (
+      <p role="alert" className="mt-1 text-xs text-danger">
+        {range}
+      </p>
+    );
+  }
+  if (percent > 0 && percent < 1) {
+    return (
+      <p className="mt-1 text-xs text-navy/60">{`That's ${percent}%. For 8.25%, type 8.25.`}</p>
+    );
+  }
+  return null;
+}
 
 const fmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
@@ -87,6 +117,8 @@ function ProductSearchInput({
     unitsPerBox?: number,
     /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: leave it). */
     scanQty?: number,
+    /** W-1870: the picked catalog product (a fresh pick may start at the customer's last price). */
+    product?: any,
   ) => void;
   onCreateProduct?: (searchTerm: string) => void;
   onBarcodeNotFound?: (barcode: string) => void;
@@ -179,6 +211,7 @@ function ProductSearchInput({
                   tierPriceFor(product),
                   product.unitsPerBox,
                   scanRowQty(code, product),
+                  product,
                 );
                 setOpen(false);
                 return;
@@ -220,7 +253,14 @@ function ProductSearchInput({
                       onClick={() => {
                         const label = displayProductName(p as any);
                         setQuery(label);
-                        onChange(label, p.id, tierPriceFor(p), p.unitsPerBox ?? undefined);
+                        onChange(
+                          label,
+                          p.id,
+                          tierPriceFor(p),
+                          p.unitsPerBox ?? undefined,
+                          undefined,
+                          p,
+                        );
                         setOpen(false);
                       }}
                     >
@@ -302,6 +342,8 @@ interface LineItemState {
    *  tier price (a special price needs the reason). */
   offeredPrice?: number;
   overrideReason?: string;
+  /** W-1870: set while the price is the customer's last price from a fresh pick; any price change clears it. */
+  startedFrom?: StartedFrom;
 }
 
 /** H3b: this product line's price has moved off the price it was offered at (half a cent, pricing's own band). */
@@ -524,6 +566,9 @@ export default function EditInvoicePage() {
   const [subject, setSubject] = React.useState("");
   const [items, setItems] = React.useState<LineItemState[]>([createEmptyItem()]);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
+  // W-1870: the order-create aids (history, stock, cost) and the start rule; this invoice is never its own history.
+  const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items });
+  const aidsCustomer = customer ? { id: customer.id, businessName: customer.businessName } : null;
 
   // Create-product modal state
   const [createProductOpen, setCreateProductOpen] = React.useState(false);
@@ -613,20 +658,29 @@ export default function EditInvoicePage() {
   });
 
   // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
-  const leave = useRecordLeaveGuard({
-    what: "invoice",
-    ready: initialized,
-    value: {
-      issueDate,
-      dueDate,
-      discount,
-      shippingFee,
-      notes,
-      terms,
-      paymentTermsLabel,
-      referenceNumber,
-      subject,
-      items,
+  const formValue = {
+    issueDate,
+    dueDate,
+    discount,
+    shippingFee,
+    notes,
+    terms,
+    paymentTermsLabel,
+    referenceNumber,
+    subject,
+    items,
+  };
+  const leave = useRecordLeaveGuard({ what: "invoice", ready: initialized, value: formValue });
+  // W-1870 E6: unsaved STARTED lines ride across a customer change and are re-priced for the new customer.
+  const carry = useStartCarry({
+    initialized,
+    formValue,
+    setItems,
+    ready: !tierPricingPending && !!customer && customer.id === invoice?.customerId,
+    // The record: a switch drops a started line to the NEW customer's price and never re-starts it.
+    reprice: (line) => {
+      const tier = tierPriceFor(line.startedFrom!.picked);
+      return { unitPrice: tier, offeredPrice: tier, startedFrom: undefined };
     },
   });
 
@@ -671,6 +725,20 @@ export default function EditInvoicePage() {
       // saved invoice can never have.
       if (lineTotal(it) < 0) {
         errs.items = "Line discount cannot exceed the line total.";
+        break;
+      }
+    }
+    for (const it of items) {
+      const range = taxPercentRangeError(taxFractionToPercent(it.taxRate));
+      if (range) {
+        errs.items = range;
+        // The sentence sits under its field: take the person there (a refused Review must not look dead).
+        const el = document.querySelector<HTMLInputElement>(`[data-tax-key="${it.key}"]`);
+        el?.focus();
+        el?.scrollIntoView?.({ block: "center" });
+        // Select-on-focus left the value selected and scrolled to its end ("25.0000" beside the sentence): show its start.
+        el?.setSelectionRange(0, 0);
+        if (el) el.scrollLeft = 0;
         break;
       }
     }
@@ -767,11 +835,34 @@ export default function EditInvoicePage() {
         });
         return;
       }
-      setReview(null);
+      // W-1757: with the review open, the reason sits in the review (its alert slot) and Save goes away; the person
+      // keeps their input and the one way forward. Without a review (the preview itself failed) the toast stays.
+      if (review) {
+        setReview({
+          ...review,
+          preview: {
+            ...review.preview,
+            wouldRefuse: body.reason,
+            refusal: { reason: body.reason },
+          },
+        });
+        return;
+      }
       toast({
         title: "Can't save this change",
         description: invoiceEditRefusalCopy(body.reason),
         variant: "error",
+      });
+      return;
+    }
+    if (review && body?.code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) {
+      setReview({
+        ...review,
+        preview: {
+          ...review.preview,
+          wouldRefuse: body.code,
+          refusal: { reason: body.code, limit: body.limit, exposure: body.exposure },
+        },
       });
       return;
     }
@@ -844,6 +935,7 @@ export default function EditInvoicePage() {
             issued &&
             (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
               c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
+              c === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
               c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
           )
             return issuedError(err);
@@ -956,7 +1048,13 @@ export default function EditInvoicePage() {
           setConsent(null);
           void reloadStale();
         }}
-        onSave={() => saveDto(review.dto)}
+        onSave={(reason, shippedLines) =>
+          saveDto({
+            ...review.dto,
+            ...(reason ? { revisionReason: reason } : {}),
+            ...(shippedLines ? { shippedLines } : {}),
+          })
+        }
         onBack={() => {
           setReview(null);
           setConsent(null);
@@ -980,6 +1078,15 @@ export default function EditInvoicePage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
         {/* ── Left column (3/5) ── */}
         <div className="space-y-5 lg:col-span-3">
+          <ChangeCustomerCard
+            invoice={invoice}
+            dirty={carry.dirtyBesidesStarts}
+            onNextStep={() => router.push(`/invoices/${id}`)}
+            onMoved={() => {
+              carry.carryNow();
+              void reloadStale();
+            }} // H4: re-seed the form and its token from the moved invoice
+          />
           {/* Dates */}
           <Card title="Invoice dates">
             <div className="grid grid-cols-3 gap-4">
@@ -1071,24 +1178,46 @@ export default function EditInvoicePage() {
                         setCreateProductTargetIdx(idx);
                         setCreateProductOpen(true);
                       }}
-                      onChange={(description, productId, unitPrice, unitsPerBox, scanQty) => {
+                      onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
                         // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
                         // NEW line (SA-186): no stored id, and the picker's pack.
                         const swapped = productId !== item.productId;
+                        // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
+                        const begin =
+                          swapped && picked
+                            ? aids.beginPick({
+                                picked,
+                                tierPrice: unitPrice,
+                                layered: !!layerOfRef.current(picked.id),
+                                tier: customerTierFor(
+                                  ((customerPricesData ?? []) as CustomerPrice[]).find(
+                                    (c) => c.productId === picked.id,
+                                  )?.pricingTier,
+                                  customer?.pricingTier,
+                                ),
+                                customerId: invoice?.customerId,
+                              })
+                            : null;
                         updateItem(item.key, {
+                          startedFrom: begin?.startedFrom,
                           ...(swapped
                             ? { id: undefined, locked: undefined, attestedPack: undefined }
                             : {}),
                           // H3b: a picked product is offered at the tier price; a new sale, a new reason
                           ...(swapped
-                            ? { offeredPrice: unitPrice, overrideReason: undefined }
+                            ? {
+                                offeredPrice: begin?.unitPrice ?? unitPrice,
+                                overrideReason: undefined,
+                              }
                             : {}),
                           description,
                           productId,
-                          unitPrice: unitPrice !== undefined ? unitPrice : item.unitPrice,
+                          unitPrice:
+                            begin?.unitPrice ??
+                            (unitPrice !== undefined ? unitPrice : item.unitPrice),
                           unitsPerBox: swapped
-                            ? unitsPerBox && unitsPerBox > 1
-                              ? unitsPerBox
+                            ? upb && upb > 1
+                              ? upb
                               : undefined
                             : item.unitsPerBox,
                           // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
@@ -1149,14 +1278,24 @@ export default function EditInvoicePage() {
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
                         )}
+                        <EditStockNote aids={aids} itemKey={item.key} />
                       </MobileField>
                       <MobileField label="Unit price">
                         <MoneyInput
                           aria-label="Unit price"
                           min={0}
                           value={item.unitPrice}
-                          onChange={(v) => updateItem(item.key, { unitPrice: v ?? 0 })}
+                          onChange={(v) =>
+                            updateItem(item.key, { unitPrice: v ?? 0, startedFrom: undefined })
+                          }
                           className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        />
+                        <EditPriceAids
+                          aids={aids}
+                          item={item}
+                          customer={aidsCustomer}
+                          invoiceId={id}
+                          onPatch={updateItem}
                         />
                         {/* H3b: the same reason field the new-invoice page shows off a special price. The
                             server decides whether this move needs one and says so in the save error. */}
@@ -1187,18 +1326,23 @@ export default function EditInvoicePage() {
                   )}
                   <MobileField label="Tax %">
                     <DecimalInput
-                      decimals={TAX_RATE_FRACTION_DECIMALS}
+                      decimals={TAX_PERCENT_DECIMALS}
                       min={0}
-                      max={1}
-                      value={isNsfLine(item) ? 0 : item.taxRate}
-                      placeholder="0.10"
+                      value={isNsfLine(item) ? 0 : taxFractionToPercent(item.taxRate)}
+                      placeholder="8.25"
+                      data-tax-key={item.key}
                       // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
                       disabled={isNsfLine(item)}
                       title={isNsfLine(item) ? "The NSF fee is never taxed" : undefined}
                       aria-label={isNsfLine(item) ? "Tax rate (NSF fee: never taxed)" : "Tax %"}
-                      onChange={(v) => updateItem(item.key, { taxRate: v ?? 0 })}
+                      // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
+                      // quietly turn 825 into 100%, so a percent over 100 gets a sentence and holds the save.
+                      onChange={(v) =>
+                        updateItem(item.key, { taxRate: taxPercentToFraction(v ?? 0) })
+                      }
                       className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                     />
+                    {!isNsfLine(item) && <TaxPercentNote fraction={item.taxRate} />}
                   </MobileField>
                   <button
                     onClick={() => removeItem(item.key)}
@@ -1408,6 +1552,7 @@ export default function EditInvoicePage() {
                       productId: product.id,
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
+                      startedFrom: undefined,
                     }
                   : item,
               ),

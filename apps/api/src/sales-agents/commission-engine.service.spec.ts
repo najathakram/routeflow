@@ -338,6 +338,32 @@ describe("CommissionEngineService", () => {
     });
   });
 
+  describe("IF-3c: an opening-balance invoice is not commissionable", () => {
+    it("a marked invoice gets no accrual even with an assigned agent and a rate (no poster until PR 24, so this is the guard)", async () => {
+      const invoice = baseInvoice({ legacyDocumentId: "CSV:acme-open-1" });
+      const agentRates = [{ ratePct: 10, effectiveFrom: new Date("2026-01-01T00:00:00.000Z") }];
+      const { db, calls } = buildFakeDb({
+        invoice,
+        assignment: { agentId: "agent-1" },
+        agentRates,
+      });
+      await service.syncInvoiceCommission("inv-1", db);
+      expect(calls.creates).toHaveLength(0);
+    });
+
+    it("the same invoice unmarked does accrue (the control)", async () => {
+      const invoice = baseInvoice({ legacyDocumentId: null });
+      const agentRates = [{ ratePct: 10, effectiveFrom: new Date("2026-01-01T00:00:00.000Z") }];
+      const { db, calls } = buildFakeDb({
+        invoice,
+        assignment: { agentId: "agent-1" },
+        agentRates,
+      });
+      await service.syncInvoiceCommission("inv-1", db);
+      expect(calls.creates).toHaveLength(1);
+    });
+  });
+
   describe("pro-rata release and write-off — to the cent", () => {
     it("payable releases pro-rata as cash lands (20% collected -> exactly 20% of accrued)", async () => {
       const invoice = baseInvoice({

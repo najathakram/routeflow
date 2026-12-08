@@ -3,7 +3,15 @@
 import * as React from "react";
 import Link from "next/link";
 import { Plus, Eye, Pencil, Send, PackageCheck, ChevronDown, ChevronUp } from "lucide-react";
-import { Badge, Button, EmptyState, Skeleton, useToast } from "@routeflow/ui/web";
+import {
+  Badge,
+  Button,
+  buttonVariants,
+  cn,
+  EmptyState,
+  Skeleton,
+  useToast,
+} from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
 import {
   PO_SEND_WORDS,
@@ -16,7 +24,6 @@ import { fmtCalendarDate } from "@/lib/formatting";
 import { usePurchaseOrders, usePurchaseOrder, useClosePurchaseOrder } from "@/lib/api/inventory";
 import type { POStatus, PurchaseOrder, Supplier } from "./purchase-orders-shared";
 import { CreatePOModal } from "./PurchaseOrdersCreateModal";
-import { ReceivePOModal } from "./PurchaseOrdersReceiveModal";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import { isEditable } from "./purchase-orders-edit";
 import { PurchaseOrderReadOnlyLines } from "./PurchaseOrderReadOnlyLines";
@@ -43,17 +50,15 @@ export function poStatusBadge(status: POStatus) {
 function PODetailRow({
   poId,
   products,
-  onReceive,
 }: {
   poId: string;
-  /** Same catalog list threaded through from the page — see ReceivePOModal (PurchaseOrdersReceiveModal.tsx). */
+  /** Same catalog list threaded through from the page. */
   products: {
     id: string;
     name?: string;
     unitsPerBox?: number | null;
     currentStock?: number | string | null;
   }[];
-  onReceive: (po: PurchaseOrder) => void;
 }) {
   const { data: po, isLoading } = usePurchaseOrder(poId);
   const closePO = useClosePurchaseOrder();
@@ -93,9 +98,12 @@ function PODetailRow({
           <div className="flex gap-2">
             {po.status === "DRAFT" && <SendPOButton po={po as PurchaseOrder} labelled />}
             {(po.status === "SENT" || po.status === "PARTIAL") && (
-              <Button size="sm" variant="secondary" onClick={() => onReceive(po as PurchaseOrder)}>
+              <Link
+                href={`/purchase-orders/${po.id}/receive`}
+                className={cn(buttonVariants({ size: "sm", variant: "secondary" }), "min-h-[44px]")}
+              >
                 <PackageCheck className="h-3 w-3 mr-1" /> Receive
-              </Button>
+              </Link>
             )}
             {(po.status === "SENT" || po.status === "PARTIAL" || po.status === "RECEIVED") && (
               <Button
@@ -147,7 +155,6 @@ export function PurchaseOrdersTab({
   const [page, setPage] = React.useState(1);
   const [showCreateModal, setShowCreateModal] = React.useState(false);
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
-  const [receivePO, setReceivePO] = React.useState<PurchaseOrder | null>(null);
   const [editPO, setEditPO] = React.useState<PurchaseOrder | null>(null);
 
   const {
@@ -384,13 +391,14 @@ export function PurchaseOrdersTab({
                         )}
                         {po.status === "DRAFT" && <SendPOButton po={po} />}
                         {(po.status === "SENT" || po.status === "PARTIAL") && (
-                          <button
-                            onClick={() => setReceivePO(po)}
+                          <Link
+                            href={`/purchase-orders/${po.id}/receive`}
                             title="Receive"
-                            className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy"
+                            aria-label={`Receive ${po.poNumber}`}
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy"
                           >
                             <PackageCheck className="h-4 w-4" />
-                          </button>
+                          </Link>
                         )}
                       </div>
                     </td>
@@ -407,9 +415,7 @@ export function PurchaseOrdersTab({
                       </button>
                     </td>
                   </tr>
-                  {expandedId === po.id && (
-                    <PODetailRow poId={po.id} products={products} onReceive={setReceivePO} />
-                  )}
+                  {expandedId === po.id && <PODetailRow poId={po.id} products={products} />}
                 </React.Fragment>
               ))}
               {orders.length === 0 && (
@@ -459,9 +465,6 @@ export function PurchaseOrdersTab({
           products={products}
           onClose={() => setShowCreateModal(false)}
         />
-      )}
-      {receivePO && (
-        <ReceivePOModal po={receivePO} products={products} onClose={() => setReceivePO(null)} />
       )}
       {editPO && (
         <PurchaseOrdersEditModal

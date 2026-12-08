@@ -224,7 +224,12 @@ export function useUpdateSalesAgent() {
   >({
     mutationFn: ({ id, ...data }) =>
       apiClient.patch(`/sales-agents/${id}`, data).then((r) => r.data),
-    onSuccess: (_d, vars) => {
+    onSuccess: (saved, vars) => {
+      // The save response is the new truth: write it in now, so the Contact card is clean (and its leave guard stands
+      // down) without waiting for the refetch, which may be slow or may fail.
+      qc.setQueryData<SalesAgentDetail>(["sales-agents", vars.id], (old) =>
+        old ? { ...old, ...saved } : old,
+      );
       qc.invalidateQueries({ queryKey: ["sales-agents", vars.id] });
       qc.invalidateQueries({ queryKey: ["sales-agents"] });
     },

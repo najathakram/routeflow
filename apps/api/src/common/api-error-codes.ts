@@ -23,8 +23,11 @@ export const API_ERROR_CODES = {
   ORDER_LINE_CHANGED: "ORDER_LINE_CHANGED",
   ORDER_REVISION_STALE: "ORDER_REVISION_STALE",
   INVOICE_STALE: "INVOICE_STALE",
+  NAV_LAYOUT_CHANGED: "NAV_LAYOUT_CHANGED",
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
+  INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
@@ -446,6 +449,12 @@ export const API_ERROR_CODES = {
   DRAFT_PAYMENT_HAS_EXCESS: "DRAFT_PAYMENT_HAS_EXCESS",
   /** SA-1299 P4 (B1396): money lands only on an issued invoice; 400 from the invoices.service writers and advance apply; the ledger writer (bookkeeping) still takes a DRAFT, B1454, body carries `reason` (DRAFT, VOID or WRITTEN_OFF). Nothing was written (invoices). */
   INVOICE_NOT_PAYABLE: "INVOICE_NOT_PAYABLE",
+  /** W-1850 F4: PATCH /invoices/:id or its edit-preview named a customerId other than the stored one; the edit never moves an invoice (use POST /invoices/:id/change-customer). 400. Nothing was written (invoices). */
+  INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT: "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT",
+  /** W-1850: POST /invoices/:id/change-customer refused the move; `body.reason` is an `InvoiceCustomerMoveRefusal`, `body.message` one sentence, `body.nextStep` the step to offer. 409 (400 for TARGET_INVALID). Nothing was written (invoices). */
+  INVOICE_CUSTOMER_MOVE_REFUSED: "INVOICE_CUSTOMER_MOVE_REFUSED",
+  /** W-1854: a return was started on an order whose customer moved (change-customer) before the return took the order lock. 409. No Return row was written (returns). */
+  ORDER_CUSTOMER_CHANGED: "ORDER_CUSTOMER_CHANGED",
   PROMOTION_ZERO_PRICE: "PROMOTION_ZERO_PRICE",
   UNEXPLAINED_DIFFS: "UNEXPLAINED_DIFFS",
   INTAKE_ANSWERS_INVALID: "INTAKE_ANSWERS_INVALID",
@@ -484,6 +493,8 @@ export const API_ERROR_CODES = {
   STATEMENT_RANGE_TOO_LONG: "STATEMENT_RANGE_TOO_LONG",
   /** 400 from the customer statement routes (W-1475): a period (`from`/`to`) on an OPEN statement, or `asOf` on an ACTIVITY one. Nothing was read. */
   STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
+  /** 400 from the customer statement routes (W-1475): an option whose statement is not built yet (activity period, PDF or email options). Nothing was read. */
+  STATEMENT_OPTION_NOT_AVAILABLE: "STATEMENT_OPTION_NOT_AVAILABLE",
   /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
   STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
   /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
@@ -725,7 +736,7 @@ export const API_ERROR_CODES = {
   OFFLINE_PAYMENT_ONLINE_ONLY: "OFFLINE_PAYMENT_ONLINE_ONLY",
   /** 400 from POST /orders: `offline: true` with `immediateDelivery` (SA-1124). Delivered-now is an online step. */
   OFFLINE_IMMEDIATE_DELIVERY_ONLINE_ONLY: "OFFLINE_IMMEDIATE_DELIVERY_ONLINE_ONLY",
-  /** 400 from POST /orders: `status: "DRAFT"` with `immediateDelivery` (SA-1158). Save it as an order first, then deliver it. */
+  /** 400 from POST /orders (`status: "DRAFT"` with `immediateDelivery`, SA-1158) and POST /orders/sell (`asDraft` with deliveredNow, IF-1S.7 7b). Finish the draft first, then deliver it. */
   ORDER_DRAFT_CANNOT_DELIVER_NOW: "ORDER_DRAFT_CANNOT_DELIVER_NOW",
   /** 400 from POST /orders: `offline: true` without a usable `offlineQuote` (SA-1124). Fails closed, nothing is written. */
   OFFLINE_QUOTE_REQUIRED: "OFFLINE_QUOTE_REQUIRED",
@@ -897,6 +908,13 @@ export const API_ERROR_CODES = {
    */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
   /**
+   * 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders, until
+   * the Counter switch exists, W-1496 T3b). Nothing was written.
+   */
+  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
+  /** 400 from GET and PUT /users/:id/permissions: the person is not an operator, so they have no switches. */
+  PERMISSIONS_TARGET_NOT_OPERATOR: "PERMISSIONS_TARGET_NOT_OPERATOR",
+  /**
    * 400 from POST /products, PATCH /products/:id, the bulk group-as-variants action and the variant split: the
    * parent named for a product cannot be used. `reason`: NOT_FOUND (no such product in this tenant) | SELF |
    * VARIANT_PARENT (the parent is itself a variant) | INACTIVE | HAS_VARIANTS (the product being moved has
@@ -905,6 +923,8 @@ export const API_ERROR_CODES = {
   PRODUCT_PARENT_INVALID: "PRODUCT_PARENT_INVALID",
   /** 400 from PATCH /settings and create-tenant: `timezone` is not an IANA zone (SA-738). Nothing was written. */
   INVALID_TIME_ZONE: "INVALID_TIME_ZONE",
+  /** 400 from PATCH /settings/invoice: `footerText` is over the line cap or the character limit (W-1486). Nothing was written. */
+  FOOTER_TEXT_TOO_LONG: "FOOTER_TEXT_TOO_LONG",
   /**
    * 422 from GET /invoices?isOverdue=true: more than 10 000 invoices owe a balance past their due day for the
    * tenant (or the customer asked for), so the list is refused rather than silently truncated (SA-770).
@@ -916,6 +936,11 @@ export const API_ERROR_CODES = {
    * credited but not marked PAID), so there is nothing to remind about. Nothing was sent (SA-770).
    */
   REMINDER_NO_BALANCE_DUE: "REMINDER_NO_BALANCE_DUE",
+  /**
+   * 400 from POST /invoices/:id/send-reminder: the invoice is an opening balance imported from the old system, and a
+   * reminder is refused for it by default (IF-3c). Nothing was sent. The tenant key to allow it is LATER.
+   */
+  REMINDER_OPENING_INVOICE: "REMINDER_OPENING_INVOICE",
   /**
    * 400 from POST /invoices/:id/send-reminder: the invoice is not an issued, unpaid one (a DRAFT that was never
    * sent, or a PAID, VOID or WRITTEN_OFF invoice), so a payment reminder makes no sense. Nothing was sent (row 318).
@@ -1067,6 +1092,12 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_OPENING_BATCH: "LEGACY_IMPORT_OPENING_BATCH",
   /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
+  /** 400 from the open-items upload: the dates cannot decide their order (all days 12 or less, or the file is day-first while month-first was expected). Choose the order and upload again. Nothing was stored (W-1437 PR-2). */
+  LEGACY_IMPORT_DATE_ORDER: "LEGACY_IMPORT_DATE_ORDER",
+  /** 400 from the open-items upload: the dates contradict each other (some can only be day-first, others only month-first). Choosing an order cannot help; the file must be checked. Nothing was stored (W-1437 PR-2). */
+  LEGACY_IMPORT_DATE_CONFLICT: "LEGACY_IMPORT_DATE_CONFLICT",
+  /** 400 from POST /import/invoices (B1405): before any write the file was judged against what the importer reads (a recognised Invoice Status or a Balance Due per invoice, one set of invoice-level values, lines that fit the Total, a Quantity above zero, a readable Invoice Date). The body names the invoice and column in `problems`. Nothing was written. */
+  IMPORT_INVOICE_FILE_REFUSED: "IMPORT_INVOICE_FILE_REFUSED",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */

@@ -1218,7 +1218,8 @@ const config = defineConfig({
           },
           {
             name: "counter-pos-stack",
-            testMatch: /(72-counter-pos-stack|75-sa1067-price-history-keys)\.spec\.ts/,
+            testMatch:
+              /(72-counter-pos-stack|75-sa1067-price-history-keys|98-counter-keyboard-only)\.spec\.ts/,
             dependencies: ["setup"],
             use: {
               ...devices["Desktop Chrome"],
@@ -1298,6 +1299,16 @@ const config = defineConfig({
           {
             name: "ios-zoom",
             testMatch: /81-ios-zoom-touch\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
+          // W-1861 (spec 98): at 390 the parked-drafts pill clears every fixed bottom bar. Parks and deletes its own draft.
+          {
+            name: "w1861-dock",
+            testMatch: /98-w1861-dock-clear-of-bottom-bars\.spec\.ts/,
             dependencies: ["setup"],
             use: {
               ...devices["Desktop Chrome"],

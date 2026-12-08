@@ -39,12 +39,15 @@ export class CustomerPriceHistoryController {
     /** The order being edited: its own lines and invoices are not "history" (hunt2 F6). A UUID or
      *  absent; anything else (a repeated param arrives as an array) is a 400, never a 500. */
     @Query("excludeOrderId", new ParseUUIDPipe({ optional: true })) excludeOrderId?: string,
+    /** W-1870: the invoice being edited; the server resolves it to its own id and its order. An unknown or other-tenant id changes nothing. */
+    @Query("excludeInvoiceId", new ParseUUIDPipe({ optional: true })) excludeInvoiceId?: string,
   ): Promise<PriceHistoryResponse> {
     return this.history.getHistory(customerId, productId, {
       limit,
       compare,
       role: user.role,
       excludeOrderId,
+      excludeInvoiceId,
       // W-1058 H-2.10: only the compare read uses the denials (they set its floor), so only it pays for the read; the
       // service treats an OPERATOR with none passed in as denied (fails closed).
       deniedGroups: compare === "all" ? await operatorDeniedGroups(this.prisma, user) : undefined,
@@ -56,7 +59,7 @@ export class CustomerPriceHistoryController {
   @ApiOperation({
     summary: "Last 3 invoiced prices and low/high for up to 50 products",
     description:
-      "Scans the customer's newest 500 issued invoices that contain at least one of the requested products, not 500 per product, so a rarely-sold product can be hidden behind frequent ones (a per-product cap is a later change). Each request of up to 50 ids scans separately: a caller that splits a longer list into several requests gets one independent 500-invoice scan per request. When excludeOrderId is given, that order's own invoices are left out of the scan. Each last3 row carries its own unit and pack size (unitsPerBox).",
+      "Scans the customer's newest 500 issued invoices that contain at least one of the requested products, not 500 per product, so a rarely-sold product can be hidden behind frequent ones (a per-product cap is a later change). Each request of up to 50 ids scans separately: a caller that splits a longer list into several requests gets one independent 500-invoice scan per request. When excludeOrderId is given, that order's own invoices are left out of the scan; excludeInvoiceId leaves out that invoice and its order. Each last3 row carries its own unit and pack size (unitsPerBox).",
   })
   @Roles(UserRole.OPERATOR)
   getPriceSummary(
@@ -66,10 +69,12 @@ export class CustomerPriceHistoryController {
     /** The order being edited, as on the history endpoint: its own invoices are not "history"
      *  (hunt2 F6). A UUID or absent; anything else is a 400, never a 500. */
     @Query("excludeOrderId", new ParseUUIDPipe({ optional: true })) excludeOrderId?: string,
+    @Query("excludeInvoiceId", new ParseUUIDPipe({ optional: true })) excludeInvoiceId?: string,
   ): Promise<PriceSummaryResponse> {
     return this.history.getPriceSummary(customerId, productIds, {
       role: user.role,
       excludeOrderId,
+      excludeInvoiceId,
     });
   }
 }

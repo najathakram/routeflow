@@ -32,7 +32,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
@@ -237,10 +240,10 @@ describe("invoice edit page — the NSF fee line's tax rate is locked at 0 (#265
     const nsfInput = screen.getByRole("textbox", { name: /NSF fee: never taxed/i });
     expect(nsfInput).toBeDisabled();
     expect((nsfInput as HTMLInputElement).value).toMatch(/^0(\.0*)?$/);
-    const rateInputs = screen.getAllByPlaceholderText("0.10");
+    const rateInputs = screen.getAllByPlaceholderText("8.25");
     const goodsInput = rateInputs.find((el) => el !== nsfInput)!;
     expect(goodsInput).not.toBeDisabled();
-    expect((goodsInput as HTMLInputElement).value).toMatch(/^0\.075/);
+    expect((goodsInput as HTMLInputElement).value).toMatch(/^7\.5/);
   });
 
   it("a save sends taxRate 0 for the NSF line and the goods line's own rate", async () => {

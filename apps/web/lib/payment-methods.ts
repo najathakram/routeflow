@@ -22,6 +22,12 @@ export {
   PAYMENT_METHOD_LABELS,
   BANK_DATE_LABEL,
   resolvePaymentMethods,
+  paymentMethodChoices,
+  newPaymentMethod,
+  CHECK_NUMBER_MAX_LENGTH,
+  CHECK_BANK_MAX_LENGTH,
+  type PaymentCheckFields,
+  type ResolvedPaymentMethods,
   type SelectablePaymentMethod,
 } from "@routeflow/types";
 export const ALL_PAYMENT_METHODS = [

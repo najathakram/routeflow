@@ -18,6 +18,7 @@ jest.mock("@/lib/api-client", () => ({
 
 let mockUsage: Array<Record<string, unknown>> = [];
 jest.mock("@/lib/api/billing", () => ({
+  useBillingStatus: () => ({ data: undefined }),
   useSubscription: () => ({
     data: {
       planKey: "SCALE",

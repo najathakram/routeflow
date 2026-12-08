@@ -60,11 +60,15 @@ export type OrderToCollectField = { toCollect?: ToCollectState };
 
 export interface CustomerPriceHistory {
   [productId: string]: {
-    /** The newest remembered line's price, what "Last:" shows. The api and web never price from it. Old native pre-fills from it, on a Retail-tier line only. */
+    /** The newest remembered line's price, what "Last:" shows. Order create prices from it (a prior discount, and the sticky upsell below); old native pre-fills from it, on a Retail-tier line only. */
     lastPrice: number;
     /** SA-1072: that same line's price when staff chose it (MANUAL), else null. The only value that sticks. */
     stickyPrice: number | null;
     listPriceAtTime: number;
+    /** W-1870: the tenant-zone day (YYYY-MM-DD) of the same winning row as `lastPrice`; null when it has no usable date. Never an empty string. Absent from an older server. */
+    lastDay?: string | null;
+    /** W-1870: that row's pack snapshot (`unitsPerBox`), so a pack line starts only from a price paid for the same pack; null for a pre-snapshot or loose row. */
+    lastUnitsPerBox?: number | null;
   };
 }
 

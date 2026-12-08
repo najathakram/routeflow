@@ -77,6 +77,8 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     expect(ids(report.deliveredInvoices)).toEqual(["d1"]);
     const { arAging } = await service.getFinanceDashboard();
     expect(arAging.total).toBe(0);
+    expect(arAging.overdue).toBe(0);
+    expect(arAging.over30).toBe(0);
     expect(arAging.deliveredNotInvoiced).toBe(50);
   });
 
@@ -85,7 +87,9 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     const { arAging } = await service.getFinanceDashboard();
     expect(arAging.days31_60).toBe(100);
     expect(arAging.days1_30).toBe(0);
-    expect(arAging.days31_45).toBe(100); // the legacy 15-day ladder stays until row 26 swaps the cards
+    expect(arAging.overdue).toBe(100);
+    expect(arAging.over30).toBe(100); // 40 days late is more than 30
+    expect(arAging).not.toHaveProperty("days31_45"); // W-1492 PR-3: the 15-day keys are gone
     const report: any = await service.getArAgingInvoices();
     expect(ids(report.buckets.days31_60)).toEqual(["s1"]);
     expect(report.totals.days31_60).toBe(100);
@@ -156,7 +160,7 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     const report: any = await service.getArAgingInvoices();
     expect(ids(report.buckets.current)).toEqual(["due-today", "due-tomorrow"]);
     const { arAging } = await service.getFinanceDashboard();
-    expect(arAging).toMatchObject({ current: 100, days1_30: 0, days1_15: 0 });
+    expect(arAging).toMatchObject({ current: 100, days1_30: 0 });
     const { data } = await service.getArAgingDetails();
     expect(data.map((r: any) => r.ageDays)).toEqual([0, 0]);
   });
@@ -224,6 +228,8 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
         [
           "buckets",
           "byCustomer",
+          "columns",
+          "customerRows",
           "deliveredInvoices",
           "deliveredNotInvoiced",
           "depositOverdue",
@@ -263,6 +269,45 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
       expect(report.byCustomer).toEqual({
         c1: { owed: 100, overdue: 100, deliveredNotInvoiced: 50, openBalance: 150 },
       });
+      expect(report.columns).toEqual([
+        { key: "current", fromDay: 0, toDay: 0 },
+        { key: "days1_30", fromDay: 1, toDay: 30 },
+        { key: "days31_60", fromDay: 31, toDay: 60 },
+        { key: "days61_90", fromDay: 61, toDay: 90 },
+        { key: "days90plus", fromDay: 91, toDay: null },
+      ]);
+      // W-1503 R2w: the Summary's rows are the reader's, with the delivered draft in no bucket
+      expect(report.customerRows).toEqual([
+        {
+          customerId: "c1",
+          businessName: "Acme Deli",
+          buckets: { days31_60: 100 },
+          owed: 100,
+          depositOverdue: true,
+        },
+      ]);
+    });
+
+    it("interval 15: column keys equal the totals keys, rows' cells use column keys, and rows sum to the total", async () => {
+      const report: any = await service.getArAgingInvoices(15);
+      const keys = report.columns.map((c: { key: string }) => c.key);
+      expect(Object.keys(report.totals)).toEqual([...keys, "total"]);
+      let sum = 0;
+      for (const r of report.customerRows) {
+        for (const k of Object.keys(r.buckets)) expect(keys).toContain(k);
+        sum += r.owed;
+      }
+      expect(Math.round(sum * 100)).toBe(Math.round(report.totals.total * 100));
+    });
+
+    it.each([
+      [15, ["current", "days1_15", "days16_30", "days31_45", "days45plus"]],
+      [30, ["current", "days1_30", "days31_60", "days61_90", "days90plus"]],
+      [60, ["current", "days1_60", "days61_120", "days121_180", "days180plus"]],
+    ])("shipped bucket key names are byte-identical at interval %i", async (n, names) => {
+      const report: any = await service.getArAgingInvoices(n as number);
+      expect(Object.keys(report.buckets)).toEqual(names);
+      expect(report.columns.map((c: { key: string }) => c.key)).toEqual(names);
     });
 
     it("finance dashboard arAging", async () => {
@@ -270,22 +315,23 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
       expect(Object.keys(arAging).sort()).toEqual(
         [
           "total",
+          "overdue",
+          "over30",
           "current",
-          "days1_15",
-          "days16_30",
-          "days31_45",
-          "days45plus",
           "days1_30",
           "days31_60",
           "days61_90",
           "days90plus",
           "deliveredNotInvoiced",
+          "topOwers",
+          "oldestOverdue",
         ].sort(),
       );
     });
 
     it("aging details rows", async () => {
-      const { data } = await service.getArAgingDetails();
+      const { data, totals } = (await service.getArAgingDetails()) as any;
+      expect(totals).toEqual({ amount: 100, balance: 100 }); // the footer, summed in cents on the server
       expect(Object.keys(data[0]).sort()).toEqual(
         [
           "id",
@@ -309,7 +355,8 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     });
 
     it("customer balance summary rows: delivered gets its own column; the signed closing balance stays", async () => {
-      const { data } = (await service.getCustomerBalanceSummary()) as any;
+      const { data, totals } = (await service.getCustomerBalanceSummary()) as any;
+      expect(totals).toEqual({ balance: 150, overdue: 100 }); // the footer, from the one reader
       expect(Object.keys(data[0]).sort()).toEqual(
         [
           "customerId",

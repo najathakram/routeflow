@@ -215,6 +215,8 @@ const CODE_COPY: Record<string, string> = {
     "Too many invoices are overdue to list at once. Filter by customer, then try again.",
   [API_ERROR_CODES.REMINDER_NO_BALANCE_DUE]:
     "This invoice has no balance due, so there is nothing to remind about.",
+  [API_ERROR_CODES.REMINDER_OPENING_INVOICE]:
+    "Opening balances imported from your old system can't be sent reminders here.",
   [API_ERROR_CODES.REMINDER_NOT_ISSUED]:
     "A reminder can only be sent for an invoice that has been issued and is still unpaid.",
   // SA-778: a billing action refused in a support session. Fixed sentence, same as the server's.
@@ -308,10 +310,20 @@ const CODE_COPY: Record<string, string> = {
     COUNTER_VOID_ERROR_COPY[API_ERROR_CODES.COUNTER_SALE_VOID_NOT_TODAY],
   [API_ERROR_CODES.COUNTER_SALE_VOID_BUSY]:
     COUNTER_VOID_ERROR_COPY[API_ERROR_CODES.COUNTER_SALE_VOID_BUSY],
+  // IF-1S.5 5b (B986): the invoice "Void sale" dialog's refusals, by code (it reads this table, never the server's text).
+  [API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE]:
+    "This invoice can't be voided as a sale. Open its order to see why, or use Void invoice if it has no order.",
+  [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
+    "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
+  [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
+    "An invoice for this order was written off, so the order can't be changed.",
   // SA-750r3: the end-of-day close refusals. The FALLBACK for any dialog with no copy of its own (a void-payment, a bookkeeping
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
+  // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
+  [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
+    "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",
   // P-4: the one overpay copy (order-overpay.ts); a surface with the structured numbers uses orderOverpayCopy.
   [API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY]: ORDER_OVERPAY_GENERIC_COPY,
   // B1595: a surface with the fields uses parseOrderEditBelowCredit

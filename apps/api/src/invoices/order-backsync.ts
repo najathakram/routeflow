@@ -1,4 +1,4 @@
-import type { Logger } from "@nestjs/common";
+import type { Logger } from "@nestjs/common"; // discount-source: exempt (order back-sync figures come from the invoice rows; reads no mode)
 import { InvoiceStatus } from "@prisma/client";
 import { copyCategoryTaxSnapshot, roundMoney } from "@routeflow/pricing";
 import type { FeatureConfigService } from "../billing/feature-config.service";
@@ -64,6 +64,7 @@ export async function recomputeOrderFromInvoices(
   if (!order) return null;
 
   const invoices = await db.invoice.findMany({
+    // discount-source: exempt (back-sync reads no mode)
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     include: { items: true },
   });

@@ -52,7 +52,7 @@ import {
 import {
   DISCOUNT_SOURCE_SELECT,
   discountModeOf,
-  newDocumentDiscountMode,
+  stampDiscountMode,
 } from "../common/discount-tax-mode";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { readInvoiceRevisions, revisionFieldsOf, revisionSides } from "./invoice-revisions";
@@ -72,6 +72,7 @@ import {
   inPlacePatch,
   assertEditAuthoredPrices,
   invoiceHeaderData,
+  editedIssueDate,
 } from "./invoice-edit-plan";
 import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
@@ -209,7 +210,7 @@ import { MessagingService } from "../messaging/messaging.service";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
-import { keptLines } from "./nsf-preserve";
+import { keptLines, NO_KEPT, restatedTaxOf, type KeptLines } from "./nsf-preserve";
 import { rederiveInvoicedQty } from "./invoiced-qty-derive";
 import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
@@ -224,6 +225,7 @@ import { handFeeIds, loadResyncInputs } from "./resync-plan";
 import { bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
+import { resolvePartialInvoiceTerms } from "./partial-invoice-terms"; // W-1790
 import {
   newInvoiceText,
   orderDepositFields,
@@ -232,7 +234,12 @@ import {
   type DefaultTerms,
 } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
-import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import {
+  orderInvoiceDue,
+  orderInvoiceText,
+  type OrderInvoiceOverrides,
+} from "./order-invoice-text";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLAIM_ITEMS, CLAIM_LINE_QUERY, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
@@ -278,6 +285,7 @@ import {
   planEditedLines,
 } from "./invoice-edit-figures";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
+import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders } from "../orders/unit-line-build";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
@@ -304,6 +312,7 @@ import { assertNoWriteOffHistory } from "./invoice-write-off-history";
 import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
+import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import {
   isPostDeliveryOrderStatus,
   isTerminalOrderStatus,
@@ -496,6 +505,7 @@ export class InvoicesService {
     // RF-4: exempt → $0 of BOTH taxes (the per-line category snapshots are zeroed so the ledger records 0).
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     // One source: the stored subtotal and the total come from the SAME builder result (N2).
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -504,7 +514,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R3: a new invoice is stamped 'now'
+      discountBase: discountStamp.discountMode, // SA-1141 R3: a new invoice is stamped 'now'
     });
 
     // Validate invoice-level discount doesn't exceed subtotal and total is non-negative — B1030:
@@ -538,6 +548,7 @@ export class InvoicesService {
         const created = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: dto.customerId,
             status: InvoiceStatus.DRAFT,
             subtotal,
@@ -591,14 +602,8 @@ export class InvoicesService {
   async createInvoiceFromOrder(
     orderId: string,
     txClient?: any,
-    overrides?: {
-      dueDate?: string;
-      terms?: string;
-      paymentTermsLabel?: string;
-      /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
-      depositPercent?: number;
-      depositDueDate?: string;
-    },
+    overrides?: OrderInvoiceOverrides,
+    now: Date = new Date(), // W-1806: the invoice-first finalize passes the one instant it read for its own issue day
   ) {
     const db = txClient ?? this.prisma;
 
@@ -654,24 +659,14 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
-    let dueDate: Date;
-    if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
-    const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: whatever string drove the dueDate math above is what gets
-    // persisted here — an explicit caller-supplied label when given, else the
-    // resolved default-terms label, so the label and the arithmetic can never
-    // disagree. An explicit dueDate override with NO label means no term string
-    // drove that date, so the label stays null (renders as nothing, exactly like
-    // a historical row) rather than claiming arithmetic that never ran.
-    // (overrideTerms above is the separate long-form T&C override and never
-    // participates in the dueDate computation, so it is not a candidate.)
-    const paymentTermsLabel =
-      overrides?.paymentTermsLabel?.trim() || (overrides?.dueDate ? null : defaultTerms);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone, now);
+    const text = await orderInvoiceText(
+      overrides,
+      { defaultTerms, dueDays },
+      tenantDefaults,
+      issueDate,
+      { db: this.prisma, order }, // W-1855: the marker commits with the order, before any invoice
+    );
     // Deposit default ("X% upfront, remainder on terms"): applies ONLY when this invoice doesn't
     // already carry an explicit deposit — an explicit caller-supplied deposit
     // (overrides.depositPercent, e.g. a future "New sale" deposit field) always wins and is never
@@ -684,14 +679,8 @@ export class InvoicesService {
     const depositFields = orderDepositFields(overrides, effectiveDeposit, issueDate);
 
     const extraInvoiceData: Record<string, any> = {
-      dueDate,
-      terms: newInvoiceText(
-        overrides?.terms,
-        overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
-      ), // B1579
-      paymentTermsLabel,
+      ...text, // dueDate, terms, paymentTermsLabel, notes (order-invoice-text.ts)
       issueDate,
-      notes: tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
       ...depositFields,
       // Carry carrier shipment tracking from the order onto the invoice so the
       // shipment shows on the customer's invoice + PDF.
@@ -1460,7 +1449,7 @@ export class InvoicesService {
     let isDepositMirror = false;
     if (!draft) {
       const orderGate = await db.order.findFirst({
-        where: { id: orderId },
+        where: { id: orderId }, // discount-source: exempt (an order status gate; no mode read)
         select: { status: true },
       });
       if (orderGate && !isTerminalOrderStatus(orderGate.status)) {
@@ -1564,7 +1553,9 @@ export class InvoicesService {
     );
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
-    const taxAmount = roundMoney(baseTax + nsf.keptTax);
+    const taxAmount =
+      restatedTaxOf(itemsData, nsf, { discount: draft.discount, isTaxExempt, discountBase }) ??
+      roundMoney(baseTax + nsf.keptTax);
     const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
 
@@ -1699,7 +1690,7 @@ export class InvoicesService {
     // (status DRAFT, deliveryBatchId null) apart from finalized or delivery-batch
     // invoices that already bill some of the lines.
     const invoices = await db.invoice.findMany({
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
+      where: { orderId, status: { not: InvoiceStatus.VOID } }, // discount-source: exempt (the ORDER mode is read from the order; this loader only lists drafts and items)
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
@@ -1778,7 +1769,7 @@ export class InvoicesService {
   ): Promise<any[] | null> {
     await withOrderBillingLock(db, this.prisma.getTenantId(), orderId); // SA-760 R-1: caller's tx
     const nonVoid = await db.invoice.findMany({
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
+      where: { orderId, status: { not: InvoiceStatus.VOID } }, // discount-source: exempt (the ORDER mode is read from the order; this loader only reads the mirror rows)
       select: {
         id: true,
         status: true,
@@ -1942,7 +1933,7 @@ export class InvoicesService {
         shippingFee: 0,
         total: 0,
         feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
-        nsf: { keepIds: [] as string[], keptSubtotal: 0, keptTax: 0 }, // #2242: set per draft below
+        nsf: NO_KEPT as KeptLines, // #2242: set per draft below
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
@@ -1983,7 +1974,12 @@ export class InvoicesService {
     for (const pd of perDraft) {
       // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
       pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
-      pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax
+      pd.taxAmount =
+        restatedTaxOf(pd.itemsData, pd.nsf, {
+          discount: pd.draft.discount,
+          isTaxExempt,
+          discountBase,
+        }) ?? roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax, one sum under PRE_TAX (W-989)
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(
         pd.subtotal - Number(pd.draft.discount ?? 0) + pd.shippingFee + pd.taxAmount,
@@ -2265,20 +2261,14 @@ export class InvoicesService {
 
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantTimezone);
-    let dueDate: Date;
-    if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
-
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantTimezone);
+    const { dueDate, paymentTermsLabel } = orderInvoiceDue(
+      overrides,
+      issueDate,
+      defaultTerms,
+      dueDays,
+    );
     const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: see createInvoiceFromOrder — persist whichever string drove the
-    // dueDate math (an explicit override label, else the resolved default), and
-    // null when an explicit dueDate override means no term string drove it.
-    const paymentTermsLabel =
-      overrides?.paymentTermsLabel?.trim() || (overrides?.dueDate ? null : defaultTerms);
     // Deposit resolution — the SAME rule as resolveDefaultTerms/createInvoiceFromOrder
     // (customer wins when SET: >0 = their percent, 0 = explicit opt-out; null/undefined
     // inherits the tenant default), adapted for this explicit-tenantId path: there is no
@@ -2484,25 +2474,16 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
-    let dueDate: Date;
-    if (dto.dueDate) {
-      dueDate = calendarFieldStamp(dto.dueDate, "dueDate"); // #2256
-    } else if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone);
+    // W-1790: the due date and the stored label (the label always describes the arithmetic that set the date).
+    const { dueDate, paymentTermsLabel } = resolvePartialInvoiceTerms({
+      postedDueDate: dto.dueDate || overrides?.dueDate,
+      postedLabel: dto.paymentTermsLabel?.trim() || overrides?.paymentTermsLabel?.trim(),
+      issueDate,
+      defaultTerms,
+      defaultDays: dueDays,
+    });
     const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: see createInvoiceFromOrder — persist whichever string drove the
-    // dueDate math. The split-invoice UI posts the Net-N it picked as
-    // `paymentTermsLabel` alongside the date it derived from it; only an explicit
-    // dueDate from EITHER source with NO accompanying label persists null, since
-    // the label must never describe arithmetic that never ran.
-    const paymentTermsLabel =
-      dto.paymentTermsLabel?.trim() ||
-      overrides?.paymentTermsLabel?.trim() ||
-      (dto.dueDate || overrides?.dueDate ? null : defaultTerms);
     // Deposit default — see createInvoiceFromOrder for the full rationale. An explicit
     // deposit (dto.depositPercent, or a caller override) wins and is never clobbered;
     // otherwise the EFFECTIVE percent applies (customer override when set, else the
@@ -2656,7 +2637,7 @@ export class InvoicesService {
 
   async findOne(id: string, user?: JwtPayload) {
     const inv = await this.prisma.forTenant().invoice.findUnique({
-      where: { id },
+      where: { id }, // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
       include: {
         customer: {
           select: {
@@ -2748,6 +2729,7 @@ export class InvoicesService {
       payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
       hideOriginalPrice: layout.hideOriginalPrice,
       hidePerPiece: layout.hidePerPiece,
+      showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
       accountBlock: await acct.detailAccountBlock(this.prisma, inv, layout), // SA-1197: staff only until PR-2
       ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
       pendingMirror: await resolvePendingMirror(this.featureConfig, inv.tenantId, inv, inv.order),
@@ -2763,7 +2745,7 @@ export class InvoicesService {
   /** IF-2p: the read-only "What changes" step of `update()` (no lock, no write; invoice-edit-preview.ts). */
   previewEdit(id: string, dto: UpdateInvoiceDto, actor?: JwtPayload) {
     return previewInvoiceEdit(
-      { prisma: this.prisma, entitlements: this.entitlements },
+      { prisma: this.prisma, entitlements: this.entitlements, saleEditor: this.saleEditor },
       id,
       dto,
       actor,
@@ -2775,6 +2757,7 @@ export class InvoicesService {
     const warnNoToken = noTokenWarner(id, this.prisma.getTenantId(), hdrs); // H4 + SA-837 row 500 step 1
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
+    assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
     assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
@@ -2802,8 +2785,7 @@ export class InvoicesService {
         tenantId: iGate.tenantId(this.prisma),
         invoiceId: id,
       });
-    // #2197: the same literal calendar-day stamp create() writes.
-    const issueDate = dto.issueDate ? issueDateStamp(dto.issueDate) : undefined;
+    const issueDate = editedIssueDate(dto.issueDate, inv.issueDate); // #2197 stamp; W-1757
     const due = dueDateStamps(dto); // #2256: and the due dates, before either rewrite path runs
     const creditCheck = await credit.issuedEditCreditCheck(() => this.creditDeps(), mode); // C-2: off-tx
     const edit = {
@@ -3103,7 +3085,7 @@ export class InvoicesService {
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
     // Idempotent on re-send. If the tx throws, the send fails — money first.
-    const { updated, auto } = await this.markSent(id, inv.orderId);
+    const { updated, auto, issuing } = await this.markSent(id, inv.orderId);
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,
@@ -3114,7 +3096,7 @@ export class InvoicesService {
     // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
     // Once, on the DRAFT→SENT flip; a re-send doesn't re-notify. System sender.
     // SA-655: `suppressNotify` = the counter sale's walk-in customer, who has no mailbox to tell.
-    if (inv.status === InvoiceStatus.DRAFT && !opts?.suppressNotify) {
+    if (issuing && !opts?.suppressNotify) {
       this.messaging
         .notifyEvent(NotificationEvent.INVOICE_SENT, {
           customerId: updated.customerId,
@@ -3201,7 +3183,7 @@ export class InvoicesService {
           // Sales agents & commissions (flag-gated, no-op when off): the invoice
           // just flipped DRAFT→SENT (or was re-sent) — accrue/re-sync commission.
           await this.commissionEngine.syncInvoiceCommissionSafe(id, tx);
-          return { updated, auto };
+          return { updated, auto, issuing }; // issuing: THIS call flipped DRAFT -> SENT, read under the lock
         },
         { isolationLevel: "Serializable" },
       ),
@@ -3668,6 +3650,7 @@ export class InvoicesService {
     zeroExemptCategoryTax(itemsData, isTaxExempt);
     const invDiscount = Number(inv.discount ?? 0);
     const shipping = Number(inv.shippingFee ?? 0);
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     const {
       subtotal,
       tax: taxTotal,
@@ -3676,7 +3659,7 @@ export class InvoicesService {
       discount: invDiscount,
       shipping,
       isTaxExempt,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
+      discountBase: discountStamp.discountMode, // SA-1141 R4: a duplicate is a NEW document (its own createdAt)
     });
     // B89/L-047: stamp issueDate explicitly as UTC-midnight of today (tenant
     // calendar day) — every other issueDate write in this file holds this
@@ -3704,6 +3687,7 @@ export class InvoicesService {
         const copy = await tx.invoice.create({
           data: {
             invoiceNumber,
+            createdAt: discountStamp.createdAt, // W-989
             customerId: inv.customerId,
             status: InvoiceStatus.DRAFT,
             issueDate,
@@ -4290,7 +4274,7 @@ export class InvoicesService {
     }
 
     return this.prisma.forTenant().invoice.findUnique({
-      where: { id },
+      where: { id }, // discount-source: exempt (a response read; no mode is derived from it)
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
   }

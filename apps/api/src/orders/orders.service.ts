@@ -18,7 +18,7 @@ import { LeaderCron } from "../common/cron-lock";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import * as inlineReturn from "./order-inline-return";
 import { customerIsTaxExempt, editedOrderTotals, orderTotalsOf } from "./order-totals";
-import { newDocumentDiscountMode } from "../common/discount-tax-mode";
+import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (the ORDER's own createdAt; loaders use include)
 import { prepareInlineReturn, replayAfterCheck } from "./order-inline-return";
 import { reserveInlineReturnNumber as reserveReturnNo } from "./order-inline-return";
 import { applyInlineReturnInTx as applyReturn } from "./order-inline-return";
@@ -77,6 +77,7 @@ import {
 } from "./live-pack-map";
 import { resolveEditedLineQty } from "./edited-line-qty";
 import {
+  assertDraftNotDelivered,
   oldestFirst,
   resolveSaleDelivery,
   saleCreateOptions,
@@ -415,7 +416,7 @@ export class OrdersService implements OnApplicationBootstrap {
    * on scan and to resolve a customer's sticky effective buyer price.
    *
    * Tenant scoping comes from `forTenant()` (the request ALS tenant) — every
-   * caller is request-scoped, so no tenantId argument is needed.
+   * caller is request-scoped, so no tenantId argument is needed. `ex` (W-1870): an invoice being edited, left out with its order.
    *
    * P5-04: PROMO lines are excluded — a promotion's net price is transient
    * (window-bound) and must NOT become the customer's remembered operator price,
@@ -426,8 +427,8 @@ export class OrdersService implements OnApplicationBootstrap {
    * product's price it would price a plain pack line at the Case price (2 boxes at $450 each),
    * and `distinct: productId` would let a newer Case row shadow a real pack override.
    */
-  async getCustomerPriceHistory(customerId: string): Promise<CustomerPriceHistory> {
-    return buyerRememberedPrices(this, customerId);
+  async getCustomerPriceHistory(customerId: string, ex?: string): Promise<CustomerPriceHistory> {
+    return buyerRememberedPrices(this, customerId, ex);
   }
 
   private fulfilDeps() {
@@ -589,13 +590,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // P2002 branch further down catches the narrow concurrent-race window that pre-check can't.
     assertCustomerMayNotDraft(dto.status, user.role, options); // F1(ii)
     // SA-1158: status DRAFT with immediateDelivery is refused (400) before any read or write.
-    if (dto.status === "DRAFT" && dto.immediateDelivery === true) {
-      throw new BadRequestException({
-        code: API_ERROR_CODES.ORDER_DRAFT_CANNOT_DELIVER_NOW,
-        message:
-          "A draft can't be delivered on the spot. Save it as an order first, then deliver it.",
-      });
-    }
+    assertDraftNotDelivered(dto.status === "DRAFT", dto.immediateDelivery === true);
     const idempotencyKey = (dto as any).idempotencyKey as string | undefined;
     keep.assertSafeOverrideReasons(dto.items ?? [], []); // row 496: a typed reason, before any read or write
     const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user);
@@ -1123,13 +1118,12 @@ export class OrdersService implements OnApplicationBootstrap {
 
     if (isTaxExempt) for (const li of lineItemsData) li.categoryTaxAmount = 0; // unit lines priced their own levy
     subtotal = roundMoney(subtotal);
-    // Opus review of 942d5d69: rounded here (not left raw) so the
-    // discount-vs-subtotal comparison inside assertMoneyInvariantsOrThrow
-    // below compares two cents-rounded values, never a raw client float
-    // against an already-rounded subtotal.
+    // Opus review of 942d5d69: rounded here (not left raw) so the discount-vs-subtotal comparison inside
+    // assertMoneyInvariantsOrThrow compares two cents-rounded values, never a raw client float.
     const orderDiscount = roundMoney(dto.discountAmount ?? 0);
     // Optional shipping fee — never taxed; added after tax like Invoice.shippingFee.
     const orderShippingFee = roundMoney(Math.max(0, dto.shippingFee ?? 0));
+    const discountStamp = stampDiscountMode(); // W-989: one instant for the mode and the insert
     // RF-4: fold the regulated category tax (Σ per-line) into the order total. The
     // `tax` column stays REGULAR tax only; category tax is reconstructable from the
     // line snapshots (Σ categoryTaxAmount), so no dedicated Order column is needed.
@@ -1142,7 +1136,7 @@ export class OrdersService implements OnApplicationBootstrap {
       isTaxExempt,
       discount: orderDiscount,
       shipping: orderShippingFee,
-      discountBase: newDocumentDiscountMode(), // SA-1141 R3: a new order is stamped 'now'
+      discountBase: discountStamp.discountMode, // SA-1141 R3: a new order is stamped 'now'
     });
 
     // B451 gap 4: reject an oversized discountAmount (negative total) before any stock lock or tx.
@@ -1259,6 +1253,7 @@ export class OrdersService implements OnApplicationBootstrap {
             const created = await tx.order.create({
               data: {
                 id: orderId,
+                createdAt: discountStamp.createdAt, // W-989: the instant the mode was read at
                 customerId,
                 orderNumber,
                 // F30/R8: persist the replay key (null for every caller that
@@ -1305,7 +1300,8 @@ export class OrdersService implements OnApplicationBootstrap {
               },
             });
             await this.syncCompositions(tx, created.id);
-            await od.recordOrderDated(tx, user, created, { orderDate, zone: orderZone, options });
+            const dated = { orderDate, zone: orderZone, options }; // one line: the order-date inventory counts `orderDate,` lines
+            await od.recordOrderDatedAndOrigin(tx, user, created, dated);
             await restriction?.stamp(tx, created.id);
             await off.writeFlags(tx, created, items, lineItemsData); // SA-1124: one createMany, never nested
             inlineMinted = await applyReturn(tx, inlineRet, {
@@ -1450,7 +1446,7 @@ export class OrdersService implements OnApplicationBootstrap {
         shippingFee: dto.shippingFee,
         requestedDeliveryDate,
         orderDate: dto.orderDate,
-        status: "PENDING",
+        status: dto.asDraft ? "DRAFT" : "PENDING",
         appliedCreditNotes: dto.appliedCreditNotes,
         // Sales agents & commissions: threaded through so a "bill now" sale
         // honors the same per-order override as a plain order create.
@@ -1488,6 +1484,8 @@ export class OrdersService implements OnApplicationBootstrap {
         dueDate: dto.dueDate,
         terms: dto.terms,
         paymentTermsLabel: dto.paymentTermsLabel,
+        invoiceNotes: sale.invoiceNotes,
+        plainTerms: sale.plainTerms,
       }),
     );
 
@@ -1627,7 +1625,7 @@ export class OrdersService implements OnApplicationBootstrap {
         const allowOversell = await resolveOversellAllowed(this.oversellReader, {
           tenantId: (user.tenantId ?? this.prisma.getTenantId()) as string,
           role: user.role,
-          source: "promotion",
+          source: opts.oversellSource ?? "promotion",
           customerId: order.customerId,
         });
         return this.stockTx(
