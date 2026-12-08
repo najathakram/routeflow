@@ -1189,7 +1189,12 @@ export default function EditInvoicePage() {
                                 picked,
                                 tierPrice: unitPrice,
                                 layered: !!layerOfRef.current(picked.id),
-                                tier: customerTierFor(undefined, customer?.pricingTier),
+                                tier: customerTierFor(
+                                  ((customerPricesData ?? []) as CustomerPrice[]).find(
+                                    (c) => c.productId === picked.id,
+                                  )?.pricingTier,
+                                  customer?.pricingTier,
+                                ),
                                 customerId: invoice?.customerId,
                               })
                             : null;

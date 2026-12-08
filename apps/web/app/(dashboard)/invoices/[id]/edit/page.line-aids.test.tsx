@@ -274,6 +274,22 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
     expect(items.find((i) => i.productId === "p-soda")!.unitPrice).toBe(12.5);
   });
 
+  it("E2 (STOP by per-product tier): a tier-1 customer with a price row at tier 3 for the product never starts", async () => {
+    mockCustomerPrices = [{ productId: "p-soda", pricingTier: 3, product: SODA }];
+    renderWithProviders(<EditInvoicePage />);
+    await screen.findByRole("button", { name: /price history/i });
+    await addLine("Acme Soda 12oz");
+    await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("12.50"));
+    expect(screen.queryByTestId("price-source")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(updateMutate).toHaveBeenCalled());
+    const items = updateMutate.mock.calls[0]![0].items as {
+      productId: string;
+      unitPrice: number;
+    }[];
+    expect(items.find((i) => i.productId === "p-soda")!.unitPrice).toBe(12.5);
+  });
+
   it("E3: a started line asks for no Reason; Back to $tier resets price and offered price", async () => {
     renderWithProviders(<EditInvoicePage />);
     await screen.findByRole("button", { name: /price history/i });

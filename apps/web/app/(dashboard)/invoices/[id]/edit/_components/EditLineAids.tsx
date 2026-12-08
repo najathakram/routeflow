@@ -76,7 +76,7 @@ export function useEditLineAids(o: {
     picked: any;
     tierPrice: number | undefined;
     layered: boolean;
-    /** The customer's pricing tier: a special tier is a permanent price and never starts. */
+    /** The line's own pricing tier (per-product row, else the customer's): a special tier is a permanent price and never starts. */
     tier: number;
     customerId: string | undefined;
   }): { unitPrice: number; startedFrom: StartedFrom } | null {
@@ -111,7 +111,7 @@ export type EditLineAidsState = ReturnType<typeof useEditLineAids>;
 
 /**
  * The resolved price of a picked product, classified by the shared rule (`customerLinePrice`, as order create and the
- * new-invoice page do): a special tier, or a price that is not the tier ladder's own (a per-customer row), is SPECIAL, and
+ * new-invoice page do): the product's own tier (a per-product price row first, else the customer's) being special makes it SPECIAL, and
  * the one start rule only ever replaces a plain STANDARD price.
  */
 function pickedLinePrice(
@@ -121,7 +121,7 @@ function pickedLinePrice(
   layered: boolean,
 ): CustomerLinePrice {
   const base = customerLinePrice({ product, tier });
-  const special = !layered && (base.isSpecial || price !== base.price);
+  const special = !layered && base.isSpecial;
   return {
     price,
     listPrice: base.listPrice ?? Number(product.pricePerUnit ?? 0),
