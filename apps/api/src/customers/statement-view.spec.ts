@@ -154,14 +154,23 @@ describe("StatementViewService", () => {
     await expect(svc.forCustomer("cust-1", {})).rejects.toThrow(/tenant/i);
   });
 
-  it("refuses any option on the pdf, with a coded 400", () => {
+  it("PB5: the pdf takes the OPEN options it renders; every option it does not render keeps its coded 400", () => {
     const svc = new StatementViewService({ getTenantId: () => "tenant-a" } as any, {} as any);
     expect(() => svc.refuseUntilRendered({})).not.toThrow();
-    expect(() => svc.refuseUntilRendered({ kind: "OPEN" })).toThrow(
-      expect.objectContaining({
-        response: expect.objectContaining({ code: "STATEMENT_OPTION_NOT_AVAILABLE" }),
-      }),
-    );
+    expect(() => svc.refuseUntilRendered({ kind: "OPEN" })).not.toThrow();
+    expect(() => svc.refuseUntilRendered({ kind: "OPEN", asOf: "2026-11-30" })).not.toThrow();
+    for (const opts of [
+      { kind: "ACTIVITY" as const },
+      { from: "2026-11-01" },
+      { to: "2026-11-30" },
+      { kind: "ACTIVITY" as const, from: "2026-11-01", to: "2026-11-30" },
+    ]) {
+      expect(() => svc.refuseUntilRendered(opts)).toThrow(
+        expect.objectContaining({
+          response: expect.objectContaining({ code: "STATEMENT_OPTION_NOT_AVAILABLE" }),
+        }),
+      );
+    }
   });
 
   it("resolves the grouping for the request's tenant and reads that tenant only", async () => {
