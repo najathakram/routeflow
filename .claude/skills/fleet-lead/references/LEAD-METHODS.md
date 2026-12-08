@@ -63,8 +63,8 @@ machine keeps its own copy, and a fresh clone has none of them.
     Existing Code or Reinvent the Wheel?" (RepoReuse, arXiv 2609.35357): agents explore less of the repo as turns
     go on, and by turn 5, 50.8% of task chains duplicated logic. arXiv 2601.21276 (Python only): agent PRs carry
     1.87x the semantic redundancy of human PRs, and reviewers still rated them neutral or positive, so duplicates
-    pass review unless someone is asked. Guard 2 (`scripts/ci/new-clones.mjs`, jscpd in the `pr-form` job) warns on new
-    clones of existing code; the reviewer brief asks the reinvention question. The fix that works is research, then plan, then
+    pass review unless someone is asked. Guard 2 (`scripts/ci/new-clones.mjs`, jscpd, the `new-clones` job in `pr-form.yml`) BLOCKS a new
+    clone of existing code (owner 12-06) unless a commit trailer or PR body line says `Reuse-Waiver: <reason, 15+ chars>` (put it in the PR body: the lasting record; the runner log is thrown away); the reviewer brief asks the reinvention question. The fix that works is research, then plan, then
     implement, with the reuse rule written down and checked. For every new action item, bug, feature or change:
     - **Step 0, before any spec, panel, brief or estimate:** a `## What we already have` block. Sources:
       `graph.mjs radius/explain` on the domain symbols, the code-map INDEX row, a grep for the domain words, the

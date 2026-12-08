@@ -1,4 +1,5 @@
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
+import { returnBackingNoteWhere } from "./return-backed-note";
 import { numberYear } from "../common/number-year";
 import {
   BadRequestException,
@@ -149,7 +150,7 @@ export class CreditNoteReissueService {
       );
     // SA-535a(1): the SUPERSET — any live return-backed note (the void's own refusal set).
     const ret = await db.return.findFirst({
-      where: { creditNoteId: id, status: { notIn: ["CANCELLED", "REJECTED"] } },
+      where: returnBackingNoteWhere(id),
       select: { returnNumber: true },
     });
     if (ret)

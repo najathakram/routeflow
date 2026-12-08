@@ -1,4 +1,5 @@
 import type {
+  ChangeInvoiceCustomerRequest,
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
@@ -23,6 +24,7 @@ import {
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   AcceptLineTotal,
+  ShippedLineAnswerValue,
   InvoiceEditAction,
   InvoiceEditBlocked,
   FulfillPath,
@@ -49,6 +51,7 @@ import type {
   SetCheckStatusDto,
   StandalonePaymentDto,
   UpdateInvoiceItem,
+  VoidSaleRequest,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
@@ -224,6 +227,8 @@ export interface Invoice {
   editAction?: InvoiceEditAction | null;
   editBlocked?: InvoiceEditBlocked | null;
   issuedEditOn?: boolean;
+  /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
+  voidSaleOffered?: boolean;
   revisionCount?: number;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. Never computed from a client clock. */
   discountTaxBase?: DiscountTaxBaseValue;
@@ -268,6 +273,8 @@ export interface Invoice {
   hideOriginalPrice?: boolean;
   /** The business's "Show price per piece on invoices" switch: true = the Per piece column is off (owner ruling 2026-11-04). */
   hidePerPiece?: boolean;
+  /** W-1367 PR-3: the business's "Show a summary by category" switch (off by default): the page prints the summary only when true. */
+  showCategorySummary?: boolean;
   pdfUrl?: string;
   writeOffReason?: string;
   writtenOffAt?: string;
@@ -528,12 +535,31 @@ export function useUpdateInvoice() {
         acceptLineTotal?: AcceptLineTotal;
         /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
         revisionReason?: string;
+        /** IF-1S.4 PR 4b: on an invoice-led sale, what happened to each shipped line the edit cuts (the DTO's enum). */
+        shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
     meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
+    },
+  });
+}
+
+/**
+ * W-1850: bill a DRAFT invoice to another customer. The dialog words every refusal itself (the 409 body carries
+ * `reason`, `message` and `nextStep`), so the global error toast stays off.
+ */
+export function useChangeInvoiceCustomer() {
+  const qc = useQueryClient();
+  return useMutation<Invoice, Error, { id: string } & ChangeInvoiceCustomerRequest>({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      invalidateInvoiceMoney(qc, id);
+      qc.invalidateQueries({ queryKey: ["customers"] });
     },
   });
 }
@@ -659,6 +685,28 @@ export function useVoidInvoice(options?: { localErrorToast?: boolean }) {
       // "Split into invoice…" button should reappear immediately.
       invalidateInvoiceMoney(qc, id);
     },
+  });
+}
+
+/**
+ * IF-1S.5 PR 5b: "Void sale" (POST /invoices/:id/void-sale): cancels the order and voids its one invoice in one step. The
+ * server names the shipped lines it needs answered (409 INVOICE_VOID_SALE_ANSWER_MISSING), so the screen decides nothing.
+ * One Idempotency-Key per attempt (reused while the body is unchanged or the outcome unknown); the page words the failure.
+ */
+export function useVoidSale() {
+  const qc = useQueryClient();
+  const [keys] = useState(createAttemptKeyHolder);
+  return useMutation<Invoice, Error, VoidSaleRequest & { id: string }>({
+    meta: { localErrorToast: true },
+    mutationFn: (v) => {
+      const { id, ...body } = v;
+      return withAttemptKey(keys, v, (key) =>
+        apiClient
+          .post(`/invoices/${id}/void-sale`, body, { headers: { "Idempotency-Key": key } })
+          .then((r) => r.data),
+      );
+    },
+    onSuccess: (_, v) => invalidateInvoiceMoney(qc, v.id),
   });
 }
 

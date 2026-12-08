@@ -88,3 +88,8 @@ export function buildReceiveBody(
     ...(vendorReference ? { vendorReference } : {}),
   };
 }
+
+/** A fresh Idempotency-Key. `crypto.randomUUID` is missing on a non-secure origin, so it falls back. */
+export const newKey = (): string =>
+  globalThis.crypto?.randomUUID?.() ??
+  `rcv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;

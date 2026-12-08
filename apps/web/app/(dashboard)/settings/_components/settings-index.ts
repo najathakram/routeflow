@@ -479,6 +479,15 @@ const ENTRIES: IndexEntry[] = [
     keywords: ["stripe", "card", "credit card", "online payment", "pay online"],
   },
   {
+    id: "packing-slips",
+    kind: "item",
+    label: "Packing slips",
+    desc: "Which orders get a packing slip",
+    href: "/settings#packing-slips",
+    groupKey: "fulfilment",
+    keywords: ["packing slip", "slip", "pack", "route order", "pickup", "print"],
+  },
+  {
     id: "tier-names",
     kind: "item",
     label: "Pricing tier names",
@@ -952,7 +961,7 @@ export function searchIndex(q: string, entries: IndexEntry[]): IndexEntry[] {
 /** Row order inside each hub/rail group (direction 2b); ids not listed sort last. */
 export const GROUP_ROWS: Record<string, string[]> = {
   business: ["business-profile", "plan-billing", "user-management", "sidebar"],
-  fulfilment: ["fulfillment", "out-of-stock-ordering", "route-defaults"],
+  fulfilment: ["fulfillment", "out-of-stock-ordering", "packing-slips", "route-defaults"],
   counter: ["counter-sales", "counter-quick-keys", "day-close"],
   selling: ["tier-names", "costing", "units", "product-labels"],
   payments: ["invoicing", "how-to-pay", "card-payments"],

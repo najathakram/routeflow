@@ -4,7 +4,7 @@ import {
   Injectable,
   OnModuleInit,
   Optional,
-} from "@nestjs/common";
+} from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
 import type { ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
@@ -23,6 +23,7 @@ import {
   assertModeUnderLock,
   invoiceEditRefusal,
 } from "../locked-invoice-edit";
+import { uncarriedFigures } from "../order-carriable";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
@@ -71,16 +72,7 @@ const lineRefused = (message: string) => new BadRequestException(message);
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
-  const text = (v: string | null | undefined) => (v ?? "").trim();
-  const changed: string[] = [];
-  if (it.discount != null && money(it.discount) !== money(row?.discount)) changed.push("discount");
-  if (it.taxRate != null && row && num(it.taxRate) !== num(row.taxRate)) changed.push("tax rate");
-  if (it.promoFreeUnits != null && num(it.promoFreeUnits) !== num(row?.promoFreeUnits))
-    changed.push("free units");
-  if (it.unitLabel !== undefined && text(it.unitLabel) !== text(row?.unitLabel))
-    changed.push("unit");
-  if (row && it.description != null && text(it.description) !== text(row.description))
-    changed.push("description");
+  const changed = uncarriedFigures(it, row); // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape)
   if (changed.length > 0)
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
@@ -110,11 +102,16 @@ function needsShippedAnswer(delivered: number, before: number, after: number): b
   return delivered > EPS && after <= delivered + EPS && after < before - EPS;
 }
 
+/** "A shipped line" (a delivered figure on record) is a whole-line take-off that needs an answer: the removal below and the void sale (IF-1S.5) both ask it. */
+export const isShippedLine = (line: Pick<SaleLine, "deliveredQty">) => {
+  const d = num(line.deliveredQty);
+  return needsShippedAnswer(d, d, 0);
+};
+
 /** A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no mark (409). */
 function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>): Entry {
   const entry: Entry = { id: line.id, action: "CANCEL" };
-  const delivered = num(line.deliveredQty);
-  if (needsShippedAnswer(delivered, delivered, 0)) {
+  if (isShippedLine(line)) {
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.deliveredTo = 0;

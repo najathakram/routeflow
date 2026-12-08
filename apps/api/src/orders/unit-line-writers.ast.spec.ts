@@ -115,6 +115,11 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "categoryTaxAmount, plus the rate trio on a NULL-trio line (stamped once); prices at the line snapshot first",
   },
+  // W-1850: the customer move re-stamps the display MSRP for the new customer.
+  "invoices/invoice-customer-move.ts::InvoiceCustomerMove.restampMsrp": {
+    kind: "FIELD_ONLY",
+    why: "InvoiceItem.msrp only (a display snapshot, never billed); never a factor, quantity, price or tax",
+  },
   // B297 row 355: re-allocates a split product's BUY_N_GET_M free units across its lines after an edit.
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "FIELD_ONLY",
@@ -531,7 +536,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "taxRate",
     "unitPrice",
   ],
-  "orders/order-cancel-tx.ts::cancelOrderInTx": ["status"],
+  "orders/order-cancel-tx.ts::cancelOrderInTx": ["deliveredQty", "status"],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
@@ -1210,7 +1215,7 @@ const REVISIONS: Record<string, RevisionRow> = {
     why: "puts every item-CANCELLED line live again (a new sale of the whole order): SYSTEM_REOPEN revision in tx",
   },
   "orders/order-cancel-tx.ts::cancelOrderInTx": statusOnly(
-    "order cancel: line status only",
+    "order cancel: line status; deliveredQty / kept columns only on the void-sale path (cameBackLines / keptLines)",
     "moves lines TO cancelled with the order; a cancelled order takes no edit, and reopenOrder (BUMPS) is the only way back",
   ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(

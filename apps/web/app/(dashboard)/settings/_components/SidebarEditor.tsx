@@ -9,12 +9,14 @@ import {
   type NavPreset,
 } from "@routeflow/types";
 import { Button, Card, cn, useToast } from "@routeflow/ui/web";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { SortableLines, useSortableLine, type LineMove } from "@/components/SortableLines";
 import { useNavLayout, useUpdateNavLayout } from "@/lib/api/nav-layout";
 import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
 import { applyNavLayout } from "../../_components/nav-layout";
 import type { NavEntry } from "../../_components/nav-config";
 import { useOperatorNavContext } from "../../_components/operator-nav-context";
+import { UndoLastNavChange, navWriteErrorLine } from "./UndoLastNavChange";
 import {
   DEFAULT_NAV_LAYOUT,
   applyNavPreset,
@@ -49,6 +51,10 @@ export function SidebarEditor() {
 
   const saved = savedQuery.data ?? DEFAULT_NAV_LAYOUT;
   const current = draft ?? saved;
+  const dirty = draft !== null && !sameNavLayout(draft, saved);
+  // An unsaved arrangement is never lost to a link, Back or a tab close without a question. The value is the draft
+  // while dirty and null while clean, so Save (draft cleared), Discard or moving a row back leaves it clean.
+  const leave = useRecordLeaveGuard({ what: "sidebar", ready: true, value: dirty ? draft : null });
   // The rows follow the draft's grouping (W-1500), so choosing a preset regroups the list and the preview at once.
   const preset = navPresetOf(current);
   const indexNav = React.useMemo(
@@ -87,7 +93,6 @@ export function SidebarEditor() {
     );
   }
 
-  const dirty = draft !== null && !sameNavLayout(draft, saved);
   const atDefault = sameNavLayout(current, DEFAULT_NAV_LAYOUT);
   const edit = (next: NavLayout) => setDraft(next);
   const move = (id: string, to: number) =>
@@ -104,14 +109,20 @@ export function SidebarEditor() {
           variant: "success",
         });
       },
-      // SA-C: one fixed line; never the server's own message (B986)
-      onError: () => toast({ title: "Couldn't save the sidebar. Try again.", variant: "error" }),
+      // SA-C: one fixed line; never the server's own message (B986). This line is the only toast: the hook opts out of
+      // the app-wide one (R-2560), so every failure, not only a 409, must reach it.
+      onError: (err) =>
+        toast({
+          title: navWriteErrorLine(err, "Couldn't save the sidebar. Try again."),
+          variant: "error",
+        }),
     });
 
   const atCap = current.pinned.length >= NAV_LAYOUT_MAX_PINNED;
 
   return (
     <div className="space-y-4">
+      {leave.dialog}
       <p className="text-sm text-navy/70">
         Choose the menu order, pin up to {NAV_LAYOUT_MAX_PINNED} pages to the top, and hide pages
         your team doesn&apos;t use. Hiding a page only takes it out of the menu. It doesn&apos;t
@@ -177,6 +188,7 @@ export function SidebarEditor() {
             Discard changes
           </Button>
         )}
+        <UndoLastNavChange update={update} unsaved={dirty} onUndone={() => setDraft(null)} />
         <Button
           variant="secondary"
           className="ml-auto"
@@ -205,7 +217,7 @@ const PRESET_OPTIONS: { id: NavPreset; label: string; desc: string }[] = [
   {
     id: "invoice-led",
     label: "Invoices first",
-    desc: "Like Sales first, with Finance at the top and Invoices pinned.",
+    desc: "Like Sales first, with Finance at the top, Invoices pinned and Statements under Sales.",
   },
 ];
 

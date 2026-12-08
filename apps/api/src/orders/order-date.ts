@@ -15,6 +15,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isoFromCalendarDate } from "../common/calendar-date";
 import { anyLockedFiling, lockedFilingsCovering, type FilingsDb } from "../regulated/filed-periods";
 import { periodBucketOf } from "../regulated/period";
+import { recordInvoiceFirstDraft } from "./invoice-first-origin";
 
 /**
  * W-1188 (SA ruling 2026-11-09): the ONE gate for a sale's business date. Every caller passes a policy and the caller's
@@ -160,13 +161,22 @@ export async function assertCreateOrderDateOpen(
   });
 }
 
-/** ONE `order.dated` audit row per dated order (day differs from its entry day), written inside create()'s transaction. */
-export async function recordOrderDated(
+/**
+ * create()'s one audit call, inside its transaction: ONE `order.dated` row per dated order (day differs from its entry day),
+ * and (IF-1S.7 7b) the invoice-first draft's origin marker, whatever its date. The marker rides here because create()'s
+ * source file is at its size ratchet.
+ */
+export async function recordOrderDatedAndOrigin(
   tx: { auditLog: { create(args: any): Promise<unknown> } },
   user: DatedUser,
   created: { id: string; createdAt: Date; orderNumber: unknown; registerKey?: string | null },
-  dated: { orderDate: Date | undefined; zone: string | null; options?: { counterSale?: boolean } },
+  dated: {
+    orderDate: Date | undefined;
+    zone: string | null;
+    options?: { counterSale?: boolean; invoiceFirstDraft?: boolean };
+  },
 ): Promise<void> {
+  await recordInvoiceFirstDraft(tx, user, created, dated.options);
   const drift = orderDateDrift(dated.orderDate, created.createdAt, dated.zone);
   if (!drift) return;
   await tx.auditLog.create({

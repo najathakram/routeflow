@@ -9,6 +9,7 @@ import {
   suspendedTemplate,
   checkoutPlanNotAppliedTemplate,
   billingSettingsUrl,
+  paymentNoticeUrl,
   dunningTemplate,
 } from "./billing-notification.templates";
 import { paragraphsMissingFromText } from "../testing/email-text-parity";
@@ -52,6 +53,14 @@ describe("billing-notification.templates", () => {
 
     it("uses WEB_URL when set, stripping a trailing slash", () => {
       process.env = { ...ORIGINAL_ENV, WEB_URL: "https://app.routeflow.info/" };
+      expect(billingSettingsUrl()).toBe("https://app.routeflow.info/settings/billing");
+    });
+
+    it("W-1812: the payment notice link is the billing page plus from=payment-notice", () => {
+      process.env = { ...ORIGINAL_ENV, WEB_URL: "https://app.routeflow.info/" };
+      expect(paymentNoticeUrl()).toBe(
+        "https://app.routeflow.info/settings/billing?from=payment-notice",
+      );
       expect(billingSettingsUrl()).toBe("https://app.routeflow.info/settings/billing");
     });
 

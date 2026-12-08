@@ -227,3 +227,59 @@ describe("assertWithinCreditLimit (the hard block)", () => {
     });
   });
 });
+
+describe("IF-3c D6: opening-balance invoices sit outside the credit limit", () => {
+  // A db that honours the two parts of the exposure read's where that matter here: the customer, and the opening marker.
+  const rows = (invoices: Array<Record<string, unknown>>) => ({
+    customer: { findFirst: jest.fn().mockResolvedValue({ creditLimit: 100 }) },
+    invoice: {
+      findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        invoices.filter(
+          (i) =>
+            i.customerId === where.customerId &&
+            (!("legacyDocumentId" in where) || i.legacyDocumentId == where.legacyDocumentId),
+        ),
+      ),
+    },
+    order: { findMany: jest.fn().mockResolvedValue([]) },
+  });
+  const owed = (legacyDocumentId: string | null) => ({
+    customerId: "c-1",
+    total: 5000,
+    status: "OVERDUE",
+    orderId: null,
+    order: null,
+    payments: [],
+    legacyDocumentId,
+  });
+
+  it("an order for a customer who owes only opening debt is not blocked", async () => {
+    const db = rows([owed("QUICKBOOKS:k1")]);
+    await expect(assertWithinCreditLimit(db, "c-1", null, 50, true)).resolves.toBeUndefined();
+  });
+
+  it("the same debt as an ordinary invoice still blocks (the exclusion is the marker, nothing broader)", async () => {
+    const db = rows([owed(null)]);
+    await expect(assertWithinCreditLimit(db, "c-1", null, 50, true)).rejects.toMatchObject({
+      response: { code: "CREDIT_LIMIT_EXCEEDED" },
+    });
+  });
+
+  it("opening debt beside ordinary debt counts only the ordinary debt", async () => {
+    const db = rows([owed("QUICKBOOKS:k1"), { ...owed(null), total: 60 }]);
+    await expect(assertWithinCreditLimit(db, "c-1", null, 30, true)).resolves.toBeUndefined();
+    await expect(assertWithinCreditLimit(db, "c-1", null, 41, true)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it("the exposure read spreads the ONE opening predicate, not a copy of it", () => {
+    const { EXCLUDE_OPENING_INVOICES } = jest.requireActual("../common/invoiced-sales");
+    const src = require("fs").readFileSync(
+      require("path").join(__dirname, "../invoices/credit-exposure.ts"),
+      "utf8",
+    );
+    expect(src).toContain("...EXCLUDE_OPENING_INVOICES");
+    expect(EXCLUDE_OPENING_INVOICES).toEqual({ legacyDocumentId: null });
+  });
+});

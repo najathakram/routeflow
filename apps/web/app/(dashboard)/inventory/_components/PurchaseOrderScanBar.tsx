@@ -87,7 +87,7 @@ export function PurchaseOrderScanBar({
         aria-label="Scan or type to add items"
         placeholder="Scan or type to add items"
         autoComplete="off"
-        className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+        className="min-h-[44px] w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
         {...live.nav.inputProps}
         value={text}
         disabled={disabled}

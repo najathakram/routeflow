@@ -10,11 +10,10 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { roundMoney } from "@routeflow/pricing";
 import { TobaccoReportPdf } from "./tobacco-report-pdf";
 import type { TobaccoReportRow, TobaccoReportTotals } from "./tobacco-report.types";
+import { EXCLUDE_OPENING_INVOICES, REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import { csvCell } from "../common/csv";
 import { findGeneratedTobaccoReport } from "../regulated/filed-periods";
 import { sellerDisplayName } from "../common/seller-display-name";
-
-const REAL_INVOICE_STATUSES = { notIn: ["DRAFT", "VOID", "WRITTEN_OFF"] as any };
 
 @Injectable()
 export class TobaccoReportService {
@@ -170,6 +169,7 @@ export class TobaccoReportService {
           invoice: {
             issueDate: { gte: periodStart, lte: periodEnd },
             status: REAL_INVOICE_STATUSES,
+            ...EXCLUDE_OPENING_INVOICES,
           },
         },
         select: { productId: true, qty: true, subtotal: true, taxRate: true },

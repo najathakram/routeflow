@@ -1,6 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { buildPOLine, derivedCaseCost } from "@routeflow/pricing";
 import { InventoryService } from "./inventory.service";
 import { PRODUCT_LOCK_RANK_SQL } from "../common/product-locks";
 import { PrismaService } from "../prisma/prisma.service";
@@ -953,6 +954,311 @@ describe("InventoryService.updatePurchaseOrder (LANE-U step 6)", () => {
         select: { billNumber: true },
       });
       expect(prisma.purchaseOrder.update).toHaveBeenCalled();
+    });
+  });
+
+  // ─── W-1756: an unchanged save of a boxed line with loose pieces never moves its stored cost ──────────
+  describe("W-1756: the loose-piece round trip keeps the stored cost", () => {
+    // 1 box + 1 loose of 3 at $10.00 a case, as createPurchaseOrder stores it: 3.3333 a piece, total 13.33
+    const created = buildPOLine({ packSize: 3, caseCost: 10, cases: 1, loosePieces: 1 });
+    const stored = (o: Record<string, unknown> = {}) =>
+      poLine({
+        qtyOrdered: D(created.qtyOrdered),
+        qtyReceived: D(0),
+        unitCost: D(created.unitCost),
+        totalCost: D(created.totalCost),
+        packSize: 3,
+        ...o,
+      });
+    // what the edit form reads back and sends for that row (purchase-orders-edit.ts toEditLine -> buildUpdateItems)
+    const readBack = derivedCaseCost(created.unitCost, 3, created);
+    const sentCase = (o: Record<string, unknown> = {}) => ({
+      id: "poi-1",
+      productId: "prod-1",
+      packSize: 3,
+      caseCost: readBack,
+      cases: 1,
+      loosePieces: 1,
+      ...o,
+    });
+    const savedLine = () => nestedItems().update[0].data;
+    const money = () => [String(savedLine().unitCost), String(savedLine().totalCost)];
+
+    it("the create figures and the form's read-back are what the ruling says", () => {
+      expect([String(created.unitCost), String(created.totalCost), readBack]).toEqual([
+        "3.3333",
+        "13.33",
+        9.9975,
+      ]);
+    });
+
+    it("REG-W-1756-UNCHANGED-SAVE: one unchanged save stores the create cost, not 3.3325", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [stored()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase()] }, "u");
+      expect(money()).toEqual(["3.3333", "13.33"]);
+    });
+
+    it("pin: two unchanged saves leave the read-back case cost identical", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [stored()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase()] }, "u");
+      const first = savedLine();
+      prisma.purchaseOrder.update.mockClear();
+      prisma.purchaseOrder.findUnique.mockResolvedValue(
+        po({
+          status: "DRAFT",
+          items: [
+            stored({
+              unitCost: D(first.unitCost),
+              totalCost: D(first.totalCost),
+              qtyOrdered: D(first.qtyOrdered),
+            }),
+          ],
+        }),
+      );
+      await service.updatePurchaseOrder(
+        "po-1",
+        {
+          items: [
+            sentCase({
+              caseCost: derivedCaseCost(first.unitCost, 3, first),
+            }),
+          ],
+        },
+        "u",
+      );
+      expect(money()).toEqual(["3.3333", "13.33"]);
+      expect(derivedCaseCost(savedLine().unitCost, 3, savedLine())).toBe(readBack);
+    });
+
+    it("REG-W-1756-REAPPLY: an unchanged save of a received PO re-posts the stored cost and leaves the average", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(
+        po({ items: [stored({ qtyReceived: D(4) })] }),
+      );
+      prisma.stockMovement.findMany.mockResolvedValue([
+        movement({ quantity: D(4), unitCost: D("3.3333") }),
+      ]);
+      prisma.stockLot.findMany.mockResolvedValue([
+        lot({ qty: D(4), remainingQty: D(4), unitCost: D("3.3333") }),
+      ]);
+      prisma.product.findUnique.mockResolvedValue(
+        product({ currentStock: D(4), averageCost: D("3.3333") }),
+      );
+      await service.updatePurchaseOrder(
+        "po-1",
+        { reapplyInventory: true, items: [sentCase()] },
+        "u",
+      );
+      const [comp, repost] = stock.written();
+      expect(String(comp.unitCost)).toBe("3.3333"); // the original cost is what is reversed
+      expect(String(repost.unitCost)).toBe("3.3333");
+      expect(String(prisma.stockLot.create.mock.calls[0][0].data.unitCost)).toBe("3.3333");
+      // the product average after the re-post is the one before the save
+      expect(String(repost.avgCostAfter)).toBe("3.3333");
+    });
+
+    it("REG-W-1756-NULL-PACK: a row with no stored pack, read back at the product's live pack, keeps its cost", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(
+        po({ status: "DRAFT", items: [stored({ packSize: null })] }),
+      );
+      await service.updatePurchaseOrder("po-1", { items: [sentCase()] }, "u");
+      expect(money()).toEqual(["3.3333", "13.33"]);
+    });
+
+    it("REG-W-1756-QTY-ONLY: 2 boxes + 1 loose with the case cost untouched keeps 3.3333 and totals 23.33", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [stored()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase({ cases: 2 })] }, "u");
+      expect(money()).toEqual(["3.3333", "23.33"]);
+      expect(savedLine().qtyOrdered).toBe(7);
+    });
+
+    it("pin: a typed 12.00 case cost is built as entered (4.0000, 16.00)", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [stored()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase({ caseCost: 12 })] }, "u");
+      expect(money()).toEqual(["4", "16"]);
+    });
+
+    it("pin: a real 4 dp edit (9.9976) is built as entered, not kept", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [stored()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase({ caseCost: 9.9976 })] }, "u");
+      expect(money()).toEqual(["3.3325", "13.33"]);
+    });
+
+    it("pin: a changed pack (3 to 4) is built as entered", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [stored()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase({ packSize: 4 })] }, "u");
+      expect(money()).toEqual(["2.4994", "12.5"]);
+    });
+  });
+
+  // ─── W-1756 (SA-1556): a case line read back unchanged keeps its stored cost, and a grown one its per-piece cost ──
+  describe("W-1756 (SA-1556): the kept-cost line", () => {
+    // 1 box + 1 loose of 3 at $10.00 a case: stored 3.3333 a piece, total 13.33; a form reads it back as 9.9975
+    const boxed = (o: Record<string, unknown> = {}) =>
+      poLine({
+        qtyOrdered: D(4),
+        qtyReceived: D(0),
+        unitCost: D(3.3333),
+        totalCost: D(13.33),
+        packSize: 3,
+        ...o,
+      });
+    const sentCase = (o: Record<string, unknown> = {}) => ({
+      id: "poi-1",
+      productId: "prod-1",
+      packSize: 3,
+      caseCost: 9.9975,
+      cases: 1,
+      loosePieces: 1,
+      ...o,
+    });
+    const savedLine = () => nestedItems().update[0].data;
+
+    it("an untouched boxed line with a loose piece keeps its stored per-piece cost on a lines save", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [boxed()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase()] }, "u");
+      expect([savedLine().unitCost, savedLine().totalCost, savedLine().qtyOrdered]).toEqual([
+        3.3333, 13.33, 4,
+      ]);
+    });
+
+    it("pin: a row with no stored pack and a changed quantity keeps its cost and does not 400", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(
+        po({ status: "DRAFT", items: [boxed({ packSize: null })] }),
+      );
+      await service.updatePurchaseOrder("po-1", { items: [sentCase({ cases: 2 })] }, "u");
+      expect([savedLine().unitCost, savedLine().totalCost, savedLine().qtyOrdered]).toEqual([
+        3.3333, 23.33, 7,
+      ]);
+    });
+
+    it("the same on a received PO saved document-only (stock is never touched)", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(
+        po({ items: [boxed({ qtyReceived: D(4) })] }),
+      );
+      await service.updatePurchaseOrder(
+        "po-1",
+        { reapplyInventory: false, items: [sentCase()] },
+        "u",
+      );
+      expect(savedLine().unitCost).toBe(3.3333);
+      expectNoStockWrites();
+    });
+
+    it("a case cost derived from an older copy does not match the fresh row and is treated as entered", async () => {
+      // the row was re-applied to $12.00 a case (2 boxes + 1 loose of 12 = 25 pieces, total 25.00); the tab still
+      // shows the old $11.00 row and sends its read-back 11.0016
+      prisma.purchaseOrder.findUnique.mockResolvedValue(
+        po({
+          status: "DRAFT",
+          items: [boxed({ qtyOrdered: D(25), unitCost: D(1), totalCost: D(25), packSize: 12 })],
+        }),
+      );
+      await service.updatePurchaseOrder(
+        "po-1",
+        { items: [sentCase({ packSize: 12, caseCost: 11.0016, cases: 2, loosePieces: 1 })] },
+        "u",
+      );
+      // observed: built from the sent figure, never kept as the stored 1.0000
+      expect([savedLine().unitCost, savedLine().totalCost]).toEqual([0.9168, 22.92]);
+    });
+
+    it("R-2388: a different product on the same line id is not the stored row (built from the sent figure)", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [boxed()] }));
+      await service.updatePurchaseOrder(
+        "po-1",
+        { items: [sentCase({ productId: "prod-2" })] },
+        "u",
+      );
+      // [3.3333 kept before: the row was matched by line id alone]
+      expect([savedLine().unitCost, savedLine().totalCost]).toEqual([3.3325, 13.33]);
+    });
+
+    it("a typed case cost on the same line is an edit, built from the typed figure", async () => {
+      prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT", items: [boxed()] }));
+      await service.updatePurchaseOrder("po-1", { items: [sentCase({ caseCost: 10 })] }, "u");
+      expect([savedLine().unitCost, savedLine().totalCost]).toEqual([3.3333, 13.33]);
+      prisma.purchaseOrder.update.mockClear();
+      await service.updatePurchaseOrder("po-1", { items: [sentCase({ caseCost: 12 })] }, "u");
+      expect([savedLine().unitCost, savedLine().totalCost]).toEqual([4, 16]);
+    });
+
+    // SA-1556 c1 (SA-B 7296901810): a kept line whose quantity changes keeps its per-piece cost and is totalled at K
+    describe("a changed quantity with the case cost untouched (SA-1556 c1)", () => {
+      const save = async (stored: Record<string, unknown>, sent: Record<string, unknown>) => {
+        prisma.purchaseOrder.findUnique.mockResolvedValue(
+          po({ status: "DRAFT", items: [boxed(stored)] }),
+        );
+        await service.updatePurchaseOrder("po-1", { items: [sentCase(sent)] }, "u");
+        return [savedLine().unitCost, savedLine().totalCost, savedLine().qtyOrdered];
+      };
+
+      it("red 1: 1 box + 1 loose of 3 (3.3333, 13.33) to 10 boxes keeps 3.3333 and totals 100.00", async () => {
+        // [3.3325 and 99.98 before]
+        expect(await save({}, { cases: 10, loosePieces: 0 })).toEqual([3.3333, 100, 30]);
+      });
+
+      it("red 2: the same row to 2 boxes + 1 keeps 3.3333 and totals 23.33", async () => {
+        expect(await save({}, { cases: 2, loosePieces: 1 })).toEqual([3.3333, 23.33, 7]);
+      });
+
+      it("red 3: 1,000 cases of 12 at 11,000.00 to 1,001 keeps 0.9167 and totals 11,011.00", async () => {
+        // [11,011.40 under a per-piece K]
+        const stored = {
+          qtyOrdered: D(12000),
+          unitCost: D(0.9167),
+          totalCost: D(11000),
+          packSize: 12,
+        };
+        expect(
+          await save(stored, { packSize: 12, caseCost: 11, cases: 1001, loosePieces: 0 }),
+        ).toEqual([0.9167, 11011, 12012]);
+      });
+
+      it("red 4: 2 boxes of 3 at 20.00 to 1,000 boxes totals 10,000.00", async () => {
+        const stored = { qtyOrdered: D(6), totalCost: D(20) };
+        expect(await save(stored, { caseCost: 10, cases: 1000, loosePieces: 0 })).toEqual([
+          3.3333, 10000, 3000,
+        ]);
+      });
+
+      it("red 5: a piece line at 0.9167, quantity 10 to 11, keeps 0.9167 and totals 10.08", async () => {
+        prisma.purchaseOrder.findUnique.mockResolvedValue(
+          po({
+            status: "DRAFT",
+            items: [poLine({ qtyReceived: D(0), unitCost: D(0.9167), totalCost: D(9.17) })],
+          }),
+        );
+        await service.updatePurchaseOrder(
+          "po-1",
+          { items: [{ id: "poi-1", productId: "prod-1", qtyOrdered: 11, unitCost: 0.9167 }] },
+          "u",
+        );
+        expect([savedLine().unitCost, savedLine().totalCost, savedLine().qtyOrdered]).toEqual([
+          0.9167, 10.08, 11,
+        ]);
+      });
+
+      it("red 6: on a received PO a quantity-only raise keeps the cost and moves no stock (answer: false)", async () => {
+        // observed at this sha: with no answer at all the path refuses first (the missing-answer 400 on any lines
+        // save of a received PO); S6a's predicate then reads this kept cost as no cost change
+        prisma.purchaseOrder.findUnique.mockResolvedValue(
+          po({ items: [boxed({ qtyReceived: D(4) })] }),
+        );
+        await expect(
+          service.updatePurchaseOrder(
+            "po-1",
+            { items: [sentCase({ cases: 2, loosePieces: 1 })] },
+            "u",
+          ),
+        ).rejects.toThrow(/already been received/);
+        await service.updatePurchaseOrder(
+          "po-1",
+          { reapplyInventory: false, items: [sentCase({ cases: 2, loosePieces: 1 })] },
+          "u",
+        );
+        expect([savedLine().unitCost, savedLine().totalCost]).toEqual([3.3333, 23.33]);
+        expectNoStockWrites();
+      });
     });
   });
 });

@@ -12,10 +12,13 @@ import { usePageTitle } from "@/lib/page-title-context";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
+import { getStoredUser, isAccountAdmin } from "@/lib/auth";
 import { unitsLabel } from "@/lib/stock-label";
 import { PurchaseOrderScanBar } from "../../../inventory/_components/PurchaseOrderScanBar";
 import type { PurchaseOrder } from "../../../inventory/_components/purchase-orders-shared";
 import { poActions } from "../po-detail-logic";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ExpectedCharges } from "./ExpectedCharges";
 import {
   buildReceiveBody,
   confirmBlock,
@@ -23,15 +26,11 @@ import {
   outstandingOf,
   type ReceiveEntry,
   type ReceiveLine,
+  newKey,
 } from "./receive-logic";
 
 const INPUT =
   "min-h-[44px] w-full rounded border border-surface-border px-2 py-1.5 text-center text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
-
-/** A fresh key for one open of this page; a retry of the same receipt reuses it so the server applies it once. */
-const newKey = () =>
-  globalThis.crypto?.randomUUID?.() ??
-  `rcv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 /**
  * The receive page of one purchase order (W-1482 D, B1476). Per line: arriving (defaults to what is still to
@@ -63,6 +62,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const [notes, setNotes] = React.useState("");
   const [vendorReference, setVendorReference] = React.useState("");
   const [checking, setChecking] = React.useState(false); // lost response: is the receipt saved?
+  const [costDraft, setCostDraft] = React.useState(false); // a cost typed on the page but never added
+  const [askDraft, setAskDraft] = React.useState(false);
   const [saved, setSaved] = React.useState(false); // IDEMPOTENCY_KEY_CONFLICT: it was saved already
   const [scanMiss, setScanMiss] = React.useState<string | undefined>();
 
@@ -139,7 +140,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       </div>
     );
   }
-  if (isError || !po || !receivable) {
+  // A failed re-read while the receipt is unconfirmed keeps the locked form (the receipt may already be saved).
+  if ((isError && !unsure && !saved) || !po || !receivable) {
     return (
       <div className="p-4 sm:p-6">
         <EmptyState
@@ -205,9 +207,11 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   };
 
   const send = (sent: NonNullable<typeof frozenRef.current>) => {
+    // A Retry (the receipt is frozen) may follow a receipt that saved: only a first send's refusal is definitive.
+    const isRetry = frozenRef.current !== null;
     const done = () => {
       toast({ title: "Purchase order received.", variant: "success" });
-      leave.leaveWithoutAsking(() => router.push(`${back}?received=1`));
+      leave.leaveWithoutAsking(() => router.replace(`${back}?received=1`));
     };
     receive.mutate(
       { id, idempotencyKey: sent.key, ...sent.body },
@@ -226,7 +230,20 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
             void refetch();
             return;
           }
-          if (status === 400 || status === 409) {
+          if (!isRetry && (status === 403 || status === 404)) {
+            // Definitive refusal (no permission, or the order is gone): nothing committed, fixed copy only
+            // (never the server's string, B980), no lock and no frozen key.
+            keyRef.current = { key: newKey() };
+            frozenRef.current = null;
+            setUnsure(false);
+            toast({
+              title:
+                "This receipt can't be received here. You may not have access, or the order is no longer available. Ask an admin, or reopen the order from the list.",
+              variant: "error",
+            });
+            return;
+          }
+          if (!isRetry && (status === 400 || status === 409)) {
             // Definitive refusal, nothing committed: a new key, unlock, show the order as it is now.
             keyRef.current = { key: newKey() };
             frozenRef.current = null;
@@ -276,6 +293,14 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       return;
     }
     if (blocked) return;
+    if (costDraft) {
+      setAskDraft(true); // a typed, un-added cost would be dropped: ask first
+      return;
+    }
+    confirmNow();
+  };
+  const confirmNow = () => {
+    if (submittingRef.current || checking || saved || blocked) return;
     submittingRef.current = true;
     send({
       body: buildReceiveBody(lines, list, { notes, vendorReference }),
@@ -455,6 +480,32 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </div>
       </fieldset>
 
+      <ExpectedCharges
+        poId={po.id}
+        charges={po.charges ?? []}
+        canVoid={isAccountAdmin(getStoredUser())}
+        locked={locked}
+        onDraftChange={setCostDraft}
+      />
+
+      {costDraft && !locked && (
+        <p role="status" className="text-right text-xs font-medium text-navy">
+          You typed a cost that is not added yet. Add it, or clear it, before you confirm.
+        </p>
+      )}
+      <ConfirmDialog
+        open={askDraft}
+        variant="warning"
+        title="A cost was not added"
+        description="You typed an expected cost but did not add it. Confirming now receives the order without it."
+        confirmLabel="Confirm without it"
+        cancelLabel="Go back"
+        onClose={() => setAskDraft(false)}
+        onConfirm={() => {
+          setAskDraft(false);
+          confirmNow();
+        }}
+      />
       {unsure && (
         <p role="status" className="text-right text-xs text-navy/70">
           We couldn&apos;t confirm this receipt. Retry sends the same receipt and never posts it

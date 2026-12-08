@@ -21,6 +21,16 @@ import {
   type PurchaseOrder,
 } from "./purchase-orders-shared";
 
+// W-1482 D3: marks a next/link Link (a plain anchor has no marker), so a full reload is detectable.
+jest.mock("next/link", () => ({
+  __esModule: true,
+  default: ({ href, children, ...rest }: any) => (
+    <a href={href} data-next-link="" {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
 const toast = jest.fn();
 jest.mock("@routeflow/ui/web", () => {
   const actual = jest.requireActual("@routeflow/ui/web");
@@ -354,6 +364,27 @@ describe("PurchaseOrdersTab", () => {
     const button = screen.getByTitle("Send to supplier");
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription("Add an email for this supplier to send the PO.");
+  });
+
+  it("D3: the row Receive is a client-side Link, named Receive, with a 44px hit target", () => {
+    listData = { data: [po({ id: "b", poNumber: "PO-B", status: "SENT" })] };
+    render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
+    const link = screen.getByRole("link", { name: /^Receive PO-B$/ });
+    expect(link).toHaveAttribute("data-next-link");
+    expect(link.className).toMatch(/min-h-\[44px\]/);
+    expect(link.className).toMatch(/min-w-\[44px\]/);
+  });
+
+  it("D3: the expanded detail's Receive button is a client-side Link too", () => {
+    listData = { data: [po({ id: "b", poNumber: "PO-B", status: "SENT" })] };
+    detailById.b = po({ id: "b", status: "SENT" });
+    render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
+    fireEvent.click(screen.getByTitle("View details"));
+    const links = screen
+      .getAllByRole("link", { name: /Receive/ })
+      .filter((l) => l.getAttribute("href") === "/purchase-orders/b/receive");
+    expect(links.length).toBe(2);
+    for (const l of links) expect(l).toHaveAttribute("data-next-link");
   });
 
   it("expands a row into the detail with boxed quantities and Close on SENT", () => {

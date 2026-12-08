@@ -72,6 +72,8 @@ function build(
     },
     productUnit: { findMany: jest.fn().mockResolvedValue(data.units ?? []) },
     orderItem: { findMany: jest.fn().mockResolvedValue(data.history ?? []) },
+    // n3: the remembered price also reads plain-invoice lines; none here
+    invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const prisma = { forTenant: () => db };
   return Test.createTestingModule({

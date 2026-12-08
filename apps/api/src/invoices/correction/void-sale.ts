@@ -1,0 +1,326 @@
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
+import { OrderStatus } from "@prisma/client";
+import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { FeatureConfigService } from "../../billing/feature-config.service";
+import { AfterCommit } from "../../common/after-commit";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { IdempotencyService } from "../../common/idempotency.service";
+import { retryStockTx } from "../../common/tx-retry";
+import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
+import * as carrierGuard from "../../orders/order-carrier-guard";
+import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
+import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
+import {
+  cancelBlockedMessage,
+  cancelBlockers,
+  lockOrderForCancel,
+} from "../../orders/order-cancel-impact";
+import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
+import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
+import { OrdersService } from "../../orders/orders.service";
+import { SHIPPED_STATUSES } from "../../orders/shipment-notifications";
+import { PrismaService } from "../../prisma/prisma.service";
+import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
+import type { VoidSaleDto } from "../dto/void-sale.dto";
+import { deliveredBasisByLine } from "../delivered-basis-by-line";
+import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
+import { InvoicesService } from "../invoices.service";
+import { isShippedLine } from "./invoice-line-to-order-edit";
+import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
+
+/**
+ * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
+ * invoice in ONE transaction. It composes writers that already exist and owns no lock or transaction rule of its own:
+ *  - the order cancel unwind (`cancelOrderInTx`): stock back, credits released, the invoice void with its R18 audit row
+ *    (`voidInvoiceInTx`, B1664's live-return guard inside it), the cash-refund / paid-invoice refusals, the carrier
+ *    re-check and the legacy missing-quantities refusal (B692);
+ *  - a line that CAME BACK is written first, inside the same transaction: its office evidence rows are restated to 0
+ *    (`restateOfficeRows`, the correction's own writer) and its delivered column set to 0, so the row, the evidence and
+ *    the stock agree and a later reopen re-takes the full quantity. The cancel then credits `max(qty, delivered)` through
+ *    its existing `bookedFloor`. A KEPT line is left alone: the cancel's own settle keeps its delivered units booked.
+ * It takes the cancel's own Order lock first so it can judge under it, plus the house idempotency lock when a key is sent.
+ */
+
+/** A sale in these statuses never left: derived from the two owners (what a cancel credits, what counts as shipped). */
+const NOT_SHIPPED: readonly OrderStatus[] = CANCEL_CREDITS_FROM.filter(
+  (s) => !SHIPPED_STATUSES.has(s),
+);
+
+type SaleLine = { id: string; qty: unknown; deliveredQty: unknown };
+
+const notASale = (message: string) =>
+  new ConflictException({ code: API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE, message });
+
+/** One line's delivered figure as the delivery records and the column say it (the larger: either one is a delivery). */
+const deliveredOf = (l: SaleLine, rows: ReadonlyMap<string, number>) =>
+  Math.max(Number(l.deliveredQty ?? 0), rows.get(l.id) ?? 0);
+
+/**
+ * The pure judgment, run on an unlocked read and again under the Order lock: the one live invoice, the order's status,
+ * and an answer for every shipped line. `live` is a list (not an id) so the sibling group of IF-1S PR 8 can be accepted
+ * later by this one function. A line is shipped by `isShippedLine` (the correction's rule) over its delivered figure
+ * from the delivery records AND the column.
+ */
+export function judgeVoidSale(
+  invoiceId: string,
+  orderId: string,
+  live: ReadonlyArray<Pick<SaleInvoiceLink, "id">>,
+  order: { status: OrderStatus },
+  lines: ReadonlyArray<SaleLine>,
+  answers: ReadonlyMap<string, ShippedLineAnswer>,
+  rows: ReadonlyMap<string, number> = new Map(),
+): { cameBack: string[]; delivered: boolean; shipped: string[] } {
+  if (live.length > 1) throw saleHasSiblings(orderId);
+  if (live.length === 0 || live[0].id !== invoiceId)
+    throw notASale("This invoice is not the live invoice of a sale. Use Void invoice.");
+  const delivered = order.status === OrderStatus.DELIVERED;
+  if (!delivered && !NOT_SHIPPED.includes(order.status))
+    throw notASale(
+      "This sale is part-way through delivery, so it cannot be voided from the invoice.",
+    );
+  const shipped = lines
+    .filter((l) => isShippedLine({ deliveredQty: deliveredOf(l, rows) }))
+    .map((l) => l.id);
+  if (!delivered && shipped.length > 0)
+    throw notASale("This sale has delivered goods but its order is not delivered. Open the order.");
+  const unknown = [...answers.keys()].filter((k) => !shipped.includes(k));
+  if (unknown.length > 0)
+    throw new BadRequestException(
+      "An answer names a line that is not a shipped line of this sale.",
+    );
+  const missing = shipped.filter((id) => !answers.has(id));
+  if (missing.length > 0)
+    throw new ConflictException({
+      code: API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING,
+      message: "Say for each shipped line whether the customer kept it or it came back.",
+      orderItemIds: missing,
+    });
+  return { cameBack: shipped.filter((id) => answers.get(id) === "CAME_BACK"), delivered, shipped };
+}
+
+/** What one read of the sale gives the judgment (the same read under the lock and before it). */
+const readSale = async (reader: any, orderId: string) => ({
+  live: await liveInvoicesOfSale(reader, orderId),
+  order: await reader.order.findUnique({ where: { id: orderId } }),
+  lines: (await reader.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    select: { id: true, qty: true, deliveredQty: true },
+  })) as SaleLine[],
+  basis: await deliveredBasisByLine(reader, orderId),
+});
+
+/**
+ * Everything the route refuses BEFORE it takes a lock, in one place: not a sale's invoice, a sibling invoice, a sale part-way
+ * through delivery, an unanswered or unknown shipped line, external payments, a cash refund. Throws the route's own refusal.
+ * The route runs it, and `voidSaleAccepts` (the Void sale menu item's flag) runs the same code, so the offer and the route
+ * cannot disagree. A refusal decided only under the lock (a payment or delivery that landed in between, a driver-recorded
+ * delivery, the carrier) is still the route's alone. The web never shows this message: it picks fixed copy by the refusal's
+ * code (B986), and the uncoded payments refusal gets its own fixed sentence.
+ */
+export async function assertVoidSaleAcceptable(
+  featureConfig: InvoiceLedConfig,
+  tenantId: string,
+  reader: any,
+  invoiceId: string,
+  inv: { orderId?: string | null; status?: unknown },
+  answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
+): Promise<void> {
+  // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
+  if (!(await isSaleEdit(featureConfig, tenantId, inv)))
+    throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
+  const orderId = inv.orderId as string;
+  // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
+  // refuses it again under the lock). The one rule, shared with the order edit; the menu flag runs it too.
+  await assertNoWrittenOffInvoice(reader, orderId);
+  const first = await readSale(reader, orderId);
+  if (!first.order) throw new NotFoundException("Order not found");
+  // Money before the line questions, the order the under-lock path uses: a sale that will be refused for a payment or a
+  // cash refund is never asked which lines came back.
+  const withPayments = await reader.invoice.findMany({
+    where: { id: { in: first.live.map((l) => l.id) } },
+    select: {
+      invoiceNumber: true,
+      payments: { select: { method: true, amount: true, status: true } },
+    },
+  });
+  const blockers = cancelBlockers(withPayments);
+  if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
+  await assertNoCashRefundOnOrder(reader, orderId);
+  judgeVoidSale(
+    invoiceId,
+    orderId,
+    first.live,
+    first.order,
+    first.lines,
+    answers,
+    first.basis.byLineId,
+  );
+}
+
+/**
+ * The Void sale menu item's flag: true when the route would take this invoice, asking it for its answers if any shipped
+ * line needs one. Never throws a refusal; an unexpected error is rethrown.
+ */
+export async function voidSaleAccepts(
+  featureConfig: InvoiceLedConfig,
+  tenantId: string,
+  reader: any,
+  inv: { id: string; orderId?: string | null; status?: unknown },
+): Promise<boolean> {
+  try {
+    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv);
+    return true;
+  } catch (e) {
+    if (!(e instanceof HttpException)) throw e;
+    return (
+      e instanceof ConflictException &&
+      (e.getResponse() as { code?: unknown })?.code ===
+        API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING
+    );
+  }
+}
+
+export interface VoidSaleDeps {
+  prisma: Pick<PrismaService, "forTenant" | "getTenantId" | "tenantTransaction">;
+  featureConfig: InvoiceLedConfig;
+  orders: Pick<OrdersService, "cancelOrderInTx">;
+  invoices: Pick<InvoicesService, "findOne">;
+  gateway?: Pick<RouteFlowGateway, "emitOrderStatusChanged">;
+  idempotency?: Pick<IdempotencyService, "acquireLock" | "check" | "saveOrThrow" | "hashFor">;
+}
+
+const SCOPE = "invoice-void-sale";
+
+export async function voidSale(
+  deps: VoidSaleDeps,
+  id: string,
+  dto: VoidSaleDto,
+  user: JwtPayload,
+  key?: string,
+) {
+  const tenantId = deps.prisma.getTenantId();
+  if (!tenantId) throw new NotFoundException("Invoice not found");
+  const inv = (await deps.invoices.findOne(id, user)) as Record<string, any>; // 404 when missing
+  const answers = new Map<string, ShippedLineAnswer>();
+  for (const a of dto.shippedLines ?? []) {
+    if (answers.has(a.orderItemId))
+      throw new BadRequestException("A shipped line is answered more than once.");
+    answers.set(a.orderItemId, a.answer);
+  }
+  const orderId: string = inv.orderId;
+  // 1. Before any write: the sale test, the judgment and the carrier rule the office cancel applies.
+  const replayable = key && deps.idempotency; // a retry of a committed void must reach the keyed replay below
+  if (!replayable || inv.status !== "VOID") {
+    await assertVoidSaleAcceptable(
+      deps.featureConfig,
+      tenantId,
+      deps.prisma.forTenant(),
+      id,
+      inv,
+      answers,
+    );
+  }
+  const carrier = await carrierGuard.carrierEditGuard(
+    { featureConfig: (deps.orders as any).featureConfig, prisma: deps.prisma } as any,
+    (await deps.prisma.forTenant().order.findUnique({ where: { id: orderId } })) as any,
+  );
+  if (carrier.withCarrier) throwIfWithCarrier("WITH_CARRIER");
+
+  // 2. The cancel, in one Serializable transaction, judged again under the Order lock.
+  const after = new AfterCommit();
+  const outcome = await retryStockTx(`void sale invoice=${id}`, () =>
+    deps.prisma.tenantTransaction(
+      async (tx) => {
+        after.reset();
+        // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
+        // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
+        await lockOrderForCancel(tx, orderId);
+        await assertNoCashRefundOnOrder(tx, orderId);
+        await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
+        if (key && deps.idempotency) {
+          await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
+          const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);
+          if (stored) return { replayed: true };
+        }
+        const now = await readSale(tx, orderId);
+        if (!now.order) throw new NotFoundException("Order not found");
+        const judged = judgeVoidSale(
+          id,
+          orderId,
+          now.live,
+          now.order,
+          now.lines,
+          answers,
+          now.basis.byLineId,
+        );
+        // The returns and the kept-column raise are written INSIDE the cancel (its own writer), after its B692 check.
+        const cameBackLines = new Map<string, number>();
+        const keptLines = new Map<string, number>();
+        for (const lineId of judged.shipped) {
+          const line = now.lines.find((l) => l.id === lineId)!;
+          const d = deliveredOf(line, now.basis.byLineId);
+          if (judged.cameBack.includes(lineId)) cameBackLines.set(lineId, d);
+          else if (d > Number(line.deliveredQty ?? 0)) keptLines.set(lineId, d);
+        }
+        const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
+        await deps.orders.cancelOrderInTx(tx, target, {
+          statusUpdateData: { status: OrderStatus.CANCELLED },
+          carrier,
+          user,
+          notes: "CANCEL",
+          voidReason: dto.reason ?? null,
+          cameBackLines,
+          keptLines,
+          fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
+          keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
+        });
+        if (key && deps.idempotency)
+          await deps.idempotency.saveOrThrow(key, tenantId, `${SCOPE}:${id}`, { voided: true }, tx);
+        // The event the counter-sale void emits, queued for after the commit (a failing emit never fails the void).
+        if (deps.gateway)
+          after.defer(deps.gateway).emitOrderStatusChanged(tenantId, {
+            orderId,
+            orderNumber: now.order.orderNumber ?? "",
+            customerId: now.order.customerId,
+            status: OrderStatus.CANCELLED,
+            previousStatus: now.order.status,
+          } as any);
+        return { replayed: false };
+      },
+      { isolationLevel: "Serializable", timeout: 15_000 },
+    ),
+  );
+  if (!outcome.replayed) after.flush();
+  return deps.invoices.findOne(id, user);
+}
+
+/** The OrdersModule provider: Nest wires OrdersService here (InvoicesService cannot import it: no module cycle). */
+@Injectable()
+export class InvoiceSaleVoider {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly invoices: InvoicesService,
+    private readonly orders: OrdersService,
+    @Optional() private readonly featureConfig?: FeatureConfigService,
+    @Optional() private readonly gateway?: RouteFlowGateway,
+    @Optional() private readonly idempotency?: IdempotencyService,
+  ) {}
+
+  voidSale(id: string, dto: VoidSaleDto, user: JwtPayload, key?: string) {
+    const { prisma, featureConfig, orders, invoices, gateway, idempotency } = this;
+    return voidSale(
+      { prisma, featureConfig, orders, invoices, gateway, idempotency },
+      id,
+      dto,
+      user,
+      key,
+    );
+  }
+}

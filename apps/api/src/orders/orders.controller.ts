@@ -21,6 +21,10 @@ import {
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
+import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
+import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
+import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
+import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
@@ -524,6 +528,7 @@ export class OrdersController {
    * creates a PENDING order + linked DRAFT invoice. Returns the created Invoice so the UI can open it.
    */
   @Post("sell")
+  @RequirePermission("ORDERS", "FINANCE") // IF-1S.7 7b: billing too, behind the invoice-first door below
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
   @ApiHeader({ name: "Idempotency-Key", required: false })
@@ -535,10 +540,36 @@ export class OrdersController {
     // Row 485: an optional per-attempt key (the body field stays internal and is refused). With it a
     // retried ring resumes the stored order instead of writing a second one.
     const idempotencyKey = this.normalizeIdempotencyKey(rawIdempotencyKey);
-    return this.ordersService.createSale(
-      idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto,
-      user,
+    const sale = idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto;
+    // IF-1S.7 7a: `asDraft` saves an invoice-led business's sale as a draft (no stock); any other sale rings as before.
+    return assertInvoiceFirstSaleDoor(this.saleDoor(), user).then(() =>
+      dto.asDraft
+        ? draftInvoiceFirstSale(this.ordersService, sale, user)
+        : this.ordersService.createSale(sale, user),
     );
+  }
+
+  /**
+   * IF-1S.7 7b: finalize the draft sale saved under this Idempotency-Key (required): promote it (stock is taken there),
+   * deliver it now and send its invoice, resuming wherever a crash stopped. Billing may call it only while invoice-first is on.
+   */
+  @Post("sell/finalize")
+  @RequirePermission("ORDERS", "FINANCE")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR)
+  @ApiHeader({ name: "Idempotency-Key", required: true })
+  async finalizeSell(
+    @Headers("Idempotency-Key") rawIdempotencyKey: string | undefined,
+    @CurrentUser() user: JwtPayload,
+    @Body() ack: RestrictionAckDto,
+  ) {
+    const key = requireIdempotencyKey(rawIdempotencyKey, "finalize a sale");
+    await assertInvoiceFirstSaleDoor(this.saleDoor(), user);
+    return finalizeInvoiceFirstSale(this.ordersService, user, key, ack);
+  }
+
+  private saleDoor() {
+    return { permissions: this.permissions, featureConfig: this.ordersService.featureConfig };
   }
 
   /** #3168: mark several carrier orders shipped in one request (per-order outcomes, never all-or-nothing). */

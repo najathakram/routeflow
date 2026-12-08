@@ -12,6 +12,7 @@ import {
   COST_BASIS_UNIQUE_PRODUCT_CONSTRAINT,
   setCostDuplicateProduct,
 } from "../inventory/cost-basis-duplicates";
+import { FOOTER_TEXT_LIMIT_CONSTRAINT, footerTextTooLong } from "../invoices/invoice-footer-text";
 
 /** The options main.ts has always run the global pipe with. */
 export const GLOBAL_VALIDATION_PIPE_OPTIONS: ValidationPipeOptions = {
@@ -28,6 +29,7 @@ export const GLOBAL_VALIDATION_PIPE_OPTIONS: ValidationPipeOptions = {
 const CODED_CONSTRAINTS: ReadonlyArray<readonly [string, () => HttpException]> = [
   [RESERVED_REFERENCE_CONSTRAINT, stockReferenceReserved], // B640: 400 STOCK_REFERENCE_RESERVED
   [COST_BASIS_UNIQUE_PRODUCT_CONSTRAINT, setCostDuplicateProduct], // R-660: 400 SET_COST_DUPLICATE_PRODUCT
+  [FOOTER_TEXT_LIMIT_CONSTRAINT, footerTextTooLong], // W-1486: 400 FOOTER_TEXT_TOO_LONG
 ];
 
 function hasConstraint(errors: ValidationError[], name: string): boolean {

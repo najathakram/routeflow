@@ -58,7 +58,14 @@ import {
 import { Badge, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
-import { depositOverdueLine, groupArAgingByCustomer, toCollectLookup } from "@/lib/ar-aging-rows";
+import {
+  agingCaption,
+  agingColumnLabel,
+  agingCustomerRows,
+  deliveredLine,
+  depositOverdueLine,
+  toCollectLookup,
+} from "@/lib/ar-aging-rows";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import {
   receivableSummaryBalanceTotal,
@@ -258,23 +265,16 @@ function ArAgingReport({
   const [interval, setInterval] = React.useState<15 | 30 | 60>(30);
   const { data, isLoading, isError, refetch } = useArAgingInvoices(interval);
   if (isError) return <ErrorState onRetry={() => refetch()} />;
-  const buckets = data?.buckets ?? {};
   const totals = data?.totals ?? { total: 0 };
-  const colDefs = [
-    { key: "current", label: "Current" },
-    { key: `days1_${interval}`, label: `1–${interval} days` },
-    { key: `days${interval + 1}_${interval * 2}`, label: `${interval + 1}–${interval * 2} days` },
-    {
-      key: `days${interval * 2 + 1}_${interval * 3}`,
-      label: `${interval * 2 + 1}–${interval * 3} days`,
-    },
-    { key: `days${interval * 3}plus`, label: `${interval * 3 + 1}+ days` },
-  ];
-  // #1529 (SA-517 PR-B): the same per-customer sums, plus a marker when any invoice carries an
-  // overdue deposit; the buckets and totals are unchanged.
-  const customerMap = groupArAgingByCustomer(buckets);
+  // The columns are the server's (day bounds beside its keys); an older API sends none, and the table then shows only
+  // the server's totals, never a client rebuild of the ladder.
+  const colDefs = (data?.columns ?? []).map((c) => ({ key: c.key, label: agingColumnLabel(c) }));
+  const rowsKnown = data?.customerRows !== undefined && data?.columns !== undefined;
+  // W-1503 R2w: the per-customer sums are the server's (one receivables reader); #1529's deposit marker rides along.
+  const customerMap = agingCustomerRows(data?.customerRows);
   const toCollect = toCollectLookup(data?.toCollectByCustomer); // SA-1026: the server's sums, never re-derived here
   const depositLine = depositOverdueLine(data?.depositOverdue, fmt);
+  const delivered = deliveredLine(data?.deliveredNotInvoiced, data?.deliveredInvoices?.length, fmt);
 
   return (
     <div>
@@ -295,6 +295,14 @@ function ArAgingReport({
           </button>
         ))}
       </div>
+      <p className="px-4 pb-2 text-xs text-navy/70" data-testid="ar-aging-caption">
+        {agingCaption(data?.intervalDays ?? interval)}
+      </p>
+      {delivered && (
+        <p className="px-4 pb-2 text-sm text-navy/80" data-testid="ar-delivered-line">
+          {delivered}
+        </p>
+      )}
       {depositLine && (
         <p className="px-4 pb-3 text-sm text-navy/80" data-testid="ar-deposit-overdue-summary">
           <Badge variant="warning" label="Deposits" className="mr-2" />
@@ -317,6 +325,12 @@ function ArAgingReport({
         <tbody className="divide-y divide-surface-border">
           {isLoading ? (
             <SkeletonRows cols={8} />
+          ) : !rowsKnown ? (
+            <tr>
+              <td colSpan={8} className="px-4 py-10 text-center text-sm text-navy/70">
+                Customer rows are updating. The totals below are current.
+              </td>
+            </tr>
           ) : Object.keys(customerMap).length === 0 ? (
             <tr>
               <td colSpan={8} className="px-4 py-10 text-center text-sm text-navy/70">
@@ -325,7 +339,7 @@ function ArAgingReport({
             </tr>
           ) : (
             Object.entries(customerMap).map(([customerId, c]) => {
-              const rowTotal = colDefs.reduce((s, col) => s + (c.buckets[col.key] ?? 0), 0);
+              const rowTotal = c.owed; // the server's figure (reader byCustomer.owed)
               return (
                 <tr
                   key={customerId}
@@ -866,6 +880,13 @@ function CustomerBalanceReport({
     contextCustomerId ? rows.filter((r) => r.customerId === contextCustomerId) : rows
   ).filter((r) => (r.balance ?? 0) > 0 || (r.overdue ?? 0) > 0);
 
+  // W-1503 R2w: the footer is the server's (pricing-summed) total; filtered to one customer it is that one row.
+  const balanceFooter = contextCustomerId
+    ? displayRows[0]
+      ? { balance: displayRows[0].balance, overdue: displayRows[0].overdue }
+      : null
+    : (data?.totals ?? null);
+
   const chartData = displayRows
     .sort((a, b) => b.balance - a.balance)
     .slice(0, 10)
@@ -969,10 +990,10 @@ function CustomerBalanceReport({
                 Total
               </td>
               <td className="px-4 py-2.5 text-right font-bold text-navy">
-                {fmt(displayRows.reduce((s, r) => s + r.balance, 0))}
+                {balanceFooter ? fmt(balanceFooter.balance) : "—"}
               </td>
               <td className="px-4 py-2.5 text-right font-bold text-danger">
-                {fmt(displayRows.reduce((s, r) => s + r.overdue, 0))}
+                {balanceFooter ? fmt(balanceFooter.overdue) : "—"}
               </td>
             </tr>
           </tfoot>
@@ -1066,10 +1087,10 @@ function ArAgingDetailsReport({
               Total
             </td>
             <td className="px-4 py-2.5 text-right font-bold text-navy">
-              {fmt(rows.reduce((s, r) => s + r.amount, 0))}
+              {data?.totals ? fmt(data.totals.amount) : "—"}
             </td>
             <td className="px-4 py-2.5 text-right font-bold text-navy">
-              {fmt(rows.reduce((s, r) => s + r.balance, 0))}
+              {data?.totals ? fmt(data.totals.balance) : "—"}
             </td>
           </tr>
         </tfoot>

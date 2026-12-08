@@ -22,7 +22,7 @@ jest.mock("@/lib/api/addons", () => ({
   useDeliveryAccess: () => ({ enabled: false, resolved: true }),
 }));
 jest.mock("@/lib/api/counter-sale", () => ({
-  useCounterSaleGate: () => ({ showButton: false }),
+  useCounterSaleGate: () => ({ showButton: false, permsKnown: true, deniedGroups: [] }),
 }));
 jest.mock("@/lib/stock-label", () => ({ unitsLabel: () => "" }));
 const q = (data: unknown) => ({ data, isLoading: false, isError: false });
