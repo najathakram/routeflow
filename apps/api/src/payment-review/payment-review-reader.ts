@@ -1,9 +1,13 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma, PaymentMethod, PaymentStatus } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
-import { DEDUPE_STATUSES, roundMoney, toCents } from "@routeflow/pricing";
+import { DEDUPE_STATUSES, fromCents, roundMoney, toCents } from "@routeflow/pricing";
 import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
-import { normalizePaymentRef } from "../invoices/payment-ref-dedupe";
+import {
+  findExistingDuplicate,
+  groupExcessAdvances,
+  normalizePaymentRef,
+} from "../invoices/payment-ref-dedupe";
 import type { PaymentReviewCategory } from "../invoices/payment-review-categories";
 import { readReceivables, type ReceivablesScope } from "../receivables/receivables-reader";
 
@@ -159,7 +163,7 @@ export async function readPaymentReview(
         where: {
           ...ofTenant,
           method: PaymentMethod.CHECK,
-          status: { not: PaymentStatus.VOID },
+          status: { in: [...DEDUPE_STATUSES] },
           checkStatus: { in: ["RECORDED", "DEPOSITED"] },
           OR: [{ checkDate: { lte: cutoff } }, { checkDate: null, paidAt: { lte: cutoff } }],
         },
@@ -168,7 +172,10 @@ export async function readPaymentReview(
         ...page,
       });
     } else {
-      records = (await duplicates(deps.db, tenantId)).slice(offset, offset + limit + 1);
+      records = (await duplicates(deps.db, tenantId, offset + limit + 1)).slice(
+        offset,
+        offset + limit + 1,
+      );
     }
     const { rows: owing } = await readReceivables(deps.db, {
       tenantId,
@@ -196,14 +203,21 @@ export async function readPaymentReview(
 }
 
 /**
- * The payments the writers' own repeat rule would have asked about (`createPaymentRefGuard`): the SAME customer, method,
- * amount and normalised reference, among DEDUPE_STATUSES payments, a split payment's rows counted once as one event.
- * The shared walk-in identity is never deduped.
+ * POSSIBLE_DUPLICATE: the payments the writers' own repeat rule would refuse (`findExistingDuplicate`, the ONE rule:
+ * same customer, method, amount and normalised reference; a group's excess advance and an advance on either side count;
+ * walk-ins are never deduped). A cheap shortlist (a customer + method + reference seen on two or more payments or
+ * advances) narrows the read, then each shortlisted event is judged by the writers' function itself, never a copy.
+ * Stops once `need` payments are flagged (a page and one more).
  */
-async function duplicates(db: PaymentReviewDb, tenantId: string): Promise<PaymentRecord[]> {
+async function duplicates(
+  db: PaymentReviewDb,
+  tenantId: string,
+  need: number,
+): Promise<PaymentRecord[]> {
+  const identified = { OR: [{ isWalkIn: null }, { isWalkIn: false }] };
   const candidates = await db.invoicePayment.findMany({
     where: {
-      invoice: { tenantId, customer: { OR: [{ isWalkIn: null }, { isWalkIn: false }] } },
+      invoice: { tenantId, customer: identified },
       reference: { not: null },
       status: { in: [...DEDUPE_STATUSES] },
       method: { notIn: [PaymentMethod.CREDIT_NOTE, PaymentMethod.ADVANCE] },
@@ -211,26 +225,61 @@ async function duplicates(db: PaymentReviewDb, tenantId: string): Promise<Paymen
     select: PAYMENT_SELECT,
     orderBy: [{ paidAt: "desc" }, { id: "asc" }],
   });
-  // customer + method + normalised reference -> events (one per payment group, else one per row) with their cents
-  const keys = new Map<string, Map<string, { cents: number; rows: PaymentRecord[] }>>();
+  const advances = await db.advancePayment.findMany({
+    where: { tenantId, reference: { not: null }, customer: identified },
+    select: { customerId: true, method: true, reference: true },
+  });
+  const keyOf = (customerId: string, method: string, ref: string | null) =>
+    ref ? `${customerId}:${method}:${ref}` : null;
+  // shortlist: events (a group is one) and advances per customer + method + reference
+  const seen = new Map<string, number>();
+  const eventKeys = new Set<string>();
+  const events: Array<{ key: string; rows: PaymentRecord[] }> = [];
+  const byEvent = new Map<string, { key: string; rows: PaymentRecord[] }>();
   for (const p of candidates) {
-    const ref = normalizePaymentRef(p.reference);
-    if (!ref) continue;
-    const key = `${p.invoice.customerId}:${p.method}:${ref}`;
-    const events = keys.get(key) ?? new Map<string, { cents: number; rows: PaymentRecord[] }>();
-    const eventKey = p.paymentGroupId ?? p.id;
-    const e = events.get(eventKey) ?? { cents: 0, rows: [] };
-    e.cents += toCents(Number(p.amount));
-    e.rows.push(p);
-    events.set(eventKey, e);
-    keys.set(key, events);
+    const key = keyOf(p.invoice.customerId, p.method, normalizePaymentRef(p.reference));
+    if (!key) continue;
+    const eventId = p.paymentGroupId ?? p.id;
+    const e = byEvent.get(eventId);
+    if (e) e.rows.push(p);
+    else {
+      const created = { key, rows: [p] };
+      byEvent.set(eventId, created);
+      events.push(created);
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      eventKeys.add(key);
+    }
   }
-  const hit = new Set<string>();
-  for (const events of keys.values()) {
-    const byCents = new Map<number, Array<{ rows: PaymentRecord[] }>>();
-    for (const e of events.values()) byCents.set(e.cents, [...(byCents.get(e.cents) ?? []), e]);
-    for (const same of byCents.values())
-      if (same.length > 1) for (const e of same) for (const r of e.rows) hit.add(r.id);
+  for (const a of advances) {
+    const key = keyOf(a.customerId, a.method, normalizePaymentRef(a.reference));
+    if (key && eventKeys.has(key)) seen.set(key, (seen.get(key) ?? 0) + 1);
   }
-  return candidates.filter((p) => hit.has(p.id));
+  const flagged = new Set<string>();
+  for (const e of events) {
+    if (flagged.size >= need) break;
+    if ((seen.get(e.key) ?? 0) < 2) continue;
+    const first = e.rows[0];
+    const groupId = first.paymentGroupId ?? undefined;
+    const own = groupId
+      ? await groupExcessAdvances(db, {
+          customerId: first.invoice.customerId,
+          method: first.method,
+          normRef: normalizePaymentRef(first.reference),
+          groupId,
+        })
+      : [];
+    const cents =
+      e.rows.reduce((sum, r) => sum + toCents(Number(r.amount)), 0) +
+      own.reduce((sum, a) => sum + a.cents, 0);
+    const { existing } = await findExistingDuplicate(db, {
+      customerId: first.invoice.customerId,
+      method: first.method,
+      norm: normalizePaymentRef(first.reference) as string,
+      amount: fromCents(cents),
+      attempt: { ids: new Set([...e.rows.map((r) => r.id), ...own.map((a) => a.id)]) },
+      groupId,
+    });
+    if (existing) for (const r of e.rows) flagged.add(r.id);
+  }
+  return candidates.filter((p) => flagged.has(p.id));
 }
