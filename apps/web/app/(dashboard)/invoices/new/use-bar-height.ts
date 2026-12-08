@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useInsetBarRef } from "@/hooks/useBottomBarInset";
 
 /**
  * Height of a fixed bottom bar, kept current by a ResizeObserver (the pattern the counter uses for
@@ -20,4 +21,10 @@ export function useBarHeight(): [number, (el: HTMLElement | null) => void] {
     }
   }, []);
   return [height, ref];
+}
+
+/** `useBarHeight` plus the drafts-dock inset (W-1861) while `active`; one callback ref for the bar. */
+export function useBarHeightWithInset(active: boolean): [number, (el: HTMLElement | null) => void] {
+  const [height, setEl] = useBarHeight();
+  return [height, useInsetBarRef(setEl, active)];
 }

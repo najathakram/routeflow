@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useBarHeight } from "./use-bar-height";
+import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -701,7 +701,6 @@ function LineUnitControl({
 
 export default function NewInvoicePage() {
   const w = unitWords();
-  const [actionBarH, actionBarRef] = useBarHeight();
   const router = useRouter();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -721,6 +720,7 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
@@ -3175,7 +3175,7 @@ export default function NewInvoicePage() {
       {/* Sticky bottom bar (Zoho-style) */}
       <div
         data-testid="invoice-action-bar"
-        ref={actionBarRef}
+        ref={actionBarCb}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
-import { ChangeCustomerDialog } from "./ChangeCustomerDialog";
+import { CHANGE_CUSTOMER_SHEET_CLASS, ChangeCustomerDialog } from "./ChangeCustomerDialog";
 
 /** W-1850 T16: the notice names the old customer; a refusal keeps the pick and the reason; Undo moves back. */
 const mutateAsync = jest.fn();
@@ -168,5 +168,21 @@ describe("ChangeCustomerDialog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Revert to draft" }));
     expect(onNextStep).toHaveBeenCalledWith("REVERT_TO_DRAFT");
+  });
+});
+
+describe("the full-screen sheet under 768 px (R-2622)", () => {
+  it("opens and closes from the corner: the slide-in and slide-out offsets are 0 on small screens", () => {
+    open();
+    const dialog = screen.getByRole("dialog");
+    for (const cls of [
+      "max-md:data-[state=open]:slide-in-from-left-0",
+      "max-md:data-[state=open]:slide-in-from-top-0",
+      "max-md:data-[state=closed]:slide-out-to-left-0",
+      "max-md:data-[state=closed]:slide-out-to-top-0",
+    ]) {
+      expect(CHANGE_CUSTOMER_SHEET_CLASS).toContain(cls);
+      expect(dialog.className).toContain(cls);
+    }
   });
 });

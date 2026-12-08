@@ -237,10 +237,10 @@ describe("invoice edit page — the NSF fee line's tax rate is locked at 0 (#265
     const nsfInput = screen.getByRole("textbox", { name: /NSF fee: never taxed/i });
     expect(nsfInput).toBeDisabled();
     expect((nsfInput as HTMLInputElement).value).toMatch(/^0(\.0*)?$/);
-    const rateInputs = screen.getAllByPlaceholderText("0.10");
+    const rateInputs = screen.getAllByPlaceholderText("8.25");
     const goodsInput = rateInputs.find((el) => el !== nsfInput)!;
     expect(goodsInput).not.toBeDisabled();
-    expect((goodsInput as HTMLInputElement).value).toMatch(/^0\.075/);
+    expect((goodsInput as HTMLInputElement).value).toMatch(/^7\.5/);
   });
 
   it("a save sends taxRate 0 for the NSF line and the goods line's own rate", async () => {

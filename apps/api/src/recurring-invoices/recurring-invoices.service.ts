@@ -48,6 +48,29 @@ export const RUN_INTERRUPTED_ERROR = "Generation was interrupted before the invo
 export const RUN_SEND_FAILED_ERROR = "The invoice was created but could not be emailed";
 export const RUN_UNFINALIZED_ERROR = "The invoice was created but the run could not be finalized";
 
+/** B351: the template read joins each line's product so the archived ones can be listed live (no stored text). */
+const ITEMS_WITH_PRODUCT = {
+  include: { product: { select: { id: true, name: true, isActive: true } } },
+};
+
+/** B351: the template's products that are archived NOW (staff-only; read time, never what a past run billed). */
+function withArchivedProducts<R extends { items: any[] }>(row: R) {
+  const seen = new Set<string>();
+  const archivedProducts: Array<{ id: string; name: string }> = [];
+  for (const it of row.items ?? []) {
+    const p = it.product;
+    if (p && p.isActive === false && !seen.has(p.id)) {
+      seen.add(p.id);
+      archivedProducts.push({ id: p.id, name: p.name });
+    }
+  }
+  return {
+    ...row,
+    items: (row.items ?? []).map(({ product: _p, ...rest }: any) => rest),
+    archivedProducts,
+  };
+}
+
 @Injectable()
 export class RecurringInvoicesService {
   private readonly logger = new Logger(RecurringInvoicesService.name);
@@ -218,21 +241,29 @@ export class RecurringInvoicesService {
   async findAll(customerId?: string) {
     const rows = await this.prisma.forTenant().recurringInvoice.findMany({
       where: customerId ? { customerId } : {},
-      include: { customer: { select: { id: true, businessName: true } }, items: true },
+      include: {
+        customer: { select: { id: true, businessName: true } },
+        items: ITEMS_WITH_PRODUCT,
+      },
       orderBy: { nextRunAt: "asc" },
     });
-    return withSaleShapes(this.prisma, this.featureConfig, rows); // IF-1S.R PR 1: one batched context read, none when off
+    // IF-1S.R PR 1: one batched context read, none when off
+    return (await withSaleShapes(this.prisma, this.featureConfig, rows)).map(withArchivedProducts);
   }
 
   /** The detail read (GET /:id): `findOne` plus its sale shape. The write paths keep the plain `findOne`. */
   async findOneWithShape(id: string) {
-    return withSaleShape(this.prisma, this.featureConfig, await this.findOne(id));
+    const row = await this.findOne(id, true);
+    return withArchivedProducts(await withSaleShape(this.prisma, this.featureConfig, row));
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, withProducts = false) {
     const ri = await this.prisma.forTenant().recurringInvoice.findUnique({
       where: { id },
-      include: { customer: { select: { id: true, businessName: true } }, items: true },
+      include: {
+        customer: { select: { id: true, businessName: true } },
+        items: withProducts ? ITEMS_WITH_PRODUCT : true,
+      },
     });
     if (!ri) throw new NotFoundException("Recurring invoice not found");
     return ri;
@@ -374,9 +405,6 @@ export class RecurringInvoicesService {
 
   // ─── Core generation logic ────────────────────────────────────────────────
 
-  /** B142: builds a one-line note when the template still references an
-   *  archived product — never blocks generation, only makes the gap visible
-   *  on the resulting invoice. Returns null when nothing is archived. */
   private async suspendForSellingRestriction(
     ri: {
       id: string;
@@ -432,18 +460,6 @@ export class RecurringInvoicesService {
         })
         .catch(() => {});
     }
-  }
-
-  private async buildArchivedItemsNote(productIds: string[]): Promise<string | null> {
-    if (productIds.length === 0) return null;
-    const products = await this.prisma.forTenant().product.findMany({
-      where: { id: { in: productIds } },
-      select: { id: true, sku: true, name: true, isActive: true },
-    });
-    const archived = products.filter((p: any) => p.isActive === false);
-    if (archived.length === 0) return null;
-    const labels = archived.map((p: any) => p.sku ?? p.name).join(", ");
-    return `Note: ${labels} ${archived.length > 1 ? "are" : "is"} archived; billed as scheduled.`;
   }
 
   /** B646: the boxed split of a template line; warns (findable later) when a boxed line's qty is not a whole number of pieces. */
@@ -543,15 +559,12 @@ export class RecurringInvoicesService {
       return null;
     }
 
-    // B142 (cause-ruling.md §2/§3, D3 batch path): billing must NEVER pause on
-    // a catalog flag — a reject here would throw inside invoicesService.create(),
-    // and REG-B106's failure handler gives the cycle back, re-failing every
-    // night with the customer never billed (cause-refutation.md §2). Allow
-    // through and record a visible note instead.
+    // B142 (cause-ruling.md §2/§3, D3 batch path): billing must NEVER pause on a catalog flag: a reject here
+    // would throw inside invoicesService.create() and re-fail every night. B351: the archived remark is staff-only,
+    // so it is NOT written into the customer's notes; the template read lists its archived products live.
     const templateProductIds = [
       ...new Set(ri.items.map((item: any) => item.productId).filter(Boolean) as string[]),
     ];
-    const archivedNote = await this.buildArchivedItemsNote(templateProductIds);
 
     let invoice: any;
     try {
@@ -579,9 +592,7 @@ export class RecurringInvoicesService {
           shippingFee: Number(ri.shippingFee),
           // B1579 / R-1300: a null template column means "none of its own", so send it ABSENT and create() applies
           // the business default; a sent null would be stored as "no text".
-          notes: archivedNote
-            ? `${ri.notes ? `${ri.notes}\n` : ""}${archivedNote}`
-            : (ri.notes ?? undefined),
+          notes: ri.notes ?? undefined,
           terms: ri.terms ?? undefined,
           items: ri.items.map((item: any) => ({
             description: item.description,

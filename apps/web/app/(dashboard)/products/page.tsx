@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useBottomBarInset } from "@/hooks/useBottomBarInset";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -1061,6 +1062,8 @@ export default function ProductsPage() {
 
   // Redo needs the bar after the only edit is undone, so the bar names whichever record is next.
   const barRecord = undoStack[undoStack.length - 1] ?? redoStack[redoStack.length - 1];
+  const undoBarRef = React.useRef<HTMLDivElement>(null);
+  useBottomBarInset(undoBarRef, !!barRecord);
 
   const handleEditPrice = (product: ApiProduct) => {
     setEditingPriceId(product.id);
@@ -1783,7 +1786,11 @@ export default function ProductsPage() {
 
       {/* Floating undo/redo bar */}
       {barRecord && (
-        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 flex items-center gap-3 rounded-full bg-navy px-5 py-2.5 shadow-xl text-sm text-white">
+        <div
+          ref={undoBarRef}
+          data-testid="undo-redo-bar"
+          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 flex items-center gap-3 rounded-full bg-navy px-5 py-2.5 shadow-xl text-sm text-white"
+        >
           {undoStack.length > 0 && (
             <button
               onClick={handleUndo}
