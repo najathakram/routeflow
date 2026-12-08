@@ -2026,7 +2026,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const isRemoved = !!customer?.deletedAt;
 
   React.useEffect(() => {
-    setTitle(customer?.businessName ?? "Customer");
+    setTitle(customer?.businessName ?? "Customer", { pageHasH1: true });
   }, [setTitle, customer?.businessName]);
 
   const [isEditOpen, setIsEditOpen] = React.useState(false);

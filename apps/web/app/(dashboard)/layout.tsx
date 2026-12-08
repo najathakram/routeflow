@@ -50,7 +50,7 @@ import {
   subscribeImpersonation,
   type ImpersonationState,
 } from "@/lib/impersonation";
-import { PageTitleProvider, usePageTitle } from "@/lib/page-title-context";
+import { PageTitleHeading, PageTitleProvider } from "@/lib/page-title-context";
 import { useRealtimeUpdates } from "@/lib/hooks/useRealtimeUpdates";
 import { useNotifications, type AppNotification } from "@/lib/hooks/useNotifications";
 import { useExpiringAuthorizations, type ExpiringAuthorization } from "@/lib/api/authorizations";
@@ -808,7 +808,6 @@ function Header({
   /** POS-7: staff with the counter on get the "Open the counter on this device" menu item. */
   showCounterPref: boolean;
 }) {
-  const { title } = usePageTitle();
   const pathname = usePathname();
   const router = useRouter();
 
@@ -839,7 +838,7 @@ function Header({
       )}
 
       <div className="flex flex-1 items-center gap-2 min-w-0">
-        {title && <h1 className="text-base font-semibold text-navy truncate">{title}</h1>}
+        <PageTitleHeading />
         <DriveModePill />
       </div>
 

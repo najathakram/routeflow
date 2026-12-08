@@ -131,7 +131,7 @@ export default function DriverDetailPage() {
   const totalRuns: number = metrics?.totalRuns ?? 0;
 
   React.useEffect(() => {
-    setTitle(driver?.contactName ?? "Driver");
+    setTitle(driver?.contactName ?? "Driver", { pageHasH1: true });
   }, [setTitle, driver?.contactName]);
 
   if (driverLoading) {
