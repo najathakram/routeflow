@@ -115,8 +115,17 @@ async function render(opts: {
 const ON = { "invoice.showAccountBalance": "true" };
 
 describe("InvoicePdfService: the account block (SA-1197)", () => {
-  it("T18: switch absent -> no accountRows key and zero open-set reads (today's model)", async () => {
+  it("IF-4a: switch absent -> the block prints (on by default)", async () => {
     const { props, findMany } = await render({ others: [{ total: 30 }] });
+    expect("accountRows" in props).toBe(true);
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("T18: switch stored false -> no accountRows key and zero open-set reads (today's model)", async () => {
+    const { props, findMany } = await render({
+      config: { "invoice.showAccountBalance": "false" },
+      others: [{ total: 30 }],
+    });
     expect("accountRows" in props).toBe(false);
     expect(findMany).not.toHaveBeenCalled();
   });

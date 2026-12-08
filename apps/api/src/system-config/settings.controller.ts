@@ -816,7 +816,7 @@ export class SettingsController {
       // R6a: only the string "true" hides the Amount Paid / Balance Due lines of the invoice PDF and email.
       hideAmountPaid: layout.hideAmountPaid,
       hideBalanceDue: layout.hideBalanceDue,
-      // SA-1197: the account block, absent = off (the same parse: only "true" turns it on).
+      // SA-1197 / IF-4a: the account block, absent = ON (the same parse: only the stored "false" turns it off).
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
       hideDueTerms: layout.hideDueTerms, // W-1486

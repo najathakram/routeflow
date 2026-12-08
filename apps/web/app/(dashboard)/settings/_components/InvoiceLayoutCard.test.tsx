@@ -181,14 +181,26 @@ describe("InvoiceLayoutCard", () => {
   });
 });
 
-// SA-1197 (T12, C14): the one SHOW switch in the card. Absent = off, so its box starts unchecked; checking it sends
-// `showAccountBalance: true` (never the hide rows' inverse), and the preview shows the block under Balance Due.
+// SA-1197 (T12, C14) / IF-4a: the one SHOW switch in the card. The GET returns the parsed value, which is true for a tenant
+// that never wrote the key (IF-4a: on by default), so its box starts checked and the preview shows the block under Balance
+// Due; unchecking it sends `showAccountBalance: false` (never the hide rows' inverse).
 describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
   const NAME = "Show open balance on invoices";
 
-  it("T12: starts unchecked when the key was never written, and checking it PATCHes true", async () => {
+  it("IF-4a: starts checked when the GET says true for a tenant with no stored key, and unchecking PATCHes false", async () => {
     mockPatch.mockImplementation(() => new Promise(() => {}));
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    const box = screen.getByRole("checkbox", { name: NAME });
+    expect(box).toBeChecked();
+    expect(within(preview()).getByText("Other unpaid invoices")).toBeInTheDocument();
+    await userEvent.click(box);
+    await save();
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showAccountBalance: false });
+  });
+
+  it("T12: a stored false reads unchecked, and checking it PATCHes true", async () => {
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: false } as typeof ON} />);
     const box = screen.getByRole("checkbox", { name: NAME });
     expect(box).not.toBeChecked();
     expect(within(preview()).queryByText("Other unpaid invoices")).toBeNull();

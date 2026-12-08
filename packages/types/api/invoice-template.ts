@@ -27,7 +27,7 @@ export type InvoiceTemplateControl =
   | { kind: "locked" }
   /**
    * A layout switch read live at every render (`invoice.*`, `PATCH /settings/invoice`). `shownWhenAbsent`: a hide*
-   * key prints its section when the key is absent (true); a show* key prints nothing when absent (false).
+   * key prints its section when the key is absent (true); a show* key prints nothing when absent (false), except showAccountBalance (IF-4a: the api returns true when absent, so the value the switch shows is the parsed GET value).
    */
   | { kind: "switch"; field: string; shownWhenAbsent: boolean }
   /**
