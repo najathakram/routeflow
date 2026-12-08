@@ -1,5 +1,6 @@
 import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
+import userEvent from "@testing-library/user-event";
 import EditInvoicePage from "./page";
 
 const updateMutate = jest.fn();
@@ -14,6 +15,9 @@ jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: 
 jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/invoice-issued-edit", () => ({
+  useInvoiceEditPreview: () => ({ mutate: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
@@ -88,7 +92,7 @@ describe("W-1870 r2 invoice edit: Save stays in reach", () => {
   });
 
   it("Tab from the last line's Tax % reaches Save in 3 presses or fewer", async () => {
-    const user = (await import("@testing-library/user-event")).default.setup();
+    const user = userEvent.setup();
     renderWithProviders(<EditInvoicePage />);
     const taxes = screen.getAllByLabelText("Tax %");
     taxes[taxes.length - 1].focus();
@@ -102,14 +106,14 @@ describe("W-1870 r2 invoice edit: Save stays in reach", () => {
   });
 
   it("Save still sends the update (handler moved, not changed)", async () => {
-    const user = (await import("@testing-library/user-event")).default.setup();
+    const user = userEvent.setup();
     renderWithProviders(<EditInvoicePage />);
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
   it("an issued invoice's primary is Review changes, in the same bar", () => {
-    mockInvoice = draft([line("li-1")], { status: "SENT" });
+    mockInvoice = draft([line("li-1")], { status: "PAID", issuedEditOn: true, editAction: "EDIT" });
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByTestId("edit-save-bar")).toContainElement(
       screen.getByRole("button", { name: "Review changes" }),
