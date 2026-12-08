@@ -165,4 +165,17 @@ describe("OB-4 customers list sorts once (F023)", () => {
     expect(lastListParams).toMatchObject({ sortBy: "contactName", sortDir: "desc" });
     expect(namesInOrder()).toEqual(["Cy Cafe", "Acme Market", "Bo Deli"]);
   });
+
+  it("Status and Open balance are not sort controls: no order change, no API sort param, no aria-sort", () => {
+    mockRows = [C(), A(), B()];
+    renderWithProviders(<CustomersPage />);
+    for (const name of [/^status/i, /^open balance/i]) {
+      const th = screen.getByRole("columnheader", { name });
+      expect(th).not.toHaveAttribute("aria-sort");
+      fireEvent.click(th);
+      expect(th.querySelector("button")).toBeNull();
+    }
+    expect(lastListParams.sortBy).toBeUndefined();
+    expect(namesInOrder()).toEqual(["Cy Cafe", "Acme Market", "Bo Deli"]);
+  });
 });

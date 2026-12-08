@@ -669,7 +669,8 @@ export default function CustomersPage() {
       {
         id: "receivables",
         meta: TIGHT_SMALL_BELOW_SM,
-        header: () => <SortHeader col="receivables">Open balance</SortHeader>,
+        header: "Open balance",
+        enableSorting: false, // not a server sort key: the API ignores it
         cell: OpenBalanceCell,
       },
       {
@@ -726,6 +727,7 @@ export default function CustomersPage() {
       {
         id: "status",
         header: "Status",
+        enableSorting: false, // not a server sort key
         accessorFn: (row) => row.user?.status ?? "ACTIVE",
         cell: ({ row }) =>
           row.original.deletedAt ? (
