@@ -669,7 +669,8 @@ export default function CustomersPage() {
       {
         id: "receivables",
         meta: TIGHT_SMALL_BELOW_SM,
-        header: () => <SortHeader col="receivables">Open balance</SortHeader>,
+        header: "Open balance",
+        enableSorting: false, // not a server sort key: the API ignores it
         cell: OpenBalanceCell,
       },
       {
@@ -726,6 +727,7 @@ export default function CustomersPage() {
       {
         id: "status",
         header: "Status",
+        enableSorting: false, // not a server sort key
         accessorFn: (row) => row.user?.status ?? "ACTIVE",
         cell: ({ row }) =>
           row.original.deletedAt ? (
@@ -1369,6 +1371,9 @@ export default function CustomersPage() {
               className="border-0 rounded-none overflow-x-auto"
               data={visibleCustomers}
               columns={columns}
+              // F023: the server sorts; without these the th click also client-sorts the page and the two disagree
+              sorting={sortBy ? [{ id: sortBy, desc: sortDir === "desc" }] : []}
+              manualSorting
               onRowClick={(row) => {
                 if (selectMode) toggleSelect(row.original.id);
                 else router.push(`/customers/${row.original.id}`);
