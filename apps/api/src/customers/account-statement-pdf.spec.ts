@@ -247,7 +247,9 @@ describe("PD4: a long statement wraps and the foot stays whole at the end", () =
 
   it("every row and the foot are unbreakable blocks, and the foot is the last block before the page footer", () => {
     // every table row View carries wrap={false}
-    const rowViews = source.match(/<View\s+key=\{[^}]+\}\s+wrap=\{false\}/g) ?? [];
+    // (the one `Row` piece carries wrap={false}; every table row is drawn through it)
+    expect(source).toMatch(/const Row = [^]*?<View wrap=\{false\}/);
+    const rowViews = source.match(/<Row\s+key=\{[^}]+\}/g) ?? [];
     expect(rowViews.length).toBeGreaterThanOrEqual(3);
     // the foot: an unbreakable totals block that sits directly before the fixed page footer
     const tail = source.slice(source.lastIndexOf("The foot:"));
