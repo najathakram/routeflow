@@ -19,6 +19,13 @@ const RUN = randomUUID().slice(0, 8);
 const NOW = new Date("2026-12-08T15:00:00.000Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
 let seq = 0;
+const LIVE = [
+  "UNAPPLIED",
+  "POSSIBLE_DUPLICATE",
+  "STALE_DRAFT",
+  "UNCLEARED_CHEQUE",
+  "DISPUTED",
+] as const;
 
 describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
   let prisma: PrismaService;
@@ -79,6 +86,26 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
       },
     });
     return { tenantId: tenant.id, customerId: customer.id };
+  }
+
+  async function seedCustomer(s: { tenantId: string }, label: string) {
+    const user = await prisma.user.create({
+      data: {
+        email: `${label}-${RUN}-${++seq}@example.invalid`,
+        username: `${label}-${RUN}-${seq}`,
+        role: "CUSTOMER",
+        tenantId: s.tenantId,
+      },
+    });
+    const customer = await prisma.customer.create({
+      data: {
+        userId: user.id,
+        businessName: `Acme ${label}`,
+        contactName: label,
+        tenantId: s.tenantId,
+      },
+    });
+    return customer.id;
   }
 
   async function seedInvoice(
@@ -143,7 +170,7 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
     await expect(read(s.tenantId, "OVERPAID")).rejects.toThrow("not yet supported");
   });
 
-  it("POSSIBLE_DUPLICATE lists two attempts with one normalised reference, not one split payment", async () => {
+  it("POSSIBLE_DUPLICATE flags one customer, one method, one amount, one normalised reference, not one split payment", async () => {
     const s = await seedTenant("dup");
     const a = await seedInvoice(s, "a", 100);
     const b = await seedInvoice(s, "b", 100);
@@ -157,11 +184,40 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
     expect(page.rows.map((r) => r.id).sort()).toEqual([p1.id, p2.id].sort());
   });
 
+  it("POSSIBLE_DUPLICATE: two customers who each pay CHECK 1001 are not duplicates", async () => {
+    const s = await seedTenant("dup-cust");
+    const other = await seedCustomer(s, "other");
+    const a = await seedInvoice(s, "a", 100);
+    const b = await seedInvoice({ ...s, customerId: other }, "b", 100);
+    await pay(s, a, { amount: 40, reference: "1001", method: "CHECK" });
+    await pay(s, b, { amount: 40, reference: "1001", method: "CHECK" });
+    expect((await read(s.tenantId, "POSSIBLE_DUPLICATE")).rows).toEqual([]);
+  });
+
+  it("POSSIBLE_DUPLICATE: the same customer and reference with a different amount is not a duplicate", async () => {
+    const s = await seedTenant("dup-amt");
+    const a = await seedInvoice(s, "a", 100);
+    await pay(s, a, { amount: 40, reference: "7777", method: "ACH" });
+    await pay(s, a, { amount: 41, reference: "7777", method: "ACH" });
+    expect((await read(s.tenantId, "POSSIBLE_DUPLICATE")).rows).toEqual([]);
+  });
+
+  it("POSSIBLE_DUPLICATE: a walk-in pair sharing a reference is never deduped", async () => {
+    const s = await seedTenant("dup-walkin");
+    await prisma.customer.update({ where: { id: s.customerId }, data: { isWalkIn: true } });
+    const a = await seedInvoice(s, "a", 100);
+    const b = await seedInvoice(s, "b", 100);
+    await pay(s, a, { amount: 40, reference: "5555", method: "ACH" });
+    await pay(s, b, { amount: 40, reference: "5555", method: "ACH" });
+    expect((await read(s.tenantId, "POSSIBLE_DUPLICATE")).rows).toEqual([]);
+  });
+
   it("STALE_DRAFT lists a draft payment older than the stale age, not a fresh one", async () => {
     const s = await seedTenant("stale");
     const inv = await seedInvoice(s, "d", 100);
     const old = await pay(s, inv, { amount: 20, status: "DRAFT", createdAt: daysAgo(20) });
     await pay(s, inv, { amount: 20, status: "DRAFT", createdAt: daysAgo(1) });
+    await pay(s, inv, { amount: 20, status: "PAID", createdAt: daysAgo(20) }); // old, but not a draft
     const page = await read(s.tenantId, "STALE_DRAFT");
     expect(page.rows.map((r) => r.id)).toEqual([old.id]);
   });
@@ -176,6 +232,12 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
       paidAt: daysAgo(30),
     });
     await pay(s, inv, { amount: 50, method: "CHECK", checkStatus: "CLEARED", paidAt: daysAgo(30) });
+    await pay(s, inv, {
+      amount: 50,
+      method: "CHECK",
+      checkStatus: "DEPOSITED",
+      paidAt: daysAgo(3),
+    }); // inside the 14-day rule
     await pay(s, inv, {
       amount: 50,
       method: "CHECK",
@@ -208,11 +270,21 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
     expect(page.rows[0].invoiceBalance).toBe(60);
   });
 
-  it("never shows another tenant's payment", async () => {
+  it("never shows another tenant's row, in every live category", async () => {
     const a = await seedTenant("iso-a");
     const b = await seedTenant("iso-b");
-    const invB = await seedInvoice(b, "b", 100);
+    const invB = await seedInvoice(b, "b", 500);
+    const invB2 = await seedInvoice(b, "b2", 500);
     await pay(b, invB, { amount: 40, disputedAt: daysAgo(2) });
+    await pay(b, invB, { amount: 20, status: "DRAFT", createdAt: daysAgo(20) });
+    await pay(b, invB, {
+      amount: 50,
+      method: "CHECK",
+      checkStatus: "DEPOSITED",
+      paidAt: daysAgo(30),
+    });
+    await pay(b, invB, { amount: 33, reference: "DUP-1", method: "ACH" });
+    await pay(b, invB2, { amount: 33, reference: "dup1", method: "ACH" });
     await prisma.advancePayment.create({
       data: {
         tenantId: b.tenantId,
@@ -222,9 +294,10 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
         method: "CASH",
       },
     });
-    for (const category of ["DISPUTED", "UNAPPLIED", "STALE_DRAFT"] as const)
+    for (const category of LIVE) {
       expect((await read(a.tenantId, category)).rows).toEqual([]);
-    expect((await read(b.tenantId, "DISPUTED")).rows).toHaveLength(1);
+      expect((await read(b.tenantId, category)).rows.length).toBeGreaterThan(0);
+    }
   });
 
   it("pages: limit and offset, with hasMore", async () => {
