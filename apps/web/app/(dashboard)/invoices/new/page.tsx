@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useBarHeight } from "./use-bar-height";
+import { useBottomBarInset } from "@/hooks/useBottomBarInset";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -701,7 +702,16 @@ function LineUnitControl({
 
 export default function NewInvoicePage() {
   const w = unitWords();
-  const [actionBarH, actionBarRef] = useBarHeight();
+  const [actionBarH, setActionBarEl] = useBarHeight();
+  const actionBarRef = React.useRef<HTMLDivElement | null>(null);
+  const actionBarCb = React.useCallback(
+    (el: HTMLDivElement | null) => {
+      actionBarRef.current = el;
+      setActionBarEl(el);
+    },
+    [setActionBarEl],
+  );
+  useBottomBarInset(actionBarRef);
   const router = useRouter();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -3175,7 +3185,7 @@ export default function NewInvoicePage() {
       {/* Sticky bottom bar (Zoho-style) */}
       <div
         data-testid="invoice-action-bar"
-        ref={actionBarRef}
+        ref={actionBarCb}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">

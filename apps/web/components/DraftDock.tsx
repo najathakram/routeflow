@@ -258,12 +258,11 @@ function DraftDockInner() {
       ) : (
         /* pointer-events-none on the wrapper so its transparent gaps never block
           clicks to page content underneath; each interactive chip re-enables them.
-          md+ keeps bottom-24, clear of the bottom-center PWA install prompt (bottom ~96px
-          band, mirroring main's pb-24). Below md, bottom-24 sat on the page's own bottom
-          actions (new-invoice Preview, W-1861), so the dock drops into main's pb-24 band
-          (bottom-4). There it can meet the install prompt, which mounts only on the staff
-          home and can be dismissed. */
-        <div className="pointer-events-none absolute left-4 z-40 flex max-h-[70vh] max-md:bottom-4 md:bottom-24 w-[min(92vw,420px)] flex-col gap-2 overflow-y-auto">
+          md+ keeps bottom-24, clear of the bottom-center PWA install prompt. The dock renders
+          outside <main>, so main's padding does nothing for it. Below md it sits 1rem above
+          whatever fixed bottom bar is mounted: each bar publishes its height as
+          --rf-bottom-bar-h (useBottomBarInset), 0 when there is none (W-1861). */
+        <div className="pointer-events-none absolute left-4 z-40 flex max-h-[70vh] max-md:bottom-[calc(var(--rf-bottom-bar-h,0px)+1rem)] md:bottom-24 w-[min(92vw,420px)] flex-col gap-2 overflow-y-auto">
           {/* Collapse control — the pill with the parked count. */}
           {list.length > 0 && (
             <button

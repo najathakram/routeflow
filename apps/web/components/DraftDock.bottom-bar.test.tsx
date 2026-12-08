@@ -4,10 +4,9 @@ import { ToastProvider } from "@routeflow/ui/web";
 import { DraftDock } from "./DraftDock";
 
 /**
- * W-1861: at 390 px the floating dock (bottom-24) sat on top of the new-invoice page's bottom action
- * row (Preview / Add cost). The shell's <main> reserves a pb-24 band under the content, so on a phone
- * the dock must live inside that band (bottom-4) and never over the actions. md+ keeps bottom-24.
- * jsdom has no layout, so this pins the placement classes; the pixel proof is the Playwright lane.
+ * W-1861: the dock renders outside <main>, so below md it lifts itself by the height the mounted
+ * bottom bar publishes (--rf-bottom-bar-h, see useBottomBarInset). jsdom has no layout, so this pins
+ * that the wrapper reads the variable; the pixel proof is the Playwright lane.
  */
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -32,8 +31,8 @@ jest.mock("@/lib/api/drafts", () => ({
 
 afterEach(cleanup);
 
-describe("DraftDock: phone placement (W-1861)", () => {
-  it("sits in the shell's bottom padding band on a phone and keeps bottom-24 from md up", () => {
+describe("DraftDock: sits above the bottom bar below md (W-1861)", () => {
+  it("lifts by --rf-bottom-bar-h below md and keeps bottom-24 from md up", () => {
     render(
       <ToastProvider>
         <DraftDock />
@@ -41,7 +40,7 @@ describe("DraftDock: phone placement (W-1861)", () => {
     );
     const wrapper = screen.getByRole("button", { name: /1 parked draft/ }).parentElement!;
     const cls = wrapper.className.split(/\s+/);
-    expect(cls).toContain("max-md:bottom-4");
+    expect(cls).toContain("max-md:bottom-[calc(var(--rf-bottom-bar-h,0px)+1rem)]");
     expect(cls).toContain("md:bottom-24");
     expect(cls).not.toContain("bottom-24");
     expect(cls).toContain("pointer-events-none");
