@@ -15,7 +15,35 @@
 // Out of scope here: control.yml (apps/control/test/ci-workflow.spec.ts already pins its paths) and
 // db-migrations.yml (jest DB specs; its paths are curated per file).
 
+import { execFileSync } from "node:child_process";
 import path from "node:path";
+
+/** `exists` for the read scans: true only for a git-tracked file, or a directory holding one. A file
+ *  git does not track (gitignored local-assets/, scratch files) can never start a workflow, so it is
+ *  not a read; CI has none of them, so counting them made the scan differ per machine (W-1858). */
+export function trackedExists(root) {
+  const files = new Set();
+  const dirs = new Set();
+  const out = execFileSync("git", ["ls-files", "-z"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  for (const f of out.split("\0").filter(Boolean)) {
+    files.add(f);
+    for (
+      let d = path.posix.dirname(f);
+      d !== "." && d !== "/" && !dirs.has(d);
+      d = path.posix.dirname(d)
+    ) {
+      dirs.add(d);
+    }
+  }
+  return (rel) => {
+    const r = String(rel).replace(/\\/g, "/").replace(/\/+$/, "");
+    return files.has(r) || dirs.has(r);
+  };
+}
 
 /** Which tests each path-filtered workflow runs. `evidence` must appear in the workflow's code, so this
  *  table cannot drift from what the workflow really runs. `tests` are git pathspec globs. */

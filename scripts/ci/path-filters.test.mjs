@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ import {
   hiddenJestReads,
   prFilter,
   repoReadsOf,
+  trackedExists,
   transitiveReads,
   triggers,
   uncoveredReads,
@@ -36,7 +38,7 @@ const listFiles = (globs) =>
   })
     .split(/\r?\n/)
     .filter(Boolean);
-const exists = (rel) => fs.existsSync(path.join(root, rel));
+const exists = trackedExists(root);
 const readFile = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 const scan = (workflows) => uncoveredReads({ workflows, listFiles, readFile, root, exists });
 const HOOKS_SYNC = "tools/ops-monitor/test/hooks-sync.test.mjs";
@@ -209,4 +211,35 @@ test("B1628: the hidden-read scan sees the known reads (an empty scan cannot pas
       bad.some((l) => l.startsWith(known) && l.includes(": not in")),
       `not found: ${known}\n${bad.join("\n")}`,
     );
+});
+
+test("trackedExists counts only git-tracked files and their directories (W-1858)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tracked-exists-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    const put = (rel, body) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), body);
+    };
+    git("init", "-q");
+    git("config", "user.name", "Tracked Test");
+    git("config", "user.email", "tracked@example.invalid");
+    git("config", "commit.gpgsign", "false");
+    put("a/tracked.txt", "t");
+    put(".gitignore", "ignored/\n");
+    git("add", "a/tracked.txt", ".gitignore");
+    git("commit", "-q", "-m", "init");
+    put("b/untracked.txt", "u");
+    put("ignored/secret.env", "i");
+    const has = trackedExists(dir);
+    assert.equal(has("a/tracked.txt"), true);
+    assert.equal(has("a"), true);
+    assert.equal(has("a/"), true);
+    assert.equal(has("b/untracked.txt"), false);
+    assert.equal(has("b"), false);
+    assert.equal(has("ignored/secret.env"), false);
+    assert.equal(has("missing/nope.txt"), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
