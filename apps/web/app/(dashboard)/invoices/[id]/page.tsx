@@ -84,7 +84,9 @@ import {
   HIDE_OTHER_ACTIONS,
   OtherAction,
   SHOW_OTHER_ACTIONS,
+  termsOnce,
 } from "./_components/invoice-bar-fold";
+import { useReturnFocus } from "./_components/use-return-focus";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
@@ -1203,6 +1205,11 @@ export default function InvoiceDetailPage() {
         : isStoreOnly(fulfilmentCapability);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
+  useReturnFocus(isPaymentOpen, () =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
+    ),
+  );
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
   const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
     null,
@@ -1372,8 +1379,9 @@ export default function InvoiceDetailPage() {
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
   // ...and the "Terms & Conditions" row that falls back to the same payment terms text ("Net 30")
-  const termsAndConditions = termsAndConditionsToShow(
-    invoice as Parameters<typeof termsAndConditionsToShow>[0],
+  const termsAndConditions = termsOnce(
+    termsAndConditionsToShow(invoice as Parameters<typeof termsAndConditionsToShow>[0]),
+    showTerms ? invoice.paymentTermsLabel : null,
   );
 
   // Draft/Final invoice-PDF stage. Default: DRAFT while it's still the
@@ -2004,19 +2012,21 @@ export default function InvoiceDetailPage() {
               />
             )}
             {!folded && canSendReminder({ status, balanceDue }) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<Send className="h-3.5 w-3.5" />}
-                onClick={handleReminder}
-                loading={sendInvoiceReminder.isPending}
-              >
-                Send reminder
-              </Button>
+              <OtherAction folded={!facts.late} open={showOther}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<Send className="h-3.5 w-3.5" />}
+                  onClick={handleReminder}
+                  loading={sendInvoiceReminder.isPending}
+                >
+                  Send reminder
+                </Button>
+              </OtherAction>
             )}
 
             {/* B1372 K4.1: a preview of the printed / downloaded / emailed version; the invoice's own stage is the server's */}
-            <OtherAction folded={folded} open={showOther}>
+            <OtherAction folded open={showOther}>
               <InvoicePreviewToggle
                 stage={defaultPdfVariant}
                 preview={pdfVariant}
@@ -2036,7 +2046,7 @@ export default function InvoiceDetailPage() {
             )}
 
             {/* IF-6a: packing slip (to pack) from THIS invoice's own lines; hidden without ORDERS/DISPATCH */}
-            <OtherAction folded={folded} open={showOther}>
+            <OtherAction folded open={showOther}>
               <PackingSlipButton invoiceId={invoice.id} />
             </OtherAction>
 
@@ -2056,15 +2066,17 @@ export default function InvoiceDetailPage() {
               counts DRAFT and VOID rows too. Gating on amountPaid (a CONFIRMED
               sum) would offer a button the server always rejects. */}
             {!folded && showRevert && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<RotateCcw className="h-4 w-4" />}
-                onClick={() => setIsRevertToDraftOpen(true)}
-                loading={revertToDraft.isPending}
-              >
-                Revert to draft
-              </Button>
+              <OtherAction folded open={showOther}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<RotateCcw className="h-4 w-4" />}
+                  onClick={() => setIsRevertToDraftOpen(true)}
+                  loading={revertToDraft.isPending}
+                >
+                  Revert to draft
+                </Button>
+              </OtherAction>
             )}
 
             {/* Unvoid — VOID invoices */}
@@ -2115,7 +2127,7 @@ export default function InvoiceDetailPage() {
             )}
 
             {/* B1660 PR-3c: credit against this invoice */}
-            <OtherAction folded={folded} open={showOther}>
+            <OtherAction folded open={showOther}>
               <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
             </OtherAction>
 
@@ -2220,14 +2232,10 @@ export default function InvoiceDetailPage() {
                       },
                     ]
                   : []),
-                ...(folded
-                  ? [
-                      {
-                        label: showOther ? HIDE_OTHER_ACTIONS : SHOW_OTHER_ACTIONS,
-                        onSelect: () => setShowOther((v) => !v),
-                      },
-                    ]
-                  : []),
+                {
+                  label: showOther ? HIDE_OTHER_ACTIONS : SHOW_OTHER_ACTIONS,
+                  onSelect: () => setShowOther((v) => !v),
+                },
               ]}
             />
           </div>
@@ -2291,18 +2299,18 @@ export default function InvoiceDetailPage() {
 
             {/* Invoice letterhead */}
             <div className="mb-6 flex items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <p className="font-display text-2xl text-navy">Invoice</p>
                 <p className="mt-1 font-mono text-xs text-navy/70">
                   {invoice.invoiceNumber} ·{" "}
                   {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
                 </p>
               </div>
-              <div className="flex flex-col items-end gap-2">
+              <div className="flex shrink-0 flex-col items-end gap-2 pr-14">
                 <TenantLogo
                   className="h-8 w-8"
                   showName
-                  nameClassName="text-base font-semibold text-navy"
+                  nameClassName="whitespace-nowrap text-base font-semibold text-navy"
                 />
                 {balanceDue > 0 && (
                   <div className="text-right">
