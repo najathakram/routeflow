@@ -247,7 +247,7 @@ import * as flags from "./offline/review-flags";
 import { resolveLineUnits } from "../products/line-units";
 import * as unitLines from "./unit-line-build";
 import * as unitEdit from "./unit-line-edit";
-import { buyerRememberedPrices, customerPricing } from "./units-prices-v2";
+import { buyerRememberedPrices, customerPricing, stickyFor } from "./units-prices-v2";
 import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
@@ -1019,7 +1019,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // is honored verbatim, so they can still sell at list for one order.
         const rememberedForLine =
           user.role === UserRole.CUSTOMER || overridePrice == null
-            ? (priceHistory[item.productId]?.stickyPrice ?? null)
+            ? stickyFor(priceHistory[item.productId], product.unitsPerBox)
             : null;
         const resolved = this.resolveBuyerLinePrice(
           product,
@@ -2403,7 +2403,7 @@ export class OrdersService implements OnApplicationBootstrap {
               buyerPromos,
               qtyPieces,
               qtyUnits,
-              stickyPrice: buyerPriceHistory[item.productId]?.stickyPrice ?? null,
+              stickyPrice: stickyFor(buyerPriceHistory[item.productId], product.unitsPerBox),
               denomination: { boxes, pieces, unitsPerBox: upb },
             });
             const made = await tx.orderItem.create({
@@ -4195,7 +4195,7 @@ export class OrdersService implements OnApplicationBootstrap {
               buyerPromos,
               qtyPieces,
               qtyUnits,
-              priceHistory[product.id]?.stickyPrice ?? null,
+              stickyFor(priceHistory[product.id], product.unitsPerBox),
               // REG-B109: the exact denomination this line bills with below.
               { boxes: split.boxes, pieces: split.pieces, unitsPerBox: upb },
               crPc.layer(product),

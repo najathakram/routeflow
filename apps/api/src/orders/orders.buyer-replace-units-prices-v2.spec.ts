@@ -329,4 +329,34 @@ describe("S19: a BUYER replace-all prices a pack line from the customer layer (p
     await replace();
     expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD" });
   });
+
+  it("W-1871: a $15 remembered at pack 6 does not price a pack-12 line (books tier $12 STANDARD, not $15 MANUAL)", async () => {
+    v2On = false;
+    jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: "2026-11-01",
+        lastUnitsPerBox: 6,
+      },
+    });
+    await replace();
+    expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD" });
+  });
+
+  it("W-1871 same-pack pin: a $15 remembered at the SAME pack 12 still books $15 MANUAL", async () => {
+    v2On = false;
+    jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: "2026-11-01",
+        lastUnitsPerBox: 12,
+      },
+    });
+    await replace();
+    expect(created()[0]).toMatchObject({ unitPrice: 15, priceType: "MANUAL" });
+  });
 });

@@ -5,6 +5,7 @@ import {
   customerTierFor,
   effectiveBuyerPrice,
   getTierPrice,
+  packsConflict,
   resolveUnitDefault,
   roundMoney,
   type CustomerLayerPrice,
@@ -260,6 +261,23 @@ export interface CustomerPricing {
 }
 
 /**
+ * W-1871: the remembered sticky price a line may book, or null when the remembered row was sold at a DIFFERENT pack than the
+ * product has now (both packs known; a null or unknown row pack is today's behaviour). Every order reader goes through this.
+ */
+export function stickyFor(
+  hist: { stickyPrice?: number | null; lastUnitsPerBox?: number | null } | undefined,
+  productUnitsPerBox: unknown,
+): number | null {
+  const pack =
+    productUnitsPerBox === undefined
+      ? undefined
+      : productUnitsPerBox === null
+        ? null
+        : Number(productUnitsPerBox);
+  return packsConflict(hist?.lastUnitsPerBox, pack) ? null : (hist?.stickyPrice ?? null);
+}
+
+/**
  * R-1126 (B1246): the price a buyer is shown and charged on a self-serve screen (catalog, dashboard tiles, cart check).
  * The customer-layer price when there is one, else `effectiveBuyerPrice` over the tier price, the list price and the
  * remembered sticky upsell (`history[product.id].stickyPrice`, from `OrdersService.getCustomerPriceHistory`). The ONE
@@ -267,16 +285,19 @@ export interface CustomerPricing {
  */
 export function buyerShownPrice(
   layer: { price: number } | null | undefined,
-  product: { id: string; pricePerUnit?: unknown },
+  product: { id: string; pricePerUnit?: unknown; unitsPerBox?: unknown },
   tier: number,
-  history: Record<string, { stickyPrice?: number | null } | undefined>,
+  history: Record<
+    string,
+    { stickyPrice?: number | null; lastUnitsPerBox?: number | null } | undefined
+  >,
 ): number {
   return (
     layer?.price ??
     effectiveBuyerPrice(
       getTierPrice(product, tier),
       Number(product.pricePerUnit),
-      history[product.id]?.stickyPrice ?? null,
+      stickyFor(history[product.id], product.unitsPerBox),
     )
   );
 }
