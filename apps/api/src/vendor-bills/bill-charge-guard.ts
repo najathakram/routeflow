@@ -53,21 +53,38 @@ export async function assertBillCoversCharges(
   }
 }
 
-/** Ids among `billIds` that ANY charge row references, live or voided (the FK is RESTRICT, so such a bill can never be deleted). */
+/**
+ * Per bill id among `billIds` that ANY charge row references (live or voided; the FK is RESTRICT, so such a bill can never be
+ * deleted): true when at least one of its charges is still live.
+ */
 export async function billsWithChargeRows(
   tx: Tx,
   tenantId: string,
   billIds: string[],
-): Promise<Set<string>> {
+): Promise<Map<string, boolean>> {
   const rows = await tx.purchaseOrderCharge.findMany({
     where: { tenantId, vendorBillId: { in: billIds } },
-    select: { vendorBillId: true },
+    select: {
+      vendorBillId: true,
+      voidedAt: true,
+      reversesChargeId: true,
+      reversedBy: { select: { id: true } },
+    },
   });
-  return new Set(rows.flatMap((r) => (r.vendorBillId ? [r.vendorBillId] : [])));
+  const out = new Map<string, boolean>();
+  for (const r of rows) {
+    if (!r.vendorBillId) continue;
+    const live = !r.voidedAt && !r.reversesChargeId && !r.reversedBy;
+    out.set(r.vendorBillId, (out.get(r.vendorBillId) ?? false) || live);
+  }
+  return out;
 }
 
-export const BILL_HAS_PO_CHARGES_MESSAGE =
-  "This bill backs purchase order charges and cannot be deleted. It can be voided once those charges are voided.";
+/** The delete refusal copy: void advice only while a charge is live; otherwise the bill is kept for the record. */
+export const billHasPoChargesMessage = (live: boolean): string =>
+  live
+    ? "This bill backs purchase order charges and cannot be deleted. It can be voided once those charges are voided."
+    : "This bill backs purchase order charges and is kept for the record, so it cannot be deleted.";
 
 /** A single delete is a coded 409 when any charge row references the bill. */
 export async function assertBillHasNoChargeRows(
@@ -75,10 +92,11 @@ export async function assertBillHasNoChargeRows(
   tenantId: string,
   billId: string,
 ): Promise<void> {
-  if ((await billsWithChargeRows(tx, tenantId, [billId])).size > 0) {
+  const found = await billsWithChargeRows(tx, tenantId, [billId]);
+  if (found.has(billId)) {
     throw new ConflictException({
       code: API_ERROR_CODES.BILL_HAS_PO_CHARGES,
-      message: BILL_HAS_PO_CHARGES_MESSAGE,
+      message: billHasPoChargesMessage(found.get(billId) === true),
     });
   }
 }

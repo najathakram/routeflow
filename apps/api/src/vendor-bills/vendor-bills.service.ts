@@ -13,7 +13,7 @@ import {
 } from "@nestjs/common";
 import { lockBillRows, lockSupplierCredits } from "./bill-locks";
 import {
-  BILL_HAS_PO_CHARGES_MESSAGE,
+  billHasPoChargesMessage,
   assertBillCoversCharges,
   assertBillHasNoChargeRows,
   assertBillHasNoLiveCharges,
@@ -3787,13 +3787,13 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
             this.prisma.getTenantId() as string,
             byStatus.map((b) => b.id),
           )
-        : new Set<string>();
+        : new Map<string, boolean>();
       const deletable = byStatus.filter((b) => {
         if (charged.has(b.id)) {
           skipped.push({
             id: b.id,
             billNumber: b.billNumber,
-            reason: BILL_HAS_PO_CHARGES_MESSAGE,
+            reason: billHasPoChargesMessage(charged.get(b.id) === true),
             code: API_ERROR_CODES.BILL_HAS_PO_CHARGES,
           });
           return false;
