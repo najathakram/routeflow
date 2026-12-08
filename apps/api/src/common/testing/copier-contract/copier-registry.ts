@@ -308,6 +308,26 @@ export const COPIERS: Copier[] = [
       notes: "unverified",
     },
   },
+  {
+    // IF-1S.R PR 3: the recurring run's sale. The template's lines become the DRAFT order's lines through createSale -> create():
+    // a catalog line is `{ productId, qty[, boxes, pieces] }` and carries NO unitPrice (decideTierOverride would run first), its
+    // agreed price and live pack ride `options.sourceLines` (orders/source-line.ts, one literal with every key, G5); a custom
+    // charge is an unlisted line (`name`, `unitPrice`). The same split recurringLineSplit gives today's run.
+    id: "C18",
+    file: "recurring-invoices/recurring-sale.ts",
+    fn: "saleDraft",
+    target: "OrderItem",
+    anchor: { via: "prop", name: "items" },
+    carried: "productId qty name", // unitPrice: a catalog line's is the source line's (viaOptions); an unlisted line's own is the same figure
+    viaOptions: "unitsPerBox unitPrice priceType originalPrice overrideReason overriddenBy",
+    rederived:
+      // boxes pieces: recurringLineSplit's split rides a spread (`...recurringLineSplit(...)`), which this checker cannot see
+      "boxes pieces subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion position backorderedPieces authorChannel",
+    components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
+    na: "deliveredQty invoicedQty status notes",
+    reset: R510_STAMP, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
+    gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, unitLabel: "unfiled" },
+  },
   { id: "C9a", fn: "mergeAllPendingForCustomerImpl", ...MERGE },
   { id: "C9b", fn: "forceConsolidateCustomerImpl", ...MERGE },
   {

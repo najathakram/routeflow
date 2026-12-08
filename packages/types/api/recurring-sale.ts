@@ -7,28 +7,42 @@
 // and `recurring-sale.spec.ts` pins it equal to RECURRING_SALE_REASON_VALUES. Convention: one const + derived type (L-072).
 
 /**
- * Why a template with a product line cannot be run as a sale yet. THE ORDER IS THE RULE (rule 2): the first one that
- * applies is the one named. A template with no product line has no shape at all (null), so it has no code.
- *  - LINE_DISCOUNT   a product line carries a line discount; an order line has none to carry.
- *  - DEPOSIT         the customer (or the business default) takes a deposit; today's template invoice carries none.
- *  - PARTIAL_BOX     a product line's quantity is not a whole number of pieces of the live pack.
- *  - OWN_TAX_RATE    a product line's tax rate is not the rate an order would stamp (the business rate; 0 if exempt).
- *  - CUSTOM_WORDING  a product line's text is not the description an order line prints for that product.
- *  - AUTO_SEND_OFF   the template does not auto-send; a sale is sent when it is finalized.
+ * Why a template with a product line cannot be run as a sale yet. THE ORDER IS THE RULE (decision 2026-12-07, rule 2; PR 3
+ * added the five rows PR 1 left out): the first one that applies is the one named. A template with no product line has no
+ * shape at all (null), so it has no code.
+ *  - AUTO_SEND_OFF       the template does not auto-send; a waiting draft is restated at finish (check 8).
+ *  - NSF_LINE            the template carries the NSF fee line (never taxed, never a product).
+ *  - REGULATED_PRODUCT   a product line is in a tracked (regulated) category.
+ *  - ARCHIVED_PRODUCT    a product line is archived; billing never pauses, so it stays on today's path.
+ *  - LINE_DISCOUNT       a product line carries a line discount; an order line has none to carry.
+ *  - OWN_TAX_RATE        a product line's tax rate is not the rate an order would stamp (the business rate; 0 if exempt).
+ *  - CUSTOM_WORDING      a product line's text is not the description an order line prints for that product.
+ *  - UNIT_LINE           a line carries a selling unit; a unit-aware line has no source line.
+ *  - DUPLICATE_PRODUCT   one product sits on two lines; a source line is per product.
+ *  - PARTIAL_BOX         a product line's quantity is not a whole number of pieces of the live pack.
+ *  - DEPOSIT             the customer (or the business default) takes a deposit (the record's DEPOSIT_DEFAULT).
  */
 export const RECURRING_SALE_REASON_VALUES = [
+  "AUTO_SEND_OFF",
+  "NSF_LINE",
+  "REGULATED_PRODUCT",
+  "ARCHIVED_PRODUCT",
   "LINE_DISCOUNT",
-  "DEPOSIT",
-  "PARTIAL_BOX",
   "OWN_TAX_RATE",
   "CUSTOM_WORDING",
-  "AUTO_SEND_OFF",
+  "UNIT_LINE",
+  "DUPLICATE_PRODUCT",
+  "PARTIAL_BOX",
+  "DEPOSIT",
 ] as const;
 export type RecurringSaleReasonCode = (typeof RECURRING_SALE_REASON_VALUES)[number];
 
 /**
- * The four keys a recurring sale run is recorded under. PR 1 only names them (nothing writes or reads them yet, dark);
- * the run PR that writes them says what each one means in its own comment: credit, restricted line, failed, draft kept.
+ * The four keys a recurring sale run is recorded under in `lastError` (a stable key, never raw text, #1965). PR 3 writes them:
+ *  - RECURRING_SALE_CREDIT      finalize was refused for credit at the promote; the draft is kept, the cycle is spent.
+ *  - RECURRING_SALE_RESTRICTED  finalize was refused for a restriction (SELLING_RESTRICTED or 409 RESTRICTION_WARNING).
+ *  - RECURRING_SALE_FAILED      finalize was refused for any other reason; the draft is kept.
+ *  - RECURRING_SALE_DRAFT_KEPT  the order was saved but the invoice step failed; the cycle is spent.
  */
 export const RECURRING_SALE_RUN_KEY_VALUES = [
   "RECURRING_SALE_CREDIT",

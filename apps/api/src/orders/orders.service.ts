@@ -1484,6 +1484,8 @@ export class OrdersService implements OnApplicationBootstrap {
         dueDate: dto.dueDate,
         terms: dto.terms,
         paymentTermsLabel: dto.paymentTermsLabel,
+        invoiceNotes: sale.invoiceNotes,
+        plainTerms: sale.plainTerms,
       }),
     );
 
@@ -1623,7 +1625,7 @@ export class OrdersService implements OnApplicationBootstrap {
         const allowOversell = await resolveOversellAllowed(this.oversellReader, {
           tenantId: (user.tenantId ?? this.prisma.getTenantId()) as string,
           role: user.role,
-          source: "promotion",
+          source: opts.oversellSource ?? "promotion",
           customerId: order.customerId,
         });
         return this.stockTx(

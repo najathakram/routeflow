@@ -24,6 +24,7 @@ import { RecurringInvoicesService } from "./recurring-invoices.service";
 import {
   RECURRING_SALE_REASONS,
   recurringSaleShape,
+  runRecurringSale,
   type RecurringSaleContext,
   type RecurringSaleTemplate,
   type SaleProductFacts,
@@ -125,6 +126,20 @@ describe("the template read of a recurring invoice carries its sale shape", () =
   });
 });
 
+describe("runRecurringSale never bills a stock-taking template without the order engine", () => {
+  it("throws before any write (the caller gives the cycle back), and a template that cannot be carried still returns null", async () => {
+    const { prisma, featureConfig } = await build("on");
+    const deps = { prisma: prisma as any, featureConfig, logger: { warn: jest.fn() } as any };
+    await expect(runRecurringSale(deps, template([line(1)]), new Date(0))).rejects.toThrow(
+      "no order engine",
+    );
+    expect(prisma.order.create).not.toHaveBeenCalled();
+    await expect(
+      runRecurringSale(deps, template([line(1, { discount: 1 })]), new Date(0)),
+    ).resolves.toBeNull();
+  });
+});
+
 describe("the batched context: one read per kind, the customer's own deposit rule", () => {
   it("reads customers, products and settings once for any number of templates, and folds each customer's deposit", async () => {
     const { service, prisma } = await build("on");
@@ -195,67 +210,114 @@ describe("recurringSaleShape: the reasons, in rule 2 order", () => {
     ...over,
   });
   const clean = () => [line(1), line(2)];
+  const NSF = line(3, {
+    productId: null,
+    description: "NSF fee — returned check #1042",
+    taxRate: 0,
+  });
+  const withA = (a: SaleProductFacts) =>
+    new Map<string, SaleProductFacts>([
+      ["pA", a],
+      ["pB", named("pB")],
+    ]);
 
   it("a template that can be carried takes stock, with no reason", () => {
     expect(recurringSaleShape(tpl(clean()), ctx())).toEqual({ takesStock: true, reasonCode: null });
   });
 
   // each case breaks ONLY its own reason; the line it names is 1-based, in the template's own order
-  const BREAK: Record<
-    (typeof RECURRING_SALE_REASON_VALUES)[number],
-    () => [RecurringSaleTemplate, RecurringSaleContext]
-  > = {
+  const regulated = { ...named("pA"), trackedCategoryId: "tc1" };
+  const archived = { ...named("pA"), isActive: false };
+  const BREAK: Record<string, () => [RecurringSaleTemplate, RecurringSaleContext]> = {
+    AUTO_SEND_OFF: () => [tpl(clean(), { autoSend: false }), ctx()],
+    NSF_LINE: () => [tpl([...clean(), NSF]), ctx()],
+    REGULATED_PRODUCT: () => [tpl(clean()), ctx({ products: withA(regulated) })],
+    ARCHIVED_PRODUCT: () => [tpl(clean()), ctx({ products: withA(archived) })],
     LINE_DISCOUNT: () => [tpl([line(1), line(2, { discount: 1 })]), ctx()],
-    DEPOSIT: () => [tpl(clean()), ctx({ depositPercent: 25 })],
-    PARTIAL_BOX: () => [tpl([line(1, { qty: 1.3 }), line(2)]), ctx()], // 1.3 of a 12-pack is not whole pieces
     OWN_TAX_RATE: () => [tpl([line(1), line(2, { taxRate: 0.05 })]), ctx()],
     CUSTOM_WORDING: () => [tpl([line(1, { description: "Acme crate, weekly" }), line(2)]), ctx()],
-    AUTO_SEND_OFF: () => [tpl(clean(), { autoSend: false }), ctx()],
+    UNIT_LINE: () => [tpl([line(1), line(2, { unitLabel: "each" })]), ctx()],
+    DUPLICATE_PRODUCT: () => [
+      tpl([line(1), line(2), line(3, { productId: "pA", description: "Acme crate" })]),
+      ctx(),
+    ],
+    PARTIAL_BOX: () => [tpl([line(1, { qty: 1.3 }), line(2)]), ctx()], // 1.3 of a 12-pack is not whole pieces
+    DEPOSIT: () => [tpl(clean()), ctx({ depositPercent: 25 })],
   };
   const EXPECTED = {
+    AUTO_SEND_OFF: {},
+    NSF_LINE: { line: 3 },
+    REGULATED_PRODUCT: { line: 1, productId: "pA" },
+    ARCHIVED_PRODUCT: { line: 1, productId: "pA" },
     LINE_DISCOUNT: { line: 2 },
-    DEPOSIT: {},
-    PARTIAL_BOX: { line: 1, productId: "pA" },
     OWN_TAX_RATE: { line: 2 },
     CUSTOM_WORDING: { line: 1, productId: "pA" },
-    AUTO_SEND_OFF: {},
+    UNIT_LINE: { line: 2 },
+    DUPLICATE_PRODUCT: { line: 3, productId: "pA" },
+    PARTIAL_BOX: { line: 1, productId: "pA" },
+    DEPOSIT: {},
   };
+  // the record's evaluation order (rule 2): a, b, c, d, e, f, g; the first failing row is the reason
+  const RULED_ORDER = [
+    "AUTO_SEND_OFF",
+    "NSF_LINE",
+    "REGULATED_PRODUCT",
+    "ARCHIVED_PRODUCT",
+    "LINE_DISCOUNT",
+    "OWN_TAX_RATE",
+    "CUSTOM_WORDING",
+    "UNIT_LINE",
+    "DUPLICATE_PRODUCT",
+    "PARTIAL_BOX",
+    "DEPOSIT",
+  ];
 
-  it.each(RECURRING_SALE_REASON_VALUES)(
+  it("the shared list and the api list are the ruled order", () => {
+    expect([...RECURRING_SALE_REASON_VALUES]).toEqual(RULED_ORDER);
+    expect([...RECURRING_SALE_REASONS]).toEqual(RULED_ORDER);
+  });
+
+  it.each(RULED_ORDER)(
     "%s names itself (and its line) when it is the only thing in the way",
     (code) => {
       const [ri, c] = BREAK[code]();
       expect(recurringSaleShape(ri, c)).toEqual({
         takesStock: false,
         reasonCode: code,
-        ...EXPECTED[code],
+        ...EXPECTED[code as keyof typeof EXPECTED],
       });
     },
   );
 
   it("with every reason present the first rule wins; removing them one at a time walks down the order", () => {
-    const codes = [...RECURRING_SALE_REASONS];
-    for (let k = 0; k < codes.length; k++) {
-      let ri = tpl(clean(), { autoSend: true });
+    for (let k = 0; k < RULED_ORDER.length; k++) {
+      // the reasons from k onward are all present on one template: each BREAK case's own change, layered
+      const items: any[] = [line(1), line(2), line(3, { productId: null, description: "Setup" })];
       let c = ctx();
-      // the reasons from k onward are all present on one template
-      const items: any[] = clean();
-      for (const code of codes.slice(k)) {
+      let autoSend = true;
+      for (const code of RULED_ORDER.slice(k)) {
+        if (code === "AUTO_SEND_OFF") autoSend = false;
+        if (code === "NSF_LINE") items[2] = { ...NSF };
+        if (code === "REGULATED_PRODUCT")
+          c = { ...c, products: new Map(c.products).set("pA", regulated) };
+        if (code === "ARCHIVED_PRODUCT")
+          // pB, so it layers on the regulated pA
+          c = {
+            ...c,
+            products: new Map(c.products).set("pB", { ...named("pB"), isActive: false }),
+          };
         if (code === "LINE_DISCOUNT") items[1] = { ...items[1], discount: 1 };
-        if (code === "PARTIAL_BOX") items[0] = { ...items[0], qty: 1.3 };
         if (code === "OWN_TAX_RATE") items[1] = { ...items[1], taxRate: 0.05 };
         if (code === "CUSTOM_WORDING")
           items[0] = { ...items[0], description: "Acme crate, weekly" };
-        if (code === "DEPOSIT") c = ctx({ depositPercent: 25 });
-        if (code === "AUTO_SEND_OFF") ri = tpl(items, { autoSend: false });
+        if (code === "UNIT_LINE") items[1] = { ...items[1], unitLabel: "each" };
+        if (code === "DUPLICATE_PRODUCT")
+          items.push(line(4, { productId: "pA", description: "Acme crate" }));
+        if (code === "PARTIAL_BOX") items[0] = { ...items[0], qty: 1.3 };
+        if (code === "DEPOSIT") c = { ...c, depositPercent: 25 };
       }
-      ri = tpl(items, { autoSend: ri.autoSend });
-      expect(recurringSaleShape(ri, c)?.reasonCode).toBe(codes[k]);
+      expect(recurringSaleShape(tpl(items, { autoSend }), c)?.reasonCode).toBe(RULED_ORDER[k]);
     }
-  });
-
-  it("the api list is the shared list, in the same order (the api never value-imports the package)", () => {
-    expect([...RECURRING_SALE_REASONS]).toEqual([...RECURRING_SALE_REASON_VALUES]);
   });
 
   it("no product line: no shape, even with a discount or a deposit on the template", () => {
@@ -264,9 +326,23 @@ describe("recurringSaleShape: the reasons, in rule 2 order", () => {
     expect(recurringSaleShape(tpl([]), ctx())).toBeNull();
   });
 
-  it("only product lines are judged: a custom charge with a discount stays an invoice-only line", () => {
-    const custom = line(2, { productId: null, description: "Delivery", discount: 3, taxRate: 0.5 });
-    expect(recurringSaleShape(tpl([line(1), custom]), ctx())).toEqual({
+  it("rule 2c holds on every line: a custom line with its own tax rate or a discount runs today's path", () => {
+    const custom = (over: Record<string, unknown>) =>
+      line(2, { productId: null, description: "Delivery charge", ...over });
+    // a 0% delivery line on an 8.25% tenant: the sale would bill it at the tenant rate
+    expect(recurringSaleShape(tpl([line(1), custom({ taxRate: 0 })]), ctx())).toEqual({
+      takesStock: false,
+      reasonCode: "OWN_TAX_RATE",
+      line: 2,
+    });
+    // a discounted custom line: the sale would drop the discount
+    expect(recurringSaleShape(tpl([line(1), custom({ discount: 2 })]), ctx())).toEqual({
+      takesStock: false,
+      reasonCode: "LINE_DISCOUNT",
+      line: 2,
+    });
+    // the wording is judged on product lines only: a custom line at the tenant rate with no discount is carried
+    expect(recurringSaleShape(tpl([line(1), custom({})]), ctx())).toEqual({
       takesStock: true,
       reasonCode: null,
     });
