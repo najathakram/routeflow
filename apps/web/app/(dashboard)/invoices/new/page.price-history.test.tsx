@@ -318,7 +318,10 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
       await user.click(await screen.findByText(`Item ${i}`));
     }
     await new Promise((r) => setTimeout(r, 100));
-    const prefetches = mockGet.mock.calls.filter(([u]) => /\/price-history$/.test(u as string));
+    const prefetches = mockGet.mock.calls.filter(([u]) =>
+      /^\/customers\/.+\/price-history$/.test(u as string),
+    );
+    // (the one customer-memory read, /orders/price-history, is the start rule's, not a prefetch)
     // observed value is reported in the PR body; the rule is the existing budget (5)
     expect(prefetches.length).toBeLessThanOrEqual(5);
   });
