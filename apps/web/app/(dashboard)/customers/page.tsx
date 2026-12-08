@@ -1369,6 +1369,9 @@ export default function CustomersPage() {
               className="border-0 rounded-none overflow-x-auto"
               data={visibleCustomers}
               columns={columns}
+              // F023: the server sorts; without these the th click also client-sorts the page and the two disagree
+              sorting={sortBy ? [{ id: sortBy, desc: sortDir === "desc" }] : []}
+              manualSorting
               onRowClick={(row) => {
                 if (selectMode) toggleSelect(row.original.id);
                 else router.push(`/customers/${row.original.id}`);
