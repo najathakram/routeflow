@@ -1903,6 +1903,8 @@ export default function InvoiceDetailPage() {
               href: `/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`,
             }
           : null;
+  // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
+  const showRevert = canRecordPayment && status !== "PARTIAL" && payments.length === 0;
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
@@ -2053,19 +2055,17 @@ export default function InvoiceDetailPage() {
               revertInvoiceToDraft refuses on `invoicePayment.count > 0`, which
               counts DRAFT and VOID rows too. Gating on amountPaid (a CONFIRMED
               sum) would offer a button the server always rejects. */}
-            {!folded &&
-              (status === "SENT" || status === "VIEWED" || status === "OVERDUE") &&
-              payments.length === 0 && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leftIcon={<RotateCcw className="h-4 w-4" />}
-                  onClick={() => setIsRevertToDraftOpen(true)}
-                  loading={revertToDraft.isPending}
-                >
-                  Revert to draft
-                </Button>
-              )}
+            {!folded && showRevert && (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<RotateCcw className="h-4 w-4" />}
+                onClick={() => setIsRevertToDraftOpen(true)}
+                loading={revertToDraft.isPending}
+              >
+                Revert to draft
+              </Button>
+            )}
 
             {/* Unvoid — VOID invoices */}
             {!folded && status === "VOID" && (
@@ -2143,9 +2143,7 @@ export default function InvoiceDetailPage() {
                   ? foldedBarItems({
                       edit: barEdit,
                       canReminder: canSendReminder({ status, balanceDue }),
-                      showRevert:
-                        (status === "SENT" || status === "VIEWED" || status === "OVERDUE") &&
-                        payments.length === 0,
+                      showRevert,
                       showUnvoid: status === "VOID",
                       showAdjust,
                       busy: {

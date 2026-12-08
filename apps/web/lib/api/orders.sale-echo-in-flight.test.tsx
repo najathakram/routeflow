@@ -125,6 +125,28 @@ describe("a slow sale and its own order echo (V2)", () => {
     expect(titles()).toEqual(["New order placed"]);
   });
 
+  it("another order's echo waits at most 15 s from when it was held, whatever other sales are in flight", async () => {
+    // sale A replies at 14 s; sale B starts at 10 s and never answers: B alone must not keep A's neighbour waiting
+    post
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ data: { id: "i-1", orderId: "o-1" } }), 14000),
+          ),
+      )
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    const sale = mount();
+    await startSale(sale); // A at t=0
+    await tick(1000);
+    emit("order.created", echo("o-2", "SO-2")); // held at t=1 s
+    await tick(9000);
+    await startSale(sale); // B at t=10 s, hangs
+    await tick(5900); // t=15.9 s: A has replied (14 s); B's own cap is not until 25 s
+    expect(titles()).toEqual([]);
+    await tick(200); // t>16 s: 15 s after it was held
+    expect(titles()).toEqual(["New order placed"]);
+  });
+
   it("with no sale in flight an order echo still toasts after the short grace", async () => {
     mount();
     emit("order.created", echo("o-3", "SO-3"));

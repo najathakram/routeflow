@@ -39,6 +39,8 @@ interface HeldEcho {
   orderId?: string | null;
   orderNumber?: string | null;
   show: () => void;
+  /** Its own deadline: set when it is held, so no other sale can make it wait past SALE_ECHO_CAP_MS. */
+  timer?: ReturnType<typeof setTimeout>;
 }
 interface SaleInFlight {
   timer: ReturnType<typeof setTimeout>;
@@ -46,20 +48,19 @@ interface SaleInFlight {
 const sales = new Set<SaleInFlight>();
 let held: HeldEcho[] = [];
 
+function release(h: HeldEcho) {
+  clearTimeout(h.timer);
+  held = held.filter((x) => x !== h);
+  h.show();
+}
 function releaseHeld() {
-  const out = held;
-  held = [];
-  out.forEach((h) => h.show());
+  [...held].forEach(release);
 }
 
 /** Call before POST /orders/sell; hand the result to `endSaleInFlight`. */
 export function beginSaleInFlight(): SaleInFlight {
-  const sale: SaleInFlight = {
-    timer: setTimeout(() => {
-      sales.delete(sale);
-      if (sales.size === 0) releaseHeld();
-    }, SALE_ECHO_CAP_MS),
-  };
+  // A sale that never answers stops holding after the cap (its echoes have their own deadlines).
+  const sale: SaleInFlight = { timer: setTimeout(() => sales.delete(sale), SALE_ECHO_CAP_MS) };
   sales.add(sale);
   return sale;
 }
@@ -70,7 +71,12 @@ export function endSaleInFlight(sale: SaleInFlight, reply?: { orderId?: string |
   sales.delete(sale);
   if (reply?.orderId) {
     mineIds.add(reply.orderId);
-    held = held.filter((h) => h.orderId !== reply.orderId);
+    held
+      .filter((h) => h.orderId === reply.orderId)
+      .forEach((h) => {
+        clearTimeout(h.timer);
+        held = held.filter((x) => x !== h);
+      });
   }
   if (sales.size === 0) releaseHeld();
 }
@@ -78,6 +84,8 @@ export function endSaleInFlight(sale: SaleInFlight, reply?: { orderId?: string |
 /** True when the echo was held (a sale is in flight); the caller then shows nothing now. */
 export function holdOrderEcho(echo: HeldEcho): boolean {
   if (sales.size === 0) return false;
-  held.push(echo);
+  const h: HeldEcho = { ...echo };
+  h.timer = setTimeout(() => release(h), SALE_ECHO_CAP_MS);
+  held.push(h);
   return true;
 }
