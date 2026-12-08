@@ -37,7 +37,7 @@
 - `apps/web/components/GoogleMapsGate.tsx`: `MapsApiGate({…})`, `MapErrorBoundary`
 - `apps/web/components/GroupAsVariantsModal.tsx`: `GroupAsVariantsModal({…})`
 - `apps/web/components/HandOverStamp.tsx`: `HandOverStamp({…})`
-- `apps/web/components/InlineCreateProductModal.tsx`: `type FormDraft`, `NEW_ITEM_PRICE_CHECK`, `InlineCreateProductModal({…})`
+- `apps/web/components/InlineCreateProductModal.tsx`: `type FormDraft`, `NEW_ITEM_PRICE_CHECK`, `SELL_PRICE_LABEL`, `InlineCreateProductModal({…})`
 - `apps/web/components/InlineCreateSupplierModal.tsx`: `InlineCreateSupplierModal({…})`
 - `apps/web/components/InvoiceAccountRows.tsx`: `InvoiceAccountRows({…})`
 - `apps/web/components/InvoiceDisplayRows.tsx`: `type InvoiceDisplayComponents`, `displayQtyText(qty, unitLabel)`, `InvoiceDisplayRows({…})`
@@ -59,13 +59,15 @@
 - `apps/web/components/PackSizeUnknownModal.tsx`: `LOOSE_PIECES_CONSEQUENCE`, `PackSizeUnknownModal({…})`
 - `apps/web/components/PackingSlipButton.tsx`: `PackingSlipButton({…})`
 - `apps/web/components/PaymentDueBanner.tsx`: `PaymentDueBanner({…})`
+- `apps/web/components/PaymentMethodPicker.tsx`: `checkFieldsOf(check)`, `PaymentMethodPicker({…})`
+- `apps/web/components/PaymentPlanSection.tsx`: `NO_HAND_SPLIT_COPY`, `usePaymentPlanForm({…})`, `type PaymentPlanForm`, `planBlocked(form)`, `shownPlan(form)`, `handlePlanSaveError(form, err, toast)`, `PaymentPlanSection({…})`
 - `apps/web/components/PaymentPlanTable.tsx`: `interface PaymentPlanTableProps`, `PaymentPlanTable({…})`
 - `apps/web/components/PaymentStatusCheck.tsx`: `PaymentStatusCheck({…})`
 - `apps/web/components/PaymentTermsSelect.tsx`: `interface PaymentTermsSelectProps`, `PaymentTermsSelect({…})`
 - `apps/web/components/PdfPreview.tsx`: `PDF_PREVIEW_UNAVAILABLE`, `PDF_PREVIEW_MAX_PAGES`, `interface PdfPreviewProps`, `PdfPreview({…})`
 - `apps/web/components/PlanGateNotice.tsx`: `PlanGateNotice()`
 - `apps/web/components/PortalSwitchLink.tsx`: `interface PortalSwitchLinkProps`, `PortalSwitchLink`
-- `apps/web/components/PriceHistory.tsx`: `sameUnit(a, b)`, `canUseHistoryPrice(row, unitHint, packHint, unitCount)`, `PriceHistoryButton({…})`, `PriceChips({…})`
+- `apps/web/components/PriceHistory.tsx`: `sameUnit(a, b)`, `canUseHistoryPrice(row, unitHint, packHint, unitCount)`, `lineHistoryHints(line)`, `PriceHistoryButton({…})`, `PriceChips({…})`
 - `apps/web/components/PriceLayerNotice.tsx`: `PRICE_LAYER_PENDING_COPY`, `PRICE_LAYER_FAILED_COPY`, `PRICE_LAYER_TOO_MANY_COPY`, `{pricesUnconfirmed} from @routeflow/pricing`, `PriceLayerNotice({…})`
 - `apps/web/components/ProductCreateModal.tsx`: `ProductCreateModal({…})`
 - `apps/web/components/ProductSearchList.tsx`: `type ProductNavRow`, `interface ProductSearchNav`, `productSearchNavRows(products, expandedParentId, autoExpandedIds, withCreate)`, `interface ProductSearchListProps`, `ProductSearchList({…})`
