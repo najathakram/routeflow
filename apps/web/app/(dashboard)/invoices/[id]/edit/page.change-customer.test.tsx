@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { renderWithProviders } from "@/test-utils/render";
@@ -47,6 +47,10 @@ let mockInvoice: Record<string, unknown> = {
     { id: "li-1", productId: "p1", description: "Widget", qty: 2, unitPrice: 5, subtotal: 10 },
   ],
 };
+const undoMutate = jest.fn(async () => {
+  mockInvoice = { ...mockInvoice, updatedAt: "T3", customerId: "c1" };
+  return { updatedAt: "T3" };
+});
 const moveMutate = jest.fn((_dto: unknown, h: { onSuccess: (r: unknown) => void }) => {
   mockInvoice = { ...mockInvoice, updatedAt: "T2", customerId: "c2" };
   h.onSuccess({ updatedAt: "T2" });
@@ -55,7 +59,7 @@ jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
   useChangeInvoiceCustomer: () => ({
     mutate: moveMutate,
-    mutateAsync: jest.fn(),
+    mutateAsync: undoMutate,
     isPending: false,
   }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
@@ -86,6 +90,21 @@ function renderPage() {
 beforeEach(() => jest.clearAllMocks());
 
 describe("invoice edit: Customer card (W-1850)", () => {
+  it("Move, then Undo, then Save carries the post-Undo token", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
+    await userEvent.type(screen.getByLabelText("Search customers"), "Acme");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Acme Two" }, { timeout: 2000 }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Move to Acme Two" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(undoMutate).toHaveBeenCalled());
+    await userEvent.click(await screen.findByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(updateMutate).toHaveBeenCalled());
+    expect(updateMutate.mock.calls[0][0]).toMatchObject({ expectedUpdatedAt: "T3" });
+  });
+
   it("after a move the next Save carries the NEW token, not the one the form was opened with", async () => {
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: "Change" }));

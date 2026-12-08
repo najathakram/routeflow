@@ -135,7 +135,10 @@ export function ChangeCustomerDialog({
                         customerId: back,
                         expectedUpdatedAt: moved.updatedAt,
                       })
-                      .then(() => toast({ title: `Back to ${oldName}.`, variant: "success" }))
+                      .then(() => {
+                        onMoved?.(); // the page re-reads the invoice: its token moved again
+                        toast({ title: `Back to ${oldName}.`, variant: "success" });
+                      })
                       .catch((e) =>
                         toast({
                           title: "Could not undo",
