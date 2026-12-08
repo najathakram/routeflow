@@ -9,10 +9,10 @@ describe("CreateOrderModal: the start passes the pack (W-1871)", () => {
     expect(src).toMatch(
       /rowUnitsPerBox: priceHistory\?\.\[product\.id as string\]\?\.lastUnitsPerBox/,
     );
-    expect(src).toMatch(/productUnitsPerBox: upb \?\? 1/);
+    expect(src).toMatch(/productUnitsPerBox: packOf\(product\.unitsPerBox\)/);
   });
   it("the remembered reader is rememberedAtPack, with the new product's pack at the add site", () => {
     expect(src).toMatch(/rememberedAtPack\(priceHistory, lineItems, productId, pack\)/);
-    expect(src).toMatch(/remembered: rememberedOf\(product\.id, upb \?\? 1\)/);
+    expect(src).toMatch(/remembered: rememberedOf\(product\.id, packOf\(product\.unitsPerBox\)\)/);
   });
 });
