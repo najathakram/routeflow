@@ -87,6 +87,16 @@ export function toChargeRow(r: Record<string, unknown>): ChargeRow {
   };
 }
 
+/** The key check, right after the locks: a stored hit for this body is the response (a different body is a 409). */
+async function checkReplay(
+  input: CreateChargeInput,
+  replay?: ChargeReplay,
+): Promise<{ bodyHash: string; replayed: ChargeRow | null }> {
+  const bodyHash = poChargeBodyHash(input);
+  const hit = replay ? await replay.check() : null;
+  return { bodyHash, replayed: hit ? chargeReplayOf<ChargeRow>(hit, bodyHash) : null };
+}
+
 /** Call after the PurchaseOrder row lock (C3). */
 export async function createEstimateCharge(
   tx: ChargeDb,
@@ -98,11 +108,8 @@ export async function createEstimateCharge(
     replay?: ChargeReplay;
   },
 ): Promise<ChargeRow> {
-  const bodyHash = poChargeBodyHash(p.input);
-  if (p.replay) {
-    const hit = await p.replay.check();
-    if (hit) return chargeReplayOf<ChargeRow>(hit, bodyHash);
-  }
+  const { bodyHash, replayed } = await checkReplay(p.input, p.replay);
+  if (replayed) return replayed;
   const po = await tx.purchaseOrder.findUnique({
     where: { id: p.poId },
     select: { id: true, status: true },
@@ -154,11 +161,8 @@ export async function createActualCharge(
     replay?: ChargeReplay;
   },
 ): Promise<ChargeRow> {
-  const bodyHash = poChargeBodyHash(p.input);
-  if (p.replay) {
-    const hit = await p.replay.check();
-    if (hit) return chargeReplayOf<ChargeRow>(hit, bodyHash);
-  }
+  const { bodyHash, replayed } = await checkReplay(p.input, p.replay);
+  if (replayed) return replayed;
   const { input, tenantId, poId } = p;
   const po = await tx.purchaseOrder.findUnique({
     where: { id: poId },
