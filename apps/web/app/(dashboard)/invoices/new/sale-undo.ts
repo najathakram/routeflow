@@ -38,10 +38,10 @@ export function saleUndoAction(
       onClick: () => {
         void revert(inv.id).then(
           () => toast({ title: "Invoice moved back to draft.", variant: "success" }),
-          (e: unknown) =>
+          () =>
             toast({
               title: "Could not move the invoice back to draft",
-              description: e instanceof Error ? e.message : undefined,
+              description: "It may already be sent or paid. Open the invoice to check.",
               variant: "error",
             }),
         );

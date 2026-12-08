@@ -126,7 +126,10 @@ describe("W-1870 r2 F13: the sale's success toast offers Undo", () => {
     toast.action!.onClick();
     await waitFor(() =>
       expect(mockToast).toHaveBeenLastCalledWith(
-        expect.objectContaining({ variant: "error", description: "Invoice has payments" }),
+        expect.objectContaining({
+          variant: "error",
+          description: "It may already be sent or paid. Open the invoice to check.",
+        }),
       ),
     );
   });
