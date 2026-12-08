@@ -112,8 +112,9 @@ test.describe("Apply advance to invoice (F09 / B13)", () => {
     // resolves to all three. The dropdown's items are plain <button>s (no
     // role="menuitem" — this hand-rolled DropdownMenu doesn't set one), so the
     // second click is a button lookup too.
-    await page.getByTestId("record-payment-trigger").click();
-    await page.getByRole("button", { name: "Apply Advance" }).click();
+    // W-1870 V6: Record payment is one plain button now; Apply advance sits in the More actions menu.
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Apply advance" }).click();
 
     await expect(page.getByRole("dialog", { name: "Apply advance" })).toBeVisible({
       timeout: 10_000,

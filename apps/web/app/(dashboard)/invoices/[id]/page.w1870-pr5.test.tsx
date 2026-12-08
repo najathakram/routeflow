@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
@@ -76,6 +78,11 @@ jest.mock("@/lib/api/invoices", () => {
     }),
   };
 });
+// The permissions read settles after the first paint; a fixed answer keeps the inventory steady.
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => [],
+}));
 jest.mock("@/lib/api/tracked-categories", () => ({
   useTrackedCategories: () => ({ data: [] }),
 }));
@@ -127,7 +134,7 @@ const barNames = () =>
 async function reachable(): Promise<string[]> {
   const u = user();
   const names = new Set(barNames());
-  for (const trigger of ["More actions", "record-payment-trigger"]) {
+  for (const trigger of ["More actions"]) {
     const el =
       trigger === "More actions"
         ? screen.queryByRole("button", { name: "More actions" })
@@ -135,10 +142,15 @@ async function reachable(): Promise<string[]> {
     if (!el) continue;
     await u.click(el);
     for (const item of await screen.findAllByRole("menuitem")) {
-      names.add(item.textContent?.trim().split("\n")[0] ?? "");
+      names.add((item.textContent ?? "").trim().split(/\r?\n/)[0] ?? "");
     }
-    await u.keyboard("{Escape}");
+    // Folded: "More options" reveals the controls that carry their own dialog, as a row under the bar.
+    const other = screen.queryByRole("menuitem", { name: "More options" });
+    if (other) await u.click(other);
+    else await u.keyboard("{Escape}");
   }
+  barNames().forEach((n) => names.add(n));
+  names.delete("More options");
   return [...names].sort();
 }
 
@@ -153,24 +165,39 @@ beforeEach(() => {
 afterEach(() => seedSession(null));
 
 describe("V2: one toast for one sale", () => {
+  // The echo memory is module state: the negative case runs before the one that marks the invoice.
+  it("an invoice this tab did not just create claims nothing", async () => {
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(wasCreatedHere("SO-100")).toBe(false);
+  });
+
   it("the order of the sale this tab just rang is claimed when its invoice opens", async () => {
     markInvoiceCreatedHere("inv-1");
     renderWithProviders(<InvoiceDetailPage />);
     await waitFor(() => expect(wasCreatedHere("SO-100")).toBe(true));
   });
-
-  it("an invoice this tab did not just create claims nothing", async () => {
-    renderWithProviders(<InvoiceDetailPage />);
-    expect(wasCreatedHere("SO-100")).toBe(false);
-  });
 });
 
 describe("V6: one Record payment entry", () => {
-  it.each(["SENT", "PARTIAL", "OVERDUE"])("%s: only the toolbar offers it", (status) => {
-    mockStatus = status;
+  it.each(["SENT", "PARTIAL", "OVERDUE"])(
+    "%s: exactly one control is named Record payment",
+    (status) => {
+      mockStatus = status;
+      renderWithProviders(<InvoiceDetailPage />);
+      // strict: getByRole throws on two matches; the banner and the payments card carry none, and the toolbar's is no menu
+      const entry = screen.getByRole("button", { name: "Record payment" });
+      expect(entry).toBe(screen.getByTestId("record-payment-trigger"));
+      expect(entry).not.toHaveAttribute("aria-haspopup");
+    },
+  );
+
+  it("it opens the Log a payment form directly", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.getAllByRole("button", { name: /record payment/i })).toHaveLength(1);
-    expect(screen.getByTestId("record-payment-trigger")).toBeInTheDocument();
+    await user().click(screen.getByRole("button", { name: "Record payment" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Log a payment received for this invoice."),
+    ).toBeInTheDocument();
   });
 });
 
@@ -250,22 +277,20 @@ describe("V8: the bar at 1440, 768 and 390", () => {
   });
 });
 
-describe("V10: Escape closes the menus", () => {
-  it("Record payment", async () => {
-    const u = user();
-    renderWithProviders(<InvoiceDetailPage />);
-    await u.click(screen.getByTestId("record-payment-trigger"));
-    expect(await screen.findByRole("menuitem", { name: "Record payment" })).toBeInTheDocument();
-    await u.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("menuitem")).not.toBeInTheDocument());
-  });
-
-  it("More actions", async () => {
+describe("V10: Escape closes the menu", () => {
+  it("More actions (the shared menu)", async () => {
     const u = user();
     renderWithProviders(<InvoiceDetailPage />);
     await u.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Apply advance" })).toBeInTheDocument();
     await u.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menuitem")).not.toBeInTheDocument());
+  });
+
+  it("the check-status menu on a payment row is the same shared menu (no local DropdownMenu is left)", () => {
+    const src = fs.readFileSync(path.join(__dirname, "page.tsx"), "utf8");
+    expect(src).not.toMatch(/function DropdownMenu\(/);
+    expect(src).not.toMatch(/<DropdownMenu/);
   });
 });

@@ -31,6 +31,7 @@ import type {
   RestrictionAck,
 } from "@routeflow/types";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
+import { markInvoiceCreatedHere } from "@/lib/order-created-echo";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import type {
   DiscountTaxBaseValue,
@@ -458,7 +459,8 @@ export function useCreateSale() {
           idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
         )
         .then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (inv) => {
+      markInvoiceCreatedHere(inv?.id); // W-1870 V2: its realtime "New order placed" echo is this tab's own sale
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["invoices"] });
     },

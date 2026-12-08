@@ -59,7 +59,7 @@ const BASELINE: Record<string, number> = {
   // P10: every apps/web source file of 2,500+ lines, measured on master 2a0af0f319 (wc -l).
   "apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx": 3549,
   "apps/web/app/(dashboard)/invoices/new/page.tsx": 3314, // I-214: baseline = head-measured count (commit 1 moved LevelCount out, 3302; the history cell adds 12)  // I-214 commit 1: LevelCount -> invoices/new/_components/LevelCount.tsx (was 3343 measured on master 0ecc005dd0; baseline 3338)
-  "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3199, // W-1761 follow-up: WhatsNextBanner -> [id]/_components/WhatsNextBanner.tsx (was 3319; measured 3199)
+  "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3160, // W-1870 PR-5: the local DropdownMenu (shared Radix menu instead), the banner and payments-card Record payment buttons, and the three Edit variants -> one (was 3198 measured on master + #5227; baseline = measured 3160); W-1761 follow-up: WhatsNextBanner -> [id]/_components/WhatsNextBanner.tsx (was 3319; measured 3199)
   "apps/web/app/(dashboard)/settings/page.tsx": 3148,
   "apps/web/app/(dashboard)/orders/_components/CounterSaleScreen.tsx": 2618,
   "apps/web/app/(dashboard)/vendor-bills/page.tsx": 2611,

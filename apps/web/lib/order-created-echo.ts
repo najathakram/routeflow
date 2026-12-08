@@ -21,3 +21,29 @@ export function wasCreatedHere(orderNumber: string | null | undefined): boolean 
   }
   return true;
 }
+
+/**
+ * W-1870 PR-5 (V2): a sale rung on the new-invoice page answers with its invoice, not always its order number. The page
+ * remembers the invoice id; the saved invoice page, which reads the order's number, claims the echo for it, so one sale
+ * gives one toast ("Sale recorded"), not that plus "New order placed".
+ */
+const invoicesMine = new Map<string, number>();
+
+export function markInvoiceCreatedHere(invoiceId: string | null | undefined): void {
+  if (invoiceId) invoicesMine.set(invoiceId, Date.now());
+}
+
+/** Called by the saved invoice page once it has the order's number; a no-op for an invoice this tab did not just create. */
+export function claimOrderEchoForInvoice(
+  invoiceId: string | null | undefined,
+  orderNumber: string | null | undefined,
+): void {
+  if (!invoiceId || !orderNumber) return;
+  const at = invoicesMine.get(invoiceId);
+  if (at === undefined) return;
+  if (Date.now() - at > REMEMBER_MS) {
+    invoicesMine.delete(invoiceId);
+    return;
+  }
+  markOrderCreatedHere(orderNumber);
+}
