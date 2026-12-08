@@ -151,7 +151,7 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     | "lowStockFailed"
     | "onRetryLowStock"
   > = {
-    ordersLoading: counts.loading,
+    ordersLoading: counts.loading || i.ordersState === "loading",
     activeOrders: counts.activeOrders,
     runsLoading: routeRuns.isLoading,
     routesToday: shipCount({ data: routeRuns.data }),

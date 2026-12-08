@@ -316,6 +316,36 @@ describe("order and dispatch tiles on the page as an OPERATOR (W-1497 B1)", () =
     expect(value.className).toMatch(/tabular-nums/);
   });
 
+  it("the revenue figure is not in the same row as the card's icon (it has the card's full width)", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const value = within(screen.getByTestId("dashboard-stats")).getByText("$0.00");
+    const card = value.closest("a")!.firstElementChild!;
+    const icon = card.querySelector("svg")!;
+    // The lowest ancestor holding both the figure and the icon is the card itself, never a flex row of the two.
+    let common: HTMLElement | null = icon.parentElement;
+    while (common && !common.contains(value)) common = common.parentElement;
+    expect(common).toBe(card);
+  });
+
+  it("a full operator on the phone grid: six one-column cards, no card spans two columns", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const grid = screen.getByTestId("dashboard-stats");
+    const cards = Array.from(grid.children);
+    expect(cards).toHaveLength(6);
+    cards.forEach((c) => expect(c.className).not.toMatch(/(^|\s)col-span-2(\s|$)/));
+    expect(grid.className).toMatch(/(^|\s)grid-cols-2(\s|$)/);
+  });
+
+  it("permissions still loading: Active orders is a skeleton, not a dash", () => {
+    mockGate = { ...knownGate([]), permsKnown: false, permsFailed: false };
+    renderWithProviders(<DashboardPage />);
+    const grid = screen.getByTestId("dashboard-stats");
+    expect(within(grid).queryByText("Active orders")).toBeNull();
+    expect(within(grid).queryAllByTestId("stat-skeleton").length).toBeGreaterThan(0);
+  });
+
   it("DISPATCH denied: route runs hidden, driver status (BASE) stays", () => {
     mockGate = knownGate(["DISPATCH"]);
     renderWithProviders(<DashboardPage />);

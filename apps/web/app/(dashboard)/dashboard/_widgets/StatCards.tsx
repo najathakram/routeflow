@@ -43,9 +43,9 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
         (financeLoading ? (
           <StatSkeleton />
         ) : (
-          // Two columns wide on the phone grid, so a money figure is never squeezed into half a card.
-          <Link href="/finance" className="col-span-2 block lg:col-span-1">
+          <Link href="/finance" className="block">
             <StatCard
+              stacked
               label="Today's revenue"
               value={
                 todayRevenue === null ? (
@@ -104,14 +104,14 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
             />
           </Link>
         ))}
-      {isOperator && reserveShipSlots && (
+      {isOperator && showOrdersFigure && reserveShipSlots && (
         <>
           <StatSkeleton testId="ship-stat-skeleton" />
           <StatSkeleton testId="ship-stat-skeleton" />
           <StatSkeleton testId="ship-stat-skeleton" />
         </>
       )}
-      {isOperator && !capsLoading && shippingAccount && <ShippingCards />}
+      {isOperator && showOrdersFigure && !capsLoading && shippingAccount && <ShippingCards />}
       {(isOperator || isDriver) &&
         (routesAccess || reserveRoutesSlot) &&
         (!routesAccess || runsLoading ? (
