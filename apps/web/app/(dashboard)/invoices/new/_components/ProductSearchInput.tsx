@@ -18,6 +18,7 @@ import {
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanLevelForHit } from "../../invoice-scan-level";
 import { fmt } from "@/lib/formatting";
+import { useListboxNav } from "@/lib/use-listbox-nav";
 import type { SellLevel } from "@routeflow/pricing";
 
 // The line's product search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
@@ -68,6 +69,40 @@ export function ProductSearchInput({
   const groups = React.useMemo(() => groupSearchRows<any>(data?.data ?? []), [data]);
   const products = groups.rows;
 
+  // The rows the list shows, flat, so the arrow keys walk parents and their opened variants (W-1870 V7).
+  const rows = React.useMemo(
+    () =>
+      products.flatMap((p: any) => {
+        const own = [{ p, parent: undefined as any }];
+        return p.variants?.length > 0 && isGroupExpanded(expandedParentId, groups.expandedIds, p.id)
+          ? own.concat(p.variants.map((v: any) => ({ p: v, parent: p })))
+          : own;
+      }),
+    [products, expandedParentId, groups.expandedIds],
+  );
+  const nav = useListboxNav({
+    items: rows,
+    open: open && debouncedQuery.length > 0,
+    onPick: ({ p, parent }) => {
+      if (parent) selectProduct(attachParent(p, parent));
+      else if (p.variants?.length > 0) {
+        setExpandedParentId(
+          isGroupExpanded(expandedParentId, groups.expandedIds, p.id) ? "" : p.id,
+        );
+      } else selectProduct(p);
+    },
+    onClose: () => setOpen(false),
+    resetKey: debouncedQuery,
+    idPrefix: "invoice-product",
+  });
+
+  const rowOn = (id: string) => nav.highlight >= 0 && rows[nav.highlight]?.p.id === id;
+  const rowProps = (id: string) => ({
+    id: nav.optionId(rows.findIndex((r: any) => r.p.id === id)),
+    role: "option" as const,
+    "aria-selected": rowOn(id),
+  });
+
   React.useEffect(() => {
     function handle(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) {
@@ -110,6 +145,11 @@ export function ProductSearchInput({
         }}
         onFocus={() => setOpen(true)}
         {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
+        onKeyDown={(e) => {
+          leave.inputProps.onKeyDown(e);
+          nav.onKeyDown(e);
+        }}
+        {...nav.inputProps}
         className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
       />
       <BarcodeScannerButton
@@ -138,7 +178,7 @@ export function ProductSearchInput({
           {...leave.listProps}
           className="absolute left-0 top-full z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
         >
-          <ul className="max-h-48 overflow-y-auto">
+          <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">
             {products.length === 0 && (
               <li className="px-3 py-2 text-sm text-navy/70">No products found.</li>
             )}
@@ -147,9 +187,12 @@ export function ProductSearchInput({
               const isExpanded = isGroupExpanded(expandedParentId, groups.expandedIds, p.id);
               return (
                 <React.Fragment key={p.id}>
-                  <li>
+                  <li {...rowProps(p.id)}>
                     <button
-                      className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-surface-raised"
+                      className={cn(
+                        "flex w-full items-center justify-between px-3 py-2 text-left hover:bg-surface-raised",
+                        rowOn(p.id) && "bg-surface-raised",
+                      )}
                       onClick={() => {
                         if (hasVariants) {
                           setExpandedParentId(isExpanded ? "" : p.id);
@@ -187,9 +230,12 @@ export function ProductSearchInput({
                   {hasVariants &&
                     isExpanded &&
                     p.variants.map((v: any) => (
-                      <li key={v.id} className="bg-surface-raised/50">
+                      <li key={v.id} {...rowProps(v.id)} className="bg-surface-raised/50">
                         <button
-                          className="flex w-full items-center justify-between pl-8 pr-3 py-2 text-left hover:bg-surface-raised"
+                          className={cn(
+                            "flex w-full items-center justify-between pl-8 pr-3 py-2 text-left hover:bg-surface-raised",
+                            rowOn(v.id) && "bg-surface-raised",
+                          )}
                           onClick={() => selectProduct(attachParent(v, p))}
                         >
                           <div className="flex items-center gap-1.5 min-w-0">

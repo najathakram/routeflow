@@ -4,6 +4,7 @@ import * as React from "react";
 import { Search, Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { useCustomers, type Customer } from "@/lib/api/customers";
+import { useListboxNav } from "@/lib/use-listbox-nav";
 
 // The New sale / New invoice customer search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
 
@@ -28,6 +29,20 @@ export function CustomerSearch({
 
   const { data } = useCustomers({ search: debouncedQuery || undefined });
   const customers: Customer[] = data?.data ?? [];
+
+  // ArrowDown / ArrowUp move the highlight, Enter picks it, Escape closes (W-1870 V7; the shared hook).
+  const nav = useListboxNav({
+    items: customers,
+    open,
+    onPick: (c) => {
+      onSelect(c);
+      setOpen(false);
+      setQuery("");
+    },
+    onClose: () => setOpen(false),
+    resetKey: query,
+    idPrefix: "invoice-customer",
+  });
 
   // Close on outside click
   React.useEffect(() => {
@@ -76,6 +91,11 @@ export function CustomerSearch({
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" && !open) setOpen(true);
+            nav.onKeyDown(e);
+          }}
+          {...nav.inputProps}
           className={cn(
             "h-10 w-full rounded-lg border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
             error ? "border-danger" : "border-surface-border",
@@ -88,11 +108,19 @@ export function CustomerSearch({
           {customers.length === 0 ? (
             <p className="px-3 py-2 text-sm text-navy/70">No customers found.</p>
           ) : (
-            <ul className="max-h-48 overflow-y-auto">
-              {customers.map((c) => (
-                <li key={c.id}>
+            <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">
+              {customers.map((c, i) => (
+                <li
+                  key={c.id}
+                  id={nav.optionId(i)}
+                  role="option"
+                  aria-selected={nav.highlight === i}
+                >
                   <button
-                    className="flex w-full flex-col px-3 py-2 text-left hover:bg-surface-raised"
+                    className={cn(
+                      "flex w-full flex-col px-3 py-2 text-left hover:bg-surface-raised",
+                      nav.highlight === i && "bg-surface-raised",
+                    )}
                     onClick={() => {
                       onSelect(c);
                       setOpen(false);
