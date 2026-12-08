@@ -35,6 +35,8 @@ import { StatementService } from "../buyer/statement.service";
 import { StatementPdfService } from "../buyer/statement-pdf.service";
 import { CustomerStatementEmailService } from "./customer-statement-email";
 import { SendStatementEmailDto } from "./dto/send-statement-email.dto";
+import { StatementQueryDto } from "./dto/statement-query.dto";
+import { StatementViewService } from "./statement-view";
 import { PortalInviteDto } from "../buyer/dto/portal-invite.dto";
 import { CreateCustomerDto } from "./dto/create-customer.dto";
 import { UpdateCustomerDto } from "./dto/update-customer.dto";
@@ -58,6 +60,7 @@ export class CustomersController {
     private readonly statementService: StatementService,
     private readonly statementPdfService: StatementPdfService,
     private readonly statementEmail: CustomerStatementEmailService,
+    private readonly statementView: StatementViewService,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -222,16 +225,25 @@ export class CustomersController {
   @RequirePermission("FINANCE", "CUSTOMERS")
   @Get(":id/account-statement")
   @Roles(UserRole.OPERATOR)
-  getAccountStatement(@Param("id") id: string) {
-    return this.customersService.getAccountStatement(id, { staff: true });
+  async getAccountStatement(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
+    const now = new Date(); // one clock for the document and the view
+    const doc = await this.customersService.getAccountStatement(id, { staff: true, now });
+    // W-1475: the document is unchanged; any option adds the grouped `statement` (sections by the business's policy).
+    return Object.values(query).some((v) => v !== undefined)
+      ? { ...doc, statement: await this.statementView.forCustomer(id, query, now) }
+      : doc;
   }
 
   // SA-1078 PR-3: the same statement as a PDF. Returns a signed URL (no JWT needed to download), like the monthly one.
   @RequirePermission("FINANCE", "CUSTOMERS")
   @Get(":id/account-statement/pdf")
   @Roles(UserRole.OPERATOR)
-  async getAccountStatementPdf(@Param("id") id: string) {
-    const url = await this.statementPdfService.generateCurrent(id);
+  async getAccountStatementPdf(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
+    // W-1475 PR-B: the PDF prints the OPEN options and the grouped sections; an option it does not print is a coded 400.
+    this.statementView.refuseUntilRendered(query);
+    const now = new Date(); // one clock for the view and the page
+    const view = await this.statementView.forCustomer(id, query, now);
+    const url = await this.statementPdfService.generateCurrent(id, view, now);
     return { url };
   }
 

@@ -18,6 +18,7 @@ import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { AppliedCreditNoteDto, OrderItemDto } from "./create-order.dto";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
+import { IsPaymentTerm } from "../../invoices/payment-terms";
 import type { InlineReturnLinesDto } from "../../returns/dto/capture-inline-return.dto";
 
 /**
@@ -94,7 +95,8 @@ export class CreateSaleDto extends RestrictionAckDto {
    * never disagree. Omitted → the invoice is labeled with the resolved default
    * term (customer override, else tenant default).
    */
-  @IsOptional() @IsString() @MaxLength(40) paymentTermsLabel?: string;
+  // R-2543: only a label termDays reads (IsPaymentTerm: a preset or a custom Net N); the web posts a preset or `netLabel`.
+  @IsOptional() @IsPaymentTerm() paymentTermsLabel?: string;
 
   /** Credit notes to apply to this order's invoice(s). undefined = leave untouched;
    *  [] = remove all; otherwise the FULL desired set (server diffs). */

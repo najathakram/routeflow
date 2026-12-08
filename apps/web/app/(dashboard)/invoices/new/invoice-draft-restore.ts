@@ -319,7 +319,12 @@ export async function checkDraftReferences(
     if (r.line) lines.push(r.line);
   }
   return {
-    snapshot: { ...snapshot, customer, lines },
+    // W-1870: a restored line never keeps a stored start (its source line would claim a sale it is no longer tied to)
+    snapshot: {
+      ...snapshot,
+      customer,
+      lines: lines.map((l) => ({ ...l, startedFrom: undefined })),
+    },
     droppedLines: snapshot.lines.length - lines.length - unitsDropped,
     customerCleared,
     pricesUpdated,

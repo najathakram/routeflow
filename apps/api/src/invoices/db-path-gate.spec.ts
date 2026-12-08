@@ -28,6 +28,7 @@ const TX_FILES = [
   "apps/api/src/invoices/draft-order-restrictions.ts",
   "apps/api/src/invoices/finalize-order-recompute.ts",
   "apps/api/src/invoices/invoice-create-replay.ts",
+  "apps/api/src/invoices/invoice-customer-move.ts", // W-1850: the move runs in one tenantTransaction
   "apps/api/src/invoices/invoice-draft-return.ts",
   "apps/api/src/invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved here from invoices.service.ts
   "apps/api/src/invoices/invoice-send-snapshot.ts",

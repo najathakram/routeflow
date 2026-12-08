@@ -31,7 +31,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
@@ -120,6 +123,46 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(updateMutate.mock.calls[1][0]).toMatchObject({ revisionReason: "price was wrong" });
   });
 
+  it("an invoice-led sale edit posts the answer for each cut shipped line (IF-1S.4 PR 4b)", async () => {
+    const a = {
+      route: "in_place",
+      wouldRefuse: null,
+      retryable: false,
+      statusAfter: "SENT",
+      totalAfter: 130,
+      subtotalAfter: 130,
+      taxAfter: 0,
+      balanceAfter: 30,
+      stock: [],
+    };
+    await review(
+      preview({
+        stockOwner: "order",
+        orderId: "o1",
+        saleEdit: {
+          shippedCuts: [
+            { orderItemId: "oi-1", description: "Gum", delivered: 10, qtyBefore: 10, qtyAfter: 8 },
+          ],
+          byAnswer: { KEPT: a, CAME_BACK: { ...a, stock: [{ productId: "p", pieces: 2 }] } },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /came back/i }));
+    await user.type(screen.getByLabelText(/why are you changing this/i), "returned");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0]).toMatchObject({
+      revisionReason: "returned",
+      shippedLines: [{ orderItemId: "oi-1", answer: "CAME_BACK" }],
+    });
+  });
+
+  it("no shipped cut: the save body has no shippedLines key", async () => {
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0]).not.toHaveProperty("shippedLines");
+  });
+
   it("the toast reads the save's status, not the preview's", async () => {
     updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "PAID" }));
     await review();
@@ -172,7 +215,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     });
   });
 
-  it("a save-time refusal uses fixed copy and keeps the input", async () => {
+  it("a save-time refusal uses fixed copy, keeps the review and keeps the input (W-1757)", async () => {
     updateMutate.mockImplementation((_d, o) =>
       o.onError({
         response: {
@@ -183,9 +226,11 @@ describe("IF-2.13 editing an issued invoice", () => {
     );
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    const args = toast.mock.calls[0][0];
-    expect(args.description).toMatch(/credit note or return/i);
-    expect(JSON.stringify(args)).not.toContain("SENTINEL");
+    expect(screen.getByRole("alert").textContent).toMatch(/credit note or return/i);
+    expect(JSON.stringify(toast.mock.calls)).not.toContain("SENTINEL");
+    expect(document.body.textContent).not.toContain("SENTINEL");
+    expect(toast).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole("button", { name: /back to editing/i }));
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
   });
 

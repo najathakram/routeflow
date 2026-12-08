@@ -359,7 +359,7 @@ describe("RecurringInvoicesService (archived SKU in generation, B142)", () => {
     ]);
   });
 
-  it("REG-B142-C generation with an archived SKU still bills and records a note", async () => {
+  it("REG-B142-C / B351 generation with an archived SKU still bills and leaves the customer's notes untouched", async () => {
     const result = await (service as any).generateInvoiceFromTemplate(template());
 
     // Never a reject — the invoice is still created (no thrown BadRequestException).
@@ -368,9 +368,39 @@ describe("RecurringInvoicesService (archived SKU in generation, B142)", () => {
     expect(result).not.toBeNull();
 
     const createArg = invoices.create.mock.calls[0][0];
-    expect(createArg.notes ?? "").toMatch(/archived/i);
+    // B351: the remark is staff-only; the customer's notes carry no archived text (undefined = the business default)
+    expect(createArg.notes).toBeUndefined();
     // The cycle must still be claimed/advanced — a note is not a failure outcome.
     expect(prisma.recurringInvoice.updateMany).toHaveBeenCalled();
+  });
+
+  it("B351 the template's own notes go out as they are, with no archived line appended", async () => {
+    await (service as any).generateInvoiceFromTemplate({ ...template(), notes: "Net 30, thanks" });
+    expect(invoices.create.mock.calls[0][0].notes).toBe("Net 30, thanks");
+  });
+
+  it("B351 the template detail lists the products archived now, live, once each", async () => {
+    const line = (productId: string, product: any) => ({
+      id: `l-${productId}`,
+      productId,
+      product,
+    });
+    prisma.recurringInvoice.findUnique.mockResolvedValue({
+      ...template(),
+      items: [
+        line("p1", { id: "p1", name: "Archived Widget", isActive: false }),
+        line("p1", { id: "p1", name: "Archived Widget", isActive: false }),
+        line("p2", { id: "p2", name: "Live Gadget", isActive: true }),
+      ],
+    });
+    const detail = await service.findOneWithShape("ri-1");
+    expect(detail.archivedProducts).toEqual([{ id: "p1", name: "Archived Widget" }]);
+    expect(detail.items.every((i: any) => !("product" in i))).toBe(true);
+    prisma.recurringInvoice.findUnique.mockResolvedValue({
+      ...template(),
+      items: [line("p1", { id: "p1", name: "Archived Widget", isActive: true })],
+    });
+    expect((await service.findOneWithShape("ri-1")).archivedProducts).toEqual([]);
   });
 });
 

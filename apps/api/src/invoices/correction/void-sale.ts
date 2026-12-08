@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   NotFoundException,
   Optional,
@@ -16,7 +17,11 @@ import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
 import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
-import { lockOrderForCancel } from "../../orders/order-cancel-impact";
+import {
+  cancelBlockedMessage,
+  cancelBlockers,
+  lockOrderForCancel,
+} from "../../orders/order-cancel-impact";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -100,6 +105,88 @@ export function judgeVoidSale(
   return { cameBack: shipped.filter((id) => answers.get(id) === "CAME_BACK"), delivered, shipped };
 }
 
+/** What one read of the sale gives the judgment (the same read under the lock and before it). */
+const readSale = async (reader: any, orderId: string) => ({
+  live: await liveInvoicesOfSale(reader, orderId),
+  order: await reader.order.findUnique({ where: { id: orderId } }),
+  lines: (await reader.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    select: { id: true, qty: true, deliveredQty: true },
+  })) as SaleLine[],
+  basis: await deliveredBasisByLine(reader, orderId),
+});
+
+/**
+ * Everything the route refuses BEFORE it takes a lock, in one place: not a sale's invoice, a sibling invoice, a sale part-way
+ * through delivery, an unanswered or unknown shipped line, external payments, a cash refund. Throws the route's own refusal.
+ * The route runs it, and `voidSaleAccepts` (the Void sale menu item's flag) runs the same code, so the offer and the route
+ * cannot disagree. A refusal decided only under the lock (a payment or delivery that landed in between, a driver-recorded
+ * delivery, the carrier) is still the route's alone. The web never shows this message: it picks fixed copy by the refusal's
+ * code (B986), and the uncoded payments refusal gets its own fixed sentence.
+ */
+export async function assertVoidSaleAcceptable(
+  featureConfig: InvoiceLedConfig,
+  tenantId: string,
+  reader: any,
+  invoiceId: string,
+  inv: { orderId?: string | null; status?: unknown },
+  answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
+): Promise<void> {
+  // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
+  if (!(await isSaleEdit(featureConfig, tenantId, inv)))
+    throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
+  const orderId = inv.orderId as string;
+  // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
+  // refuses it again under the lock). The one rule, shared with the order edit; the menu flag runs it too.
+  await assertNoWrittenOffInvoice(reader, orderId);
+  const first = await readSale(reader, orderId);
+  if (!first.order) throw new NotFoundException("Order not found");
+  // Money before the line questions, the order the under-lock path uses: a sale that will be refused for a payment or a
+  // cash refund is never asked which lines came back.
+  const withPayments = await reader.invoice.findMany({
+    where: { id: { in: first.live.map((l) => l.id) } },
+    select: {
+      invoiceNumber: true,
+      payments: { select: { method: true, amount: true, status: true } },
+    },
+  });
+  const blockers = cancelBlockers(withPayments);
+  if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
+  await assertNoCashRefundOnOrder(reader, orderId);
+  judgeVoidSale(
+    invoiceId,
+    orderId,
+    first.live,
+    first.order,
+    first.lines,
+    answers,
+    first.basis.byLineId,
+  );
+}
+
+/**
+ * The Void sale menu item's flag: true when the route would take this invoice, asking it for its answers if any shipped
+ * line needs one. Never throws a refusal; an unexpected error is rethrown.
+ */
+export async function voidSaleAccepts(
+  featureConfig: InvoiceLedConfig,
+  tenantId: string,
+  reader: any,
+  inv: { id: string; orderId?: string | null; status?: unknown },
+): Promise<boolean> {
+  try {
+    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv);
+    return true;
+  } catch (e) {
+    if (!(e instanceof HttpException)) throw e;
+    return (
+      e instanceof ConflictException &&
+      (e.getResponse() as { code?: unknown })?.code ===
+        API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING
+    );
+  }
+}
+
 export interface VoidSaleDeps {
   prisma: Pick<PrismaService, "forTenant" | "getTenantId" | "tenantTransaction">;
   featureConfig: InvoiceLedConfig;
@@ -128,27 +215,17 @@ export async function voidSale(
     answers.set(a.orderItemId, a.answer);
   }
   const orderId: string = inv.orderId;
-  const read = async (reader: any) => ({
-    live: await liveInvoicesOfSale(reader, orderId),
-    order: await reader.order.findUnique({ where: { id: orderId } }),
-    lines: (await reader.orderItem.findMany({
-      where: { orderId, status: { not: "CANCELLED" } },
-      select: { id: true, qty: true, deliveredQty: true },
-    })) as SaleLine[],
-    basis: await deliveredBasisByLine(reader, orderId),
-  });
-
   // 1. Before any write: the sale test, the judgment and the carrier rule the office cancel applies.
   const replayable = key && deps.idempotency; // a retry of a committed void must reach the keyed replay below
   if (!replayable || inv.status !== "VOID") {
-    // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing. Refused here
-    // and again under the lock (below).
-    await assertNoWrittenOffInvoice(deps.prisma.forTenant(), orderId);
-    if (!(await isSaleEdit(deps.featureConfig, tenantId, inv)))
-      throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
-    const first = await read(deps.prisma.forTenant());
-    if (!first.order) throw new NotFoundException("Order not found");
-    judgeVoidSale(id, orderId, first.live, first.order, first.lines, answers, first.basis.byLineId);
+    await assertVoidSaleAcceptable(
+      deps.featureConfig,
+      tenantId,
+      deps.prisma.forTenant(),
+      id,
+      inv,
+      answers,
+    );
   }
   const carrier = await carrierGuard.carrierEditGuard(
     { featureConfig: (deps.orders as any).featureConfig, prisma: deps.prisma } as any,
@@ -172,7 +249,7 @@ export async function voidSale(
           const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);
           if (stored) return { replayed: true };
         }
-        const now = await read(tx);
+        const now = await readSale(tx, orderId);
         if (!now.order) throw new NotFoundException("Order not found");
         const judged = judgeVoidSale(
           id,

@@ -141,13 +141,13 @@ describeDb("T6 importer InvoiceItem tenantId — real Postgres", () => {
     return { id: customer.id };
   }
 
-  it("every InvoiceItem the importer creates carries the importing tenant's id (with and without a SKU line, and the synthesized 'Services' line)", async () => {
+  it("every InvoiceItem the importer creates carries the importing tenant's id (with and without a SKU line, and a line-less row's default 'Item' line)", async () => {
     const tenantA = await seedTenant("items");
     await seedCustomer(tenantA.id, "T6 Import Co");
     const csv =
-      "Invoice Number,Customer Name,Total,Invoice Status,Balance Due,Item Name,Quantity,Item Price,Item Total\n" +
-      `INV-${YEAR}-9001,T6 Import Co,30,Paid,0,Widget,2,15,30\n` +
-      `INV-${YEAR}-9002,T6 Import Co,40,Paid,0,Refund,-1,5,-5\n`; // qty <= 0 is skipped -> the synthesized "Services" line
+      "Invoice Number,Customer Name,Invoice Date,Total,Invoice Status,Balance Due,Item Name,Quantity,Item Price,Item Total\n" +
+      `INV-${YEAR}-9001,T6 Import Co,2026-09-15,30,Paid,0,Widget,2,15,30\n` +
+      `INV-${YEAR}-9002,T6 Import Co,2026-09-15,40,Paid,0,,,,\n`; // a line-less row (a qty <= 0 row is refused up front now, so a file can no longer reach the "Services" fallback line)
 
     const result = await tenantCtx.run(tenantA.id, () =>
       importService.importInvoices(Buffer.from(csv), "user-1"),
@@ -159,7 +159,7 @@ describeDb("T6 importer InvoiceItem tenantId — real Postgres", () => {
       select: { description: true, tenantId: true },
     });
     expect(items.length).toBeGreaterThanOrEqual(2);
-    expect(items.map((i) => i.description)).toEqual(expect.arrayContaining(["Widget", "Services"]));
+    expect(items.map((i) => i.description)).toEqual(expect.arrayContaining(["Widget", "Item"]));
     for (const it of items) expect(it.tenantId).toBe(tenantA.id);
   }, 30_000);
 });

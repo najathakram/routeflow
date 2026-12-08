@@ -16,6 +16,7 @@ import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
 import { applyNavLayout } from "../../_components/nav-layout";
 import type { NavEntry } from "../../_components/nav-config";
 import { useOperatorNavContext } from "../../_components/operator-nav-context";
+import { UndoLastNavChange, navWriteErrorLine } from "./UndoLastNavChange";
 import {
   DEFAULT_NAV_LAYOUT,
   applyNavPreset,
@@ -108,8 +109,13 @@ export function SidebarEditor() {
           variant: "success",
         });
       },
-      // SA-C: one fixed line; never the server's own message (B986)
-      onError: () => toast({ title: "Couldn't save the sidebar. Try again.", variant: "error" }),
+      // SA-C: one fixed line; never the server's own message (B986). This line is the only toast: the hook opts out of
+      // the app-wide one (R-2560), so every failure, not only a 409, must reach it.
+      onError: (err) =>
+        toast({
+          title: navWriteErrorLine(err, "Couldn't save the sidebar. Try again."),
+          variant: "error",
+        }),
     });
 
   const atCap = current.pinned.length >= NAV_LAYOUT_MAX_PINNED;
@@ -182,6 +188,7 @@ export function SidebarEditor() {
             Discard changes
           </Button>
         )}
+        <UndoLastNavChange update={update} unsaved={dirty} onUndone={() => setDraft(null)} />
         <Button
           variant="secondary"
           className="ml-auto"
@@ -210,7 +217,7 @@ const PRESET_OPTIONS: { id: NavPreset; label: string; desc: string }[] = [
   {
     id: "invoice-led",
     label: "Invoices first",
-    desc: "Like Sales first, with Finance at the top and Invoices pinned.",
+    desc: "Like Sales first, with Finance at the top, Invoices pinned and Statements under Sales.",
   },
 ];
 

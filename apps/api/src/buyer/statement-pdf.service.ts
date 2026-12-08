@@ -9,6 +9,7 @@ import { StatementPdfTemplate, StatementTenantInfo } from "./statement-pdf-templ
 import type { AccountStatement } from "@routeflow/types";
 import { buildAccountStatement } from "../customers/account-statement";
 import { AccountStatementPdfTemplate } from "../customers/account-statement-pdf-template";
+import type { StatementView } from "../customers/statement-view";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { howToPayRows } from "../system-config/how-to-pay";
 
@@ -65,7 +66,11 @@ export class StatementPdfService {
    * carries no staff-only field. Stored at `statement-pdfs/{customerId}/current.pdf`, overwritten on every call; the
    * signed URL it returns downloads without a JWT, like the monthly one.
    */
-  async generateCurrent(customerId: string): Promise<string> {
+  async generateCurrent(
+    customerId: string,
+    view?: StatementView,
+    clock: Date = new Date(),
+  ): Promise<string> {
     const customer = await this.prisma.forTenant().customer.findFirst({
       where: { id: customerId },
       select: { id: true, businessName: true },
@@ -73,10 +78,10 @@ export class StatementPdfService {
     if (!customer) throw new NotFoundException("Customer not found");
 
     // One clock for the read and the page's "generated" stamp (SA-1078 A-6).
-    const now = new Date();
+    const now = clock;
     const statement = await buildAccountStatement(this.prisma, customer, { staff: false, now });
     const tenant = await this.loadTenant();
-    const pdf = await this.renderCurrent(statement, tenant, now);
+    const pdf = await this.renderCurrent(statement, tenant, now, view);
 
     const key = `statement-pdfs/${customerId}/current.pdf`;
     await this.storage.upload(key, pdf, "application/pdf");
@@ -91,6 +96,7 @@ export class StatementPdfService {
     statement: AccountStatement,
     tenant: StatementTenantInfo | null,
     now: Date,
+    view?: StatementView,
   ): Promise<Buffer> {
     this.logger.log(`Generating current statement PDF for customer ${statement.customer.id}`);
     try {
@@ -98,6 +104,7 @@ export class StatementPdfService {
         statement,
         tenant,
         generatedAt: now,
+        view,
       });
       return await renderToBuffer(element as any);
     } catch (err) {

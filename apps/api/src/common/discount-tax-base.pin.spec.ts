@@ -127,6 +127,8 @@ describe("SA-1141 discount tax base pin", () => {
     expect(found).toEqual({
       // the levy-only sum: a discount never reduces a levy, so the base is irrelevant (R1)
       "apps/api/src/invoices/manual-invoice-context.ts": 2,
+      // the invoice import's pre-write check sums the file's lines only (no tax, no discount base), so its mode is LEGACY by definition
+      "apps/api/src/import/invoice-import-preconditions.ts": 1,
       // the cutover seam itself: dark (null) is LEGACY without reading a date
       "apps/api/src/common/discount-tax-mode.ts": 1,
       // the report scripts: legacy-by-definition backfills / censuses, and the reports' dark default

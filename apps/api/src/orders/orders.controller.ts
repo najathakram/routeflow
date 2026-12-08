@@ -17,11 +17,15 @@ import {
   ConflictException,
   Logger,
   Optional,
+  ParseUUIDPipe,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
-import { draftInvoiceFirstSale } from "./invoice-first-sale";
+import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
+import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
+import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
+import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
@@ -525,6 +529,7 @@ export class OrdersController {
    * creates a PENDING order + linked DRAFT invoice. Returns the created Invoice so the UI can open it.
    */
   @Post("sell")
+  @RequirePermission("ORDERS", "FINANCE") // IF-1S.7 7b: billing too, behind the invoice-first door below
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
   @ApiHeader({ name: "Idempotency-Key", required: false })
@@ -538,9 +543,34 @@ export class OrdersController {
     const idempotencyKey = this.normalizeIdempotencyKey(rawIdempotencyKey);
     const sale = idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto;
     // IF-1S.7 7a: `asDraft` saves an invoice-led business's sale as a draft (no stock); any other sale rings as before.
-    return dto.asDraft
-      ? draftInvoiceFirstSale(this.ordersService, sale, user)
-      : this.ordersService.createSale(sale, user);
+    return assertInvoiceFirstSaleDoor(this.saleDoor(), user).then(() =>
+      dto.asDraft
+        ? draftInvoiceFirstSale(this.ordersService, sale, user)
+        : this.ordersService.createSale(sale, user),
+    );
+  }
+
+  /**
+   * IF-1S.7 7b: finalize the draft sale saved under this Idempotency-Key (required): promote it (stock is taken there),
+   * deliver it now and send its invoice, resuming wherever a crash stopped. Billing may call it only while invoice-first is on.
+   */
+  @Post("sell/finalize")
+  @RequirePermission("ORDERS", "FINANCE")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR)
+  @ApiHeader({ name: "Idempotency-Key", required: true })
+  async finalizeSell(
+    @Headers("Idempotency-Key") rawIdempotencyKey: string | undefined,
+    @CurrentUser() user: JwtPayload,
+    @Body() ack: RestrictionAckDto,
+  ) {
+    const key = requireIdempotencyKey(rawIdempotencyKey, "finalize a sale");
+    await assertInvoiceFirstSaleDoor(this.saleDoor(), user);
+    return finalizeInvoiceFirstSale(this.ordersService, user, key, ack);
+  }
+
+  private saleDoor() {
+    return { permissions: this.permissions, featureConfig: this.ordersService.featureConfig };
   }
 
   /** #3168: mark several carrier orders shipped in one request (per-order outcomes, never all-or-nothing). */
@@ -651,9 +681,11 @@ export class OrdersController {
   getCustomerPriceHistory(
     @Query("customerId") customerId: string,
     @CurrentUser() user: JwtPayload,
+    // W-1870: the invoice being edited is not its own memory; resolved server-side, never an order id from the client.
+    @Query("excludeInvoiceId", new ParseUUIDPipe({ optional: true })) excludeInvoiceId?: string,
   ) {
     if (!user.tenantId || !customerId) return {};
-    return this.ordersService.getCustomerPriceHistory(customerId);
+    return this.ordersService.getCustomerPriceHistory(customerId, excludeInvoiceId);
   }
 
   /**

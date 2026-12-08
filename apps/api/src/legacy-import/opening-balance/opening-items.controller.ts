@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { MigrationSource, UserRole } from "@prisma/client";
-import { IsEnum, IsISO8601, IsOptional, Matches } from "class-validator";
+import { IsEnum, IsIn, IsISO8601, IsOptional, Matches } from "class-validator";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { Roles } from "../../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard";
@@ -19,6 +19,7 @@ import { RolesGuard } from "../../auth/guards/roles.guard";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { MB, uploadLimits } from "../../common/upload-limits";
+import { DATE_ORDERS, type DateOrder } from "../parse/parse-date";
 import { LegacyImportSwitchGuard } from "../stage/legacy-import-switch";
 import { OpeningItemsService } from "./opening-items.service";
 
@@ -35,6 +36,11 @@ export class UploadOpeningItemsDto {
   @IsOptional()
   @IsEnum(MigrationSource)
   source?: MigrationSource;
+
+  /** The date order a person chose when the file could not decide it (an allow-list). */
+  @IsOptional()
+  @IsIn(DATE_ORDERS)
+  dateOrder?: DateOrder;
 }
 
 /**
@@ -63,7 +69,7 @@ export class OpeningItemsController {
     }
     return this.openingItems.upload(
       user.sub,
-      { cutoverDate: dto.cutoverDate, source: dto.source },
+      { cutoverDate: dto.cutoverDate, source: dto.source, dateOrder: dto.dateOrder },
       { bytes: file.buffer, fileName: file.originalname },
     );
   }

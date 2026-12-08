@@ -34,3 +34,17 @@ export function invoiceLineSections<T extends GroupableLine & TotalableLine>(
   }
   return rows;
 }
+
+/**
+ * W-1367 PR-2: the "Summary by category" rows under a grouped invoice. Same reconcile guard as the section subtotals: null
+ * (print nothing) unless grouped by category, the totals sum to the stored `Invoice.subtotal`, and there are two or more.
+ */
+export function invoiceCategorySummary<T extends GroupableLine & TotalableLine>(
+  items: readonly T[],
+  lineGrouping: string | null | undefined,
+  storedSubtotal: unknown,
+): { title: string; total: number }[] | null {
+  const rec = reconcileCategoryTotals(items, lineGrouping, storedSubtotal);
+  if (!rec?.reconciled || rec.totals.length < 2) return null;
+  return rec.totals.map((t) => ({ title: t.title, total: t.subtotal }));
+}

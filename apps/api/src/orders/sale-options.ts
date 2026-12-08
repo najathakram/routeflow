@@ -8,6 +8,7 @@ import type {
 } from "./order-create-options";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
+import type { SourceLines } from "./source-line";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolveOrderDate, type OrderDatePolicy } from "./order-date";
 import { calendarDateFromIso, startOfCalendarDay, tenantTodayDay } from "../common/calendar-date";
@@ -34,6 +35,12 @@ export interface SaleOptions {
   beforeWrite?: (priced: PricedForWrite) => void | Promise<void>;
   /** S1: create()'s `creditPaidNow` (the credit gate counts only what stays owed after this tender). */
   creditPaidNow?: (total: number) => number;
+  /** IF-1S.R PR 3: create()'s INTERNAL `sourceLines` (the recurring sale's agreed price and pack, per product). */
+  sourceLines?: SourceLines;
+  /** IF-1S.R PR 3: the invoice's notes; the key set (null included) stores `newInvoiceText`, never "Order #N". */
+  invoiceNotes?: string | null;
+  /** IF-1S.R PR 3: the invoice stores today's template-run terms (no default due date or label), never the default terms. */
+  plainTerms?: true;
 }
 
 /**
@@ -93,11 +100,21 @@ export function assertDraftNotDelivered(isDraft: boolean | undefined, deliveredN
     });
 }
 
-/** The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first). */
-export function oldestFirst<T extends { createdAt?: Date | string | null }>(
-  invoices: readonly T[],
-): T[] {
-  return [...invoices].sort((a, b) => +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0));
+/**
+ * The invoices of a replayed sale oldest first (createInvoiceFromOrder lists an already-invoiced order newest first); two
+ * made at the same instant (a split sale writes its siblings together) keep the lower invoice NUMBER first (the standard
+ * invoice, then its "-R1" regulated sibling), so "the oldest" is one row whatever order the database returned them in. The
+ * id is the last resort only: invoice ids are random uuids, a tiebreak on them is deterministic but meaningless.
+ */
+export function oldestFirst<
+  T extends { createdAt?: Date | string | null; id?: string; invoiceNumber?: string | null },
+>(invoices: readonly T[]): T[] {
+  return [...invoices].sort(
+    (a, b) =>
+      +new Date(a.createdAt ?? 0) - +new Date(b.createdAt ?? 0) ||
+      (a.invoiceNumber ?? "").localeCompare(b.invoiceNumber ?? "", undefined, { numeric: true }) ||
+      (a.id ?? "").localeCompare(b.id ?? ""),
+  );
 }
 
 /**
@@ -116,6 +133,7 @@ export function saleCreateOptions(
     ...(sale.invoiceFirstDraft ? { invoiceFirstDraft: true as const } : {}),
     ...(sale.priceEditAllowed !== undefined ? { priceEditAllowed: sale.priceEditAllowed } : {}),
     ...(sale.beforeWrite ? { beforeWrite: sale.beforeWrite } : {}),
+    ...(sale.sourceLines ? { sourceLines: sale.sourceLines } : {}),
     ...(sale.creditPaidNow ? { creditPaidNow: sale.creditPaidNow } : {}),
     ...(idempotencyKey
       ? {

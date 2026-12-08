@@ -88,6 +88,7 @@ import { useFleetAccess } from "@/lib/api/addons";
 import { changePassword, setPassword } from "@/lib/auth";
 import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
+import { PackingSlipCard } from "./_components/PackingSlipCard";
 import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
 import { MailboxCard } from "./_components/MailboxCard";
@@ -3127,6 +3128,7 @@ function SettingsPageInner() {
             looseCards={[
               { id: "card-payments", node: <StripeConnectCard /> },
               { id: "tier-names", node: <TierLabelsCard /> },
+              { id: "packing-slips", node: <PackingSlipCard canEdit={isAdmin} /> },
             ]}
           />
         </>

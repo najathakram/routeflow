@@ -1,5 +1,6 @@
 import type { PaymentStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import { RETURN_BACKS_ANY_NOTE_WHERE } from "../credit-notes/return-backed-note";
 import {
   LIVE_ADVANCE_USE_WHERE,
   REVERSED_SUFFIX,
@@ -22,6 +23,7 @@ import {
 const OPEN_CREDIT_EPSILON = 0.001;
 
 export interface CreditNoteLike {
+  id?: string;
   status?: string | null;
   amount: unknown;
   amountUsed: unknown;
@@ -74,6 +76,12 @@ export interface CreditItem {
 export interface AvailableCredit {
   /** Unused remainder of open credit notes. */
   notes: number;
+  /**
+   * W-1473 PR-A: `notes` split by origin, staff tile only (the buyer wire strips both). Return credit: notes a return
+   * minted (a `Return.creditNoteId` points at them). Other adjustments: every other note. They always sum to `notes`.
+   */
+  noteReturnCredit: number;
+  noteOtherAdjustments: number;
   /** Advance payment balances. */
   advances: number;
   /**
@@ -108,6 +116,8 @@ export function sumAvailableCredit(input: {
    * Summed apart as amount - liveUsed, never into `total`.
    */
   frozen?: ReadonlyArray<{ amount: unknown; liveUsed: unknown }>;
+  /** W-1473 PR-A: ids of the notes a return minted (`Return.creditNoteId`); a note not in it is an other adjustment. */
+  returnNoteIds?: ReadonlySet<string>;
   now: Date;
 }): AvailableCredit {
   const spendable = input.advances.filter((a) =>
@@ -119,6 +129,15 @@ export function sumAvailableCredit(input: {
   const notes = roundMoney(
     input.notes.reduce((sum, n) => sum + creditNoteRemaining(n, input.now), 0),
   );
+  const noteReturnCredit = roundMoney(
+    input.notes.reduce(
+      (sum, n) =>
+        sum + (input.returnNoteIds?.has(String(n.id)) ? creditNoteRemaining(n, input.now) : 0),
+      0,
+    ),
+  );
+  // The other bucket is notes minus the return part in cents, so the two always add to `notes` exactly.
+  const noteOtherAdjustments = roundMoney(notes - noteReturnCredit);
   const advances = roundMoney(spendable.reduce((sum, a) => sum + advanceRemaining(a), 0));
   const advancesFromOverpayment = roundMoney(
     spendable.reduce((sum, a) => sum + (a.sourcePaymentId ? advanceRemaining(a) : 0), 0),
@@ -151,6 +170,8 @@ export function sumAvailableCredit(input: {
     .sort((x, y) => y.date.getTime() - x.date.getTime());
   return {
     notes,
+    noteReturnCredit,
+    noteOtherAdjustments,
     advances,
     advancesFromOverpayment,
     advancesPrepaid,
@@ -168,7 +189,12 @@ export interface AvailableCreditDb {
     findMany: (args: any) => Promise<any[]>;
     findFirst: (args: any) => Promise<any>;
   };
+  /** W-1473 PR-A: which notes a live return backs (`RETURN_BACKS_ANY_NOTE_WHERE`). */
+  return: { findMany: (args: any) => Promise<any[]> };
 }
+
+/** The batch loaders sum notes and advances only (no return split), so they need no `return` delegate. */
+export type AvailableCreditBatchDb = Omit<AvailableCreditDb, "return">;
 
 /**
  * W-1473 C1: which status speaks for a payment group that is not all PAID. VOID first (a bounced check becomes VOID and
@@ -245,7 +271,7 @@ export async function loadAvailableCredit(
   customerId: string,
   now: Date = new Date(),
 ): Promise<AvailableCredit> {
-  const [notes, advances, reversed] = await Promise.all([
+  const [notes, advances, reversed, returnRows] = await Promise.all([
     db.creditNote.findMany({
       where: { customerId, status: { not: "VOID" } },
       select: {
@@ -272,6 +298,11 @@ export async function loadAvailableCredit(
       },
       select: { id: true, amount: true, reference: true, sourcePaymentId: true },
     }),
+    // W-1473 PR-A: the notes a live return backs, read beside the others (the shared rule, never a copy).
+    db.return.findMany({
+      where: { customerId, ...RETURN_BACKS_ANY_NOTE_WHERE },
+      select: { creditNoteId: true },
+    }) as Promise<Array<{ creditNoteId: string | null }>>,
   ]);
   const candidates = reversed as Array<{
     id: string;
@@ -300,7 +331,8 @@ export async function loadAvailableCredit(
   for (const u of liveUses)
     usedBy.set(u.advancePaymentId, (usedBy.get(u.advancePaymentId) ?? 0) + Number(u.amount));
   const frozen = frozenRows.map((a) => ({ amount: a.amount, liveUsed: usedBy.get(a.id) ?? 0 }));
-  return sumAvailableCredit({ notes, advances, sourceStatuses, frozen, now });
+  const returnNoteIds = new Set(returnRows.map((r) => r.creditNoteId).filter(Boolean) as string[]);
+  return sumAvailableCredit({ notes, advances, sourceStatuses, frozen, returnNoteIds, now });
 }
 
 function groupByCustomer<T extends { customerId: string }>(
@@ -320,7 +352,7 @@ function groupByCustomer<T extends { customerId: string }>(
  * advances, advance sources), never a query per customer. Every id gets an entry, zeros when it holds no credit.
  */
 export async function loadAvailableCreditByCustomer(
-  db: AvailableCreditDb,
+  db: AvailableCreditBatchDb,
   customerIds: ReadonlyArray<string>,
   now: Date = new Date(),
 ): Promise<Map<string, Pick<AvailableCredit, "notes" | "advances" | "total">>> {
@@ -362,7 +394,7 @@ export async function loadAvailableCreditByCustomer(
  * a customer whose credit sums to 0 (a used-up or expired note, a frozen or unconfirmed advance) is left out.
  */
 export async function loadCreditHeldByCustomer(
-  db: AvailableCreditDb,
+  db: AvailableCreditBatchDb,
   now: Date = new Date(),
 ): Promise<Map<string, Pick<AvailableCredit, "notes" | "advances" | "total">>> {
   const [noteHolders, advanceHolders] = await Promise.all([

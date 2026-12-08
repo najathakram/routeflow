@@ -68,6 +68,7 @@ const FAMILY = {
   variants: [MINT],
 };
 jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
   useProducts: () => ({ data: { data: [FAMILY] } }),
 }));
 jest.mock("@/lib/api-client", () => ({

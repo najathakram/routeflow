@@ -1,3 +1,4 @@
+import type { DateOrder } from "../parse/parse-date";
 // Code-made synthetic fixtures for the staging specs (W-1437 A3). Every name is an "acme" placeholder; nothing here is
 // read or copied from a real file.
 import { readSalesFile, type SalesFileResult } from "../adapters/read-sales-file";
@@ -17,9 +18,15 @@ export function acmeRow(
   return [invoice, customer, date, item, `Acme ${item}`, qty, price, total, ""];
 }
 
+/** The date order a test file is read in: "the staff's choice". The fixtures' days are mostly 12 or less, so the file itself cannot decide. */
+export const STAFF_DATE_ORDER: DateOrder = "MDY";
+
 /** The rows through the real reader (decode, parse, adapter, grouper): the documents and issues staging is given. */
-export async function readRows(rows: string[][]): Promise<SalesFileResult> {
-  return readSalesFile(salesCsv(rows));
+export async function readRows(
+  rows: string[][],
+  dateOrder: DateOrder = STAFF_DATE_ORDER,
+): Promise<SalesFileResult> {
+  return readSalesFile(salesCsv(rows), { dateOrder });
 }
 
 export function stageInput(

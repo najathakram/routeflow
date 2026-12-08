@@ -226,9 +226,9 @@ describeDb("SA-1130 the import honours the offline price-review gate (real Postg
   };
 
   const numberedCsv = (number: string) =>
-    `Invoice Number,Customer Name,Total,Balance Due,Invoice Status\n${number},QA Import Co,100,0,Paid\n`;
+    `Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${number},QA Import Co,2026-09-15,100,0,Paid\n`;
   const numberlessCsv = (ref: string, balance: string, status: string) =>
-    `Invoice ID,Customer Name,Total,Balance Due,Invoice Status\n${ref},QA Import Co,100,${balance},${status}\n`;
+    `Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${ref},QA Import Co,2026-09-15,100,${balance},${status}\n`;
   const paymentsCsv = (number: string) =>
     `Invoice Number,Amount Applied to Invoice,Mode,Date\n${number},100,Cash,${YEAR}-01-02\n`;
   const importInvoices = (tenantId: string, csv: string) =>

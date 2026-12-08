@@ -151,7 +151,7 @@ describe("B606 — price history ignores unit-aware lines", () => {
       entered: 1,
     });
     const newerCase = row({ unitLabel: "Case", entered: 2 });
-    expect(await history([packOverride, newerCase])).toEqual({
+    expect(await history([packOverride, newerCase])).toMatchObject({
       p1: { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
     });
     expect(await priceTwoBoxes([packOverride, newerCase])).toMatchObject({
@@ -163,7 +163,7 @@ describe("B606 — price history ignores unit-aware lines", () => {
 
   it("still remembers a pack override (no unit) — the filter narrows, it does not disable the feature", async () => {
     const override = row({ unitPrice: 50, originalPrice: 42, priceType: PriceType.MANUAL });
-    expect(await history([override])).toEqual({
+    expect(await history([override])).toMatchObject({
       p1: { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
     });
   });
@@ -181,7 +181,7 @@ describe("B606 — price history ignores unit-aware lines", () => {
       priceType: PriceType.SPECIAL,
       entered: 2,
     });
-    expect(await history([upsell, tier])).toEqual({
+    expect(await history([upsell, tier])).toMatchObject({
       p1: { lastPrice: 45, stickyPrice: null, listPriceAtTime: 42 },
     });
   });

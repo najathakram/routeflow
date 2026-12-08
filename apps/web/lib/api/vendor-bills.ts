@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { auditHistoryKey } from "./audit";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "../generic-toast-copy";
@@ -8,6 +9,7 @@ import type {
   DuplicateVendorBillError,
   DuplicateVendorBillInfo,
   PriorScanSummary,
+  PurchaseOrderReconciliation,
   UnlinkedItemsError,
   VendorBillStatus,
 } from "@routeflow/types";
@@ -188,6 +190,18 @@ export function useVendorBill(id: string) {
     queryKey: ["vendor-bills", id],
     queryFn: () => apiClient.get(`/vendor-bills/${id}`).then((r) => r.data),
     enabled: !!id,
+  });
+}
+
+/** W-1477: ordered / received / billed per PO line (FINANCE; a 403 means "show nothing", so no retry).
+ *  The key starts with "vendor-bills", so every bill hook that invalidates ["vendor-bills"] (create, update,
+ *  void, receive, revert, delete) refreshes it already; the PO receive/edit hooks name it explicitly. */
+export function usePoReconciliation(poId: string, opts?: { enabled?: boolean }) {
+  return useQuery<PurchaseOrderReconciliation>({
+    queryKey: ["vendor-bills", "po-reconciliation", poId],
+    queryFn: () => apiClient.get(`/vendor-bills/po-reconciliation/${poId}`).then((r) => r.data),
+    enabled: !!poId && (opts?.enabled ?? true),
+    retry: false,
   });
 }
 
@@ -449,6 +463,7 @@ export function useRevertVendorBillToDraft() {
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write
       // #1528 (B86): the server restocks / un-stocks here — refresh the stock views too.
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
@@ -466,6 +481,7 @@ export function useVoidVendorBill() {
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write
       // #1528 (B86): the server restocks / un-stocks here — refresh the stock views too.
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
@@ -489,6 +505,7 @@ export function useRecordVendorBillPayment() {
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -508,6 +525,7 @@ export function useMoveVendorBillPaymentToCredit() {
     onSuccess: (_, { billId }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", billId] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", billId) }); // W-1504 PR1: History shows the write
       // The statement lives at ["suppliers", supplierId, "statement"] and the supplier's credit balance
       // under the same prefix; the mutation does not know the supplierId, so invalidate the prefix.
       qc.invalidateQueries({ queryKey: ["suppliers"] });

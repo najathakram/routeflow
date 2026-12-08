@@ -44,6 +44,7 @@ const FILES: Record<string, Role> = {
   "customers/portal-invite-email.ts": "layout",
   "documents/render-order-receipt.ts": "layout",
   "email/email.service.ts": "layout",
+  "email/invoice-due-digest-email.ts": "layout",
   "inventory/purchase-order-send-email.ts": "layout",
   "invoices/out-of-step-report.job.ts": "layout", // routeflowNotice: RouteFlow's own platform alert
   "messaging/providers/email-notification-template.ts": "layout",

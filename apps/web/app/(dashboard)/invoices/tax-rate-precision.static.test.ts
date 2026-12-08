@@ -3,7 +3,7 @@ import * as path from "path";
 
 /**
  * R5-1 (SA-814 §3, B296): InvoiceItem.taxRate is Decimal(9,6) (a fraction, a percent to 4 dp), so the invoice edit
- * line input keeps 6 decimals and the settings default-rate input accepts 4 decimals of percent. Source pins:
+ * line input shows the percent (4 decimals = the 6-dp fraction) and the settings default-rate input accepts 4 decimals of percent. Source pins:
  * both pages are thousands of lines and not mountable here; the rule itself is pinned in
  * packages/pricing/src/tax-precision.spec.ts.
  */
@@ -11,12 +11,16 @@ const edit = fs.readFileSync(path.join(__dirname, "[id]/edit/page.tsx"), "utf8")
 const settings = fs.readFileSync(path.join(__dirname, "../settings/page.tsx"), "utf8");
 
 describe("tax rate precision on the web inputs", () => {
-  it("the invoice edit line Tax % input keeps 6 decimals of the fraction (not the old 4)", () => {
+  it("the invoice edit line Tax % input keeps 4 decimals of percent through the pricing converters", () => {
     const tax = edit.slice(edit.indexOf('<MobileField label="Tax %">'));
     const input = tax.slice(0, tax.indexOf("</MobileField>"));
-    expect(input).toMatch(/decimals=\{TAX_RATE_FRACTION_DECIMALS\}/);
+    expect(input).toMatch(/decimals=\{TAX_PERCENT_DECIMALS\}/);
     expect(input).not.toMatch(/decimals=\{4\}/);
-    expect(edit).toMatch(/TAX_RATE_FRACTION_DECIMALS,[\s\S]*?from "@routeflow\/pricing"/);
+    expect(input).not.toMatch(/\bmax=/); // W-1752: a clamp turns a typed 825 into 100%
+    expect(input).not.toMatch(/\/ 100/);
+    expect(input).toMatch(/taxPercentToFraction/);
+    expect(input).toMatch(/taxFractionToPercent/);
+    expect(edit).toMatch(/taxPercentToFraction,[\s\S]*?from "@routeflow\/pricing"/);
   });
 
   it("the settings default tax rate accepts 4 decimals of percent and refuses a 5th", () => {
