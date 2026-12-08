@@ -163,7 +163,7 @@ export function ChangeCustomerDialog({
       open={open}
       onClose={onClose}
       title="Change customer"
-      className="max-md:fixed max-md:inset-0 max-md:top-0 max-md:h-[100dvh] max-md:max-h-none max-md:max-w-none max-md:translate-y-0 max-md:rounded-none"
+      className="max-md:fixed max-md:inset-0 max-md:top-0 max-md:h-[100dvh] max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
       footer={
         isDraft ? (
           <>

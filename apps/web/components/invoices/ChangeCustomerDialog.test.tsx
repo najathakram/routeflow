@@ -73,6 +73,13 @@ const warning409 = {
 beforeEach(() => jest.clearAllMocks());
 
 describe("ChangeCustomerDialog", () => {
+  it("the full-screen small-screen classes also cancel the horizontal centering shift", () => {
+    open();
+    const cls = screen.getByRole("dialog").className;
+    expect(cls).toContain("max-md:inset-0");
+    expect(cls).toContain("max-md:translate-x-0");
+  });
+
   it("the notice names the old customer once a customer is picked", async () => {
     open();
     await pickNew();
