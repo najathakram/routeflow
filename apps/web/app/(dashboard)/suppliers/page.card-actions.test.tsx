@@ -48,4 +48,30 @@ describe("OB-3 supplier actions", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
     await waitFor(() => expect(del).toHaveBeenCalledTimes(2));
   });
+
+  it("grid view: the header Edit pencil edits in place; the card body still opens the supplier", () => {
+    renderWithProviders(<SuppliersPage />);
+    fireEvent.click(screen.getByTitle("Grid view"));
+    fireEvent.click(screen.getAllByTitle("Edit supplier")[0]);
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Bolt Supply"));
+    expect(push).toHaveBeenCalledWith("/suppliers/s2");
+  });
+
+  it("bulk delete with one failure: honest toast count, only the failed id stays selected", async () => {
+    del.mockImplementation((id: string) =>
+      id === "s2" ? Promise.reject(new Error("has bills")) : Promise.resolve({}),
+    );
+    renderWithProviders(<SuppliersPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByLabelText("Select all"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Deleted 1 of 2/)).toBeInTheDocument();
+    expect(screen.getByText(/1 couldn.t be deleted: Bolt Supply/)).toBeInTheDocument();
+    // only the failed supplier stays selected
+    expect(screen.getByText("1 supplier selected")).toBeInTheDocument();
+  });
 });
