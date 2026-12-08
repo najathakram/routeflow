@@ -258,9 +258,11 @@ function DraftDockInner() {
       ) : (
         /* pointer-events-none on the wrapper so its transparent gaps never block
           clicks to page content underneath; each interactive chip re-enables them.
-          bottom-24 (not bottom-4) keeps the dock clear of the bottom-center PWA
-          install prompt (which lives in the bottom ~96px band, mirroring main's
-          pb-24) — they can no longer overlap and hide the Resume/Discard actions. */
+          md+ keeps bottom-24, clear of the bottom-center PWA install prompt (bottom ~96px
+          band, mirroring main's pb-24). Below md, bottom-24 sat on the page's own bottom
+          actions (new-invoice Preview, W-1861), so the dock drops into main's pb-24 band
+          (bottom-4). There it can meet the install prompt, which mounts only on the staff
+          home and can be dismissed. */
         <div className="pointer-events-none absolute left-4 z-40 flex max-h-[70vh] max-md:bottom-4 md:bottom-24 w-[min(92vw,420px)] flex-col gap-2 overflow-y-auto">
           {/* Collapse control — the pill with the parked count. */}
           {list.length > 0 && (
