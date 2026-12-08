@@ -863,8 +863,9 @@ export function useUpdateInvoicePayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}`, data).then((r) => r.data),
     // W-718: the invoice page also answers a duplicate-reference refusal itself ("Record anyway").
     meta: { localErrorToast: isRecordPaymentLocalRefusal },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -966,9 +967,10 @@ export function useVoidPayment() {
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}/void`).then((r) => r.data),
     // Row 348: both void surfaces toast a closed-day refusal themselves; the global toast stays quiet for it.
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -986,9 +988,10 @@ export function useSetCheckStatus() {
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)
         .then((r) => r.data),
     meta: { localErrorToast: isDayClosedRefusal },
-    onSuccess: (_, { invoiceId }) => {
+    onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
 }
