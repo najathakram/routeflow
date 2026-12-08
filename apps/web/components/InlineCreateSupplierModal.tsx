@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
@@ -52,7 +53,10 @@ export function InlineCreateSupplierModal({
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
+    // Root cause (OB-1): this form is rendered inside the host's <form> (nested forms are invalid HTML).
+    // Portal it out of the host DOM (below) AND stop the React submit bubbling through the portal to the host.
     e.preventDefault();
+    e.stopPropagation();
     const name = form.name.trim();
     if (!name) {
       toast({ title: "Supplier name is required", variant: "error" });
@@ -103,7 +107,7 @@ export function InlineCreateSupplierModal({
     });
   };
 
-  return (
+  const modal = (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4">
       <div className="w-full max-w-md rounded-xl bg-white shadow-xl">
         {/* Header */}
@@ -237,4 +241,5 @@ export function InlineCreateSupplierModal({
       </div>
     </div>
   );
+  return typeof document === "undefined" ? modal : createPortal(modal, document.body);
 }
