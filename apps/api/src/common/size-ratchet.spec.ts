@@ -58,7 +58,7 @@ const BASELINE: Record<string, number> = {
   "apps/web/components/ScanInvoiceModal.tsx": 3134,
   // P10: every apps/web source file of 2,500+ lines, measured on master 2a0af0f319 (wc -l).
   "apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx": 3543, // W-1870 PR-2: the one start rule moved to @routeflow/pricing (was 3549; measured 3543)
-  "apps/web/app/(dashboard)/invoices/new/page.tsx": 3024, // W-1870 PR-3 commit 1: the price-history mount and the margin hint -> invoices/_components/InvoiceLineAids.tsx, after PR-0 moved the pickers out (was 3314; measured 3024). I-214: baseline = head-measured count (commit 1 moved LevelCount out, 3302; the history cell adds 12)  // I-214 commit 1: LevelCount -> invoices/new/_components/LevelCount.tsx (was 3343 measured on master 0ecc005dd0; baseline 3338)
+  "apps/web/app/(dashboard)/invoices/new/page.tsx": 3047, // W-1870 PR-3 commit 3: the start, the stock note, the cost eye, the tier verdict and the created-product reset (3024 after commit 1; measured 3047). Commit 1: the price-history mount and the margin hint -> invoices/_components/InvoiceLineAids.tsx, after PR-0 moved the pickers out (was 3314; measured 3024). I-214: baseline = head-measured count (commit 1 moved LevelCount out, 3302; the history cell adds 12)  // I-214 commit 1: LevelCount -> invoices/new/_components/LevelCount.tsx (was 3343 measured on master 0ecc005dd0; baseline 3338)
   "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3199, // W-1761 follow-up: WhatsNextBanner -> [id]/_components/WhatsNextBanner.tsx (was 3319; measured 3199)
   "apps/web/app/(dashboard)/settings/page.tsx": 3148,
   "apps/web/app/(dashboard)/orders/_components/CounterSaleScreen.tsx": 2618,

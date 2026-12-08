@@ -1,7 +1,14 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import {
+  createTestQueryClient,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "@/test-utils/render";
 import type { PriceHistoryResponse, PriceSummaryResponse } from "@/lib/api/price-history";
+import { calendarDayInZone } from "@/lib/calendar-date";
 import { InvoiceLineAids, formatLastDay } from "./InvoiceLineAids";
 
 /** I-214 RF-INV-01 (T7, T8 and Rev 05 criteria 1, 4): the leaf that puts last prices on the Rate cell. */
@@ -297,7 +304,7 @@ describe("InvoiceLineAids", () => {
     expect(onBack).toHaveBeenCalledWith("k1", 22.5);
   });
 
-  it("V5: the newest chip is labelled 'Last: $18.75 / case · Sep 26' and never wraps inside itself", () => {
+  it("V5: the newest chip is labelled 'Last: $18.75 / case · Sep 26' and wraps inside its own cell", () => {
     renderWithProviders(
       <InvoiceLineAids
         customer={CUSTOMER}
@@ -309,7 +316,15 @@ describe("InvoiceLineAids", () => {
     );
     const chip = screen.getByRole("button", { name: /^Use last price \$18\.75 from/ });
     expect(chip.textContent).toBe("Last: $18.75 / case · Sep 26");
-    expect(chip).toHaveClass("whitespace-nowrap");
+    // row 4: the chip wraps inside its own cell (the date kept whole) and never runs under the next column
+    expect(chip).not.toHaveClass("whitespace-nowrap");
+    expect(chip).toHaveClass("max-w-full");
+    expect(within(chip).getByText("· Sep 26")).toHaveClass("whitespace-nowrap");
+    const group = chip.parentElement!;
+    expect(group).toHaveClass("flex-wrap", "max-w-full");
+    for (let el: HTMLElement | null = chip; el && el !== document.body; el = el.parentElement) {
+      expect(el.className).not.toMatch(/overflow-hidden|truncate|whitespace-nowrap(?!.*span)/);
+    }
   });
 
   it("excludeInvoiceId reaches the history request, and is absent when not given", async () => {
@@ -350,5 +365,145 @@ describe("InvoiceLineAids", () => {
         "excludeInvoiceId",
       );
     }
+  });
+
+  it("a business with no zone set reads the UTC day on the chip, as the server's source line does", async () => {
+    // the browser is in Chicago whatever zone the runner is in (jest's sandboxed process.env cannot move TZ), so the
+    // browser-day fallback would say Sep 26
+    const real = Date.prototype.toLocaleDateString;
+    const spy = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+      this: Date,
+      l?: Intl.LocalesArgument,
+      o?: Intl.DateTimeFormatOptions,
+    ) {
+      return real.call(this, l, { ...o, timeZone: "America/Chicago" });
+    });
+    try {
+      const year = new Date().getFullYear();
+      const sale = `${year}-09-27T00:30:00.000Z`;
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["settings"], { timezone: null });
+      const summary = {
+        "prod-1": {
+          last3: [
+            { date: sale, unitPrice: 18.75, unitLabel: "Case", unitsPerBox: 12, salePack: 12 },
+          ],
+          low: 18.75,
+          high: 18.75,
+        },
+      } as unknown as PriceSummaryResponse;
+      renderWithProviders(
+        <InvoiceLineAids
+          customer={CUSTOMER}
+          item={CASE_LINE}
+          locked={false}
+          summary={ready(summary)}
+          onUsePrice={onUse}
+          started={{ lastDay: `${year}-09-27`, tierPrice: 22.5, packWord: "case" }}
+        />,
+        { queryClient },
+      );
+      const chip = await screen.findByRole("button", { name: /^Use last price/ });
+      expect(chip.textContent).toMatch(/Sep 27$/);
+      expect(screen.getByTestId("price-source").textContent).toMatch(/Sep 27/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(["America/Chicago", "Pacific/Kiritimati"])(
+    "a date-only issueDate keeps its calendar day on the chip in a %s browser, as the source line does",
+    async (browserZone) => {
+      const real = Date.prototype.toLocaleDateString;
+      const spy = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+        this: Date,
+        l?: Intl.LocalesArgument,
+        o?: Intl.DateTimeFormatOptions,
+      ) {
+        return real.call(this, l, { ...o, timeZone: browserZone });
+      });
+      try {
+        const year = new Date().getFullYear();
+        const queryClient = createTestQueryClient();
+        queryClient.setQueryData(["settings"], { timezone: "America/New_York" });
+        const summary = {
+          "prod-1": {
+            last3: [
+              {
+                date: `${year}-12-08T00:00:00.000Z`,
+                unitPrice: 18.75,
+                unitLabel: "Case",
+                unitsPerBox: 12,
+                salePack: 12,
+              },
+            ],
+            low: 18.75,
+            high: 18.75,
+          },
+        } as unknown as PriceSummaryResponse;
+        renderWithProviders(
+          <InvoiceLineAids
+            customer={CUSTOMER}
+            item={CASE_LINE}
+            locked={false}
+            summary={ready(summary)}
+            onUsePrice={onUse}
+            started={{ lastDay: `${year}-12-08`, tierPrice: 22.5, packWord: "case" }}
+          />,
+          { queryClient },
+        );
+        const chip = await screen.findByRole("button", { name: /^Use last price/ });
+        expect(chip.textContent).toMatch(/Dec 8$/);
+        expect(screen.getByTestId("price-source").textContent).toMatch(/Dec 8/);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it("the chip and the source line name the same day for one sale, in the business's zone", async () => {
+    // a business zone whose day for this instant is NOT the browser's day, whatever zone the browser is in
+    const sale = new Date(`${new Date().getFullYear()}-12-08T03:00:00.000Z`);
+    const local = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const zone = ["Pacific/Kiritimati", "Pacific/Pago_Pago"].find(
+      (z) => calendarDayInZone(z, sale) !== local(sale),
+    )!;
+    const tenantDay = calendarDayInZone(zone, sale);
+    const label = formatLastDay(tenantDay)!;
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(["settings"], { timezone: zone });
+    const summary: PriceSummaryResponse = {
+      "prod-1": {
+        last3: [
+          {
+            date: sale.toISOString(),
+            unitPrice: 18.75,
+            unitLabel: "Case",
+            unitsPerBox: 12,
+            salePack: 12,
+          },
+        ],
+        low: 18.75,
+        high: 18.75,
+      } as PriceSummaryResponse[string],
+    };
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(summary)}
+        onUsePrice={onUse}
+        started={{ lastDay: tenantDay, tierPrice: 22.5, packWord: "case" }}
+      />,
+      { queryClient },
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Use last price/ }).textContent).toMatch(
+        new RegExp(`${label}$`),
+      ),
+    );
+    expect(screen.getByTestId("price-source").textContent).toContain(`Last price · ${label} ·`);
   });
 });

@@ -139,6 +139,7 @@ import {
   InvoiceLineCost,
   useInvoiceLineSummary,
 } from "../_components/InvoiceLineAids";
+import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
@@ -677,13 +678,14 @@ export default function NewInvoicePage() {
       const next = prev.map((it) => {
         const product = it.productId ? pickedProducts.current.get(it.productId) : undefined;
         if (!product || it.priceEdited || it.unitLabel) return it;
+        if (it.startedFrom?.customerId === customer.id) return it; // W-1870: this customer's own start stays
         const fresh = catalogPricing(product, {
           customerTier: customerTierFor(undefined, customer.pricingTier),
           customerPrice: priceMap[product.id],
           lineTier: tierFor(product.id),
           layerLine: layerLineFor(product),
         });
-        if (fresh.effectivePrice === it.unitPrice) return it;
+        if (fresh.effectivePrice === it.unitPrice && !it.startedFrom) return it;
         changed = true;
         const special = fresh.effectivePrice !== fresh.listPrice;
         return {
@@ -696,6 +698,7 @@ export default function NewInvoicePage() {
           priceType: fresh.priceType,
           tierPrices: fresh.tierPrices,
           overrideReason: undefined,
+          startedFrom: undefined, // a start never follows a customer switch, nor re-starts
         };
       });
       return changed ? next : prev;
@@ -766,6 +769,7 @@ export default function NewInvoicePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- layerLevelLine reads the current layer; items is the trigger
   }, [items, priceLayer.ready, priceLayer.enabled]);
   const priceSummary = useInvoiceLineSummary(customer?.id, items);
+  const { startOf, stockNote } = useInvoiceLineStart(items, customer?.id);
   /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
   const pendingUnitOf = (it: LineItemState) => {
     const status = statusFor(toUnitLine(it));
@@ -1136,6 +1140,7 @@ export default function NewInvoicePage() {
       tierPrices: fresh.tierPrices,
       startOnDefaultUnit: dflt || undefined,
       pendingTaps: dflt ? 1 : undefined,
+      ...startOf(product.id, fresh, !!layerLineFor(product), upb),
     };
 
     // With units on a re-add matches the PACK line of the product (a Case line is a different line); a unit line
@@ -2406,6 +2411,19 @@ export default function NewInvoicePage() {
                             priceEdited: false,
                             startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
                             pendingTaps: unitsOn && !!pid ? 1 : undefined,
+                            ...startOf(
+                              pid,
+                              {
+                                effectivePrice,
+                                listPrice: price ? parseFloat(price) : undefined,
+                                priceType:
+                                  layerLine?.priceType ??
+                                  (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                pricing,
+                              },
+                              !!layerLine,
+                              upb,
+                            ),
                             ...(upb
                               ? seedLineQty(upb, scanLevel)
                               : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
@@ -2547,6 +2565,7 @@ export default function NewInvoicePage() {
                           className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11 max-md:w-full"
                         />
                       )}
+                      {stockNote(item.key)}
                     </div>
 
                     {/* Unit price */}
@@ -2577,6 +2596,8 @@ export default function NewInvoicePage() {
                         summary={priceSummary}
                         locked={!!pendingUnitOf(item)}
                         onUsePrice={setLinePrice}
+                        started={startedView(item)}
+                        onBackToTier={setLinePrice}
                       />
                       {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
@@ -2606,6 +2627,7 @@ export default function NewInvoicePage() {
                         item={item}
                         floor={floorForCategory(marginConfig, item.category)}
                         acked={floorAcked.has(item.key)}
+                        onDemand
                         onSetToFloor={setLinePrice}
                         onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
                       />
@@ -2831,6 +2853,7 @@ export default function NewInvoicePage() {
                       boxes: upb ? 1 : undefined,
                       pieces: upb ? 0 : undefined,
                       qty: upb ? upb : item.qty || 1,
+                      startedFrom: undefined,
                     }
                   : item,
               ),

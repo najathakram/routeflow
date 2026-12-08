@@ -816,6 +816,10 @@ export interface RecordInvoicePaymentDto {
   bankCharges?: number;
   status?: "DRAFT" | "PAID";
   reference?: string;
+  /** W-1474 R4w: a CHECK's details (the server stores them only for CHECK). */
+  checkNumber?: string;
+  bankName?: string;
+  checkDate?: string;
   notes?: string;
   /** SA-824: the dialog's Idempotency-Key holder (never sent in the body). */
   submitKey?: PaymentKeyHolder;
