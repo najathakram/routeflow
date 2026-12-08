@@ -8,7 +8,7 @@
 - `apps/web/app/(dashboard)/_components/gates/PlanGates.tsx`: `LockedPage({…})`, `GraceBanner({…})`, `InlineResolveModal({…})`
 - `apps/web/app/(dashboard)/_components/gates/RouteGuard.tsx`: `RouteGuard({…})`
 - `apps/web/app/(dashboard)/_components/nav-active.ts`: `activeLeafHref(leaves, pathname)`
-- `apps/web/app/(dashboard)/_components/nav-config.ts`: `type NavLeaf`, `type NavGroup`, `type NavSkeleton`, `type NavEntry`, `OPERATOR_NAV`, `INSIGHTS_LEAF`, `SALES_FIRST_NAV`, `CUSTOMER_NAV`, `DRIVER_NAV`, `defaultOpenGroup(nav, pathname)`, `navLabelForPath(rawPathname)`
+- `apps/web/app/(dashboard)/_components/nav-config.ts`: `type NavLeaf`, `type NavGroup`, `type NavSkeleton`, `type NavEntry`, `OPERATOR_NAV`, `INSIGHTS_LEAF`, `SALES_FIRST_NAV`, `invoiceLedNav()`, `CUSTOMER_NAV`, `DRIVER_NAV`, `defaultOpenGroup(nav, pathname)`, `navLabelForPath(rawPathname)`
 - `apps/web/app/(dashboard)/_components/nav-index.ts`: `navLeaves(nav)`, `activeNavLeaf(nav, pathname)`, `activeNavGroup(nav, pathname)`, `SHORTCUT_KEYS`, `type NavShortcut`, `navShortcuts(nav)`, `navShortcutTargets(nav)`, `NAV_ALIASES`, `type QuickAction`, `quickActions(nav, opts)`, `quickActionHref(action)`
 - `apps/web/app/(dashboard)/_components/nav-layout-editor.ts`: `type EditorLeaf`, `type EditorRow`, `DEFAULT_NAV_LAYOUT`, `editorRows(indexNav, order)`, `moveRow(rows, saved, id, to)`, `PIN_CAP_LINE`, `pinBlock(layout, href)`, `togglePin(layout, href)`, `toggleHidden(layout, href)`, `sameNavLayout(a, b)`, `navPresetOf(layout)`, `applyNavPreset(layout, preset)`, `suggestNavPreset(o)`
 - `apps/web/app/(dashboard)/_components/nav-layout.ts`: `PINNED_GROUP_LABEL`, `applyNavLayout(nav, layout)`
@@ -29,6 +29,7 @@
 - `apps/web/app/(dashboard)/credit-notes/[id]/page.tsx`: `CreditNoteDetailPage()`
 - `apps/web/app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx`: `CreditAmountPane({…})`
 - `apps/web/app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx`: `useCreditMemoModes()`, `interface MemoInvoice`, `CreditMemoForm({…})`
+- `apps/web/app/(dashboard)/credit-notes/_components/CreditNotesKitList.tsx`: `interface StatTileProps`, `interface CreateCreditNoteModalProps`, `interface CreditNotesKitListProps`, `CREDIT_NOTE_KIT_COLUMNS`, `CreditNotesKitList({…})`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-auto-apply-copy.ts`: `beforeSaveLine(customerName, hasUnpaid)`, `interface Origin`, `interface AfterSaveCopy`, `amountAfterSave(args)`, `productsAfterSave(args)`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-invoice-status.ts`: `invoiceTakesCredit(status)`, `offersUseOn(status?)`
 - `apps/web/app/(dashboard)/credit-notes/_components/memo-plan-gate.ts`: `MEMO_PLAN_REFUSED`, `MEMO_PLAN_UNCHECKED`, `memoPlanGateLine(err)`
@@ -59,6 +60,14 @@
 - `apps/web/app/(dashboard)/dashboard/FirstRunCard.tsx`: `firstRunErrorLine(error)`, `FirstRunCard({…})`
 - `apps/web/app/(dashboard)/dashboard/GetTheAppStrip.tsx`: `GET_THE_APP_DISMISSED_KEY`, `GetTheAppStrip({…})`
 - `apps/web/app/(dashboard)/dashboard/GettingStartedBanner.tsx`: `GettingStartedBanner({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/ArAgingWidget.tsx`: `interface AgingData`, `ArAgingWidget({…})`, `ArAgingSlot({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/LowStockPanel.tsx`: `interface Product`, `LowStockPanel({…})`, `LowStockSlot({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/ModeSwitcher.tsx`: `type ViewMode`, `MODE_STORAGE_KEY`, `ModeSwitcher({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/OverdueInvoicesPanel.tsx`: `OverdueInvoicesPanel({…})`, `OverdueInvoicesSlot({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/StatCards.tsx`: `StatCardsSlot({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/ctx.ts`: `interface DashboardWidgetCtx`
+- `apps/web/app/(dashboard)/dashboard/_widgets/registry.tsx`: `type DashboardWidgetId`, `type PermsState`, `type TileState`, `interface DashboardWidget`, `DASHBOARD_WIDGETS`, `tileState(id, principal, permsState)`, `DashboardWidgetSlot({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/shared.tsx`: `fmt(n)`, `fmtMoney(n)`, `STAT_CARD_MIN_H`, `OVERDUE_PANEL_MIN_H`, `AR_AGING_MIN_H`, `LOW_STOCK_MIN_H`, `StatSkeleton({…})`, `UNKNOWN_KPI`, `{KPI_TILE} from @/lib/kpi-tile`, `PanelLoadError({…})`, `shipCount(q)`
 - `apps/web/app/(dashboard)/dashboard/page.tsx`: `DashboardPage()`
 - `apps/web/app/(dashboard)/deliveries/_components/DeliveryBottomSheet.tsx`: `type SheetDetent`, `interface DeliverySheetOverflowAction`, `interface DeliveryBottomSheetProps`, `DeliveryBottomSheet({…})`
 - `apps/web/app/(dashboard)/deliveries/_components/DeliveryMobileLayout.tsx`: `interface DeliveryMobileLayoutProps`, `DeliveryMobileLayout({…})`
@@ -83,6 +92,7 @@
 - `apps/web/app/(dashboard)/finance/commissions/_components/RecordPayoutModal.tsx`: `RecordPayoutModal({…})`
 - `apps/web/app/(dashboard)/finance/commissions/page.tsx`: `CommissionStatementsPage()`
 - `apps/web/app/(dashboard)/finance/customers/page.tsx`: `FinanceCustomersRedirect()`
+- `apps/web/app/(dashboard)/finance/dashboard/_components/ar-rank-cards.tsx`: `ArDeliveredLine({…})`, `ArRankCards({…})`
 - `apps/web/app/(dashboard)/finance/dashboard/page.tsx`: `FinanceDashboardPage()`
 - `apps/web/app/(dashboard)/finance/expenses/new/page.tsx`: `NewExpensePage()`
 - `apps/web/app/(dashboard)/finance/expenses/page.tsx`: `LegacyExpensesHubRedirect({…})`
@@ -109,7 +119,6 @@
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderScanBar.tsx`: `PurchaseOrderScanBar({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersCreateModal.tsx`: `CreatePOModal({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersEditModal.tsx`: `PurchaseOrdersEditModal({…})`
-- `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersReceiveModal.tsx`: `ReceivePOModal({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersTab.tsx`: `poStatusBadge(status)`, `PurchaseOrdersTab({…})`
 - `apps/web/app/(dashboard)/inventory/_components/QuickRestockModal.tsx`: `QuickRestockModal({…})`
 - `apps/web/app/(dashboard)/inventory/_components/SendPurchaseOrderDialog.tsx`: `interface SendablePurchaseOrder`, `SendPurchaseOrderDialog({…})`
@@ -117,7 +126,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
 - `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `linesChanged(po, items)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
-- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`
+- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`, `outstandingQty(item)`, `sayQty(n, unitsPerBox)`, `overReceiptMessage(qty, item, unitsPerBox)`
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
 - `apps/web/app/(dashboard)/inventory/_components/use-po-scan.ts`: `usePurchaseOrderScan({…})`
 - `apps/web/app/(dashboard)/inventory/movements/_components/MovementsExportButton.tsx`: `interface MovementsExportFilters`, `MovementsExportButton({…})`
@@ -126,6 +135,8 @@
 - `apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx`: `StockCountDetailPage()`
 - `apps/web/app/(dashboard)/inventory/stock-counts/page.tsx`: `StockCountsHistoryPage()`
 - `apps/web/app/(dashboard)/invoices/[id]/AdjustPricesPanel.tsx`: `AdjustPricesPanel({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/CategorySummary.tsx`: `CategorySummary({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/EditTermsModal.tsx`: `interface EditTermsFields`, `EditTermsModal({…})`, `editTermsErrorCopy(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/GiveCreditAction.tsx`: `GiveCreditAction({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLineAmount.tsx`: `InvoiceLineAmount({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx`: `InvoiceLinePrice({…})`
@@ -134,18 +145,25 @@
 - `apps/web/app/(dashboard)/invoices/[id]/RemoveCreditButton.tsx`: `RemoveCreditButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidPaymentModal.tsx`: `VoidPaymentModal({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/VoidSaleDialog.tsx`: `VoidSaleDialog({…})`, `useVoidSaleMenu(invoice)`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidedPaymentLine.tsx`: `VoidedPaymentLine({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `InvoiceRevisionHistory({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/WhatsNextBanner.tsx`: `WhatsNextBanner({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/SoldUnitQty.tsx`: `SoldUnitQty({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
 - `apps/web/app/(dashboard)/invoices/create/page.tsx`: `InvoiceCreatePage()`
+- `apps/web/app/(dashboard)/invoices/follow-up-answer.tsx`: `MAX_MATCH_CANDIDATES`, `interface AnswerTarget`, `FollowUpAnswer({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/InvoiceBasisChooser.tsx`: `type InvoiceBasis`, `useInvoiceStartBasis(setBasis)`, `InvoiceBasisChooser({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/InvoiceLicenseGuard.tsx`: `useInvoiceLicenseGuard(customer, onRemoveLines?)`, `removeBlockedLines(items, categoryIds, categoryOf, fallback?)`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`
@@ -153,6 +171,7 @@
 - `apps/web/app/(dashboard)/invoices/new/invoice-line-unit-adapter.ts`: `interface InvoiceUnitFields`, `toUnitLine(it, opts)`, `fromUnitLine(orig, v, tierOf)`, `chooseUnit(items, key, option, refresh, tierOf)`, `pickerLineOf(it, layer?)`, `hasPackSnapshot(it)`, `pickerLayerFor(it, rows)`, `withTypedPrice(it, unitPrice)`, `unitViews(items)`, `mergeResolvedInvoiceLines(cur, before, done, folds, tierOf)`, `updateViews(prev, fn, tierOf)`, `mergeIntoPackLine(it, scanLevel, dfltStart)`, `matchesPackLine(it, productId)`, `unitPayload(it)`, `saleUnitPriceField(it)`, `unitRefusalCopy(err)`, `unitProductIds(items)`
 - `apps/web/app/(dashboard)/invoices/new/page.tsx`: `NewInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`
+- `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
 - `apps/web/app/(dashboard)/invoices/payments/page.tsx`: `InvoicePaymentsRedirect()`
@@ -171,6 +190,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/DeleteOrderTier.tsx`: `DeleteOrderTier({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/DeliverAgainTier.tsx`: `DeliverAgainTier({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/DeliveredLineLock.tsx`: `DeliveredLockedQty({…})`, `DeliveredLockedHint({…})`, `CorrectableLineNote({…})`, `TakeOffConfirm({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/DeliveredLineRefusal.tsx`: `interface DeliveredRefusal`, `deliveredRefusalOf(err, lines, sent)`, `DeliveredLineRefusal({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/DeliveryStepsAbsentNote.tsx`: `DeliveryStepsAbsentNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/DemoteReasonModal.tsx`: `DemoteReasonModal({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/EditCasesPieces.tsx`: `EditCasesPieces({…})`
@@ -181,6 +201,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicedEditNotice.tsx`: `interface InvoicedEditNoticeInvoice`, `liveInvoices(invoices?)`, `InvoicedEditNotice({…})`, `EditItemsLockedNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicesNeedReviewBadge.tsx`: `newestDraftId(invoices?)`, `flaggedAtStopLine(review?)`, `InvoicesNeedReviewBadge({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRow(props)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderInvoiceStatusLine.tsx`: `OrderInvoiceStatusLine({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderInvoiceSyncNotice.tsx`: `useOrderInvoiceSyncGuard(order, editing, resave?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemCards.tsx`: `COLLAPSE_AFTER`, `lineRowProps(li, orderStatus, fulfillPath?)`, `OrderLineItemCards(props)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemsTable.tsx`: `OrderLineItemsTable(props)`
@@ -198,6 +219,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/SendInvoiceModal.tsx`: `interface InvoiceModalData`, `SendInvoiceModal({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/SentInvoiceEditConfirm.tsx`: `sentRevertNumbersOf(err)`, `useSentInvoiceEditConfirm(numbers, active)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/StickyEditBar.tsx`: `StickyEditBar({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/change-request-toasts.ts`: `resolvedToastTitle(action)`, `resolveRefusalToast(code)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/create-invoice-variant.ts`: `createInvoiceVariant(status, isEditing, isPos)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/invoice-out-of-step.ts`: `type OutOfStepInvoice`, `type OutOfStep`, `outOfStepOf(invoices?)`, `OUT_OF_STEP_BADGE_COPY`, `OUT_OF_STEP_NOTICE_COPY`, `LANDED_ON_INVOICE_COPY`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-far-from-list.ts`: `lineFarFromListReference(it)`
@@ -211,6 +233,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-ready-for-pickup.ts`: `useReadyForPickupAction(p)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-save-chord.ts`: `SAVE_CHORD_KEYS`, `saveChordHandler(save, blocked)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-scroll-after-save.ts`: `useScrollAfterSave(isEditing)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/useEditFromInvoice.ts`: `useEditFromInvoice({…})`
 - `apps/web/app/(dashboard)/orders/[id]/edit-cases-pieces.ts`: `isCasesPiecesLine(it)`, `casesPiecesOf(it)`, `applyCasesPieces(it, next)`
 - `apps/web/app/(dashboard)/orders/[id]/edit-leave-guard.tsx`: `isEditDirty(seed, current)`, `leavingHref(e)`, `useEditLeaveGuard(dirty, onDiscard, onNoPreviousPage, options)`, `useOrderEditLeaveGuard(dirty, onDiscard, router)`, `useDraftEditLeaveGuard(what, draft, editing, router, backHref)`
 - `apps/web/app/(dashboard)/orders/[id]/edit-line-controls.ts`: `EDIT_CONTROL_H`, `EDIT_TAP_BELOW_LG`, `EDIT_QTY_INPUT`
@@ -409,9 +432,14 @@
 - `apps/web/app/(dashboard)/products/page.tsx`: `ProductsPage()`
 - `apps/web/app/(dashboard)/promotions/page.tsx`: `PromotionsPage()`
 - `apps/web/app/(dashboard)/purchase-orders/ScanPoButton.tsx`: `ScanPoButton({…})`
+- `apps/web/app/(dashboard)/purchase-orders/[id]/PoReconciliation.tsx`: `PoReconciliation({…})`
 - `apps/web/app/(dashboard)/purchase-orders/[id]/PurchaseOrderDetail.tsx`: `PurchaseOrderDetail({…})`
 - `apps/web/app/(dashboard)/purchase-orders/[id]/page.tsx`: `PurchaseOrderPage()`
 - `apps/web/app/(dashboard)/purchase-orders/[id]/po-detail-logic.ts`: `interface PoActions`, `poActions(status)`, `interface CreateBillAction`, `createBillAction(po, billsVisible)`
+- `apps/web/app/(dashboard)/purchase-orders/[id]/receive/ExpectedCharges.tsx`: `ExpectedCharges({…})`
+- `apps/web/app/(dashboard)/purchase-orders/[id]/receive/ReceivePurchaseOrder.tsx`: `ReceivePurchaseOrder({…})`
+- `apps/web/app/(dashboard)/purchase-orders/[id]/receive/page.tsx`: `ReceivePurchaseOrderPage()`
+- `apps/web/app/(dashboard)/purchase-orders/[id]/receive/receive-logic.ts`: `interface ReceiveLine`, `interface ReceiveEntry`, `outstandingOf(l)`, `interface ReceiveLineStatus`, `lineStatus(l, e)`, `confirmBlock(lines, entries)`, `canConfirm(lines, entries)`, `buildReceiveBody(lines, entries, extra)`
 - `apps/web/app/(dashboard)/purchase-orders/page.tsx`: `PurchaseOrdersPage()`
 - `apps/web/app/(dashboard)/purchase-orders/po-detail.fixture.ts`: `realDetailItem`, `oldShapeDetailItem`
 - `apps/web/app/(dashboard)/purchases/page.tsx`: `PurchasesRedirect()`
@@ -462,6 +490,7 @@
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
+- `apps/web/app/(dashboard)/settings/_components/InvoiceCcCard.tsx`: `CC_ADDRESS_RE`, `ccRowErrors(rows)`, `InvoiceCcCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCopyCard.tsx`: `InvoiceCopyCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutCard.tsx`: `InvoiceLayoutCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx`: `interface InvoiceLayoutFlags`, `InvoiceLayoutPreview({…})`
@@ -474,10 +503,12 @@
 - `apps/web/app/(dashboard)/settings/_components/NeedsAttention.tsx`: `NeedsAttention({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationRulesCard.tsx`: `NotificationRulesCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx`: `NotificationsSettingsTab()`
+- `apps/web/app/(dashboard)/settings/_components/PackingSlipCard.tsx`: `PACKING_SLIP_COPY`, `PackingSlipCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`
 - `apps/web/app/(dashboard)/settings/_components/RegulatedSettingsTab.tsx`: `RegulatedSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/RouteDefaultsCard.tsx`: `RouteDefaultsCard()`
 - `apps/web/app/(dashboard)/settings/_components/SendingDomainCard.tsx`: `SendingDomainCard()`
+- `apps/web/app/(dashboard)/settings/_components/SettingsCardLoadState.tsx`: `SettingsCardLoadState({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsFinder.tsx`: `SettingsFinder({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsHub.tsx`: `type LooseCard`, `SettingsHub({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsRail.tsx`: `SettingsRail({…})`
@@ -485,6 +516,7 @@
 - `apps/web/app/(dashboard)/settings/_components/SidebarEditor.tsx`: `SidebarEditor()`
 - `apps/web/app/(dashboard)/settings/_components/StaffOrderEmailCard.tsx`: `StaffOrderEmailCard()`
 - `apps/web/app/(dashboard)/settings/_components/StripeConnectCard.tsx`: `StripeConnectCard()`
+- `apps/web/app/(dashboard)/settings/_components/UndoLastNavChange.tsx`: `NAV_CHANGED_COPY`, `NAV_BUSY_COPY`, `navWriteErrorLine(err, fallback)`, `UndoLastNavChange({…})`
 - `apps/web/app/(dashboard)/settings/_components/invoice-template-draft.ts`: `type TemplateValues`, `savedValues(sections, invoice, settings)`, `switchChecked(c, stored)`, `switchStored(c, checked)`, `editedFields(saved, edits)`, `interface PatchBodies`, `toPatchBodies(sections, saved, edits)`
 - `apps/web/app/(dashboard)/settings/_components/settings-groups.ts`: `type GroupMeta`, `GROUP_META`, `GROUP_TITLES`, `ROW_ICONS`, `entryCrumb(e)`, `CHIPS`
 - `apps/web/app/(dashboard)/settings/_components/settings-index.ts`: `type IndexEntry`, `buildIndex(o)`, `normalize(s)`, `searchIndex(q, entries)`, `GROUP_ROWS`, `listGroup(entries, key, o)`, `rowHref(e)`, `searchSettings(q, entries)`, `splitHighlight(label, q)`, `activeEntryIds(entries, loc)`
@@ -499,6 +531,7 @@
 - `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`
 - `apps/web/app/(dashboard)/settings/billing/BillingStatusCard.tsx`: `BillingStatusCard({…})`
 - `apps/web/app/(dashboard)/settings/billing/PaidReturnNotice.tsx`: `PaidReturnNotice()`
+- `apps/web/app/(dashboard)/settings/billing/StalePaymentLinkNotice.tsx`: `StalePaymentLinkNotice()`
 - `apps/web/app/(dashboard)/settings/billing/end-trial-toast.ts`: `endTrialToast(result)`
 - `apps/web/app/(dashboard)/settings/billing/page.tsx`: `type EnableAddonError`, `BillingSettingsPage()`
 - `apps/web/app/(dashboard)/settings/import/page.tsx`: `SettingsImportPage()`
@@ -521,6 +554,7 @@
 - `apps/web/app/(dashboard)/settings/restrictions/rules/page.tsx`: `RestrictionRulesPage()`
 - `apps/web/app/(dashboard)/settings/units/page.tsx`: `UnitsPage()`
 - `apps/web/app/(dashboard)/shipments/page.tsx`: `ShipmentsPage()`
+- `apps/web/app/(dashboard)/statements/page.tsx`: `StatementsPage()`
 - `apps/web/app/(dashboard)/suppliers/[id]/page.tsx`: `SupplierDetailPage()`
 - `apps/web/app/(dashboard)/suppliers/page.tsx`: `SuppliersPage()`
 - `apps/web/app/(dashboard)/tobacco/page.tsx`: `TobaccoRedirect()`
