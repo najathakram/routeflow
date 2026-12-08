@@ -859,8 +859,8 @@ export default function RouteRunDetailPage() {
 
   const name = run?.route?.name ?? "Route";
   React.useEffect(() => {
-    setTitle(name, { pageHasH1: !!run });
-  }, [setTitle, name, run]);
+    setTitle(name, { pageHasH1: !!run && !isError });
+  }, [setTitle, name, run, isError]);
 
   if (isLoading) {
     return (

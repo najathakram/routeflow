@@ -406,8 +406,8 @@ export default function ReturnDetailPage() {
   const undoAccess = useUndoReturnAccess(ret?.kind === "STANDARD" ? "STANDARD" : "INLINE");
 
   React.useEffect(() => {
-    if (ret) setTitle(ret.returnNumber, { pageHasH1: true });
-  }, [ret, setTitle]);
+    setTitle(ret?.returnNumber ?? "Return", { pageHasH1: !!ret && !isError });
+  }, [ret, isError, setTitle]);
 
   if (isLoading) {
     return (

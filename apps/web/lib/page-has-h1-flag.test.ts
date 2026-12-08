@@ -20,7 +20,7 @@ const PAGES: Array<[string, RegExp]> = [
     "drivers/[id]/page.tsx",
     /setTitle\(driver\?\.contactName \?\? "Driver", \{\s*pageHasH1: !!driver,?\s*\}\)/,
   ],
-  ["routes/[id]/page.tsx", /setTitle\(name, \{\s*pageHasH1: !!run,?\s*\}\)/],
+  ["routes/[id]/page.tsx", /setTitle\(name, \{\s*pageHasH1: !!run && !isError,?\s*\}\)/],
   [
     "routes/[id]/dispatch/page.tsx",
     /setTitle\(`Dispatch — \$\{routeName\}`, \{\s*pageHasH1: !!run,?\s*\}\)/,
@@ -37,7 +37,10 @@ const PAGES: Array<[string, RegExp]> = [
     "settings/billing/page.tsx",
     /setTitle\("Plan & billing", \{\s*pageHasH1: !sub\.isLoading && !sub\.isError && !!sub\.data,?\s*\}\)/,
   ],
-  ["returns/[id]/page.tsx", /setTitle\(ret\.returnNumber, \{ pageHasH1: true \}\)/],
+  [
+    "returns/[id]/page.tsx",
+    /setTitle\(ret\?\.returnNumber \?\? "Return", \{\s*pageHasH1: !!ret && !isError,?\s*\}\)/,
+  ],
   ["choose-plan/page.tsx", /setTitle\("Choose your plan", \{ pageHasH1: true \}\)/],
 ];
 
