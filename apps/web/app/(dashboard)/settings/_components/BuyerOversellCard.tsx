@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Loader2 } from "lucide-react";
-import { Button, Card, useToast } from "@routeflow/ui/web";
+import { useToast } from "@routeflow/ui/web";
 import { useInventorySettings, useUpdateInventorySettings } from "@/lib/api/inventory-settings";
 import { MiniSwitch } from "./MiniSwitch";
+import { SettingsCardLoadState } from "./SettingsCardLoadState";
 
 /**
  * Settings → Out-of-stock ordering. One switch over the tenant-level `orders.buyerOversell`
@@ -83,79 +83,66 @@ export function BuyerOversellCard({ canEdit }: { canEdit: boolean }) {
   }
 
   return (
-    <Card title={OVERSELL_COPY.title}>
-      {isLoading ? (
-        <div className="flex items-center gap-2 text-sm text-navy/60">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
-      ) : isError || !data ? (
-        <div className="flex items-center justify-between gap-3 text-sm text-navy/70">
-          <span>{OVERSELL_COPY.loadFailed}</span>
-          <Button variant="secondary" size="sm" onClick={() => refetch()}>
-            Retry
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="text-sm font-medium text-navy">{OVERSELL_COPY.label}</div>
-              <div className="text-xs text-navy/55">{OVERSELL_COPY.description}</div>
-            </div>
-            {/* The switch is 36x20: the label gives it a 44x44 touch target (a tap on it toggles). */}
-            <label
-              data-testid="oversell-switch-target"
-              className="-m-1 flex min-h-[44px] min-w-[44px] flex-none cursor-pointer items-center justify-center"
-            >
-              <MiniSwitch
-                checked={on}
-                disabled={!canEdit || update.isPending}
-                onToggle={onToggle}
-                ariaLabel={OVERSELL_COPY.label}
-              />
-            </label>
+    <SettingsCardLoadState
+      title={OVERSELL_COPY.title}
+      query={{ isLoading, isError, refetch }}
+      ready={!!data}
+      failedText={OVERSELL_COPY.loadFailed}
+    >
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-navy">{OVERSELL_COPY.label}</div>
+            <div className="text-xs text-navy/55">{OVERSELL_COPY.description}</div>
           </div>
-          <fieldset
-            className="space-y-1.5 border-t border-surface-border pt-3"
-            disabled={!canEditVisibility || update.isPending}
+          {/* The switch is 36x20: the label gives it a 44x44 touch target (a tap on it toggles). */}
+          <label
+            data-testid="oversell-switch-target"
+            className="-m-1 flex min-h-[44px] min-w-[44px] flex-none cursor-pointer items-center justify-center"
           >
-            <legend className="text-sm font-medium text-navy">
-              {OVERSELL_COPY.visibilityTitle}
-            </legend>
-            {(
-              [
-                ["show", OVERSELL_COPY.visibilityShow],
-                ["hide", OVERSELL_COPY.visibilityHide],
-              ] as const
-            ).map(([value, label]) => (
-              <label
-                key={value}
-                className="flex cursor-pointer items-start gap-2 text-sm text-navy"
-              >
-                <input
-                  type="radio"
-                  name="buyer-backorder-visibility"
-                  value={value}
-                  checked={visibility === value}
-                  onChange={() => onVisibility(value)}
-                  className="mt-1"
-                />
-                <span>{label}</span>
-              </label>
-            ))}
-            <p className="text-xs text-navy/55">{OVERSELL_COPY.visibilityNeedsSwitch}</p>
-          </fieldset>
-          {!canEdit && <p className="text-xs text-navy/55">{OVERSELL_COPY.readOnly}</p>}
-          {overrides > 0 && (
-            <p className="text-xs text-navy/55">
-              {overrides === 1
-                ? "1 customer has their own setting and ignores this default."
-                : `${overrides} customers have their own setting and ignore this default.`}{" "}
-              Change it on that customer&apos;s page.
-            </p>
-          )}
+            <MiniSwitch
+              checked={on}
+              disabled={!canEdit || update.isPending}
+              onToggle={onToggle}
+              ariaLabel={OVERSELL_COPY.label}
+            />
+          </label>
         </div>
-      )}
-    </Card>
+        <fieldset
+          className="space-y-1.5 border-t border-surface-border pt-3"
+          disabled={!canEditVisibility || update.isPending}
+        >
+          <legend className="text-sm font-medium text-navy">{OVERSELL_COPY.visibilityTitle}</legend>
+          {(
+            [
+              ["show", OVERSELL_COPY.visibilityShow],
+              ["hide", OVERSELL_COPY.visibilityHide],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="flex cursor-pointer items-start gap-2 text-sm text-navy">
+              <input
+                type="radio"
+                name="buyer-backorder-visibility"
+                value={value}
+                checked={visibility === value}
+                onChange={() => onVisibility(value)}
+                className="mt-1"
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+          <p className="text-xs text-navy/55">{OVERSELL_COPY.visibilityNeedsSwitch}</p>
+        </fieldset>
+        {!canEdit && <p className="text-xs text-navy/55">{OVERSELL_COPY.readOnly}</p>}
+        {overrides > 0 && (
+          <p className="text-xs text-navy/55">
+            {overrides === 1
+              ? "1 customer has their own setting and ignores this default."
+              : `${overrides} customers have their own setting and ignore this default.`}{" "}
+            Change it on that customer&apos;s page.
+          </p>
+        )}
+      </div>
+    </SettingsCardLoadState>
   );
 }

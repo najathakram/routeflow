@@ -22,6 +22,8 @@ export const EMAIL_KINDS = [
   "PURCHASE_ORDER_SENT",
   // IF-8a (section 11.4): one visible CC address on an email; the sibling of the customer's row, never its token.
   "INVOICE_CC",
+  // W-1489: the daily staff digest of invoices coming due or overdue (one row per recipient, keyed by the tenant day).
+  "INVOICE_DUE_DIGEST",
 ] as const;
 
 export type EmailKind = (typeof EMAIL_KINDS)[number];
@@ -50,6 +52,7 @@ export const EMAIL_KIND_AUDIENCE: Record<EmailKind, EmailAudience> = {
   INVOICE_STAFF_COPY: "tenant",
   PURCHASE_ORDER_SENT: "tenant",
   INVOICE_CC: "tenant",
+  INVOICE_DUE_DIGEST: "tenant",
 };
 export const PLATFORM_AUDIENCE_KINDS: readonly EmailKind[] = EMAIL_KINDS.filter(
   (k) => EMAIL_KIND_AUDIENCE[k] === "platform",

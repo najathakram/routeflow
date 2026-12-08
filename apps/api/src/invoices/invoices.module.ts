@@ -3,6 +3,7 @@ import { SellingRestrictionsModule } from "../selling-restrictions/selling-restr
 import { InvoicesController } from "./invoices.controller";
 import { InvoicesService } from "./invoices.service";
 import { OverdueSweepService } from "./overdue-sweep.service";
+import { DueAlertService } from "./due-alert.service";
 import { OutOfStepReportJob } from "./out-of-step-report.job";
 import { PaymentKeyStatusController } from "./payment-key-status.controller";
 import { PaymentKeyStatusService } from "./payment-key-status.service";
@@ -24,6 +25,7 @@ import { NumberingModule } from "../import/numbering.module";
 import { PolicyModule } from "../policy/policy.module";
 
 import { UpdateFromOrderService } from "./update-from-order";
+import { InvoiceCustomerMove } from "./invoice-customer-move";
 @Module({
   imports: [
     // F-05 (#2093): the choke point every line-writing service calls before it writes.
@@ -49,10 +51,12 @@ import { UpdateFromOrderService } from "./update-from-order";
     InvoicesService,
     InvoicePdfService,
     OverdueSweepService,
+    DueAlertService, // W-1489: daily staff digest of invoices coming due or late (dark until a tenant picks a cadence)
     OutOfStepReportJob,
     PaymentKeyStatusService,
     PaymentAllocationService,
     UpdateFromOrderService,
+    InvoiceCustomerMove, // W-1850: POST /invoices/:id/change-customer
   ],
   exports: [InvoicesService, InvoicePdfService, UpdateFromOrderService],
 })

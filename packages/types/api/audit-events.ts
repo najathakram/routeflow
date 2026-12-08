@@ -129,6 +129,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.voided", "optional", "Invoice voided"],
     ["invoice.unvoided", "optional", "Void undone"],
     ["invoice.reverted-to-draft", "optional", "Invoice returned to draft"],
+    ["invoice.customer-changed", "optional", "Invoice moved to another customer"],
     ["invoice.reopened", "optional", "Invoice reopened"],
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],

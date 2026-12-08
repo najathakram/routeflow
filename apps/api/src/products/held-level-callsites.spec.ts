@@ -16,6 +16,8 @@ import { join, relative, sep } from "path";
 const API_RESOLVE_CALLERS = ["invoices/invoice-line-override.ts", "orders/unit-line-build.ts"];
 
 const WEB_LADDER_READERS = [
+  // I-214: the LevelCount moved verbatim out of invoices/new/page.tsx (commit 1); the same caller, not a new one.
+  "app/(dashboard)/invoices/new/_components/LevelCount.tsx",
   "app/(dashboard)/invoices/new/page.tsx",
   // SA-828: a stock count's unit rows. It holds no sale line, so there is no held level to offer.
   "app/(dashboard)/products/[id]/CountAdjustModal.tsx",

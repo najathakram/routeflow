@@ -1,6 +1,7 @@
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { NotFoundException } from "@nestjs/common";
 import { PackingSlipService } from "./packing-slip.service";
+import { policyEntry } from "../policy/policy-registry";
 
 jest.mock("@react-pdf/renderer", () => ({
   renderToBuffer: jest.fn(async () => Buffer.from("pdf")),
@@ -18,7 +19,7 @@ const full = (id: string, over: any = {}) => ({
   ...over,
 });
 
-function build(rows: any[], tenantId: string | null = "t1") {
+function build(rows: any[], tenantId: string | null = "t1", mode?: string) {
   const findMany = jest.fn(async ({ where }: any) =>
     rows.filter((r) => where.id.in.includes(r.id)),
   );
@@ -31,7 +32,8 @@ function build(rows: any[], tenantId: string | null = "t1") {
     upload: jest.fn(async () => "k"),
     presignedUrl: jest.fn(async (k: string) => `https://signed/${k}`),
   } as any;
-  return { svc: new PackingSlipService(prisma, storage), storage, findMany };
+  const policies = mode ? ({ resolve: jest.fn(async () => mode) } as any) : undefined;
+  return { svc: new PackingSlipService(prisma, storage, policies), storage, findMany };
 }
 
 describe("PackingSlipService.generate", () => {
@@ -45,11 +47,15 @@ describe("PackingSlipService.generate", () => {
   });
 
   it("includes SHIP orders in request order, skips non-SHIP / cancelled / foreign with outcomes", async () => {
-    const { svc, storage } = build([
-      full("a"),
-      full("r", { fulfillPath: FulfillPath.ROUTE }),
-      full("x", { status: OrderStatus.CANCELLED }),
-    ]);
+    const { svc, storage } = build(
+      [
+        full("a"),
+        full("r", { fulfillPath: FulfillPath.ROUTE }),
+        full("x", { status: OrderStatus.CANCELLED }),
+      ],
+      "t1",
+      "ship_only",
+    );
     const res = await svc.generate(["a", "r", "x", "foreign"]);
     expect(res.included).toEqual(["a"]);
     expect(res.skipped).toEqual([
@@ -120,7 +126,11 @@ describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
     ...over,
   });
 
-  function buildTrapped(orders: any[], invoices: any[], allPaths = false) {
+  function buildTrapped(
+    orders: any[],
+    invoices: any[],
+    allPaths: boolean | "registry-default" = false,
+  ) {
     const writes: string[] = [];
     const reader = (rows: any[]) =>
       jest.fn(async ({ where }: any) => rows.filter((r) => where.id.in.includes(r.id)));
@@ -156,7 +166,14 @@ describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
       presignedUrl: jest.fn(async (k: string) => `https://signed/${k}`),
     } as any;
     const policies = {
-      resolve: jest.fn(async () => (allPaths ? "all_paths" : "ship_only")),
+      // "registry-default" = a tenant with no stored row: PolicyService.resolve returns the entry default.
+      resolve: jest.fn(async () =>
+        allPaths === "registry-default"
+          ? policyEntry("orders.packingSlipAllPaths")?.default
+          : allPaths
+            ? "all_paths"
+            : "ship_only",
+      ),
     } as any;
     return {
       svc: new PackingSlipService(prisma, storage, policies),
@@ -197,5 +214,32 @@ describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
     ]);
     const on = buildTrapped([route], [], true);
     expect((await on.svc.generate(["r"])).included).toEqual(["r"]);
+  });
+
+  // I-213: the default is every order. A tenant with no stored row prints a route order's invoice.
+  it("a route order's invoice gets a slip when the tenant has no stored setting (the default)", async () => {
+    const routeInv = inv("ri", {
+      order: { id: "o9", orderNumber: "N-9", fulfillPath: FulfillPath.ROUTE },
+    });
+    const { svc, storage } = buildTrapped([], [routeInv], "registry-default");
+    const res = await svc.generate([], ["ri"]);
+    expect(res.included).toEqual(["ri"]);
+    expect(storage.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("a route order prints by default when no policy service is wired", async () => {
+    const { svc } = build([full("r", { fulfillPath: FulfillPath.ROUTE })]);
+    expect((await svc.generate(["r"])).included).toEqual(["r"]);
+  });
+
+  it("a tenant set to ship_only still gets no slip for a route order's invoice", async () => {
+    const routeInv = inv("ri", {
+      order: { id: "o9", orderNumber: "N-9", fulfillPath: FulfillPath.ROUTE },
+    });
+    const { svc, storage } = buildTrapped([], [routeInv], false);
+    const res = await svc.generate([], ["ri"]);
+    expect(res.included).toEqual([]);
+    expect(res.skipped).toEqual([{ orderId: "ri", outcome: "NOT_CARRIER_ORDER" }]);
+    expect(storage.upload).not.toHaveBeenCalled();
   });
 });

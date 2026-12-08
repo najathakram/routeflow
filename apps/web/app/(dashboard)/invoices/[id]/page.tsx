@@ -150,6 +150,7 @@ import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import { GiveCreditAction } from "./GiveCreditAction";
+import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
   PAYMENT_PHOTO_LATER_COPY,
   finishFoundPayment,
@@ -2374,7 +2375,15 @@ export default function InvoiceDetailPage() {
             {/* Billing + dates */}
             <div className="mb-6 grid grid-cols-1 gap-6 border-t border-surface-border pt-4 sm:grid-cols-2">
               <div>
-                <p className="eyebrow-label mb-1.5">Bill To</p>
+                <p className="eyebrow-label mb-1.5">
+                  Bill To
+                  <ChangeCustomerAction
+                    invoice={invoice}
+                    readOnly={readOnlyGate.readOnly}
+                    onRevert={() => setIsRevertToDraftOpen(true)}
+                    onVoid={() => setIsVoidOpen(true)}
+                  />
+                </p>
                 <p className="text-sm font-semibold text-navy">
                   {invoice.customer?.businessName ?? "—"}
                 </p>
