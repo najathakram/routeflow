@@ -62,6 +62,21 @@ describe("useBottomBarInset (W-1861)", () => {
     expect(document.documentElement.style.getPropertyValue(VAR)).toBe("");
   });
 
+  it("publishes the distance from the viewport bottom for a fixed bar raised off the edge", () => {
+    jest
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => ({ top: window.innerHeight - 24 - 40 }) as DOMRect);
+    const real = window.getComputedStyle;
+    jest
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation(
+        (el: Element) => ({ ...real(el), position: "fixed" }) as CSSStyleDeclaration,
+      );
+    height = 40;
+    render(<Bar />);
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("64px");
+  });
+
   it("keeps the larger bar's height until the last bar unmounts", () => {
     height = 80;
     const a = render(<Bar />);

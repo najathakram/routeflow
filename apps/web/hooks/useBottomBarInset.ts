@@ -25,14 +25,19 @@ export function useBottomBarInset(ref: React.RefObject<HTMLElement | null>, acti
     if (!active || !el) return;
     const key = {};
     const measure = () => {
-      bars.set(key, el.offsetHeight);
+      // A fixed bar raised off the edge (bottom-6, safe area) needs the dock above the gap too.
+      const h = el.offsetHeight;
+      const fixed = h > 0 && getComputedStyle(el).position === "fixed";
+      bars.set(key, fixed ? Math.max(0, window.innerHeight - el.getBoundingClientRect().top) : h);
       publish();
     };
     measure();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     observer?.observe(el);
+    window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
+      window.removeEventListener("resize", measure);
       bars.delete(key);
       publish();
     };
