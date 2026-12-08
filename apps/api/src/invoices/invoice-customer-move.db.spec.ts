@@ -479,6 +479,35 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     });
   });
 
+  it("an acknowledged move stamps the override once, in the move's own transaction, after the customer write", async () => {
+    const s = await draft("stamp");
+    const b = await customerOf(s);
+    const stamp = jest.fn(async (_tx: unknown, invoiceId: string) => {
+      // the stamp runs inside the move's tx, so it already sees the new customer
+      const row = await prisma.invoice.findUnique({ where: { id: invoiceId } });
+      expect(row!.customerId).toBe(s.customerId); // other connections still see the old one until commit
+    });
+    restrictions.assertLinesSellable.mockResolvedValueOnce({ stamp, recheck: jest.fn() });
+    await move(s, b.id);
+    expect(stamp).toHaveBeenCalledTimes(1);
+    expect(stamp.mock.calls[0][1]).toBe(s.inv.id);
+    expect(await customerIdOf(s)).toBe(b.id);
+  });
+
+  it("a refused restriction (no ack) never stamps and writes nothing", async () => {
+    const s = await draft("nostamp");
+    const b = await customerOf(s);
+    const stamp = jest.fn();
+    restrictions.assertLinesSellable.mockRejectedValueOnce(
+      new ConflictException({ code: "RESTRICTION_WARNING" }),
+    );
+    await expect(move(s, b.id)).rejects.toMatchObject({
+      response: { code: "RESTRICTION_WARNING" },
+    });
+    expect(stamp).not.toHaveBeenCalled();
+    expect(await customerIdOf(s)).toBe(s.customerId);
+  });
+
   it("a send or edit that commits after the editor loaded makes the move 409 STALE", async () => {
     const s = await draft("stale");
     const b = await customerOf(s);

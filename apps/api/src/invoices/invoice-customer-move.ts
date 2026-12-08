@@ -355,7 +355,7 @@ export class InvoiceCustomerMove {
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status);
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
-    await this.sellingRestrictions.assertLinesSellable({
+    const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
         fulfilmentKind: await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
       }),
@@ -374,6 +374,7 @@ export class InvoiceCustomerMove {
         data: { customerId: now.targetId, pdfUrl: null, viewedAt: null },
         include: { customer: { select: { id: true, businessName: true } } },
       });
+      await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
       await this.restampMsrp(tx, now.targetId, now.inv.items);
       // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the
       // stamp follows the invoice; a claimed or adjusted one refused the move above (COMMISSION_CLAIMED).
