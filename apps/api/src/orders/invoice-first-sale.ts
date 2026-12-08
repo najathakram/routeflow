@@ -99,7 +99,8 @@ export async function draftInvoiceFirstSale(
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
   const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
   return underKey(tenantId, dto.idempotencyKey, () =>
-    orders.createSale(draft, user, { invoiceFirstDraft: true, ...internal }),
+    // W-1855: an invoice-led business never shows "Order #N"; the recurring run's own `invoiceNotes` (in `internal`) wins
+    orders.createSale(draft, user, { invoiceFirstDraft: true, invoiceNotes: null, ...internal }),
   );
 }
 
@@ -197,7 +198,7 @@ export async function finalizeInvoiceFirstSale(
         return orders.invoicesService.createInvoiceFromOrder(
           order.id,
           undefined,
-          draftTermsOverrides(own, issueDay),
+          { ...draftTermsOverrides(own, issueDay), invoiceNotes: null }, // W-1855: never "Order #N"
           now,
         );
       })(),
