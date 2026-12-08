@@ -772,6 +772,7 @@ export function PriceChips({
   packHint,
   onUsePrice,
   showUnit,
+  labelNewest,
 }: {
   entry?: PriceSummaryEntry | null;
   unitHint?: string | null;
@@ -779,6 +780,8 @@ export function PriceChips({
   onUsePrice: (price: number) => void;
   /** Name each chip's unit ("$18.75 / case · Sep 26"); off on the order screen, which words it elsewhere. */
   showUnit?: boolean;
+  /** W-1870 V5: the newest chip says what it is ("Last: $18.75 / case · Sep 26"). Off elsewhere. */
+  labelNewest?: boolean;
 }) {
   // Each row carries its OWN sale pack (`salePack`: 1 piece, > 1 pack, null unknown), so `canUseHistoryPrice`
   // judges a chip exactly as it judges the same sale in the popover. Never borrow the entry's pack:
@@ -798,8 +801,9 @@ export function PriceChips({
           type="button"
           aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}${showUnit ? ` (${r.unitLabel.toLowerCase()})` : ""}`}
           onClick={() => onUsePrice(r.unitPrice)}
-          className="min-h-11 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0"
+          className="min-h-11 whitespace-nowrap rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0"
         >
+          {labelNewest && i === 0 && "Last: "}
           {fmt(r.unitPrice)}
           {showUnit && ` / ${r.unitLabel.toLowerCase()}`} · {fmtDate(r.date)}
         </button>
