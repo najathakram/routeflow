@@ -212,7 +212,7 @@ export class CustomerUnitPricesService {
           });
           const cell = (t: number) => roundMoney(row.cells.find((c) => c.tier === t)?.value ?? 0);
           // Sticky upsell: billing charges a remembered price ABOVE list on the pack, ahead of tier and promotions.
-          const remembered = stickyFor(history[p.id], p.unitsPerBox);
+          const remembered = stickyFor(history[p.id], p);
           const sticky =
             row.kind === "pack" &&
             (resolved.source === "tier" || resolved.source === "list") &&

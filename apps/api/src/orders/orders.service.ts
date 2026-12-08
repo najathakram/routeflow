@@ -1019,7 +1019,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // is honored verbatim, so they can still sell at list for one order.
         const rememberedForLine =
           user.role === UserRole.CUSTOMER || overridePrice == null
-            ? stickyFor(priceHistory[item.productId], product.unitsPerBox)
+            ? stickyFor(priceHistory[item.productId], product)
             : null;
         const resolved = this.resolveBuyerLinePrice(
           product,
@@ -2403,7 +2403,7 @@ export class OrdersService implements OnApplicationBootstrap {
               buyerPromos,
               qtyPieces,
               qtyUnits,
-              stickyPrice: stickyFor(buyerPriceHistory[item.productId], product.unitsPerBox),
+              stickyPrice: stickyFor(buyerPriceHistory[item.productId], product),
               denomination: { boxes, pieces, unitsPerBox: upb },
             });
             const made = await tx.orderItem.create({
@@ -4195,7 +4195,7 @@ export class OrdersService implements OnApplicationBootstrap {
               buyerPromos,
               qtyPieces,
               qtyUnits,
-              stickyFor(priceHistory[product.id], product.unitsPerBox),
+              stickyFor(priceHistory[product.id], product),
               // REG-B109: the exact denomination this line bills with below.
               { boxes: split.boxes, pieces: split.pieces, unitsPerBox: upb },
               crPc.layer(product),

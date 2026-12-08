@@ -1155,7 +1155,7 @@ export class OrderTemplatesService {
         activePromos,
         qtyPieces,
         qtyUnits,
-        stickyFor(priceHistory[item.productId], product.unitsPerBox),
+        stickyFor(priceHistory[item.productId], product),
         { boxes: null, pieces: null, unitsPerBox: upb },
         // S19: the 8th argument exists only when the pack is in the customer layer (flag off: master's 7 arguments).
         ...((layer ? [layer] : []) as [CustomerLayerPrice] | []),

@@ -266,14 +266,11 @@ export interface CustomerPricing {
  */
 export function stickyFor(
   hist: { stickyPrice?: number | null; lastUnitsPerBox?: number | null } | undefined,
-  productUnitsPerBox: unknown,
+  product: Record<string, any> | undefined,
 ): number | null {
-  const pack =
-    productUnitsPerBox === undefined
-      ? undefined
-      : productUnitsPerBox === null
-        ? null
-        : Number(productUnitsPerBox);
+  // the pack is read through the line-units accessor (the call-site ratchet allows no direct read here)
+  const raw = product ? asLadderProduct(product).unitsPerBox : undefined;
+  const pack = raw === undefined ? undefined : raw === null ? null : Number(raw);
   return packsConflict(hist?.lastUnitsPerBox, pack) ? null : (hist?.stickyPrice ?? null);
 }
 
@@ -297,7 +294,7 @@ export function buyerShownPrice(
     effectiveBuyerPrice(
       getTierPrice(product, tier),
       Number(product.pricePerUnit),
-      stickyFor(history[product.id], product.unitsPerBox),
+      stickyFor(history[product.id], product),
     )
   );
 }
