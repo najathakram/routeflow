@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import type { CustomerLinePrice } from "@routeflow/pricing";
+import { customerLinePrice, type CustomerLinePrice } from "@routeflow/pricing";
 import { LineStockNote } from "@/components/LineStockNote";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { usePriceSummary } from "@/lib/api/price-history";
@@ -76,6 +76,8 @@ export function useEditLineAids(o: {
     picked: any;
     tierPrice: number | undefined;
     layered: boolean;
+    /** The customer's pricing tier: a special tier is a permanent price and never starts. */
+    tier: number;
     customerId: string | undefined;
   }): { unitPrice: number; startedFrom: StartedFrom } | null {
     const listPrice = Number(i.picked.pricePerUnit ?? 0);
@@ -83,7 +85,7 @@ export function useEditLineAids(o: {
     const begin = i.customerId
       ? start.startFor({
           productId: i.picked.id,
-          linePrice: pickedLinePrice(tierPrice, listPrice, i.layered),
+          linePrice: pickedLinePrice(i.picked, i.tier, tierPrice, i.layered),
           listPrice,
           productUnitsPerBox: i.picked.unitsPerBox ?? undefined,
           unitLine: false,
@@ -107,12 +109,22 @@ export function useEditLineAids(o: {
 
 export type EditLineAidsState = ReturnType<typeof useEditLineAids>;
 
-/** The resolved price of a picked product, in the shape the one start rule reads (the rule refuses all but plain STANDARD). */
-function pickedLinePrice(price: number, listPrice: number, layered: boolean): CustomerLinePrice {
-  const special = !layered && price !== listPrice;
+/**
+ * The resolved price of a picked product, classified by the shared rule (`customerLinePrice`, as order create and the
+ * new-invoice page do): a special tier, or a price that is not the tier ladder's own (a per-customer row), is SPECIAL, and
+ * the one start rule only ever replaces a plain STANDARD price.
+ */
+function pickedLinePrice(
+  product: Record<string, unknown>,
+  tier: number,
+  price: number,
+  layered: boolean,
+): CustomerLinePrice {
+  const base = customerLinePrice({ product, tier });
+  const special = !layered && (base.isSpecial || price !== base.price);
   return {
     price,
-    listPrice,
+    listPrice: base.listPrice ?? Number(product.pricePerUnit ?? 0),
     isSpecial: special,
     priceType: special ? "SPECIAL" : "STANDARD",
     layered,

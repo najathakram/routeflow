@@ -676,22 +676,11 @@ export default function EditInvoicePage() {
     initialized,
     formValue,
     setItems,
-    ready:
-      !tierPricingPending &&
-      !!customer &&
-      customer.id === invoice?.customerId &&
-      aids.start.settled,
+    ready: !tierPricingPending && !!customer && customer.id === invoice?.customerId,
+    // The record: a switch drops a started line to the NEW customer's price and never re-starts it.
     reprice: (line) => {
-      const picked = line.startedFrom!.picked;
-      const tier = tierPriceFor(picked);
-      const begin = aids.beginPick({
-        picked,
-        tierPrice: tier,
-        layered: !!layerOfRef.current(picked.id),
-        customerId: invoice?.customerId,
-      });
-      const price = begin?.unitPrice ?? tier;
-      return { unitPrice: price, offeredPrice: price, startedFrom: begin?.startedFrom };
+      const tier = tierPriceFor(line.startedFrom!.picked);
+      return { unitPrice: tier, offeredPrice: tier, startedFrom: undefined };
     },
   });
 
@@ -1200,6 +1189,7 @@ export default function EditInvoicePage() {
                                 picked,
                                 tierPrice: unitPrice,
                                 layered: !!layerOfRef.current(picked.id),
+                                tier: customerTierFor(undefined, customer?.pricingTier),
                                 customerId: invoice?.customerId,
                               })
                             : null;
@@ -1557,6 +1547,7 @@ export default function EditInvoicePage() {
                       productId: product.id,
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
+                      startedFrom: undefined,
                     }
                   : item,
               ),
