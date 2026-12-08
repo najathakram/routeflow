@@ -63,7 +63,7 @@ export function InlineCreateSupplierModal({
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
-    // Root cause (OB-1): this form is rendered inside the host's <form> (nested forms are invalid HTML).
+    // Root cause (OB-1): this form sat inside the host's own form element (nested forms are invalid HTML).
     // Portal it out of the host DOM (below) AND stop the React submit bubbling through the portal to the host.
     e.preventDefault();
     e.stopPropagation();
