@@ -263,3 +263,26 @@ describe("gated tiles on the page as an OPERATOR (W-1497 PR2 fix)", () => {
     expect(screen.getByText("Low stock items")).toBeTruthy();
   });
 });
+
+describe("order and dispatch tiles on the page as an OPERATOR (W-1497 B1)", () => {
+  afterEach(() => {
+    mockGate = knownGate([]);
+  });
+
+  it("ORDERS denied: pipeline, urgent orders and recent orders render nothing", () => {
+    mockGate = knownGate(["ORDERS"]);
+    renderWithProviders(<DashboardPage />);
+    expect(screen.queryByTestId("pipeline-strip")).toBeNull();
+    expect(screen.queryByText("No urgent orders at this time.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recent orders" })).toBeNull();
+    // The key figures stay ungated: the Active orders card is still there.
+    expect(screen.getByText("Active orders")).toBeTruthy();
+  });
+
+  it("DISPATCH denied: route runs hidden, driver status (BASE) stays", () => {
+    mockGate = knownGate(["DISPATCH"]);
+    renderWithProviders(<DashboardPage />);
+    expect(screen.queryByRole("heading", { name: "Scheduled route runs" })).toBeNull();
+    expect(screen.getByText("Driver status")).toBeTruthy();
+  });
+});
