@@ -59,6 +59,7 @@
 - `apps/mobile/lib/demand-chart-logic.ts`: `type DemandMetric`, `DEMAND_RANGE_OPTIONS`, `axisLabel(iso, granularity)`, `tipLabel(iso, granularity)`, `monthYear(iso)`, `rangeNoun(range)`, `tickStep(count)`, `interface DemandBar`, `chartBars(buckets, metric, granularity)`, `suggestRange(lastSaleAt, shownRange, nowMs)`, `fmtDemandMoney(n)`
 - `apps/mobile/lib/dev-parity-login.ts`: `type ParityLoginResult`, `isSimulatorApiUrl(url)`, `parseParityLogin(raw)`, `maybeDevParityLogin(env?)`
 - `apps/mobile/lib/discard-guard.ts`: `shouldConfirmDiscard(dirty, submitting)`, `hasUnsavedStandingOrder(input)`, `hasUnsavedInvoiceDraft(input)`, `interface InvoiceEditLineSnapshot`, `interface InvoiceEditSnapshot`, `hasUnsavedInvoiceLineEdits(current, original)`, `hasTouchedReceiveForm(input)`, `hasUnsavedPayment(input)`
+- `apps/mobile/lib/discount-tax-base.ts`: `wireDiscountBase(field)`, `newDocumentDiscountBase(now)`
 - `apps/mobile/lib/draft-catalog-lines.ts`: `buildDraftCatalogLines(items, productById, {…})`
 - `apps/mobile/lib/draft-leave-notice.ts`: `{DRAFT_SAVED_ON_LEAVE}`, `draftLeaveNotice(i)`, `announceAfterFlush(flush, onSaved, onError)`
 - `apps/mobile/lib/drafts-payload.ts`: `interface DraftPackBase`, `type DraftLineExtra`, `interface DraftLineItem`, `interface DraftCustomer`, `interface OrderDraftPayload`, `interface DraftCatalogLine`, `interface DraftUnlistedLine`, `interface DraftBuilderState`, `toOrderDraftPayload(state)`, `fromOrderDraftPayload(payload)`, `draftParkable(state)`, `draftDeviceLabel(platformOS)`, `parkedAgo(iso)`, `openableDrafts(drafts)`, `draftSummary(draft)`
@@ -86,10 +87,13 @@
 - `apps/mobile/lib/invoice-line-display.ts`: `usesUnitDisplay(item)`, `invoiceLineUnitNoun(item)`, `invoiceLineSubLines(item)`, `priceUnitSuffix(item, upb)`
 - `apps/mobile/lib/invoice-line-sections.ts`: `type InvoiceLineRow`, `invoiceLineSections(orderedLines, grouping)`, `invoiceDisplayRows(orderedLines, grouping)`
 - `apps/mobile/lib/invoice-line-unit.ts`: `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`
-- `apps/mobile/lib/invoice-list-params.ts`: `interface InvoiceListParams`, `invoiceListParams(input)`
+- `apps/mobile/lib/invoice-list-params.ts`: `interface InvoiceListParams`, `INVOICE_SORTS`, `invoiceListParams(input)`, `INVOICE_LIST_COPY`, `sortChips()`
+- `apps/mobile/lib/invoice-notes.ts`: `seededInvoiceNotes(current, businessDefault)`, `invoiceNotesSeedStep(current, settings)`, `runInvoiceNotesSeed(latched, current, settings, setNotes)`, `heldNotesText(held, next)`, `invoiceNotesField(notes, heldText)`
 - `apps/mobile/lib/invoice-pdf-variant.ts`: `type InvoicePdfVariant`, `deriveInvoiceVariant(inv)`
 - `apps/mobile/lib/invoice-reminder-error-copy.ts`: `REMINDER_ERROR_COPY`, `REMINDER_FALLBACK_COPY`, `reminderErrorCopy(err)`
 - `apps/mobile/lib/invoice-revision.ts`: `revisedBadgeText(revisedAt?, timeZone?)`, `overpaidText(overpaidBy?)`
+- `apps/mobile/lib/invoice-row-figures.ts`: `calendarDayInZone(timeZone, now)`, `daysPastDue(tenantDay, dueDate)`, `invoiceRowFigures(inv, tenantDay)`, `overdueLine(days)`
+- `apps/mobile/lib/invoice-row-print.ts`: `type InvoicePdfMutation`, `type RowPrintDeps`, `PDF_STILL_GENERATING`, `printInvoiceRow(inv, deps)`
 - `apps/mobile/lib/invoice-sale-terms.ts`: `invoiceShowsTerms(inv)`
 - `apps/mobile/lib/invoice-send-logic.ts`: `invoiceReadyMessage(customerName, invoiceNumber, totalFmt)`, `whatsappUrl(phone, message)`, `smsUrl(phone, message, separator)`, `preferredPhone(mobile?, phone?)`, `type WhatsAppSendPlan`, `interface PlanWhatsAppSendInput`, `planWhatsAppSend({…})`, `interface SmtpFallbackDisclosure`, `smtpFallbackNotice({…})`, `withCopyNote(text, res)`, `type PdfSharePhase`, `nextPdfSharePhase(outcome)`
 - `apps/mobile/lib/invoice-send-state.ts`: `{EMAIL_AGAIN_STATUSES, sendsAfterLabel, canEmailAgain, invoiceResendCopy, invoiceSendStateLine, InvoiceResendCopy, InvoiceSendLock, InvoiceSendState, InvoiceSendStateName} from @routeflow/types/invoice-send-state`
