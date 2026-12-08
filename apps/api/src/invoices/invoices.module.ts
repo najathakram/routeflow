@@ -45,7 +45,9 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
     NumberingModule,
     PolicyModule, // W-1474 R3: the payment-method list for the staff forms
   ],
-  controllers: [InvoicesController, PaymentKeyStatusController, PaymentAllocationController],
+  // Order matters (W-1869): InvoicesController's `GET payments/:paymentId` would take `GET payments/methods`
+  // as an id, so every controller with a literal `payments/<word>` route is registered before it.
+  controllers: [PaymentAllocationController, PaymentKeyStatusController, InvoicesController],
   providers: [
     InvoicesService,
     InvoicePdfService,
