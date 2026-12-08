@@ -591,4 +591,29 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       }
     }
   }, 240_000);
+
+  it("(12) W-1855: an invoice-first draft never prints Order #N: no business default notes stores null, a default stores the default", async () => {
+    const { prisma } = h;
+    const none = await seed();
+    const keyNone = `if1s7a-${randomUUID()}`;
+    await none.draft(keyNone);
+    const [orderNone] = await none.orders(keyNone);
+    const noneInvoices = await none.invoicesOf(orderNone.id);
+    expect(noneInvoices.length).toBeGreaterThan(0);
+    expect(noneInvoices.map((i) => i.notes)).toEqual(noneInvoices.map(() => null)); // master: "Order #<n>"
+
+    const withDefault = await seed();
+    await prisma.tenantConfig.upsert({
+      where: { tenantId: withDefault.tenantId },
+      update: { invoiceNotes: "Thank you from Acme" },
+      create: { tenantId: withDefault.tenantId, invoiceNotes: "Thank you from Acme" },
+    });
+    const keyDefault = `if1s7a-${randomUUID()}`;
+    await withDefault.draft(keyDefault);
+    const [orderDefault] = await withDefault.orders(keyDefault);
+    const defaultInvoices = await withDefault.invoicesOf(orderDefault.id);
+    expect(defaultInvoices.map((i) => i.notes)).toEqual(
+      defaultInvoices.map(() => "Thank you from Acme"),
+    );
+  }, 120_000);
 });
