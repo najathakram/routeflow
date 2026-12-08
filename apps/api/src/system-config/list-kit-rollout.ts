@@ -3,4 +3,4 @@
 // settings.controller.list-kit-rollout.spec.ts pins the key equal to the shared one. The api only
 // returns the raw stored string on GET /settings (`listKitRollout`); the one parser is the shared one.
 
-export const LIST_KIT_ROLLOUT_CONFIG_KEY = "rollout.listKit";
+export const LIST_KIT_ROLLOUT_CONFIG_KEY = "settings.listKitRollout";

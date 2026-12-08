@@ -1,6 +1,6 @@
 // The business's list kit rollout map (W-1374 P-61d, SA-1300 (b)).
 //
-// Stored per business in SystemConfig under `rollout.listKit` as a JSON object: screenId -> "on" |
+// Stored per business in SystemConfig under `settings.listKitRollout` as a JSON object: screenId -> "on" |
 // "off". This file holds the ONE parser. The api returns the raw stored string on GET /settings
 // (`listKitRollout`) and never parses it: api runtime code does not value-import this package, and a
 // second parser would be a second place to get the three-state rules wrong.
@@ -8,7 +8,7 @@
 import { isListScreenId, type ListScreenId } from "./list-screens";
 
 /** SystemConfig key of the map. The api keeps a runtime copy pinned equal by spec. */
-export const LIST_KIT_ROLLOUT_CONFIG_KEY = "rollout.listKit";
+export const LIST_KIT_ROLLOUT_CONFIG_KEY = "settings.listKitRollout";
 
 /** The business's entry for one screen. `missing` is "never set"; `unreadable` is "set, but not understood". */
 export type ListKitBusinessEntry = "on" | "off" | "missing" | "unreadable";

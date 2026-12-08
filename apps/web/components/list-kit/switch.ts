@@ -15,7 +15,7 @@ import { apiClient } from "@/lib/api-client";
 // per-business map directly. It reads no plan, add-on or developer flag (SA-786, K4): the demo seed
 // forces developer mode on, so a switch that read it would turn the kit on for the demo screens.
 
-// The business's entry in its `rollout.listKit` map; the one parser lives in @routeflow/types.
+// The business's entry in its `settings.listKitRollout` map; the one parser lives in @routeflow/types.
 export type { ListKitBusinessEntry };
 export type ListKitView = "legacy" | "kit" | "loading";
 

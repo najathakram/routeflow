@@ -5,7 +5,7 @@ import {
   parseListKitRollout,
 } from "@routeflow/types";
 
-// W-1374 P-61d: the business's `rollout.listKit` map. ONE parser (here); the api returns the raw
+// W-1374 P-61d: the business's `settings.listKitRollout` map. ONE parser (here); the api returns the raw
 // stored string and never parses it.
 
 const allEntries = (raw: string | null | undefined) =>
@@ -13,7 +13,7 @@ const allEntries = (raw: string | null | undefined) =>
 
 describe("parseListKitRollout / listKitEntryFor", () => {
   it("names the SystemConfig key", () => {
-    expect(LIST_KIT_ROLLOUT_CONFIG_KEY).toBe("rollout.listKit");
+    expect(LIST_KIT_ROLLOUT_CONFIG_KEY).toBe("settings.listKitRollout");
   });
 
   it.each([null, undefined])("no stored value (%s) reads missing for every screen", (raw) => {
