@@ -17,6 +17,7 @@
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 
 /** `exists` for the read scans: true only for a git-tracked file, or a directory holding one. A file
  *  git does not track (gitignored local-assets/, scratch files) can never start a workflow, so it is
@@ -27,6 +28,7 @@ export function trackedExists(root) {
   const out = execFileSync("git", ["ls-files", "-z"], {
     cwd: root,
     encoding: "utf8",
+    env: scrubbedGitEnv(),
     maxBuffer: 256 * 1024 * 1024,
   });
   for (const f of out.split("\0").filter(Boolean)) {
