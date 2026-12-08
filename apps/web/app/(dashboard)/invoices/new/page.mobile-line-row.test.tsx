@@ -138,7 +138,8 @@ describe("new invoice — the line-item row stacks below md (390px clipping)", (
     const row = lineRow();
     const c = cls(row);
     expect(c).toContain("grid-cols-4");
-    expect(c).toContain("md:grid-cols-[1fr_70px_100px_90px_44px_32px]");
+    // W-1870 r2: Other charge keeps Discount and Tax; the md grid now also carries Rate 160px and the Amount column.
+    expect(c).toContain("md:grid-cols-[1fr_70px_160px_90px_44px_100px_32px]");
     expect(c).toContain("max-md:rounded-lg");
   });
 
@@ -146,8 +147,8 @@ describe("new invoice — the line-item row stacks below md (390px clipping)", (
     await openBuilderWithOneLine();
     const header = screen.getByText("Item details").parentElement!;
     expect(cls(header)).toEqual(expect.arrayContaining(["hidden", "md:grid"]));
-    expect(cls(header)).toContain("md:grid-cols-[1fr_70px_100px_90px_44px_32px]");
-    for (const t of ["Qty", "Rate", "Discount", "Tax"]) {
+    expect(cls(header)).toContain("md:grid-cols-[1fr_70px_160px_90px_44px_100px_32px]");
+    for (const t of ["Qty", "Rate", "Discount", "Tax", "Amount"]) {
       expect(within(header).getByText(t)).toBeInTheDocument();
     }
   });
@@ -196,17 +197,16 @@ describe("new invoice — the line-item row stacks below md (390px clipping)", (
     const mobileTotal = within(row).getByTestId("line-total-mobile");
     expect(cls(mobileTotal)).toContain("md:hidden");
     expect(mobileTotal).toHaveTextContent("$5.00");
-    // W-1870 V3: at md the total is a child of its OWN row (it used to sit in a strip below ALL the rows).
-    const mdTotal = within(row).getByText("= $5.00");
-    expect(cls(mdTotal)).toEqual(
-      expect.arrayContaining(["hidden", "md:block", "md:col-span-full"]),
-    );
+    // W-1870 V3 / r2: at md the total is a child of its OWN row, now the right-aligned Amount cell (it was a "= $5.00" strip).
+    const mdTotal = within(row).getByTestId("line-total-amount");
+    expect(mdTotal.textContent).toBe("$5.00");
+    expect(cls(mdTotal)).toEqual(expect.arrayContaining(["hidden", "md:block", "text-right"]));
   });
 
   it("with two lines each md total is inside its own row", async () => {
     const user = await openBuilderWithOneLine();
     await user.click(screen.getByRole("button", { name: /add line item/i }));
-    const totals = screen.getAllByText(/^= \$/);
+    const totals = screen.getAllByTestId("line-total-amount");
     const rows = screen.getAllByLabelText("Unit price").map((el) => {
       let r: HTMLElement | null = el;
       while (r && !r.className.toString().includes("grid-cols")) r = r.parentElement;
