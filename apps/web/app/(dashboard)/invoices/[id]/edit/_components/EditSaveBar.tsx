@@ -40,7 +40,7 @@ export function EditSaveBar(p: EditSaveBarProps) {
             <span className="text-sm font-semibold text-navy">Total</span>
             <span className="text-base font-bold text-navy">{p.totalLabel}</span>
           </div>
-          <div className="flex flex-row-reverse items-center gap-2">
+          <div className="ml-auto flex flex-row-reverse items-center gap-2">
             <Button
               className="min-h-11"
               onClick={p.onPrimary}

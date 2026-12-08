@@ -85,11 +85,11 @@ describe("W-1870 r2 edit: page split and line grid", () => {
     expect(screen.getByText("Invoice summary").closest('[class~="xl:col-span-1"]')).not.toBeNull();
   });
 
-  it("pins the line template (md up, so a landscape phone keeps the stacked card): description minmax(0,1fr), Unit price 128px, Amount 80px", () => {
+  it("pins the line template (md up, so a landscape phone keeps the stacked card): description minmax(0,1fr), Unit price 140px, Amount 80px", () => {
     renderWithProviders(<EditInvoicePage />);
     const row = screen.getByRole("button", { name: "Remove line" }).closest(".grid")!;
     expect(row.className.split(/\s+/)).toContain(
-      "md:grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px]",
+      "md:grid-cols-[minmax(0,1fr)_68px_140px_70px_60px_80px_28px]",
     );
   });
 });

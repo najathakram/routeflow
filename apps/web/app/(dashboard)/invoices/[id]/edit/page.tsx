@@ -41,6 +41,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanRowQty } from "../../invoice-scan-level";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
 import { EditSaveBar } from "./_components/EditSaveBar";
@@ -595,7 +596,7 @@ export default function EditInvoicePage() {
   React.useEffect(() => {
     if (invoice && !initialized) {
       openedUpdatedAt.current = invoice.updatedAt;
-      setTitle(`Edit ${invoice.invoiceNumber}`);
+      setTitle(invoice.invoiceNumber);
       setIssueDate(
         invoice.issueDate ? invoice.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
       );
@@ -991,6 +992,10 @@ export default function EditInvoicePage() {
     return (
       <div className="flex items-center justify-center p-12">
         <Loader2 className="h-8 w-8 animate-spin text-navy/70" />
+        {/* Hold the parked-drafts button here, out of sight, so the dock does not float and then jump into the bar. */}
+        <div className="hidden">
+          <DraftDockSlot />
+        </div>
       </div>
     );
   }
@@ -1090,7 +1095,7 @@ export default function EditInvoicePage() {
         className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
       >
         <ArrowLeft className="h-4 w-4" />
-        Invoice {invoice.invoiceNumber}
+        <span className="sr-only">Invoice {invoice.invoiceNumber}</span>
       </Link>
 
       <h1 className="text-2xl font-bold text-navy">Edit invoice</h1>
@@ -1165,7 +1170,7 @@ export default function EditInvoicePage() {
               {errors.items && <p className="text-xs text-danger">{errors.items}</p>}
               {/* Table header */}
               {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
-              <div className="hidden gap-2 px-1 md:grid md:gap-1.5 md:grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px]">
+              <div className="hidden gap-2 px-1 md:grid md:gap-1.5 md:grid-cols-[minmax(0,1fr)_68px_140px_70px_60px_80px_28px]">
                 <span className="text-xs font-medium text-navy/70">Description</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
@@ -1181,7 +1186,7 @@ export default function EditInvoicePage() {
                   // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
                   // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
                   // six-column grid applies from sm up.
-                  className="grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px] md:items-start md:gap-1.5 md:border-0 md:pb-0"
+                  className="grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:grid-cols-[minmax(0,1fr)_68px_140px_70px_60px_80px_28px] md:items-start md:gap-1.5 md:border-0 md:pb-0"
                 >
                   <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                     <ProductSearchInput
@@ -1345,7 +1350,7 @@ export default function EditInvoicePage() {
                           min={0}
                           value={item.discount}
                           onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
-                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                          className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                         />
                       </MobileField>
                     </>
@@ -1509,7 +1514,7 @@ export default function EditInvoicePage() {
           <Card title="Adjustments">
             <div className="space-y-3">
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                <label className="mb-3 block text-sm font-medium text-navy/80">
                   Invoice discount ($)
                 </label>
                 <input
@@ -1522,7 +1527,7 @@ export default function EditInvoicePage() {
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                <label className="mb-3 block text-sm font-medium text-navy/80">
                   Shipping fee ($)
                 </label>
                 <input

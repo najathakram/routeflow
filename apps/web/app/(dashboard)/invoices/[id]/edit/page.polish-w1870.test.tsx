@@ -6,6 +6,9 @@ import EditInvoicePage from "./page";
 const updateMutate = jest.fn();
 let mockInvoice: Record<string, unknown> | undefined;
 let mockPending = false;
+let mockLoading = false;
+const mockSetTitle = jest.fn();
+const setTitleMock = mockSetTitle;
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -13,9 +16,9 @@ jest.mock("next/navigation", () => ({
 }));
 let mockDrafts: unknown[] = [];
 jest.mock("@/lib/api/drafts", () => ({ useDrafts: () => ({ data: mockDrafts }) }));
-jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: mockSetTitle }) }));
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useInvoice: () => ({ data: mockInvoice, isLoading: mockLoading, isError: false }),
   useUpdateInvoice: () => ({
     mutate: updateMutate,
     mutateAsync: jest.fn(),
@@ -66,6 +69,7 @@ const draft = () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockPending = false;
+  mockLoading = false;
   mockDrafts = [];
   mockInvoice = draft();
 });
@@ -116,18 +120,18 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     expect(rm).toEqual(expect.arrayContaining(["md:self-start", "md:mt-1.5"]));
   });
 
-  it("row 3: at 768 the Description keeps at least 160px (fixed tracks + gaps leave it >= 160 of the 672px card) and the header uses the same template", () => {
+  it("row 3: at 768 the Description keeps at least 156px (fixed tracks + gaps leave it >= 156 of the 672px card) and the header uses the same template", () => {
     renderWithProviders(<EditInvoicePage />);
     const row = screen.getByRole("button", { name: "Remove line" }).closest(".grid")!;
     const tpl = row.className.split(/\s+/).find((c) => c.startsWith("md:grid-cols-["))!;
-    expect(tpl).toBe("md:grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px]");
-    expect(fixedTrackPx(tpl) + 36).toBeLessThanOrEqual(672 - 160);
+    expect(tpl).toBe("md:grid-cols-[minmax(0,1fr)_68px_140px_70px_60px_80px_28px]");
+    expect(fixedTrackPx(tpl) + 36).toBeLessThanOrEqual(672 - 156);
     // money cells never shrink below what "$12,345.67" and a 4-decimal tax need
     const tracks = tpl
       .replace(/^md:grid-cols-\[/, "")
       .replace(/\]$/, "")
       .split("_");
-    expect(Number(tracks[2].replace("px", ""))).toBeGreaterThanOrEqual(128); // Unit price (the Last chip is ~127px)
+    expect(Number(tracks[2].replace("px", ""))).toBeGreaterThanOrEqual(140); // Unit price: 128px of text for "Dec 18", "/ dozen", "/ bottle"
     expect(Number(tracks[5].replace("px", ""))).toBeGreaterThanOrEqual(80); // Amount
     expect(row.className).toContain("md:gap-1.5");
     const header = screen.getByText("Description").parentElement!;
@@ -139,6 +143,10 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     const back = screen.getByRole("link", { name: /INV-0001/ });
     expect(back).toHaveTextContent("Invoice INV-0001");
     expect(back.textContent).not.toMatch(/edit invoice/i);
+    // the destination is named for screen readers only: the H1 is the one visible title
+    const label = back.querySelector("span")!;
+    expect(label.className.split(/\s+/)).toContain("sr-only");
+    expect(setTitleMock).toHaveBeenCalledWith("INV-0001");
     expect(screen.getByRole("heading", { level: 1, name: "Edit invoice" })).toBeInTheDocument();
   });
 
@@ -161,5 +169,32 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     const cls = boxes.className.split(/\s+/);
     expect(cls).toContain("min-w-[36px]");
     expect(cls).not.toContain("min-w-[44px]");
+  });
+
+  it("row 7: Disc. $ keeps its last digit in the 70px track (md:px-1.5)", () => {
+    renderWithProviders(<EditInvoicePage />);
+    const cls = screen.getByLabelText("Disc. $").className.split(/\s+/);
+    expect(cls).toContain("md:px-1.5");
+  });
+
+  it("row 8: the Save bar's button group stays at the right edge when the bar wraps (ml-auto)", () => {
+    renderWithProviders(<EditInvoicePage />);
+    const group = screen.getByRole("button", { name: "Save changes" }).parentElement!;
+    expect(group.className.split(/\s+/)).toContain("ml-auto");
+  });
+
+  it("row 9: the Adjustments labels sit 12px (mb-3) above their inputs", () => {
+    renderWithProviders(<EditInvoicePage />);
+    const label = screen.getByText("Invoice discount ($)");
+    expect(label.className.split(/\s+/)).toContain("mb-3");
+    expect(screen.getByText("Shipping fee ($)").className.split(/\s+/)).toContain("mb-3");
+  });
+
+  it("row 10: while the invoice loads the drafts slot is already mounted (hidden), so the dock never floats then jumps", () => {
+    mockLoading = true;
+    mockInvoice = undefined;
+    renderWithProviders(<EditInvoicePage />);
+    const slot = screen.getByTestId("draft-dock-slot");
+    expect(slot.parentElement!.className.split(/\s+/)).toContain("hidden");
   });
 });
