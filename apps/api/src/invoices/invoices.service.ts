@@ -659,12 +659,12 @@ export class InvoicesService {
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
     const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone, now);
-    const text = orderInvoiceText(
+    const text = await orderInvoiceText(
       overrides,
       { defaultTerms, dueDays },
       tenantDefaults,
       issueDate,
-      order.orderNumber,
+      { db: this.prisma, order }, // W-1855: the marker commits with the order, before any invoice
     );
     // Deposit default ("X% upfront, remainder on terms"): applies ONLY when this invoice doesn't
     // already carry an explicit deposit — an explicit caller-supplied deposit
