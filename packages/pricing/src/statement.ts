@@ -42,7 +42,7 @@ export const STATEMENT_RANGE_MAX_MONTHS = 13;
 
 /** Each grouping's sections, in print order. Their union is pinned to `STATEMENT_SECTION_KEY_VALUES` by the spec. */
 export const STATEMENT_SECTION_KEYS = {
-  status: ["unpaid", "partly_paid", "paid", "open_before"],
+  status: ["unpaid", "partly_paid", "not_sent", "paid", "open_before"],
   aging: [...AGING_BUCKETS, "not_sent", "paid"],
 } as const;
 export type StatementSectionKey =
@@ -132,10 +132,11 @@ function sectionOf(
   const delivered = row.kind === "DELIVERED_NOT_INVOICED";
   switch (grouping) {
     case "status":
+      if (!settled && delivered) return "not_sent"; // B5: a delivered draft is never Unpaid, in any period
       if (!settled && opts.kind === "ACTIVITY" && row.issueDay < (opts.fromDay as string))
         return "open_before";
       if (settled) return "paid";
-      return delivered ? "unpaid" : statusGroupOf(row.total, row.balance); // B5: a delivered draft is Unpaid
+      return statusGroupOf(row.total, row.balance);
     case "aging":
       if (settled) return "paid";
       return delivered ? "not_sent" : agingBucketOf(row.daysPastDue, intervalDays);

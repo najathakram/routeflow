@@ -1218,7 +1218,8 @@ const config = defineConfig({
           },
           {
             name: "counter-pos-stack",
-            testMatch: /(72-counter-pos-stack|75-sa1067-price-history-keys)\.spec\.ts/,
+            testMatch:
+              /(72-counter-pos-stack|75-sa1067-price-history-keys|98-counter-keyboard-only)\.spec\.ts/,
             dependencies: ["setup"],
             use: {
               ...devices["Desktop Chrome"],

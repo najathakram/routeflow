@@ -76,6 +76,8 @@ describe("record kit pins", () => {
   const UNGUARDED_ALLOW: Record<string, string> = {
     "app/(dashboard)/orders/[id]/page.tsx":
       "guarded by its own useOrderEditLeaveGuard (edit-leave-guard.tsx), not the kit",
+    "components/invoices/ChangeCustomerDialog.tsx":
+      "the Customer card only reads the edit page's dirty flag (that page holds the useRecordLeaveGuard) to disable Change; it keeps no unsaved state",
     "app/(dashboard)/settings/_components/InvoiceCcCard.tsx": UNGUARDED(
       "draft CC rows and the automatic-sends choice are lost to a link or tab close",
     ),

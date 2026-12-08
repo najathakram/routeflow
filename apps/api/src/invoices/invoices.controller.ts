@@ -27,6 +27,8 @@ import { refDedupeFromRequest } from "./payment-ref-dedupe";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
 import { UpdateFromOrderService } from "./update-from-order";
+import { InvoiceCustomerMove } from "./invoice-customer-move";
+import { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { UpdateFromOrderApplyDto, UpdateFromOrderPreviewDto } from "./dto/update-from-order.dto";
 import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -60,6 +62,7 @@ export class InvoicesController {
     private readonly invoicesService: InvoicesService,
     private readonly invoicePdfService: InvoicePdfService,
     private readonly fromOrder: UpdateFromOrderService,
+    private readonly customerMove: InvoiceCustomerMove,
   ) {}
 
   @Post()
@@ -323,6 +326,17 @@ export class InvoicesController {
   @Roles(UserRole.OPERATOR)
   revertToDraft(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
     return this.invoicesService.revertInvoiceToDraft(id, user);
+  }
+
+  /** W-1850: moves a DRAFT, order-less invoice to another customer (the one writer of a changed customer). */
+  @Post(":id/change-customer")
+  @Roles(UserRole.OPERATOR)
+  changeCustomer(
+    @Param("id") id: string,
+    @Body() dto: ChangeInvoiceCustomerDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.customerMove.move(id, dto, user);
   }
 
   @Post(":id/unvoid")

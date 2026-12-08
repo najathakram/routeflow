@@ -1,4 +1,5 @@
 import type {
+  ChangeInvoiceCustomerRequest,
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
@@ -542,6 +543,23 @@ export function useUpdateInvoice() {
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
+    },
+  });
+}
+
+/**
+ * W-1850: bill a DRAFT invoice to another customer. The dialog words every refusal itself (the 409 body carries
+ * `reason`, `message` and `nextStep`), so the global error toast stays off.
+ */
+export function useChangeInvoiceCustomer() {
+  const qc = useQueryClient();
+  return useMutation<Invoice, Error, { id: string } & ChangeInvoiceCustomerRequest>({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...dto }) =>
+      apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      invalidateInvoiceMoney(qc, id);
+      qc.invalidateQueries({ queryKey: ["customers"] });
     },
   });
 }
