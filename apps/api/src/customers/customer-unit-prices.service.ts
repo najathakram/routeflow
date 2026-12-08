@@ -20,7 +20,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { buildCustomerPriceLayer } from "./customer-price-layer";
 import { clampLimit } from "../common/pagination";
 import { loadCustomerPriceHistory } from "../orders/customer-price-history-query";
-import { ladderOptionsOf, loadTierOrderUnits } from "../orders/units-prices-v2";
+import { ladderOptionsOf, loadTierOrderUnits, stickyFor } from "../orders/units-prices-v2";
 import { CUSTOMER_UNIT_PRICES_MAX_LIMIT } from "./dto/customer-unit-prices-query.dto";
 
 const DEFAULT_LIMIT = 25;
@@ -212,7 +212,7 @@ export class CustomerUnitPricesService {
           });
           const cell = (t: number) => roundMoney(row.cells.find((c) => c.tier === t)?.value ?? 0);
           // Sticky upsell: billing charges a remembered price ABOVE list on the pack, ahead of tier and promotions.
-          const remembered = history[p.id]?.stickyPrice;
+          const remembered = stickyFor(history[p.id], p.unitsPerBox);
           const sticky =
             row.kind === "pack" &&
             (resolved.source === "tier" || resolved.source === "list") &&

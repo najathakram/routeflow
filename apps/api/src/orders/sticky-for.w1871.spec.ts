@@ -20,4 +20,11 @@ describe("stickyFor / buyerShownPrice and a remembered price from an old pack si
     expect(stickyFor(row(null).p1, null)).toBe(50);
     expect(stickyFor(row(12).p1, undefined)).toBe(50);
   });
+
+  describe("a legacy pack of 0 (W-1871 row 5): unknown, as the web reads it through packOf", () => {
+    it("0 on either side is no conflict: the sticky price stays", () => {
+      expect(stickyFor({ stickyPrice: 50, lastUnitsPerBox: 12 }, 0)).toBe(50);
+      expect(stickyFor({ stickyPrice: 50, lastUnitsPerBox: 0 }, 24)).toBe(50);
+    });
+  });
 });

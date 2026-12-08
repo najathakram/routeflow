@@ -31,7 +31,7 @@ import {
   type ActiveOrderSummary,
 } from "@/lib/api/orders";
 import { usePriceSummary } from "@/lib/api/price-history";
-import { rememberedAtPack } from "@/lib/remembered-at-pack";
+import { packOf, rememberedAtPack } from "@/lib/remembered-at-pack";
 import { useCreateDraft, useUpdateDraft, useDeleteDraft, useDraft } from "@/lib/api/drafts";
 import type { OrderDraftPayload } from "@/lib/drafts";
 import { readDraftSubmitKey } from "@routeflow/types/draft-submit-key";
@@ -604,7 +604,7 @@ export function CreateOrderModal({
   const priceHistory = priceHistoryRead.data;
   // SA-1068 M17: the only memory read in this modal.
   // W-1871: a price sold at another known pack is not remembered (rememberedAtPack).
-  const rememberedOf = (productId: string, pack?: number) =>
+  const rememberedOf = (productId: string, pack?: number | null) =>
     rememberedAtPack(priceHistory, lineItems, productId, pack);
   // ONE batched request feeds every line's "Recent prices" chips (no per-line request, no mount budget).
   // This screen creates a new order, so there is no order of its own to exclude.
@@ -1078,7 +1078,7 @@ export function CreateOrderModal({
       listPrice,
       hist: priceHistory?.[product.id as string],
       rowUnitsPerBox: priceHistory?.[product.id as string]?.lastUnitsPerBox,
-      productUnitsPerBox: upb ?? 1,
+      productUnitsPerBox: packOf(product.unitsPerBox),
       memory: memoryOf({
         productId: product.id as string,
         listPrice,
@@ -1139,7 +1139,7 @@ export function CreateOrderModal({
           ...applyLineUnit(baseLine, orderedUnit, {
             tier: effectiveTier,
             layer: priceLayer.layerOf(product.id),
-            remembered: rememberedOf(product.id, upb ?? 1),
+            remembered: rememberedOf(product.id, packOf(product.unitsPerBox)),
           }),
           qty: opts!.ordered!.qty.qty,
         }
