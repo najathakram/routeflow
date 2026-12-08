@@ -116,7 +116,10 @@ const paid = {
   editBlocked: { reason: "ORDER_REOPENED_AFTER_PAYMENT", orderId: "o9", orderNumber: "1001" },
 };
 
-const openMore = async () => userEvent.setup().click(screen.getByTitle("More actions"));
+const openMore = async () =>
+  userEvent
+    .setup({ pointerEventsCheck: 0 })
+    .click(screen.getByRole("button", { name: "More actions" }));
 
 describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
   beforeEach(() => {
@@ -132,14 +135,20 @@ describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
     expect(screen.queryByText(/covers only part of its order/i)).toBeNull();
-    expect(screen.getByRole("button", { name: /edit invoice/i })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: /edit invoice/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.getByText(/reopened after it was paid/i)).toBeInTheDocument();
   });
 
   it("the disabled Void shows its reason and the working path", async () => {
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
-    expect(screen.getByRole("button", { name: /void invoice/i })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: /void invoice/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.getByText(/A paid invoice can't be voided. Give credit/)).toBeInTheDocument();
   });
 
@@ -169,7 +178,10 @@ describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
     mockInvoice = { ...paid, status: "PARTIAL", paidAmount: "10.00", balanceDue: "12.50" };
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
-    expect(screen.getByRole("button", { name: /void invoice/i })).toBeEnabled();
+    expect(screen.getByRole("menuitem", { name: /void invoice/i })).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.queryByText(/can't be voided/i)).toBeNull();
   });
 
@@ -178,7 +190,10 @@ describe("InvoiceDetailPage: More menu reasons (W-1761)", () => {
     mockReadOnly = true;
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
-    expect(screen.getByRole("button", { name: /void invoice/i })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: /void invoice/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.getAllByText("This workspace is read-only.").length).toBeGreaterThan(0);
   });
 });
