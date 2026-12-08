@@ -138,16 +138,15 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     expect(header.className).toContain(tpl);
   });
 
-  it("row 4: the back link names the destination and does not repeat Edit invoice; the H1 stays", () => {
+  it("row 4: the page renders no second back control (header Go back and the bar's Cancel cover it); the H1 stays", () => {
     renderWithProviders(<EditInvoicePage />);
-    const back = screen.getByRole("link", { name: /INV-0001/ });
-    expect(back).toHaveTextContent("Invoice INV-0001");
-    expect(back.textContent).not.toMatch(/edit invoice/i);
-    // the destination is named for screen readers only: the H1 is the one visible title
-    const label = back.querySelector("span")!;
-    expect(label.className.split(/\s+/)).toContain("sr-only");
-    expect(setTitleMock).toHaveBeenCalledWith("INV-0001");
+    expect(screen.queryByRole("link", { name: /INV-0001/ })).toBeNull();
+    expect(
+      screen.getAllByRole("link").filter((l) => l.getAttribute("href") === "/invoices/inv-1"),
+    ).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/invoices/inv-1");
     expect(screen.getByRole("heading", { level: 1, name: "Edit invoice" })).toBeInTheDocument();
+    expect(mockSetTitle).toHaveBeenCalledWith("INV-0001");
   });
 
   it("row 5: the Summary rail card is sticky from xl, so the Total cannot scroll away; the bar total hides at xl", () => {
@@ -183,11 +182,11 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     expect(group.className.split(/\s+/)).toContain("ml-auto");
   });
 
-  it("row 9: the Adjustments labels sit 12px (mb-3) above their inputs", () => {
+  it("row 9: the Adjustments labels sit 12px (mb-1.5, as every other card) above their inputs", () => {
     renderWithProviders(<EditInvoicePage />);
     const label = screen.getByText("Invoice discount ($)");
-    expect(label.className.split(/\s+/)).toContain("mb-3");
-    expect(screen.getByText("Shipping fee ($)").className.split(/\s+/)).toContain("mb-3");
+    expect(label.className.split(/\s+/)).toContain("mb-1.5");
+    expect(screen.getByText("Shipping fee ($)").className.split(/\s+/)).toContain("mb-1.5");
   });
 
   it("row 10: while the invoice loads the drafts slot is already mounted (hidden), so the dock never floats then jumps", () => {

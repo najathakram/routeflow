@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Plus, Trash2, Search, Loader2 } from "lucide-react";
+import { Plus, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
@@ -1090,14 +1090,6 @@ export default function EditInvoicePage() {
       className="space-y-5 p-6"
       style={{ paddingBottom: saveBarH ? saveBarH + 24 : undefined }}
     >
-      <Link
-        href={`/invoices/${id}`}
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        <span className="sr-only">Invoice {invoice.invoiceNumber}</span>
-      </Link>
-
       <h1 className="text-2xl font-bold text-navy">Edit invoice</h1>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-4">
@@ -1514,7 +1506,7 @@ export default function EditInvoicePage() {
           <Card title="Adjustments">
             <div className="space-y-3">
               <div>
-                <label className="mb-3 block text-sm font-medium text-navy/80">
+                <label className="mb-1.5 block text-sm font-medium text-navy/80">
                   Invoice discount ($)
                 </label>
                 <input
@@ -1527,7 +1519,7 @@ export default function EditInvoicePage() {
                 />
               </div>
               <div>
-                <label className="mb-3 block text-sm font-medium text-navy/80">
+                <label className="mb-1.5 block text-sm font-medium text-navy/80">
                   Shipping fee ($)
                 </label>
                 <input
