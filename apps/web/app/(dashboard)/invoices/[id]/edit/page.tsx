@@ -1053,6 +1053,7 @@ export default function EditInvoicePage() {
                   orderId: invoice.orderId ?? null,
                   status: invoice.status,
                 },
+                invoiceUpdatedAt: openedUpdatedAt.current,
               }
             : undefined
         }

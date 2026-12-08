@@ -10,7 +10,7 @@ import {
 } from "../../../../credit-notes/_components/CreditMemoForm";
 import { reductionMemoText } from "./credit-memo-text";
 
-/** One key per opening of the prompt (the reissue dialog's pattern): a retry or a second confirm is a replay. */
+/** A fresh Idempotency-Key (the reissue dialog's pattern). */
 const newKey = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -18,43 +18,58 @@ const newKey = () =>
 
 /**
  * W-1722: "Make a credit memo for the difference". Opens the New credit memo form on "Just an amount", pre-filled with the
- * server's `excess` exactly as given (no figure is worked out here) and the removed lines as the reason text; a done memo
- * returns to the invoice. Mounted like GiveCreditAction: same form, same invoice binding.
+ * server's `excess` exactly as given (no figure is worked out here, and it is the most the amount may be) and the lines as the
+ * reason text. One key stays for this difference however often the form is opened, and once a memo exists the button is
+ * replaced by a line, so one review makes one memo. Done returns to the invoice.
  */
 export function CreditMemoForDifference({
   excess,
   reductionLines,
   customer,
   invoice,
+  invoiceUpdatedAt,
 }: {
   excess: number;
   reductionLines: InvoiceEditPreview["reductionLines"];
   customer: { id: string; businessName: string };
   invoice: MemoInvoice;
+  invoiceUpdatedAt?: string;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
-  const key = React.useRef("");
+  const [made, setMade] = React.useState<{ excess: number; number?: string } | null>(null);
+  const key = React.useRef<{ excess: number; value: string } | null>(null);
+  if (key.current && key.current.excess !== excess) key.current = null;
+  const memoMade = made?.excess === excess ? made : null;
   return (
     <>
-      <Button
-        variant="secondary"
-        onClick={() => {
-          key.current = newKey();
-          setOpen(true);
-        }}
-      >
-        Make a credit memo for the difference
-      </Button>
+      {memoMade ? (
+        <p role="status" className="text-sm text-navy">
+          {memoMade.number ? `Credit memo ${memoMade.number} created` : "Credit memo created"}
+        </p>
+      ) : (
+        <Button
+          variant="secondary"
+          onClick={() => {
+            key.current ??= { excess, value: newKey() };
+            setOpen(true);
+          }}
+        >
+          Make a credit memo for the difference
+        </Button>
+      )}
       <CreditMemoForm
         open={open}
         onClose={() => setOpen(false)}
         onSuccess={() => router.push(`/invoices/${invoice.id}`)}
+        onMemoCreated={(_id, number) => setMade({ excess, number })}
         customer={customer}
         invoice={invoice}
         initialAmount={excess}
         initialReason={reductionMemoText(invoice.invoiceNumber, reductionLines)}
-        idempotencyKey={key.current}
+        idempotencyKey={key.current?.value}
+        maxAmount={excess}
+        expectedInvoiceUpdatedAt={invoiceUpdatedAt}
       />
     </>
   );

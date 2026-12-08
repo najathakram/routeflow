@@ -124,6 +124,8 @@ export interface CreateCreditNoteDto {
   /** P5-13: optional ISO date after which this credit is excluded from the wallet
    *  and can never be applied (manual or auto). Must be in the future. */
   expiresAt?: string;
+  /** IF-2c0: the source invoice's `updatedAt` as the caller saw it (needs `invoiceId`); a mismatch is 409 INVOICE_STALE. */
+  expectedInvoiceUpdatedAt?: string;
 }
 
 /** POST /credit-notes answers the saved note plus, when "Automatically apply credits" ran, what the pass did (R-1616).

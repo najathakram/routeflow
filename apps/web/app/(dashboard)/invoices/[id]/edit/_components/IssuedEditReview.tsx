@@ -83,7 +83,12 @@ export function IssuedEditReview({
   ) => void;
   onBack: () => void;
   /** W-1722: this invoice and its customer; with them a below-paid edit offers the credit memo for the difference. */
-  creditMemo?: { customer: { id: string; businessName: string }; invoice: MemoInvoice };
+  creditMemo?: {
+    customer: { id: string; businessName: string };
+    invoice: MemoInvoice;
+    /** The invoice's `updatedAt` this review was opened on, sent with the memo so a changed invoice is refused. */
+    invoiceUpdatedAt?: string;
+  };
 }) {
   const [reason, setReason] = useState("");
   const [answer, setAnswer] = useState<ShippedLineAnswerValue>("KEPT");
@@ -136,6 +141,7 @@ export function IssuedEditReview({
             reductionLines={preview.reductionLines}
             customer={creditMemo.customer}
             invoice={creditMemo.invoice}
+            invoiceUpdatedAt={creditMemo.invoiceUpdatedAt}
           />
         </div>
       )}

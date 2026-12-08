@@ -86,6 +86,7 @@ const preview = (extra: Record<string, unknown> = {}) =>
 const MEMO = {
   customer: { id: "cust-1", businessName: "Acme" },
   invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: null, status: "PAID" },
+  invoiceUpdatedAt: "2026-12-01T10:00:00.000Z",
 };
 const show = (p: any, creditMemo: any = MEMO) =>
   renderWithProviders(
@@ -148,8 +149,8 @@ describe("W-1722 PR B: the credit memo button", () => {
     await user.click(screen.getByRole("button", { name: BUTTON }));
     const why = (screen.getByPlaceholderText("Reason for credit…") as HTMLTextAreaElement).value;
     expect(why).toMatch(/Acme widget/);
-    expect(why).toMatch(/2 boxes/);
-    expect(why).toMatch(/Acme bolt: 3 pieces/);
+    expect(why).toMatch(/Acme widget 2 boxes/);
+    expect(why).toMatch(/Acme bolt 3 pcs/);
     expect(why).not.toMatch(/3 boxes/);
   });
 
@@ -169,5 +170,70 @@ describe("W-1722 PR B: the credit memo button", () => {
   it("no button without the invoice binding the page passes", () => {
     show(preview(), null);
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+  });
+});
+
+describe("W-1722 fix round: one memo per review, capped, version-checked", () => {
+  const typeAmount = async (user: ReturnType<typeof userEvent.setup>, v: string) => {
+    const f = screen.getByPlaceholderText("0.00");
+    await user.clear(f);
+    await user.type(f, v);
+  };
+
+  it("after a memo is made, closing the form leaves a plain line and no button, so no second memo can be given", async () => {
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await screen.findByRole("button", { name: "Done" });
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText("Credit memo CN-1 created")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed try that is closed and reopened keeps ONE key for this difference", async () => {
+    mockPost.mockRejectedValueOnce(new Error("network"));
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy());
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await openAndGive(user);
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
+      mockPost.mock.calls[0][2].headers["Idempotency-Key"],
+    );
+  });
+
+  it("an amount above the server's excess is refused on screen and nothing is posted; the excess itself goes through", async () => {
+    show(preview({ excess: 20 }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: BUTTON }));
+    await typeAmount(user, "50");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText(/most you can credit/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Give credit" })).toBeNull();
+    expect(mockPost).not.toHaveBeenCalled();
+    await typeAmount(user, "12.5");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Give credit" }));
+    expect(mockPost.mock.calls[0][1].amount).toBe(12.5);
+  });
+
+  it("the create carries the invoice version the review was opened on", async () => {
+    show(preview());
+    await openAndGive(userEvent.setup());
+    expect(mockPost.mock.calls[0][1].expectedInvoiceUpdatedAt).toBe("2026-12-01T10:00:00.000Z");
+  });
+
+  it("a stale-version reply shows a plain line, makes no memo and no done screen", async () => {
+    mockPost.mockRejectedValueOnce({ response: { status: 409, data: { code: "INVOICE_STALE" } } });
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    expect(await screen.findByText(/changed after you opened/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    expect(screen.queryByText(/created/i)).toBeNull();
+    expect(screen.queryByText("Credit memo CN-1 created")).toBeNull();
   });
 });

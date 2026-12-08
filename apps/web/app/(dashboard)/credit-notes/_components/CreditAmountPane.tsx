@@ -11,6 +11,7 @@ import { Button, cn, useToast } from "@routeflow/ui/web";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { isInvoiceStale } from "@/lib/invoice-stale";
 import { memoPlanGateLine } from "./memo-plan-gate";
 import { useInvoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
@@ -36,6 +37,8 @@ export function CreditAmountPane({
   initialAmount,
   initialReason,
   idempotencyKey,
+  maxAmount,
+  expectedInvoiceUpdatedAt,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
   /** R-1610: the invoice the form's one "For invoice" field holds ("" = none). The pane has no picker of its own. */
@@ -46,7 +49,11 @@ export function CreditAmountPane({
   onConfirmingChange?: (confirming: boolean) => void;
   onCancel: () => void;
   /** What the save-time pass answered, when it ran (R-1616): the host words it. */
-  onCreated: (creditNoteId: string, autoApplyResult?: MemoAutoApplyResult) => void;
+  onCreated: (
+    creditNoteId: string,
+    autoApplyResult?: MemoAutoApplyResult,
+    creditNoteNumber?: string,
+  ) => void;
   /** R-1616: the one line under Save when "Automatically apply credits" is on; null/absent = nothing to say. */
   autoApplyLine?: string | null;
   /** W-1722: the server's figure to open on, shown as given (editable); absent = an empty amount. */
@@ -55,6 +62,10 @@ export function CreditAmountPane({
   initialReason?: string;
   /** W-1722: sent as `Idempotency-Key` on the create, so a retry of one prompt makes one memo. */
   idempotencyKey?: string;
+  /** W-1722: the most this credit may be (the server's figure); a larger amount is refused here. Absent = no cap. */
+  maxAmount?: number;
+  /** W-1722: the invoice's `updatedAt` as the caller saw it; sent only with an invoice (the server needs both). */
+  expectedInvoiceUpdatedAt?: string;
 }) {
   const { toast } = useToast();
   const createCreditNote = useCreateCreditNote({ localErrorToast: true }); // a refusal is said in the pane, not in a toast
@@ -116,6 +127,8 @@ export function CreditAmountPane({
       const amt = parseFloat(form.amount);
       if (!form.amount || isNaN(amt) || amt <= 0) e.amount = "Enter an amount greater than 0.";
     }
+    if (!e.amount && maxAmount != null && amount > maxAmount)
+      e.amount = `The most you can credit here is ${fmt(maxAmount)}.`;
     if (!form.reason.trim()) e.reason = "Reason is required.";
     if (form.expiresAt) {
       const d = new Date(form.expiresAt);
@@ -154,6 +167,7 @@ export function CreditAmountPane({
         // from new code would keep that deprecation alive forever.
         expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : undefined,
         ...(idempotencyKey ? { idempotencyKey } : {}),
+        ...(invoiceId && expectedInvoiceUpdatedAt ? { expectedInvoiceUpdatedAt } : {}),
       },
       {
         onSuccess: (cn) => {
@@ -162,12 +176,15 @@ export function CreditAmountPane({
             description: cn.creditNoteNumber,
             variant: "success",
           });
-          onCreated(cn.id, cn.autoApplyResult);
+          onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber);
         },
         onError: (err) => {
           setConfirming(false);
           setRefusal(
             memoPlanGateLine(err) ??
+              (isInvoiceStale(err)
+                ? "This invoice changed after you opened it. Go back and review it again."
+                : null) ??
               creditNoteErrorCopy(err, "Couldn't create the credit memo. Please try again."),
           );
         },
