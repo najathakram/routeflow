@@ -1,0 +1,309 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import EditInvoicePage from "./page";
+
+/**
+ * W-1870 PR-4 (E1-E7): the invoice edit page gets the order-create aids under its Unit price cell: the customer's past
+ * prices (the edited invoice never its own history), a start at the last price on a NEWLY PICKED line only, the
+ * stock on hand, and cost behind the eye. Nothing here ever replaces a saved line's price.
+ */
+
+let mockInvoice: Record<string, unknown> | undefined;
+let mockCustomer: Record<string, unknown>;
+let mockCustomerPrices: unknown[] = [];
+const updateMutate = jest.fn();
+const apiGet = jest.fn();
+
+const COLA = {
+  id: "p-cola",
+  name: "Acme Cola 12oz",
+  sku: "COLA-12",
+  unit: "case",
+  unitsPerBox: 12,
+  pricePerUnit: 12.5,
+  priceTier2: 12,
+  priceTier3: 11.5,
+  averageCost: 0.8,
+  category: "Drinks",
+};
+
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "inv-1" }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("@/lib/api/invoices", () => ({
+  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
+  useChangeInvoiceCustomer: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: undefined }),
+  useCustomer: () => ({ data: mockCustomer, isLoading: false }),
+  useCustomerPrices: () => ({ data: mockCustomerPrices, isLoading: false }),
+}));
+jest.mock("@/lib/api/products", () => ({
+  ...jest.requireActual("@/lib/api/products"),
+  useProducts: () => ({ data: { data: [COLA] } }),
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: (...a: unknown[]) => apiGet(...a), post: jest.fn() },
+}));
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: () => null,
+}));
+jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+
+const MEMORY = {
+  "p-cola": {
+    lastPrice: 11,
+    stickyPrice: null,
+    listPriceAtTime: 12.5,
+    lastDay: "2026-09-26",
+    lastUnitsPerBox: 12,
+  },
+  "p-saved": {
+    lastPrice: 4,
+    stickyPrice: null,
+    listPriceAtTime: 5,
+    lastDay: "2026-09-20",
+    lastUnitsPerBox: null,
+  },
+};
+const SUMMARY = {
+  "p-cola": {
+    last3: [{ date: "2026-09-26", unitPrice: 11, unitLabel: "Case", unitsPerBox: 12 }],
+    low: 11,
+    high: 11,
+    unitLabel: "Case",
+    unitsPerBox: 12,
+  },
+};
+
+function respond(url: string) {
+  if (url === "/orders/price-history") return { data: MEMORY };
+  if (url.endsWith("/price-summary")) return { data: SUMMARY };
+  if (url === "/orders/stock-availability") {
+    return {
+      data: { allowOversell: false, items: [{ productId: "p-cola", availablePieces: 30 }] },
+    };
+  }
+  if (url === "/settings/margin") return { data: { defaultMarginFloor: 0.15, categoryFloors: {} } };
+  if (url === "/products") return { data: { data: [COLA] } };
+  return { data: {} };
+}
+
+const draft = (extra: Record<string, unknown> = {}) => ({
+  id: "inv-1",
+  invoiceNumber: "INV-0001",
+  customerId: "c1",
+  customer: { id: "c1", businessName: "Acme One" },
+  status: "DRAFT",
+  updatedAt: "T1",
+  issueDate: "2026-09-20T00:00:00.000Z",
+  discount: 0,
+  shippingFee: 0,
+  items: [
+    {
+      id: "li-1",
+      productId: "p-saved",
+      description: "Acme Widget",
+      qty: 2,
+      unitPrice: 5,
+      taxRate: 0,
+      discount: 0,
+    },
+  ],
+  ...extra,
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockInvoice = draft();
+  mockCustomer = { id: "c1", businessName: "Acme One", pricingTier: 1 };
+  mockCustomerPrices = [];
+  apiGet.mockImplementation((url: string) => Promise.resolve(respond(url)));
+});
+
+const callsTo = (match: (url: string) => boolean) =>
+  apiGet.mock.calls.filter(([url]) => match(String(url)));
+
+async function addLine() {
+  await userEvent.click(screen.getByRole("button", { name: /add line item/i }));
+  const boxes = screen.getAllByPlaceholderText("Description / product…");
+  const box = boxes[boxes.length - 1]!;
+  await userEvent.type(box, "Acme");
+  await userEvent.click(await screen.findByRole("button", { name: /Acme Cola 12oz/ }));
+}
+
+const unitPriceInputs = () => screen.getAllByLabelText("Unit price") as HTMLInputElement[];
+
+describe("W-1870 PR-4: invoice edit line aids", () => {
+  it("E1: history, summary and memory reads all carry excludeInvoiceId = this invoice", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await waitFor(() =>
+      expect(callsTo((u) => u.endsWith("/price-summary")).length).toBeGreaterThan(0),
+    );
+    await waitFor(() => expect(callsTo((u) => u === "/orders/price-history").length).toBe(1));
+    for (const [, cfg] of callsTo((u) => u.endsWith("/price-summary"))) {
+      expect((cfg as { params: Record<string, unknown> }).params.excludeInvoiceId).toBe("inv-1");
+    }
+    const [[, memCfg]] = callsTo((u) => u === "/orders/price-history");
+    expect((memCfg as { params: Record<string, unknown> }).params.excludeInvoiceId).toBe("inv-1");
+    // the saved line already shows its aids (history button) in the Unit price cell
+    expect(await screen.findByRole("button", { name: /price history/i })).toBeInTheDocument();
+  });
+
+  it("E2: a line picked here starts at the last price; the saved line never does", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await waitFor(() => expect(callsTo((u) => u === "/orders/price-history").length).toBe(1));
+    // let the memory settle before the pick
+    await screen.findByRole("button", { name: /price history/i });
+    expect(unitPriceInputs()[0]!.value).toBe("5.00");
+    await addLine();
+    await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("11.00"));
+    expect(screen.getAllByTestId("price-source")).toHaveLength(1);
+    expect(screen.getByTestId("price-source")).toHaveTextContent("Last price · Sep 26 · per case");
+    // the saved line is untouched: still its stored price, no source line on it
+    expect(unitPriceInputs()[0]!.value).toBe("5.00");
+  });
+
+  it("E2 (STOP): a SPECIAL tier price, or no settled memory, never lets a start replace the price", async () => {
+    mockCustomer = { id: "c1", businessName: "Acme One", pricingTier: 3 };
+    renderWithProviders(<EditInvoicePage />);
+    await screen.findByRole("button", { name: /price history/i });
+    await addLine();
+    await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("11.50"));
+    expect(screen.queryByTestId("price-source")).toBeNull();
+  });
+
+  it("E3: a started line asks for no Reason; Back to $tier resets price and offered price", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await screen.findByRole("button", { name: /price history/i });
+    await addLine();
+    await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("11.00"));
+    expect(screen.queryByLabelText("Reason for the price change")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Back to $12.50" }));
+    expect(unitPriceInputs()[1]!.value).toBe("12.50");
+    expect(screen.queryByTestId("price-source")).toBeNull();
+    expect(screen.queryByLabelText("Reason for the price change")).toBeNull();
+    // and the new line is saved at the tier price, sent as typed
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(updateMutate).toHaveBeenCalled());
+    const items = updateMutate.mock.calls[0]![0].items as {
+      productId: string;
+      unitPrice: number;
+    }[];
+    expect(items.find((i) => i.productId === "p-cola")!.unitPrice).toBe(12.5);
+  });
+
+  it("E3: the started price is the price that is saved", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await screen.findByRole("button", { name: /price history/i });
+    await addLine();
+    await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("11.00"));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(updateMutate).toHaveBeenCalled());
+    const items = updateMutate.mock.calls[0]![0].items as {
+      productId: string;
+      unitPrice: number;
+    }[];
+    expect(items.find((i) => i.productId === "p-cola")!.unitPrice).toBe(11);
+    expect(items.find((i) => i.productId === "p-saved")!.unitPrice).toBe(5);
+  });
+
+  it("E4: stock is on hand only, with no shortage sentence, for an order-less and an order-linked invoice", async () => {
+    for (const extra of [
+      {},
+      { orderId: "ord-1", status: "SENT", issuedEditOn: true, editAction: "EDIT" },
+    ]) {
+      mockInvoice = draft({
+        ...extra,
+        items: [
+          {
+            id: "li-1",
+            productId: "p-cola",
+            description: "Acme Cola 12oz",
+            qty: 600,
+            boxes: 50,
+            pieces: 0,
+            unitsPerBox: 12,
+            unitPrice: 12.5,
+            taxRate: 0,
+            discount: 0,
+          },
+        ],
+      });
+      const { unmount } = renderWithProviders(<EditInvoicePage />);
+      const note = await screen.findByTestId("line-stock");
+      expect(note).toHaveTextContent(/left/);
+      expect(note).toHaveAttribute("data-level", "ok");
+      expect(screen.queryByTestId("line-stock-message")).toBeNull();
+      expect(
+        callsTo((u) => u === "/orders/stock-availability").every(
+          ([, c]) => (c as { params: { mode: string } }).params.mode === "edit",
+        ),
+      ).toBe(true);
+      unmount();
+    }
+  });
+
+  it("E5: cost is behind the eye; the below-floor warning still shows", async () => {
+    mockInvoice = draft({
+      items: [
+        {
+          id: "li-1",
+          productId: "p-cola",
+          description: "Acme Cola 12oz",
+          qty: 12,
+          boxes: 1,
+          pieces: 0,
+          unitsPerBox: 12,
+          unitPrice: 9.6,
+          taxRate: 0,
+          discount: 0,
+        },
+      ],
+    });
+    renderWithProviders(<EditInvoicePage />);
+    const eye = await screen.findByTestId("cost-eye");
+    expect(screen.queryByText(/cost \$/)).toBeNull();
+    // 9.60 for 12 pieces at 0.80 cost is zero margin: below the 15% floor, shown without the eye
+    expect(screen.getByRole("button", { name: /set to floor/i })).toBeInTheDocument();
+    await userEvent.click(eye);
+    expect(await screen.findByText(/cost \$0\.80/)).toBeInTheDocument();
+  });
+
+  it("E6: a started (unsaved) line holds the Change customer card shut; its source line follows the customer", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await screen.findByRole("button", { name: /price history/i });
+    await addLine();
+    await waitFor(() => expect(screen.getByTestId("price-source")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Change" })).toBeDisabled();
+    expect(within(screen.getByTestId("price-source")).getByText(/Back to/)).toBeInTheDocument();
+    // chips and the summary read are keyed to THIS customer only
+    for (const [url] of callsTo((u) => u.endsWith("/price-summary"))) {
+      expect(String(url)).toBe("/customers/c1/price-summary");
+    }
+  });
+
+  it("E7: an issued edit (SENT) and a reverted draft with an order both exclude themselves", async () => {
+    for (const extra of [
+      { status: "SENT", issuedEditOn: true, editAction: "EDIT" },
+      { orderId: "ord-9", status: "DRAFT", order: { orderNumber: "A-1", status: "DELIVERED" } },
+    ]) {
+      mockInvoice = draft(extra);
+      apiGet.mockClear();
+      const { unmount } = renderWithProviders(<EditInvoicePage />);
+      await waitFor(() => expect(callsTo((u) => u === "/orders/price-history").length).toBe(1));
+      for (const [, cfg] of [
+        ...callsTo((u) => u === "/orders/price-history"),
+        ...callsTo((u) => u.endsWith("/price-summary")),
+      ]) {
+        expect((cfg as { params: Record<string, unknown> }).params.excludeInvoiceId).toBe("inv-1");
+      }
+      unmount();
+    }
+  });
+});
