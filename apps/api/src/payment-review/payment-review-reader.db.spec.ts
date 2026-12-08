@@ -165,6 +165,51 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
     expect(page.rows[0]).toMatchObject({ kind: "ADVANCE", amount: 60, customerId: s.customerId });
   });
 
+  it("UNAPPLIED hides an advance whose source payment is DRAFT or PENDING, lists a PAID one (B1385)", async () => {
+    const s = await seedTenant("unapplied-avail");
+    const inv = await seedInvoice(s, "av", 500);
+    const paid = await pay(s, inv, { amount: 100, status: "PAID" });
+    const draft = await pay(s, inv, { amount: 100, status: "DRAFT" });
+    const pending = await pay(s, inv, { amount: 100, status: "PENDING" });
+    const mk = (sourcePaymentId: string | null, receivedAt: Date) =>
+      prisma.advancePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          amount: 60,
+          balance: 60,
+          method: "CASH",
+          sourcePaymentId,
+          receivedAt,
+        },
+      });
+    const fromDraft = await mk(draft.id, daysAgo(1));
+    const fromPending = await mk(pending.id, daysAgo(2));
+    const fromPaid = await mk(paid.id, daysAgo(3));
+    const unsourced = await mk(null, daysAgo(4));
+    const page = await read(s.tenantId, "UNAPPLIED");
+    expect(page.rows.map((r) => r.id)).toEqual([fromPaid.id, unsourced.id]);
+    expect(page.rows.map((r) => r.id)).not.toContain(fromDraft.id);
+    expect(page.rows.map((r) => r.id)).not.toContain(fromPending.id);
+    // filter before paging: page 1 of size 1 is the first AVAILABLE row and more remains
+    const first = await readPaymentReview(
+      { db: prisma, tenantContext: null },
+      s.tenantId,
+      "UNAPPLIED",
+      { now: NOW, limit: 1 },
+    );
+    expect(first.rows.map((r) => r.id)).toEqual([fromPaid.id]);
+    expect(first.hasMore).toBe(true);
+    const second = await readPaymentReview(
+      { db: prisma, tenantContext: null },
+      s.tenantId,
+      "UNAPPLIED",
+      { now: NOW, limit: 1, offset: 1 },
+    );
+    expect(second.rows.map((r) => r.id)).toEqual([unsourced.id]);
+    expect(second.hasMore).toBe(false);
+  });
+
   it("OVERPAID is deferred: a 400, never a read", async () => {
     const s = await seedTenant("overpaid");
     await expect(read(s.tenantId, "OVERPAID")).rejects.toThrow("not yet supported");
