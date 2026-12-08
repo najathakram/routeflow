@@ -37,9 +37,7 @@ export const StatCard = React.forwardRef<HTMLDivElement, StatCardProps>(
               </div>
             )}
           </div>
-          <p className="-mt-3 text-xl font-semibold tabular-nums tracking-[-0.02em] text-navy">
-            {value}
-          </p>
+          <p className="text-xl font-semibold tabular-nums tracking-[-0.02em] text-navy">{value}</p>
         </div>
       );
     }
