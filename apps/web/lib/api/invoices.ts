@@ -1124,11 +1124,11 @@ export function useRunRecurringInvoice() {
   });
 }
 
-export function useRevertInvoiceToDraft() {
+/** `localErrorToast`: the new-sale Undo words its own refusal (with an Open invoice action), so the app-wide toast stays off. */
+export function useRevertInvoiceToDraft(options?: { localErrorToast?: boolean }) {
   const qc = useQueryClient();
   return useMutation<any, Error, string>({
-    // W-1870 F13: the new-sale Undo toasts its own refusal (with an Open invoice action): no second, global one.
-    meta: { localErrorToast: true },
+    meta: options?.localErrorToast ? { localErrorToast: true } : undefined,
     mutationFn: (id) => apiClient.post(`/invoices/${id}/revert-to-draft`).then((r) => r.data),
     onSuccess: (_, id) => {
       invalidateInvoiceMoney(qc, id);
