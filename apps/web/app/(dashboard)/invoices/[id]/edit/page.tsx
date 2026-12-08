@@ -1043,6 +1043,19 @@ export default function EditInvoicePage() {
         saving={updateInvoice.isPending}
         consent={consent}
         stale={stale}
+        creditMemo={
+          invoice.customer
+            ? {
+                customer: { id: invoice.customer.id, businessName: invoice.customer.businessName },
+                invoice: {
+                  id: invoice.id,
+                  invoiceNumber: invoice.invoiceNumber,
+                  orderId: invoice.orderId ?? null,
+                  status: invoice.status,
+                },
+              }
+            : undefined
+        }
         onReload={() => {
           setReview(null);
           setConsent(null);

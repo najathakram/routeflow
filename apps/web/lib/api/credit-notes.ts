@@ -132,9 +132,14 @@ export type CreatedCreditNote = CreditNote & { autoApplyResult?: MemoAutoApplyRe
 
 export function useCreateCreditNote(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto>({
+  return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto & { idempotencyKey?: string }>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: (dto) => apiClient.post("/credit-notes", dto).then((r) => r.data),
+    // W-1722: an optional key makes a retry of the same prompt a replay (IF-2c0); without one the request is as before.
+    mutationFn: ({ idempotencyKey, ...dto }) =>
+      (idempotencyKey
+        ? apiClient.post("/credit-notes", dto, { headers: { "Idempotency-Key": idempotencyKey } })
+        : apiClient.post("/credit-notes", dto)
+      ).then((r) => r.data),
     // B343: the customer statement's outstanding/available-credit figures come from a
     // separate query (useCustomerStatement) that this mutation never invalidated — a
     // statement left open showed pre-credit-note numbers until an unrelated remount.

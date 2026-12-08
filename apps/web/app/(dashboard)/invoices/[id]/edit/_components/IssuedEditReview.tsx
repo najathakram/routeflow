@@ -11,6 +11,8 @@ import {
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { invoiceRefusalSentence } from "@/lib/invoice-edit-refusal-copy";
+import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
+import { CreditMemoForDifference } from "./CreditMemoForDifference";
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
@@ -65,6 +67,7 @@ export function IssuedEditReview({
   onReload,
   onSave,
   onBack,
+  creditMemo,
 }: {
   preview: InvoiceEditPreview;
   saving: boolean;
@@ -79,6 +82,8 @@ export function IssuedEditReview({
     shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>,
   ) => void;
   onBack: () => void;
+  /** W-1722: this invoice and its customer; with them a below-paid edit offers the credit memo for the difference. */
+  creditMemo?: { customer: { id: string; businessName: string }; invoice: MemoInvoice };
 }) {
   const [reason, setReason] = useState("");
   const [answer, setAnswer] = useState<ShippedLineAnswerValue>("KEPT");
@@ -123,6 +128,16 @@ export function IssuedEditReview({
           Paid {fmt(preview.paid)}. The new total {fmt(preview.totalAfter)} is {fmt(preview.excess)}{" "}
           less than that. Add a credit memo for the difference instead.
         </p>
+      )}
+      {preview.route === "credit_note" && creditMemo && preview.excess > 0 && (
+        <div>
+          <CreditMemoForDifference
+            excess={preview.excess}
+            reductionLines={preview.reductionLines}
+            customer={creditMemo.customer}
+            invoice={creditMemo.invoice}
+          />
+        </div>
       )}
       {preview.route === "dated_note" && (
         <p className="text-sm text-navy">

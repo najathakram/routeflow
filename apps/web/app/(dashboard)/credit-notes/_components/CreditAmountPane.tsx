@@ -33,6 +33,9 @@ export function CreditAmountPane({
   onCancel,
   onCreated,
   autoApplyLine,
+  initialAmount,
+  initialReason,
+  idempotencyKey,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
   /** R-1610: the invoice the form's one "For invoice" field holds ("" = none). The pane has no picker of its own. */
@@ -46,10 +49,20 @@ export function CreditAmountPane({
   onCreated: (creditNoteId: string, autoApplyResult?: MemoAutoApplyResult) => void;
   /** R-1616: the one line under Save when "Automatically apply credits" is on; null/absent = nothing to say. */
   autoApplyLine?: string | null;
+  /** W-1722: the server's figure to open on, shown as given (editable); absent = an empty amount. */
+  initialAmount?: number;
+  /** W-1722: the text to open the reason on (editable). */
+  initialReason?: string;
+  /** W-1722: sent as `Idempotency-Key` on the create, so a retry of one prompt makes one memo. */
+  idempotencyKey?: string;
 }) {
   const { toast } = useToast();
   const createCreditNote = useCreateCreditNote({ localErrorToast: true }); // a refusal is said in the pane, not in a toast
-  const [form, setForm] = React.useState<CreateFormState>(EMPTY_FORM);
+  const [form, setForm] = React.useState<CreateFormState>({
+    ...EMPTY_FORM,
+    amount: initialAmount != null ? String(initialAmount) : "",
+    reason: initialReason ?? "",
+  });
   const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
   const [confirming, setConfirming] = React.useState(false);
   const [refusal, setRefusal] = React.useState("");
@@ -140,6 +153,7 @@ export function CreditAmountPane({
         // the server only tolerates them so in-flight old bundles don't 400. Sending them
         // from new code would keep that deprecation alive forever.
         expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : undefined,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       },
       {
         onSuccess: (cn) => {

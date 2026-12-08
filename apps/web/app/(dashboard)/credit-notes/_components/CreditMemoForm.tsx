@@ -102,6 +102,9 @@ export function CreditMemoForm({
   onSuccess,
   customer,
   invoice,
+  initialAmount,
+  initialReason,
+  idempotencyKey,
 }: {
   open: boolean;
   onClose: () => void;
@@ -109,6 +112,11 @@ export function CreditMemoForm({
   customer?: MemoCustomer;
   /** Opened from an invoice: "For invoice" starts on it. */
   invoice?: MemoInvoice;
+  /** W-1722: open on "Just an amount" holding this figure (the server's, untouched) and this reason text; both editable. */
+  initialAmount?: number;
+  initialReason?: string;
+  /** W-1722: one key per opening, sent on the create so a retry or double confirm makes one memo. */
+  idempotencyKey?: string;
 }) {
   const modes = useCreditMemoModes();
   const [picked, setPicked] = React.useState<MemoCustomer | null>(customer ?? null);
@@ -208,7 +216,7 @@ export function CreditMemoForm({
     if (!open) return;
     setPicked(customer ?? null);
     setInvoiceId(customer && invoice ? invoice.id : "");
-    setMode("products");
+    setMode(initialAmount != null ? "amount" : "products");
     setNoProducts(null);
     setSec(null);
     setShelf({});
@@ -659,6 +667,9 @@ export function CreditMemoForm({
                   }}
                   onCancel={onClose}
                   autoApplyLine={autoApplyLine}
+                  initialAmount={initialAmount}
+                  initialReason={initialReason}
+                  idempotencyKey={idempotencyKey}
                   onCreated={(id, result) => {
                     // The screen stays up whenever there is something to read: an invoice was chosen (R-1615), or the
                     // save-time pass ran (R-1616), so the clerk sees where the credit went.
