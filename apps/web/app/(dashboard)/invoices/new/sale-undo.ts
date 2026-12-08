@@ -1,34 +1,46 @@
 import type { ToastData } from "@routeflow/ui/web";
+import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 
 type Toast = (t: Omit<ToastData, "id">) => unknown;
 
-/** What the sale's reply says about money: an applied credit or a paid amount means the sale cannot go back to a draft. */
-function recordedPayment(inv: object, body: { appliedCreditNotes?: unknown[] }): boolean {
-  const paid = Number((inv as { amountPaid?: unknown }).amountPaid ?? 0);
-  return paid > 0 || (body.appliedCreditNotes?.length ?? 0) > 0;
+/**
+ * Whether the server would take this sale back to a draft. The saved invoice page's "Revert to draft" rule: an open
+ * status (`isOpenInvoiceStatus`) that is not PARTIAL, with no payment or credit applied. A deliver-later sale or a
+ * saved draft comes back as DRAFT, and a reply with no status is not offered, so Undo is never a button that 400s.
+ */
+function canRevert(
+  inv: { status?: string; amountPaid?: unknown },
+  body: { appliedCreditNotes?: unknown[] },
+): boolean {
+  const paid = Number(inv.amountPaid ?? 0);
+  return (
+    isOpenInvoiceStatus(inv.status) &&
+    inv.status !== "PARTIAL" &&
+    !(paid > 0) &&
+    (body.appliedCreditNotes?.length ?? 0) === 0
+  );
 }
 
 /**
- * W-1870 F13: the success toast's Undo, which reverts the new invoice to a draft. Offered only when the sale
- * recorded no payment (the server refuses a revert once one exists). The page unmounts after `router.push`, so the
- * result is toasted from the promise, never from a per-call callback.
+ * W-1870 F13: the success toast's Undo, which moves the new invoice back to a draft. The page unmounts after
+ * `router.push`, so the result is toasted from the promise, never from a per-call callback.
  */
 export function saleUndoAction(
-  inv: { id: string },
+  inv: { id: string; status?: string; amountPaid?: unknown },
   body: { appliedCreditNotes?: unknown[] },
   revert: (id: string) => Promise<unknown>,
   toast: Toast,
 ): { action?: { label: string; onClick: () => void } } {
-  if (recordedPayment(inv, body)) return {};
+  if (!canRevert(inv, body)) return {};
   return {
     action: {
       label: "Undo",
       onClick: () => {
         void revert(inv.id).then(
-          () => toast({ title: "Sale undone: the invoice is a draft again", variant: "success" }),
+          () => toast({ title: "Invoice moved back to draft.", variant: "success" }),
           (e: unknown) =>
             toast({
-              title: "Could not undo the sale",
+              title: "Could not move the invoice back to draft",
               description: e instanceof Error ? e.message : undefined,
               variant: "error",
             }),

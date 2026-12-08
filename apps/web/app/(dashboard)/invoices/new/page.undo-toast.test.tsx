@@ -106,14 +106,14 @@ describe("W-1870 r2 F13: the sale's success toast offers Undo", () => {
   });
 
   it("the toast action is Undo, and clicking it posts the revert to draft for that invoice", async () => {
-    const toast = await recordSale({});
+    const toast = await recordSale({ status: "SENT" });
     expect(toast.action?.label).toBe("Undo");
     toast.action!.onClick();
     expect(mockRevert).toHaveBeenCalledWith("inv-9");
     await waitFor(() =>
       expect(mockToast).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: expect.stringMatching(/draft again/i),
+          title: expect.stringMatching(/moved back to draft/i),
           variant: "success",
         }),
       ),
@@ -122,7 +122,7 @@ describe("W-1870 r2 F13: the sale's success toast offers Undo", () => {
 
   it("a refused revert is toasted as an error from the promise", async () => {
     mockRevert.mockRejectedValue(new Error("Invoice has payments"));
-    const toast = await recordSale({});
+    const toast = await recordSale({ status: "SENT" });
     toast.action!.onClick();
     await waitFor(() =>
       expect(mockToast).toHaveBeenLastCalledWith(
@@ -132,7 +132,24 @@ describe("W-1870 r2 F13: the sale's success toast offers Undo", () => {
   });
 
   it("no Undo when the sale recorded a payment", async () => {
-    const toast = await recordSale({ amountPaid: 5 });
+    const toast = await recordSale({ status: "SENT", amountPaid: 5 });
     expect(toast.action).toBeUndefined();
+  });
+});
+
+describe("W-1870 r2 F13: Undo is offered only where the server accepts the revert", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it.each(["DRAFT", "PARTIAL", "PAID", "VOID", undefined])(
+    "a %s reply gives no Undo (deliver-later and saved drafts come back DRAFT)",
+    async (status) => {
+      const toast = await recordSale(status ? { status } : {});
+      expect(toast.action).toBeUndefined();
+    },
+  );
+
+  it.each(["SENT", "VIEWED", "OVERDUE"])("a %s reply gives Undo", async (status) => {
+    const toast = await recordSale({ status });
+    expect(toast.action?.label).toBe("Undo");
   });
 });

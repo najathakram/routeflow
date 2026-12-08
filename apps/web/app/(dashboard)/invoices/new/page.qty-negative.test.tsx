@@ -102,3 +102,30 @@ describe("W-1870 r2 F16: a minus in Qty never lands", () => {
     expect(screen.queryByText(/quantity can't be negative/i)).not.toBeInTheDocument();
   });
 });
+
+describe("W-1870 r2 F16 round 2: the lock releases on blur and the note says how to fix it", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("the note names Backspace and the return or credit note route", async () => {
+    const user = await openOtherCharge();
+    const qty = screen.getByLabelText("Qty") as HTMLInputElement;
+    await user.type(qty, "-");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Quantity can't be negative. Press Backspace to change it. To take items back, use a return or credit note.",
+    );
+  });
+
+  it("a mouse round-trip (click away, click back) leaves the field editable and the note gone", async () => {
+    const user = await openOtherCharge();
+    const qty = screen.getByLabelText("Qty") as HTMLInputElement;
+    await user.clear(qty);
+    await user.type(qty, "-");
+    expect(qty).toHaveAttribute("readonly");
+    await user.click(screen.getByLabelText("Unit price"));
+    expect(qty).not.toHaveAttribute("readonly");
+    expect(screen.queryByText(/quantity can't be negative/i)).not.toBeInTheDocument();
+    await user.click(qty);
+    await user.keyboard("4");
+    expect(qty.value).toMatch(/4/);
+  });
+});

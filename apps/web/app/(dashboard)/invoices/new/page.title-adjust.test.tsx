@@ -105,3 +105,28 @@ describe("W-1870 r2: the title follows the basis, Adjustment shows its zero", ()
     expect(within(row).getByText("$")).toBeInTheDocument();
   });
 });
+
+describe("W-1870 r2 round 2: the dates grid and the Adjustment dollar sign", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("at 390 the dates are two columns and Due Date takes the whole second row, so its year shows", async () => {
+    await openOtherCharge();
+    const due = screen.getByText(/due date \*/i).parentElement!;
+    const grid = due.parentElement!;
+    expect(grid.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["grid-cols-2", "sm:grid-cols-3"]),
+    );
+    expect(grid.className.split(/\s+/)).not.toContain("grid-cols-3");
+    expect(due.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["col-span-2", "sm:col-span-1"]),
+    );
+  });
+
+  it("the $ sits in one group with the Adjustment input, not apart across the row", async () => {
+    await openOtherCharge();
+    const input = within(screen.getByText("Adjustment").parentElement!).getByDisplayValue("0.00");
+    const group = input.parentElement!;
+    expect(group.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex", "gap-1"]));
+    expect(within(group).getByText("$")).toBeInTheDocument();
+  });
+});

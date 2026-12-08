@@ -2490,7 +2490,11 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
-                    <div data-qty-cell className="min-w-0 max-md:col-span-2 md:block">
+                    <div
+                      data-qty-cell
+                      onBlur={() => qtyNote.release(item.key)}
+                      className="min-w-0 max-md:col-span-2 md:block"
+                    >
                       <span className={MOBILE_FIELD_LABEL}>Qty</span>
                       {item.unitLabel ? (
                         <LevelCount
@@ -2769,14 +2773,16 @@ export default function NewInvoicePage() {
                   {/* Adjustment row (may be negative) */}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-navy/70">Adjustment</span>
-                    <span className="text-navy/70">$</span>
-                    <MoneyInput
-                      allowNegative
-                      placeholder="0.00"
-                      value={adjustment}
-                      onChange={(v) => setAdjustment(v ?? 0)}
-                      className="w-28 rounded border border-surface-border bg-white px-2 py-1 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                    />
+                    <span className="flex items-center gap-1">
+                      <span className="text-navy/70">$</span>
+                      <MoneyInput
+                        allowNegative
+                        placeholder="0.00"
+                        value={adjustment}
+                        onChange={(v) => setAdjustment(v ?? 0)}
+                        className="w-28 rounded border border-surface-border bg-white px-2 py-1 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                      />
+                    </span>
                   </div>
                   <div className="flex justify-between border-t border-surface-border pt-2 text-base font-bold text-navy">
                     <span>Total</span>
