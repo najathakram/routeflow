@@ -1,7 +1,17 @@
+import type { Logger } from "@nestjs/common";
 import { effectiveDepositPercent } from "@routeflow/pricing";
-import type { RecurringSaleReasonCode, RecurringSaleShape } from "@routeflow/types"; // type only: the api never value-imports the package (L-261)
+import type {
+  RecurringSaleReasonCode,
+  RecurringSaleRunKey,
+  RecurringSaleShape,
+  RestrictionAck,
+} from "@routeflow/types"; // type only: the api never value-imports the package (L-261)
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { configuredTaxRateFraction } from "../common/tax-rate";
+import { unattendedPrincipal } from "../common/unattended-principal";
 import { isInvoiceLed, type InvoiceLedConfig } from "../invoices/invoice-led";
+import { isNsfLine } from "../invoices/nsf-line";
 import {
   LINE_NAME_PRODUCT_SELECT,
   orderLineInvoiceDescription,
@@ -9,8 +19,15 @@ import {
 } from "../invoices/invoice-line-name";
 import { uncarriedFigures, type UncarriedFigure } from "../invoices/order-carriable";
 import type { PrismaService } from "../prisma/prisma.service";
+import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "../orders/invoice-first-sale";
 import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
-import { isPartialBoxLine } from "./recurring-line-split";
+import type { OrdersService } from "../orders/orders.service";
+import { isPartialBoxLine, recurringLineSplit } from "./recurring-line-split";
+import {
+  RUN_SEND_FAILED_ERROR,
+  RUN_STATUS_FAILED,
+  RUN_STATUS_SUCCESS,
+} from "./recurring-invoices.service"; // (a cycle: the service calls runRecurringSale; these are read only when a run is recorded)
 
 /**
  * IF-1S.R PR 1 (dark; decision 2026-12-07, rule 2): could this template be run as a SALE (an order that takes stock,
@@ -40,8 +57,12 @@ export interface RecurringSaleTemplate {
   }>;
 }
 
-/** What a product line's text is judged against: the product's names (what an order line prints). */
-export type SaleProductFacts = LooseLineProduct & { name: string };
+/** What a product line is judged against: its names (what an order line prints), its category and whether it is archived. */
+export type SaleProductFacts = LooseLineProduct & {
+  name: string;
+  trackedCategoryId?: string | null;
+  isActive?: boolean;
+};
 
 /** The facts one template needs, for ITS customer. `taxRate` null: an exempt customer is billed no tax whatever the line says. */
 export interface RecurringSaleContext {
@@ -75,30 +96,48 @@ type Rule = {
   hit: (ri: RecurringSaleTemplate, lines: JudgedLine[], ctx: RecurringSaleContext) => Hit | null;
 };
 
-const firstLine = (lines: JudgedLine[], test: (l: JudgedLine) => boolean): JudgedLine | undefined =>
-  lines.find(test);
+const firstLine = (
+  lines: JudgedLine[],
+  test: (l: JudgedLine, i: number) => boolean,
+): JudgedLine | undefined => lines.find(test);
 const onLine = (l: JudgedLine | undefined, withProduct = false): Hit | null =>
   l ? { line: l.line, ...(withProduct ? { productId: l.productId } : {}) } : null;
 
+const at = (i: number): Hit | null => (i < 0 ? null : { line: i + 1 });
+const productFacts = (ctx: RecurringSaleContext, l: JudgedLine) => ctx.products.get(l.productId);
+
 /**
- * THE ORDER IS THE RULE (rule 2); the first rule that hits names the shape. What the customer is billed comes first (a
- * line discount, a deposit), then what stock moves (a partial box), then how the invoice reads (the line's tax rate, its
- * wording), and last how it leaves (auto-send). A reason about a product's own facts (its pack, its name) also names
- * `productId`; one about a figure typed on the template line names only the line.
+ * THE ORDER IS THE RULE (decision 2026-12-07, rule 2: a, b, c, d, e, f, g); the first rule that hits names the shape. How the
+ * run leaves comes first (auto-send), then what the template holds that a sale never takes (an NSF line, a regulated or
+ * archived product), then what an order line cannot carry (a discount, the line's tax rate, its wording, a unit, a product
+ * twice), then stock (a partial box) and last the deposit. A reason about a product's own facts also names `productId`; one about a figure typed on the
+ * template line names only the line.
  */
 const RULES: readonly Rule[] = [
+  { code: "AUTO_SEND_OFF", hit: (ri) => (ri.autoSend ? null : {}) },
+  {
+    code: "NSF_LINE",
+    hit: (ri) => at(ri.items.findIndex((i) => isNsfLine({ description: i.description }))),
+  },
+  {
+    code: "REGULATED_PRODUCT",
+    hit: (_ri, lines, ctx) =>
+      onLine(
+        firstLine(lines, (l) => !!productFacts(ctx, l)?.trackedCategoryId),
+        true,
+      ),
+  },
+  {
+    code: "ARCHIVED_PRODUCT",
+    hit: (_ri, lines, ctx) =>
+      onLine(
+        firstLine(lines, (l) => productFacts(ctx, l)?.isActive === false),
+        true,
+      ),
+  },
   {
     code: "LINE_DISCOUNT",
     hit: (_ri, lines) => onLine(firstLine(lines, (l) => l.figures.includes("discount"))),
-  },
-  { code: "DEPOSIT", hit: (_ri, _lines, ctx) => (ctx.depositPercent != null ? {} : null) },
-  {
-    code: "PARTIAL_BOX",
-    hit: (_ri, lines) =>
-      onLine(
-        firstLine(lines, (l) => isPartialBoxLine(l.item, l.pack)),
-        true,
-      ),
   },
   {
     code: "OWN_TAX_RATE",
@@ -112,7 +151,24 @@ const RULES: readonly Rule[] = [
         true,
       ),
   },
-  { code: "AUTO_SEND_OFF", hit: (ri) => (ri.autoSend ? null : {}) },
+  { code: "UNIT_LINE", hit: (ri) => at(ri.items.findIndex((i) => !!i.unitLabel)) },
+  {
+    code: "DUPLICATE_PRODUCT", // a source line is per product (source-line.ts): the SECOND line is the one named
+    hit: (_ri, lines) =>
+      onLine(
+        firstLine(lines, (l, i) => lines.findIndex((m) => m.productId === l.productId) < i),
+        true,
+      ),
+  },
+  {
+    code: "PARTIAL_BOX",
+    hit: (_ri, lines) =>
+      onLine(
+        firstLine(lines, (l) => isPartialBoxLine(l.item, l.pack)),
+        true,
+      ),
+  },
+  { code: "DEPOSIT", hit: (_ri, _lines, ctx) => (ctx.depositPercent != null ? {} : null) },
 ];
 
 /** The reason codes in rule order; `recurring-sale.spec.ts` pins them equal to RECURRING_SALE_REASON_VALUES (same order). */
@@ -181,7 +237,7 @@ export async function loadRecurringSaleContexts(
     }),
     db.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, ...LINE_NAME_PRODUCT_SELECT },
+      select: { id: true, ...LINE_NAME_PRODUCT_SELECT, trackedCategoryId: true, isActive: true },
     }),
     loadLiveUnitsPerBoxByProduct(db, productIds), // the one live-pack read (orders/live-pack-map.ts), never a direct product.unitsPerBox
     db.systemConfig.findFirst({ where: { key: DEPOSIT_KEY }, select: { value: true } }),
@@ -222,4 +278,143 @@ export async function withSaleShape<R extends RecurringSaleTemplate>(
   row: R,
 ): Promise<R & { saleShape: RecurringSaleShape | null }> {
   return (await withSaleShapes(prisma, featureConfig, [row]))[0];
+}
+
+/** What the run needs (the service's own members; a missing order engine throws for a stock-taking sale, never a silent fallback). */
+export interface RecurringSaleDeps {
+  orders?: OrdersService;
+  prisma: PrismaService;
+  featureConfig?: InvoiceLedConfig;
+  logger: Logger;
+}
+
+/** The record's key for a refused finalize, by the code the refusal carries (never its text, #1965). */
+const refusalKey = (err: any): RecurringSaleRunKey => {
+  const code = err?.response?.code;
+  if (code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) return "RECURRING_SALE_CREDIT";
+  if (code === API_ERROR_CODES.SELLING_RESTRICTED || code === API_ERROR_CODES.RESTRICTION_WARNING)
+    return "RECURRING_SALE_RESTRICTED";
+  return "RECURRING_SALE_FAILED";
+};
+
+/**
+ * The sale the template's lines make (rule 5): a product line is `{ productId, qty[, boxes, pieces] }` with NO `unitPrice`
+ * (a price on the line would run `decideTierOverride` first), its agreed price and live pack riding `sourceLines` (a pack of 1
+ * or none sends `unitsPerBox` null); every other line is an unlisted line. MANUAL: the price a person with price rights
+ * authored on the template, so a later edit of the draft never re-quotes it. Header discount, shipping and terms go to
+ * their own fields; no date is sent, so the issue day is the tenant's today on both paths.
+ */
+function saleDraft(ri: any, ctx: RecurringSaleContext, key: string, ack: RestrictionAck = {}) {
+  const priced = ri.items.filter((i: any) => i.productId);
+  return {
+    dto: {
+      customerId: ri.customerId,
+      items: ri.items.map((item: any) =>
+        item.productId
+          ? {
+              productId: item.productId,
+              qty: Number(item.qty),
+              ...recurringLineSplit(item, ctx.packs.get(item.productId)),
+            }
+          : { name: item.description, qty: Number(item.qty), unitPrice: Number(item.unitPrice) },
+      ),
+      discountAmount: Number(ri.discount),
+      shippingFee: Number(ri.shippingFee),
+      terms: ri.terms ?? undefined,
+      idempotencyKey: key,
+      deliveredNow: false, // the finalize delivers; a draft is never delivered on the spot
+      ...ack,
+    },
+    internal: {
+      sourceLines: Object.fromEntries(
+        priced.map((item: any) => {
+          const pack = ctx.packs.get(item.productId) ?? 0;
+          return [
+            item.productId,
+            {
+              unitsPerBox: pack > 1 ? pack : null,
+              unitPrice: Number(item.unitPrice),
+              priceType: "MANUAL" as const,
+              originalPrice: null,
+              overrideReason: null,
+              overriddenBy: null,
+            },
+          ];
+        }),
+      ),
+      priceEditAllowed: true, // nobody types a price here, so no denied-groups read runs
+      invoiceNotes: ri.notes ?? null, // always set: the template's notes, never "Order #N" (rule 6)
+    },
+  };
+}
+
+/**
+ * IF-1S.R PR 3 (decision 2026-12-07, rules 1-9): the recurring run as an invoice-first SALE. Returns null when this template
+ * keeps today's path (the tenant is not invoice-led, or `recurringSaleShape` says it takes no stock); nothing is written then.
+ * Otherwise: draft (order + invoice, no stock), link the template, finalize (stock at the promote, delivered now, ONE email).
+ * Called after the claim, inside the caller's try: a throw BEFORE any order gives the cycle back (REG-B106). From the first
+ * write on, the cycle is SPENT when an order exists under this claim's key (one read, rule 4), and this function records the
+ * outcome itself and never throws: a give-back there would bill the cycle twice.
+ */
+export async function runRecurringSale(
+  d: RecurringSaleDeps,
+  ri: any,
+  claimedAt: Date,
+  run?: { actor: JwtPayload; ack?: RestrictionAck },
+): Promise<{ invoice: any } | null> {
+  const tenantId = d.prisma.getTenantId();
+  if (!tenantId || !(await isInvoiceLed(d.featureConfig, tenantId))) return null;
+  const ctx = (await loadRecurringSaleContexts(d.prisma, [ri]))(ri.customerId);
+  if (!recurringSaleShape(ri, ctx)?.takesStock) return null;
+  // never bill a stock-taking template without the order engine: a throw here, before any write, gives the cycle back
+  if (!d.orders)
+    throw new Error(`Recurring invoice ${ri.id}: no order engine for a stock-taking sale`);
+  const key = `recurring:${ri.id}:${claimedAt.getTime()}`; // the claim's own instant: it never repeats (staff can reset nextRunAt)
+  const user = run?.actor ?? unattendedPrincipal(tenantId);
+  const db = d.prisma.forTenant();
+  const record = (lastError: string | null) =>
+    db.recurringInvoice
+      .update({
+        where: { id: ri.id },
+        data: {
+          lastRunStatus: lastError === null ? RUN_STATUS_SUCCESS : RUN_STATUS_FAILED,
+          lastError: lastError?.slice(0, 500) ?? null,
+        },
+      })
+      .catch((e: any) =>
+        d.logger.error(
+          `Recurring invoice ${ri.id}: the sale outcome could not be recorded (${e?.message ?? e})`,
+        ),
+      );
+  const { dto, internal } = saleDraft(ri, ctx, key, run?.ack);
+  let invoice: any = null;
+  try {
+    invoice = await draftInvoiceFirstSale(d.orders, dto, user, internal);
+    await db.invoice.update({ where: { id: invoice.id }, data: { recurringInvoiceId: ri.id } });
+    const sent = await finalizeInvoiceFirstSale(d.orders, user, key, run?.ack, {
+      email: true, // R5: sendEmail in place of sendSale
+      oversellSource: run ? undefined : "template_cron", // Q2: billing never pauses; "Run now" stays a staff promote
+    });
+    await record(null);
+    return { invoice: sent ?? invoice };
+  } catch (err: any) {
+    const order = await db.order.findFirst({
+      where: { idempotencyKey: key },
+      select: { id: true, status: true },
+    });
+    if (!order) throw err; // nothing was written: today's give-back
+    // spent. Which step failed is known by where it stopped, not by the error's shape
+    const reason = err?.response?.code ?? err?.message ?? "unknown error";
+    d.logger.warn(
+      `Recurring invoice ${ri.id}: sale ${key} stopped after the order was saved (${reason})`,
+    );
+    await record(
+      !invoice
+        ? "RECURRING_SALE_DRAFT_KEPT"
+        : order.status === "DELIVERED"
+          ? `${RUN_SEND_FAILED_ERROR} (invoice ${invoice.id}): ${reason}` // B1251: delivered, billed, not emailed
+          : refusalKey(err),
+    );
+    return { invoice };
+  }
 }

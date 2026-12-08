@@ -17,7 +17,8 @@ import { CreateRecurringInvoiceDto } from "./dto/create-recurring-invoice.dto";
 import { UpdateRecurringInvoiceDto } from "./dto/update-recurring-invoice.dto";
 import { RecurringFrequency } from "@prisma/client";
 import { isPartialBoxLine, recurringLineSplit } from "./recurring-line-split";
-import { withSaleShape, withSaleShapes } from "./recurring-sale";
+import { runRecurringSale, withSaleShape, withSaleShapes } from "./recurring-sale";
+import { OrdersService } from "../orders/orders.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertNsfLinesUntaxed, nsfSafeTaxRate } from "../invoices/nsf-line-tax-guard";
 import { assertSellableLines } from "../products/sellable-lines";
@@ -60,6 +61,8 @@ export class RecurringInvoicesService {
     private readonly entitlements: EntitlementsService,
     // IF-1S.R PR 1: global provider; absent (a spec's module) reads as the switch off, so no template carries a shape
     @Optional() private readonly featureConfig?: FeatureConfigService,
+    // IF-1S.R PR 3: the order engine of the recurring sale; absent only in a spec's module (recurring-sale.ts throws for an invoice-led tenant)
+    @Optional() private readonly orders?: OrdersService,
   ) {}
 
   // ─── Next run calculation ──────────────────────────────────────────────────
@@ -465,6 +468,13 @@ export class RecurringInvoicesService {
     return taxRate;
   }
 
+  private saleDeps = () => ({
+    orders: this.orders,
+    prisma: this.prisma,
+    featureConfig: this.featureConfig,
+    logger: this.logger,
+  });
+
   private async generateInvoiceFromTemplate(
     ri: any,
     unattended = true,
@@ -518,11 +528,12 @@ export class RecurringInvoicesService {
     const dueAt = ri.nextRunAt ? new Date(ri.nextRunAt) : now;
     const advanceFrom = dueAt.getTime() > now.getTime() ? dueAt : now;
     const nextRunAt = this.calcNextRunAt(ri.frequency, ri.dayOfWeek, ri.dayOfMonth, advanceFrom);
+    const claimedAt = new Date(); // IF-1S.R PR 3: ONE instant, the claim's lastRunAt and the sale's replay key (never nextRunAt)
     const claimed = await this.prisma.forTenant().recurringInvoice.updateMany({
       where: { id: ri.id, nextRunAt: ri.nextRunAt },
       data: {
         nextRunAt,
-        lastRunAt: new Date(),
+        lastRunAt: claimedAt,
         lastRunStatus: RUN_STATUS_FAILED,
         lastError: RUN_INTERRUPTED_ERROR,
       },
@@ -544,6 +555,9 @@ export class RecurringInvoicesService {
 
     let invoice: any;
     try {
+      // IF-1S.R PR 3: an invoice-led template that takes stock runs as a sale (null: today's path below, unchanged)
+      const sale = await runRecurringSale(this.saleDeps(), ri, claimedAt, run);
+      if (sale) return sale.invoice;
       // B646: the LIVE pack at generation time (generation is the sale), to store a boxed line's boxes.
       // Read INSIDE the try, after the claim: a failed read records FAILED and gives the cycle back.
       const packRows: any[] =

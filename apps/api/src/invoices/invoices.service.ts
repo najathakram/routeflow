@@ -602,6 +602,8 @@ export class InvoicesService {
       /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
       depositPercent?: number;
       depositDueDate?: string;
+      /** IF-1S.R PR 3: set (null included) = `newInvoiceText(notes, business default)`, never the "Order #N" fallback. */
+      invoiceNotes?: string | null;
     },
     now: Date = new Date(), // W-1806: the invoice-first finalize passes the one instant it read for its own issue day
   ) {
@@ -696,7 +698,10 @@ export class InvoicesService {
       ), // B1579
       paymentTermsLabel,
       issueDate,
-      notes: tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
+      notes:
+        overrides?.invoiceNotes !== undefined
+          ? newInvoiceText(overrides.invoiceNotes, tenantDefaults.notes)
+          : (tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null)),
       ...depositFields,
       // Carry carrier shipment tracking from the order onto the invoice so the
       // shipment shows on the customer's invoice + PDF.

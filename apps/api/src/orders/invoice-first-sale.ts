@@ -17,7 +17,8 @@ import type { OrdersService } from "./orders.service";
 import { DEAD_INVOICE_STATUSES } from "./counter-sale/counter-sale-today";
 import { beganAsInvoiceFirstDraft, notAnInvoiceFirstDraft } from "./invoice-first-origin";
 import { draftTermsOverrides, restampPatch } from "./invoice-first-terms";
-import { oldestFirst } from "./sale-options";
+import type { OversellSource } from "./oversell-policy";
+import { oldestFirst, type SaleOptions } from "./sale-options";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
 
 /**
@@ -78,17 +79,24 @@ const notInvoiceLed = () =>
 const tenantOf = (orders: OrdersService, user: JwtPayload) =>
   user.tenantId ?? orders.prisma.getTenantId() ?? null;
 
-/** POST /orders/sell with `asDraft`: the draft sale of an invoice-led business; any other business rings as before. */
+/** INTERNAL options of the finalize (IF-1S.R PR 3, the recurring run): `email` sends through `sendEmail` once, in place of `sendSale`. */
+export interface FinalizeInternal {
+  email?: boolean;
+  oversellSource?: OversellSource;
+}
+
+/** POST /orders/sell with `asDraft`: the draft sale of an invoice-led business; any other business rings as before. `internal`: the recurring run's. */
 export async function draftInvoiceFirstSale(
   orders: OrdersService,
   dto: CreateSaleDto,
   user: JwtPayload,
+  internal: Pick<SaleOptions, "sourceLines" | "priceEditAllowed" | "invoiceNotes"> = {},
 ) {
   const tenantId = tenantOf(orders, user);
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
   const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
   return underKey(tenantId, dto.idempotencyKey, () =>
-    orders.createSale(draft, user, { invoiceFirstDraft: true }),
+    orders.createSale(draft, user, { invoiceFirstDraft: true, ...internal }),
   );
 }
 
@@ -127,6 +135,7 @@ export async function finalizeInvoiceFirstSale(
   user: JwtPayload,
   key: string,
   ack: FinalizeAck = {},
+  internal: FinalizeInternal = {},
 ) {
   const tenantId = tenantOf(orders, user);
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
@@ -146,7 +155,7 @@ export async function finalizeInvoiceFirstSale(
         order.id,
         { status: OrderStatus.PENDING, ...ack },
         user,
-        { silent: true }, // the draft's customer is told by the invoice, not by an order-confirmed push
+        { silent: true, oversellSource: internal.oversellSource }, // the draft's customer is told by the invoice, not by an order-confirmed push
       );
     if (order.status !== OrderStatus.DELIVERED)
       await markSaleDelivered(orders.prisma, order.id, now, OrderStatus.PENDING); // a cancel since the promote wins
@@ -194,7 +203,9 @@ export async function finalizeInvoiceFirstSale(
     for (const inv of oldestFirst(
       invoices as Array<{ id: string; status?: string; createdAt?: Date }>,
     )) {
-      const sent = await sendSale(orders.invoicesService, inv, order.id, true);
+      const sent = internal.email
+        ? await orders.invoicesService.sendEmail(inv.id) // R5: one send, never both
+        : await sendSale(orders.invoicesService, inv, order.id, true);
       if (primary === null) primary = sent;
     }
     return primary;
