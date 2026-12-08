@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, renderWithProviders, fireEvent, waitFor } from "@/test-utils/render";
+import { screen, within, renderWithProviders, fireEvent, waitFor } from "@/test-utils/render";
 import SupplierDetailPage from "./page";
 
 /** OB-3 (F140): the detail page can Deactivate / Reactivate with the same hooks the list card uses. */
@@ -32,11 +32,16 @@ jest.mock("@/lib/api/supplier-payments", () => ({
 beforeEach(() => jest.clearAllMocks());
 
 describe("supplier detail Deactivate / Reactivate", () => {
-  it("active supplier: Deactivate calls the deactivate mutation with the id", async () => {
+  it("active supplier: Deactivate asks first, then calls the mutation once with the id", async () => {
     mockActive = true;
     renderWithProviders(<SupplierDetailPage />);
     fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
-    await waitFor(() => expect(deactivate).toHaveBeenCalledWith("s1"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Deactivate supplier?")).toBeInTheDocument();
+    expect(deactivate).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(deactivate).toHaveBeenCalledTimes(1));
+    expect(deactivate).toHaveBeenCalledWith("s1");
     expect(update).not.toHaveBeenCalled();
   });
 
