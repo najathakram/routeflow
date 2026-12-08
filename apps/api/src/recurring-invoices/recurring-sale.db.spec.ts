@@ -61,6 +61,7 @@ interface LineDef {
   price: number;
   desc?: string;
   tax?: number; // a fraction; default the tenant's
+  discount?: number; // a line discount (default none)
 }
 interface SeedOpts {
   on?: boolean; // the invoice-led switch (default on)
@@ -73,6 +74,7 @@ interface SeedOpts {
   stock?: number; // on hand per product (default 100)
   tenantNotes?: string; // the business default invoice notes
   collectAtOrder?: boolean; // invoice.depositCollectAtOrder
+  defaultTerms?: string; // invoice.defaultTerms, the business's default payment terms
 }
 interface TemplateOpts {
   lines: LineDef[];
@@ -216,6 +218,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
       prisma.systemConfig.create({ data: { tenantId, key, value } });
     if (o.taxPct) await cfg("settings.taxRate", o.taxPct);
     if (o.collectAtOrder) await cfg("invoice.depositCollectAtOrder", "true");
+    if (o.defaultTerms) await cfg("invoice.defaultTerms", o.defaultTerms);
     if (o.creditLimit != null) await cfg("credit_limit.enforce_new_orders", "true");
     if (o.tenantNotes)
       await prisma.tenantConfig.create({ data: { tenantId, invoiceNotes: o.tenantNotes } });
@@ -250,6 +253,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
               qty: l.qty,
               unitPrice: l.price,
               taxRate: l.tax ?? o.taxFraction ?? 0,
+              ...(l.discount != null ? { discount: l.discount } : {}),
               tenantId,
             })),
           },
@@ -387,6 +391,11 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     },
     { name: "a taxed tenant", seed: { taxPct: "8", taxFraction: 0.08 }, tpl: { lines: TWO_LINES } },
     { name: "a zero-rate tenant", tpl: { lines: TWO_LINES, terms: "Net 30" } },
+    {
+      name: "a tenant with default terms Net 30 still gets today's (null) terms on a recurring sale",
+      seed: { defaultTerms: "Net 30" },
+      tpl: { lines: TWO_LINES },
+    },
   ];
 
   describe("T3 parity matrix: the sale-path invoice equals today's path to the cent", () => {
@@ -404,6 +413,8 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
         expect(invoices).toHaveLength(2);
         const [a, b] = await Promise.all(invoices.map((i) => figures(t, i.id)));
         expect(a.total).toBeGreaterThan(0); // a fixture that bills nothing proves nothing
+        // the second invoice really came from the sale path (a silent fallback would compare today's path with itself)
+        expect([invoices[0].orderId, invoices[1].orderId !== null]).toEqual([null, true]);
         expect(b).toEqual(a);
       }, 120_000);
     }
@@ -459,6 +470,25 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     expect(await t.moves()).toHaveLength(0); // naive: a stock row read as boxes (or a 400)
     expect(await t.onHand("P12")).toBe(100);
   }, 120_000);
+
+  // ───────────────────────────── rule 2c on every line ─────────────────────────────
+
+  for (const [code, custom] of [
+    ["OWN_TAX_RATE", { p: null, desc: "Delivery charge", qty: 1, price: 15, tax: 0 }],
+    ["LINE_DISCOUNT", { p: null, desc: "Setup", qty: 1, price: 15, discount: 2 }],
+  ] as const) {
+    it(`rule 2c: a custom line that breaks it (${code}) refuses and runs today's path`, async () => {
+      const t = await seed({ taxPct: "8", taxFraction: 0.08 });
+      const ri = await t.template({ lines: [{ p: "P1", qty: 3, price: 5 }, custom] });
+      const shape = await t.inTenant(() => recurring.findOneWithShape(ri.id));
+      expect((shape as any).saleShape).toEqual({ takesStock: false, reasonCode: code, line: 2 });
+      expect((await t.run(ri.id)).error).toBeNull();
+      const [inv] = await t.invoices();
+      expect(inv.orderId).toBeNull();
+      expect(await t.orders()).toHaveLength(0);
+      expect(await t.moves()).toHaveLength(0);
+    }, 120_000);
+  }
 
   it("T17 auto-send off stays on today's path: no order, reason AUTO_SEND_OFF (guard on master)", async () => {
     const t = await seed();

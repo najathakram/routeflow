@@ -233,8 +233,12 @@ import {
   type DefaultTerms,
 } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
-import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
-import { orderInvoiceText, type OrderInvoiceOverrides } from "./order-invoice-text";
+import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import {
+  orderInvoiceDue,
+  orderInvoiceText,
+  type OrderInvoiceOverrides,
+} from "./order-invoice-text";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLAIM_ITEMS, CLAIM_LINE_QUERY, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
@@ -2256,19 +2260,13 @@ export class InvoicesService {
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
     const issueDate = orderInvoiceIssueDate(order.orderDate, tenantTimezone);
-    let dueDate: Date;
-    if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
-
+    const { dueDate, paymentTermsLabel } = orderInvoiceDue(
+      overrides,
+      issueDate,
+      defaultTerms,
+      dueDays,
+    );
     const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: see createInvoiceFromOrder — persist whichever string drove the
-    // dueDate math (an explicit override label, else the resolved default), and
-    // null when an explicit dueDate override means no term string drove it.
-    const paymentTermsLabel =
-      overrides?.paymentTermsLabel?.trim() || (overrides?.dueDate ? null : defaultTerms);
     // Deposit resolution — the SAME rule as resolveDefaultTerms/createInvoiceFromOrder
     // (customer wins when SET: >0 = their percent, 0 = explicit opt-out; null/undefined
     // inherits the tenant default), adapted for this explicit-tenantId path: there is no

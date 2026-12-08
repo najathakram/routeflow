@@ -326,9 +326,23 @@ describe("recurringSaleShape: the reasons, in rule 2 order", () => {
     expect(recurringSaleShape(tpl([]), ctx())).toBeNull();
   });
 
-  it("only product lines are judged: a custom charge with a discount stays an invoice-only line", () => {
-    const custom = line(2, { productId: null, description: "Delivery", discount: 3, taxRate: 0.5 });
-    expect(recurringSaleShape(tpl([line(1), custom]), ctx())).toEqual({
+  it("rule 2c holds on every line: a custom line with its own tax rate or a discount runs today's path", () => {
+    const custom = (over: Record<string, unknown>) =>
+      line(2, { productId: null, description: "Delivery charge", ...over });
+    // a 0% delivery line on an 8.25% tenant: the sale would bill it at the tenant rate
+    expect(recurringSaleShape(tpl([line(1), custom({ taxRate: 0 })]), ctx())).toEqual({
+      takesStock: false,
+      reasonCode: "OWN_TAX_RATE",
+      line: 2,
+    });
+    // a discounted custom line: the sale would drop the discount
+    expect(recurringSaleShape(tpl([line(1), custom({ discount: 2 })]), ctx())).toEqual({
+      takesStock: false,
+      reasonCode: "LINE_DISCOUNT",
+      line: 2,
+    });
+    // the wording is judged on product lines only: a custom line at the tenant rate with no discount is carried
+    expect(recurringSaleShape(tpl([line(1), custom({})]), ctx())).toEqual({
       takesStock: true,
       reasonCode: null,
     });

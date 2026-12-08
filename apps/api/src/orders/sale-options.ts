@@ -39,6 +39,8 @@ export interface SaleOptions {
   sourceLines?: SourceLines;
   /** IF-1S.R PR 3: the invoice's notes; the key set (null included) stores `newInvoiceText`, never "Order #N". */
   invoiceNotes?: string | null;
+  /** IF-1S.R PR 3: the invoice stores today's template-run terms (no default due date or label), never the default terms. */
+  plainTerms?: true;
 }
 
 /**

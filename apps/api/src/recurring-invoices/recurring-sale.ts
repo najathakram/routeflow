@@ -19,6 +19,7 @@ import {
 } from "../invoices/invoice-line-name";
 import { uncarriedFigures, type UncarriedFigure } from "../invoices/order-carriable";
 import type { PrismaService } from "../prisma/prisma.service";
+import { isRestrictionWarning } from "../selling-restrictions/restriction-warning";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "../orders/invoice-first-sale";
 import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import type { OrdersService } from "../orders/orders.service";
@@ -105,6 +106,16 @@ const onLine = (l: JudgedLine | undefined, withProduct = false): Hit | null =>
 
 const at = (i: number): Hit | null => (i < 0 ? null : { line: i + 1 });
 const productFacts = (ctx: RecurringSaleContext, l: JudgedLine) => ctx.products.get(l.productId);
+/** Rule 2c on EVERY line (record: "every line has discount 0, the tenant rate"): the first line, product or custom, with `figure`. */
+const anyLine = (ri: RecurringSaleTemplate, ctx: RecurringSaleContext, figure: UncarriedFigure) =>
+  at(
+    ri.items.findIndex((i) =>
+      uncarriedFigures(
+        { discount: i.discount, taxRate: i.taxRate },
+        { discount: 0, taxRate: ctx.taxRate ?? i.taxRate },
+      ).includes(figure),
+    ),
+  );
 
 /**
  * THE ORDER IS THE RULE (decision 2026-12-07, rule 2: a, b, c, d, e, f, g); the first rule that hits names the shape. How the
@@ -137,11 +148,11 @@ const RULES: readonly Rule[] = [
   },
   {
     code: "LINE_DISCOUNT",
-    hit: (_ri, lines) => onLine(firstLine(lines, (l) => l.figures.includes("discount"))),
+    hit: (ri, _lines, ctx) => anyLine(ri, ctx, "discount"),
   },
   {
     code: "OWN_TAX_RATE",
-    hit: (_ri, lines) => onLine(firstLine(lines, (l) => l.figures.includes("tax rate"))),
+    hit: (ri, _lines, ctx) => anyLine(ri, ctx, "tax rate"),
   },
   {
     code: "CUSTOM_WORDING",
@@ -292,7 +303,7 @@ export interface RecurringSaleDeps {
 const refusalKey = (err: any): RecurringSaleRunKey => {
   const code = err?.response?.code;
   if (code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) return "RECURRING_SALE_CREDIT";
-  if (code === API_ERROR_CODES.SELLING_RESTRICTED || code === API_ERROR_CODES.RESTRICTION_WARNING)
+  if (code === API_ERROR_CODES.SELLING_RESTRICTED || isRestrictionWarning(err))
     return "RECURRING_SALE_RESTRICTED";
   return "RECURRING_SALE_FAILED";
 };
@@ -344,6 +355,7 @@ function saleDraft(ri: any, ctx: RecurringSaleContext, key: string, ack: Restric
       ),
       priceEditAllowed: true, // nobody types a price here, so no denied-groups read runs
       invoiceNotes: ri.notes ?? null, // always set: the template's notes, never "Order #N" (rule 6)
+      plainTerms: true, // the run's invoice stores exactly today's terms: no default due date or "Net 30" label
     },
   };
 }

@@ -1485,6 +1485,7 @@ export class OrdersService implements OnApplicationBootstrap {
         terms: dto.terms,
         paymentTermsLabel: dto.paymentTermsLabel,
         invoiceNotes: sale.invoiceNotes,
+        plainTerms: sale.plainTerms,
       }),
     );
 

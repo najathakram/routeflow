@@ -90,7 +90,10 @@ export async function draftInvoiceFirstSale(
   orders: OrdersService,
   dto: CreateSaleDto,
   user: JwtPayload,
-  internal: Pick<SaleOptions, "sourceLines" | "priceEditAllowed" | "invoiceNotes"> = {},
+  internal: Pick<
+    SaleOptions,
+    "sourceLines" | "priceEditAllowed" | "invoiceNotes" | "plainTerms"
+  > = {},
 ) {
   const tenantId = tenantOf(orders, user);
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
