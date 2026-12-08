@@ -190,7 +190,6 @@ apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersTab.tsx | PurchaseO
 apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx | StockCountStatus | 1 | pending:B5 | object {OPEN,REVIEW,COMMITTED,DISCARDED}
 apps/web/app/(dashboard)/inventory/stock-counts/page.tsx | StockCountStatus | 1 | pending:B5 | object {OPEN,REVIEW,COMMITTED,DISCARDED}
 apps/web/app/(dashboard)/invoices/[id]/page.tsx | CheckStatus | 1 | pending:B5 | object {RECORDED,DEPOSITED,CLEARED,BOUNCED}
-apps/web/app/(dashboard)/invoices/[id]/page.tsx | InvoiceStatus | 1 | pending:B5 | chain {SENT,VIEWED,PARTIAL,PAID,VOID,OVERDUE,WRITTEN_…
 apps/web/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm.tsx | RecurringFrequency | 1 | pending:B5 | union {WEEKLY,BIWEEKLY,MONTHLY}
 apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemCards.tsx | OrderStatus | 1 | pending:B5 | array {OUT_FOR_DELIVERY,PARTIALLY_DELIVERED,DELIVERED}
 apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemsTable.tsx | PriceType | 1 | pending:B6 | chain {DISCOUNTED,MANUAL,PROMO}
