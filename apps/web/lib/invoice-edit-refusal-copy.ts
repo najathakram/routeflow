@@ -1,4 +1,4 @@
-import type { InvoiceEditBlockReason } from "@routeflow/types";
+import { API_ERROR_CODES, type InvoiceEditBlockReason } from "@routeflow/types";
 import { creditLimitSentence } from "./credit-limit-copy";
 
 /**
@@ -75,7 +75,7 @@ export function invoiceRefusalSentence(
   reason: string | null | undefined,
   refusal?: { limit?: number; exposure?: number } | null,
 ): string {
-  return reason === "CREDIT_LIMIT_EXCEEDED"
+  return reason === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED
     ? creditLimitSentence(refusal?.limit, refusal?.exposure)
     : invoiceEditRefusalCopy(reason);
 }

@@ -8,6 +8,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { describeDb } from "../common/testing/db-spec";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   issuedEditDbHarness,
   type IssuedEditDbContext,
@@ -501,10 +502,10 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       const dto = money(s);
       const p = await preview(s, dto);
       const saved = await saveReason(s, dto);
-      expect(saved.reason).toBe("CREDIT_LIMIT_EXCEEDED");
-      expect(p.wouldRefuse).toBe("CREDIT_LIMIT_EXCEEDED");
+      expect(saved.reason).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+      expect(p.wouldRefuse).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
       expect(p.refusal).toEqual({
-        reason: "CREDIT_LIMIT_EXCEEDED",
+        reason: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
         limit: saved.body.limit,
         exposure: saved.body.exposure,
       });
