@@ -203,6 +203,10 @@ export function invoiceLineStart(i: {
   rowUnitsPerBox: number | null | undefined;
   productUnitsPerBox: number | null | undefined;
 }): LastGivenStart | null {
+  // R-2658 N1: only a plain STANDARD price may be replaced; a remembered (MANUAL) or any other basis never starts.
+  if (i.linePrice.priceType !== "STANDARD" || i.linePrice.layered || i.linePrice.remembered) {
+    return null;
+  }
   const row = packKey(i.rowUnitsPerBox);
   const prod = packKey(i.productUnitsPerBox);
   if (row == null || prod == null || row !== prod) return null;
