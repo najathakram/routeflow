@@ -328,6 +328,22 @@ describe("order and dispatch tiles on the page as an OPERATOR (W-1497 B1)", () =
     expect(common).toBe(card);
   });
 
+  it("the stacked revenue figure and its ancestors up to the card carry no negative margin", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const value = within(screen.getByTestId("dashboard-stats")).getByText("$0.00");
+    const card = value.closest("a")!.firstElementChild!;
+    const negative: string[] = [];
+    for (
+      let el: HTMLElement | null = value;
+      el && el !== card.parentElement;
+      el = el.parentElement
+    ) {
+      negative.push(...el.className.split(/\s+/).filter((c) => /(^|:)-m[tbylrxs]?-/.test(c)));
+    }
+    expect(negative).toEqual([]);
+  });
+
   it("a full operator on the phone grid: six one-column cards, no card spans two columns", () => {
     mockGate = knownGate([]);
     renderWithProviders(<DashboardPage />);
