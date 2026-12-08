@@ -120,4 +120,15 @@ describe("invoice edit — the line Tax % field takes a percent (W-1752)", () =>
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(screen.getByLabelText("Tax %")).toHaveFocus();
   });
+
+  it("a refused Review leaves the caret at the start of the out-of-range Tax % value", async () => {
+    mockInvoice = draft([widget()]);
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Tax %"));
+    await user.type(screen.getByLabelText("Tax %"), "825");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    const field = screen.getByLabelText("Tax %") as HTMLInputElement;
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 0]);
+  });
 });

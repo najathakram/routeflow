@@ -705,6 +705,9 @@ export default function EditInvoicePage() {
         const el = document.querySelector<HTMLInputElement>(`[data-tax-key="${it.key}"]`);
         el?.focus();
         el?.scrollIntoView?.({ block: "center" });
+        // Select-on-focus left the value selected and scrolled to its end ("25.0000" beside the sentence): show its start.
+        el?.setSelectionRange(0, 0);
+        if (el) el.scrollLeft = 0;
         break;
       }
     }
