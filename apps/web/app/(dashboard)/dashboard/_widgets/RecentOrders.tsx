@@ -4,9 +4,8 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { Card, EmptyState, Table } from "@routeflow/ui/web";
 import { CUSTOMER_NOT_LINKED_COPY, isCustomerNotLinked } from "@/lib/customer-not-linked";
-import { fmtDate } from "@/lib/formatting";
+import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { useOrders, type Order } from "@/lib/api/orders";
-import { OrderStatusBadge } from "@/components/OrderStatusBadge";
 import type { DashboardWidgetCtx } from "./ctx";
 import { POLL } from "./use-dashboard-queries";
 
@@ -44,20 +43,8 @@ const orderColumns: ColumnDef<Order, unknown>[] = [
       </span>
     ),
   },
-  {
-    accessorKey: "status",
-    header: "Status",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <OrderStatusBadge status={row.original.status} fulfillPath={row.original.fulfillPath} />
-    ),
-  },
-  {
-    accessorKey: "createdAt",
-    header: "Date",
-    enableSorting: false,
-    cell: ({ row }) => <span className="text-navy/70">{fmtDate(row.original.createdAt)}</span>,
-  },
+  orderStatusColumn<Order>(),
+  orderDateColumn<Order>(),
 ];
 
 function ErrorBanner({ message }: { message: string }) {
