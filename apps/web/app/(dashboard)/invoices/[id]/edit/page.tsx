@@ -579,6 +579,18 @@ export default function EditInvoicePage() {
   // W-1870: the order-create aids (history, stock, cost) and the start rule; this invoice is never its own history.
   const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items });
   const [saveBarH, saveBarRef] = useBarHeightWithInset(true);
+  // The bar floats over the page scroller: scroll-padding keeps a focused field or the last line's product dropdown
+  // clear of it (CounterSaleScreen's rule). Let go on unmount.
+  React.useEffect(() => {
+    const main = document.getElementById("main-content");
+    if (!main || saveBarH === 0) return;
+    const before = main.style.getPropertyValue("scroll-padding-bottom");
+    main.style.setProperty("scroll-padding-bottom", `${saveBarH + 16}px`);
+    return () => {
+      if (before) main.style.setProperty("scroll-padding-bottom", before);
+      else main.style.removeProperty("scroll-padding-bottom");
+    };
+  }, [saveBarH]);
   const aidsCustomer = customer ? { id: customer.id, businessName: customer.businessName } : null;
 
   // Create-product modal state
@@ -1086,9 +1098,9 @@ export default function EditInvoicePage() {
 
       <h1 className="text-2xl font-bold text-navy">Edit invoice</h1>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* ── Left column (3/5) ── */}
-        <div className="space-y-5 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-4">
+        {/* ── Left column (3/4, from xl) ── */}
+        <div className="space-y-5 xl:col-span-3">
           <ChangeCustomerCard
             invoice={invoice}
             dirty={carry.dirtyBesidesStarts}
@@ -1406,6 +1418,9 @@ export default function EditInvoicePage() {
             cancelDisabled={updateInvoice.isPending}
             notices={
               <>
+                {termsInvalid && (
+                  <p className="text-xs text-amber-700">Fix the payment terms to save.</p>
+                )}
                 {stale && (
                   <div
                     role="alert"
@@ -1491,8 +1506,8 @@ export default function EditInvoicePage() {
           </Card>
         </div>
 
-        {/* ── Right column (2/5) ── */}
-        <div className="space-y-4 lg:col-span-1">
+        {/* ── Right column (1/4, from xl) ── */}
+        <div className="space-y-4 xl:col-span-1">
           {/* Adjustments */}
           <Card title="Adjustments">
             <div className="space-y-3">

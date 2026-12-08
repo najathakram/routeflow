@@ -81,8 +81,8 @@ describe("W-1870 r2 edit: page split and line grid", () => {
     const grid = screen.getByText("Invoice summary").closest(".grid")!;
     expect(grid.className.split(/\s+/)).toContain("xl:grid-cols-4");
     expect(grid.className.split(/\s+/)).not.toContain("lg:grid-cols-3");
-    expect(screen.getByText("Invoice dates").closest(".xl\:col-span-3")).not.toBeNull();
-    expect(screen.getByText("Invoice summary").closest(".xl\:col-span-1")).not.toBeNull();
+    expect(screen.getByText("Invoice dates").closest('[class~="xl:col-span-3"]')).not.toBeNull();
+    expect(screen.getByText("Invoice summary").closest('[class~="xl:col-span-1"]')).not.toBeNull();
   });
 
   it("pins the line template: description 1fr, Unit price 150px, Amount 90px", () => {
