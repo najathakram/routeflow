@@ -65,7 +65,7 @@ const draft = (items: unknown[]) => ({
   shippingFee: 0,
   items,
 });
-const WIDE = "grid-cols-[1fr_56px_108px_60px_60px_80px_28px]";
+const WIDE = "grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px]";
 
 beforeEach(() => {
   jest.clearAllMocks();

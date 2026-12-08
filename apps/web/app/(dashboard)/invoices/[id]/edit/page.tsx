@@ -42,7 +42,6 @@ import { scanRowQty } from "../../invoice-scan-level";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
-import { useDrafts } from "@/lib/api/drafts";
 
 import { EditSaveBar } from "./_components/EditSaveBar";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
@@ -71,9 +70,6 @@ import {
 } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-/** Room (px) the DraftDock pill takes above the Save bar: its 44px tap height plus its 1rem lift, rounded up. */
-const PARKED_PILL_ROOM_PX = 64;
 
 /** W-1752: under the line Tax % field: the range sentence above 100, else a non-blocking hint below 1%. */
 function TaxPercentNote({ fraction }: { fraction: number }) {
@@ -587,10 +583,7 @@ export default function EditInvoicePage() {
   const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items });
   const [saveBarH, saveBarRef] = useBarHeightWithInset(true);
   // The bar floats over the page scroller: scroll-padding keeps a focused field or the last line's product dropdown clear of it.
-  // The parked-drafts pill floats above the bar (DraftDock): when there is one, the same scroll-padding and page padding grow by its room.
-  const { data: parkedDrafts } = useDrafts();
-  const pillRoom = (parkedDrafts?.length ?? 0) > 0 ? PARKED_PILL_ROOM_PX : 0;
-  useMainScrollPadding(saveBarH > 0 ? saveBarH + 16 + pillRoom : 0);
+  useMainScrollPadding(saveBarH > 0 ? saveBarH + 16 : 0);
   const aidsCustomer = customer ? { id: customer.id, businessName: customer.businessName } : null;
 
   // Create-product modal state
@@ -1090,7 +1083,7 @@ export default function EditInvoicePage() {
     <div
       data-testid="edit-page-root"
       className="space-y-5 p-6"
-      style={{ paddingBottom: saveBarH ? saveBarH + 24 + pillRoom : undefined }}
+      style={{ paddingBottom: saveBarH ? saveBarH + 24 : undefined }}
     >
       <Link
         href={`/invoices/${id}`}
@@ -1172,7 +1165,7 @@ export default function EditInvoicePage() {
               {errors.items && <p className="text-xs text-danger">{errors.items}</p>}
               {/* Table header */}
               {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
-              <div className="hidden gap-2 px-1 md:grid md:gap-1.5 md:grid-cols-[1fr_56px_108px_60px_60px_80px_28px]">
+              <div className="hidden gap-2 px-1 md:grid md:gap-1.5 md:grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px]">
                 <span className="text-xs font-medium text-navy/70">Description</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
@@ -1188,7 +1181,7 @@ export default function EditInvoicePage() {
                   // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
                   // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
                   // six-column grid applies from sm up.
-                  className="grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:grid-cols-[1fr_56px_108px_60px_60px_80px_28px] md:items-start md:gap-1.5 md:border-0 md:pb-0"
+                  className="grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:grid-cols-[minmax(0,1fr)_68px_128px_70px_60px_80px_28px] md:items-start md:gap-1.5 md:border-0 md:pb-0"
                 >
                   <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                     <ProductSearchInput
@@ -1299,7 +1292,7 @@ export default function EditInvoicePage() {
                             qty={item.qty}
                             unitsPerBox={Number(item.unitsPerBox)}
                             onQtyChange={(qty) => updateItem(item.key, { qty })}
-                            inputClassName="h-11 w-full min-w-[44px] rounded border border-surface-border bg-white px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            inputClassName="h-11 w-full min-w-[36px] rounded border border-surface-border bg-white px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
                         ) : (
                           <DecimalInput
@@ -1380,7 +1373,7 @@ export default function EditInvoicePage() {
                   </MobileField>
                   <div
                     data-testid="line-amount"
-                    className="hidden self-center text-right text-sm font-medium text-navy md:block"
+                    className="hidden text-right text-sm font-medium text-navy md:block md:self-start md:pt-2"
                   >
                     {fmt.format(lineTotal(item))}
                   </div>
@@ -1388,7 +1381,7 @@ export default function EditInvoicePage() {
                     onClick={() => removeItem(item.key)}
                     disabled={items.length === 1}
                     aria-label="Remove line"
-                    className="col-start-4 row-start-1 flex items-center justify-end self-center rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 md:col-start-auto md:row-start-auto md:justify-center"
+                    className="col-start-4 row-start-1 flex items-center justify-end self-center md:self-start md:mt-1.5 rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 md:col-start-auto md:row-start-auto md:justify-center"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -1545,36 +1538,38 @@ export default function EditInvoicePage() {
           </Card>
 
           {/* Summary */}
-          <Card title="Invoice summary">
-            <dl className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-navy/70">Subtotal</dt>
-                <dd className="font-medium text-navy">{fmt.format(subtotal)}</dd>
-              </div>
-              {invDiscount > 0 && (
-                <div className="flex justify-between text-success">
-                  <dt>Discount</dt>
-                  <dd>-{fmt.format(invDiscount)}</dd>
+          <div data-testid="invoice-summary-card" className="xl:sticky xl:top-4 xl:self-start">
+            <Card title="Invoice summary">
+              <dl className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-navy/70">Subtotal</dt>
+                  <dd className="font-medium text-navy">{fmt.format(subtotal)}</dd>
                 </div>
-              )}
-              {taxTotal > 0 && (
-                <div className="flex justify-between text-navy/70">
-                  <dt>Tax</dt>
-                  <dd className="font-medium text-navy">{fmt.format(taxTotal)}</dd>
+                {invDiscount > 0 && (
+                  <div className="flex justify-between text-success">
+                    <dt>Discount</dt>
+                    <dd>-{fmt.format(invDiscount)}</dd>
+                  </div>
+                )}
+                {taxTotal > 0 && (
+                  <div className="flex justify-between text-navy/70">
+                    <dt>Tax</dt>
+                    <dd className="font-medium text-navy">{fmt.format(taxTotal)}</dd>
+                  </div>
+                )}
+                {shipping > 0 && (
+                  <div className="flex justify-between text-navy/70">
+                    <dt>Shipping</dt>
+                    <dd className="font-medium text-navy">{fmt.format(shipping)}</dd>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-surface-border pt-2">
+                  <dt className="font-semibold text-navy">Total</dt>
+                  <dd className="text-base font-bold text-navy">{fmt.format(total)}</dd>
                 </div>
-              )}
-              {shipping > 0 && (
-                <div className="flex justify-between text-navy/70">
-                  <dt>Shipping</dt>
-                  <dd className="font-medium text-navy">{fmt.format(shipping)}</dd>
-                </div>
-              )}
-              <div className="flex justify-between border-t border-surface-border pt-2">
-                <dt className="font-semibold text-navy">Total</dt>
-                <dd className="text-base font-bold text-navy">{fmt.format(total)}</dd>
-              </div>
-            </dl>
-          </Card>
+              </dl>
+            </Card>
+          </div>
         </div>
       </div>
 
