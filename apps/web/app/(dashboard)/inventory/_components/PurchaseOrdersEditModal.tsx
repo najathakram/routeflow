@@ -50,6 +50,36 @@ function useEscape(handler: () => void) {
   }, []);
 }
 
+/**
+ * The one frame both shells share: the overlay panel (list row, fallback) or, with `inline`, a section in the
+ * page (W-1484: the PO page edits its lines in place). The body inside is the same component either way.
+ */
+function EditShell({
+  inline,
+  width,
+  children,
+}: {
+  inline?: boolean;
+  width: string;
+  children: React.ReactNode;
+}) {
+  if (inline) {
+    return (
+      <section
+        data-testid="po-inline-edit"
+        className="rounded-xl border border-surface-border bg-white"
+      >
+        {children}
+      </section>
+    );
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div className={`${MODAL_PANEL} ${width}`}>{children}</div>
+    </div>
+  );
+}
+
 const inputCls =
   "w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
 
@@ -67,11 +97,13 @@ function EditModalBody({
   suppliers,
   products,
   onClose,
+  inline,
 }: {
   po: PurchaseOrder;
   suppliers: Supplier[];
   products: CatalogProduct[];
   onClose: () => void;
+  inline?: boolean;
 }) {
   const updatePO = useUpdatePurchaseOrder();
   const { toast } = useToast();
@@ -187,8 +219,8 @@ function EditModalBody({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className={`${MODAL_PANEL} max-w-2xl`}>
+    <EditShell inline={inline} width="max-w-2xl">
+      <>
         <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
           <h2 className="text-base font-semibold text-navy">Edit {po.poNumber}</h2>
           <button
@@ -353,8 +385,8 @@ function EditModalBody({
             </div>
           </form>
         )}
-      </div>
-    </div>
+      </>
+    </EditShell>
   );
 }
 
@@ -374,11 +406,14 @@ export function PurchaseOrdersEditModal({
   suppliers,
   products,
   onClose,
+  inline,
 }: {
   po: PurchaseOrder;
   suppliers: Supplier[];
   products: CatalogProduct[];
   onClose: () => void;
+  /** Render in the page as a section instead of the overlay (the PO page's in-place edit). */
+  inline?: boolean;
 }) {
   const { data: fresh, isError } = usePurchaseOrder(po.id);
   const snapshot = React.useRef<PurchaseOrder | null>(null);
@@ -395,12 +430,13 @@ export function PurchaseOrdersEditModal({
         suppliers={suppliers}
         products={products}
         onClose={onClose}
+        inline={inline}
       />
     );
   }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className={`${MODAL_PANEL} max-w-md`}>
+    <EditShell inline={inline} width="max-w-md">
+      <>
         <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
           <h2 className="text-base font-semibold text-navy">Edit {po.poNumber}</h2>
           <button
@@ -415,7 +451,7 @@ export function PurchaseOrdersEditModal({
         <p role="status" className="px-6 py-8 text-center text-sm text-navy/70">
           {isError ? "Couldn't load this purchase order — close and try again." : "Loading…"}
         </p>
-      </div>
-    </div>
+      </>
+    </EditShell>
   );
 }
