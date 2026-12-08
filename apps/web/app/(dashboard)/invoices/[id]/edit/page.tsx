@@ -41,6 +41,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanRowQty } from "../../invoice-scan-level";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
+import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import { EditSaveBar } from "./_components/EditSaveBar";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
@@ -579,18 +580,8 @@ export default function EditInvoicePage() {
   // W-1870: the order-create aids (history, stock, cost) and the start rule; this invoice is never its own history.
   const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items });
   const [saveBarH, saveBarRef] = useBarHeightWithInset(true);
-  // The bar floats over the page scroller: scroll-padding keeps a focused field or the last line's product dropdown
-  // clear of it (CounterSaleScreen's rule). Let go on unmount.
-  React.useEffect(() => {
-    const main = document.getElementById("main-content");
-    if (!main || saveBarH === 0) return;
-    const before = main.style.getPropertyValue("scroll-padding-bottom");
-    main.style.setProperty("scroll-padding-bottom", `${saveBarH + 16}px`);
-    return () => {
-      if (before) main.style.setProperty("scroll-padding-bottom", before);
-      else main.style.removeProperty("scroll-padding-bottom");
-    };
-  }, [saveBarH]);
+  // The bar floats over the page scroller: scroll-padding keeps a focused field or the last line's product dropdown clear of it.
+  useMainScrollPadding(saveBarH > 0 ? saveBarH + 16 : 0);
   const aidsCustomer = customer ? { id: customer.id, businessName: customer.businessName } : null;
 
   // Create-product modal state
