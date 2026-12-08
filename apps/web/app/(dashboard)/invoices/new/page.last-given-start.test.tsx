@@ -25,9 +25,10 @@ jest.mock("@/lib/api/my-permissions", () => ({
 }));
 
 let mockCustomers: Array<Record<string, unknown>> = [];
+let mockCustomerPrices: Array<Record<string, unknown>> = [];
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: mockCustomers } }),
-  useCustomerPrices: () => ({ data: [] }),
+  useCustomerPrices: () => ({ data: mockCustomerPrices }),
 }));
 
 let mockSearchProducts: Array<Record<string, unknown>> = [];
@@ -144,6 +145,7 @@ beforeEach(() => {
   ];
   mockSearchProducts = [COLA];
   mockStock = [];
+  mockCustomerPrices = [];
   mockMemory = async (c): Promise<{ data: Memory }> => ({
     data:
       c === "cust-2"
@@ -367,5 +369,43 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
     // the new product happens to be priced at the same $17.00: only a cleared start hides the source line
     expect(rate()).toContain("17");
     expect(screen.queryByTestId("price-source")).not.toBeInTheDocument();
+  });
+
+  it("V4 layout: the name has its own row at full width, the price and stock sit on a second row", async () => {
+    mockSearchProducts = [
+      { ...COLA, name: "E2E Fancy Long Named Cola Case", currentStock: "30" },
+      { ...COLA, id: "prod-2", name: "E2E Zero", currentStock: "0" },
+    ];
+    const user = await openSale();
+    const input = screen.getAllByPlaceholderText("Description / product…")[0];
+    await user.click(input);
+    await user.type(input, "E2E");
+    const names = await screen.findAllByTestId("picker-name");
+    const metas = screen.getAllByTestId("picker-meta");
+    expect(names).toHaveLength(2);
+    for (const [i, name] of names.entries()) {
+      expect(name.className).not.toMatch(/truncate|line-clamp/);
+      // two rows of one button: the name is never beside the price or the stock
+      expect(name.parentElement!.parentElement).toBe(metas[i].parentElement);
+      expect(name.parentElement!.contains(metas[i])).toBe(false);
+      expect(metas[i].parentElement).toHaveClass("flex-col");
+      expect(within(metas[i]).getByTestId("picker-stock")).toBeVisible();
+    }
+    expect(within(metas[1]).getByTestId("picker-stock")).toHaveTextContent("None left");
+    expect(within(metas[1]).getByTestId("picker-stock")).toHaveClass("text-danger");
+  });
+
+  it("a tier-1 customer with a per-product tier-3 price row, on a product with no tier-3 price, never starts", async () => {
+    mockCustomers = [{ id: "cust-5", businessName: "Epsilon Co", pricingTier: 1 }];
+    mockCustomerPrices = [
+      { productId: "prod-1", pricingTier: 3, product: { ...COLA, priceTier3: null } },
+    ];
+    mockMemory = async () => ({ data: { "prod-1": memoryRow() } });
+    mockSearchProducts = [{ ...COLA, priceTier3: null }];
+    const user = await openSale("Epsilon Co");
+    await pickCola(user);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId("price-source")).not.toBeInTheDocument();
+    expect(rate()).toContain("20");
   });
 });

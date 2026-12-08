@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { formatDayLabel } from "@/lib/day-label";
 import { MarginHint } from "@/components/MarginHint";
 import { PriceChips, PriceHistoryButton, lineHistoryHints } from "@/components/PriceHistory";
 import { usePriceSummary, type PriceSummaryResponse } from "@/lib/api/price-history";
@@ -35,25 +36,8 @@ export interface InvoiceHistoryLine {
   unit?: string | null;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/**
- * A server `lastDay` ("YYYY-MM-DD", the tenant-zone day) as "Sep 26"; a year other than this one adds it ("Dec 31, 2025").
- * Built from the parts, never through `new Date(string)`, so no time zone can move the day. Anything else is null.
- */
-export function formatLastDay(
-  day: string | null | undefined,
-  now: Date = new Date(),
-): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day ?? "");
-  if (!m) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const date = Number(m[3]);
-  if (month < 1 || month > 12 || date < 1 || date > 31) return null;
-  const base = `${MONTHS[month - 1]} ${date}`;
-  return year === now.getFullYear() ? base : `${base}, ${year}`;
-}
+/** The server `lastDay` as "Sep 26" (the one shared day formatter, also used by the chips). */
+export const formatLastDay = formatDayLabel;
 
 /** The query state the page hands in (one batched read for every line; `usePriceSummary`'s result fits). */
 export interface InvoiceSummaryState {
