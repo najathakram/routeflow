@@ -85,6 +85,7 @@ export function CustomerSearch({
         <input
           type="text"
           placeholder="Search customers…"
+          data-skip-target
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
