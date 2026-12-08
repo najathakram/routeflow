@@ -79,7 +79,7 @@ describeDb("W-1870 an edited invoice is not its own history — real Postgres", 
           orderNumber: `ORD-W1870-${run}-${seq}`,
           orderDate: day("2026-06-10"),
           ...(lines.length ? { lineItems: { create: lines } } : {}),
-        },
+        } as never,
       })
     ).id;
   }
