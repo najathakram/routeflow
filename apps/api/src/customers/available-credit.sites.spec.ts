@@ -134,6 +134,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "invoices/payment-receipt-group.ts": "receipt 'unapplied' line, gated on a confirmed header",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
+  "payment-review/payment-review-reader.ts":
+    "W-1491 review worklist: read-only list for staff, offers and applies nothing",
   "routes/routes.service.ts": "run-cash settle writer",
 };
 /**
