@@ -231,6 +231,30 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     expect(screen.getByRole("button", { name: /^Use last price \$21\.00 from/ })).toBeVisible();
   });
 
+  it("Rev05-2: a slow answer for the earlier PRODUCT is discarded when the line changes product", async () => {
+    let releaseFirst: (v: { data: PriceSummaryResponse }) => void = () => {};
+    mockSummary.mockImplementation((_c, ids) =>
+      ids.join() === "prod-1"
+        ? new Promise((resolve) => {
+            releaseFirst = resolve;
+          })
+        : Promise.resolve({ data: sale("prod-2", 8.5) }),
+    );
+    const user = await openForm(NEW_SALE);
+    await pickProduct(user, "Cola");
+    await waitFor(() => expect(summaryCalls().length).toBe(1));
+    const desc = screen.getAllByPlaceholderText("Description / product…")[0];
+    await user.clear(desc);
+    await pickProduct(user, "Chips");
+    expect(
+      await screen.findByRole("button", { name: /^Use last price \$8\.50 from/ }),
+    ).toBeVisible();
+    releaseFirst({ data: sale("prod-1", 99) });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("button", { name: /\$99\.00/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Use last price \$8\.50 from/ })).toBeVisible();
+  });
+
   it("Rev05-1: no history for this customer says so and never shows another customer's price", async () => {
     mockSummary.mockImplementation(async () => ({ data: {} }));
     const user = await openForm(NEW_SALE);

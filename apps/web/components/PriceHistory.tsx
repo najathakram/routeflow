@@ -796,7 +796,7 @@ export function PriceChips({
         <button
           key={`${r.date}-${i}`}
           type="button"
-          aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}`}
+          aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}${showUnit ? ` (${r.unitLabel.toLowerCase()})` : ""}`}
           onClick={() => onUsePrice(r.unitPrice)}
           className="min-h-11 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0"
         >
