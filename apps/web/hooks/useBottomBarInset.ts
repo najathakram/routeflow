@@ -43,3 +43,23 @@ export function useBottomBarInset(ref: React.RefObject<HTMLElement | null>, acti
     };
   }, [ref, active]);
 }
+
+/**
+ * For a bar that already has a measuring callback ref (a `useBarHeight` setter) and mounts late: one
+ * callback ref that feeds the setter and publishes the inset while `active`.
+ */
+export function useInsetBarRef<T extends HTMLElement>(
+  setter: (el: T | null) => void,
+  active: boolean,
+) {
+  const [el, setEl] = React.useState<T | null>(null);
+  const ref = React.useMemo(() => ({ current: el }), [el]);
+  useBottomBarInset(ref, active);
+  return React.useCallback(
+    (node: T | null) => {
+      setEl(node);
+      setter(node);
+    },
+    [setter],
+  );
+}

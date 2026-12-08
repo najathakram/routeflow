@@ -1,8 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useBarHeight } from "./use-bar-height";
-import { useBottomBarInset } from "@/hooks/useBottomBarInset";
+import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -702,15 +701,6 @@ function LineUnitControl({
 
 export default function NewInvoicePage() {
   const w = unitWords();
-  const [actionBarH, setActionBarEl] = useBarHeight();
-  const actionBarRef = React.useRef<HTMLDivElement | null>(null);
-  const actionBarCb = React.useCallback(
-    (el: HTMLDivElement | null) => {
-      actionBarRef.current = el;
-      setActionBarEl(el);
-    },
-    [setActionBarEl],
-  );
   const router = useRouter();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -730,8 +720,7 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
-  // The action bar mounts only once a basis is picked (the chooser and the existing-order flow return early).
-  useBottomBarInset(actionBarRef, basis !== null && basis !== "existing");
+  const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).

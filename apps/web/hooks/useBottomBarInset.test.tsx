@@ -1,6 +1,6 @@
 import * as React from "react";
 import { render, cleanup } from "@testing-library/react";
-import { useBottomBarInset } from "./useBottomBarInset";
+import { useBottomBarInset, useInsetBarRef } from "./useBottomBarInset";
 
 /**
  * W-1861: a fixed bottom bar publishes its height as --rf-bottom-bar-h on <html> while mounted, so
@@ -87,5 +87,30 @@ describe("useBottomBarInset (W-1861)", () => {
     expect(document.documentElement.style.getPropertyValue(VAR)).toBe("80px");
     a.unmount();
     expect(document.documentElement.style.getPropertyValue(VAR)).toBe("");
+  });
+});
+
+describe("useInsetBarRef (W-1861)", () => {
+  function Host({ active, setter }: { active: boolean; setter: (el: HTMLElement | null) => void }) {
+    const cb = useInsetBarRef(setter, active);
+    return <div ref={cb} data-testid="bar" />;
+  }
+
+  it("hands the element to the setter and publishes while active", () => {
+    const setter = jest.fn();
+    const { getByTestId, unmount } = render(<Host active setter={setter} />);
+    expect(setter).toHaveBeenCalledWith(getByTestId("bar"));
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("120px");
+    unmount();
+    expect(setter).toHaveBeenLastCalledWith(null);
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("");
+  });
+
+  it("publishes nothing while inactive, then publishes once active", () => {
+    const setter = jest.fn();
+    const { rerender } = render(<Host active={false} setter={setter} />);
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("");
+    rerender(<Host active setter={setter} />);
+    expect(document.documentElement.style.getPropertyValue(VAR)).toBe("120px");
   });
 });
