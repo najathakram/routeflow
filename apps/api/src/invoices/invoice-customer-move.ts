@@ -12,10 +12,13 @@ import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { withAdvisoryLocks } from "../common/db-locks";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
+import { creationChannelOf } from "../orders/line-author-channel";
 import { PrismaService } from "../prisma/prisma.service";
 import { findFiledPeriod, findGeneratedTobaccoReport } from "../regulated/filed-periods";
+import { lockReturnCustomer, returnCustomerLockKey } from "../returns/return-customer-lock";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import type { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
@@ -117,6 +120,55 @@ export const MOVE_REFUSAL_COPY: Record<
  */
 export const OPEN_PAY_REQUEST_STATUSES = ["PENDING", "SETTLING"] as const;
 
+/**
+ * W-1854 (W-1850 PR-2): what the order of a New-sale invoice must look like for the invoice to move WITH it. Plain facts,
+ * read by `readOrderFacts` and judged by `orderAdmits` (one rule, run on the pre-read and on the locked rows).
+ */
+export interface MoveOrderFacts {
+  status: string;
+  customerId: string;
+  routeRunId: string | null;
+  routeRunStopId: string | null;
+  templateId: string | null;
+  counterSale: boolean;
+  source: string | null;
+  sourceRecorded: boolean | null;
+  taxRateSource: string | null;
+  /** Non-VOID invoices of the order other than this one. */
+  otherLiveInvoices: number;
+  /** Return rows of ANY status by `orderId`, or whose items name this order as their source. */
+  returns: number;
+  orderCreditNotes: number;
+  transactions: number;
+  /** PENDING change requests plus unresolved review flags. */
+  openReviews: number;
+  /** This invoice's delivery batch, when it has one: a batch tied to a route stop or shared with another invoice is refused. */
+  batch: { routeRunStopId: string | null; otherInvoices: number } | null;
+}
+
+/**
+ * The admission set for a New-sale (office, delivered, single-invoice) order: the invoice moves with its order only when
+ * ALL of these hold. Anything else is `ORDER_LINKED`. The buyer-portal test is the one predicate the line-author channel
+ * uses (`creationChannelOf`): a legacy row with `sourceRecorded` false is not the portal.
+ */
+export function orderAdmits(o: MoveOrderFacts, targetExempt: boolean): boolean {
+  return (
+    o.status === "DELIVERED" &&
+    o.otherLiveInvoices === 0 &&
+    o.routeRunId == null &&
+    o.routeRunStopId == null &&
+    (o.batch == null || (o.batch.routeRunStopId == null && o.batch.otherInvoices === 0)) &&
+    !o.counterSale &&
+    o.returns === 0 &&
+    o.orderCreditNotes === 0 &&
+    o.transactions === 0 &&
+    o.openReviews === 0 &&
+    o.templateId == null &&
+    creationChannelOf(o) !== "BUYER_PORTAL" &&
+    (o.taxRateSource === "CUSTOMER_EXEMPT") === targetExempt
+  );
+}
+
 /** What the refusal rule reads: plain facts, gathered by `readMoveFacts` and re-gathered under the row lock. */
 export interface CustomerMoveFacts {
   /** The token the editor holds, and the row's own. */
@@ -138,7 +190,10 @@ export interface CustomerMoveFacts {
   estimateLinks: number;
   /** Commission accruals on this invoice that carry a claim or an adjustment. */
   claimedCommission: number;
+  /** The order's facts when the invoice has one (PR-2); null for an order-less invoice. */
+  order: MoveOrderFacts | null;
   target: {
+    targetExempt: boolean;
     sameCustomer: boolean;
     deleted: boolean;
     supplierOnly: boolean;
@@ -158,8 +213,8 @@ export interface CustomerMoveFacts {
 export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
   if (new Date(f.expectedUpdatedAt).getTime() !== new Date(f.updatedAt).getTime()) return "STALE";
   if (f.status !== InvoiceStatus.DRAFT) return "NOT_DRAFT";
-  if (f.orderId) return "ORDER_LINKED";
-  if (f.deliveryBatchId) return "DELIVERY_BATCH";
+  if (f.orderId && !(f.order && orderAdmits(f.order, f.target.targetExempt))) return "ORDER_LINKED";
+  if (!f.orderId && f.deliveryBatchId) return "DELIVERY_BATCH"; // an order's own batch is judged in `orderAdmits`
   if (f.livePayments > 0) return "PAYMENT_RECORDED";
   if (f.creditMemoLinks > 0) return "CREDIT_MEMO_LINKED";
   if (f.openPayRequests > 0) return "OPEN_PAY_REQUEST";
@@ -240,6 +295,64 @@ async function hasFiledPeriod(db: any, tenantId: string, invoiceId: string): Pro
   return false;
 }
 
+async function readOrderFacts(
+  db: any,
+  inv: { id: string; orderId: string | null; deliveryBatchId: string | null },
+): Promise<MoveOrderFacts | null> {
+  if (!inv.orderId) return null;
+  const orderId = inv.orderId;
+  const o = await db.order.findUnique({
+    where: { id: orderId },
+    select: {
+      status: true,
+      customerId: true,
+      routeRunId: true,
+      routeRunStopId: true,
+      templateId: true,
+      counterSale: true,
+      source: true,
+      sourceRecorded: true,
+      taxRateSource: true,
+      createdAt: true, // the order-loader census: every order read selects it
+    },
+  });
+  if (!o) return null;
+  const n = (v: number | null | undefined) => Number(v ?? 0);
+  const batch = inv.deliveryBatchId
+    ? await db.deliveryBatch.findUnique({
+        where: { id: inv.deliveryBatchId },
+        select: { routeRunStopId: true },
+      })
+    : null;
+  return {
+    ...o,
+    otherLiveInvoices: n(
+      await db.invoice.count({ where: { orderId, id: { not: inv.id }, status: { not: "VOID" } } }),
+    ),
+    returns: n(
+      await db.return.count({
+        where: { OR: [{ orderId }, { items: { some: { sourceOrderId: orderId } } }] },
+      }),
+    ),
+    orderCreditNotes: n(await db.orderCreditNote.count({ where: { orderId } })),
+    transactions: n(await db.transaction.count({ where: { orderId } })),
+    openReviews:
+      n(await db.changeRequest.count({ where: { orderId, status: "PENDING" } })) +
+      n(await db.orderReviewFlag.count({ where: { orderId, resolvedAt: null } })),
+    batch:
+      inv.deliveryBatchId && batch
+        ? {
+            routeRunStopId: batch.routeRunStopId ?? null,
+            otherInvoices: n(
+              await db.invoice.count({
+                where: { deliveryBatchId: inv.deliveryBatchId, id: { not: inv.id } },
+              }),
+            ),
+          }
+        : null,
+  };
+}
+
 /** Everything the refusal rule needs, read through `db` (the outer tenant client, or the transaction). */
 async function readMoveFacts(
   db: any,
@@ -310,7 +423,9 @@ async function readMoveFacts(
         },
       }),
     ),
+    order: await readOrderFacts(db, inv),
     target: {
+      targetExempt: !!target.isTaxExempt,
       sameCustomer: target.id === inv.customerId,
       deleted: target.deletedAt != null,
       supplierOnly: !!target.supplierOnly,
@@ -361,19 +476,68 @@ export class InvoiceCustomerMove {
       }),
       channel: "STAFF",
     });
-    return this.prisma.tenantTransaction(async (tx: any) => {
-      // The row lock is the tx's first statement (an order-less invoice has no Order to lock first).
-      const locked = await lockInvoiceRow(tx, id, null);
+    const write = (tx: any) => this.writeMove(tx, tenantId, id, dto, user, pre, restriction);
+    if (!pre.inv.orderId) return this.prisma.tenantTransaction(write);
+    // W-1854: an order-linked move changes the order's owner too. THE ONE LOCK ORDER (db-locks.ts ROW_LOCK_ORDER): the
+    // customer-level `order-merge` advisories of both customers (sorted by withAdvisoryLocks), then in the tx both
+    // customers' returns locks in key order (a return reads its customer before the Order lock), then Order > Invoice.
+    const rows = [pre.inv.customerId, pre.targetId]
+      .map((customerId) => ({ customerId, tenantId: (pre.inv.tenantId as string | null) ?? null }))
+      .sort((x, y) => (returnCustomerLockKey(x) < returnCustomerLockKey(y) ? -1 : 1));
+    return withAdvisoryLocks(
+      { family: "order-merge", keys: [pre.inv.customerId, pre.targetId], waitMs: 10_000 },
+      () =>
+        this.prisma.tenantTransaction(async (tx: any) => {
+          for (const row of rows) await lockReturnCustomer(tx, row);
+          return write(tx);
+        }),
+    );
+  }
+
+  private async writeMove(
+    tx: any,
+    tenantId: string,
+    id: string,
+    dto: ChangeInvoiceCustomerDto,
+    user: JwtPayload,
+    pre: Awaited<ReturnType<typeof readMoveFacts>>,
+    restriction: { stamp: (tx: any, id: string) => Promise<unknown> } | undefined,
+  ) {
+    {
+      // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
+      const locked = await lockInvoiceRow(tx, id, pre.inv.orderId ?? null);
       if (!locked) throw new NotFoundException("Invoice not found");
       const now = await readMoveFacts(tx, tenantId, id, dto);
+      // A move or a relink that landed between the pre-read and the locks: the pre-read judged another invoice.
+      if (
+        now.inv.orderId !== pre.inv.orderId ||
+        now.inv.customerId !== pre.inv.customerId ||
+        (now.facts.order?.customerId ?? null) !== (pre.facts.order?.customerId ?? null)
+      )
+        throw new ConflictException({
+          code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
+          message: "This invoice changed while it was being moved. Reload it and try again.",
+        });
       const lockedRefusal = customerMoveRefusal(now.facts);
       if (lockedRefusal) refusalError(lockedRefusal, now.inv.status);
       const fromCustomerId: string = now.inv.customerId;
+      if (now.inv.orderId) {
+        await tx.order.update({
+          where: { id: now.inv.orderId },
+          data: { customerId: now.targetId },
+        });
+      }
       const moved = await tx.invoice.update({
         where: { id, status: InvoiceStatus.DRAFT },
         data: { customerId: now.targetId, pdfUrl: null, viewedAt: null },
         include: { customer: { select: { id: true, businessName: true } } },
       });
+      if (now.inv.orderId && now.inv.deliveryBatchId) {
+        await tx.deliveryBatch.update({
+          where: { id: now.inv.deliveryBatchId },
+          data: { customerId: now.targetId },
+        });
+      }
       await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
       await this.restampMsrp(tx, now.targetId, now.inv.items);
       // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the
@@ -398,7 +562,7 @@ export class InvoiceCustomerMove {
         ],
       });
       return moved;
-    });
+    }
   }
 
   /** MSRP is a display snapshot (customer override, else the product's): re-resolved for the new customer, never billed. */

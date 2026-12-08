@@ -50,6 +50,13 @@ function refusalOf(e: any): Refusal {
   };
 }
 
+/**
+ * The full-screen sheet under 768 px. The Modal base animates from (-50%,-48%); the sheet is pinned to the corner, so its
+ * open and close slides start and end at 0 (R-2622) instead of sweeping in from the upper left.
+ */
+export const CHANGE_CUSTOMER_SHEET_CLASS =
+  "max-md:fixed max-md:inset-0 max-md:top-0 max-md:h-[100dvh] max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:data-[state=open]:slide-in-from-left-0 max-md:data-[state=open]:slide-in-from-top-0 max-md:data-[state=closed]:slide-out-to-left-0 max-md:data-[state=closed]:slide-out-to-top-0";
+
 const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
   REVERT_TO_DRAFT: "Revert to draft",
   OPEN_ORDER: "Open the order",
@@ -163,7 +170,7 @@ export function ChangeCustomerDialog({
       open={open}
       onClose={onClose}
       title="Change customer"
-      className="max-md:fixed max-md:inset-0 max-md:top-0 max-md:h-[100dvh] max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
+      className={CHANGE_CUSTOMER_SHEET_CLASS}
       footer={
         isDraft ? (
           <>
