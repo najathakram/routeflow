@@ -110,22 +110,22 @@ describe("DashboardPage — #2254 a DRIVER fires no operator-only reads", () => 
   it("an OPERATOR's reads stay enabled and the Recent orders card still renders", () => {
     authUser = { role: "OPERATOR" };
     renderWithProviders(<DashboardPage />);
-    // Unset account: the ONLY disabled reads are the three SHIP-filtered shipping-tile reads.
+    // Unset account: no SHIP-filtered shipping-tile read is made at all.
     // The overdue panel now reads the tenant zone, so the page may render twice: count each read once.
     const once = (rs: typeof reads) => [
       ...new Map(rs.map((r) => [JSON.stringify([r.hook, r.params]), r])).values(),
     ];
     const disabled = once(reads.filter((r) => r.options?.enabled === false));
-    expect(disabled.length).toBe(3);
-    expect(disabled.every(isShipTile)).toBe(true);
-    expect(once(reads.filter(isShipTile)).length).toBe(3);
+    // W-1497 B1: the shipping cards own their reads and mount only for a shipping account, so an unset one sends none.
+    expect(disabled.some(isShipTile)).toBe(false);
+    expect(once(reads.filter(isShipTile)).length).toBe(0);
     expect(screen.getByText("Recent orders")).toBeInTheDocument();
     expect(
       screen.queryByText(/plan doesn't include routes or deliveries/i),
     ).not.toBeInTheDocument();
   });
 
-  it("a shipping account's OPERATOR enables both tile reads; a DRIVER keeps them disabled", async () => {
+  it("a shipping account's OPERATOR enables both tile reads; a DRIVER sends none", async () => {
     features = SHIPPING_CAPS;
     authUser = { role: "OPERATOR" };
     renderWithProviders(<DashboardPage />);
@@ -143,8 +143,7 @@ describe("DashboardPage — #2254 a DRIVER fires no operator-only reads", () => 
     reads.length = 0;
     authUser = { role: "DRIVER" };
     renderWithProviders(<DashboardPage />);
-    const tiles = reads.filter(isShipTile);
-    expect(tiles.length).toBe(3);
+    expect(reads.filter(isShipTile).length).toBe(0);
     for (const r of reads) expect(r.options?.enabled).toBe(false);
   });
 });

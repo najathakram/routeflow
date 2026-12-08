@@ -1,5 +1,5 @@
 /**
- * Size ratchet — 22 of the largest source files may not grow past baseline + a small headroom.
+ * Size ratchet — 23 of the largest source files may not grow past baseline + a small headroom.
  * P10: every apps/web source file of 2,500+ lines must be one of them (the giant-finder test below).
  *
  * Source: local-assets/handoff/2026-09-19/repo-hygiene-audit.md §3 (the busiest AND biggest files —
@@ -61,6 +61,7 @@ const BASELINE: Record<string, number> = {
   "apps/web/app/(dashboard)/invoices/new/page.tsx": 3047, // W-1870 PR-3 commit 3: the start, the stock note, the cost eye, the tier verdict and the created-product reset (3024 after commit 1; measured 3047). Commit 1: the price-history mount and the margin hint -> invoices/_components/InvoiceLineAids.tsx, after PR-0 moved the pickers out (was 3314; measured 3024). I-214: baseline = head-measured count (commit 1 moved LevelCount out, 3302; the history cell adds 12)  // I-214 commit 1: LevelCount -> invoices/new/_components/LevelCount.tsx (was 3343 measured on master 0ecc005dd0; baseline 3338)
   "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3199, // W-1761 follow-up: WhatsNextBanner -> [id]/_components/WhatsNextBanner.tsx (was 3319; measured 3199)
   "apps/web/app/(dashboard)/settings/page.tsx": 3148,
+  "apps/web/app/(dashboard)/dashboard/page.tsx": 315, // W-1497 B1: the sections became widgets under dashboard/_widgets (was 914 on master 6c8ec041ea; measured 315)
   "apps/web/app/(dashboard)/orders/_components/CounterSaleScreen.tsx": 2618,
   "apps/web/app/(dashboard)/vendor-bills/page.tsx": 2611,
   "apps/web/app/(dashboard)/finance/reports/page.tsx": 2582,
@@ -99,12 +100,12 @@ function untrackedWebGiants(baseline: Record<string, number>): string[] {
     .sort();
 }
 
-describe("size ratchet — the 22 tracked largest source files never grow past baseline + headroom", () => {
-  // 22 = 15 rows plus P10's seven web giants (the 15th API row, import.service.ts, joined with B1562 PR-1). Before that, 14 not 15: the 15th row was the front
+describe("size ratchet — the 23 tracked largest source files never grow past baseline + headroom", () => {
+  // 23 = the dashboard page row (W-1497 B1) plus 22 = 15 rows plus P10's seven web giants (the 15th API row, import.service.ts, joined with B1562 PR-1). Before that, 14 not 15: the 15th row was the front
   // door's marketing stylesheet (9941 lines), deleted with the rest of the retired front-door CSS
   // (wave 1b). A ratchet row leaves only when its file does.
-  it("tracks exactly 22 files", () => {
-    expect(Object.keys(BASELINE)).toHaveLength(22);
+  it("tracks exactly 23 files", () => {
+    expect(Object.keys(BASELINE)).toHaveLength(23);
   });
 
   it(`P10: every apps/web source file of ${WEB_GIANT_LINES}+ lines has a ratchet row`, () => {

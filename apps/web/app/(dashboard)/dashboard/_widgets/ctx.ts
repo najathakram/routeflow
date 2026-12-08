@@ -3,14 +3,18 @@ import type { AgingData } from "./ArAgingWidget";
 import type { Product } from "./LowStockPanel";
 
 /**
- * Everything the dashboard widgets read. The page owns every data hook (same hooks, same options,
- * same order as before the extraction) and hands the answers down here unchanged.
+ * What the dashboard widgets are handed. The role and add-on fields come from the page; the figures that several
+ * widgets share (key figures, finance, overdue, low stock) come from use-dashboard-queries.ts. A widget that is the
+ * only reader of its data (pipeline, urgent orders, route runs, driver status, recent orders, shipping cards) owns
+ * its own hook instead and reads nothing from here but the role and add-on fields.
  */
 export interface DashboardWidgetCtx {
   // role / mode
   isOperator: boolean;
   isDriver: boolean;
   isCustomer: boolean;
+  /** Not a DRIVER base role: /orders and /invoices are OPERATOR+CUSTOMER only (#2254). */
+  readsBusinessData: boolean;
   // add-on and fulfilment gates
   routesAccess: boolean;
   reserveRoutesSlot: boolean;
@@ -24,10 +28,6 @@ export interface DashboardWidgetCtx {
   // stat cards
   ordersLoading: boolean;
   activeOrders: number | null;
-  readyToShipCount: number | null;
-  noTrackingCount: number | null;
-  weekStart: string | null | undefined;
-  shippedWeekCount: number | null;
   runsLoading: boolean;
   routesToday: number | null;
   driversLoading: boolean;
@@ -49,3 +49,14 @@ export interface DashboardWidgetCtx {
   lowStockFailed: boolean;
   onRetryLowStock: () => void;
 }
+
+/** The role and add-on fields a widget's "is it drawn at all" rule reads (no data). */
+export type DashboardGateCtx = Pick<
+  DashboardWidgetCtx,
+  | "isOperator"
+  | "isDriver"
+  | "isCustomer"
+  | "readsBusinessData"
+  | "routesAccess"
+  | "reserveRoutesSlot"
+>;

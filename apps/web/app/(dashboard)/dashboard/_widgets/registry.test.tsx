@@ -64,9 +64,14 @@ jest.mock("@/lib/api-client", () => ({
 
 const FIND: Record<string, () => HTMLElement> = {
   "stat-cards": () => screen.getByTestId("dashboard-stats"),
+  pipeline: () => screen.getByTestId("pipeline-strip"),
   "ar-aging": () => screen.getByRole("heading", { name: "AR aging" }),
   "overdue-invoices": () => screen.getByRole("heading", { name: "Overdue invoices" }),
+  "urgent-orders": () => screen.getByText("No urgent orders at this time."),
+  "route-runs": () => screen.getByRole("heading", { name: "Scheduled route runs" }),
+  "driver-status": () => screen.getByText("Driver status"),
   "low-stock": () => screen.getByRole("heading", { name: "Low stock" }),
+  "recent-orders": () => screen.getByRole("heading", { name: "Recent orders" }),
 };
 
 const principal: SurfacePrincipal = { role: "OPERATOR", deniedGroups: [] };
@@ -102,7 +107,7 @@ describe("dashboard widget table", () => {
           return false;
         }
       }).map((w) => w.id);
-      expect(shown).toEqual(["stat-cards"]);
+      expect(shown).toEqual(["stat-cards", "recent-orders"]);
     } finally {
       authUser = { id: "u1", role: "OPERATOR", tenantSlug: "acme", canActAsDriver: true };
     }
@@ -231,7 +236,8 @@ describe("gated tiles on the page as an OPERATOR (W-1497 PR2 fix)", () => {
   it("when the groups read fails, each gated slot says so in one line, never nothing", () => {
     mockGate = { ...knownGate([]), permsKnown: false, permsFailed: true };
     renderWithProviders(<DashboardPage />);
-    expect(screen.getAllByTestId("tile-access-unknown")).toHaveLength(3);
+    // The three W-1497 PR2 tiles plus the five order, dispatch and driver tiles (B1).
+    expect(screen.getAllByTestId("tile-access-unknown")).toHaveLength(8);
     expect(screen.getByText(/Couldn.t load AR aging/)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "AR aging" })).toBeNull();
   });

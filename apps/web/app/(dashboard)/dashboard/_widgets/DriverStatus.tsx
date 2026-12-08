@@ -1,0 +1,54 @@
+import * as React from "react";
+import { Badge, Card, cn } from "@routeflow/ui/web";
+import { useDrivers, type Driver } from "@/lib/api/drivers";
+import type { DashboardWidgetCtx } from "./ctx";
+import { POLL } from "./use-dashboard-queries";
+
+const DRIVER_STATUS_MIN_H = "min-h-[116px]";
+
+/** Driver status list (operator, routes add-on): one page of 20; the exact active count is a key figure. */
+export function DriverStatusSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
+  const { routesAccess } = ctx;
+  const { data, isLoading } = useDrivers(
+    { page: 1, limit: 20 },
+    { ...POLL, enabled: ready && routesAccess },
+  );
+  const drivers = data?.data ?? [];
+  const waiting = !ready || !routesAccess || isLoading;
+  return (
+    <Card title="Driver status" className={waiting ? DRIVER_STATUS_MIN_H : undefined}>
+      {waiting ? (
+        <div key="drivers-skeleton" className="-mx-6 -mb-6 animate-pulse px-6 py-4">
+          <div className="h-5 w-32 rounded bg-navy/10" />
+        </div>
+      ) : (
+        <ul key="drivers-loaded" className="-mx-6 -mb-6 divide-y divide-surface-border">
+          {drivers.length === 0 ? (
+            <li className="px-6 py-4 text-sm text-navy/70">No drivers found</li>
+          ) : (
+            drivers.map((driver: Driver) => (
+              <li key={driver.id} className="flex items-start gap-3 px-6 py-4">
+                <span
+                  className={cn(
+                    "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                    driver.status === "ACTIVE" ? "bg-success" : "bg-navy/20",
+                  )}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-navy">{driver.contactName}</p>
+                  <p className="mt-0.5 text-xs text-navy/70">
+                    {driver.vehiclePlate ?? driver.user?.username}
+                  </p>
+                </div>
+                <Badge
+                  variant={driver.status === "ACTIVE" ? "success" : "neutral"}
+                  label={driver.status === "ACTIVE" ? "Active" : "Inactive"}
+                />
+              </li>
+            ))
+          )}
+        </ul>
+      )}
+    </Card>
+  );
+}
