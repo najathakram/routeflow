@@ -12,6 +12,7 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { lockBillRows, lockSupplierCredits } from "./bill-locks";
+import { assertBillCoversCharges, assertBillHasNoLiveCharges } from "./bill-charge-guard";
 import { billCashPaidRefusal, isCashBillPayment, type BillPaymentLike } from "./bill-cash-guard";
 import { billLinesTotal } from "./bill-lines-total";
 import {
@@ -1249,6 +1250,17 @@ export class VendorBillsService {
       // B285: the DRAFT check above ran outside this tx. Lock the bill first (the order receive,
       // revert and void use) and refuse if it changed since we read it.
       await this.lockBillAndAssertReceiptState(tx, bill);
+      // W-1483 P4a-2 (SA-1208 D2): the edit may not take the amount before tax below the live charges the bill backs.
+      if (totalOwed !== undefined || newTax !== undefined) {
+        const afterTax = newTax ?? Number(bill.taxAmount ?? 0);
+        const beforeTax = roundMoney((totalOwed ?? Number(bill.totalOwed)) - afterTax);
+        await assertBillCoversCharges(
+          tx,
+          this.prisma.getTenantId() as string,
+          id,
+          Math.round(beforeTax * 100),
+        );
+      }
       // A bill linked to a purchase order can't be edited past what the PO
       // authorised (checked before anything is deleted).
       if (bill.purchaseOrderId && Array.isArray(dto.items)) {
@@ -2344,6 +2356,7 @@ export class VendorBillsService {
       const runBody = async (tx: any) => {
         await setStockLockTimeout(tx); // SA-767 R6: bound the bill row lock wait too
         await this.lockBillAndAssertReceiptState(tx, bill, true);
+        await assertBillHasNoLiveCharges(tx, this.prisma.getTenantId() as string, id); // W-1483 P4a-2
         await this.inventory.lockProducts(tx, this.productIdsOf(bill.items));
         // B846 sibling (SA-808 §5): the same append-only reversal revertToDraft writes — one signed
         // PURCHASE row per live receipt row, dated by documentStockDate (the tobacco filing sums
@@ -2377,6 +2390,7 @@ export class VendorBillsService {
       // B285: a first receive committing between our pre-read and this write would leave its
       // stock on a VOID bill (nothing here reverses it) — lock and re-check like the branch above.
       await this.lockBillAndAssertReceiptState(tx, bill, true);
+      await assertBillHasNoLiveCharges(tx, this.prisma.getTenantId() as string, id); // W-1483 P4a-2
       const refunded = await this.refundDrawnSupplierCredits(tx, id, actor);
       const voided = await tx.vendorBill.update({
         where: { id },
@@ -3695,6 +3709,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       // B288: the lock's FIRST statement refuses cash payments (409 BILL_HAS_PAYMENTS). The status
       // refusal follows it, so a part-paid PARTIAL/PAID bill gets the 409 that says how to proceed.
       await this.lockBillAndAssertReceiptState(tx, bill, true);
+      await assertBillHasNoLiveCharges(tx, this.prisma.getTenantId() as string, id); // W-1483 P4a-2
       if (bill.status === "RECEIVED" || bill.status === "PAID" || bill.status === "PARTIAL") {
         throw new BadRequestException(
           "Cannot delete a bill that has been received or paid. Void it instead.",

@@ -18,6 +18,7 @@ jest.mock("sharp", () => ({
 
 import { Test, TestingModule } from "@nestjs/testing";
 import { randomUUID } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { InventoryService } from "./inventory.service";
 import { IdempotencyService } from "../common/idempotency.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -108,7 +109,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
   /** A PO with one line per [pieces ordered, pieces received, per-piece cost] triple. Returns the PO and its item ids, in id order. */
   async function po(lines: [number, number, number][], tid = tenantId) {
     seq += 1;
-    const items = [];
+    const items: Prisma.PurchaseOrderItemUncheckedCreateWithoutPoInput[] = [];
     for (const [ordered, received, cost] of lines) {
       items.push({
         tenantId: tid,
@@ -123,14 +124,16 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
       data: {
         tenantId: tid,
         poNumber: `PO-W1483-${RUN}-${seq}`,
-        supplierId: tid === tenantId ? supplierId : null,
+        supplierId,
         status: "PARTIAL",
         totalAmount: 0,
         items: { create: items },
       },
       include: { items: { orderBy: { id: "asc" } } },
     });
-    return { id: row.id, itemIds: row.items.map((i) => i.id) };
+    // item ids in the order the lines were given (the rows come back sorted by random uuid)
+    const itemIds = items.map((i) => row.items.find((r) => r.productId === i.productId)!.id);
+    return { id: row.id, itemIds };
   }
   /** The usual: line A 100 pieces at $70 = $7,000 and line B 50 at $60 = $3,000, all received. */
   const usualPo = () =>
@@ -149,7 +152,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
         data: {
           tenantId: o.tid ?? tenantId,
           billNumber: `BILL-W1483-${RUN}-${seq}`,
-          supplierId: (o.tid ?? tenantId) === tenantId ? supplierId : null,
+          supplierId: (o.tid ?? tenantId) === tenantId ? supplierId : undefined,
           status: o.status ?? "RECEIVED",
           totalOwed,
           taxAmount: o.tax ?? 0,
@@ -163,20 +166,21 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
     ctx.run(tenantId, () => inventory.createPoCharge(poId, body as never, userId, undefined));
   const voidCharge = (poId: string, chargeId: string) =>
     ctx.run(tenantId, () => inventory.voidPoCharge(poId, chargeId, userId));
-  const rows = async (chargeId: string) =>
-    (
-      await prisma.purchaseOrderChargeAllocation.findMany({
-        where: { chargeId },
-        orderBy: { purchaseOrderItemId: "asc" },
-      })
-    ).map((r) => ({ item: r.purchaseOrderItemId, amount: Number(r.amount) }));
+  /** The charge's allocation rows, in the order of the PO's lines (`itemIds`, as given to `po`). */
+  const rowsOf = async (chargeId: string, itemIds: string[]) => {
+    const all = await prisma.purchaseOrderChargeAllocation.findMany({ where: { chargeId } });
+    return itemIds.flatMap((item) => {
+      const r = all.find((x) => x.purchaseOrderItemId === item);
+      return r ? [{ item, amount: Number(r.amount) }] : [];
+    });
+  };
 
   it("R1: $1,500 by VALUE over received $7,000 / $3,000 writes 1050.00 and 450.00 (master writes no rows)", async () => {
     const p = await usualPo();
     const b = await bill(1500);
     const c = await create(p.id, { amount: 1500, vendorBillId: b });
     expect(c).toMatchObject({ kind: "ACTUAL", vendorBillId: b, amount: 1500, basis: "VALUE" });
-    expect(await rows(c.id)).toEqual([
+    expect(await rowsOf(c.id, p.itemIds)).toEqual([
       { item: p.itemIds[0], amount: 1050 },
       { item: p.itemIds[1], amount: 450 },
     ]);
@@ -187,7 +191,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
     const b = await bill(1600, { tax: 100 });
     const c = await create(p.id, { amount: 1500, taxAmount: 100, vendorBillId: b });
     expect(c).toMatchObject({ amount: 1500, taxAmount: 100 });
-    expect((await rows(c.id)).reduce((s, r) => s + r.amount, 0)).toBe(1500);
+    expect((await rowsOf(c.id, p.itemIds)).reduce((s, r) => s + r.amount, 0)).toBe(1500);
     const p2 = await usualPo();
     await expect(create(p2.id, { amount: 0.01, vendorBillId: b })).rejects.toMatchObject({
       status: 409,
@@ -201,7 +205,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
       basis: "QUANTITY",
       vendorBillId: await bill(1500),
     });
-    expect((await rows(c.id)).map((r) => r.amount)).toEqual([1000, 500]);
+    expect((await rowsOf(c.id, p.itemIds)).map((r) => r.amount)).toEqual([1000, 500]);
   }, 60_000);
 
   it("a line with nothing received carries no row, and a PO with nothing received is 400", async () => {
@@ -210,7 +214,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
       [50, 0, 60],
     ]);
     const c = await create(p.id, { amount: 90, vendorBillId: await bill(90) });
-    expect(await rows(c.id)).toEqual([{ item: p.itemIds[0], amount: 90 }]);
+    expect(await rowsOf(c.id, p.itemIds)).toEqual([{ item: p.itemIds[0], amount: 90 }]);
     const none = await po([[10, 0, 5]]);
     await expect(create(none.id, { amount: 5, vendorBillId: await bill(5) })).rejects.toMatchObject(
       { status: 400 },
@@ -240,7 +244,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
     await voidCharge(p.id, first.id);
     const again = await create(p.id, { amount: 500, vendorBillId: b });
     expect(again.amount).toBe(500);
-    expect(await rows(first.id)).toHaveLength(2); // a voided charge keeps its rows
+    expect(await rowsOf(first.id, p.itemIds)).toHaveLength(2); // a voided charge keeps its rows
   }, 60_000);
 
   it("R13: a bill backed by an Expense is 409 and writes nothing", async () => {
@@ -303,7 +307,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
     await expect(create(p.id, m(100, 10, 10))).rejects.toMatchObject({ status: 400 });
     expect(await prisma.purchaseOrderCharge.count({ where: { poId: p.id } })).toBe(0);
     const ok = await create(p.id, m(100, 20));
-    expect(await rows(ok.id)).toEqual([
+    expect(await rowsOf(ok.id, p.itemIds)).toEqual([
       { item: p.itemIds[0], amount: 100 },
       { item: p.itemIds[1], amount: 20 },
     ]);
