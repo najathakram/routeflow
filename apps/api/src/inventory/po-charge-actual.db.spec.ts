@@ -23,6 +23,13 @@ import { InventoryService } from "./inventory.service";
 import { IdempotencyService } from "../common/idempotency.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
+import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
+import { PlatformConfigService } from "../platform-admin/platform-config.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { DuplicateMatchService } from "../import/duplicate-match.service";
+import { StorageService } from "../storage/storage.service";
+import { ProductAliasService } from "../import/product-alias.service";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
@@ -35,6 +42,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
   let prisma: PrismaService;
   let ctx: TenantContextService;
   let inventory: InventoryService;
+  let bills: VendorBillsService;
   let tenantId: string;
   let foreignTenantId: string;
   let userId: string;
@@ -49,8 +57,37 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InventoryService,
+        VendorBillsService,
         IdempotencyService,
         { provide: PrismaService, useValue: prisma },
+        {
+          provide: PlatformConfigService,
+          useValue: {
+            prepareAiCall: jest.fn(),
+            requireAiTenant: jest.fn(),
+            recordAiUsage: jest.fn(),
+          },
+        },
+        {
+          provide: SystemConfigService,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            getAll: jest.fn().mockResolvedValue({}),
+          },
+        },
+        {
+          provide: DuplicateMatchService,
+          useValue: {
+            normalizeNumber: (raw: string) => (raw ?? "").toUpperCase().replace(/\s+/g, ""),
+            findVendorBillDuplicate: jest.fn().mockResolvedValue(null),
+            findScanDuplicate: jest.fn().mockResolvedValue(null),
+          },
+        },
+        { provide: StorageService, useValue: { upload: jest.fn(), presignedUrl: jest.fn() } },
+        {
+          provide: ProductAliasService,
+          useValue: { resolveMany: jest.fn(), learn: jest.fn(), unlearn: jest.fn() },
+        },
         {
           provide: StockAlertService,
           useValue: { fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }) },
@@ -58,6 +95,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
       ],
     }).compile();
     inventory = module.get(InventoryService);
+    bills = module.get(VendorBillsService);
     const slug = assertTestTenant(`qa-w1483-${RUN}`, "po-charge-actual.db.spec.ts");
     tenantId = (await prisma.tenant.create({ data: { slug, name: `W1483 ${slug}` } })).id;
     const fslug = assertTestTenant(`qa-w1483f-${RUN}`, "po-charge-actual.db.spec.ts");
@@ -144,7 +182,7 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
 
   async function bill(
     totalOwed: number,
-    o: { tax?: number; status?: "RECEIVED" | "VOID"; poId?: string; tid?: string } = {},
+    o: { tax?: number; status?: "DRAFT" | "RECEIVED" | "VOID"; poId?: string; tid?: string } = {},
   ) {
     seq += 1;
     return (
@@ -353,5 +391,29 @@ describeDb("W-1483 P4a-2: the ACTUAL charge writer (real Postgres)", () => {
     await expect(check()).rejects.toMatchObject({ status: 409 });
     await voidCharge(p.id, c.id);
     await expect(check()).resolves.toBeUndefined();
+  }, 60_000);
+
+  it("fix row 1a: deleting a bill whose charge was voided is a coded 409, not a raw 500 (the charge row stays)", async () => {
+    const p = await usualPo();
+    const b = await bill(500, { status: "DRAFT" });
+    const c = await create(p.id, { amount: 100, vendorBillId: b });
+    await voidCharge(p.id, c.id);
+    const err: any = await ctx.run(tenantId, () => bills.delete(b, userId)).catch((e) => e);
+    expect(err?.status).toBe(409);
+    expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.BILL_HAS_PO_CHARGES });
+    expect(await prisma.vendorBill.count({ where: { id: b } })).toBe(1);
+  }, 60_000);
+
+  it("fix row 1b: bulkDelete skips a charged bill with its code and still deletes the plain one", async () => {
+    const p = await usualPo();
+    const charged = await bill(500, { status: "DRAFT" });
+    await create(p.id, { amount: 100, vendorBillId: charged });
+    const plain = await bill(50, { status: "DRAFT" });
+    const out: any = await ctx.run(tenantId, () => bills.bulkDelete([charged, plain], userId));
+    expect(out.skipped).toEqual([
+      expect.objectContaining({ id: charged, code: API_ERROR_CODES.BILL_HAS_PO_CHARGES }),
+    ]);
+    expect(await prisma.vendorBill.count({ where: { id: { in: [charged, plain] } } })).toBe(1);
+    expect(await prisma.vendorBill.count({ where: { id: plain } })).toBe(0);
   }, 60_000);
 });

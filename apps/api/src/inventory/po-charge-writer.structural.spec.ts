@@ -28,6 +28,13 @@ describe("po charge writer sites", () => {
     expect(body.indexOf("lockBillRows(")).toBeLessThan(body.indexOf("lockPurchaseOrder("));
   });
 
+  it("fix row 2 (SA-767 R6): the lock timeout is set BEFORE the bill row lock, so that wait is bounded too", () => {
+    const svc = strip(read("inventory.service.ts"));
+    const body = svc.slice(svc.indexOf("async createPoCharge"), svc.indexOf("async voidPoCharge"));
+    expect(body.indexOf("setStockLockTimeout(")).toBeGreaterThan(-1);
+    expect(body.indexOf("setStockLockTimeout(")).toBeLessThan(body.indexOf("lockBillRows("));
+  });
+
   it("C2: create is an operator route and void is admin-only", () => {
     const src = strip(read("inventory.controller.ts"));
     const create = src.slice(src.indexOf('@Post("purchase-orders/:id/charges")'));

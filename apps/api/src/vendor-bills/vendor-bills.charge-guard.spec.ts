@@ -42,7 +42,7 @@ describe("W-1483 P4a-2: the linked-bill guard", () => {
   let prisma: ReturnType<typeof createMockPrisma>;
   const liveCharges = (...amounts: number[]) =>
     prisma.purchaseOrderCharge.findMany.mockResolvedValue(
-      amounts.map((a) => ({ amount: D(a) })) as any,
+      amounts.map((a) => ({ amount: D(a), vendorBillId: "bill-1" })) as any,
     );
   const expectNothingWritten = () => {
     expect(prisma.vendorBill.update).not.toHaveBeenCalled();
