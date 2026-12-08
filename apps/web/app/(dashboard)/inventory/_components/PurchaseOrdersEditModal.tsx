@@ -28,6 +28,7 @@ import {
   validateEditLines,
   type EditLine,
 } from "./purchase-orders-edit";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PurchaseOrderLinesTable, type CatalogProduct } from "./PurchaseOrderLinesTable";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
 import { usePurchaseOrderScan } from "./use-po-scan";
@@ -105,7 +106,7 @@ function EditModalBody({
   onClose: () => void;
   inline?: boolean;
 }) {
-  const updatePO = useUpdatePurchaseOrder();
+  const updatePO = useUpdatePurchaseOrder({ localErrorToast: true });
   const { toast } = useToast();
   const received = isReceived(po);
 
@@ -141,15 +142,24 @@ function EditModalBody({
 
   const supplierChanged = supplierId !== (po.supplier?.id ?? "");
 
+  // Unsaved edits: Escape, X and Cancel ask first (same copy as the record kit's leave guard), never throw input away.
+  const snapshotNow = JSON.stringify({ supplierId, expectedDate, notes, lines });
+  const openedAs = React.useRef(snapshotNow);
+  const dirty = snapshotNow !== openedAs.current;
+  const [confirmDiscard, setConfirmDiscard] = React.useState(false);
+  const requestClose = () => (dirty ? setConfirmDiscard(true) : onClose());
+  // A live (not void) supplier bill locks the lines and the supplier on the server.
+  const billed = !!po.vendorBill && po.vendorBill.status !== "VOID";
+
   // Escape = the same as the visible way out: Back on the Re-apply prompt, Cancel on the form.
   // Ignored while a save is in flight, so a half-sent PATCH is never abandoned mid-air.
   useEscape(() => {
-    if (updatePO.isPending) return;
+    if (updatePO.isPending || confirmDiscard) return;
     if (pending) {
       setPending(null);
       setError(null);
     } else {
-      onClose();
+      requestClose();
     }
   });
 
@@ -225,7 +235,7 @@ function EditModalBody({
           <h2 className="text-base font-semibold text-navy">Edit {po.poNumber}</h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close"
             className="rounded p-1 text-navy/70 hover:bg-surface-raised hover:text-navy"
           >
@@ -303,6 +313,11 @@ function EditModalBody({
                   or be removed. Extra quantity and new lines stay outstanding.
                 </p>
               )}
+              {billed && (
+                <p className="rounded bg-surface-raised px-3 py-2 text-xs text-navy/80">
+                  This PO has a bill, so its lines and supplier are locked.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="po-edit-supplier" className="mb-1 block text-xs text-navy">
@@ -376,7 +391,7 @@ function EditModalBody({
               )}
             </div>
             <div className={MODAL_FOOTER}>
-              <Button variant="secondary" onClick={onClose} type="button">
+              <Button variant="secondary" onClick={requestClose} type="button">
                 Cancel
               </Button>
               <Button type="submit" loading={updatePO.isPending}>
@@ -386,6 +401,19 @@ function EditModalBody({
           </form>
         )}
       </>
+      <ConfirmDialog
+        open={confirmDiscard}
+        onClose={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onClose();
+        }}
+        title="Discard your changes?"
+        description="You have unsaved edits to this purchase order. If you close now they are lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        variant="danger"
+      />
     </EditShell>
   );
 }

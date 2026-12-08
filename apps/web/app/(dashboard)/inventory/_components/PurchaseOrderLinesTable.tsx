@@ -251,8 +251,8 @@ export function PurchaseOrderLinesTable({
                     per {isBoxed ? UW.pack.lower : UW.base.lower}
                   </p>
                 </div>
-                <div className="flex items-center justify-between gap-2 md:contents">
-                  <div role="cell" className="min-w-0 md:text-right md:text-navy/70">
+                <div className="flex flex-wrap items-center justify-between gap-2 md:contents">
+                  <div role="cell" className="min-w-0 break-words md:text-right md:text-navy/70">
                     <span aria-hidden="true" className={INLINE_LABEL}>
                       Subtotal
                     </span>
