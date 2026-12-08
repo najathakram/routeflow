@@ -2,7 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import type { PriceHistoryResponse, PriceSummaryResponse } from "@/lib/api/price-history";
-import { InvoiceLinePriceHistory } from "./InvoiceLinePriceHistory";
+import { InvoiceLineAids, formatLastDay } from "./InvoiceLineAids";
 
 /** I-214 RF-INV-01 (T7, T8 and Rev 05 criteria 1, 4): the leaf that puts last prices on the Rate cell. */
 
@@ -75,7 +75,7 @@ beforeEach(() => {
   mockGet.mockResolvedValue({ data: history() });
 });
 
-describe("InvoiceLinePriceHistory", () => {
+describe("InvoiceLineAids", () => {
   it("renders nothing without a customer, without a product, or while the line is locked", () => {
     const cases = [
       { customer: null, item: CASE_LINE, locked: false },
@@ -84,7 +84,7 @@ describe("InvoiceLinePriceHistory", () => {
     ];
     for (const c of cases) {
       const { unmount } = renderWithProviders(
-        <InvoiceLinePriceHistory {...c} summary={ready(SUMMARY)} onUsePrice={onUse} />,
+        <InvoiceLineAids {...c} summary={ready(SUMMARY)} onUsePrice={onUse} />,
       );
       expect(screen.queryByRole("button")).not.toBeInTheDocument();
       expect(screen.queryByText(/previous sales/)).not.toBeInTheDocument();
@@ -94,7 +94,7 @@ describe("InvoiceLinePriceHistory", () => {
 
   it("otherwise shows the button and the chips with the line's hints", () => {
     renderWithProviders(
-      <InvoiceLinePriceHistory
+      <InvoiceLineAids
         customer={CUSTOMER}
         item={CASE_LINE}
         locked={false}
@@ -122,7 +122,7 @@ describe("InvoiceLinePriceHistory", () => {
       },
     };
     renderWithProviders(
-      <InvoiceLinePriceHistory
+      <InvoiceLineAids
         customer={CUSTOMER}
         item={CASE_LINE}
         locked={false}
@@ -135,7 +135,7 @@ describe("InvoiceLinePriceHistory", () => {
 
   it("Rev05-4: every chip carries its unit basis and its date", () => {
     renderWithProviders(
-      <InvoiceLinePriceHistory
+      <InvoiceLineAids
         customer={CUSTOMER}
         item={CASE_LINE}
         locked={false}
@@ -152,7 +152,7 @@ describe("InvoiceLinePriceHistory", () => {
   it("a tap hands the key and the price to onUsePrice and nothing else", async () => {
     const user = userEvent.setup();
     renderWithProviders(
-      <InvoiceLinePriceHistory
+      <InvoiceLineAids
         customer={CUSTOMER}
         item={CASE_LINE}
         locked={false}
@@ -168,7 +168,7 @@ describe("InvoiceLinePriceHistory", () => {
 
   it("Rev05-1: a loaded summary with no sales to this customer says so, and shows no price", () => {
     renderWithProviders(
-      <InvoiceLinePriceHistory
+      <InvoiceLineAids
         customer={CUSTOMER}
         item={CASE_LINE}
         locked={false}
@@ -187,7 +187,7 @@ describe("InvoiceLinePriceHistory", () => {
     ];
     for (const s of states) {
       const { unmount } = renderWithProviders(
-        <InvoiceLinePriceHistory
+        <InvoiceLineAids
           customer={CUSTOMER}
           item={CASE_LINE}
           locked={false}
@@ -205,7 +205,7 @@ describe("InvoiceLinePriceHistory", () => {
     renderWithProviders(
       <div data-testid="cell">
         <input aria-label="Unit price" />
-        <InvoiceLinePriceHistory
+        <InvoiceLineAids
           customer={CUSTOMER}
           item={CASE_LINE}
           locked={false}
@@ -226,5 +226,89 @@ describe("InvoiceLinePriceHistory", () => {
     await user.click(within(dialog).getByRole("button", { name: /Use this price/ }));
     expect(onUse).toHaveBeenCalledWith("k1", 18.75);
     await waitFor(() => expect(input).toHaveFocus());
+  });
+
+  it("N9: loading says 'Checking past prices…' and a failed read says 'Couldn't load past prices.' with Try again, never 'No previous sales'", async () => {
+    const user = userEvent.setup();
+    const refetch = jest.fn();
+    const loading = renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={{ data: undefined, isSuccess: false, isPlaceholderData: false }}
+        onUsePrice={onUse}
+      />,
+    );
+    expect(screen.getByText("Checking past prices…")).toBeVisible();
+    expect(screen.queryByText(/No previous sales/)).not.toBeInTheDocument();
+    loading.unmount();
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={{
+          data: undefined,
+          isSuccess: false,
+          isPlaceholderData: false,
+          isError: true,
+          refetch,
+        }}
+        onUsePrice={onUse}
+      />,
+    );
+    expect(screen.getByText("Couldn't load past prices.")).toBeVisible();
+    expect(screen.queryByText("Checking past prices…")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No previous sales/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("N10: lastDay is shown from its parts, in any time zone, and a past year adds the year", () => {
+    const now = new Date(2026, 11, 8);
+    expect(formatLastDay("2026-09-26", now)).toBe("Sep 26");
+    expect(formatLastDay("2026-01-01", now)).toBe("Jan 1");
+    expect(formatLastDay("2025-12-31", now)).toBe("Dec 31, 2025");
+    expect(formatLastDay("", now)).toBeNull();
+    expect(formatLastDay(null, now)).toBeNull();
+    expect(formatLastDay("26/09/2026", now)).toBeNull();
+    expect(formatLastDay("2026-13-40", now)).toBeNull();
+  });
+
+  it("the source line names the day and the pack, shows the struck tier price, and 'Back to' hands the tier price over", async () => {
+    const user = userEvent.setup();
+    const onBack = jest.fn();
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+        started={{ lastDay: "2026-09-26", tierPrice: 22.5, packWord: "case" }}
+        onBackToTier={onBack}
+      />,
+    );
+    const line = screen.getByTestId("price-source");
+    expect(line.textContent).toMatch(/Last price · Sep 26 · per case/);
+    expect(within(line).getByText("$22.50", { selector: "s" })).toBeVisible();
+    await user.click(within(line).getByRole("button", { name: "Back to $22.50" }));
+    expect(onBack).toHaveBeenCalledWith("k1", 22.5);
+  });
+
+  it("V5: the newest chip is labelled 'Last: $18.75 / case · Sep 26' and never wraps inside itself", () => {
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+      />,
+    );
+    const chip = screen.getByRole("button", { name: /^Use last price \$18\.75 from/ });
+    expect(chip.textContent).toBe("Last: $18.75 / case · Sep 26");
+    expect(chip).toHaveClass("whitespace-nowrap");
   });
 });
