@@ -69,8 +69,14 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
-jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  useDeniedGroups: () => [],
+  usePriceEditAllowed: () => true,
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
