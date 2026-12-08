@@ -15,6 +15,6 @@ export function lineRowGrid(isSale: boolean, showAvgCost: boolean): string {
       : "md:grid-cols-[1fr_70px_160px_100px_32px]";
   }
   return showAvgCost
-    ? "md:grid-cols-[minmax(0,1fr)_48px_80px_56px_44px_28px_64px_28px] md:gap-x-1"
+    ? "md:grid-cols-[minmax(0,1fr)_48px_80px_64px_44px_24px_64px_24px] md:gap-x-1"
     : "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1";
 }

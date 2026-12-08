@@ -174,7 +174,7 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
       "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1",
     );
     expect(lineRowGrid(false, true)).toBe(
-      "md:grid-cols-[minmax(0,1fr)_48px_80px_56px_44px_28px_64px_28px] md:gap-x-1",
+      "md:grid-cols-[minmax(0,1fr)_48px_80px_64px_44px_24px_64px_24px] md:gap-x-1",
     );
     expect(lineRowGrid(true, false)).toBe("md:grid-cols-[1fr_70px_160px_100px_32px]");
   });
@@ -192,6 +192,20 @@ describe("W-1870 r2 round 3: the Other charge row can shrink to the 1024 Item ca
       const fixed = cols.slice(1).reduce((n, c) => n + parseInt(c, 10), 0);
       const gaps = parseInt(/md:gap-x-(\d)/.exec(cls)![1], 10) * 4 * (cols.length - 1);
       expect(fixed + gaps).toBeLessThanOrEqual(ITEM_CARD_1024);
+    },
+  );
+});
+
+describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () => {
+  const INPUT_PAD_X = 16; // px-2 on both sides of the money input
+
+  it.each([false, true])(
+    "Discount is >= 64 px and Rate leaves >= 58 px of text (Avg. cost %s)",
+    (avg) => {
+      const cols = /grid-cols-\[([^\]]+)\]/.exec(lineRowGrid(false, avg))![1].split("_");
+      const [rate, discount] = [parseInt(cols[2], 10), parseInt(cols[3], 10)];
+      expect(discount).toBeGreaterThanOrEqual(64); // "100.00" is 42 px; 64 - 16 = 48 px of room
+      expect(rate - INPUT_PAD_X).toBeGreaterThanOrEqual(58);
     },
   );
 });
