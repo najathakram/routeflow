@@ -1,0 +1,18 @@
+/** The inventory KPI strip's counts (OB-2). Inactive products and FAMILY parents are not stock lines, so they
+ *  are not counted as "out of stock" or in "Total Products". Stock value is deliberately unchanged: inactive
+ *  stock on hand is still stock the business holds, so it stays in the sum. */
+interface KpiRow {
+  currentStock: number;
+  isActive: boolean;
+  kind?: string | null;
+  totalValue: number | null;
+}
+
+export function stockKpis(rows: readonly KpiRow[]) {
+  const counted = rows.filter((r) => r.isActive && r.kind !== "FAMILY");
+  return {
+    total: counted.length,
+    outOfStock: counted.filter((r) => r.currentStock <= 0).length,
+    stockValue: rows.reduce((sum, r) => sum + (r.totalValue ?? 0), 0),
+  };
+}
