@@ -44,10 +44,11 @@ export function SupplierSelect({
   ariaLabel,
 }: SupplierSelectProps) {
   const [createOpen, setCreateOpen] = React.useState(false);
+  const wrapRef = React.useRef<HTMLDivElement>(null);
 
   return (
     <>
-      <div className="flex items-stretch gap-2">
+      <div ref={wrapRef} className="flex items-stretch gap-2">
         <select
           id={id}
           aria-label={ariaLabel}
@@ -82,6 +83,7 @@ export function SupplierSelect({
 
       <InlineCreateSupplierModal
         isOpen={createOpen}
+        anchor={wrapRef.current}
         onClose={() => setCreateOpen(false)}
         onCreated={(supplier) => {
           // Auto-select the new supplier in the parent form

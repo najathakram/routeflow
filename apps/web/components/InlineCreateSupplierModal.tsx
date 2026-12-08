@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
+import { dialogPortalHost } from "@/lib/dialog-portal-host";
 import { useCreateSupplier, type Supplier } from "@/lib/api/suppliers";
 
 /**
@@ -20,6 +21,8 @@ interface InlineCreateSupplierModalProps {
   onCreated: (supplier: Supplier) => void;
   /** Pre-fill name from a search term the operator typed */
   initialName?: string;
+  /** The trigger: inside a Radix Modal the window portals into that dialog (else <body>), so it stays clickable. */
+  anchor?: Element | null;
 }
 
 export function InlineCreateSupplierModal({
@@ -27,6 +30,7 @@ export function InlineCreateSupplierModal({
   onClose,
   onCreated,
   initialName = "",
+  anchor,
 }: InlineCreateSupplierModalProps) {
   const { toast } = useToast();
   const createSupplier = useCreateSupplier();
@@ -49,6 +53,23 @@ export function InlineCreateSupplierModal({
       setForm((f) => ({ ...f, name: initialName }));
     }
   }, [isOpen, initialName]);
+
+  // Escape closes only this window: read at the window in the capture phase (as InlineCreateProductModal does) so a Radix
+  // Modal around us, which reads Escape at the document, is not dismissed with it and the typed bill is kept.
+  const closeRef = React.useRef(onClose);
+  closeRef.current = onClose;
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      if (e.isComposing || e.keyCode === 229) return;
+      e.stopPropagation();
+      closeRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -241,5 +262,5 @@ export function InlineCreateSupplierModal({
       </div>
     </div>
   );
-  return typeof document === "undefined" ? modal : createPortal(modal, document.body);
+  return typeof document === "undefined" ? modal : createPortal(modal, dialogPortalHost(anchor));
 }
