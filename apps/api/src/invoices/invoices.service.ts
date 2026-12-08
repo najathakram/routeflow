@@ -72,6 +72,7 @@ import {
   inPlacePatch,
   assertEditAuthoredPrices,
   invoiceHeaderData,
+  editedIssueDate,
 } from "./invoice-edit-plan";
 import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
@@ -2784,8 +2785,7 @@ export class InvoicesService {
         tenantId: iGate.tenantId(this.prisma),
         invoiceId: id,
       });
-    // #2197: the same literal calendar-day stamp create() writes.
-    const issueDate = dto.issueDate ? issueDateStamp(dto.issueDate) : undefined;
+    const issueDate = editedIssueDate(dto.issueDate, inv.issueDate); // #2197 stamp; W-1757
     const due = dueDateStamps(dto); // #2256: and the due dates, before either rewrite path runs
     const creditCheck = await credit.issuedEditCreditCheck(() => this.creditDeps(), mode); // C-2: off-tx
     const edit = {

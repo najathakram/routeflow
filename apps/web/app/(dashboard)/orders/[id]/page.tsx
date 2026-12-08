@@ -71,6 +71,7 @@ import {
   type ChangeRequestResolveAction,
 } from "@/lib/change-requests";
 import { useCreateInvoiceFromOrder } from "@/lib/api/invoices";
+import { OrderChangeCustomer } from "@/components/invoices/OrderChangeCustomer";
 import { LicenseGuardModal } from "../_components/LicenseGuardModal";
 import { CancelOrderButton } from "./CancelOrderButton";
 import { OrderShipmentSection } from "./_components/OrderShipmentSection";
@@ -1834,6 +1835,7 @@ export default function OrderDetailPage() {
                 )}
               </div>
             </div>
+            <OrderChangeCustomer order={order} />
           </div>
 
           {/* M8: a carrier (SHIP) order shows its Shipment card above Summary, where the ship step is found. */}

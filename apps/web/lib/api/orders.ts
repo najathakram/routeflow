@@ -508,11 +508,24 @@ export function useActiveOrderForCustomer(
  * Per-product last-given price for a customer. Fetched once when the customer
  * is selected so scanning is instant — no per-item API call needed.
  */
-export function useCustomerPriceHistory(customerId: string | null | undefined) {
+export function useCustomerPriceHistory(
+  customerId: string | null | undefined,
+  /** W-1870: the invoice being edited is not its own memory (the server resolves it and its order). */
+  excludeInvoiceId?: string | null,
+) {
   return useQuery<CustomerPriceHistory>({
-    queryKey: ["orders", "price-history", customerId],
+    queryKey: [
+      "orders",
+      "price-history",
+      customerId,
+      ...(excludeInvoiceId ? (["invoice", excludeInvoiceId] as const) : []),
+    ],
     queryFn: () =>
-      apiClient.get("/orders/price-history", { params: { customerId } }).then((r) => r.data),
+      apiClient
+        .get("/orders/price-history", {
+          params: { customerId, ...(excludeInvoiceId ? { excludeInvoiceId } : {}) },
+        })
+        .then((r) => r.data),
     enabled: !!customerId,
     staleTime: 60_000,
   });

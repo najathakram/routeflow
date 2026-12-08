@@ -60,7 +60,14 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     recurringInvoiceId: null,
     estimateLinks: 0,
     claimedCommission: 0,
-    target: { sameCustomer: false, deleted: false, supplierOnly: false, walkIn: false },
+    order: null,
+    target: {
+      targetExempt: false,
+      sameCustomer: false,
+      deleted: false,
+      supplierOnly: false,
+      walkIn: false,
+    },
     totalsWouldChange: false,
     filedPeriod: false,
   };
@@ -81,7 +88,13 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       openPayRequests: 1,
       invoiceGroupId: "g",
       claimedCommission: 1,
-      target: { sameCustomer: true, deleted: false, supplierOnly: false, walkIn: false },
+      target: {
+        targetExempt: false,
+        sameCustomer: true,
+        deleted: false,
+        supplierOnly: false,
+        walkIn: false,
+      },
       totalsWouldChange: true,
       filedPeriod: true,
     };

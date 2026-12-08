@@ -284,3 +284,40 @@ describe("IssuedEditReview shipped-line question (IF-1S.4 PR 4b)", () => {
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
 });
+
+describe("IssuedEditReview wouldRefuse (W-1757)", () => {
+  it("a preview with wouldRefuse shows the sentence and no Save", () => {
+    show(preview({ wouldRefuse: "ISSUE_DATE", refusal: { reason: "ISSUE_DATE" } }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The invoice date can't change on a sent invoice.",
+    );
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /back to editing/i })).toBeInTheDocument();
+  });
+
+  it("a credit-limit wouldRefuse shows the limit and exposure from the body", () => {
+    show(
+      preview({
+        wouldRefuse: "CREDIT_LIMIT_EXCEEDED",
+        refusal: { reason: "CREDIT_LIMIT_EXCEEDED", limit: 110, exposure: 130 },
+      }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("$130.00");
+    expect(screen.getByRole("alert")).toHaveTextContent("$110.00");
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+
+  it("a consent answer keeps Save on (guard)", () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={preview({ wouldRefuse: null, refusal: null })}
+        saving={false}
+        consent={{ storedTotal: 99.99, newTotal: 130 }}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /save at 130\.00/i })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

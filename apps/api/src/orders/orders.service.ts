@@ -416,7 +416,7 @@ export class OrdersService implements OnApplicationBootstrap {
    * on scan and to resolve a customer's sticky effective buyer price.
    *
    * Tenant scoping comes from `forTenant()` (the request ALS tenant) — every
-   * caller is request-scoped, so no tenantId argument is needed.
+   * caller is request-scoped, so no tenantId argument is needed. `ex` (W-1870): an invoice being edited, left out with its order.
    *
    * P5-04: PROMO lines are excluded — a promotion's net price is transient
    * (window-bound) and must NOT become the customer's remembered operator price,
@@ -427,8 +427,8 @@ export class OrdersService implements OnApplicationBootstrap {
    * product's price it would price a plain pack line at the Case price (2 boxes at $450 each),
    * and `distinct: productId` would let a newer Case row shadow a real pack override.
    */
-  async getCustomerPriceHistory(customerId: string): Promise<CustomerPriceHistory> {
-    return buyerRememberedPrices(this, customerId);
+  async getCustomerPriceHistory(customerId: string, ex?: string): Promise<CustomerPriceHistory> {
+    return buyerRememberedPrices(this, customerId, ex);
   }
 
   private fulfilDeps() {

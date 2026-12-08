@@ -50,6 +50,7 @@ import {
   type ReceiveVendorBillLine,
 } from "@/lib/api/vendor-bills";
 import { useSuppliers } from "@/lib/api/inventory";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { SearchableProductPicker } from "@/components/SearchableProductPicker";
@@ -1669,6 +1670,9 @@ export default function VendorBillDetailPage() {
               )}
             </dl>
           </Card>
+
+          {/* W-1504 PR1: this bill's History. A 403 (no FINANCE group) renders nothing. */}
+          <AuditHistoryPanel entityType="VendorBill" entityId={bill.id} />
         </div>
       </div>
 

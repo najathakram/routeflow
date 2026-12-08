@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { auditHistoryKey } from "./audit";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "../generic-toast-copy";
@@ -462,6 +463,7 @@ export function useRevertVendorBillToDraft() {
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write
       // #1528 (B86): the server restocks / un-stocks here — refresh the stock views too.
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
@@ -479,6 +481,7 @@ export function useVoidVendorBill() {
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write
       // #1528 (B86): the server restocks / un-stocks here — refresh the stock views too.
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
@@ -502,6 +505,7 @@ export function useRecordVendorBillPayment() {
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write
     },
   });
 }
@@ -521,6 +525,7 @@ export function useMoveVendorBillPaymentToCredit() {
     onSuccess: (_, { billId }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", billId] });
+      qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", billId) }); // W-1504 PR1: History shows the write
       // The statement lives at ["suppliers", supplierId, "statement"] and the supplier's credit balance
       // under the same prefix; the mutation does not know the supplierId, so invalidate the prefix.
       qc.invalidateQueries({ queryKey: ["suppliers"] });
