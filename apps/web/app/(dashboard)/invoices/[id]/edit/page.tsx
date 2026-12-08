@@ -701,6 +701,10 @@ export default function EditInvoicePage() {
       const range = taxPercentRangeError(taxFractionToPercent(it.taxRate));
       if (range) {
         errs.items = range;
+        // The sentence sits under its field: take the person there (a refused Review must not look dead).
+        const el = document.querySelector<HTMLInputElement>(`[data-tax-key="${it.key}"]`);
+        el?.focus();
+        el?.scrollIntoView?.({ block: "center" });
         break;
       }
     }
@@ -1257,6 +1261,7 @@ export default function EditInvoicePage() {
                       min={0}
                       value={isNsfLine(item) ? 0 : taxFractionToPercent(item.taxRate)}
                       placeholder="8.25"
+                      data-tax-key={item.key}
                       // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
                       disabled={isNsfLine(item)}
                       title={isNsfLine(item) ? "The NSF fee is never taxed" : undefined}
