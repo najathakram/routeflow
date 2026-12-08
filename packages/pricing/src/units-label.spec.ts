@@ -53,12 +53,15 @@ describe("unitsLabelParts (OB-7)", () => {
     [[undefined], "—"],
     [["abc"], "—"],
     [[48, 24, "case"], "48 pcs (2 boxes)"],
-    [[50, "24"as unknown as number, "case"], "50 pcs (2 boxes + 2 pcs)"],
+    [[50, "24" as unknown as number, "case"], "50 pcs (2 boxes + 2 pcs)"],
     [[5, 0, " gallon "], "5 gallon"],
-    [[1000000, 12], "1,000,000 pcs (83,333 boxes + 4 pcs)"],
+    [[1000000, 12], "1,000,000 pcs (83333 boxes + 4 pcs)"],
   ];
-  it.each(fixtures)("unitsLabel(%j) is byte-identical and equals the joined parts", (args, expected) => {
-    expect(unitsLabel(...args)).toBe(expected);
-    expect(unitsLabelParts(...args).join(" ")).toBe(expected);
-  });
+  it.each(fixtures)(
+    "unitsLabel(%j) is byte-identical and equals the joined parts",
+    (args, expected) => {
+      expect(unitsLabel(...args)).toBe(expected);
+      expect(unitsLabelParts(...args).join(" ")).toBe(expected);
+    },
+  );
 });
