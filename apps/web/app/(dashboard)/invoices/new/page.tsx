@@ -711,7 +711,6 @@ export default function NewInvoicePage() {
     },
     [setActionBarEl],
   );
-  useBottomBarInset(actionBarRef);
   const router = useRouter();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -731,6 +730,8 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  // The action bar mounts only once a basis is picked (the chooser and the existing-order flow return early).
+  useBottomBarInset(actionBarRef, basis !== null && basis !== "existing");
   const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
