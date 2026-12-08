@@ -551,6 +551,7 @@ function Panel({
   onClose,
   onUsePrice,
   excludeOrderId,
+  excludeInvoiceId,
 }: {
   customerId: string;
   customerName?: string | null;
@@ -562,6 +563,7 @@ function Panel({
   onClose: (reason: CloseReason) => void;
   onUsePrice: (price: number) => void;
   excludeOrderId?: string | null;
+  excludeInvoiceId?: string | null;
 }) {
   const [compare, setCompare] = React.useState(false);
   // SA-1067 P4: AnchoredPopover focuses its own shell once placed, so Down and Enter arrive there, not on the panel body.
@@ -570,9 +572,25 @@ function Panel({
   // history is always shown; `?compare=all` is a separate query that only adds the aggregate (and its
   // average line, which the chart always draws). Both leave the order being edited out of the history
   // (hunt2 F6).
-  const q = usePriceHistory(customerId, productId, true, 25, excludeOrderId);
+  const q = usePriceHistory(
+    customerId,
+    productId,
+    true,
+    25,
+    excludeOrderId,
+    false,
+    excludeInvoiceId,
+  );
   // The compare query also carries this customer's rows up to the API's cap (100) for the chart's own line (W-1058 H-2.7).
-  const cmp = usePriceHistory(customerId, productId, true, 100, excludeOrderId, true);
+  const cmp = usePriceHistory(
+    customerId,
+    productId,
+    true,
+    100,
+    excludeOrderId,
+    true,
+    excludeInvoiceId,
+  );
   const shown = q.data
     ? { ...q.data, aggregate: cmp.data?.aggregate ?? null, comparison: cmp.data?.comparison }
     : undefined;
@@ -651,6 +669,7 @@ export function PriceHistoryButton({
   focusSelector,
   className,
   excludeOrderId,
+  excludeInvoiceId,
   label,
 }: {
   customerId?: string | null;
@@ -669,12 +688,14 @@ export function PriceHistoryButton({
   className?: string;
   /** The order being edited (order-edit screen): its own price is not history (hunt2 F6). */
   excludeOrderId?: string | null;
+  /** W-1870: the invoice being edited; the server leaves out that invoice and its order. */
+  excludeInvoiceId?: string | null;
 }) {
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = React.useState(false);
   const ready = !!customerId && !!productId;
   const slot = useAutoFetchSlot(customerId, productId);
-  usePrefetchPriceHistory(customerId, productId, 25, slot, excludeOrderId);
+  usePrefetchPriceHistory(customerId, productId, 25, slot, excludeOrderId, excludeInvoiceId);
 
   // Alt+H from the price field (or anywhere on the line) opens the panel.
   React.useEffect(() => {
@@ -754,6 +775,7 @@ export function PriceHistoryButton({
           onClose={close}
           onUsePrice={onUsePrice}
           excludeOrderId={excludeOrderId}
+          excludeInvoiceId={excludeInvoiceId}
         />
       )}
     </>
