@@ -74,7 +74,12 @@ export class AcceptLineTotalDto {
  * qty/unitPrice's @Min) and the whitelist still apply when `items` is sent.
  */
 export class UpdateInvoiceDto extends PartialType(
-  OmitType(CreateInvoiceDto, ["items", "shippingCarrier", "shippingTrackingNumber"] as const),
+  OmitType(CreateInvoiceDto, [
+    "items",
+    "shippingCarrier",
+    "shippingTrackingNumber",
+    "send",
+  ] as const),
 ) {
   // PartialType() re-adds @IsOptional() to every inherited field, and @IsOptional() lets a JSON null skip
   // @IsNumber() (row 602). Redeclared so a present null is refused; own metadata replaces the inherited kind.

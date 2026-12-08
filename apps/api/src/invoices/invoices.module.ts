@@ -24,6 +24,7 @@ import { NumberingModule } from "../import/numbering.module";
 import { PolicyModule } from "../policy/policy.module";
 
 import { UpdateFromOrderService } from "./update-from-order";
+import { InvoiceCustomerMove } from "./invoice-customer-move";
 @Module({
   imports: [
     // F-05 (#2093): the choke point every line-writing service calls before it writes.
@@ -53,6 +54,7 @@ import { UpdateFromOrderService } from "./update-from-order";
     PaymentKeyStatusService,
     PaymentAllocationService,
     UpdateFromOrderService,
+    InvoiceCustomerMove, // W-1850: POST /invoices/:id/change-customer
   ],
   exports: [InvoicesService, InvoicePdfService, UpdateFromOrderService],
 })

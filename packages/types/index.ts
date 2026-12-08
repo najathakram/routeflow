@@ -239,6 +239,7 @@ export * from "./api/order-tracking";
 export * from "./api/onboarding";
 export * from "./api/order-tracking-view";
 export * from "./api/error-codes";
+export * from "./api/invoice-customer-move"; // W-1850: move a draft invoice to another customer
 export * from "./api/audit-events";
 export * from "./api/app-links";
 export * from "./api/ai-allowance";
