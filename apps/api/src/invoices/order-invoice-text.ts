@@ -1,4 +1,5 @@
 import { addCalendarDays, calendarFieldStamp } from "../common/calendar-date";
+import { beganAsInvoiceFirstDraft } from "../orders/invoice-first-origin";
 import { newInvoiceText } from "./default-terms";
 
 /** The caller overrides of `InvoicesService.createInvoiceFromOrder` (no route sends `invoiceNotes` or `plainTerms`). */
@@ -20,12 +21,12 @@ export interface OrderInvoiceOverrides {
  * Due date from configured payment terms (e.g. "Net 30"), unless the caller (e.g. the "New sale" flow) supplied an
  * explicit override; `resolved` is the customer-aware default (the customer's own defaultPaymentTerms wins).
  */
-export function orderInvoiceText(
+export async function orderInvoiceText(
   overrides: OrderInvoiceOverrides | undefined,
   resolved: { defaultTerms: string; dueDays: number },
   tenantDefaults: { notes: string | null; terms: string | null },
   issueDate: Date,
-  orderNumber: number | string | null | undefined,
+  billed: BilledOrder,
 ) {
   const { defaultTerms, dueDays } = resolved;
   if (overrides?.plainTerms)
@@ -34,7 +35,7 @@ export function orderInvoiceText(
       dueDate: overrides.dueDate ? calendarFieldStamp(overrides.dueDate, "dueDate") : null,
       terms: newInvoiceText(overrides.terms, tenantDefaults.terms),
       paymentTermsLabel: overrides.paymentTermsLabel?.trim() || null,
-      notes: notesOf(overrides, tenantDefaults, orderNumber),
+      notes: await notesOf(overrides, tenantDefaults, billed),
     };
   const { dueDate, paymentTermsLabel } = orderInvoiceDue(
     overrides,
@@ -47,7 +48,7 @@ export function orderInvoiceText(
     dueDate,
     terms: newInvoiceText(overrides?.terms, overrideTerms ?? tenantDefaults.terms ?? defaultTerms), // B1579
     paymentTermsLabel,
-    notes: notesOf(overrides, tenantDefaults, orderNumber),
+    notes: await notesOf(overrides, tenantDefaults, billed),
   };
 }
 
@@ -73,11 +74,20 @@ export function orderInvoiceDue(
   return { dueDate, paymentTermsLabel };
 }
 
-const notesOf = (
+/** The order an invoice bills, and the db that reads its invoice-first marker (W-1855). */
+type BilledOrder = {
+  db: Parameters<typeof beganAsInvoiceFirstDraft>[0];
+  order: { id: string; orderNumber?: number | string | null };
+};
+
+async function notesOf(
   overrides: OrderInvoiceOverrides | undefined,
   tenantDefaults: { notes: string | null },
-  orderNumber: number | string | null | undefined,
-) =>
-  overrides?.invoiceNotes !== undefined
-    ? newInvoiceText(overrides.invoiceNotes, tenantDefaults.notes)
-    : (tenantDefaults.notes ?? (orderNumber ? `Order #${orderNumber}` : null));
+  { db, order }: BilledOrder,
+) {
+  if (overrides?.invoiceNotes !== undefined)
+    return newInvoiceText(overrides.invoiceNotes, tenantDefaults.notes);
+  if (tenantDefaults.notes != null || !order.orderNumber) return tenantDefaults.notes ?? null;
+  // W-1855: every invoice of an invoice-first sale (a rebuild after a void included) never prints "Order #N"
+  return (await beganAsInvoiceFirstDraft(db, order)) ? null : `Order #${order.orderNumber}`;
+}

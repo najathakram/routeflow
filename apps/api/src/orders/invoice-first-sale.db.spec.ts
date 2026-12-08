@@ -591,4 +591,63 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       }
     }
   }, 240_000);
+
+  it("(12) W-1855: an invoice-first draft never prints Order #N: no business default notes stores null, a default stores the default", async () => {
+    const { prisma } = h;
+    const none = await seed();
+    const keyNone = `if1s7a-${randomUUID()}`;
+    await none.draft(keyNone);
+    const [orderNone] = await none.orders(keyNone);
+    const noneInvoices = await none.invoicesOf(orderNone.id);
+    expect(noneInvoices.length).toBeGreaterThan(0);
+    expect(noneInvoices.map((i) => i.notes)).toEqual(noneInvoices.map(() => null)); // master: "Order #<n>"
+
+    const withDefault = await seed();
+    await prisma.tenantConfig.upsert({
+      where: { tenantId: withDefault.tenantId },
+      update: { invoiceNotes: "Thank you from Acme" },
+      create: { tenantId: withDefault.tenantId, invoiceNotes: "Thank you from Acme" },
+    });
+    const keyDefault = `if1s7a-${randomUUID()}`;
+    await withDefault.draft(keyDefault);
+    const [orderDefault] = await withDefault.orders(keyDefault);
+    const defaultInvoices = await withDefault.invoicesOf(orderDefault.id);
+    expect(defaultInvoices.map((i) => i.notes)).toEqual(
+      defaultInvoices.map(() => "Thank you from Acme"),
+    );
+  }, 120_000);
+
+  it("(13) W-1855 R-2651: void an invoice-first sale's invoice, then create from order: no Order #N; an ordinary order keeps it", async () => {
+    const invoices = h.orders.invoicesService;
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key);
+    await t.finalize(key);
+    const [order] = await t.orders(key);
+    const [sent] = await t.invoicesOf(order.id);
+    await t.inTenant(() => invoices.voidInvoice(sent.id, t.user));
+    // POST /invoices/from-order (invoices.controller.ts) calls createInvoiceFromOrder with no overrides
+    await t.inTenant(() => invoices.createInvoiceFromOrder(order.id));
+    const rebuilt = (await t.invoicesOf(order.id)).filter((i) => i.status !== "VOID");
+    expect(rebuilt).toHaveLength(1);
+    expect(rebuilt[0].notes).toBeNull(); // before the fix: "Order #<n>"
+
+    // guard: an ordinary sale (no invoice-first marker) still prints its order number
+    const plainTenant = await seed({ on: false });
+    const plainKey = `if1s7a-${randomUUID()}`;
+    await plainTenant.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: plainTenant.customerId,
+          items: plainTenant.items,
+          deliveredNow: true,
+          idempotencyKey: plainKey,
+        },
+        plainTenant.user,
+      ),
+    );
+    const [plainOrder] = await plainTenant.orders(plainKey);
+    const [plainInvoice] = await plainTenant.invoicesOf(plainOrder.id);
+    expect(plainInvoice.notes).toBe(`Order #${plainOrder.orderNumber}`);
+  }, 120_000);
 });
