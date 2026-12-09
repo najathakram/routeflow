@@ -67,3 +67,74 @@ describe("orderEditSavedToast (B1659 N3)", () => {
     expect(push).toHaveBeenCalledWith("/invoices/inv-9");
   });
 });
+
+/**
+ * W-1763: an edit that restated a sent or paid invoice (`invoicesRestated`) is not a plain success: the customer still
+ * holds the earlier invoice. One warning toast with a Review and resend control to the invoice's ?saved=issued prompt.
+ */
+describe("orderEditSavedToast (W-1763 restated invoices)", () => {
+  const push = jest.fn();
+  beforeEach(() => push.mockClear());
+  const one = {
+    invoiceId: "inv-3",
+    invoiceNumber: "INV-3",
+    fromStatus: "SENT",
+    toStatus: "SENT",
+    totalBefore: 41.5,
+    totalAfter: 44.5,
+  };
+
+  it("one restated invoice: warning, the amounts, and Review and resend to the invoice", () => {
+    const t = orderEditSavedToast("Order updated", { invoicesRestated: [one] }, { push }) as any;
+    expect(t.variant).toBe("warning");
+    expect(t.duration).toBe(15000);
+    expect(t.title).toBe("Saved. The customer still has the earlier invoice.");
+    expect(t.description).toContain("INV-3");
+    expect(t.description).toContain("$41.50");
+    expect(t.description).toContain("$44.50");
+    expect(t.action?.label).toBe("Review and resend");
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
+  });
+
+  it("an invoice with no number reads The invoice", () => {
+    const t = orderEditSavedToast(
+      "Order updated",
+      { invoicesRestated: [{ ...one, invoiceNumber: null }] },
+      { push },
+    ) as any;
+    expect(t.description).toMatch(/^The invoice changed from/);
+  });
+
+  it("several restated invoices: a count, and the control opens the first", () => {
+    const t = orderEditSavedToast(
+      "Order updated",
+      { invoicesRestated: [one, { ...one, invoiceId: "inv-4", invoiceNumber: "INV-4" }] },
+      { push },
+    ) as any;
+    expect(t.description).toBe("2 sent invoices changed.");
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
+  });
+
+  it("invoiceOutOfStep still wins over restated", () => {
+    const t = orderEditSavedToast(
+      "Order updated",
+      {
+        invoiceOutOfStep: { invoiceId: "inv-9", reason: "UNLINKED_LINE" },
+        invoicesRestated: [one],
+      },
+      { push },
+    );
+    expect(t.title).toBe("Saved. The invoice was not updated. Open the invoice.");
+  });
+
+  it("an empty or null list is today's success toast", () => {
+    for (const invoicesRestated of [[], null]) {
+      expect(orderEditSavedToast("Order updated", { invoicesRestated }, { push })).toEqual({
+        title: "Order updated",
+        variant: "success",
+      });
+    }
+  });
+});
