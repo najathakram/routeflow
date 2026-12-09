@@ -16,7 +16,9 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
-  useAuth: () => ({ user: { id: "u1", role: "TENANT_ADMIN", tenantSlug: "acme" } }),
+  useAuth: () => ({
+    user: { id: "u1", role: "TENANT_ADMIN", tenantSlug: "acme", tenantId: "t-acme" },
+  }),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/tenant-features", () => ({
@@ -64,6 +66,7 @@ jest.mock("@/lib/api/drivers", () => ({ useDrivers: () => q() }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => q() }));
 
 beforeEach(() => {
+  window.localStorage.clear();
   zone = "America/Chicago";
   jest.useFakeTimers({
     now: new Date("2026-12-08T16:00:00Z"),
@@ -153,5 +156,41 @@ describe("Dashboard: the business's zone, not the browser's", () => {
     await act(() => new Promise((r) => setTimeout(r, 10))); // let the observers re-render
     expect(screen.getByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
     expect(screen.getByText(/^10:00/)).toBeInTheDocument();
+  });
+
+  // W-1497 follow-up: the last zone this browser saw stands in while /settings is slow; the server's zone always wins.
+  describe("a remembered zone", () => {
+    const CHICAGO = "America/Chicago";
+    const KOLKATA = "Asia/Kolkata"; // 21:30 at 16:00Z: evening
+    const rememberZone = (tenant: string, z: string) =>
+      window.localStorage.setItem("rf.dashboard.lastZone." + tenant, z);
+    const rememberedZone = (tenant: string) =>
+      window.localStorage.getItem("rf.dashboard.lastZone." + tenant);
+    const settingsDown = (answer: () => Promise<unknown>) => {
+      const base = mockGet.getMockImplementation()!;
+      mockGet.mockImplementation((url: string) => (url === "/settings" ? answer() : base(url)));
+    };
+
+    it("greets at once from it while /settings has not answered", async () => {
+      rememberZone("t-acme", CHICAGO);
+      settingsDown(() => new Promise(() => {}));
+      renderWithProviders(<DashboardPage />);
+      expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+    });
+
+    it("is replaced by the server's zone once /settings answers", async () => {
+      rememberZone("t-acme", KOLKATA);
+      renderWithProviders(<DashboardPage />);
+      expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+      expect(rememberedZone("t-acme")).toBe(CHICAGO);
+    });
+
+    it("still stands in when /settings fails, not the browser's hour", async () => {
+      rememberZone("t-acme", CHICAGO);
+      settingsDown(() => Promise.reject(new Error("settings down")));
+      renderWithProviders(<DashboardPage />);
+      expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+    });
   });
 });

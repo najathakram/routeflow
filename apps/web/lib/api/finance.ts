@@ -126,9 +126,12 @@ export interface CustomerBalance {
 
 // ─── Finance Dashboard ────────────────────────────────────────────────────────
 
+/** The cache key of the finance dashboard read, shared with callers that reset it. */
+export const FINANCE_DASHBOARD_KEY = ["finance-dashboard"] as const;
+
 export function useFinanceDashboard(options?: { refetchInterval?: number; enabled?: boolean }) {
   return useQuery<FinanceDashboard>({
-    queryKey: ["finance-dashboard"],
+    queryKey: FINANCE_DASHBOARD_KEY,
     queryFn: () => apiClient.get("/bookkeeping/finance-dashboard").then((r) => r.data),
     staleTime: 60_000,
     ...options,

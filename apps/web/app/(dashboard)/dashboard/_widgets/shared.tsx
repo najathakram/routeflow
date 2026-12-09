@@ -45,14 +45,23 @@ export const UNKNOWN_KPI = (
 export { KPI_TILE } from "@/lib/kpi-tile";
 
 /** A panel whose OWN request failed: fixed copy and a retry, never the good-news empty state. */
-export function PanelLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function PanelLoadError({
+  message,
+  onRetry,
+  busy,
+}: {
+  message: string;
+  onRetry: () => void;
+  /** The retry is reloading: the button shows busy and ignores clicks. */
+  busy?: boolean;
+}) {
   return (
     <div className="flex items-center justify-between gap-3 px-5 py-5" role="alert">
       <div className="flex items-center gap-3">
         <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
         <p className="text-sm font-semibold text-navy">{message}</p>
       </div>
-      <Button size="sm" variant="secondary" onClick={onRetry}>
+      <Button size="sm" variant="secondary" onClick={onRetry} loading={busy}>
         Retry
       </Button>
     </div>
