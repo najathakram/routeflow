@@ -63,3 +63,53 @@ test.describe("saved invoice keyboard path (W-1870)", () => {
     expect(await page.evaluate(() => (window as any).__spaMarker)).toBe(true);
   });
 });
+
+test.describe("new sale draft restore (W-1870)", () => {
+  test("Restore focuses Dismiss, and Dismiss hands focus to the page heading", async ({ page }) => {
+    const customer = "E2E Fixture Deli Three";
+    const product = "E2E Fixture Case Default";
+    await page.goto("/invoices/new");
+    await page.getByRole("button", { name: /new sale/i }).click();
+    await page.getByPlaceholder(/search customers/i).fill(customer);
+    await page.getByText(customer, { exact: true }).first().click();
+    await page.getByPlaceholder(/scan barcode, or type product name/i).fill(product);
+    await page
+      .getByRole("listbox")
+      .getByRole("option", { name: /E2E-FIX-CASEDEFAULT/i })
+      .click();
+    await expect(page.locator(`input[value="${product}"]`)).toBeVisible();
+    // Leave without saving, then come back: the draft is offered.
+    await page.goto("/orders");
+    await page.goto("/invoices/new");
+    await page.getByRole("button", { name: "Restore" }).click();
+    await expect(page.locator(`input[value="${product}"]`)).toBeVisible();
+    // After Restore the banner's Dismiss button holds focus (never a field: that would open the product list).
+    const dismiss = page
+      .getByRole("region", { name: "Unsaved invoice" })
+      .getByRole("button", { name: "Dismiss" });
+    const dismissHasFocus = () =>
+      dismiss.evaluate((el) => el === document.activeElement && el !== document.body);
+    for (const [wait, at] of [
+      [50, 50],
+      [250, 300],
+      [700, 1000],
+    ] as const) {
+      await page.waitForTimeout(wait);
+      expect(await dismissHasFocus(), `focus is not on Dismiss at ${at} ms`).toBe(true);
+    }
+    // Dismiss hands focus to the page heading: never a field, so no list opens and no keyboard rises.
+    await page.keyboard.press("Enter");
+    const heading = page.locator("h1[data-page-heading]");
+    for (const [wait, at] of [
+      [50, 50],
+      [250, 300],
+      [700, 1000],
+    ] as const) {
+      await page.waitForTimeout(wait);
+      await expect(heading, `focus is not on the heading at ${at} ms`).toBeFocused();
+      await expect(
+        page.locator('[aria-expanded="true"][role="combobox"], [role="listbox"]:visible'),
+      ).toHaveCount(0);
+    }
+  });
+});

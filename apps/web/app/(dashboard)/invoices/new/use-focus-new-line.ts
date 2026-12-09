@@ -48,3 +48,10 @@ export function focusRowInputNextFrame(
     rowRefs.current?.get(key)?.querySelector<HTMLElement>("input")?.focus();
   });
 }
+
+/** W-1870: when the banner's Dismiss button leaves, the page heading takes focus (never a field: that opens a list). */
+export function focusPageHeadingNextFrame(): void {
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLElement>("h1[data-page-heading]")?.focus(),
+  );
+}
