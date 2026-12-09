@@ -73,11 +73,25 @@ import { WALK_IN_PROTECTED_COPY } from "./_components/walk-in-protection";
 import { CustomersMoreMenu } from "./_components/CustomersMoreMenu";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
+import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 
 // A module-level component, never an inline `cell:` closure: flexRender mounts a cell function as a
 // component, so a closure rebuilt with `columns` is a new component type on every page render and
 // remounts the button, dropping the open statement sheet (it closed itself on reload and on an early tap).
+// F016: a long address ends in an ellipsis; the full text is on hover.
+function EmailCell({ value }: { value: string }) {
+  return (
+    <span
+      data-testid="email-cell"
+      title={value}
+      className="block max-w-[16rem] truncate text-navy/70 text-xs"
+    >
+      {value}
+    </span>
+  );
+}
+
 function OpenBalanceCell({ row }: { row: Row<Customer> }) {
   const balance = row.original.openBalance;
   return (
@@ -615,6 +629,9 @@ export default function CustomersPage() {
         header: () => <SortHeader col="businessName">Business name</SortHeader>,
         cell: ({ row }) => {
           const name = row.original.businessName ?? "";
+          // F014: no separate business name (blank, or just the contact's own name) is a dash.
+          const sameAsContact =
+            name.trim().toLowerCase() === row.original.contactName?.trim().toLowerCase();
           const initials =
             name
               .split(/\s+/)
@@ -628,7 +645,7 @@ export default function CustomersPage() {
                 {initials}
               </span>
               <span className="max-w-[4rem] text-navy/80 [overflow-wrap:anywhere] sm:max-w-none">
-                {name}
+                {name && !sameAsContact ? name : "—"}
               </span>
               {(row.original.regulatedCount ?? 0) > 0 && (
                 <span
@@ -648,11 +665,13 @@ export default function CustomersPage() {
         enableSorting: false,
         meta: HIDE_BELOW_SM,
         cell: ({ row }) => (
-          <span data-testid="email-cell" className="text-navy/70 text-xs">
-            {displayEmail(row.original.email) ??
+          <EmailCell
+            value={
+              displayEmail(row.original.email) ??
               displayEmail(row.original.user?.email) ??
-              NO_EMAIL_COPY}
-          </span>
+              NO_EMAIL_COPY
+            }
+          />
         ),
       },
       {
@@ -827,6 +846,33 @@ export default function CustomersPage() {
     ],
   );
 
+  const anyFilterActive = Boolean(
+    search ||
+    statusFilter ||
+    typeFilter ||
+    tagFilter ||
+    regulatedFilter ||
+    unassignedFilter ||
+    removedFilter,
+  );
+  // The "No matching customers" empty state renders its own Clear filters; show only one.
+  const emptyStateHasOwnClear =
+    !isLoading &&
+    !isError &&
+    visibleCustomers.length === 0 &&
+    !removedFilter &&
+    !unassignedFilter &&
+    Boolean(search || statusFilter || typeFilter || tagFilter || regulatedFilter);
+  const clearAllFilters = () => {
+    setSearch("");
+    setTypeFilter("");
+    setTagFilter("");
+    // One clearAll, not two setFilter calls: each setFilter rebuilds the
+    // query string from the same render's searchParams, so the second
+    // replace would restore the param the first one removed.
+    clearUrlFilters();
+  };
+
   // The sort control (below md only) sits beside the Filters button, or on its own row when
   // Type is the only filter.
   const phoneSort =
@@ -868,6 +914,7 @@ export default function CustomersPage() {
       </label>
       <Select
         id="customers-type-filter"
+        size="sm"
         options={[
           { value: "", label: "All types" },
           { value: "BUSINESS", label: "Business" },
@@ -889,6 +936,7 @@ export default function CustomersPage() {
         </label>
         <Select
           id="customers-tag-filter"
+          size="sm"
           options={[
             { value: "", label: "All tags" },
             ...tags.map((t) => ({ value: t.id, label: t.name })),
@@ -909,8 +957,8 @@ export default function CustomersPage() {
           <h2 className="whitespace-nowrap text-2xl font-bold text-navy">Customers</h2>
           <p className="mt-1 hidden text-sm text-navy/70 md:block">
             {meta?.total != null
-              ? `${meta.total} customer${meta.total !== 1 ? "s" : ""} · your current filters are saved in the page link — copy the URL to share this view.`
-              : "Your current filters are saved in the page link — copy the URL to share this view."}
+              ? `${meta.total} customer${meta.total !== 1 ? "s" : ""} · filters are saved in this page's link`
+              : "Filters are saved in this page's link"}
           </p>
         </div>
         {/* B749: this row's own wrap is still needed so the content has somewhere to go. */}
@@ -1138,6 +1186,7 @@ export default function CustomersPage() {
             {/* Regulated filter chip — customers holding at least one authorization against a
                 license-requiring tracked category (API side: WP15) */}
             <button
+              title="Customers who sell regulated items such as tobacco"
               onClick={() => setUrlFilter("regulated", !regulatedFilter)}
               className={cn(
                 "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors md:h-7",
@@ -1153,6 +1202,7 @@ export default function CustomersPage() {
             {/* Unassigned only toggle chip (fleet accounts only) */}
             {fleet && (
               <button
+                title="Customers not on any delivery route yet"
                 onClick={() => setUrlFilter("unassigned", !unassignedFilter)}
                 className={cn(
                   "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors md:h-7 md:order-2",
@@ -1177,6 +1227,7 @@ export default function CustomersPage() {
 
             {/* REG-B170: removed (soft-deleted) customers trash view */}
             <button
+              title="Show removed customers instead of the live list"
               onClick={() => setUrlFilter("removed", !removedFilter)}
               className={cn(
                 "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors md:h-7 md:order-2",
@@ -1186,7 +1237,7 @@ export default function CustomersPage() {
               )}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Removed
+              Show removed
             </button>
           </div>
 
@@ -1211,14 +1262,21 @@ export default function CustomersPage() {
             )}
           </div>
 
-          {/* Search — first below md; pushed to the right from md up */}
+          <div className="order-4 md:order-3">
+            <ClearFiltersButton
+              active={anyFilterActive && !emptyStateHasOwnClear}
+              onClear={clearAllFilters}
+            />
+          </div>
+
+          {/* Search — first at every width (F012) */}
           <input
             type="search"
-            placeholder="Name, business or phone…"
+            placeholder="Search customers by name, business or phone…"
             aria-label="Search customers"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="order-1 h-11 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/40 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:order-3 md:ml-auto md:h-8 md:w-64 md:text-xs"
+            className="order-1 h-11 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/40 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:order-first md:h-8 md:w-72 md:text-xs"
           />
         </div>
 
@@ -1374,6 +1432,9 @@ export default function CustomersPage() {
               // F023: the server sorts; without these the th click also client-sorts the page and the two disagree
               sorting={sortBy ? [{ id: sortBy, desc: sortDir === "desc" }] : []}
               manualSorting
+              rowClassName={(row) =>
+                (row.original.user?.status ?? "ACTIVE") !== "ACTIVE" ? "opacity-90" : undefined
+              }
               onRowClick={(row) => {
                 if (selectMode) toggleSelect(row.original.id);
                 else router.push(`/customers/${row.original.id}`);
@@ -1424,19 +1485,7 @@ export default function CustomersPage() {
                             Clear search
                           </Button>
                         )}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            setSearch("");
-                            setTypeFilter("");
-                            setTagFilter("");
-                            // One clearAll, not two setFilter calls: each setFilter rebuilds the
-                            // query string from the same render's searchParams, so the second
-                            // replace would restore the param the first one removed.
-                            clearUrlFilters();
-                          }}
-                        >
+                        <Button variant="secondary" size="sm" onClick={clearAllFilters}>
                           Clear filters
                         </Button>
                       </div>
