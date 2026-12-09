@@ -4,11 +4,14 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Info } from "lucide-react";
-import { Badge, cn } from "@routeflow/ui/web";
+import { cn } from "@routeflow/ui/web";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { formatMoney } from "@/lib/format";
 import { unitsLabelParts } from "@routeflow/pricing";
-import { STOCK_BADGE } from "@/lib/stock-status";
+import {
+  ProductStatusBadge,
+  getProductStatus,
+} from "@/app/(dashboard)/products/_components/product-status";
 import { displayProductName } from "@/lib/product-display";
 import type { CostingMethod } from "@/lib/api/products";
 import { useSortableData } from "@/lib/use-sortable-data";
@@ -331,13 +334,10 @@ export function StockTable({
                         {breakdown && (
                           <span className="text-xs tabular-nums text-navy/60">{breakdown}</span>
                         )}
-                        {item.isActive ? (
-                          <Badge variant={STOCK_BADGE[state].variant}>
-                            {STOCK_BADGE[state].label}
-                          </Badge>
-                        ) : (
-                          <Badge variant="neutral">Inactive</Badge>
-                        )}
+                        <ProductStatusBadge
+                          status={getProductStatus(item)}
+                          currentStock={item.currentStock}
+                        />
                         {item.reorderPoint != null && (
                           <span className="text-xs tabular-nums text-navy/60">
                             Reorder at {item.reorderPoint}

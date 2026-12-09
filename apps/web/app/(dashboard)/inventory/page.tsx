@@ -1140,6 +1140,7 @@ export default function InventoryPage() {
     (id: string) => {
       const target = (stockItems as StockItem[]).find((i) => i.id === id);
       if (target) {
+        if (!target.isActive) setShowInactive(true);
         if (missingCostOnly && target.averageCost != null) setMissingCostOnly(false);
         const hiddenBySection =
           sectionFilter === "any"

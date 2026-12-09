@@ -1,6 +1,6 @@
 "use client";
 
-import { cn } from "@routeflow/ui/web";
+import { STATUS_CHIP_CLASS } from "@/app/(dashboard)/products/_components/product-status";
 import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
 
 /** OB-11 (F030, F100): the Stock tab's "Inactive" chip (inactive rows are hidden until it is on) and Clear filters. */
@@ -21,13 +21,9 @@ export function StockFilterChips({
       <button
         type="button"
         aria-pressed={showInactive}
+        data-state={showInactive ? "on" : "off"}
         onClick={onToggleInactive}
-        className={cn(
-          "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-          showInactive
-            ? "border-brand-500 bg-brand-50 text-brand-700"
-            : "border-surface-border text-navy/70 hover:bg-surface-raised",
-        )}
+        className={STATUS_CHIP_CLASS}
       >
         Inactive
       </button>

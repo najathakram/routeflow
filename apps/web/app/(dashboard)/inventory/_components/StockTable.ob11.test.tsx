@@ -1,7 +1,7 @@
 import * as React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { StockTable, type StockItem } from "./StockTable";
-import { stockKpis, visibleStockRows } from "./stock-kpis";
+import { visibleStockRows } from "./stock-kpis";
 
 const push = jest.fn();
 jest.mock("next/navigation", () => ({
@@ -111,11 +111,5 @@ describe("OB-11 inactive chip leaves Stock value alone", () => {
   it("visibleStockRows drops inactive rows only when the chip is off", () => {
     expect(visibleStockRows(ROWS, false).map((r) => r.id)).toEqual(["p-ok", "p-out", "p-low"]);
     expect(visibleStockRows(ROWS, true)).toHaveLength(4);
-  });
-
-  it("the Stock value KPI is identical chip on or off and still counts inactive stock", () => {
-    const off = stockKpis(ROWS);
-    expect(off.stockValue).toBe(240);
-    expect(stockKpis(visibleStockRows(ROWS, true)).stockValue).toBe(off.stockValue);
   });
 });

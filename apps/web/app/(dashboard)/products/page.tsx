@@ -98,6 +98,7 @@ import { SelectAllMatching } from "@/components/restrictions/SelectAllMatching";
 import { OFF_PAGE_HINT, OFF_PAGE_HINT_ID } from "@/lib/rule-chooser";
 import { BulkDeleteButton, useOffPageSelection } from "@/components/restrictions/OffPageSelection";
 import {
+  STATUS_CHIP_CLASS,
   STOCK_FILTER_CHIPS,
   ProductStatusBadge,
   getProductStatus,
@@ -1517,11 +1518,7 @@ export default function ProductsPage() {
             <ToggleGroup.Item
               key={o.value || ACTIVE_CHIP}
               value={o.value || ACTIVE_CHIP}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
-                "border-surface-border bg-white text-navy hover:bg-surface-raised",
-                "data-[state=on]:border-navy data-[state=on]:bg-navy data-[state=on]:text-white data-[state=on]:hover:bg-navy",
-              )}
+              className={STATUS_CHIP_CLASS}
             >
               {o.label}
             </ToggleGroup.Item>
