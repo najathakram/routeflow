@@ -144,12 +144,9 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
                     [INVOICE_ACCOUNT_LABELS.others, SAMPLE_OTHERS],
                     [INVOICE_ACCOUNT_LABELS.thisInvoice, SAMPLE_BALANCE],
                     [INVOICE_ACCOUNT_LABELS.openBalance, SAMPLE_OPEN],
-                    ...(layout.accountBalanceMode === "account"
-                      ? [
-                          [INVOICE_ACCOUNT_LABELS.creditAvailable, SAMPLE_CREDIT],
-                          [INVOICE_ACCOUNT_LABELS.afterCredit, SAMPLE_AFTER_CREDIT],
-                        ]
-                      : []),
+                    // IF-4a (owner 2026-12-09): the sample customer has credit, so both modes print its rows.
+                    [INVOICE_ACCOUNT_LABELS.creditAvailable, SAMPLE_CREDIT],
+                    [INVOICE_ACCOUNT_LABELS.afterCredit, SAMPLE_AFTER_CREDIT],
                   ]
               ).map(([label, amount]) => (
                 <div key={label} className="flex justify-between">

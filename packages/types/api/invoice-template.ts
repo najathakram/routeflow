@@ -27,7 +27,7 @@ export type InvoiceTemplateControl =
   | { kind: "locked" }
   /**
    * A layout switch read live at every render (`invoice.*`, `PATCH /settings/invoice`). `shownWhenAbsent`: a hide*
-   * key prints its section when the key is absent (true); a show* key prints nothing when absent (false).
+   * key prints its section when the key is absent (true); a show* key prints nothing when absent (false), except showAccountBalance (IF-4a: the api returns true when absent, so the value the switch shows is the parsed GET value).
    */
   | { kind: "switch"; field: string; shownWhenAbsent: boolean }
   /**
@@ -188,7 +188,7 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     id: "showAccountBalance",
     group: "account",
     label: "Show open balance on invoices",
-    help: "Adds the customer's other unpaid invoices and open balance under Balance Due, on the invoice page, the PDF and the email. Appears only when another invoice is unpaid. Not on walk-in or counter sales paid at the till, or on reminders. With Balance Due off, shows just the open balance.",
+    help: "Adds the customer's other unpaid invoices and open balance under Balance Due, on the invoice page, the PDF and the email. Appears only when another invoice is unpaid. Not on walk-in or counter sales paid at the till, or on reminders. With Balance Due off, shows just the open balance. A customer with credit also sees Credit available and Balance after credit.",
     control: { kind: "switch", field: "showAccountBalance", shownWhenAbsent: false },
   },
   {
@@ -288,7 +288,7 @@ export interface InvoiceSettingsDto {
   hideAmountPaid?: boolean;
   /** true = no Balance Due line on printed invoices. Absent/false = shown. */
   hideBalanceDue?: boolean;
-  /** SA-1197: true = an account customer's invoices print the open balance block. Absent/false = off. */
+  /** SA-1197: true = an account customer's invoices print the open balance block. IF-4a: absent = on; only false turns it off. */
   showAccountBalance?: boolean;
   /** IF-4b: `account` = the open balance block prints the statement's own figures, credit available and balance after credit included. Absent = `owed` (today). */
   accountBalanceMode?: "owed" | "account";

@@ -99,6 +99,53 @@ describe("InvoiceLineAids", () => {
     }
   });
 
+  it("W-1887: with the Avg. cost column off (below 2xl) the same figure shows as a quiet line, 2xl-hidden", () => {
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+        avgCost={{ value: 4.5 }}
+      />,
+    );
+    const line = screen.getByTestId("avg-cost-line");
+    expect(line).toHaveTextContent("Avg. cost $4.50");
+    expect(line.className).toContain("2xl:hidden");
+    expect(line.className).toContain("md:block");
+  });
+
+  it.each([
+    ["no customer yet", { customer: null, locked: false }],
+    ["a locked line", { customer: CUSTOMER, locked: true }],
+  ])("W-1887: the Avg. cost line still shows with %s", (_n, c) => {
+    renderWithProviders(
+      <InvoiceLineAids
+        {...c}
+        item={CASE_LINE}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+        avgCost={{ value: 4.5 }}
+      />,
+    );
+    expect(screen.getByTestId("avg-cost-line")).toHaveTextContent("Avg. cost $4.50");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("W-1887: no Avg. cost line unless the toggle is on", () => {
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+      />,
+    );
+    expect(screen.queryByTestId("avg-cost-line")).not.toBeInTheDocument();
+  });
+
   it("otherwise shows the button and the chips with the line's hints", () => {
     renderWithProviders(
       <InvoiceLineAids
@@ -109,8 +156,12 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.getByRole("button", { name: "Price history" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /^Use last price \$18\.75 from/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Price history/ })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Price history: Last $18.75, Sep 26" }),
+    ).toBeVisible();
+    // PR-9: the older chips left the line; the popover lists them
+    expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
   });
 
   it("a piece row is not offered to a boxed line", () => {
@@ -137,10 +188,15 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
+    // never offered as a price: no "Last $2.00" chip text, no direct use
+    expect(screen.queryByText(/\$2\.00/)).not.toBeInTheDocument();
+    // but the customer HAS past sales: no "No past sales" claim, and the history stays one tap away
+    expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Price history/ })).toBeEnabled();
   });
 
-  it("Rev05-4: every chip carries its unit basis and its date", () => {
+  it("Rev05-4: the chip carries its price and its date, and the popover row names the unit", async () => {
+    const user = userEvent.setup();
     renderWithProviders(
       <InvoiceLineAids
         customer={CUSTOMER}
@@ -150,13 +206,16 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    const chip = screen.getByRole("button", { name: /^Use last price \$18\.75 from/ });
+    const chip = screen.getByRole("button", { name: /^Price history: Last \$18\.75/ });
     expect(chip.textContent).toMatch(/\$18\.75/);
-    expect(chip.textContent).toMatch(/case/i);
     expect(chip.textContent).toMatch(/Sep 26/);
+    await user.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "Price history" });
+    await within(dialog).findByText("INV-1");
+    expect(dialog.textContent).toMatch(/case/i);
   });
 
-  it("a tap hands the key and the price to onUsePrice and nothing else", async () => {
+  it("a tap on the chip hands nothing over; Use this price (chip, then Use: 2 taps) hands the key and the price", async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <InvoiceLineAids
@@ -168,7 +227,11 @@ describe("InvoiceLineAids", () => {
       />,
     );
     expect(onUse).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: /^Use last price \$18\.75 from/ }));
+    await user.click(screen.getByRole("button", { name: /^Price history: Last \$18\.75/ }));
+    expect(onUse).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", { name: "Price history" });
+    await within(dialog).findByText("INV-1");
+    await user.click(within(dialog).getByRole("button", { name: /Use this price/ }));
     expect(onUse).toHaveBeenCalledTimes(1);
     expect(onUse).toHaveBeenCalledWith("k1", 18.75);
   });
@@ -183,7 +246,7 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.getByText("No previous sales to this customer")).toBeVisible();
+    expect(screen.getByText("No past sales")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
   });
 
@@ -202,7 +265,7 @@ describe("InvoiceLineAids", () => {
           onUsePrice={onUse}
         />,
       );
-      expect(screen.queryByText("No previous sales to this customer")).not.toBeInTheDocument();
+      expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -222,7 +285,7 @@ describe("InvoiceLineAids", () => {
       </div>,
     );
     // the button sits directly in the cell: no wrapper element around it
-    expect(screen.getByRole("button", { name: "Price history" }).parentElement).toBe(
+    expect(screen.getByRole("button", { name: /^Price history/ }).parentElement).toBe(
       screen.getByTestId("cell"),
     );
     const input = screen.getByLabelText("Unit price");
@@ -235,7 +298,7 @@ describe("InvoiceLineAids", () => {
     await waitFor(() => expect(input).toHaveFocus());
   });
 
-  it("N9: loading says 'Checking past prices…' and a failed read says 'Couldn't load past prices.' with Try again, never 'No previous sales'", async () => {
+  it("N9: loading says 'Checking prices…' and a failed read says 'Couldn't load · Try again' in the chip slot, never 'No past sales'", async () => {
     const user = userEvent.setup();
     const refetch = jest.fn();
     const loading = renderWithProviders(
@@ -247,8 +310,9 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.getByText("Checking past prices…")).toBeVisible();
-    expect(screen.queryByText(/No previous sales/)).not.toBeInTheDocument();
+    expect(screen.getByText("Checking prices…")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Price history/ })).toBeDisabled();
+    expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
     loading.unmount();
     renderWithProviders(
       <InvoiceLineAids
@@ -265,10 +329,9 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.getByText("Couldn't load past prices.")).toBeVisible();
-    expect(screen.queryByText("Checking past prices…")).not.toBeInTheDocument();
-    expect(screen.queryByText(/No previous sales/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.queryByText("Checking prices…")).not.toBeInTheDocument();
+    expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Couldn't load · Try again" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
@@ -283,7 +346,7 @@ describe("InvoiceLineAids", () => {
     expect(formatLastDay("2026-13-40", now)).toBeNull();
   });
 
-  it("the source line names the day and the pack, shows the struck tier price, and 'Back to' hands the tier price over", async () => {
+  it("started: the chip names the day, no struck tier price, and 'Back to' hands the tier price over", async () => {
     const user = userEvent.setup();
     const onBack = jest.fn();
     renderWithProviders(
@@ -297,14 +360,16 @@ describe("InvoiceLineAids", () => {
         onBackToTier={onBack}
       />,
     );
+    expect(
+      screen.getByRole("button", { name: /^Price history: Last price, Sep 26/ }),
+    ).toBeVisible();
     const line = screen.getByTestId("price-source");
-    expect(line.textContent).toMatch(/Last price · Sep 26 · per case/);
-    expect(within(line).getByText("$22.50", { selector: "s" })).toBeVisible();
+    expect(line.querySelector("s")).toBeNull();
     await user.click(within(line).getByRole("button", { name: "Back to $22.50" }));
     expect(onBack).toHaveBeenCalledWith("k1", 22.5);
   });
 
-  it("V5: the newest chip is labelled 'Last: $18.75 / case · Sep 26' and wraps inside its own cell", () => {
+  it("V5: the chip reads 'Last $18.75 · Sep 26' at 14px and nothing around it clips or truncates it", () => {
     renderWithProviders(
       <InvoiceLineAids
         customer={CUSTOMER}
@@ -314,16 +379,16 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    const chip = screen.getByRole("button", { name: /^Use last price \$18\.75 from/ });
-    expect(chip.textContent).toBe("Last: $18.75 / case · Sep 26");
-    // row 4: the chip wraps inside its own cell (the date kept whole) and never runs under the next column
+    const chip = screen.getByRole("button", { name: /^Price history: Last \$18\.75/ });
+    expect(chip.textContent).toBe("Last $18.75 · Sep 26");
+    expect(chip.querySelector("span.text-sm")).not.toBeNull();
+    // the chip wraps inside its own cell and never runs under the next column
     expect(chip).not.toHaveClass("whitespace-nowrap");
     expect(chip).toHaveClass("max-w-full");
-    expect(within(chip).getByText("· Sep 26")).toHaveClass("whitespace-nowrap");
-    const group = chip.parentElement!;
-    expect(group).toHaveClass("flex-wrap", "max-w-full");
+    // the date is kept whole
+    expect(within(chip).getByText("Sep 26")).toHaveClass("whitespace-nowrap");
     for (let el: HTMLElement | null = chip; el && el !== document.body; el = el.parentElement) {
-      expect(el.className).not.toMatch(/overflow-hidden|truncate|whitespace-nowrap(?!.*span)/);
+      expect(el.className).not.toMatch(/overflow-hidden|truncate|whitespace-nowrap/);
     }
   });
 
@@ -339,7 +404,7 @@ describe("InvoiceLineAids", () => {
         excludeInvoiceId="inv-9"
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Price history" }));
+    await user.click(screen.getByRole("button", { name: /^Price history/ }));
     await screen.findByRole("dialog", { name: "Price history" });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     const historyCalls = mockGet.mock.calls.filter(([u]) => /price-history/.test(String(u)));
@@ -358,7 +423,7 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Price history" }));
+    await user.click(screen.getByRole("button", { name: /^Price history/ }));
     await screen.findByRole("dialog", { name: "Price history" });
     for (const [, cfg] of mockGet.mock.calls) {
       expect((cfg as { params?: Record<string, string> })?.params).not.toHaveProperty(
@@ -399,13 +464,11 @@ describe("InvoiceLineAids", () => {
           locked={false}
           summary={ready(summary)}
           onUsePrice={onUse}
-          started={{ lastDay: `${year}-09-27`, tierPrice: 22.5, packWord: "case" }}
         />,
         { queryClient },
       );
-      const chip = await screen.findByRole("button", { name: /^Use last price/ });
+      const chip = await screen.findByRole("button", { name: /^Price history: Last \$18\.75/ });
       expect(chip.textContent).toMatch(/Sep 27$/);
-      expect(screen.getByTestId("price-source").textContent).toMatch(/Sep 27/);
     } finally {
       spy.mockRestore();
     }
@@ -448,20 +511,18 @@ describe("InvoiceLineAids", () => {
             locked={false}
             summary={ready(summary)}
             onUsePrice={onUse}
-            started={{ lastDay: `${year}-12-08`, tierPrice: 22.5, packWord: "case" }}
           />,
           { queryClient },
         );
-        const chip = await screen.findByRole("button", { name: /^Use last price/ });
+        const chip = await screen.findByRole("button", { name: /^Price history: Last \$18\.75/ });
         expect(chip.textContent).toMatch(/Dec 8$/);
-        expect(screen.getByTestId("price-source").textContent).toMatch(/Dec 8/);
       } finally {
         spy.mockRestore();
       }
     },
   );
 
-  it("the chip and the source line name the same day for one sale, in the business's zone", async () => {
+  it("the chip names the same day unstarted and started, for one sale, in the business's zone", async () => {
     // a business zone whose day for this instant is NOT the browser's day, whatever zone the browser is in
     const sale = new Date(`${new Date().getFullYear()}-12-08T03:00:00.000Z`);
     const local = (d: Date) =>
@@ -488,6 +549,23 @@ describe("InvoiceLineAids", () => {
         high: 18.75,
       } as PriceSummaryResponse[string],
     };
+    const { unmount } = renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(summary)}
+        onUsePrice={onUse}
+      />,
+      { queryClient },
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Price history: Last \$18\.75/ }).textContent,
+      ).toMatch(new RegExp(`${label}$`)),
+    );
+    // started from that sale: the chip reads the server's own day, the same one
+    unmount();
     renderWithProviders(
       <InvoiceLineAids
         customer={CUSTOMER}
@@ -499,11 +577,8 @@ describe("InvoiceLineAids", () => {
       />,
       { queryClient },
     );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Use last price/ }).textContent).toMatch(
-        new RegExp(`${label}$`),
-      ),
+    expect(screen.getByRole("button", { name: /^Price history: Last price/ }).textContent).toBe(
+      `Last price · ${label}`,
     );
-    expect(screen.getByTestId("price-source").textContent).toContain(`Last price · ${label} ·`);
   });
 });

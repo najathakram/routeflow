@@ -1926,3 +1926,41 @@ describe("pc-6 LOW/NITs on R-1614", () => {
     expect(forInvoice().value).toBe("");
   });
 });
+
+describe("W-1722 PR B: an opening amount, reason and one idempotency key", () => {
+  const amountInput = () => screen.getByPlaceholderText("0.00") as HTMLInputElement;
+  const whyBox = () => screen.getByPlaceholderText("Reason for credit…") as HTMLTextAreaElement;
+
+  it("with no opening props it still starts on Products with an empty amount (unchanged)", () => {
+    renderForm();
+    expect(mode("Products", true)).toBeTruthy();
+    fireEvent.click(mode("Just an amount"));
+    expect(amountInput().value).toBe("");
+    expect(whyBox().value).toBe("");
+  });
+
+  it("an opening amount lands on Just an amount holding the server's figure untouched, both editable", () => {
+    renderForm({ initialAmount: 12.345, initialReason: "Cut: Acme widget x2" });
+    expect(mode("Just an amount", true)).toBeTruthy();
+    expect(amountInput().value).toBe("12.345");
+    expect(whyBox().value).toBe("Cut: Acme widget x2");
+    fireEvent.change(amountInput(), { target: { value: "5" } });
+    expect(amountInput().value).toBe("5");
+  });
+
+  it("the idempotency key rides on the create call, and its absence adds nothing", () => {
+    renderForm({ initialAmount: 12.345, initialReason: "Why", idempotencyKey: "key-1" });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Give credit" }));
+    expect(mockCnMutate.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ amount: 12.345, idempotencyKey: "key-1" }),
+    );
+  });
+
+  it("without a key the create call carries no idempotencyKey field", () => {
+    renderForm({ initialAmount: 3, initialReason: "Why" });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Give credit" }));
+    expect(mockCnMutate.mock.calls[0][0]).not.toHaveProperty("idempotencyKey", expect.anything());
+  });
+});

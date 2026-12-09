@@ -153,7 +153,12 @@ async function typeInto(user: ReturnType<typeof userEvent.setup>, el: HTMLElemen
   await user.clear(el);
   await user.type(el, v);
 }
-const rowTotal = (n: number) => screen.getByText(`= ${fmt(n)}`);
+// W-1870 r2: the line total is the Amount cell (it was the "= $x" strip).
+const rowTotal = (n: number) => {
+  const el = screen.getAllByTestId("line-total-amount").find((e) => e.textContent === fmt(n));
+  if (!el) throw new Error(`no Amount cell reads ${fmt(n)}`);
+  return el;
+};
 const saveDraft = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole("button", { name: /save as draft/i }));
 };
@@ -329,8 +334,8 @@ describe("U: the picker", () => {
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
     await typeInto(user, screen.getByLabelText("Unit price"), "22.50");
-    await user.click(screen.getByRole("button", { name: /show avg\. cost/i }));
-    await user.click(screen.getByRole("button", { name: /hide avg\. cost/i }));
+    await user.click(screen.getByRole("button", { name: /^show cost$/i }));
+    await user.click(screen.getByRole("button", { name: /^hide cost$/i }));
     expect(screen.getByLabelText("Unit price")).toHaveValue("22.50");
     await saveDraft(user);
     expect(posted()[0]).toMatchObject({ unitPrice: 22.5, unitLabel: "Case" });

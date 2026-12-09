@@ -78,12 +78,13 @@ describe("ProductHeaderControls (VU-2)", () => {
     expect(a.reactivateFlow.start).not.toHaveBeenCalled();
   });
 
-  it("Delete is an OPERATOR control in the lighter danger-outline style", () => {
+  it("OB-10: Delete is an OPERATOR control, a red item in the menu and never a button", async () => {
     setup();
-    const del = screen.getByRole("button", { name: "Delete" });
-    expect(del.className).toContain("border-danger/40");
-    expect(del.className).toContain("text-danger");
-    expect(del.className).not.toContain("bg-danger ");
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    const { menu } = await openMenu(userEvent.setup());
+    expect(within(menu).getByRole("menuitem", { name: "Delete" }).className).toContain(
+      "text-danger",
+    );
   });
 
   it.each(["DRIVER", "CUSTOMER", "STAFF"])("Delete and Make variant of… are absent for %s", (r) => {
@@ -95,30 +96,29 @@ describe("ProductHeaderControls (VU-2)", () => {
 
   it.each(["OPERATOR", "TENANT_ADMIN"])(
     "owner ruling 2026-10-14: %s gets Delete and Make variant of…",
-    (r) => {
+    async (r) => {
       role = r;
       setup();
-      expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Make variant of…" })).toBeEnabled();
+      const { menu } = await openMenu(userEvent.setup());
+      expect(within(menu).getByRole("menuitem", { name: "Delete" })).toBeEnabled();
     },
   );
 
-  it("Delete asks the page to open its DeleteProductConfirm (no second dialog here)", () => {
+  it("Delete asks the page to open its DeleteProductConfirm (no second dialog here)", async () => {
+    const user = userEvent.setup();
     const { onRequestDelete } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(onRequestDelete).toHaveBeenCalledTimes(1);
+    const { menu } = await openMenu(user);
+    await user.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+    await waitFor(() => expect(onRequestDelete).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("P-14: secondary actions are ghost; Delete sits apart behind a divider wrapper from sm up", () => {
+  it("P-14: secondary actions are ghost", () => {
     setup();
     const deactivate = screen.getByRole("button", { name: "Deactivate" });
     expect(deactivate.className).not.toMatch(/border-line-strong/); // not the secondary look
     expect(deactivate.className).toMatch(/text-ink-500/); // ghost
-    const del = screen.getByRole("button", { name: "Delete" });
-    const wrap = del.parentElement as HTMLElement;
-    expect(wrap.className).toMatch(/sm:border-l/);
-    expect(wrap.className).toMatch(/sm:ml-2/);
   });
 });
 
@@ -131,14 +131,14 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("K11-22: header actions in one More menu below sm", () => {
-  it("the trigger is an icon-only 44px target named More actions, shown below sm only", () => {
+  it("the trigger is an icon-only 44px target named More actions, shown at every width (OB-10)", () => {
     setup({ tobaccoAddon: true });
     const trigger = screen.getByRole("button", { name: "More actions" });
     expect(trigger.textContent?.trim()).toBe("");
     expect(trigger.className).toMatch(/min-h-\[44px\]/);
     expect(trigger.className).toMatch(/min-w-\[44px\]/);
     expect(trigger.className).not.toMatch(/\bborder\b/);
-    expect((trigger.parentElement as HTMLElement).className).toMatch(/sm:hidden/);
+    expect((trigger.parentElement as HTMLElement).className).not.toMatch(/sm:hidden/);
   });
 
   it("every button action is hidden below sm (CSS, not a JS width hook) and still there from sm up", () => {
@@ -146,9 +146,6 @@ describe("K11-22: header actions in one More menu below sm", () => {
     for (const name of ["Make variant of…", "Deactivate", "Mark as tobacco"]) {
       expect(screen.getByRole("button", { name }).className).toMatch(/max-sm:hidden/);
     }
-    const wrap = screen.getByRole("button", { name: "Delete" }).parentElement as HTMLElement;
-    expect(wrap.className).toMatch(/max-sm:hidden/);
-    expect(wrap.className).not.toMatch(/max-sm:basis-full/);
   });
 
   it("the menu lists the same actions in today's order, Delete last behind a separator", async () => {
@@ -164,12 +161,14 @@ describe("K11-22: header actions in one More menu below sm", () => {
     expect(del.className).toMatch(/text-danger/);
   });
 
-  it("parity: every action exists twice, once as a button (sm up) and once as a menu item", async () => {
+  it("parity: every action but Delete exists twice, once as a button (sm up) and once as a menu item; Delete only in the menu", async () => {
     const user = userEvent.setup();
     setup({ tobaccoAddon: true });
     const names = ["Make variant of…", "Deactivate", "Mark as tobacco", "Delete"];
     // an open menu hides the page behind it from the accessibility tree, so count the buttons first
-    for (const name of names) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    for (const name of names.filter((n) => n !== "Delete"))
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     const { menu } = await openMenu(user);
     for (const name of names) {
       expect(within(menu).getByRole("menuitem", { name })).toBeInTheDocument();
@@ -304,14 +303,5 @@ describe("K11-22: focus returns after the delete confirm", () => {
     // the confirm is open; Radix's Dialog returns focus only to a Dialog.Trigger (none here), so focus is lost
     await user.click(await screen.findByRole("button", { name: "Fake cancel", hidden: true }));
     await waitFor(() => expect(document.activeElement).toBe(trigger));
-  });
-
-  it("Delete from the button (sm and up), then Cancel: focus is back on the Delete button", async () => {
-    const user = userEvent.setup();
-    render(<Host />);
-    const del = screen.getByRole("button", { name: "Delete" });
-    await user.click(del);
-    await user.click(screen.getByRole("button", { name: "Fake cancel" }));
-    await waitFor(() => expect(document.activeElement).toBe(del));
   });
 });

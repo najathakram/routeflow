@@ -24,7 +24,7 @@ export type CatalogProduct = {
 };
 
 const inputCls =
-  "w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500";
+  "w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-surface-raised disabled:text-navy/70";
 /** A numeric input never shrinks below a readable width, whatever its cell does. */
 const NUM_MIN = "min-w-[3.5rem]";
 /** Stacked (< md) layout: a small visible caption above each control; md+ has a header row instead. */
@@ -53,6 +53,7 @@ export function PurchaseOrderLinesTable({
   setLines,
   products,
   received,
+  frozen,
   fallbackName,
   stock,
 }: {
@@ -61,6 +62,8 @@ export function PurchaseOrderLinesTable({
   products: CatalogProduct[];
   /** The order is PARTIAL/RECEIVED — lines that have arrived are protected. */
   received: boolean;
+  /** A supplier bill locks every line (the server refuses any change): all controls disabled. */
+  frozen?: boolean;
   /** A line's product may be missing from the catalog list (archived) — name it from the order. */
   fallbackName: (line: EditLine) => string;
   /** W-1478: the stock read for these lines (the modal owns the hook, so this table stays pure). */
@@ -87,13 +90,13 @@ export function PurchaseOrderLinesTable({
   );
 
   return (
-    <div>
+    <fieldset disabled={frozen} className="m-0 min-w-0 border-0 p-0">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-semibold text-navy">Line Items</span>
         <button
           type="button"
           onClick={() => setLines((l) => [...l, emptyEditLine()])}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-brand-600 hover:bg-brand-50"
+          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-brand-600 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Plus className="h-3 w-3" /> Add Row
         </button>
@@ -251,8 +254,8 @@ export function PurchaseOrderLinesTable({
                     per {isBoxed ? UW.pack.lower : UW.base.lower}
                   </p>
                 </div>
-                <div className="flex items-center justify-between gap-2 md:contents">
-                  <div role="cell" className="min-w-0 md:text-right md:text-navy/70">
+                <div className="flex flex-wrap items-center justify-between gap-2 md:contents">
+                  <div role="cell" className="min-w-0 break-words md:text-right md:text-navy/70">
                     <span aria-hidden="true" className={INLINE_LABEL}>
                       Subtotal
                     </span>
@@ -283,6 +286,6 @@ export function PurchaseOrderLinesTable({
           <span className="text-sm font-semibold text-navy">{formatMoney(total)}</span>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }

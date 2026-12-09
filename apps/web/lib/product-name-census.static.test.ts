@@ -19,8 +19,10 @@ const CENSUS: Record<string, { allowedBare: Record<string, number> }> = {
   // table row, the adjust picker row and its selected value, the search suggestion (title + text). `s.name` also appears
   // once for a supplier row. The panels fed by their own read use `fullName(...)`.
   "app/(dashboard)/inventory/page.tsx": {
-    allowedBare: { "item.name": 1, "p.name": 1, "s.name": 3, "selectedProduct.name": 1 },
+    allowedBare: { "p.name": 1, "s.name": 3, "selectedProduct.name": 1 },
   },
+  // OB-11: the stock table joins at zero; every product name it prints goes through the rule.
+  "app/(dashboard)/inventory/_components/StockTable.tsx": { allowedBare: {} },
   "app/(dashboard)/inventory/movements/page.tsx": { allowedBare: { "m.supplier.name": 1 } },
   "app/(dashboard)/inventory/stock-counts/[id]/page.tsx": { allowedBare: {} },
 };

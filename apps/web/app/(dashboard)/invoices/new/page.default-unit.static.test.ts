@@ -8,14 +8,17 @@ import { join } from "path";
  * default-unit logic of its own (Create Order is the reference: CreateOrderModal.default-unit.static.test.ts).
  */
 const src = readFileSync(join(__dirname, "page.tsx"), "utf8");
+// W-1870 PR-10: the per-line picker lives in LineUnitControl (moved out of page.tsx, SA-065).
+const pickerSrc = readFileSync(join(__dirname, "_components/LineUnitControl.tsx"), "utf8");
 
 describe("/invoices/new default selling unit wiring (VU-4a)", () => {
   it("reuses the one picker and the one resolver hook", () => {
-    expect(src).toMatch(
+    expect(pickerSrc).toMatch(
       /import \{[^}]*OrderLineUnitPicker[^}]*\} from "@\/components\/OrderLineUnitPicker"/,
     );
+    expect(src).toMatch(/<LineUnitControl/);
     expect(src).toMatch(/useDefaultUnitResolver\(/);
-    expect(src).toMatch(/<OrderLineUnitPicker/);
+    expect(pickerSrc).toMatch(/<OrderLineUnitPicker/);
   });
 
   it("builds no second picker and re-derives no default-unit rule locally", () => {

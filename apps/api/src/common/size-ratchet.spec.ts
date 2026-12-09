@@ -1,5 +1,5 @@
 /**
- * Size ratchet — 22 of the largest source files may not grow past baseline + a small headroom.
+ * Size ratchet — 23 of the largest source files may not grow past baseline + a small headroom.
  * P10: every apps/web source file of 2,500+ lines must be one of them (the giant-finder test below).
  *
  * Source: local-assets/handoff/2026-09-19/repo-hygiene-audit.md §3 (the busiest AND biggest files —
@@ -54,13 +54,14 @@ const BASELINE: Record<string, number> = {
   "apps/web/app/(dashboard)/products/[id]/page.tsx": 2869,
   "apps/mobile/app/(operator)/(tabs)/orders/[id]/edit-items.tsx": 1405, // #2340 prefactor (re-derived after #2444 moved StepperRow to components/EditItemsStepperRow): DraftItemCard, PriceOverrideModal, the unlisted card+modal, CreateCreditNoteModal, ProductPicker and the StyleSheet moved verbatim to components/edit-items/*; marginFloorPrice -> lib/margin-floor-price.ts (master was 3205 after #2444). Measured, not rounded.
   "apps/mobile/components/NewOrderScreen.tsx": 2560, // #2339: styles, CartModal (+ its sections, UnlistedCartRow), LinePriceModal, UnlistedItemModal, CreateCreditNoteSheet, CustomerPickerView and the shared types -> components/new-order/ (was 4056; measured 2560 on 8fa135c2 + this change); SA-085: lineUnitFor + the total/totalItems memo -> lib/cart-order-total.ts (executable pin for the order-total fix) (was 4078)
-  "apps/web/app/(dashboard)/inventory/page.tsx": 2152, // P10: lowered to measured (was 3303; master 2a0af0f319)
+  "apps/web/app/(dashboard)/inventory/page.tsx": 1765, // OB-5: StockTable + its StockItem/VariantInfo types -> inventory/_components/StockTable.tsx (was 2152; measured 2155 on master bdeeb63970); P10: lowered to measured (was 3303; master 2a0af0f319)
   "apps/web/components/ScanInvoiceModal.tsx": 3134,
   // P10: every apps/web source file of 2,500+ lines, measured on master 2a0af0f319 (wc -l).
   "apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx": 3543, // W-1870 PR-2: the one start rule moved to @routeflow/pricing (was 3549; measured 3543)
-  "apps/web/app/(dashboard)/invoices/new/page.tsx": 3047, // W-1870 PR-3 commit 3: the start, the stock note, the cost eye, the tier verdict and the created-product reset (3024 after commit 1; measured 3047). Commit 1: the price-history mount and the margin hint -> invoices/_components/InvoiceLineAids.tsx, after PR-0 moved the pickers out (was 3314; measured 3024). I-214: baseline = head-measured count (commit 1 moved LevelCount out, 3302; the history cell adds 12)  // I-214 commit 1: LevelCount -> invoices/new/_components/LevelCount.tsx (was 3343 measured on master 0ecc005dd0; baseline 3338)
-  "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3199, // W-1761 follow-up: WhatsNextBanner -> [id]/_components/WhatsNextBanner.tsx (was 3319; measured 3199)
+  "apps/web/app/(dashboard)/invoices/new/page.tsx": 2933, // W-1870 PR-10 (SA-065): ExistingOrderInvoiceFlow -> new/_components/ExistingOrderInvoiceFlow.tsx plus the imports only it used (was 3071 on the PR-9 head; measured 2946), then LineUnitControl -> new/_components/LineUnitControl.tsx (measured 2933 at the final head, dead imports dropped; baseline = the true measured count, never padded); W-1870 PR-3 commit 3: the start, the stock note, the cost eye, the tier verdict and the created-product reset (3024 after commit 1; measured 3047). Commit 1: the price-history mount and the margin hint -> invoices/_components/InvoiceLineAids.tsx, after PR-0 moved the pickers out (was 3314; measured 3024). I-214: baseline = head-measured count (commit 1 moved LevelCount out, 3302; the history cell adds 12)  // I-214 commit 1: LevelCount -> invoices/new/_components/LevelCount.tsx (was 3343 measured on master 0ecc005dd0; baseline 3338)
+  "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3146, // W-1870 saved feel: Edit -> [id]/_components/BarEditLink.tsx (page was 3177 at its cap on master 11427bc, measures 3171 here; baseline = measured 3171 - 25 headroom = 3146, below master 3152, never raised); W-1870 PR-5: Print/PDF share one BarButton; the local DropdownMenu (shared Radix menu instead), the banner and payments-card Record payment buttons, and the three Edit variants -> one (was 3198 measured on master + #5227; baseline = measured 3152); W-1761 follow-up: WhatsNextBanner -> [id]/_components/WhatsNextBanner.tsx (was 3319; measured 3199)
   "apps/web/app/(dashboard)/settings/page.tsx": 3148,
+  "apps/web/app/(dashboard)/dashboard/page.tsx": 315, // W-1497 B1: the sections became widgets under dashboard/_widgets (was 914 on master 6c8ec041ea; measured 315)
   "apps/web/app/(dashboard)/orders/_components/CounterSaleScreen.tsx": 2618,
   "apps/web/app/(dashboard)/vendor-bills/page.tsx": 2611,
   "apps/web/app/(dashboard)/finance/reports/page.tsx": 2582,
@@ -99,12 +100,12 @@ function untrackedWebGiants(baseline: Record<string, number>): string[] {
     .sort();
 }
 
-describe("size ratchet — the 22 tracked largest source files never grow past baseline + headroom", () => {
-  // 22 = 15 rows plus P10's seven web giants (the 15th API row, import.service.ts, joined with B1562 PR-1). Before that, 14 not 15: the 15th row was the front
+describe("size ratchet — the 23 tracked largest source files never grow past baseline + headroom", () => {
+  // 23 = the dashboard page row (W-1497 B1) plus 22 = 15 rows plus P10's seven web giants (the 15th API row, import.service.ts, joined with B1562 PR-1). Before that, 14 not 15: the 15th row was the front
   // door's marketing stylesheet (9941 lines), deleted with the rest of the retired front-door CSS
   // (wave 1b). A ratchet row leaves only when its file does.
-  it("tracks exactly 22 files", () => {
-    expect(Object.keys(BASELINE)).toHaveLength(22);
+  it("tracks exactly 23 files", () => {
+    expect(Object.keys(BASELINE)).toHaveLength(23);
   });
 
   it(`P10: every apps/web source file of ${WEB_GIANT_LINES}+ lines has a ratchet row`, () => {

@@ -170,7 +170,7 @@ function DonutChart({ data }: { data: Array<{ name: string; amount: number }> })
 
 export default function FinanceDashboardPage() {
   const { setTitle } = usePageTitle();
-  // Keep the header title in sync with the visible <h1> ("Finance overview").
+  // Keep the header title in sync with the visible page heading ("Finance overview").
   React.useEffect(() => {
     setTitle("Finance overview");
   }, [setTitle]);

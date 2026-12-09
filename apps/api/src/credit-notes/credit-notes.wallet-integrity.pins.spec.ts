@@ -345,7 +345,7 @@ describe("CreditNotesService — create() unaffected for a live SENT source invo
       items: [],
       status: "SENT",
     });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+    prisma.creditNote.findMany.mockResolvedValue([]);
 
     await service.create({ customerId: "c1", invoiceId: "inv-sent-live", amount: 30 });
 
@@ -368,7 +368,7 @@ describe("CreditNotesService — create() unaffected for a live SENT source invo
       items: [],
       status: "SENT",
     });
-    prisma.creditNote.aggregate.mockResolvedValueOnce({ _sum: { amount: 80 } }); // 80 already credited
+    prisma.creditNote.findMany.mockResolvedValueOnce([{ amount: 80 }]); // 80 already credited
 
     await expect(
       service.create({ customerId: "c1", invoiceId: "inv-sent-cap", amount: 30 }),
@@ -438,7 +438,7 @@ describe("CreditNotesService — create() unaffected for a DRAFT source invoice 
       items: [],
       status: "DRAFT",
     });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+    prisma.creditNote.findMany.mockResolvedValue([]);
 
     await service.create({ customerId: "c1", invoiceId: "inv-draft-live", amount: 30 });
 

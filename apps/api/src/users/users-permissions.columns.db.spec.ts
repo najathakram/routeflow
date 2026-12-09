@@ -85,7 +85,7 @@ describeDb("User feature-group columns — real Postgres", () => {
     expect(row.permissionsVersion).toBe(1);
   });
 
-  it("the database enum carries exactly the Prisma enum groups, in order (COUNTER last)", async () => {
+  it("the database enum carries exactly the Prisma enum groups, in order (PAYMENT_SPLIT last)", async () => {
     const rows = await prisma.$queryRaw<Array<{ label: string }>>`
       SELECT e.enumlabel AS label
         FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
@@ -105,7 +105,7 @@ describeDb("User feature-group columns — real Postgres", () => {
 
     const mine = await service.effective({ sub: op.id, tenantId, role: UserRole.OPERATOR });
     expect(mine.version).toBe(2);
-    expect(mine.groups).toEqual(ALL.filter((g) => g !== "REPORTS"));
+    expect(mine.groups).toEqual(ALL.filter((g) => g !== "REPORTS" && g !== "PAYMENT_SPLIT")); // R-559: no grant record
 
     // The same id presented with another tenant's id finds no row: no groups.
     const crossTenant = await service.effective({

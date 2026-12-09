@@ -62,6 +62,13 @@ describe("DraftDock on the till (SA-1066 A-3)", () => {
     expect(screen.queryByRole("button", { name: /Drafts/ })).toBeNull();
   });
 
+  it("PR-10: the word is its own span so a narrow host can show only the count, name unchanged", () => {
+    render(withSlot());
+    const btn = screen.getByRole("button", { name: "Drafts (2)" });
+    expect(btn.querySelector(".dd-word")).toHaveTextContent("Drafts");
+    expect(btn.querySelector(".dd-icon")).not.toBeNull();
+  });
+
   it("puts a closed Drafts (n) button in the slot, a secondary 44px button with no floating dock", () => {
     const { container } = render(withSlot());
     const slot = screen.getByTestId("draft-dock-slot");
@@ -147,11 +154,10 @@ describe("DraftDock on the till (SA-1066 A-3)", () => {
     expect(slot.className).toMatch(/(^|\s)empty:hidden(\s|$)/);
   });
 
-  it("guard: on another route the dock floats as before, even with a slot mounted", () => {
+  it("guard: on another route with no slot mounted the dock floats as before (a mounted slot docks it: DraftDock.edit-slot.test.tsx)", () => {
     mockPathname = "/orders";
-    const { container } = render(withSlot());
+    const { container } = render(dockOnly());
     expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
-    expect(screen.getByTestId("draft-dock-slot")).toBeEmptyDOMElement();
     const wrapper = container.querySelector("div.absolute") as HTMLElement;
     expect(wrapper.className).toMatch(/(^|\s)left-4(\s|$)/);
     expect(wrapper.className).not.toMatch(/md:left-auto|md:right-4/);

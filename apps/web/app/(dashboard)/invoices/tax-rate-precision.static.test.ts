@@ -12,7 +12,7 @@ const settings = fs.readFileSync(path.join(__dirname, "../settings/page.tsx"), "
 
 describe("tax rate precision on the web inputs", () => {
   it("the invoice edit line Tax % input keeps 4 decimals of percent through the pricing converters", () => {
-    const tax = edit.slice(edit.indexOf('<MobileField label="Tax %">'));
+    const tax = edit.slice(edit.indexOf('<MobileField label="Tax %"'));
     const input = tax.slice(0, tax.indexOf("</MobileField>"));
     expect(input).toMatch(/decimals=\{TAX_PERCENT_DECIMALS\}/);
     expect(input).not.toMatch(/decimals=\{4\}/);
