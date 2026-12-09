@@ -2,12 +2,7 @@
   "mappedSha": "03ed73ff887639ab70d1aedd565e743081c0fa42",
   "generatedAt": "2026-12-04T02:53:41.300Z",
   "layout": "split-2026-09-13",
-  "areas": [
-    "api",
-    "web",
-    "mobile",
-    "packages"
-  ],
+  "areas": ["api", "web", "mobile", "packages"],
   "partCounts": {
     "api": 48,
     "web": 40,
@@ -17,11 +12,11 @@
   "fileCount": 1166,
   "notes": "2026-12-05 (master d262279654): landing notes for the code PRs landed 06:00Z to 08:00Z (api, web, mobile w60); mappedSha unchanged (not a window). 2026-12-04 (master 1eedb9e247): landing notes for B1659 PR-C1 (#5022), B1660 PR-1 (#5021), PR-2a (#5024) and PR-10 (#5035), session-tree --at (#5028) and orderLineTest (#5029); mappedSha unchanged (not a window). See CHANGELOG.md. 2026-12-02 (master cac57314bf): merge desk landing note api/landing-2026-12-02-desk.md for #4723 #4754 #4764, root tooling only; mappedSha unchanged.",
   "generated": {
-    "sha": "be21d0df1a",
-    "generatedAt": "2026-12-05T02:17:14.465Z",
-    "files": 3951,
-    "modules": 129,
-    "parts": 129,
-    "needsProse": 32
+    "sha": "5688be1728",
+    "generatedAt": "2026-12-09T23:54:38.720Z",
+    "files": 4163,
+    "modules": 134,
+    "parts": 134,
+    "needsProse": 35
   }
 }
