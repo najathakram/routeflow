@@ -104,6 +104,8 @@ export const Modal = ({
     <Dialog.Close
       className={cn(
         "ml-auto flex-shrink-0 rounded p-1 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500",
+        // a sheet is opened with a finger: its X is a 44 px target
+        placement !== "center" && "flex h-11 w-11 items-center justify-center",
         closeClassName,
       )}
       aria-label="Close"
@@ -147,7 +149,7 @@ export const Modal = ({
             placement === "center" &&
               (anchor === "top" ? "top-[4vh] translate-y-0" : "top-1/2 -translate-y-1/2"),
             scroll && "flex flex-col",
-            scroll && placement !== "bottom" && "max-h-[92vh]",
+            scroll && placement === "center" && "max-h-[92vh]",
             "data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
             // Ease out on the way in (200 ms), ease in on the way out (150 ms); never linear (W-710).
