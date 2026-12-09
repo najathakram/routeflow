@@ -128,7 +128,8 @@ export function EditableGrid({
           intended.current = id;
           setEdgeSaid("");
         },
-        edge: setEdgeSaid,
+        // the same words twice change nothing in the page, so a screen reader would stay silent: alternate a trailing space
+        edge: (m) => setEdgeSaid((p) => (p === m ? `${m} ` : m)),
       }),
     [ids],
   );

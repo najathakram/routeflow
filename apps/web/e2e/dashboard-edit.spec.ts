@@ -56,23 +56,35 @@ test.describe("Dashboard edit mode", () => {
     await page.getByRole("button", { name: "Done" }).click();
   };
 
+  // Both start from a 409. "Use the other one" ends edit mode at once. A Keep mine whose save succeeds does too: the
+  // stub answers the second PUT with the doc it was sent (page cache only; nothing is stored).
   for (const choice of ["Use the other one", "Keep mine"]) {
-    test(`after '${choice}', the next Edit keeps focus on Add widget (no late restore to Done)`, async ({
+    test(`after '${choice}', an immediate Edit keeps focus on Add widget (no late restore to Done)`, async ({
       page,
     }) => {
       let puts = 0;
-      await page.route("**/layouts/dashboard/me", (route) =>
-        route.request().method() === "PUT" && puts++ === 0
-          ? route.fulfill(conflict)
-          : route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
-      );
+      await page.route("**/layouts/dashboard/me", (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        if (puts++ === 0) return route.fulfill(conflict);
+        const sent = route.request().postDataJSON() as { doc: unknown };
+        return route.fulfill({
+          json: {
+            scopeId: "stub",
+            doc: sent.doc,
+            version: 99,
+            updatedAt: new Date().toISOString(),
+            changedBySupportAt: null,
+          },
+        });
+      });
       await hideAndSave(page);
       await page.getByRole("button", { name: choice }).click();
-      await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(page.getByRole("toolbar", { name: "Edit dashboard" })).toHaveCount(0);
-      await page.getByRole("button", { name: "Edit dashboard" }).click();
+      // At once, without waiting for the prompt's exit animation: a late restore would land after this.
+      await page.getByRole("button", { name: "Edit dashboard" }).dispatchEvent("click");
+      await expect(page.getByRole("toolbar", { name: "Edit dashboard" })).toBeVisible();
       let waited = 0;
-      for (const ms of [50, 250, 750, 1500]) {
+      for (const ms of [50, 300, 1000, 2000]) {
         await page.waitForTimeout(ms - waited);
         waited = ms;
         expect(await active(page), `focus at ${ms} ms`).toBe("Add widget");
