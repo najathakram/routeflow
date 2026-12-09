@@ -40,21 +40,25 @@ export function PortalHiddenFilter({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <div className="flex flex-col gap-0.5">
-      <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-navy">
-        <input
-          type="checkbox"
-          data-testid="portal-hidden-filter"
-          aria-describedby="portal-hidden-filter-help"
-          checked={checked}
-          onChange={(e) => onChange(e.target.checked)}
-        />
-        {HIDDEN_FROM_CUSTOMERS_LABEL}
-      </label>
-      <span id="portal-hidden-filter-help" className="text-[11px] leading-tight text-navy/70">
-        {HIDDEN_FROM_CUSTOMERS_HELP}
-      </span>
-    </div>
+    <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-navy">
+      <input
+        type="checkbox"
+        data-testid="portal-hidden-filter"
+        aria-describedby="portal-hidden-filter-help"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      {HIDDEN_FROM_CUSTOMERS_LABEL}
+    </label>
+  );
+}
+
+/** The visible helper for the filter above. Render it under the toolbar row so it never wraps the row. */
+export function PortalHiddenFilterHelp() {
+  return (
+    <p id="portal-hidden-filter-help" className="px-1 text-[11px] leading-tight text-navy/70">
+      {HIDDEN_FROM_CUSTOMERS_HELP}
+    </p>
   );
 }
 

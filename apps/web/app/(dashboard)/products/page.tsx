@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import * as ToggleGroup from "@radix-ui/react-toggle-group";
 import { useBottomBarInset } from "@/hooks/useBottomBarInset";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -77,6 +78,7 @@ import {
   PortalLimitButtons,
   PortalHiddenBadge,
   PortalHiddenFilter,
+  PortalHiddenFilterHelp,
 } from "./_components/PortalVisibilityControls";
 import { portalBadge, portalVisibleFilterParam } from "@/lib/product-portal-visibility-ui";
 import { NewFamilyButton } from "@/components/family/NewFamilyButton";
@@ -103,6 +105,9 @@ import {
   stockFilterParams,
   type ProductStockFilter,
 } from "./_components/product-status";
+
+// Radix treats an empty ToggleGroup value as "nothing chosen", so the Active chip (filter "") carries this key.
+const ACTIVE_CHIP = "ACTIVE";
 
 // U-3a: this list carries no per-product label yet, so it prints the default words.
 const UW = unitWords();
@@ -1455,7 +1460,10 @@ export default function ProductsPage() {
       />
 
       {/* Toolbar — Ledger filter bar */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-surface-border bg-white px-4 py-3 shadow-card">
+      <div
+        data-testid="products-toolbar"
+        className="flex flex-wrap items-center gap-2.5 rounded-lg border border-surface-border bg-white px-4 py-3 shadow-card"
+      >
         {/* Select all checkbox — only shown in selection mode */}
         {selectMode && (
           <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -1491,26 +1499,34 @@ export default function ProductsPage() {
             e.preventDefault();
             first.focus();
           }}
-          className="h-8 w-full max-w-sm flex-1 rounded-lg border border-surface-border bg-white px-3 text-xs text-navy placeholder:text-navy/60 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:min-w-[16rem]"
+          className="h-8 w-full max-w-sm basis-full flex-1 rounded-lg border border-surface-border bg-white px-3 text-xs text-navy placeholder:text-navy/60 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:basis-auto sm:min-w-[16rem]"
         />
 
-        {/* Stock status filter chips */}
-        {STOCK_FILTER_CHIPS.map((o) => (
-          <button
-            key={o.value || "all"}
-            type="button"
-            aria-pressed={stockFilter === o.value}
-            onClick={() => setStockFilter(o.value)}
-            className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
-              stockFilter === o.value
-                ? "border-navy bg-navy text-white"
-                : "border-surface-border bg-white text-navy hover:bg-surface-raised",
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
+        {/* Stock status filter chips: one single-choice group, one Tab stop, arrow keys move between chips
+            (Radix ToggleGroup roving focus). An empty value (click on the active chip) is ignored. */}
+        <ToggleGroup.Root
+          type="single"
+          value={stockFilter || ACTIVE_CHIP}
+          onValueChange={(v) => {
+            if (v) setStockFilter(v === ACTIVE_CHIP ? "" : (v as ProductStockFilter));
+          }}
+          aria-label="Stock status"
+          className="flex flex-wrap items-center gap-2.5"
+        >
+          {STOCK_FILTER_CHIPS.map((o) => (
+            <ToggleGroup.Item
+              key={o.value || ACTIVE_CHIP}
+              value={o.value || ACTIVE_CHIP}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
+                "border-surface-border bg-white text-navy hover:bg-surface-raised",
+                "data-[state=on]:border-navy data-[state=on]:bg-navy data-[state=on]:text-white data-[state=on]:hover:bg-navy",
+              )}
+            >
+              {o.label}
+            </ToggleGroup.Item>
+          ))}
+        </ToggleGroup.Root>
 
         <div className="w-40">
           <Select
@@ -1553,6 +1569,8 @@ export default function ProductsPage() {
           </button>
         </div>
       </div>
+
+      <PortalHiddenFilterHelp />
 
       {/* Row 509 (owner Q5): "Select all N matching" - only under the toolbar, only in select mode. */}
       {selectMode && (

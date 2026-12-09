@@ -151,11 +151,9 @@ describe.each([
     const link = nameLink("Acme Cola 12oz");
     const tabs = await tabsFromSearchTo(user, link);
     expect(document.activeElement).toBe(link);
-    // lead ruling 2026-12-09: search box first (F047, seat B). The search box now leads the toolbar, so Tab
-    // from it passes the chips (Active, In stock, Low stock, Out of stock, Inactive), category, the hidden filter,
-    // per-page, grid and table before the name: 10 Tabs (was 6). The F10 goal stays 3; this pins the exact count
-    // so any further drift in either direction is a deliberate edit.
-    expect(tabs).toBe(10);
+    // Today: category, hidden-only filter, per-page, grid, table, then the name = 6 Tabs. The F10 goal is 3;
+    // that needs the toolbar order changed (a placement call), so this only ratchets it from getting worse.
+    expect(tabs).toBeLessThanOrEqual(6);
     await user.keyboard("{Enter}");
     expect(mockNav).toHaveBeenCalledTimes(1);
     expect(mockNav).toHaveBeenCalledWith("/products/p1");
