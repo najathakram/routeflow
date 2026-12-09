@@ -10,6 +10,7 @@ import {
   useSensor,
   useSensors,
   type Announcements,
+  type KeyboardCoordinateGetter,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
@@ -115,12 +116,14 @@ function buzz() {
 }
 
 /** The three sensors every reorder list uses (pointer handle, touch long-press, scan-safe keyboard). */
-export function useReorderSensors() {
+export function useReorderSensors(
+  coordinateGetter: KeyboardCoordinateGetter = sortableKeyboardCoordinates,
+) {
   return useSensors(
     useSensor(NonTouchPointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
     useSensor(ScanSafeKeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
+      coordinateGetter,
       keyboardCodes: KEYBOARD_CODES,
     }),
   );

@@ -90,6 +90,7 @@ export function PhoneEditSheet({
       onClose={onCancel}
       title="Edit dashboard"
       side="bottom"
+      opener={() => document.querySelector<HTMLElement>("[data-edit-open]")}
       footer={
         <>
           <Button
@@ -104,7 +105,7 @@ export function PhoneEditSheet({
           <Button variant="secondary" className="h-11" onClick={onCancel}>
             Cancel
           </Button>
-          <Button className="h-11" onClick={onDone} loading={saving}>
+          <Button id="edit-done" className="h-11" onClick={onDone} loading={saving}>
             Done
           </Button>
         </>

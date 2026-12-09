@@ -49,6 +49,33 @@ export function EditChrome({
   const [adding, setAdding] = React.useState(false);
   const editRef = React.useRef<HTMLButtonElement>(null);
   const wasEditing = React.useRef(false);
+  // The prompt hands focus to Done. While the save runs Done is disabled and cannot take it, so focus parks on the bar
+  // (never body) and moves to Done once it is enabled. Radix runs the close handler after the exit animation, so it
+  // may fire after the person has already moved on (re-entered edit mode): it only acts while focus is truly free.
+  const doneWanted = React.useRef(false);
+  const wasEditingForDone = React.useRef(false);
+  const focusFree = (inBar: boolean) => {
+    const at = document.activeElement;
+    return (
+      !at ||
+      at === document.body ||
+      !!at.closest('[role="dialog"]') ||
+      (inBar && at.id === "edit-bar")
+    );
+  };
+  const focusDone = () => {
+    const done = document.getElementById("edit-done") as HTMLButtonElement | null;
+    if (done && !done.disabled) done.focus();
+    return document.activeElement === done;
+  };
+  React.useEffect(() => {
+    // entering or leaving edit mode drops any armed wait
+    if (edit.editing !== wasEditingForDone.current) doneWanted.current = false;
+    wasEditingForDone.current = edit.editing;
+    if (!doneWanted.current) return;
+    if (!edit.editing || !focusFree(true)) doneWanted.current = false;
+    else if (focusDone()) doneWanted.current = false;
+  }, [edit.saving, edit.editing]);
   React.useEffect(() => {
     if (wasEditing.current && !edit.editing) editRef.current?.focus();
     wasEditing.current = edit.editing;
@@ -90,6 +117,7 @@ export function EditChrome({
     <div className={editRow}>
       <Button
         ref={editRef}
+        data-edit-open
         size="sm"
         variant="secondary"
         className="max-lg:h-11"
@@ -149,6 +177,19 @@ export function EditChrome({
       />
       <Modal
         open={edit.conflict}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          document.getElementById("edit-keep-mine")?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (!focusFree(false) || focusDone()) return;
+          // Done exists but is disabled (saving): hold focus on the bar until it is back
+          if (document.getElementById("edit-done")) {
+            doneWanted.current = true;
+            document.getElementById("edit-bar")?.focus();
+          }
+        }}
         onClose={edit.dismissConflict}
         title="Your dashboard changed in another window."
         footer={
@@ -156,7 +197,9 @@ export function EditChrome({
             <Button variant="secondary" onClick={edit.useOther}>
               Use the other one
             </Button>
-            <Button onClick={edit.keepMine}>Keep mine</Button>
+            <Button id="edit-keep-mine" onClick={edit.keepMine}>
+              Keep mine
+            </Button>
           </>
         }
       >
