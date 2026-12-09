@@ -126,7 +126,9 @@ describe("W-1870 r2 round 2: the dates grid and the Adjustment dollar sign", () 
     await openOtherCharge();
     const input = within(screen.getByText("Adjustment").parentElement!).getByDisplayValue("0.00");
     const group = input.parentElement!;
-    expect(group.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex", "gap-1"]));
+    expect(group.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["relative", "flex"]), // PR-10: the $ is drawn inside the field
+    );
     expect(within(group).getByText("$")).toBeInTheDocument();
   });
 });

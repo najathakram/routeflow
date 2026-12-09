@@ -1,7 +1,7 @@
 import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import type { PriceSummaryResponse } from "@/lib/api/price-history";
-import { InvoiceLineAids } from "./InvoiceLineAids";
+import { InvoiceLineAids, StruckRegularPrice } from "./InvoiceLineAids";
 
 /** W-1870 PR-10 fix 1: the price chip is one line; a long label ellipsizes and the full text stays in title + name. */
 
@@ -47,5 +47,13 @@ describe("PR-10 one-line chip", () => {
       "title",
       expect.stringMatching(/^Price history: Last \$58\.00, Dec 8/),
     );
+  });
+
+  it("the struck list price is left-aligned like the rest of the aid stack", () => {
+    renderWithProviders(
+      <StruckRegularPrice item={{ unitPrice: 10, regularPrice: 12, isSpecialPrice: true }} />,
+    );
+    const el = screen.getByText("$12.00");
+    expect(el.className).not.toContain("text-right");
   });
 });

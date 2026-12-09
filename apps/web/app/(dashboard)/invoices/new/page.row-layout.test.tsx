@@ -189,6 +189,31 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
   });
 });
 
+describe("W-1870 PR-10 A6 polish (class checks)", () => {
+  it("the delivered-today pair is one row of two at 390, the date field takes the next row", async () => {
+    await lineAfterScan(/new sale/i);
+    const yes = screen.getByRole("button", { name: /yes, delivered today/i });
+    expect(cls(yes.parentElement!)).toContain("max-md:grid-cols-2");
+    const dateWrap = screen.getByText("Delivery date").parentElement!;
+    expect(cls(dateWrap)).toContain("max-md:col-span-2");
+  });
+
+  it("the Line total sits on the card's field grid: a full row, label left and figure right", async () => {
+    await lineAfterScan(/new sale/i);
+    const lt = screen.getByTestId("line-total-mobile");
+    expect(cls(lt)).toEqual(expect.arrayContaining(["max-md:col-span-full", "justify-between"]));
+  });
+
+  it("the Adjustment $ sits inside its field", async () => {
+    await lineAfterScan(/new sale/i);
+    const field = screen.getByPlaceholderText("0.00");
+    expect(cls(field)).toContain("pl-5");
+    const sign = field.parentElement!.querySelector("span[aria-hidden]")!;
+    expect(sign.textContent).toBe("$");
+    expect(cls(sign)).toContain("absolute");
+  });
+});
+
 describe("W-1870 r2 round 2: the Other charge description keeps its room", () => {
   // The card widths the review measured, rebuilt from the old template (description + fixed columns + gaps).
   const CARD = { 1440: 626, 768: 657 } as const;

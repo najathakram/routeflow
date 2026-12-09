@@ -286,9 +286,7 @@ export function StruckRegularPrice({
   if (!item.isSpecialPrice || item.regularPrice === undefined) return null;
   if (isAboveListLine({ unitPrice: item.unitPrice, originalPrice: item.regularPrice })) return null;
   return (
-    <p className="text-xs line-through text-navy/70 mt-0.5 text-right">
-      ${item.regularPrice.toFixed(2)}
-    </p>
+    <p className="text-xs line-through text-navy/70 mt-0.5">${item.regularPrice.toFixed(2)}</p>
   );
 }
 

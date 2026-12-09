@@ -1771,7 +1771,7 @@ export default function NewInvoicePage() {
                       : `Delivered — the order is marked delivered on ${fmtCalendarDate(deliveredOn)} and the invoice is issued now.`}
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap items-end gap-2">
+            <div className="flex shrink-0 flex-wrap items-end gap-2 max-md:grid max-md:w-full max-md:grid-cols-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1810,7 +1810,7 @@ export default function NewInvoicePage() {
               >
                 {!deliveredNow && <Check className="h-4 w-4" />} No, deliver later
               </button>
-              <div>
+              <div className="max-md:col-span-2">
                 <label className="mb-1 block text-[11px] font-medium text-navy/60">
                   Delivery date
                 </label>
@@ -2585,7 +2585,7 @@ export default function NewInvoicePage() {
                     {/* Line total — inside the card below md (the desktop strip below is md-only) */}
                     <div
                       data-testid="line-total-mobile"
-                      className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
+                      className="flex items-center justify-between gap-2 text-sm font-semibold text-navy max-md:col-span-full md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
                       {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
@@ -2644,14 +2644,16 @@ export default function NewInvoicePage() {
                   {/* Adjustment row (may be negative) */}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-navy/70">Adjustment</span>
-                    <span className="flex items-center gap-1">
-                      <span className="text-navy/70">$</span>
+                    <span className="relative flex items-center">
+                      <span aria-hidden className="absolute left-2 text-navy/70">
+                        $
+                      </span>
                       <MoneyInput
                         allowNegative
                         placeholder="0.00"
                         value={adjustment}
                         onChange={(v) => setAdjustment(v ?? 0)}
-                        className="w-28 rounded border border-surface-border bg-white px-2 py-1 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        className="w-28 rounded border border-surface-border bg-white py-1 pl-5 pr-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                       />
                     </span>
                   </div>
