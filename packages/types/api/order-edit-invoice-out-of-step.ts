@@ -11,7 +11,22 @@ export interface InvoiceOutOfStep {
   reason: InvoiceOutOfStepReason;
 }
 
+/**
+ * W-1763: the edit restated an invoice that had already gone out (SENT, PARTIAL, PAID...), so the customer still holds the
+ * earlier figures. Stored totals before and after; nothing is sent from the edit, staff choose to resend.
+ */
+export interface InvoiceRestated {
+  invoiceId: string;
+  invoiceNumber: string | null;
+  fromStatus: string;
+  toStatus: string;
+  totalBefore: number;
+  totalAfter: number;
+}
+
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */
 export interface OrderEditInvoiceOutOfStep {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
+  /** W-1763: present (non-empty) only when the edit changed the total or status of an issued invoice. */
+  invoicesRestated?: InvoiceRestated[] | null;
 }

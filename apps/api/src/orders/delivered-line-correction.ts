@@ -151,6 +151,10 @@ export interface DeliveredLineEdit {
   restateInvoices(tx: any, corrected: Map<string, number> | undefined): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
+  /** W-1763: the rows the restating attempt rebuilt (carrying `restatedFrom`), for the edit response's notice; [] otherwise. */
+  restatedRows(): any[];
+  /** The post-commit routing's view of this attempt's in-tx restatement: `restatedInTx` with `restatedRows`. */
+  restatement(): { restatedInTx: boolean; restatedRows: any[] };
   /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
@@ -237,6 +241,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     });
   let hasCorrectEntry = false;
   let restated = false;
+  let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
@@ -262,6 +267,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return modes;
     },
     restatedInTx: () => restated || restatedByEdit,
+    restatedRows: () => restatedRows,
+    restatement: () => ({ restatedInTx: restated || restatedByEdit, restatedRows }),
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
@@ -283,6 +290,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       };
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
+      restatedRows = [];
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
       const led = !!i.sale || (await invoiceLedOf(lockedModes)); // a sale correction always restates its invoice
       if ((!corrected || corrected.size === 0) && !led) return;
@@ -331,6 +339,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) throw needReview(); // an unclean partition: the invoice cannot be restated
       restated = true;
+      restatedRows = rebuilt;
       await dryRunStop(tx);
     },
     flushAfterCommit() {
