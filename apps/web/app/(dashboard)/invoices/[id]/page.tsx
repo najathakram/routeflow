@@ -84,6 +84,7 @@ import {
   HIDE_OTHER_ACTIONS,
   OtherAction,
   SHOW_OTHER_ACTIONS,
+  useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
@@ -1108,10 +1109,12 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  const returnFocus = useFocusReturn();
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
+      {...returnFocus}
       title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
       description={
         sendFailed
@@ -1256,6 +1259,7 @@ export default function InvoiceDetailPage() {
     null,
   );
   const [showAdjustPanel, setShowAdjustPanel] = React.useState(false);
+  const adjustMenu = useAdjustFromMenu(showAdjustPanel);
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isReopenOpen, setIsReopenOpen] = React.useState(false);
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
@@ -1278,8 +1282,11 @@ export default function InvoiceDetailPage() {
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (invoice) setTitle(invoice.invoiceNumber);
-  }, [invoice, setTitle]);
+    // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
+    setTitle(invoice?.invoiceNumber ?? "Invoice", {
+      pageHasH1: !isLoading && !isError && !!invoice,
+    });
+  }, [invoice, isLoading, isError, setTitle]);
 
   // Regulated SEPARATE_SECTION grouping (T1-16#1): lines whose tracked category is
   // treated as SEPARATE_SECTION are pulled out of the flat list and rendered under
@@ -2158,6 +2165,7 @@ export default function InvoiceDetailPage() {
 
             {/* More actions (...) */}
             <OrdersMoreMenu
+              onCloseAutoFocus={adjustMenu.onCloseAutoFocus}
               items={[
                 ...(folded
                   ? foldedBarItems({
@@ -2179,6 +2187,7 @@ export default function InvoiceDetailPage() {
                       onPdf: handleDownloadPdf,
                       onRevert: () => setIsRevertToDraftOpen(true),
                       onUnvoid: () => setIsUnvoidOpen(true),
+                      onAdjustChosen: adjustMenu.onAdjustChosen,
                       onAdjust: () => setShowAdjustPanel((v) => !v),
                     })
                   : []),

@@ -597,7 +597,6 @@ export default function EditInvoicePage() {
   React.useEffect(() => {
     if (invoice && !initialized) {
       openedUpdatedAt.current = invoice.updatedAt;
-      setTitle(invoice.invoiceNumber);
       setIssueDate(
         invoice.issueDate ? invoice.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
       );
@@ -986,6 +985,21 @@ export default function EditInvoicePage() {
     setStale(false);
     setInitialized(false);
   }
+
+  // W-1870 PR-8 (OB-13): the form below renders its own h1, so the top bar's sr-only one steps aside there; every
+  // other state (loading, refusals) has no h1 of its own and keeps the top bar's.
+  const formHasH1 =
+    !isLoading &&
+    !isError &&
+    !!invoice &&
+    !pendingMirrorOrderId &&
+    (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
+    !hasUnitLine(invoice.items) &&
+    !review;
+  const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
+  React.useEffect(() => {
+    setTitle(invoiceNumber, { pageHasH1: formHasH1 });
+  }, [invoiceNumber, formHasH1, setTitle]);
 
   // ── Guards ────────────────────────────────────────────────────────────────────
 

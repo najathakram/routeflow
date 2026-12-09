@@ -24,11 +24,14 @@ export function OrdersMoreMenu({
   items,
   className,
   trigger,
+  onCloseAutoFocus,
 }: {
   items: OrdersMoreMenuItem[];
   className?: string;
   /** W-1870 V10: a menu with its own trigger button (the invoice page's Record payment) shares the same Radix menu. */
   trigger?: React.ReactNode;
+  /** Radix's focus-return hook: `preventDefault()` keeps focus where a chosen entry just put it (W-1870 PR-8). */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <DropdownMenu.Root>
@@ -50,6 +53,7 @@ export function OrdersMoreMenu({
         <DropdownMenu.Content
           align="end"
           sideOffset={6}
+          onCloseAutoFocus={onCloseAutoFocus}
           className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[10rem] overflow-y-auto rounded-lg border border-surface-border bg-white p-1 shadow-dropdown"
         >
           {items.map((item) => (

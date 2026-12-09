@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Button } from "@routeflow/ui/web";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
+import { ADJUST_PANEL_ID } from "../AdjustPricesPanel";
 import type { OrdersMoreMenuItem } from "../../../orders/_components/OrdersMoreMenu";
 
 /**
@@ -26,6 +27,28 @@ export interface FoldContext {
   onRevert: () => void;
   onUnvoid: () => void;
   onAdjust: () => void;
+  /** Runs at once when Adjust prices is chosen (before the deferred open), e.g. to tell the menu to leave focus alone. */
+  onAdjustChosen?: () => void;
+}
+
+/**
+ * W-1870 PR-8: Adjust prices chosen from the More menu. The panel opens a tick after the menu closes, and the menu's
+ * own focus return would then pull focus back to "More actions" (off-screen panel, keyboard stranded). The choice sets a
+ * flag at once; the menu's `onCloseAutoFocus` sees it, stands down, and the panel's own mount takes focus.
+ */
+export function useAdjustFromMenu(panelOpen: boolean) {
+  const chosen = React.useRef(false);
+  return {
+    onAdjustChosen: () => {
+      chosen.current = !panelOpen; // chosen while open it CLOSES the panel: the menu returns focus as usual
+    },
+    onCloseAutoFocus: (e: Event) => {
+      if (!chosen.current) return;
+      chosen.current = false;
+      e.preventDefault();
+      document.getElementById(ADJUST_PANEL_ID)?.scrollIntoView?.({ block: "nearest" });
+    },
+  };
 }
 
 export function foldedBarItems(c: FoldContext): OrdersMoreMenuItem[] {
@@ -44,7 +67,14 @@ export function foldedBarItems(c: FoldContext): OrdersMoreMenuItem[] {
     });
   if (c.showUnvoid)
     items.push({ label: "Unvoid", onSelect: afterMenuCloses(c.onUnvoid), disabled: c.busy.unvoid });
-  if (c.showAdjust) items.push({ label: "Adjust prices", onSelect: c.onAdjust });
+  if (c.showAdjust)
+    items.push({
+      label: "Adjust prices",
+      onSelect: () => {
+        c.onAdjustChosen?.();
+        afterMenuCloses(c.onAdjust)();
+      },
+    });
   return items;
 }
 
