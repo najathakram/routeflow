@@ -202,9 +202,12 @@ export function ProductLabelsCard({ productId }: { productId: string }) {
         </div>
       )}
 
-      {canWrite && !categoriesFailed && addable.length === 0 && (
-        <p className="mt-3 text-sm text-navy/60">No more labels to add.</p>
-      )}
+      {canWrite &&
+        !categoriesFailed &&
+        addable.length === 0 &&
+        (own.length > 0 || data.inherited.length > 0) && (
+          <p className="mt-3 text-sm text-navy/60">No more labels to add.</p>
+        )}
       {canWrite && (categoriesFailed || addable.length > 0) && (
         <div className="mt-3 flex items-center gap-2">
           <select
@@ -235,7 +238,7 @@ export function ProductLabelsCard({ productId }: { productId: string }) {
               )
             }
           >
-            Add
+            Add label
           </Button>
         </div>
       )}

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Button } from "@routeflow/ui/web";
 import { unitsLabel } from "@/lib/stock-label";
 
 /**
@@ -49,21 +50,13 @@ export function ProductStockCostCard({
         </h3>
         <div className="flex items-center gap-3">
           {onCount && (
-            <button
-              type="button"
-              onClick={() => onCount()}
-              className="text-xs font-medium text-brand-600 transition-colors hover:underline"
-            >
+            <Button size="sm" variant="secondary" onClick={() => onCount()}>
               Count / Adjust
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            onClick={() => onSetCost()}
-            className="text-xs font-medium text-brand-600 transition-colors hover:underline"
-          >
+          <Button size="sm" variant="secondary" onClick={() => onSetCost()}>
             Set cost
-          </button>
+          </Button>
         </div>
       </div>
       <div className="px-4">

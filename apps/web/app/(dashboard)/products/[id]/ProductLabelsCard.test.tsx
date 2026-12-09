@@ -9,6 +9,7 @@ const removeMutate = jest.fn();
 let role = "TENANT_ADMIN";
 let labels: any;
 let categoriesFailed = false;
+let categoryNames = ["Alcohol", "THC"];
 
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
@@ -24,7 +25,7 @@ jest.mock("@/lib/api/product-labels", () => ({
   useProductCategories: () => ({
     data: categoriesFailed
       ? undefined
-      : ["Alcohol", "THC"].map((name, i) => ({ id: `c${i + 1}`, name })),
+      : categoryNames.map((name, i) => ({ id: `c${i + 1}`, name })),
     isError: categoriesFailed,
   }),
   useProductLabels: () => ({ data: labels }),
@@ -61,6 +62,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   role = "TENANT_ADMIN";
   categoriesFailed = false;
+  categoryNames = ["Alcohol", "THC"];
   labels = view();
 });
 
@@ -134,7 +136,7 @@ describe("ProductLabelsCard", () => {
     const select = screen.getByLabelText("Add a label") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.text)).toEqual(["Add a label…", "THC"]);
     fireEvent.change(select, { target: { value: "c2" } });
-    click("Add");
+    click("Add label");
     expect(setMutate).toHaveBeenCalledWith(
       { categoryId: "c2", mode: "INCLUDE" },
       expect.any(Object),
@@ -151,8 +153,22 @@ describe("ProductLabelsCard", () => {
     });
     render();
     expect(screen.queryByLabelText("Add a label")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add label" })).toBeNull();
     expect(screen.getByText("No more labels to add.")).toBeInTheDocument();
+  });
+
+  it("OB-10 F081: a product with no labels says it once, not twice", () => {
+    labels = view({ parentProductId: null, inherited: [], own: [] });
+    categoryNames = [];
+    render();
+    expect(screen.getByText(/No labels\./)).toBeInTheDocument();
+    expect(screen.queryByText("No more labels to add.")).toBeNull();
+  });
+
+  it("OB-10 F081: with labels still to add the one button is Add label", () => {
+    labels = view({ parentProductId: null, inherited: [], own: [] });
+    render();
+    expect(screen.getByRole("button", { name: "Add label" })).toBeInTheDocument();
   });
 
   it("a failed write raises NO page-level toast (the global mutation handler shows it once)", () => {

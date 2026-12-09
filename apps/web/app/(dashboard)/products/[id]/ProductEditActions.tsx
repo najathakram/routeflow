@@ -15,10 +15,14 @@ const WORD_BUTTON = cn(
 /** View-mode Edit. `title` stays: the e2e specs locate it by `button[title="Edit product"]`. */
 export function EditButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} title="Edit product" className={WORD_BUTTON}>
-      <Pencil className="h-4 w-4" />
-      <span className="text-[12.5px] font-medium">Edit</span>
-    </button>
+    <Button
+      onClick={onClick}
+      title="Edit product"
+      className="max-sm:min-h-11"
+      leftIcon={<Pencil className="h-4 w-4" />}
+    >
+      Edit
+    </Button>
   );
 }
 
