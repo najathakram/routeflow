@@ -14,14 +14,16 @@ const ROUTE_RUNS_MIN_H = "min-h-[455px]";
 
 /**
  * A start instant as the business's own clock time (W-1497 B2); UTC while the zone is unset or unknown. `zone: null`
- * means /settings failed: the browser's own zone is the best guess left (R-2858).
+ * means /settings never answered: the browser's own zone is the best guess left (R-2858, R-2857).
  */
 function startTimeInZone(iso: string, zone: string | null | undefined): string {
-  return new Date(iso).toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: zone === null ? undefined : (zone ?? "UTC"),
-  });
+  const at = (timeZone: string | undefined) =>
+    new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone });
+  try {
+    return at(zone === null ? undefined : (zone ?? "UTC"));
+  } catch {
+    return at("UTC"); // a zone Intl does not know: UTC, never a throw (as the lib zone formatters do)
+  }
 }
 
 // Built once per zone (see RouteRunsSlot), so the table's column refs stay stable.
@@ -84,7 +86,7 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
   const router = useRouter();
   const { routesAccess } = ctx;
   const zoneQ = useTenantTimeZoneQuery(ready && routesAccess);
-  const zone = zoneQ.isError ? null : zoneQ.zone;
+  const zone = zoneQ.isError && !zoneQ.loaded ? null : zoneQ.zone;
   const columns = React.useMemo(() => routeColumnsFor(zone), [zone]);
   const { data, isLoading } = useRouteRuns(
     { status: "SCHEDULED" },

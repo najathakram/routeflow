@@ -1,4 +1,5 @@
 import * as React from "react";
+import { act } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import DashboardPage from "./page";
 
@@ -136,5 +137,21 @@ describe("Dashboard: the business's zone, not the browser's", () => {
     );
     renderWithProviders(<DashboardPage />);
     expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+  });
+
+  // R-2857 (seat A): a failed background re-read keeps the zone it already has.
+  it("a failed /settings refetch keeps the business zone, not the browser's", async () => {
+    jest.spyOn(Date.prototype, "getHours").mockReturnValue(20); // the browser reads 20:00 ("evening")
+    const { queryClient } = renderWithProviders(<DashboardPage />);
+    expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+    const base = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url: string) =>
+      url === "/settings" ? Promise.reject(new Error("settings down")) : base(url),
+    );
+    await act(() => queryClient.refetchQueries({ queryKey: ["settings"] }));
+    expect(queryClient.getQueryState(["settings"])?.status).toBe("error");
+    await act(() => new Promise((r) => setTimeout(r, 10))); // let the observers re-render
+    expect(screen.getByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+    expect(screen.getByText(/^10:00/)).toBeInTheDocument();
   });
 });
