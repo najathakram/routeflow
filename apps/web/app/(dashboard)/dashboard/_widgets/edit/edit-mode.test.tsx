@@ -33,7 +33,32 @@ jest.mock("@/lib/api/counter-sale", () => ({
 }));
 jest.mock("@/lib/stock-label", () => ({ unitsLabel: () => "" }));
 const empty = { data: { data: [], meta: { total: 0 } }, isLoading: false, isError: false };
-jest.mock("@/lib/api/orders", () => ({ useOrders: () => empty }));
+const mockOrders = jest.fn();
+jest.mock("@/lib/api/orders", () => ({
+  useOrders: (...a: unknown[]) => (mockOrders(...a), empty),
+}));
+let shipAccount = false;
+jest.mock("@/lib/tenant-features", () => ({
+  useTenantFeatures: () => ({
+    isLoading: false,
+    data: shipAccount
+      ? {
+          capabilities: {
+            fulfilment: {
+              methods: ["SHIP"],
+              staffDefault: "SHIP",
+              portalMethods: [],
+              portalDefault: null,
+              counter: "off",
+              fleet: false,
+              staffOpensAs: "order",
+              consistent: true,
+            },
+          },
+        }
+      : undefined,
+  }),
+}));
 jest.mock("@/lib/api/finance", () => ({
   useFinanceDashboard: () => ({
     data: { summaryTable: { today: { sales: 0 } }, arAging: { total: "0", current: "0" } },
@@ -92,6 +117,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
   impersonating = null;
+  shipAccount = false;
   authUser = { id: "u1", role: "OPERATOR", tenantSlug: "acme", tenantId: "t1" };
   mockGet.mockImplementation((url: string) =>
     Promise.resolve(url === "/layouts/dashboard" ? layout(row()) : { data: {} }),
@@ -387,6 +413,18 @@ describe("edit mode", () => {
     // the saved order: the pipeline now sits above the key figures
     expect(strip.compareDocumentPosition(stats) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("Low stock")).toBeNull();
+  });
+
+  it("a shipping-account operator with no cached copy: the reserved key figures send no order read and keep their three slots", async () => {
+    shipAccount = true;
+    mockGet.mockImplementation((url: string) =>
+      url === "/layouts/dashboard" ? new Promise(() => {}) : Promise.resolve({ data: {} }),
+    );
+    renderWithProviders(<DashboardPage />);
+    await screen.findAllByTestId("widget-reserved");
+    const on = mockOrders.mock.calls.filter((c) => (c[1] as { enabled?: boolean })?.enabled);
+    expect(on).toEqual([]);
+    expect(screen.getAllByTestId("stat-skeleton").length).toBeGreaterThanOrEqual(3);
   });
 
   it("the arrow keys really move a widget", async () => {
