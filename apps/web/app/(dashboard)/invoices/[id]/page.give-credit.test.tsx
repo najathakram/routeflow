@@ -103,7 +103,8 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
   it("opens the form with the customer and this invoice set", () => {
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.queryByTestId("memo-form")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Give credit" }));
+    // behind More options at every width (W-1870 r2); still mounted
+    fireEvent.click(screen.getByRole("button", { name: "Give credit", hidden: true }));
     expect(screen.getByTestId("memo-form")).toBeInTheDocument();
     const props = mockFormProps.mock.calls[mockFormProps.mock.calls.length - 1][0];
     expect(props.customer).toMatchObject({ id: "c1", businessName: "Acme Foods" });
@@ -118,19 +119,23 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
   it("is disabled while the workspace is read-only", () => {
     mockReadOnly = true;
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.getByRole("button", { name: "Give credit" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Give credit", hidden: true })).toBeDisabled();
   });
 
   it("is not offered on a void, draft or written-off invoice, or when neither mode is allowed", () => {
     for (const status of ["VOID", "DRAFT", "WRITTEN_OFF"]) {
       mockStatus = status;
       const { unmount } = renderWithProviders(<InvoiceDetailPage />);
-      expect(screen.queryByRole("button", { name: "Give credit" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Give credit", hidden: true }),
+      ).not.toBeInTheDocument();
       unmount();
     }
     mockStatus = "SENT";
     mockModes = { products: false, amount: false };
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("button", { name: "Give credit" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Give credit", hidden: true }),
+    ).not.toBeInTheDocument();
   });
 });

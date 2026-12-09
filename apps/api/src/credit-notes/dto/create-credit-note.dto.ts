@@ -11,6 +11,7 @@ import {
   Min,
   ValidateNested,
 } from "class-validator";
+import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
 export class CreateCreditNoteLineDto {
   @IsString()
@@ -62,6 +63,16 @@ export class CreateCreditNoteDto {
   @IsOptional()
   @IsISO8601()
   expectedInvoiceUpdatedAt?: string;
+
+  /**
+   * W-1884: this memo credits what was paid beyond this invoice total (the total the edit review showed). The server
+   * bounds the amount by the cash paid beyond it and not yet credited by an earlier memo of this invoice. Needs an invoiceId.
+   */
+  @IsOptionalNotNull()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000)
+  excessOverTotal?: number;
 
   // ---- Deprecated, accepted-and-ignored -------------------------------------------------
   // The global ValidationPipe runs forbidNonWhitelisted, and the deployed web bundle still

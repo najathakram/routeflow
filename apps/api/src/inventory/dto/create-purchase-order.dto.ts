@@ -17,6 +17,7 @@ import {
   Validate,
   ValidateIf,
   ArrayNotEmpty,
+  ArrayMaxSize,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
@@ -137,10 +138,27 @@ export class ReceivePurchaseOrderDto {
   @IsOptional() @IsString() @MaxLength(120) vendorReference?: string;
 }
 
-/** W-1482 PR C: an expected extra cost on a PO (freight, duty). ESTIMATE only; the writer rounds once. */
+/** W-1483 P4a-2: one hand-keyed share of a MANUAL charge, by PO line. */
+export class PoChargeLineDto {
+  @IsUUID() purchaseOrderItemId: string;
+  @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) amount: number;
+}
+
+/**
+ * W-1482 PR C: an extra cost on a PO (freight, duty). W-1483 P4a-2: with `vendorBillId` it is an ACTUAL charge backed by that
+ * bill (it may name the ESTIMATE it replaces; MANUAL carries `lines`); without it, an ESTIMATE. The writer rounds once.
+ */
 export class CreatePoChargeDto {
   @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) amount: number;
   @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) taxAmount?: number;
   @IsOptional() @IsEnum(PurchaseOrderChargeBasis) basis?: PurchaseOrderChargeBasis;
   @IsOptional() @IsString() @MaxLength(120) label?: string;
+  @IsOptional() @IsUUID() vendorBillId?: string;
+  @IsOptional() @IsUUID() replacesChargeId?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => PoChargeLineDto)
+  lines?: PoChargeLineDto[];
 }

@@ -1,43 +1,28 @@
 "use client";
 
-import { CUSTOMER_NOT_LINKED_COPY, isCustomerNotLinked } from "@/lib/customer-not-linked";
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ColumnDef } from "@tanstack/react-table";
-import {
-  Truck,
-  AlertTriangle,
-  Clock,
-  CheckCircle2,
-  ArrowRight,
-  FileMinus,
-  Plus,
-} from "lucide-react";
-import { Badge, Table, Button, Card, cn, EmptyState } from "@routeflow/ui/web";
+import { Truck, FileMinus, Plus } from "lucide-react";
+import { Button, Card, cn } from "@routeflow/ui/web";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
-import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
-import { useOrders, type Order } from "@/lib/api/orders";
 import { useShipSlotReserve } from "@/lib/ship-caps-hint";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useTenantFeatures } from "@/lib/tenant-features";
-import { TIME_ZONE_SETTINGS_HREF, isZoneUnset, useShippedWeekFrom } from "@/lib/tenant-timezone";
-import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
-import { useDrivers, type Driver } from "@/lib/api/drivers";
-import { useProducts } from "@/lib/api/products";
-import { useFinanceDashboard } from "@/lib/api/finance";
-import { useInvoices } from "@/lib/api/invoices";
+import {
+  TIME_ZONE_SETTINGS_HREF,
+  isZoneUnset,
+  useTenantTimeZoneQuery,
+} from "@/lib/tenant-timezone";
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
-import { OrderStatusBadge, useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { isUnsetCapabilities, useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly, newOrderEntry } from "@/lib/counter-sale";
 import { NewOrderButton } from "../orders/_components/NewOrderButton";
-import { ORDER_STATUS_VALUES, staffMay } from "@routeflow/types";
-import type { OrderStatusValue, SurfacePrincipal } from "@routeflow/types";
+import type { SurfacePrincipal } from "@routeflow/types";
 import { useLastKnownRoutesAccess } from "@/lib/last-known-routes-access";
 import { DRIVER_LANDING } from "@/lib/portal-routing";
 import { GetTheAppStrip } from "./GetTheAppStrip";
@@ -48,174 +33,13 @@ import { BRAND_MARK_SRC } from "@/components/brand";
 import { GettingStartedBanner } from "./GettingStartedBanner";
 import { useTenantOnboarding } from "@/lib/api/onboarding";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
-import { UNKNOWN_KPI, shipCount } from "./_widgets/shared";
-import type { Product } from "./_widgets/LowStockPanel";
-import type { DashboardWidgetCtx } from "./_widgets/ctx";
+import type { DashboardGateCtx, DashboardWidgetCtx } from "./_widgets/ctx";
 import { MODE_STORAGE_KEY, ModeSwitcher, type ViewMode } from "./_widgets/ModeSwitcher";
-import { DashboardWidgetSlot, tileState, type PermsState } from "./_widgets/registry";
-
-// ─── Column definitions (stable refs, defined outside component) ───────────────
-
-const routeColumns: ColumnDef<RouteRun, unknown>[] = [
-  {
-    accessorKey: "route.name",
-    header: "Route",
-    cell: ({ row }) => (
-      <span className="font-medium text-navy">{row.original.route?.name ?? "—"}</span>
-    ),
-  },
-  {
-    id: "driver",
-    header: "Driver",
-    cell: ({ row }) => (
-      <span className="text-navy/70">{row.original.driver?.contactName ?? "Unassigned"}</span>
-    ),
-  },
-  {
-    accessorKey: "status",
-    header: "Status",
-    cell: ({ row }) => <Badge status={row.original.status} />,
-  },
-  {
-    id: "stops",
-    header: "Stops",
-    enableSorting: false,
-    cell: ({ row }) => {
-      const stops = row.original.stops ?? [];
-      const done = stops.filter((s) => s.status === "COMPLETED").length;
-      const total = row.original._count?.stops ?? stops.length;
-      return (
-        <span className="mono text-sm text-navy/70">
-          {done}/{total}
-        </span>
-      );
-    },
-  },
-  {
-    id: "startTime",
-    header: "Start",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <span className="text-navy/70">
-        {row.original.startedAt
-          ? new Date(row.original.startedAt).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })
-          : row.original.scheduledDate
-            ? fmtCalendarDate(row.original.scheduledDate)
-            : "—"}
-      </span>
-    ),
-  },
-];
-
-const orderColumns: ColumnDef<Order, unknown>[] = [
-  {
-    accessorKey: "orderNumber",
-    header: "Order #",
-    cell: ({ row }) => (
-      <span className="font-mono text-xs font-semibold text-navy">
-        {row.original.orderNumber ?? row.original.id.slice(0, 8).toUpperCase()}
-      </span>
-    ),
-  },
-  {
-    id: "customer",
-    header: "Customer",
-    cell: ({ row }) => (
-      <span className="text-navy">{row.original.customer?.businessName ?? "—"}</span>
-    ),
-  },
-  {
-    id: "items",
-    header: "Items",
-    cell: ({ row }) => (
-      <span className="text-navy/70">{row.original.lineItems?.length ?? 0} item(s)</span>
-    ),
-  },
-  {
-    accessorKey: "total",
-    header: "Total",
-    cell: ({ row }) => (
-      <span className="money text-navy">
-        ${Number(row.original.total ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-      </span>
-    ),
-  },
-  {
-    accessorKey: "status",
-    header: "Status",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <OrderStatusBadge status={row.original.status} fulfillPath={row.original.fulfillPath} />
-    ),
-  },
-  {
-    accessorKey: "createdAt",
-    header: "Date",
-    enableSorting: false,
-    cell: ({ row }) => <span className="text-navy/70">{fmtDate(row.original.createdAt)}</span>,
-  },
-];
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const minutes = Math.floor(diff / 60000);
-  if (minutes < 60) return `${minutes}m ago`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m > 0 ? `${h}h ${m}m ago` : `${h}h ago`;
-}
-
-/** Loading placeholders reserve the loaded (empty-state) height of each list region (PKG-8). */
-const URGENT_MIN_H = "min-h-[86px]";
-const ROUTE_RUNS_MIN_H = "min-h-[455px]";
-const DRIVER_STATUS_MIN_H = "min-h-[116px]";
-
-function ErrorBanner({ message = "Failed to load data" }: { message?: string }) {
-  return (
-    <div className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-bg px-4 py-3">
-      <AlertTriangle className="h-4 w-4 shrink-0 text-danger" />
-      <p className="text-sm text-danger">{message}</p>
-    </div>
-  );
-}
-
-/** A placed order's lifecycle status (DRAFT is not an order yet, so it has no tile and no count). SA-1101: REFUSED has no
- *  tile yet either (a seventh tile changes the three-by-two phone grid W-1016 pins); the strip excludes it by name here,
- *  so it is a decision on record and not a missing key. Refused orders are reached from the Orders list "Refused" pill. */
-type PipelineStatus = Exclude<OrderStatusValue, "DRAFT" | "REFUSED">;
-
-// One tile per placed-order status, rendered in ORDER_STATUS_VALUES order. The Record is exhaustive, so a new
-// server status is a compile error here, not a silently missing tile (SA-1049 R1). `tenantLabel` tiles take the
-// workspace's own wording (useOrderStatusLabel).
-const PIPELINE_TILES: Record<
-  PipelineStatus,
-  { label: string; color: string; bg: string; tenantLabel?: boolean }
-> = {
-  PENDING: { label: "Pending", color: "text-warning", bg: "bg-warning-bg" },
-  CONFIRMED: { label: "Confirmed", color: "text-brand-600", bg: "bg-brand-50" },
-  OUT_FOR_DELIVERY: {
-    label: "Out for delivery",
-    color: "text-blue-600",
-    bg: "bg-blue-50",
-    tenantLabel: true,
-  },
-  PARTIALLY_DELIVERED: {
-    label: "Partly delivered",
-    color: "text-warning",
-    bg: "bg-warning-bg",
-    tenantLabel: true,
-  },
-  DELIVERED: { label: "Delivered", color: "text-success", bg: "bg-success-bg" },
-  CANCELLED: { label: "Cancelled", color: "text-navy/70", bg: "" },
-};
-const PIPELINE_STATUSES = ORDER_STATUS_VALUES.filter(
-  (st): st is PipelineStatus => st !== "DRAFT" && st !== "REFUSED",
-);
+import { tileState, widgetDrawn, type PermsState } from "./_widgets/registry";
+import { EditChrome } from "./_widgets/edit/EditChrome";
+import { useLayoutEdit } from "./_widgets/use-layout";
+import { useGreeting } from "./_widgets/greeting";
+import { useDashboardCtxData } from "./_widgets/use-dashboard-queries";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -255,9 +79,6 @@ export default function DashboardPage() {
     resolved: addonsResolved,
     pending: addonsPending,
   });
-  // SHIP fulfilment mode: "Out for Delivery" reads "Shipped". (The route / driver cards below are already
-  // keyed on routesAccess, which a tenant with no fleet module never holds, so they stay hidden.)
-  const statusLabel = useOrderStatusLabel();
   // A SHIPPING account (fulfilment staffDefault SHIP, mode set) gets shipping cards in place of the
   // route / driver ones. Any other account, including an unset one, is untouched.
   const fulfilmentCaps = useFulfilmentCaps();
@@ -327,139 +148,6 @@ export default function DashboardPage() {
     setTitle("Dashboard");
   }, [setTitle]);
 
-  // ── Data fetching ──
-  const POLL = { refetchInterval: 30_000 };
-  // REG-B1015: the order KPIs are the server's own per-status `meta.total` (limit 1), never a count
-  // over the newest 100 rows, which stalled every figure at 100.
-  const pendingQ = useOrders(
-    { page: 1, limit: 1, status: "PENDING" },
-    { ...POLL, enabled: readsBusinessData },
-  );
-  const confirmedQ = useOrders(
-    { page: 1, limit: 1, status: "CONFIRMED" },
-    { ...POLL, enabled: readsBusinessData },
-  );
-  const outForDeliveryQ = useOrders(
-    { page: 1, limit: 1, status: "OUT_FOR_DELIVERY" },
-    { ...POLL, enabled: readsBusinessData },
-  );
-  // Partly delivered is not terminal (a remainder is still owed), so it is polled like Out for delivery.
-  const partlyDeliveredQ = useOrders(
-    { page: 1, limit: 1, status: "PARTIALLY_DELIVERED" },
-    { ...POLL, enabled: readsBusinessData },
-  );
-  // All-time terminal totals barely move: fetched once, not polled (every poll was 7 GET /orders).
-  const deliveredQ = useOrders(
-    { page: 1, limit: 1, status: "DELIVERED" },
-    { enabled: readsBusinessData && isOperator },
-  );
-  const cancelledQ = useOrders(
-    { page: 1, limit: 1, status: "CANCELLED" },
-    { enabled: readsBusinessData && isOperator },
-  );
-  const ordersLoading =
-    pendingQ.isLoading ||
-    confirmedQ.isLoading ||
-    outForDeliveryQ.isLoading ||
-    partlyDeliveredQ.isLoading;
-  const { data: urgentOrdersData, isLoading: urgentLoading } = useOrders(
-    { urgent: true, limit: 5 },
-    { ...POLL, enabled: readsBusinessData },
-  );
-  const {
-    data: recentOrdersData,
-    isLoading: recentLoading,
-    isError: recentError,
-    error: recentErrorObj,
-  } = useOrders({ page: 1, limit: 5 }, { ...POLL, enabled: readsBusinessData });
-  // Shipping cards (exact server totals via the list's meta.total; "—" while unknown, never 0).
-  const readyToShipQ = useOrders(
-    { status: "CONFIRMED", fulfillPath: "SHIP", page: 1, limit: 1 },
-    { ...POLL, enabled: readsBusinessData && isOperator && shippingAccount },
-  );
-  // Exact server totals via `meta.total` at limit 1 (hasTracking / shippedFrom are server filters), so the
-  // cards and the lists they link to always agree.
-  const noTrackingQ = useOrders(
-    { status: "OUT_FOR_DELIVERY", fulfillPath: "SHIP", hasTracking: false, page: 1, limit: 1 },
-    { ...POLL, enabled: readsBusinessData && isOperator && shippingAccount },
-  );
-  // A week starts Sunday 00:00 in the BUSINESS's own timezone (same helper as the orders week view, so
-  // card count = list total). Until the zone is known the card keeps its loading placeholder.
-  const weekStart = useShippedWeekFrom(readsBusinessData && isOperator && shippingAccount);
-  const shippedWeekQ = useOrders(
-    { fulfillPath: "SHIP", shippedFrom: weekStart, page: 1, limit: 1 },
-    { ...POLL, enabled: readsBusinessData && isOperator && shippingAccount && !!weekStart },
-  );
-  // `/route-runs` and `/drivers` are addon-gated server-side (403 without a
-  // dispatch addon), so the 30s polls must be skipped for tenants that can't see
-  // the cards they feed — same condition as the render gates below.
-  const { data: routeRunsData, isLoading: runsLoading } = useRouteRuns(
-    { status: "SCHEDULED" },
-    { ...POLL, enabled: routesAccess },
-  );
-  const { data: driversData, isLoading: driversLoading } = useDrivers(
-    { page: 1, limit: 20 },
-    { ...POLL, enabled: routesAccess },
-  );
-  // Exact count of ACTIVE drivers (the list above is one page of 20).
-  const activeDriversQ = useDrivers(
-    { page: 1, limit: 1, status: "ACTIVE" },
-    { ...POLL, enabled: routesAccess },
-  );
-  const {
-    data: lowStockData,
-    isLoading: lowStockLoading,
-    isError: lowStockError,
-    refetch: refetchLowStock,
-  } = useProducts({ isActive: true, stockStatus: "LOW", limit: 5 }, POLL);
-  const { data: financeData, isLoading: financeLoading } = useFinanceDashboard({
-    ...POLL,
-    enabled: readsBusinessData,
-  });
-  const {
-    data: overdueData,
-    isLoading: overdueLoading,
-    isError: overdueError,
-    refetch: refetchOverdue,
-  } = useInvoices(
-    { isOverdue: true, limit: 5, sortBy: "dueDate", sortOrder: "asc" },
-    { ...POLL, enabled: readsBusinessData },
-  );
-
-  // ── KPI calculations ──
-  // An UNKNOWN figure (request failed or unanswered) is null and renders "—", never a zero.
-  const sumKnown = (parts: Array<number | null>): number | null =>
-    parts.some((n) => n === null) ? null : parts.reduce<number>((a, n) => a + (n as number), 0);
-  const orderPipeline: Record<PipelineStatus, number | null> = {
-    PENDING: shipCount(pendingQ),
-    CONFIRMED: shipCount(confirmedQ),
-    OUT_FOR_DELIVERY: shipCount(outForDeliveryQ),
-    PARTIALLY_DELIVERED: shipCount(partlyDeliveredQ),
-    DELIVERED: shipCount(deliveredQ),
-    CANCELLED: shipCount(cancelledQ),
-  };
-  const activeOrders = sumKnown([
-    orderPipeline.PENDING,
-    orderPipeline.CONFIRMED,
-    orderPipeline.OUT_FOR_DELIVERY,
-    orderPipeline.PARTIALLY_DELIVERED,
-  ]);
-
-  const routesToday = shipCount({ data: routeRunsData });
-  const driversOnRoad = shipCount(activeDriversQ);
-  const lowStockTotal = shipCount({ data: lowStockData });
-  const revenueRaw = financeData?.summaryTable?.today?.sales;
-  const todayRevenue =
-    typeof revenueRaw === "number" && Number.isFinite(revenueRaw) ? revenueRaw : null;
-  const overdueCount = shipCount({ data: overdueData });
-  const overdueInvoices = overdueData?.data ?? [];
-  const lowStockProducts: Product[] = lowStockData?.data ?? [];
-
-  const urgentOrders = urgentOrdersData?.data ?? [];
-  const activeRoutes = routeRunsData?.data ?? [];
-  const recentOrders = recentOrdersData?.data ?? [];
-  const drivers = driversData?.data ?? [];
-
   // ── Greeting data ──
   const { data: settingsData } = useQuery({
     queryKey: ["settings"],
@@ -467,12 +155,7 @@ export default function DashboardPage() {
     enabled: isOperator,
   });
 
-  const greeting = React.useMemo(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) return "Good morning";
-    if (hour < 17) return "Good afternoon";
-    return "Good evening";
-  }, []);
+  const greeting = useGreeting(useTenantTimeZoneQuery(isOperator), user?.tenantId);
 
   const ownerName = settingsData?.ownerName;
   const businessName = settingsData?.businessName;
@@ -484,12 +167,6 @@ export default function DashboardPage() {
   const firstRunOpen = firstRunEnabled && firstRun?.state === "pending";
   const askForTimeZone =
     user?.role === "TENANT_ADMIN" && !firstRunOpen && isZoneUnset(settingsData?.timezone);
-
-  // PHASE 1a: the redirect effect above fires once driverHasRunsAccess is
-  // known true — render nothing rather than a frame of operator dashboard
-  // content while router.replace() is in flight. A driver without the addon
-  // falls through to the ordinary render below (driverHasRunsAccess is false).
-  if (driverHasRunsAccess) return null;
 
   // The surface principal from what the page already reads (the counter-sale gate's permission read); no new hook.
   const principal: SurfacePrincipal = {
@@ -506,41 +183,43 @@ export default function DashboardPage() {
   const arState = tileState("ar-aging", principal, permsState);
   const overdueState = tileState("overdue-invoices", principal, permsState);
   const lowStockState = tileState("low-stock", principal, permsState);
-  const ctx: DashboardWidgetCtx = {
+  const ordersState = tileState("recent-orders", principal, permsState);
+  // W-1497 B1: the sections are widgets. With nothing saved a role's list is exactly the sections the page had before;
+  // a widget is drawn when the list has it, the role reaches it and its tile is not hidden. Every read below follows that.
+  const gate: DashboardGateCtx = {
     isOperator,
     isDriver,
     isCustomer,
+    readsBusinessData,
     routesAccess,
     reserveRoutesSlot,
+  };
+  const edit = useLayoutEdit({ user, isDriver, gate, principal, permsState });
+  const drawn = edit.drawn;
+  const data = useDashboardCtxData({
+    drawn: new Set(drawn),
+    isOperator,
+    isCustomer,
+    readsBusinessData,
+    routesAccess,
+    arState,
+    overdueState,
+    lowStockState,
+    ordersState,
+  });
+
+  // PHASE 1a: the redirect effect above fires once driverHasRunsAccess is
+  // known true — render nothing rather than a frame of operator dashboard
+  // content while router.replace() is in flight. A driver without the addon
+  // falls through to the ordinary render below (driverHasRunsAccess is false).
+  if (driverHasRunsAccess) return null;
+
+  const ctx: DashboardWidgetCtx = {
+    ...gate,
     capsLoading,
     shippingAccount,
     reserveShipSlots,
-    ordersLoading,
-    activeOrders,
-    readyToShipCount: shipCount(readyToShipQ),
-    noTrackingCount: shipCount(noTrackingQ),
-    weekStart,
-    shippedWeekCount: shipCount(shippedWeekQ),
-    runsLoading,
-    routesToday,
-    driversLoading,
-    driversOnRoad,
-    financeLoading: financeLoading || arState === "loading",
-    showRevenueFigure: arState === "show" || arState === "loading",
-    showOverdueFigure: overdueState === "show" || overdueState === "loading",
-    showLowStockFigure: lowStockState === "show" || lowStockState === "loading",
-    todayRevenue,
-    arAging: financeData?.arAging,
-    overdueLoading: overdueLoading || overdueState === "loading",
-    overdueCount,
-    overdueInvoices,
-    overdueFailed: overdueError && !overdueData,
-    onRetryOverdue: () => void refetchOverdue(),
-    lowStockLoading: lowStockLoading || lowStockState === "loading",
-    lowStockTotal,
-    lowStockProducts,
-    lowStockFailed: lowStockError && !lowStockData,
-    onRetryLowStock: () => void refetchLowStock(),
+    ...data,
   };
 
   return (
@@ -596,8 +275,16 @@ export default function DashboardPage() {
       {isOperator && (
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div>
-            <h2 className="display text-[25px] leading-tight text-navy">
-              {greeting}
+            {/* R-2858: until the zone is known the line keeps its size but shows no word, so nothing flips */}
+            <h2
+              data-testid="dashboard-greeting"
+              aria-hidden={greeting ? undefined : true}
+              className={cn(
+                "display text-[25px] leading-tight text-navy",
+                !greeting && "invisible",
+              )}
+            >
+              {greeting ?? "Good afternoon"}
               {ownerName ? `, ${ownerName}` : ""}.
             </h2>
             <p className="mt-0.5 min-h-5 text-sm text-navy/70">
@@ -606,7 +293,7 @@ export default function DashboardPage() {
               ) : null}
             </p>
           </div>
-          {/* Quick-create shortcuts */}
+          {/* Quick-create shortcuts (REG-B1: staff only; New order also needs ORDERS, the same tile gate as GET /orders) */}
           <div className="flex items-center gap-2">
             <WriteButton
               href="/invoices/new"
@@ -623,292 +310,14 @@ export default function DashboardPage() {
                 New route
               </Button>
             )}
-            <NewOrderButton {...newOrder} />
+            {ordersState === "show" && <NewOrderButton {...newOrder} />}
           </div>
           <ReadOnlyHint />
         </div>
       )}
 
-      {/* REG-B1 (owner ruling): New order is a staff action, so a customer or driver has no quick-create row. */}
-
-      {/* ── KPI stat cards ── */}
-      <DashboardWidgetSlot id="stat-cards" ctx={ctx} principal={principal} />
-
-      {/* ── Order pipeline strip (operator only) ── */}
-      {isOperator && (
-        <div
-          key={ordersLoading ? "pipeline-skeleton" : "pipeline-strip"}
-          data-testid={ordersLoading ? "pipeline-skeleton" : "pipeline-strip"}
-          aria-busy={ordersLoading}
-          aria-hidden={ordersLoading ? true : undefined}
-          className={cn(
-            "overflow-hidden rounded-lg border border-surface-border bg-white shadow-card",
-            ordersLoading && "animate-pulse [&_span]:invisible",
-          )}
-        >
-          {/* W-1016: three by two on a phone (no inner scroll, so no tile starts half-hidden), six across from sm up */}
-          <div className="grid grid-cols-3 sm:grid-cols-6">
-            {PIPELINE_STATUSES.map((key) => {
-              const tile = PIPELINE_TILES[key];
-              const { color, bg } = tile;
-              const label = tile.tenantLabel ? statusLabel(key, tile.label) : tile.label;
-              return (
-                <Link
-                  key={key}
-                  href={`/orders?status=${key}`}
-                  tabIndex={ordersLoading ? -1 : undefined}
-                  className={cn(
-                    "flex flex-col gap-1 border-surface-border px-3 py-[13px] transition-colors hover:bg-surface-raised sm:whitespace-nowrap sm:px-[18px]",
-                    "max-sm:[&:not(:nth-child(3n+1))]:border-l max-sm:[&:nth-child(n+4)]:border-t sm:[&:not(:first-child)]:border-l",
-                    bg && (orderPipeline[key] ?? 0) > 0 && bg,
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "text-xl font-semibold tabular-nums",
-                      (orderPipeline[key] ?? 0) > 0 ? color : "text-navy/20",
-                    )}
-                  >
-                    {orderPipeline[key] ?? UNKNOWN_KPI}
-                  </span>
-                  <span className="text-[11.5px] font-semibold text-navy/70">{label}</span>
-                  {(key === "DELIVERED" || key === "CANCELLED") && (
-                    <span className="-mt-0.5 text-[10.5px] font-medium text-navy/50">all time</span>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ── Finance insights row (operator only) ── */}
-      {isOperator && (arState !== "hide" || overdueState !== "hide") && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* AR Aging */}
-          <DashboardWidgetSlot
-            id="ar-aging"
-            ctx={ctx}
-            principal={principal}
-            permsState={permsState}
-          />
-
-          {/* Overdue invoices action list */}
-          <DashboardWidgetSlot
-            id="overdue-invoices"
-            ctx={ctx}
-            principal={principal}
-            permsState={permsState}
-          />
-        </div>
-      )}
-
-      {/* ── Middle row: Urgent Orders + Route Runs + Right column (operator/driver) ── */}
-      {(isOperator || isDriver) && (
-        <div className={cn("grid grid-cols-1 gap-6", isOperator ? "lg:grid-cols-3" : "")}>
-          {/* Left 2/3: Urgent Orders + Route Runs */}
-          <div className={cn("flex flex-col gap-6", isOperator ? "lg:col-span-2" : "")}>
-            {/* Urgent orders alert panel */}
-            {isOperator &&
-              (urgentLoading ? (
-                <div
-                  key="urgent-skeleton"
-                  data-testid="list-skeleton"
-                  className={cn(
-                    "animate-pulse rounded-lg border border-surface-border bg-white p-5",
-                    URGENT_MIN_H,
-                  )}
-                >
-                  <div className="h-4 w-48 rounded bg-navy/10" />
-                </div>
-              ) : urgentOrders.length > 0 ? (
-                <div
-                  key="urgent-list"
-                  className="overflow-hidden rounded-lg border border-danger/40 bg-danger-bg/40 shadow-card"
-                >
-                  <div className="flex items-center justify-between border-b border-danger/30 px-5 py-3.5">
-                    <h3 className="flex items-center gap-2 text-base font-semibold text-[#B91C1C]">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      Urgent orders
-                    </h3>
-                    <Badge variant="danger" label={`${urgentOrders.length} open`} />
-                  </div>
-                  <ul className="divide-y divide-danger/20">
-                    {urgentOrders.map((order) => (
-                      <li key={order.id} className="flex items-center gap-4 px-5 py-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-navy">
-                            {order.customer?.businessName ?? "Unknown Customer"}
-                          </p>
-                          <p className="mt-0.5 flex items-center gap-1 text-xs text-navy/70">
-                            <Clock className="h-3 w-3" />
-                            {order.lineItems?.length ?? 0}{" "}
-                            {(order.lineItems?.length ?? 0) === 1 ? "item" : "items"} &middot;
-                            placed {timeAgo(order.createdAt)}
-                          </p>
-                        </div>
-                        <Button variant="secondary" size="sm" href={`/orders/${order.id}`}>
-                          View order
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : (
-                <div
-                  key="urgent-clear"
-                  className={cn(
-                    "flex items-center gap-3 rounded-lg border border-success/30 bg-success-bg px-5 py-5 shadow-card",
-                    URGENT_MIN_H,
-                  )}
-                >
-                  <CheckCircle2 className="h-5 w-5 shrink-0 text-success" />
-                  <div>
-                    <p className="text-sm font-semibold text-success">All clear</p>
-                    <p className="mt-0.5 text-xs text-success/70">No urgent orders at this time.</p>
-                  </div>
-                </div>
-              ))}
-
-            {/* Scheduled route runs */}
-            {(routesAccess || reserveRoutesSlot) && (
-              <Card className={!routesAccess || runsLoading ? ROUTE_RUNS_MIN_H : undefined}>
-                <div className="mb-4 flex items-center justify-between">
-                  <h3 className="text-base font-semibold text-navy">Scheduled route runs</h3>
-                  <Link
-                    href="/routes"
-                    className="flex items-center gap-1 text-xs font-medium text-brand-500 hover:underline"
-                  >
-                    All routes <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </div>
-                {!routesAccess || runsLoading ? (
-                  <div key="runs-skeleton" className="animate-pulse space-y-3 py-4">
-                    {[1, 2, 3].map((i) => (
-                      <div key={i} className="h-10 rounded bg-navy/10" />
-                    ))}
-                  </div>
-                ) : (
-                  <div key="runs-loaded" className="-mx-6 -mb-6">
-                    <Table
-                      data={activeRoutes}
-                      columns={routeColumns}
-                      onRowClick={(row) => router.push(`/routes/${row.original.id}`)}
-                      emptyState={
-                        <EmptyState
-                          variant="routes"
-                          size={56}
-                          title="No runs scheduled"
-                          description="Dispatch a route to see today's runs here."
-                        />
-                      }
-                    />
-                  </div>
-                )}
-              </Card>
-            )}
-          </div>
-
-          {/* Right 1/3: Driver Status + Low Stock */}
-          {isOperator && (routesAccess || reserveRoutesSlot || lowStockState !== "hide") && (
-            <div className="flex flex-col gap-6">
-              {(routesAccess || reserveRoutesSlot) && (
-                <Card
-                  title="Driver status"
-                  className={!routesAccess || driversLoading ? DRIVER_STATUS_MIN_H : undefined}
-                >
-                  {!routesAccess || driversLoading ? (
-                    <div key="drivers-skeleton" className="-mx-6 -mb-6 animate-pulse px-6 py-4">
-                      <div className="h-5 w-32 rounded bg-navy/10" />
-                    </div>
-                  ) : (
-                    <ul key="drivers-loaded" className="-mx-6 -mb-6 divide-y divide-surface-border">
-                      {drivers.length === 0 ? (
-                        <li className="px-6 py-4 text-sm text-navy/70">No drivers found</li>
-                      ) : (
-                        drivers.map((driver: Driver) => (
-                          <li key={driver.id} className="flex items-start gap-3 px-6 py-4">
-                            <span
-                              className={cn(
-                                "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                                driver.status === "ACTIVE" ? "bg-success" : "bg-navy/20",
-                              )}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm font-medium text-navy">{driver.contactName}</p>
-                              <p className="mt-0.5 text-xs text-navy/70">
-                                {driver.vehiclePlate ?? driver.user?.username}
-                              </p>
-                            </div>
-                            <Badge
-                              variant={driver.status === "ACTIVE" ? "success" : "neutral"}
-                              label={driver.status === "ACTIVE" ? "Active" : "Inactive"}
-                            />
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  )}
-                </Card>
-              )}
-
-              {/* Low stock items */}
-              <DashboardWidgetSlot
-                id="low-stock"
-                ctx={ctx}
-                principal={principal}
-                permsState={permsState}
-              />
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ── Recent Orders (not for a DRIVER: /orders is OPERATOR+CUSTOMER only, #2254) ── */}
-      {readsBusinessData && (
-        <Card>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-navy">Recent orders</h2>
-            <Link
-              href="/orders"
-              className="flex items-center gap-1 text-sm text-brand-500 hover:underline"
-            >
-              View all orders
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          {recentLoading ? (
-            <div key="recent-skeleton" className="animate-pulse space-y-3">
-              {[1, 2, 3, 4, 5].map((i) => (
-                <div key={i} className="h-10 rounded bg-navy/10" />
-              ))}
-            </div>
-          ) : recentError ? (
-            <ErrorBanner
-              message={
-                isCustomerNotLinked(recentErrorObj)
-                  ? CUSTOMER_NOT_LINKED_COPY
-                  : "Could not load recent orders."
-              }
-            />
-          ) : (
-            <div className="-mx-6 -mb-6">
-              <Table
-                data={recentOrders}
-                columns={orderColumns}
-                emptyState={
-                  <EmptyState
-                    variant="orders"
-                    size={56}
-                    title="No orders yet"
-                    description="New orders will appear here as they come in."
-                  />
-                }
-              />
-            </div>
-          )}
-        </Card>
-      )}
+      {/* ── The widgets: stat cards, pipeline, finance, urgent, routes, drivers, low stock, recent orders ── */}
+      <EditChrome edit={edit} ctx={ctx} principal={principal} permsState={permsState} />
     </div>
   );
 }

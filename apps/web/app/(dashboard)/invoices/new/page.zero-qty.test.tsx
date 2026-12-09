@@ -61,10 +61,21 @@ jest.mock("@/lib/api/margin", () => ({
   floorForCategory: () => null,
 }));
 jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
-let capturedOnScan: ((code: string) => void) | undefined;
+// W-1870 r2: a scan goes to the row whose search box has focus (the last-rendered button was a race: a 150 ms search
+// debounce can re-render an earlier row after the later one).
+const scanners = new Map<{ current: HTMLElement | null }, (code: string) => void>();
+let lastScanner: ((code: string) => void) | undefined;
+const capturedOnScan = (code: string) => {
+  for (const [ref, fn] of scanners) if (ref.current === document.activeElement) return fn(code);
+  return lastScanner?.(code);
+};
 jest.mock("@/components/BarcodeScannerButton", () => ({
-  BarcodeScannerButton: (props: { onScan: (code: string) => void }) => {
-    capturedOnScan = props.onScan;
+  BarcodeScannerButton: (props: {
+    inputRef: { current: HTMLElement | null };
+    onScan: (code: string) => void;
+  }) => {
+    scanners.set(props.inputRef, props.onScan);
+    lastScanner = props.onScan;
     return null;
   },
 }));
@@ -84,12 +95,12 @@ async function twoLineSale(secondQty: string) {
   await user.click(screen.getByRole("button", { name: /new sale/i }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
-  capturedOnScan!("012345678905");
+  capturedOnScan("012345678905");
   await screen.findByDisplayValue("Widget");
   await user.click(screen.getByRole("button", { name: /add line item/i }));
   const lastBox = screen.getAllByPlaceholderText(/description \/ product/i).pop()!;
   await user.click(lastBox);
-  capturedOnScan!("036000291452");
+  capturedOnScan("036000291452");
   await screen.findByDisplayValue("Gadget");
   const qty = screen.getAllByLabelText("Qty")[1];
   await user.clear(qty);
@@ -102,7 +113,6 @@ const createButton = () => screen.getAllByRole("button", { name: /create sale/i 
 
 beforeEach(() => {
   jest.clearAllMocks();
-  capturedOnScan = undefined;
 });
 
 describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", () => {
@@ -150,7 +160,7 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
     await user.click(screen.getByRole("button", { name: /new sale/i }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
-    capturedOnScan!("012345678905");
+    capturedOnScan("012345678905");
     await screen.findByDisplayValue("Widget");
     await user.click(screen.getByRole("button", { name: /add line item/i }));
     await user.type(screen.getAllByPlaceholderText(/description \/ product/i)[1], "Gizmo");
@@ -198,7 +208,7 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
     await user.click(screen.getByRole("button", { name: /new sale/i }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
-    capturedOnScan!("049000028911");
+    capturedOnScan("049000028911");
     await screen.findByDisplayValue("Sixpack");
     for (const title of ["Boxes", "Extra pieces"]) {
       const box = screen.getByTitle(title);
@@ -224,13 +234,24 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
     expect(row.className).toContain("max-md:scroll-mb-60");
   });
 
+  it("PR-10: at 390 the marked-line link sits just above the bar, never in its no-wrap row over the Total", async () => {
+    await twoLineSale("0");
+    const bar = screen.getByTestId("invoice-action-bar");
+    const link = within(bar).getByRole("button", { name: /go to the marked line/i });
+    expect(link.parentElement!.className).toEqual(
+      expect.stringMatching(
+        /max-md:absolute[^"]*max-md:bottom-full|max-md:bottom-full[^"]*max-md:absolute/,
+      ),
+    );
+  });
+
   it("BETA 2: a boxed line's pieces box wraps inside its cell, never under the price cell", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(screen.getByRole("button", { name: /new sale/i }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
-    capturedOnScan!("049000028911");
+    capturedOnScan("049000028911");
     await screen.findByDisplayValue("Sixpack");
     const line = screen.getByTitle("Boxes").parentElement!;
     const cls = line.className.split(/\s+/);
@@ -242,7 +263,8 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
   it("BETA 3: a marked line shows Not counted, a valid line shows its = total", async () => {
     await twoLineSale("0");
     expect(screen.getAllByText("Not counted").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("= $10.00")).toHaveLength(1);
+    const amounts = screen.getAllByTestId("line-total-amount").map((e) => e.textContent);
+    expect(amounts.filter((t) => t === "$10.00")).toHaveLength(1); // was "= $10.00" in the md strip
   });
 
   it("BETA 4: the skip link focuses the customer field without opening the list", async () => {

@@ -449,6 +449,18 @@ export const CHECK_RETURN_REASON_VALUES = [
   "OTHER",
 ] as const;
 export type CheckReturnReason = (typeof CHECK_RETURN_REASON_VALUES)[number];
+
+// W-1469 H-4 (SA-1549 (b)): the surface a payment was recorded through (Prisma `PaymentRecordedVia`). Pinned set-equal
+// by `enum-parity.spec.ts`. A null on the row means "Not recorded" (written before the column existed).
+export const PAYMENT_RECORDED_VIA_VALUES = [
+  "STAFF",
+  "DRIVER",
+  "COUNTER",
+  "BUYER_ONLINE",
+  "IMPORT",
+  "SYSTEM",
+] as const;
+export type PaymentRecordedVia = (typeof PAYMENT_RECORDED_VIA_VALUES)[number];
 export type TenantClass = (typeof TENANT_CLASS_VALUES)[number];
 
 // Feature grants PR-1: per-tenant entitlement override effect. Pinned set-equal to the
@@ -725,6 +737,7 @@ export const OPERATOR_PERMISSION_GROUP_VALUES = [
   "REPORTS",
   "BAD_DEBT",
   "COUNTER",
+  "PAYMENT_SPLIT",
 ] as const;
 export type OperatorPermissionGroup = (typeof OPERATOR_PERMISSION_GROUP_VALUES)[number];
 
@@ -851,6 +864,7 @@ export const LEGACY_SALES_DOCUMENT_KIND_VALUES = [
   "SALES_RECEIPT",
   "REFUND_RECEIPT",
   "NEGATIVE_UNKNOWN",
+  "PAYMENT",
 ] as const;
 export type LegacySalesDocumentKindValue = (typeof LEGACY_SALES_DOCUMENT_KIND_VALUES)[number];
 
@@ -860,6 +874,7 @@ export const LEGACY_SALES_LINE_KIND_VALUES = [
   "DISCOUNT",
   "NOTE",
   "OTHER",
+  "TAX",
 ] as const;
 export type LegacySalesLineKindValue = (typeof LEGACY_SALES_LINE_KIND_VALUES)[number];
 

@@ -44,18 +44,25 @@ function MerchFlagToggle({
         </span>
         <span className="block text-[11px] text-navy/60">{description}</span>
       </span>
-      <span
-        className={cn(
-          "relative inline-flex h-5 w-9 flex-none items-center rounded-full transition-colors",
-          active ? "bg-brand-500" : "bg-navy/20",
-        )}
-      >
+      <span className="flex flex-none items-center gap-2">
+        <span
+          className={cn("text-[11px] font-semibold", active ? "text-brand-700" : "text-navy/60")}
+        >
+          {active ? "On" : "Off"}
+        </span>
         <span
           className={cn(
-            "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
-            active ? "translate-x-4" : "translate-x-0.5",
+            "relative inline-flex h-5 w-9 flex-none items-center rounded-full transition-colors",
+            active ? "bg-brand-500" : "bg-navy/20",
           )}
-        />
+        >
+          <span
+            className={cn(
+              "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
+              active ? "translate-x-4" : "translate-x-0.5",
+            )}
+          />
+        </span>
       </span>
     </button>
   );

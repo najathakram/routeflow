@@ -53,12 +53,12 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     );
   });
 
-  it("adds COUNTER as the last permission group and does not use it", () => {
+  it("adds COUNTER right after BAD_DEBT (H-4a appends PAYMENT_SPLIT after it) and does not use it", () => {
     expect(squash(executable())).toContain(
       `ALTER TYPE "OperatorPermissionGroup" ADD VALUE 'COUNTER'`,
     );
-    expect(OPERATOR_PERMISSION_GROUP_VALUES[OPERATOR_PERMISSION_GROUP_VALUES.length - 1]).toBe(
-      "COUNTER",
+    expect(OPERATOR_PERMISSION_GROUP_VALUES.indexOf("COUNTER")).toBe(
+      OPERATOR_PERMISSION_GROUP_VALUES.indexOf("BAD_DEBT") + 1,
     );
     expect(executable().match(/COUNTER/g)).toHaveLength(1);
   });

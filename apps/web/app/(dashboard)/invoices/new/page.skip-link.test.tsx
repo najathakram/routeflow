@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { SkipToContentLink } from "@/components/SkipToContentLink";
 
@@ -96,9 +96,32 @@ describe("W-1870 PR-0 B-skip: the skip link lands on the form", () => {
     expect(screen.getByPlaceholderText(/search customers/i)).toHaveFocus();
   });
 
-  it("with no form on the page the link still lands on the main region", async () => {
+  it("on the chooser the link lands on the New sale card (2 keys: Tab, Enter), not the main region (W-1870 r2 F01)", async () => {
     const user = userEvent.setup();
     renderWithProviders(<Shell />);
+    await user.click(screen.getByText("Skip to content"));
+    const card = screen.getByRole("button", { name: /new sale/i });
+    expect(card).toHaveFocus();
+    expect(document.getElementById("main-content")).not.toHaveFocus();
+  });
+
+  it("Enter on the New sale card puts focus in the customer search, never on BODY (W-1870 r2 F01)", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Shell />);
+    await user.click(screen.getByText("Skip to content"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByPlaceholderText(/search customers/i)).toHaveFocus());
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("with no form and no chooser card the link would land on the main region", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <div>
+        <SkipToContentLink />
+        <main id="main-content" tabIndex={-1} />
+      </div>,
+    );
     await user.click(screen.getByText("Skip to content"));
     expect(document.getElementById("main-content")).toHaveFocus();
   });

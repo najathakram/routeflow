@@ -28,6 +28,7 @@ import { OrdersModule } from "./orders/orders.module";
 import { DocumentsModule } from "./documents/documents.module";
 import { BookkeepingModule } from "./bookkeeping/bookkeeping.module";
 import { SystemConfigModule } from "./system-config/system-config.module";
+import { LayoutsModule } from "./layouts/layouts.module";
 import { PolicyModule } from "./policy/policy.module";
 import { NotificationsModule } from "./notifications/notifications.module";
 import { RouteOptimizationModule } from "./route-optimization/route-optimization.module";
@@ -36,6 +37,7 @@ import { OrderTemplatesModule } from "./order-templates/order-templates.module";
 import { InventoryModule } from "./inventory/inventory.module";
 import { InvoicesModule } from "./invoices/invoices.module";
 import { CollectionsModule } from "./collections/collections.module";
+import { PaymentReviewModule } from "./payment-review/payment-review.module";
 import { AnalyticsModule } from "./analytics/analytics.module";
 import { CreditNotesModule } from "./credit-notes/credit-notes.module";
 import { EstimatesModule } from "./estimates/estimates.module";
@@ -154,6 +156,7 @@ import { AppService } from "./app.service";
     DocumentsModule,
     BookkeepingModule,
     SystemConfigModule,
+    LayoutsModule,
     PolicyModule,
     NotificationsModule,
     RouteOptimizationModule,
@@ -163,6 +166,7 @@ import { AppService } from "./app.service";
     // ─── Zoho-parity new modules ──────────────────────────────────────────────
     InvoicesModule,
     CollectionsModule,
+    PaymentReviewModule,
     AnalyticsModule,
     CreditNotesModule,
     EstimatesModule,

@@ -16,6 +16,7 @@ import {
   lockUserForAudit,
   readUserForAudit,
 } from "../../users/people-audit";
+import { OPERATOR_GRANT_REQUIRED_GROUPS } from "./operator-default-denied";
 import { permissionsVersionConflictException } from "./permission-errors";
 import {
   ALL_PERMISSION_GROUPS,
@@ -30,7 +31,10 @@ import {
  * entries of `GROUP_INTRODUCED` by `users.controller.permissions-write.spec.ts`. Master enforces COUNTER as an ordinary
  * stored group (nothing derives it from ORDERS), and ORDERS is locked on here, so keeping its stored state is exact.
  */
-export const NON_EDITABLE_PERMISSION_GROUPS: readonly OperatorPermissionGroup[] = ["COUNTER"];
+export const NON_EDITABLE_PERMISSION_GROUPS: readonly OperatorPermissionGroup[] = [
+  "COUNTER",
+  ...OPERATOR_GRANT_REQUIRED_GROUPS,
+];
 
 const LOCKED_ON: OperatorPermissionGroup = "ORDERS";
 

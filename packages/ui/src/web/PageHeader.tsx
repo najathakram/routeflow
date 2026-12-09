@@ -15,9 +15,9 @@ export const PageHeader = React.forwardRef<HTMLDivElement, PageHeaderProps>(
       {...props}
     >
       <div className="shrink">
-        {/* h2, not h1: the dashboard layout's top bar already renders the page
-            <h1>, so the large visible page title is the second-level heading.
-            Keeps one h1 per page and avoids a duplicate-h1 a11y violation. */}
+        {/* h2, not h1: this is the page's visible title. The dashboard layout's top bar
+            renders the page <h1> too, but visually hidden (sr-only), so there is still
+            exactly one h1 per page and the title shows once. */}
         <h2 className="text-2xl font-bold text-navy whitespace-nowrap">{title}</h2>
         {subtitle && <p className="mt-1 text-sm text-navy/70">{subtitle}</p>}
       </div>

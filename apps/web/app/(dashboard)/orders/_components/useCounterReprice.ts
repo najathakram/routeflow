@@ -7,6 +7,7 @@ import { useCustomerPriceHistory } from "@/lib/api/orders";
 import type { SaleLine } from "./counter-sale-scan";
 import { useTierLabels } from "@/lib/api/tier-labels";
 import { tierLabel } from "@/lib/tier-label";
+import { rememberedAtPack } from "@/lib/remembered-at-pack";
 import { repriceLines, repriceNote } from "./counter-sale-reprice";
 
 interface PickedLike {
@@ -70,8 +71,12 @@ export function useCounterReprice<C extends PickedLike>(deps: {
   const history = useCustomerPriceHistory(customer?.id);
   const historyRef = React.useRef(history.data);
   historyRef.current = history.data;
+  const linesNow = React.useRef(lines);
+  linesNow.current = lines;
+  // W-1871: the till shows what the server books: a price sold at another known pack is not remembered
   const rememberedOf = React.useCallback(
-    (productId: string): number | null => historyRef.current?.[productId]?.stickyPrice ?? null,
+    (productId: string): number | null =>
+      rememberedAtPack(historyRef.current, linesNow.current, productId) ?? null,
     [],
   );
   // The remembered prices of the cart's products: a refetch that changes one re-prices the cart.

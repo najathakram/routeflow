@@ -71,6 +71,11 @@ export interface ModalProps {
    * after the dialog opens would not be where it settles.
    */
   anchor?: "center" | "top";
+  /**
+   * Where the window sits: "center" (default), or a sheet from the "right" edge or the "bottom" edge (a side editor, a phone
+   * sheet). A sheet is still this Modal: the read-only notice slot, Escape, focus trap and the header X all come with it.
+   */
+  placement?: "center" | "right" | "bottom";
 }
 
 export const Modal = ({
@@ -90,6 +95,7 @@ export const Modal = ({
   closeClassName,
   headerActions,
   anchor = "center",
+  placement = "center",
 }: ModalProps) => {
   const contentRef = React.useRef<HTMLDivElement>(null);
   const notice = React.useContext(ModalNoticeContext);
@@ -98,6 +104,8 @@ export const Modal = ({
     <Dialog.Close
       className={cn(
         "ml-auto flex-shrink-0 rounded p-1 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500",
+        // a sheet is opened with a finger: its X is a 44 px target
+        placement !== "center" && "flex h-11 w-11 items-center justify-center",
         closeClassName,
       )}
       aria-label="Close"
@@ -132,9 +140,16 @@ export const Modal = ({
           onCloseAutoFocus={onCloseAutoFocus}
           onKeyDownCapture={onKeyDownCapture}
           className={cn(
-            "fixed left-1/2 z-50 w-full max-w-lg -translate-x-1/2 rounded-xl bg-white p-6 shadow-modal",
-            anchor === "top" ? "top-[4vh] translate-y-0" : "top-1/2 -translate-y-1/2",
-            scroll && "flex max-h-[92vh] flex-col",
+            placement === "center"
+              ? "fixed left-1/2 z-50 w-full max-w-lg -translate-x-1/2 rounded-xl bg-white p-6 shadow-modal"
+              : "fixed z-50 bg-white p-6 shadow-modal",
+            placement === "right" && "inset-y-0 right-0 w-full max-w-sm",
+            placement === "bottom" &&
+              "inset-x-0 bottom-0 h-[92vh] rounded-t-2xl pb-[max(1.5rem,env(safe-area-inset-bottom))]",
+            placement === "center" &&
+              (anchor === "top" ? "top-[4vh] translate-y-0" : "top-1/2 -translate-y-1/2"),
+            scroll && "flex flex-col",
+            scroll && placement === "center" && "max-h-[92vh]",
             "data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
             // Ease out on the way in (200 ms), ease in on the way out (150 ms); never linear (W-710).
@@ -145,11 +160,17 @@ export const Modal = ({
             "motion-reduce:!animate-none",
             // The enter keyframe starts from translate(var(--tw-enter-translate-x), ...): x stays pinned at
             // the -50% the dialog rests at in both anchors, or it would slide in from the left edge.
-            "data-[state=closed]:slide-out-to-left-1/2 data-[state=open]:slide-in-from-left-1/2",
-            anchor === "center" && [
-              "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
-              "data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-top-[48%]",
-            ],
+            placement === "center" &&
+              "data-[state=closed]:slide-out-to-left-1/2 data-[state=open]:slide-in-from-left-1/2",
+            placement === "right" &&
+              "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right",
+            placement === "bottom" &&
+              "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
+            placement === "center" &&
+              anchor === "center" && [
+                "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
+                "data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-top-[48%]",
+              ],
             className,
           )}
         >

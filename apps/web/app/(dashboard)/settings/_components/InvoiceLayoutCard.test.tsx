@@ -181,14 +181,26 @@ describe("InvoiceLayoutCard", () => {
   });
 });
 
-// SA-1197 (T12, C14): the one SHOW switch in the card. Absent = off, so its box starts unchecked; checking it sends
-// `showAccountBalance: true` (never the hide rows' inverse), and the preview shows the block under Balance Due.
+// SA-1197 (T12, C14) / IF-4a: the one SHOW switch in the card. The GET returns the parsed value, which is true for a tenant
+// that never wrote the key (IF-4a: on by default), so its box starts checked and the preview shows the block under Balance
+// Due; unchecking it sends `showAccountBalance: false` (never the hide rows' inverse).
 describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
   const NAME = "Show open balance on invoices";
 
-  it("T12: starts unchecked when the key was never written, and checking it PATCHes true", async () => {
+  it("IF-4a: starts checked when the GET says true for a tenant with no stored key, and unchecking PATCHes false", async () => {
     mockPatch.mockImplementation(() => new Promise(() => {}));
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    const box = screen.getByRole("checkbox", { name: NAME });
+    expect(box).toBeChecked();
+    expect(within(preview()).getByText("Other unpaid invoices")).toBeInTheDocument();
+    await userEvent.click(box);
+    await save();
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showAccountBalance: false });
+  });
+
+  it("T12: a stored false reads unchecked, and checking it PATCHes true", async () => {
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: false } as typeof ON} />);
     const box = screen.getByRole("checkbox", { name: NAME });
     expect(box).not.toBeChecked();
     expect(within(preview()).queryByText("Other unpaid invoices")).toBeNull();
@@ -233,26 +245,63 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
 // IF-4b: the account block's second form. The checkbox exists only while the block is on; checking it sends
 // `accountBalanceMode: "account"` (unchecking: "owed"), and the preview adds the two credit rows.
 describe("InvoiceLayoutCard: statement figures on the open balance block (IF-4b)", () => {
-  const NAME = "Show credit available and balance after credit";
+  // IF-4a round 2 (lead, option a): the box keeps its wiring; its copy says what account mode adds over owed now.
+  const NAME = "Also show the block when nothing else is owed";
 
   it("is disabled while the open balance block is off (lead ruling: nested, not hidden)", () => {
     renderWithProviders(<Harness />);
     expect(screen.getByRole("checkbox", { name: NAME })).toBeDisabled();
   });
 
-  it("starts unchecked (absent = owed) and checking it PATCHes account; the preview shows the credit rows", async () => {
+  it("starts unchecked (absent = owed) and checking it PATCHes account", async () => {
     mockPatch.mockImplementation(() => new Promise(() => {}));
     renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
     const box = screen.getByRole("checkbox", { name: NAME });
     expect(box).not.toBeChecked();
-    expect(within(preview()).queryByText("Credit available")).toBeNull();
     await userEvent.click(box);
     await save();
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { accountBalanceMode: "account" });
-    await waitFor(() =>
-      expect(within(preview()).getByText("Credit available")).toBeInTheDocument(),
-    );
+  });
+
+  // IF-4a (owner 2026-12-09, "Add credit rows"): owed mode prints the credit rows for a customer with credit, and the
+  // sample has credit, so the owed preview shows them too (red: owed preview had no credit rows).
+  // Mac BETA (IF-4a follow-up): the credit line says it once, in the parent help; the sub-option has no copy of it.
+  it("owed mode: the preview shows the credit rows, and the credit line appears once", () => {
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    expect(screen.getByRole("checkbox", { name: NAME })).not.toBeChecked();
+    expect(within(preview()).getByText("Credit available")).toBeInTheDocument();
     expect(within(preview()).getByText("Balance after credit")).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/with credit also sees? Credit available and Balance after credit\./),
+    ).toHaveLength(1);
+    expect(
+      screen.getByText(
+        "Prints the open balance, credit available and balance after credit on every invoice, even when they are $0.00.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("account mode: no owed-mode sentence; the preview keeps the credit rows", () => {
+    renderWithProviders(
+      <Harness
+        stored={{ ...ON, showAccountBalance: true, accountBalanceMode: "account" } as typeof ON}
+      />,
+    );
+    expect(
+      screen.queryByText(
+        "Customers with credit also see Credit available and Balance after credit.",
+      ),
+    ).toBeNull();
+    expect(within(preview()).getByText("Credit available")).toBeInTheDocument();
+  });
+
+  it("the parent help says a customer with credit also sees the credit rows", () => {
+    renderWithProviders(<Harness />);
+    expect(
+      screen.getByText(
+        /A customer with credit also sees Credit available and Balance after credit\./,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("stored account reads checked, and unchecking PATCHes owed", async () => {

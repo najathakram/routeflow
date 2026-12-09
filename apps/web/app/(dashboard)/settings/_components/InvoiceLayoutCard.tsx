@@ -136,17 +136,17 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
     <div className="ml-6 flex items-center gap-4 rounded-lg border border-surface-border bg-surface-raised p-4">
       <div className="flex-1 space-y-1">
         <p className="text-sm font-semibold text-navy">
-          Show credit available and balance after credit
+          Also show the block when nothing else is owed
         </p>
         <p className="text-xs text-navy/70">
-          Adds the customer&apos;s credit and the balance after it, the same figures as the account
-          statement. The block then prints even when nothing else is owed.
+          Prints the open balance, credit available and balance after credit on every invoice, even
+          when they are $0.00.
         </p>
       </div>
       <label className="inline-flex shrink-0 cursor-pointer items-center">
         <input
           type="checkbox"
-          aria-label="Show credit available and balance after credit"
+          aria-label="Also show the block when nothing else is owed"
           checked={mode === "account"}
           onChange={(e) => setModeEdit(e.target.checked ? "account" : "owed")}
           disabled={disabled || !parentOn}

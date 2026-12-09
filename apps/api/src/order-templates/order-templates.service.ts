@@ -14,7 +14,7 @@ import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { OrdersService } from "../orders/orders.service";
-import { customerPricing } from "../orders/units-prices-v2";
+import { customerPricing, stickyFor } from "../orders/units-prices-v2";
 import { resolveFulfilPath } from "../orders/fulfil-path-resolver";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import { orderTotalsOf } from "../orders/order-totals";
@@ -1155,7 +1155,7 @@ export class OrderTemplatesService {
         activePromos,
         qtyPieces,
         qtyUnits,
-        priceHistory[item.productId]?.stickyPrice ?? null,
+        stickyFor(priceHistory[item.productId], product),
         { boxes: null, pieces: null, unitsPerBox: upb },
         // S19: the 8th argument exists only when the pack is in the customer layer (flag off: master's 7 arguments).
         ...((layer ? [layer] : []) as [CustomerLayerPrice] | []),

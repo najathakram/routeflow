@@ -20,6 +20,8 @@ const CREDIT_DOCUMENT_KINDS: Record<LegacySalesDocumentKindValue, boolean> = {
   CREDIT_MEMO: true,
   REFUND_RECEIPT: true,
   NEGATIVE_UNKNOWN: true,
+  // W-1437 PR-8: a payment document carries no product lines; uses skip it like a credit.
+  PAYMENT: true,
 };
 
 /**

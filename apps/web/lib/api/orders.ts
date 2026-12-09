@@ -31,6 +31,7 @@ import type {
   RestrictionAck,
 } from "@routeflow/types";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
+import { beginSaleInFlight, endSaleInFlight } from "@/lib/order-created-echo";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import type {
   DiscountTaxBaseValue,
@@ -265,6 +266,9 @@ interface PaginatedResponse<T> {
   meta: { total: number; page: number; limit: number; totalPages: number };
 }
 
+/** The cache key of the list read below, shared with callers that reset it. */
+export const ordersKey = (params?: unknown) => ["orders", params] as const;
+
 export function useOrders(
   params?: {
     customerId?: string;
@@ -291,7 +295,7 @@ export function useOrders(
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
   return useQuery<PaginatedResponse<Order>>({
-    queryKey: ["orders", params],
+    queryKey: ordersKey(params),
     queryFn: () => apiClient.get("/orders", { params }).then((r) => r.data),
     ...options,
   });
@@ -443,21 +447,29 @@ export function useCreateSale() {
   const qc = useQueryClient();
   // Row 485: `idempotencyKey` travels as the Idempotency-Key HEADER (like the counter sale), never in the body.
   return useMutation<
-    { id: string; invoiceNumber?: string },
+    { id: string; invoiceNumber?: string; orderId?: string | null },
     Error,
     CreateSaleDto & { idempotencyKey?: string }
   >({
     // Row 485: an UNKNOWN outcome (a 5xx, a dropped connection, a body naming a committed sale) is rendered by the
     // page's lock panel alone; the global toast would contradict it. A definitive refusal still reaches the toast.
     meta: { localErrorToast: (err: unknown) => !isDefinitiveSaleRefusal(err) },
-    mutationFn: ({ idempotencyKey, ...dto }) =>
-      apiClient
-        .post(
+    mutationFn: async ({ idempotencyKey, ...dto }) => {
+      // W-1870 V2: while this sale is in flight its own "New order placed" echo waits for the reply (it names the order).
+      const sale = beginSaleInFlight();
+      try {
+        const r = await apiClient.post(
           "/orders/sell",
           dto,
           idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined,
-        )
-        .then((r) => r.data),
+        );
+        endSaleInFlight(sale, r.data);
+        return r.data;
+      } catch (err) {
+        endSaleInFlight(sale);
+        throw err;
+      }
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["invoices"] });

@@ -11,6 +11,7 @@ import {
   REFUND_PAID_WITH_STORE_CREDIT_COPY,
   UNCONFIRMED_COPY,
   creditNoteErrorCopy,
+  isExcessBoundRefusal,
   refundErrorMessage,
 } from "./credit-note-error-copy";
 
@@ -208,5 +209,39 @@ describe("SA-1091 AC-16: an order-wide over-credit says how much is left", () =>
     expect(creditNoteErrorCopy(apiError({ code: "CREDIT_NOTE_OVER_HEADROOM" }), "generic")).toBe(
       CREDIT_NOTE_ERROR_COPY.CREDIT_NOTE_OVER_HEADROOM,
     );
+  });
+});
+
+describe("W-1884: an excess-bound credit memo refusal says how much is left", () => {
+  const excess = (remaining: unknown) =>
+    apiError({
+      code: "CREDIT_NOTE_OVER_HEADROOM",
+      excessBound: true,
+      remaining,
+      message: "server text must never show 12.5",
+    });
+
+  it("reads 'Already credited, X left' in the screen's money format", () => {
+    const out = creditNoteErrorCopy(excess(12.5), "generic");
+    expect(out).toBe("Already credited, $12.50 left");
+    expect(out).not.toContain("server text");
+  });
+
+  it("room gone still names the figure; a missing or non-finite one keeps the fixed copy", () => {
+    expect(creditNoteErrorCopy(excess(0), "generic")).toBe("Already credited, $0.00 left");
+    expect(creditNoteErrorCopy(excess("12.5"), "generic")).toBe(
+      CREDIT_NOTE_ERROR_COPY.CREDIT_NOTE_OVER_HEADROOM,
+    );
+    expect(creditNoteErrorCopy(excess(undefined), "generic")).toBe(
+      CREDIT_NOTE_ERROR_COPY.CREDIT_NOTE_OVER_HEADROOM,
+    );
+  });
+
+  it("isExcessBoundRefusal is true only for that refusal, so the screen re-runs its preview on it alone", () => {
+    expect(isExcessBoundRefusal(excess(5))).toBe(true);
+    expect(isExcessBoundRefusal(excess(undefined))).toBe(false);
+    expect(isExcessBoundRefusal(apiError({ code: "CREDIT_NOTE_OVER_HEADROOM" }))).toBe(false);
+    expect(isExcessBoundRefusal(apiError({ code: "INVOICE_STALE" }))).toBe(false);
+    expect(isExcessBoundRefusal(new Error("network"))).toBe(false);
   });
 });

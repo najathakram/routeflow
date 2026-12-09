@@ -31,6 +31,17 @@ enum PaymentStatus {
   PENDING
 }
 
+// W-1469 H-4 (SA-1549 (b)): the surface a payment was recorded through. Null on every row written before the
+// columns existed (the history reads "Not recorded"). Mirrored as PAYMENT_RECORDED_VIA_VALUES (L-072).
+enum PaymentRecordedVia {
+  STAFF
+  DRIVER
+  COUNTER
+  BUYER_ONLINE
+  IMPORT
+  SYSTEM
+}
+
 // P5-12: lifecycle of a CHECK InvoicePayment. Always null on non-check payments.
 enum CheckStatus {
   RECORDED
@@ -270,6 +281,11 @@ model Invoice {
   // stored order). Written only in an invoice.create literal, through seedLineGrouping; no edit, restatement or PATCH writes it.
   // DISPLAY ONLY: never money. Null for every invoice that exists before the switch.
   lineGrouping           String?
+  // W-1723 IF-2h PR 1: the bill-to and ship-to address FROZEN on the invoice (shape: InvoiceAddressSnapshot in
+  // packages/types/api/invoices.ts). Nullable Json, no default, no backfill: null on every existing invoice (and for a
+  // walk-in or counter customer with no address). No writer or reader until W-1723 PR 3; the backfill is PR 2's gated script.
+  billTo                 Json?
+  shipTo                 Json?
 
   customer           Customer               @relation(fields: [customerId], references: [id])
   tenant             Tenant?                @relation(fields: [tenantId], references: [id])
@@ -526,6 +542,14 @@ model InvoicePayment {
   // SA-1208 M1-15: date this payment was voided (reader: voidedAt ?? bouncedAt). Nullable, never back-filled; no writer yet.
   voidedAt     DateTime?
   nsfFeeAmount Decimal?     @db.Decimal(10, 2)
+
+  // W-1469 H-4 (SA-1549 (b)): who recorded this payment and through which surface, and who voided it and why. Plain
+  // ids (no FK), nullable, never back-filled; the writers fill them from H-5. voidReason values live in one app
+  // constant (PAYMENT_VOID_REASON_VALUES, H-5), so a new reason needs no sitting.
+  recordedById String?
+  recordedVia  PaymentRecordedVia?
+  voidedById   String?
+  voidReason   String?
 
   // Payment image (receipt / slip / check photo). One image per payment EVENT:
   // grouped standalone rows share one object keyed by paymentGroupId, so these
@@ -1298,6 +1322,10 @@ model AdvancePayment {
   // PR). Plain id string, no FK relation, so it never blocks on the source
   // payment's own lifecycle. Null for every advance created the existing way.
   sourcePaymentId String?
+  // W-1469 H-4 (SA-1549 (b)): who recorded this advance and through which surface. Plain id (no FK), nullable,
+  // never back-filled; the writers fill them from H-5.
+  recordedById    String?
+  recordedVia     PaymentRecordedVia?
 
   customer     Customer         @relation(fields: [customerId], references: [id])
   tenant       Tenant?          @relation(fields: [tenantId], references: [id])
@@ -1593,6 +1621,8 @@ enum LegacySalesDocumentKind {
   SALES_RECEIPT
   REFUND_RECEIPT
   NEGATIVE_UNKNOWN
+  // W-1437 PR-8: a payment document (payments history adapter). Additive value.
+  PAYMENT
 }
 
 enum LegacySalesLineKind {
@@ -1601,6 +1631,8 @@ enum LegacySalesLineKind {
   DISCOUNT
   NOTE
   OTHER
+  // W-1437 PR-8: a tax line. Until the sitting TAX reads as OTHER. Additive value.
+  TAX
 }
 
 enum LegacyItemMatchMethod {
@@ -1638,9 +1670,13 @@ model LegacySalesDocument {
   sourceBalance      Decimal?                @db.Decimal(12, 2)
   overlap            Boolean                 @default(false)
   contentHash        String
+  // W-1437 PR-8: the batch that staged the opening-balance contribution to this row. Null on rows staged before
+  // PR-8 (read as single-batch). Composite (tenantId, openingBatchId) FK, NO ACTION, DEFERRABLE INITIALLY DEFERRED in SQL (checked at COMMIT; Prisma cannot express it; pinned by import-history-guard.pin.spec.ts, sitting-s1295-1-check.mjs and DB-10; lead amendment 12-07, R-2578 and ruling-pr8-line-fk).
+  openingBatchId     String?
   createdAt          DateTime                @default(now())
 
   batch    LegacyImportBatch @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  openingBatch LegacyImportBatch? @relation("LegacySalesDocumentOpeningBatch", fields: [tenantId, openingBatchId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
   file     LegacyImportFile  @relation(fields: [tenantId, fileId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
   customer Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   lines    LegacySalesLine[]
@@ -1656,6 +1692,8 @@ model LegacySalesDocument {
   @@index([tenantId, fileId])
   // FK-leading: the SET NULL action on a Customer delete runs WHERE "customerId" = $1 with no tenantId (Amendment 2 N1).
   @@index([customerId])
+  // FK-leading: the NO ACTION check on a batch delete looks up "openingBatchId" and does not lead with tenantId.
+  @@index([openingBatchId])
 }
 
 /// One line of a staged document. A line reaches its customer only through its document (SA-1522 Q1); `productId` is a
@@ -1678,9 +1716,12 @@ model LegacySalesLine {
   unitKnown      Boolean               @default(false)
   unitLabel      String?
   docDate        DateTime              @db.Date
+  // W-1437 PR-8: the batch that staged this line. Null on lines staged before PR-8. Composite (tenantId, batchId) FK, NO ACTION, DEFERRABLE INITIALLY DEFERRED in SQL (checked at COMMIT; pinned, see openingBatchId).
+  batchId        String?
   createdAt      DateTime              @default(now())
 
   document LegacySalesDocument @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  batch    LegacyImportBatch?  @relation("LegacySalesLineBatch", fields: [tenantId, batchId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
   product  Product?            @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   // Surrogate id leads: a uuid is globally unique, and the lead column serves the cascade delete.
@@ -1691,4 +1732,6 @@ model LegacySalesLine {
   @@index([tenantId, sourceItemKey])
   // FK-leading: the RESTRICT check on a Product delete runs WHERE "productId" = $1 with no tenantId (Amendment 2 N1).
   @@index([productId])
+  // FK-leading: the NO ACTION check on a batch delete looks up "batchId" and does not lead with tenantId.
+  @@index([batchId])
 }

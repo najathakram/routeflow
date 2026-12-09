@@ -113,13 +113,6 @@
 - **Lesson:** **Every file a path-filtered test reads is listed in that workflow's `paths`, in the same PR that adds the read. Treat two PRs that are each green as untested together until a run on the combined master says otherwise.**
 - **Guard:** `scripts/ci/path-filters.test.mjs` and the `scripts/verify-chain.txt` entry in `.github/workflows/tool-tests.yml`. Cf. [[L-264]] (verify the combined master).
 
-### L-423 · 2026-11-28 · tooling · a wrapper's kill step that fails must fail the run, and a tool flag is probed on every CI host OS before it is relied on (#4581, R-376)
-
-- **Symptom:** the W-1514 Verify wrapper killed the step's whole session with `pkill -s <sid>`. A Mac reader (R-376) found that macOS `pkill` has no `-s` and exits 2, so the budget kill there signalled nothing, and the wrapper still exited 124 as if the kill had worked.
-- **Root cause:** the wrapper ignored the kill tool's exit code, and the flag was checked only on Linux, where procps supports it. A kill that silently does nothing reads exactly like a kill that worked.
-- **Lesson:** **Check the exit code of every signal tool. Exit 2 or more means the kill did not happen: print it, fall back to signalling the leader, and exit with a distinct code (125), never the budget code. A script that runs on more than one OS probes each flag it needs on each host, and its self-test SKIPS (and says so) where the probe fails, never passes.**
-- **Guard:** `scripts/ci-budget.sh` (exit 125 on a broken kill) and `scripts/ci-budget.self-test.mjs` (K1-K3 with a stub `pkill` that exits 2 or 1; the `-s` probe SKIPs W1-W5, P and M where it fails), in `npm run verify` (#4581, `b7231f0cdf`).
-
 ### L-414 · 2026-11-26 · tooling · a hook that dies with exit 127 or 0xC0000374 and prints nothing is a runtime crash, not a missing command; the hook prints a refusal for every exit code it does not expect (#4563)
 
 - **Symptom:** pushes from the Windows PC died with exit 127 or 0xC0000374 and no output from the leak check, only on master-merge pushes with piped refs. The laptop passed the same pushes, so the first guesses were a missing command and a hook-shell problem.
@@ -135,6 +128,13 @@
 - **Guard:** none in the repo (lead tooling); the window script carries the explicit mapping.
 
 ## testing
+
+### L-353 · 2026-10-29 · testing · a spec with literal fixture dates, over code that reads the real clock, turns master red on a calendar date with no commit
+
+- **Symptom:** a train push went red on master's own billing spec (5 of 109 cases) although no commit had touched it; the train's members were suspected first.
+- **Root cause:** the code reads `new Date()` for a 72-hour floor while the spec billed a literal future date, so the case flipped once the wall clock passed the floor. Member passes were days old and nobody had run bare master that day.
+- **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
+- **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
 
 ### L-434 · 2026-12-03 · testing · a hand edit made to prove a test red carries a marker, and the push refuses any added marker line (#4945)
 
@@ -193,14 +193,20 @@
 - **Lesson:** **A pin that reads source text must handle every shape the repo writes (template expressions included), and its own spec must feed it the repo's real shapes. When a static pin goes red on a new file inside a train, change the source to a shape the pin reads (string concatenation, same classes); never edit the pin or its spec in the train.**
 - **Guard:** the by-hand train pre-check set runs the web static pins (`apps/web/app/*.static.test.ts`) before the long verify, so a red surfaces early. Cf. [[L-322]], [[L-323]].
 
-### L-353 · 2026-10-29 · testing · a spec with literal fixture dates, over code that reads the real clock, turns master red on a calendar date with no commit
-
-- **Symptom:** a train push went red on master's own billing spec (5 of 109 cases) although no commit had touched it; the train's members were suspected first.
-- **Root cause:** the code reads `new Date()` for a 72-hour floor while the spec billed a literal future date, so the case flipped once the wall clock passed the floor. Member passes were days old and nobody had run bare master that day.
-- **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
-- **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
-
 ## domain
+
+### L-072 · 2026-09-03 · domain · wave E `imp-10b`
+
+- **Symptom:** 4 hand-typed client mirrors of Prisma enums drifted from the schema (invented,
+  renamed, or omitted values); one hid a real action and broke a list filter.
+- **Root cause:** each mirror was an independently hand-typed string union — TS never compares
+  two such unions to each other, so the drift compiled clean and stayed invisible.
+- **Lesson:** **Never hand-declare a client mirror of a server (Prisma) enum — derive one
+  const-array union per enum from a shared package and pin it set-equal to `Object.values()` of
+  the real enum in a spec, never against a second hand-typed "expected" list.**
+- **Guard:** `apps/api/src/common/enum-parity.spec.ts` — a generic table (40 enums) against
+  `packages/types/api/enums.ts`, plus a regression layer pinning the drifted files and the
+  mobile jest stub that can't `require` the shared package directly.
 
 ### L-436 · 2026-12-04 · domain · an integrity check that flags a state keys on when the row was written against the state change; an undated row gets its own visible check (#5048, B1665)
 
@@ -236,13 +242,6 @@
 - **Root cause:** every refund and reversal reader priced the return's raw `qty` as if all of it had been billed. "Billed" was never separated from "returned", and a split recomputed later from a live, editable invoice could shift.
 - **Lesson:** **When a quantity feeds money, store the billed/never-billed split once, at the moment the state is claimed and under the same lock, and have every money reader consume one helper (`billedPart`) instead of the raw qty. "Never billed" means never CHARGED on a creditable invoice, not "not delivered".**
 - **Guard:** `apps/api/src/returns/b1458-never-billed-return.db.spec.ts` (real Postgres, the amount in each case) and `apps/api/src/credit-notes/line-credit-headroom.never-billed.spec.ts` (red if either replay line goes back to raw qty); NOT VALID CHECKs on `neverBilledQty`. Cf. [[L-301]] (read under the lock).
-
-### L-424 · 2026-11-29 · domain · a marker an async-event handler writes is ended by every terminal exit of its session, in either event order; the provider does not order its events (#4604, SA-1340; #4590, W-1518)
-
-- **Symptom:** a settled plan pick that was refused unapplied could arrive before its own unpaid completion. The late completion wrote the link marker, the link stayed pending, and every later checkout was refused as still clearing and every price push skipped until staff acted. #4590 had already closed three other exits that left the same marker pending.
-- **Root cause:** the handler ended the session's marker on the exits someone had tested in the usual order (completion, then settle). A refused-pick exit did not pass `sessionMarker`, so with the events reversed nothing ended the link. Money failed safe; the business was stuck.
-- **Lesson:** **When a webhook handler writes a state marker, list every terminal outcome of the session (paid, refused, failed debit, expired, cancelled) and make each one end that session's marker through the one writer, whatever order the events arrive in. Test each terminal exit with its events in both orders, and keep the writer's own "only this session, only if nothing is linked" guard so an extra end is inert.**
-- **Guard:** the SA-1340 and W-1518 cases in `apps/api/src/billing/` specs (a refused settle before its unpaid completion is not pending; an orphan card-pick row never ends a new session's link); the fix-revert probe of dropping `sessionMarker` turns three red.
 
 ### L-425 · 2026-11-29 · domain · a requirement stamped once at a lifecycle step goes stale when its inputs change later; derive it live through one function that the gate and every open read call (#4606, B149, B186)
 
@@ -316,19 +315,6 @@
 - **Guard:** none automatic; DB specs that race two callers against one row. Cf. [[L-239]].
 - **Recurrence 2026-10-18 (B1234):** the delivered-line lock ran on the locked rows but decided whether it applied from the order status read before the lock, so a delivery landing in between skipped it. Applicability is guard state too: read it under the lock. Unit + DB stale-read cases now pin it.
 
-### L-072 · 2026-09-03 · domain · wave E `imp-10b`
-
-- **Symptom:** 4 hand-typed client mirrors of Prisma enums drifted from the schema (invented,
-  renamed, or omitted values); one hid a real action and broke a list filter.
-- **Root cause:** each mirror was an independently hand-typed string union — TS never compares
-  two such unions to each other, so the drift compiled clean and stayed invisible.
-- **Lesson:** **Never hand-declare a client mirror of a server (Prisma) enum — derive one
-  const-array union per enum from a shared package and pin it set-equal to `Object.values()` of
-  the real enum in a spec, never against a second hand-typed "expected" list.**
-- **Guard:** `apps/api/src/common/enum-parity.spec.ts` — a generic table (40 enums) against
-  `packages/types/api/enums.ts`, plus a regression layer pinning the drifted files and the
-  mobile jest stub that can't `require` the shared package directly.
-
 ### L-223 · 2026-09-26 · domain · "one ledger writer" needs a sweep of every emit site, not the named ones (B863–B866)
 
 - **Symptom:** after the named add-on call sites were routed through the new single ledger writer, `subscribe()` still booked add-ons with its own emit on the old live-catalog formula. Only the run's final review caught it.
@@ -339,6 +325,13 @@
 
 ## security
 
+### L-438 · 2026-12-09 · security · a new controller on `RolesGuard` declares `@Roles` per route, and a spec runs the real guard, because the guard fails closed and a mocked one hides it (#5356, W-1497)
+
+- **Symptom:** GET and PUT `/layouts/dashboard` returned a bare 403 for an operator and a tenant admin, while `/orders` returned 200 on the same token.
+- **Root cause:** `LayoutsController` used `@UseGuards(JwtAuthGuard, RolesGuard)` with no `@Roles`, and `RolesGuard` refuses when no roles are declared. The unit specs called the controller or mocked the guard, so the refusal never ran.
+- **Lesson:** **Putting `RolesGuard` on a class without `@Roles` on its routes locks out every role. Declare `@Roles` on each route (a read and a write can admit different roles), and run the real `RolesGuard` and `Reflector` in front of the controller in the spec, for each role.**
+- **Guard:** `apps/api/src/layouts/layouts.controller.roles.spec.ts` (all five roles on GET, the write roles on PUT); the operator-permission census pins the controller as `@PermissionBase`. No scan yet for a `RolesGuard` class with an undecorated route.
+
 ### L-188 · 2026-09-17 · security · demo-booking OAuth/booking tokens in URL query strings
 
 - **Symptom:** an OAuth/booking token traveled as a URL query parameter, the exact shape that ends up in server access logs, browser history, `Referer` headers, and analytics scripts.
@@ -347,6 +340,13 @@
 - **Guard:** none yet; propose a lint/review checklist item flagging `token`/`code`/`secret`-named query params on any new route. Restored 2026-11-01 (it was archived on 2026-10-31 for room): this is a rule about RouteFlow's own routes, and the agent privacy rules cover what an agent does with URLs, not what the app puts in them.
 
 ## web
+
+### L-437 · 2026-12-09 · web · a focus fix needs a check in a real browser; jsdom has no exit animation, so a Radix close handler that passes in jest can fire late in Chromium (#5359, W-1497)
+
+- **Symptom:** edit-mode focus rows passed jest, yet the "changed in another window" prompt set a `doneWanted` flag that stayed set after edit mode ended, so the next Edit dashboard put focus on Done, and one Enter closed edit mode. One focus case also passed at its own red commit, so it proved nothing.
+- **Root cause:** Radix fires `onCloseAutoFocus` after the dialog unmounts, and in a browser after the 150 ms exit animation, so passive effects have already run by then. jsdom has no animation, so jest ordered the events differently from Chromium. Trusting the jest run, and the reviewers who judged from the diff, left the late handler unchecked.
+- **Lesson:** **A handler that Radix defers past unmount keeps no state that another effect resets, and every focus test is watched red first. Before calling a focus fix done, run the Playwright keyboard spec in Chromium; a jest green on focus is not evidence about timing.**
+- **Guard:** the late restore was dropped and the handler parks focus while the save runs (#5359 rounds 3 and 4); `apps/web/e2e/dashboard-edit.spec.ts` carries the Chromium cases (E2E is skipped on PRs, so the Mac's run is the check). No automatic scan for a stateful `onCloseAutoFocus` yet.
 
 ### L-415 · 2026-11-27 · web · a rename that deletes CSS custom properties leaves every `var()` that named them invalid, and an invalid background computes to transparent while the text stays white; a static test resolves every `var()` of a shared shell (#4566)
 
@@ -378,6 +378,13 @@
 
 ## deploy
 
+### L-360 · 2026-10-30 · deploy · a landing is deployed only when every service status on the merge commit is SUCCESS; the repo has more than api and web
+
+- **Symptom:** a train merge showed api and web SUCCESS while the mobile service failed. A gate that named "both services" would have called the landing done.
+- **Root cause:** the deploy gate counted two services, but the commit carries one status per Railway service (api, web, mobile and the root), and mobile builds from the same packages and lockfile.
+- **Lesson:** **Read every status context on the merge commit (`gh api repos/<owner>/<repo>/commits/<sha>/status`). A landing is done when none is failure or pending, and a failed one is read before anything else ships.**
+- **Guard:** the window script prints every context and stops on any failure; the runbook wording is owed. Extended 2026-10-31 (train Y): the script also waits until NO service is pending before it flips private (the Y script flipped on the web failure while api and mobile were still building); the Z merge script's `wait_settled` does this and its EXIT trap waits the same way.
+
 ### L-418 · 2026-11-27 · deploy · a post-merge job that is cancelled at its time cap every run is no signal; PR checks show the E2E job as skipped, so a red there goes unseen
 
 - **Symptom:** for about two weeks (sampled runs from 2026-11-12 to 2026-11-27) every sampled master run whose `E2E (Playwright)` job actually started ended `cancelled` at 45 minutes and 15 seconds. Site PRs merged with their E2E red and nobody saw it, because on a PR the E2E jobs are `skipped` and the run reads green.
@@ -392,9 +399,3 @@
 - **Lesson:** **A smoke script's target is part of its result. Print the base URL first and name it in the report; production proof sets `SMOKE_BASE_URL` to the deployed API and says so, and a pass without that line counts as local only.**
 - **Guard:** none automatic. Cf. [[L-360]], [[L-393]].
 
-### L-360 · 2026-10-30 · deploy · a landing is deployed only when every service status on the merge commit is SUCCESS; the repo has more than api and web
-
-- **Symptom:** a train merge showed api and web SUCCESS while the mobile service failed. A gate that named "both services" would have called the landing done.
-- **Root cause:** the deploy gate counted two services, but the commit carries one status per Railway service (api, web, mobile and the root), and mobile builds from the same packages and lockfile.
-- **Lesson:** **Read every status context on the merge commit (`gh api repos/<owner>/<repo>/commits/<sha>/status`). A landing is done when none is failure or pending, and a failed one is read before anything else ships.**
-- **Guard:** the window script prints every context and stops on any failure; the runbook wording is owed. Extended 2026-10-31 (train Y): the script also waits until NO service is pending before it flips private (the Y script flipped on the web failure while api and mobile were still building); the Z merge script's `wait_settled` does this and its EXIT trap waits the same way.
