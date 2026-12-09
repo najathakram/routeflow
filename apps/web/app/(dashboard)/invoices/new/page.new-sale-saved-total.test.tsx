@@ -98,10 +98,14 @@ function saved(body: CreateSaleDto, isTaxExempt: boolean) {
   );
 }
 
-/** The one Total the composer shows (W-1870 PR-7: the action bar's; the footer and the summary card carry none). */
+/** The Total the composer shows: the action bar's (below xl) and the summary card's (from xl, PR-9); both must be the saved one. */
 function totalsOnScreen(): string[] {
-  expect(screen.queryAllByText(/^Total$/)).toHaveLength(0);
-  return [screen.getByText("Total amount").nextElementSibling?.textContent ?? ""];
+  const card = screen.getByText("Total", { selector: "dt" });
+  expect(screen.queryAllByText(/^Total$/)).toHaveLength(1);
+  return [
+    screen.getByText("Total amount").nextElementSibling?.textContent ?? "",
+    card.nextElementSibling?.textContent ?? "",
+  ];
 }
 
 /** The summary card's tax figure; a zero-tax footer shows no tax row at all. */

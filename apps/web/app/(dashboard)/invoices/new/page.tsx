@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useShellLeft } from "@/lib/use-shell-left";
+import { useShellInsets } from "@/lib/use-shell-left";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import {
@@ -420,7 +421,7 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
-  const shellLeft = useShellLeft(); // the bar starts where the page does, not under the sidebar rail
+  const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
@@ -2836,6 +2837,10 @@ export default function NewInvoicePage() {
                     </dd>
                   </div>
                 )}
+                <div className="flex justify-between border-t border-surface-border pt-2">
+                  <dt className="font-semibold text-navy">Total</dt>
+                  <dd className="text-base font-bold text-navy">{fmt(total)}</dd>
+                </div>
               </dl>
             </Card>
           </div>
@@ -2882,7 +2887,7 @@ export default function NewInvoicePage() {
       <div
         data-testid="invoice-action-bar"
         ref={actionBarCb}
-        style={{ left: shellLeft }}
+        style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -2992,8 +2997,11 @@ export default function NewInvoicePage() {
             >
               Cancel
             </button>
+            {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
+            <DraftDockSlot />
           </div>
-          <div className="text-right">
+          {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
+          <div className="text-right xl:hidden">
             <p className="text-xs text-navy/70">Total amount</p>
             <p className="text-lg font-bold text-navy">{fmt(total)}</p>
           </div>

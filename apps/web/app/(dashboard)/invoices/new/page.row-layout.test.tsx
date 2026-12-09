@@ -262,9 +262,10 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
 describe("W-1870 PR-7: page rows", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("P1: the action bar carries the page's one Total; the card totals and the summary say none", async () => {
+  it("P1: the action bar carries the page's one Total; the line cards say none; the summary card repeats it from xl", async () => {
     await lineAfterScan(/new sale/i);
-    expect(screen.queryAllByText(/^Total$/)).toHaveLength(0);
+    // one Total per width: the bar's below xl, the summary card's from xl (the bar's hides there)
+    expect(screen.queryAllByText(/^Total$/)).toHaveLength(1);
     expect(
       within(screen.getByTestId("invoice-action-bar")).getByText("Total amount"),
     ).toBeVisible();
@@ -296,6 +297,37 @@ describe("W-1870 PR-7: page rows", () => {
       }
     },
   );
+
+  it("PR-9 (Mac): the Drafts button has its place in the action bar, so it never floats over a line", async () => {
+    await lineAfterScan(/new sale/i);
+    expect(
+      within(screen.getByTestId("invoice-action-bar")).getByTestId("draft-dock-slot"),
+    ).toBeInTheDocument();
+  });
+
+  it("PR-9 (Mac): the bar stops where the scroller's content ends, not under its 15px scrollbar", async () => {
+    const main = document.createElement("main");
+    main.id = "main-content";
+    main.getBoundingClientRect = () => ({ left: 240 }) as DOMRect;
+    Object.defineProperty(main, "clientWidth", { value: window.innerWidth - 240 - 15 });
+    document.body.appendChild(main);
+    try {
+      await lineAfterScan(/new sale/i);
+      const bar = screen.getByTestId("invoice-action-bar");
+      expect(bar.style.left).toBe("240px");
+      expect(bar.style.right).toBe("15px");
+    } finally {
+      main.remove();
+    }
+  });
+
+  it("PR-9 (Mac): the summary card at xl carries the Total (the bar's Total hides there), never a lone Subtotal", async () => {
+    await lineAfterScan(/new sale/i);
+    const summary = screen.getByTestId("invoice-summary");
+    expect(within(summary).getByText("Total")).toBeVisible();
+    const barTotal = within(screen.getByTestId("invoice-action-bar")).getByText("Total amount");
+    expect(cls(barTotal.parentElement!)).toContain("xl:hidden");
+  });
 
   it("P3: Reference / PO and Subject are one column at 390 and two from sm", async () => {
     await lineAfterScan(/new sale/i);
