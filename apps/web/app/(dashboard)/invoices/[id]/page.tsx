@@ -1281,8 +1281,11 @@ export default function InvoiceDetailPage() {
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (invoice) setTitle(invoice.invoiceNumber);
-  }, [invoice, setTitle]);
+    // W-1870 PR-8: the loaded page renders its own h1 (the number), so the top bar's steps aside only then.
+    setTitle(invoice?.invoiceNumber ?? "Invoice", {
+      pageHasH1: !isLoading && !isError && !!invoice,
+    });
+  }, [invoice, isLoading, isError, setTitle]);
 
   // Regulated SEPARATE_SECTION grouping (T1-16#1): lines whose tracked category is
   // treated as SEPARATE_SECTION are pulled out of the flat list and rendered under

@@ -996,9 +996,9 @@ export default function EditInvoicePage() {
     (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
     !hasUnitLine(invoice.items) &&
     !review;
-  const invoiceNumber = invoice?.invoiceNumber;
+  const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
   React.useEffect(() => {
-    if (invoiceNumber) setTitle(invoiceNumber, { pageHasH1: formHasH1 });
+    setTitle(invoiceNumber, { pageHasH1: formHasH1 });
   }, [invoiceNumber, formHasH1, setTitle]);
 
   // ── Guards ────────────────────────────────────────────────────────────────────

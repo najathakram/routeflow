@@ -44,7 +44,7 @@ export function foldedBarItems(c: FoldContext): OrdersMoreMenuItem[] {
     });
   if (c.showUnvoid)
     items.push({ label: "Unvoid", onSelect: afterMenuCloses(c.onUnvoid), disabled: c.busy.unvoid });
-  if (c.showAdjust) items.push({ label: "Adjust prices", onSelect: c.onAdjust });
+  if (c.showAdjust) items.push({ label: "Adjust prices", onSelect: afterMenuCloses(c.onAdjust) });
   return items;
 }
 
