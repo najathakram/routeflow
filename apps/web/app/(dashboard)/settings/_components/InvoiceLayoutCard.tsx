@@ -142,12 +142,6 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
           Prints the open balance, credit available and balance after credit on every invoice, even
           when they are $0.00.
         </p>
-        {/* IF-4a (owner 2026-12-09): owed mode prints the credit rows for a customer with credit. */}
-        {mode === "account" ? null : (
-          <p className="text-xs text-navy/70">
-            Customers with credit also see Credit available and Balance after credit.
-          </p>
-        )}
       </div>
       <label className="inline-flex shrink-0 cursor-pointer items-center">
         <input
