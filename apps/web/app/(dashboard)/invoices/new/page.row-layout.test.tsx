@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { lineRowGrid } from "./row-grid";
 
@@ -210,17 +210,38 @@ describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () =
   );
 });
 
-describe("W-1870 polish R5: at 390 the price aids get a full row", () => {
+describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("a sale line's Rate and Qty cells span all four columns below md, and stay one cell at md", async () => {
+  it("a sale line keeps Rate beside Qty (col-span-2) and puts the aids on a col-span-4 row below it", async () => {
     await lineAfterScan(/new sale/i);
-    const history = screen.getByRole("button", { name: /history/i });
-    const rateCell = history.parentElement!;
-    expect(rateCell).toContainElement(screen.getByLabelText("Unit price"));
-    expect(cls(rateCell)).toContain("max-md:col-span-4");
-    expect(cls(rateCell)).not.toContain("max-md:col-span-2");
-    const qtyCell = lineRow().querySelector("[data-qty-cell]")!;
-    expect(cls(qtyCell)).toContain("max-md:col-span-4");
+    const history = screen.getByRole("button", { name: /price history/i });
+    const aidsRow = history.parentElement!;
+    const cell = aidsRow.parentElement!;
+    const input = screen.getByLabelText("Unit price");
+    expect(cls(cell)).toContain("max-md:contents");
+    expect(cls(aidsRow)).toContain("max-md:col-span-4");
+    expect(cls(input.parentElement!)).toContain("max-md:col-span-2");
+    expect(aidsRow).not.toContainElement(input);
+    expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
+  });
+
+  it("Alt+H from the Rate input still opens the history (the scope is the whole Rate cell)", async () => {
+    await lineAfterScan(/new sale/i);
+    fireEvent.keyDown(screen.getByLabelText("Unit price"), {
+      key: "h",
+      code: "KeyH",
+      altKey: true,
+    });
+    expect(await screen.findByRole("dialog", { name: "Price history" })).toBeInTheDocument();
+  });
+
+  it("an Other charge card keeps its Rate and Qty cells exactly as before (col-span-2, no contents)", async () => {
+    await lineAfterScan(/other charge/i);
+    const cell = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!;
+    expect(cls(cell)).toContain("max-md:col-span-2");
+    expect(cls(cell)).not.toContain("max-md:contents");
+    expect(cell.innerHTML).not.toContain("max-md:col-span-4");
+    expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
   });
 });

@@ -45,6 +45,21 @@ describe("PriceChips polish (W-1870)", () => {
     expect(chips()).toHaveLength(3);
   });
 
+  it("R1: the same price, day and label on a different pack size keeps both chips", () => {
+    render(
+      <PriceChips
+        entry={entry([
+          { ...row("2026-12-08T15:00:00.000Z", 20, "Box"), salePack: 12 },
+          { ...row("2026-12-08T09:00:00.000Z", 20, "Box"), salePack: 24 },
+        ])}
+        unitHint="case"
+        onUsePrice={jest.fn()}
+        showUnit
+      />,
+    );
+    expect(chips()).toHaveLength(2);
+  });
+
   it("R4: with labelNewest the chips are out of the tab order, without it they are not", () => {
     const e = entry([row("2026-12-08T15:00:00.000Z", 20)]);
     const { unmount } = render(<PriceChips entry={e} onUsePrice={jest.fn()} labelNewest />);

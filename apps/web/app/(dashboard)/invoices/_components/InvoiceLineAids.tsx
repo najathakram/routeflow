@@ -4,6 +4,7 @@ import * as React from "react";
 import { formatDayLabel } from "@/lib/day-label";
 import { MarginHint } from "@/components/MarginHint";
 import { PriceChips, PriceHistoryButton, lineHistoryHints } from "@/components/PriceHistory";
+import { isAboveListLine } from "@routeflow/pricing";
 import { usePriceSummary, type PriceSummaryResponse } from "@/lib/api/price-history";
 
 /**
@@ -67,6 +68,7 @@ export function InvoiceLineAids({
   started,
   onBackToTier,
   excludeInvoiceId,
+  scopeSelector,
 }: {
   item: InvoiceHistoryLine;
   customer: { id: string; businessName: string } | null;
@@ -78,6 +80,8 @@ export function InvoiceLineAids({
   onBackToTier?: (key: string, price: number) => void;
   /** The invoice being edited (the edit page): history leaves out that invoice and its order. */
   excludeInvoiceId?: string | null;
+  /** The Rate cell, when the aids sit in a row of their own beside it (New sale below md): Alt+H listens there. */
+  scopeSelector?: string;
 }) {
   if (!customer || !item.productId || locked) return null;
   const hints = lineHistoryHints(item);
@@ -115,6 +119,7 @@ export function InvoiceLineAids({
         onUsePrice={(price) => onUsePrice(item.key, price)}
         label="History"
         excludeInvoiceId={excludeInvoiceId}
+        scopeSelector={scopeSelector}
       />
       <PriceChips
         entry={entry}
@@ -193,5 +198,24 @@ export function InvoiceLineCost({
         {...(onDemand ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) } : {})}
       />
     </div>
+  );
+}
+
+/** The regular price, struck, under the Rate input of a line sold below it (a tier above its list strikes nothing). */
+export function StruckRegularPrice({
+  item,
+}: {
+  item: {
+    unitPrice: number;
+    regularPrice?: number;
+    isSpecialPrice?: boolean;
+  };
+}) {
+  if (!item.isSpecialPrice || item.regularPrice === undefined) return null;
+  if (isAboveListLine({ unitPrice: item.unitPrice, originalPrice: item.regularPrice })) return null;
+  return (
+    <p className="text-xs line-through text-navy/70 mt-0.5 text-right">
+      ${item.regularPrice.toFixed(2)}
+    </p>
   );
 }

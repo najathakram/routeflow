@@ -1,5 +1,6 @@
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MarginHint } from "./MarginHint";
 
 jest.mock("@/lib/api/cost-history", () => ({
@@ -52,10 +53,36 @@ describe("W-1870 polish: the margin figure and the eye", () => {
     const { unmount } = render(
       <MarginHint {...props} cueSize="body" concealed onToggleConcealed={jest.fn()} />,
     );
-    expect(screen.getByTestId("cost-eye")).toHaveAttribute("aria-label", "Show cost and margin");
+    expect(screen.getByTestId("cost-eye")).toHaveAttribute("aria-label", "Show cost & margin");
     unmount();
     render(<MarginHint {...props} concealed onToggleConcealed={jest.fn()} />);
     expect(screen.getByTestId("cost-eye")).not.toHaveAttribute("aria-label");
+  });
+
+  it("R3: the eye's accessible name and title are one string", () => {
+    render(<MarginHint {...props} cueSize="body" concealed onToggleConcealed={jest.fn()} />);
+    const eye = screen.getByTestId("cost-eye");
+    expect(eye.getAttribute("aria-label")).toBe(eye.getAttribute("title"));
+  });
+
+  it("R3: focus stays on the eye button after it toggles", async () => {
+    const user = userEvent.setup();
+    function Host() {
+      const [concealed, setConcealed] = React.useState(true);
+      return (
+        <MarginHint
+          {...props}
+          cueSize="body"
+          concealed={concealed}
+          onToggleConcealed={() => setConcealed((v) => !v)}
+        />
+      );
+    }
+    render(<Host />);
+    await user.click(screen.getByTestId("cost-eye"));
+    expect(screen.getByTestId("cost-eye-off")).toHaveFocus();
+    await user.click(screen.getByTestId("cost-eye-off"));
+    expect(screen.getByTestId("cost-eye")).toHaveFocus();
   });
 
   it("R3: the hide button has a name on cueSize body", () => {

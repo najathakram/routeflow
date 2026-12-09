@@ -87,7 +87,6 @@ import {
   type InvoiceTotalsLine,
   customerLinePrice,
   customerTierFor,
-  isAboveListLine,
   normalizeBoxesPieces,
   perUnitPrice,
   pendingScanDecision,
@@ -143,6 +142,7 @@ import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
   InvoiceLineCost,
+  StruckRegularPrice,
   useInvoiceLineSummary,
 } from "../_components/InvoiceLineAids";
 import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
@@ -2493,7 +2493,7 @@ export default function NewInvoicePage() {
                     <div
                       data-qty-cell
                       onBlur={() => qtyNote.release(item.key)}
-                      className="min-w-0 max-md:col-span-4 md:block"
+                      className="min-w-0 max-md:col-span-2 md:block"
                     >
                       <span className={MOBILE_FIELD_LABEL}>Qty</span>
                       {item.unitLabel ? (
@@ -2591,69 +2591,70 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Unit price */}
-                    <div className="max-md:col-span-4">
-                      <span className={MOBILE_FIELD_LABEL}>Rate</span>
-                      <MoneyInput
-                        min={0}
-                        value={item.unitPrice}
-                        onChange={(v) => setLinePrice(item.key, v ?? 0)}
-                        readOnly={!!pendingUnitOf(item)}
-                        aria-disabled={!!pendingUnitOf(item) || undefined}
-                        aria-label="Unit price"
-                        className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
-                      />
-                      {item.isSpecialPrice &&
-                        item.regularPrice !== undefined &&
-                        !isAboveListLine({
-                          unitPrice: item.unitPrice,
-                          originalPrice: item.regularPrice,
-                        }) && (
-                          <p className="text-xs line-through text-navy/70 mt-0.5 text-right">
-                            ${item.regularPrice.toFixed(2)}
+                    <div
+                      data-rate-cell
+                      className={isSale ? "max-md:contents" : "max-md:col-span-2"}
+                    >
+                      <div className={isSale ? "max-md:col-span-2" : undefined}>
+                        <span className={MOBILE_FIELD_LABEL}>Rate</span>
+                        <MoneyInput
+                          min={0}
+                          value={item.unitPrice}
+                          onChange={(v) => setLinePrice(item.key, v ?? 0)}
+                          readOnly={!!pendingUnitOf(item)}
+                          aria-disabled={!!pendingUnitOf(item) || undefined}
+                          aria-label="Unit price"
+                          className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                        />
+                        <StruckRegularPrice item={item} />
+                      </div>
+                      <div className={isSale ? "max-md:col-span-4" : undefined}>
+                        <InvoiceLineAids
+                          scopeSelector="[data-rate-cell]"
+                          item={item}
+                          customer={customer}
+                          summary={priceSummary}
+                          locked={!!pendingUnitOf(item)}
+                          onUsePrice={setLinePrice}
+                          started={startedView(item)}
+                          onBackToTier={setLinePrice}
+                        />
+                        {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
+                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
+                        {saleLineMovedOffSpecial(item) && (
+                          <input
+                            type="text"
+                            maxLength={200}
+                            value={item.overrideReason ?? ""}
+                            onChange={(e) =>
+                              updateItem(item.key, { overrideReason: e.target.value })
+                            }
+                            aria-label="Reason (required)"
+                            aria-invalid={saleLineNeedsReason(item)}
+                            placeholder="Reason (required)"
+                            className={cn(
+                              "mt-1 h-8 w-full rounded border bg-white px-2 text-xs max-md:h-11 max-md:text-sm text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500",
+                              saleLineNeedsReason(item) ? "border-danger" : "border-surface-border",
+                            )}
+                          />
+                        )}
+                        {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
+                          <p className="text-[9px] text-navy/70 text-right mt-0.5">
+                            ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
+                            {w.base.short.one}
                           </p>
                         )}
-                      <InvoiceLineAids
-                        item={item}
-                        customer={customer}
-                        summary={priceSummary}
-                        locked={!!pendingUnitOf(item)}
-                        onUsePrice={setLinePrice}
-                        started={startedView(item)}
-                        onBackToTier={setLinePrice}
-                      />
-                      {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
-                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
-                      {saleLineMovedOffSpecial(item) && (
-                        <input
-                          type="text"
-                          maxLength={200}
-                          value={item.overrideReason ?? ""}
-                          onChange={(e) => updateItem(item.key, { overrideReason: e.target.value })}
-                          aria-label="Reason (required)"
-                          aria-invalid={saleLineNeedsReason(item)}
-                          placeholder="Reason (required)"
-                          className={cn(
-                            "mt-1 h-8 w-full rounded border bg-white px-2 text-xs max-md:h-11 max-md:text-sm text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500",
-                            saleLineNeedsReason(item) ? "border-danger" : "border-surface-border",
-                          )}
+                        {/* Live cost & margin — the negotiation floor (shared component) */}
+                        <InvoiceLineCost
+                          item={item}
+                          floor={floorForCategory(marginConfig, item.category)}
+                          acked={floorAcked.has(item.key)}
+                          onDemand
+                          cueSize="body"
+                          onSetToFloor={setLinePrice}
+                          onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
                         />
-                      )}
-                      {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
-                        <p className="text-[9px] text-navy/70 text-right mt-0.5">
-                          ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
-                          {w.base.short.one}
-                        </p>
-                      )}
-                      {/* Live cost & margin — the negotiation floor (shared component) */}
-                      <InvoiceLineCost
-                        item={item}
-                        floor={floorForCategory(marginConfig, item.category)}
-                        acked={floorAcked.has(item.key)}
-                        onDemand
-                        cueSize="body"
-                        onSetToFloor={setLinePrice}
-                        onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
-                      />
+                      </div>
                     </div>
 
                     {/* Discount (not on a sale line, C-7) */}
