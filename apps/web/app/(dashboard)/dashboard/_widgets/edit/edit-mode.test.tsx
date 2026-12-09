@@ -191,14 +191,51 @@ describe("edit mode", () => {
     expect(sent.indexOf("pipeline")).toBe(2);
   });
 
-  it("reduced motion: the cards carry no lift scale and no transform transition", async () => {
-    asMatchMedia(true, true);
-    renderWithProviders(<DashboardPage />);
-    await openEditor();
-    const handle = await screen.findByRole("button", { name: /^Reorder Order pipeline/ });
-    const card = handle.closest("[data-card-index]") as HTMLElement;
-    expect(card.style.transition).toBe("");
-    expect(card.style.transform).not.toMatch(/scale/);
+  describe("motion while a card is held", () => {
+    const cards = () => Array.from(document.querySelectorAll<HTMLElement>("[data-card-index]"));
+    const holdAndMove = async () => {
+      renderWithProviders(<DashboardPage />);
+      await openEditor();
+      const handle = await screen.findByRole("button", { name: /^Reorder Order pipeline/ });
+      jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        const i = Number(this.closest("[data-card-index]")?.getAttribute("data-card-index") ?? 0);
+        const top = i * 100;
+        return {
+          x: 0,
+          y: top,
+          top,
+          left: 0,
+          right: 300,
+          bottom: top + 90,
+          width: 300,
+          height: 90,
+          toJSON() {},
+        } as DOMRect;
+      });
+      handle.focus();
+      for (const code of ["Space", "ArrowDown"]) {
+        await act(async () => {
+          fireEvent.keyDown(handle, { code, key: code === "Space" ? " " : code });
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      }
+      return handle.closest("[data-card-index]") as HTMLElement;
+    };
+
+    it("normal motion (control): the held card lifts and the neighbours shift with a transition", async () => {
+      const held = await holdAndMove();
+      expect(held.style.transform).toMatch(/scaleX\(1\.02\)/);
+      expect(cards().some((c) => c.style.transition.includes("transform"))).toBe(true);
+    });
+
+    it("reduced motion: the held card does not scale and no card has a transition", async () => {
+      asMatchMedia(true, true);
+      const held = await holdAndMove();
+      expect(held.style.transform).not.toMatch(/scaleX\(1\.02\)/);
+      expect(cards().every((c) => c.style.transition === "")).toBe(true);
+    });
   });
 
   it("below 1024 px Edit opens the list sheet with visible Move up/down", async () => {
@@ -291,6 +328,15 @@ describe("edit mode", () => {
     );
     renderWithProviders(<DashboardPage />);
     expect(await screen.findAllByTestId("widget-reserved")).not.toHaveLength(0);
+    // the real row grouping: AR aging and Overdue invoices sit across in the two-up row, as the drawn area has them
+    const at = (id: string) => document.querySelector(`[data-reserved="${id}"]`) as HTMLElement;
+    expect(at("ar-aging").parentElement).toBe(at("overdue-invoices").parentElement);
+    expect(at("ar-aging").parentElement?.className).toMatch(/lg:grid-cols-2/);
+    // and in the default order
+    const order = screen
+      .getAllByTestId("widget-reserved")
+      .map((n) => n.getAttribute("data-reserved"));
+    expect(order.slice(0, 4)).toEqual(["stat-cards", "pipeline", "ar-aging", "overdue-invoices"]);
     expect(screen.queryByRole("button", { name: "Edit dashboard" })).toBeNull();
     expect(screen.queryByTestId(/pipeline-(strip|skeleton)/)).toBeNull();
     await act(async () => {
