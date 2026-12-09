@@ -10,6 +10,7 @@ import type { LayoutEdit } from "../use-layout";
 import { AddWidgetSheet } from "./AddWidgetSheet";
 import { EditableGrid } from "./EditableGrid";
 import { EditBar } from "./EditBar";
+import { targetLabel } from "./EditForSelect";
 import { PhoneEditSheet } from "./PhoneEditSheet";
 
 function useIsWide(): boolean {
@@ -80,6 +81,13 @@ export function EditChrome({
     if (wasEditing.current && !edit.editing) editRef.current?.focus();
     wasEditing.current = edit.editing;
   }, [edit.editing]);
+
+  // Below 1024 "Edit for" is gone, so role mode ends: a clean role draft hands over to the Me layout, and a changed one is
+  // kept (never saved from the phone sheet) until the window is wide again.
+  const roleHeld = edit.editing && !wide && edit.target !== "me";
+  React.useEffect(() => {
+    if (roleHeld && !edit.targetLocked && !edit.loadingTarget) void edit.pickTarget("me");
+  }, [roleHeld, edit.targetLocked, edit.loadingTarget]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onPage = new Set(edit.draft?.widgets ?? []);
   const allowed = DASHBOARD_WIDGETS.map((w) => w.id as string).filter(edit.isDrawn);
@@ -152,6 +160,7 @@ export function EditChrome({
               ? {
                   id: edit.target,
                   locked: edit.targetLocked,
+                  loading: edit.loadingTarget,
                   personalCount: edit.personalCount,
                   onPick: edit.pickTarget,
                 }
@@ -167,11 +176,31 @@ export function EditChrome({
           permsState={permsState}
           onMove={edit.move}
           onHide={edit.hide}
+          wait={edit.loadingTarget}
         />
       ) : (
         area
       )}
-      {edit.editing && !wide && (
+      {roleHeld && edit.targetLocked && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-navy/70">
+          <span id="edit-held-reason">
+            Your {targetLabel(edit.target)} default changes are kept. Finish them on a screen 1024
+            px or wider.
+          </span>
+          <Button size="sm" variant="secondary" className="max-lg:h-11" onClick={edit.cancel}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            className="max-lg:h-11"
+            aria-disabled
+            aria-describedby="edit-held-reason"
+          >
+            Done
+          </Button>
+        </div>
+      )}
+      {edit.editing && !wide && edit.target === "me" && (
         <PhoneEditSheet
           open
           shown={edit.visible}

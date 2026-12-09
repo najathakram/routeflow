@@ -72,10 +72,11 @@ export function useLayoutEdit(args: {
   const [saveFailed, setSaveFailed] = React.useState(false);
   const discarded = React.useRef<Draft | null>(null);
   const query = useDashboardLayoutQuery({ enabled: canEdit, cacheKey, paused: draft !== null });
-  // PR-D: null = the person's own layout; else the role default an admin edits. Kept after Done so Undo writes to the same
-  // place; the next Edit starts from Me.
+  // PR-D: null = the person's own layout; else the role default an admin edits. The next Edit starts from Me. `picking` is
+  // the role chosen while its default is read: the select shows it and the canvas holds still until it is open.
   const [roleEdit, setRoleEdit] = React.useState<RoleEdit | null>(null);
-  const save = useSaveDashboardLayout(cacheKey, roleEdit?.id ?? null);
+  const [picking, setPicking] = React.useState<string | null>(null);
+  const save = useSaveDashboardLayout(cacheKey);
   const data = canEdit ? query.data : undefined;
 
   const effectiveDefault = React.useMemo(
@@ -108,7 +109,8 @@ export function useLayoutEdit(args: {
     (id: string) => widgetDrawn(id, gate, principal, permsState),
     [gate, principal, permsState],
   );
-  const doc = draft ?? saved;
+  // a role's draft is drawn by the edit grid; the page itself keeps the person's own layout
+  const doc = (!roleEdit && draft) || saved;
   // A15: with no cached copy and no answer yet nothing is drawn and nothing is read: reserved slots stand in (reservedIds),
   // so the area neither reorders nor fetches for a widget the person hid.
   const pending = canEdit && data === undefined && query.isPending;
@@ -132,7 +134,7 @@ export function useLayoutEdit(args: {
     setSaveFailed(false);
     setDraft(from);
   };
-  const apply = (fn: (d: Draft) => Draft) => setDraft((d) => (d ? fn(d) : d));
+  const apply = (fn: (d: Draft) => Draft) => !picking && setDraft((d) => (d ? fn(d) : d));
   const undo = () => apply(undoDraft);
   const withUndo = (title: string) => {
     const id = toast({
@@ -155,8 +157,10 @@ export function useLayoutEdit(args: {
     const w = draft && toWrite(draft, target.base);
     if (!w) return setDraft(null);
     setSaveFailed(false);
+    // the target is fixed here, so this save's Undo goes where the save went, whatever is open when it is clicked
+    const roleScopeId = roleEdit?.id ?? null;
     save.mutate(
-      { doc: w.doc, expectedVersion },
+      { doc: w.doc, expectedVersion, roleScopeId },
       {
         onSuccess: (row) => {
           setDraft(null);
@@ -170,7 +174,7 @@ export function useLayoutEdit(args: {
               label: "Undo",
               onClick: () =>
                 save.mutate(
-                  { doc: before, expectedVersion: row.version },
+                  { doc: before, expectedVersion: row.version, roleScopeId },
                   {
                     onError: () =>
                       toast({
@@ -228,7 +232,8 @@ export function useLayoutEdit(args: {
     leaveDialog: leave.dialog,
     visible: draft ? visibleOf(draft, isDrawn) : drawn,
     // Reset does something when a row is saved, or when the draft already differs from the default.
-    canReset: !!draft && !draft.reset && (target.hasRow || isChanged(draft, target.dflt)),
+    canReset:
+      !!draft && !picking && !draft.reset && (target.hasRow || isChanged(draft, target.dflt)),
     changedBySupportAt: data?.user?.changedBySupportAt ?? null,
     saving: save.isPending,
     conflict,
@@ -240,13 +245,16 @@ export function useLayoutEdit(args: {
       open(resetDraft(startDraft(saved), effectiveDefault), saved.version)
     ),
     /** Which "Edit for" target is open: "me" or a role slot id (an admin only). */
-    target: roleEdit?.id ?? "me",
-    personalCount: roleEdit?.personalCount ?? 0,
+    target: picking ?? roleEdit?.id ?? "me",
+    /** A role's default is being read: the select is busy and the canvas controls wait. */
+    loadingTarget: picking !== null,
+    personalCount: picking ? 0 : (roleEdit?.personalCount ?? 0),
     /** Switching target needs Done or Cancel first, so a draft is never carried across. */
     targetLocked: !!draft && isChanged(draft, target.base),
     pickTarget: async (id: string) => {
-      if (draft && isChanged(draft, target.base)) return;
+      if (picking || (draft && isChanged(draft, target.base))) return;
       if (id === "me") return void (setRoleEdit(null), open(startDraft(saved), saved.version));
+      setPicking(id);
       try {
         const r = await fetchRoleDefault(id);
         const next = { id, row: r.role, personalCount: r.personalCount };
@@ -259,6 +267,8 @@ export function useLayoutEdit(args: {
         open(startDraft(doc), doc.version);
       } catch {
         toast({ title: "Couldn't open that default. Try again.", variant: "error" });
+      } finally {
+        setPicking(null);
       }
     },
     cancel: () => discard(),

@@ -66,22 +66,26 @@ export const fetchRoleDefault = (roleScopeId: string) =>
     .then((r) => r.data);
 
 /**
- * PUT /layouts/dashboard/me (or, with a `roleScopeId`, the role's default), one compare-and-set write per Done. Never
- * auto-retried (A3): a 409 goes to the person. The screen words every failure itself, so the app-wide error toast stays off.
+ * PUT /layouts/dashboard/me (or, with a `roleScopeId` in the variables, the role's default), one compare-and-set write per
+ * Done. The target rides with each save, so an Undo goes where its save went. Never auto-retried (A3): a 409 goes to the
+ * person. The screen words every failure itself, so the app-wide error toast stays off.
  */
-export function useSaveDashboardLayout(cacheKey: string, roleScopeId: string | null = null) {
+export function useSaveDashboardLayout(cacheKey: string) {
   const qc = useQueryClient();
   return useMutation({
     meta: { localErrorToast: true },
     retry: false,
-    mutationFn: (body: SurfaceLayoutSaveBody) =>
+    mutationFn: ({
+      roleScopeId,
+      ...body
+    }: SurfaceLayoutSaveBody & { roleScopeId: string | null }) =>
       apiClient
         .put<SurfaceLayoutRowView>(
           `/layouts/dashboard/${roleScopeId ? `roles/${roleScopeId}` : "me"}`,
           body,
         )
         .then((r) => r.data),
-    onSuccess: (row) => {
+    onSuccess: (row, { roleScopeId }) => {
       // a role default changes what the admin's own page resolves to too: read it again, never patch it
       if (roleScopeId) return void qc.invalidateQueries({ queryKey: KEY(cacheKey) });
       qc.setQueryData<SurfaceLayoutGetResponse | undefined>(KEY(cacheKey), (old) => {

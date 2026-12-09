@@ -25,7 +25,13 @@ export function EditBar({
   saveFailed: boolean;
   onRetry: () => void;
   /** An admin's "Edit for" (PR-D); absent for everyone else. */
-  target?: { id: string; locked: boolean; personalCount: number; onPick: (id: string) => void };
+  target?: {
+    id: string;
+    locked: boolean;
+    loading: boolean;
+    personalCount: number;
+    onPick: (id: string) => void;
+  };
 }) {
   const role = target && target.id !== "me";
   return (
@@ -43,9 +49,14 @@ export function EditBar({
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-2 text-sm font-semibold text-navy">Edit dashboard</span>
         {target && (
-          <EditForSelect value={target.id} locked={target.locked} onChange={target.onPick} />
+          <EditForSelect
+            value={target.id}
+            locked={target.locked}
+            busy={target.loading}
+            onChange={target.onPick}
+          />
         )}
-        <Button size="sm" variant="secondary" onClick={onAdd} autoFocus>
+        <Button size="sm" variant="secondary" onClick={onAdd} disabled={target?.loading} autoFocus>
           Add widget
         </Button>
         <Button
@@ -76,10 +87,10 @@ export function EditBar({
           Done
         </Button>
       </div>
-      {role && target.personalCount > 0 && (
-        <p className="mt-2 text-sm text-navy/70">
-          {target.personalCount === 1 ? "1 person uses" : `${target.personalCount} people use`}{" "}
-          their own layout. They keep it until they reset.
+      {role && (
+        <p role="status" className={cn("text-sm text-navy/70", target.personalCount > 0 && "mt-2")}>
+          {target.personalCount > 0 &&
+            `${target.personalCount === 1 ? "1 person uses" : `${target.personalCount} people use`} their own layout. They keep it until they reset.`}
         </p>
       )}
       {saveFailed && (

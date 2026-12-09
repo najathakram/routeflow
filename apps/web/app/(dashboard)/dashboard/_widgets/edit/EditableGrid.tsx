@@ -24,9 +24,12 @@ function Card({
   id,
   at: [n, of],
   act: { onMove: move, onHide: hide },
+  wait,
   children,
 }: {
   id: string;
+  /** The role's default is still being read: nothing here changes the draft yet. */
+  wait: boolean;
   /** Position and count, 1-based. */
   at: [number, number];
   act: {
@@ -67,6 +70,7 @@ function Card({
           ref={s.setActivatorNodeRef}
           {...s.attributes}
           {...s.listeners}
+          disabled={wait}
           aria-label={`Reorder ${title}, position ${n} of ${of}`}
           className={cn(btn, "cursor-grab touch-none")}
         >
@@ -76,7 +80,7 @@ function Card({
         <button
           type="button"
           aria-label={`Move ${title} earlier`}
-          disabled={n === 1}
+          disabled={wait || n === 1}
           onClick={() => onMove(n - 2)}
           className={btn}
         >
@@ -85,13 +89,19 @@ function Card({
         <button
           type="button"
           aria-label={`Move ${title} later`}
-          disabled={n === of}
+          disabled={wait || n === of}
           onClick={() => onMove(n)}
           className={btn}
         >
           <ChevronRight className="h-4 w-4" aria-hidden />
         </button>
-        <button type="button" aria-label={`Hide ${title}`} onClick={onHide} className={btn}>
+        <button
+          type="button"
+          aria-label={`Hide ${title}`}
+          disabled={wait}
+          onClick={onHide}
+          className={btn}
+        >
           <Minus className="h-4 w-4" aria-hidden />
         </button>
       </div>
@@ -110,6 +120,7 @@ export function EditableGrid({
   permsState,
   onMove,
   onHide,
+  wait = false,
 }: {
   ids: string[];
   ctx: DashboardWidgetCtx;
@@ -117,6 +128,7 @@ export function EditableGrid({
   permsState: PermsState;
   onMove: (id: string, to: number) => void;
   onHide: (id: string, title: string) => void;
+  wait?: boolean;
 }) {
   // The slot the last arrow key headed for: dnd-kit can report cards on the way first, and only this one is announced.
   const intended = React.useRef<string | null>(null);
@@ -198,6 +210,7 @@ export function EditableGrid({
               key={id}
               id={id}
               at={[i + 1, ids.length]}
+              wait={wait}
               act={{ onMove, onHide: hideAndKeepFocus }}
             >
               <DashboardWidgetSlot
