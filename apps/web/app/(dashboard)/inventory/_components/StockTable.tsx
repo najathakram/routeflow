@@ -185,7 +185,9 @@ export function StockTable({
             : "No products found."}
         {inactiveCount > 0 && (
           <p className="mt-2">
-            {inactiveCount} inactive product{inactiveCount === 1 ? "" : "s"} match.{" "}
+            {inactiveCount === 1
+              ? "1 inactive product matches."
+              : `${inactiveCount} inactive products match.`}{" "}
             <button
               type="button"
               onClick={onShowInactive}

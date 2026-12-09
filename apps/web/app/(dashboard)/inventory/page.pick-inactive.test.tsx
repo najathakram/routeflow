@@ -94,7 +94,7 @@ describe("InventoryPage picking an inactive suggestion (OB-11)", () => {
 
   it("offers 'Show inactive' when only inactive products match, and it turns the chip on", () => {
     render(<InventoryPage />);
-    expect(screen.getByText(/1 inactive product match\./)).toBeInTheDocument();
+    expect(screen.getByText(/1 inactive product matches\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show inactive" }));
     expect(screen.getByRole("button", { name: "Inactive" })).toHaveAttribute(
       "aria-pressed",
