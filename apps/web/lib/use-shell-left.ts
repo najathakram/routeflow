@@ -6,9 +6,11 @@ import * as React from "react";
  * opens, collapses or the window resizes: the `left` to give the bar so it starts where the page does. 0 when there is
  * no shell or the sidebar is a drawer (below lg).
  */
+const useIsoLayoutEffect = typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
 export function useShellLeft(active = true): number {
   const [left, setLeft] = React.useState(0);
-  React.useEffect(() => {
+  useIsoLayoutEffect(() => {
     if (!active) return;
     const main = document.getElementById("main-content");
     if (!main) return;

@@ -139,7 +139,7 @@ describe("W-1870 r2 invoice edit: Save stays in reach", () => {
       renderWithProviders(<EditInvoicePage />);
       const bar = screen.getByTestId("edit-save-bar");
       expect(bar.style.left).toBe(`${left}px`);
-      expect(bar.className.split(/s+/)).not.toContain("inset-x-0");
+      expect(bar.className.split(/\s+/)).not.toContain("inset-x-0");
     } finally {
       main.remove();
     }

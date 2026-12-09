@@ -36,3 +36,24 @@ describe("useShellLeft", () => {
     expect(screen.getByTestId("bar").style.left).toBe("0px");
   });
 });
+
+describe("useShellLeft timing", () => {
+  it("measures in a layout effect, so the bar never paints at left 0 first", () => {
+    const layout = jest.spyOn(React, "useLayoutEffect");
+    const passive = jest.spyOn(React, "useEffect");
+    withMain(240);
+    let useHook!: typeof useShellLeft;
+    jest.isolateModules(() => {
+      jest.doMock("react", () => React);
+      useHook = require("./use-shell-left").useShellLeft;
+    });
+    function Probe() {
+      return <div data-testid="p" style={{ left: useHook() }} />;
+    }
+    render(<Probe />);
+    expect(layout).toHaveBeenCalled();
+    expect(passive).not.toHaveBeenCalled();
+    expect(screen.getByTestId("p").style.left).toBe("240px");
+    jest.restoreAllMocks();
+  });
+});
