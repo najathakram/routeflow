@@ -136,3 +136,13 @@ export async function logout(page: Page) {
     })
     .catch(() => {});
 }
+
+/**
+ * Waits until the buyer has picked a seller and the portal shell is up. The landing page differs
+ * by buyer (Invoices for 0 orders, else Orders, SA-1211), so wait on any seller route plus the
+ * portal layout's stable shell, never on one landing page.
+ */
+export async function waitForBuyerPortal(page: Page) {
+  await page.waitForURL("**/buyer/portal/*/**", { timeout: 60_000 });
+  await page.getByTestId("buyer-portal-shell").waitFor({ state: "visible", timeout: 60_000 });
+}
