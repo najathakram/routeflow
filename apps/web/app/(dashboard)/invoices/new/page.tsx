@@ -1208,7 +1208,7 @@ export default function NewInvoicePage() {
   const [scanQuery, setScanQuery] = React.useState("");
   const [debouncedScanQuery, setDebouncedScanQuery] = React.useState("");
   React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedScanQuery(scanQuery), 200);
+    const t = setTimeout(() => setDebouncedScanQuery(scanQuery), 150);
     return () => clearTimeout(t);
   }, [scanQuery]);
 
@@ -1986,7 +1986,7 @@ export default function NewInvoicePage() {
             <Card title="Invoice details">
               <div className="space-y-4">
                 {/* Order Number + Subject */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">
                       Reference / PO Number{" "}
@@ -2026,6 +2026,7 @@ export default function NewInvoicePage() {
                       // onChange path stays handleIssueDateChange, which re-anchors the due date.
                       <CounterDateChip
                         noun="sale"
+                        shape="field"
                         policy="OFFICE"
                         today={saleToday}
                         value={dateIfNotToday(issueDate, saleToday)}
@@ -2047,9 +2048,7 @@ export default function NewInvoicePage() {
                       <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
                     )}
                     {isSale && !errors.issueDate && (
-                      <p className="mt-1 text-xs text-navy/70">
-                        The day the sale happened. Defaults to today.
-                      </p>
+                      <p className="mt-1 text-xs text-navy/70">Defaults to today.</p>
                     )}
                   </div>
                   <div>
@@ -2779,9 +2778,9 @@ export default function NewInvoicePage() {
                       />
                     </span>
                   </div>
-                  <div className="flex justify-between border-t border-surface-border pt-2 text-base font-bold text-navy">
-                    <span>Total</span>
-                    <span>{fmt(total)}</span>
+                  <div className="flex justify-between border-t border-surface-border pt-2 text-xs text-navy/70">
+                    <span>Total quantity</span>
+                    <span>{totalQty}</span>
                   </div>
                 </div>
               </div>
@@ -2811,7 +2810,11 @@ export default function NewInvoicePage() {
           </div>
 
           {/* ── Right column (2/5) ── */}
+<<<<<<< HEAD
           <div className="space-y-4 xl:col-span-2">
+=======
+          <div data-testid="invoice-summary" className="hidden space-y-4 lg:col-span-2 lg:block">
+>>>>>>> 34959dd116 (feat(web): new sale page rows for the Apple bar (W-1870 PR-7))
             <Card title="Invoice summary">
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">
@@ -2835,14 +2838,6 @@ export default function NewInvoicePage() {
                     </dd>
                   </div>
                 )}
-                <div className="flex justify-between border-t border-surface-border pt-2">
-                  <dt className="font-semibold text-navy">Total</dt>
-                  <dd className="text-base font-bold text-navy">{fmt(total)}</dd>
-                </div>
-                <div className="flex justify-between pt-1 text-xs text-navy/70">
-                  <dt>Total quantity</dt>
-                  <dd>{totalQty}</dd>
-                </div>
               </dl>
             </Card>
           </div>
@@ -2891,7 +2886,7 @@ export default function NewInvoicePage() {
         ref={actionBarCb}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 lg:ml-60">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {isSale ? (
               deliveredNow ? (

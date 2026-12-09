@@ -35,6 +35,8 @@ interface Props {
   todayFailed?: boolean;
   /** what the date is called: "order" (default: the till, the regular order) or "sale" (the New sale invoice) */
   noun?: OrderDateNoun;
+  /** "field" sits among rectangular form fields (the New sale date); the till keeps the pill. */
+  shape?: "pill" | "field";
 }
 
 export function CounterDateChip({
@@ -49,6 +51,7 @@ export function CounterDateChip({
   onScanKey,
   todayFailed,
   noun = "order",
+  shape = "pill",
 }: Props) {
   const words = ORDER_DATE_COPY[noun];
   const [open, setOpen] = React.useState(false);
@@ -130,7 +133,8 @@ export function CounterDateChip({
         data-testid="counter-date-chip"
         data-direction={direction ?? "TODAY"}
         className={cn(
-          "inline-flex min-h-[44px] items-center gap-1 rounded-full border px-3 text-sm font-medium",
+          "inline-flex min-h-[44px] items-center gap-1 border px-3 text-sm font-medium",
+          shape === "field" ? "rounded-lg" : "rounded-full",
           (!direction || direction === "UNKNOWN") && "border-navy/25 text-navy",
           direction === "BACK" && "border-amber-400 bg-amber-100 text-amber-900",
           direction === "FORWARD" &&
