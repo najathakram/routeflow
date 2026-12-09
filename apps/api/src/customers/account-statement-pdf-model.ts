@@ -1,6 +1,8 @@
 import { fmtPdfMoney } from "../common/pdf-money";
 import type { AccountStatement, PaymentMethod } from "@routeflow/types";
 import { fmtPdfDate } from "../common/pdf-date";
+import type { StatementSectionKey } from "@routeflow/types";
+import type { StatementView } from "./statement-view";
 
 /**
  * SA-1078 (W-1096) PR-3: everything the printable "Open balance" statement says, as plain strings, built from the
@@ -27,6 +29,28 @@ export const methodWords = (method: string): string =>
 
 export const daysLateWords = (days: number): string =>
   `${days} ${days === 1 ? "day" : "days"} late`;
+
+/**
+ * W-1475 PR-B: a section's name, SA-C's words (C1). The same words as the aging report and the invoice: "Unpaid",
+ * "Partly paid", "Paid", the age buckets, "Not sent yet" for a delivered draft, "Open from before {from}" on a period.
+ */
+const SECTION_WORDS: Record<Exclude<StatementSectionKey, "open_before">, string> = {
+  unpaid: "Unpaid",
+  partly_paid: "Partly paid",
+  not_sent: "Not sent yet",
+  paid: "Paid",
+  current: "Current",
+  b1: "1-30 days",
+  b2: "31-60 days",
+  b3: "61-90 days",
+  b4: "Over 90 days",
+};
+export const sectionTitle = (key: StatementSectionKey, fromDay?: string): string =>
+  key === "open_before"
+    ? `Open from before ${fromDay ? dayOf(fromDay) : "the period"}`
+    : SECTION_WORDS[key];
+/** "{Section} total" (C1), bold at the end of each section. */
+export const sectionTotalWords = (title: string): string => `${title} total`;
 
 export type Tone = "danger" | "success" | "plain";
 
@@ -60,6 +84,13 @@ export interface PdfCreditRow {
   what: string;
   amount: string;
 }
+export interface PdfSection {
+  key: string;
+  title: string;
+  rows: PdfInvoiceRow[];
+  totalLabel: string;
+  total: { original: string; paid: string; remaining: string };
+}
 export interface AccountStatementPdfModel {
   title: string;
   asOfLabel: string;
@@ -72,35 +103,91 @@ export interface AccountStatementPdfModel {
   paymentsNote: string | null;
   credits: PdfCreditRow[];
   foot: { label: string; value: string };
+  /** W-1475 PR-B: the grouped sections, or null on a page drawn without a view (the buyer's, until it moves). */
+  sections: PdfSection[] | null;
+  /** C7: printed when the figures are as of a day before today. */
+  pastNote: string | null;
 }
 
-export function buildAccountStatementPdfModel(s: AccountStatement): AccountStatementPdfModel {
-  const summary: PdfSummaryLine[] = [
-    {
-      label: "Open balance",
-      value: fmtMoney(s.openBalance),
-      tone: s.openBalance > 0 ? "danger" : "success",
-    },
-  ];
-  if (s.overdue > 0) summary.push({ label: "Overdue", value: fmtMoney(s.overdue), tone: "danger" });
+export function buildAccountStatementPdfModel(
+  s: AccountStatement,
+  view?: StatementView,
+): AccountStatementPdfModel {
+  // The view's day, when a view is handed in; a day before the document's own is a past statement (its today-based
+  // payments and credits are not that day's, so they stay off the page).
+  const day = view?.asOf ?? s.asOf;
+  const past = view ? view.asOf < s.asOf : false;
+  const summary: PdfSummaryLine[] = view
+    ? [
+        {
+          label: "Balance due",
+          value: fmtMoney(view.totalDue),
+          tone: view.totalDue > 0 ? "danger" : "success",
+        },
+      ]
+    : [
+        {
+          label: "Open balance",
+          value: fmtMoney(s.openBalance),
+          tone: s.openBalance > 0 ? "danger" : "success",
+        },
+      ];
+  const overdue = view ? view.overdue : s.overdue;
+  if (overdue > 0) summary.push({ label: "Overdue", value: fmtMoney(overdue), tone: "danger" });
+  // SA-1557 B3 (a): the credit block stays on a past-dated page, read at the request's one `now` (today's), under today's
+  // date; it is never netted from any figure, so a sectioned page has no "After credit" (B6).
   if (s.creditAvailable > 0) {
     summary.push({
-      label: "Credit available",
+      label: past ? `Credit on account on ${dayOf(s.asOf)}` : "Credit available",
       value: fmtMoney(s.creditAvailable),
       tone: "success",
     });
-    summary.push({ label: "After credit", value: fmtMoney(s.afterCredit), tone: "plain" });
+    if (!view)
+      summary.push({ label: "After credit", value: fmtMoney(s.afterCredit), tone: "plain" });
   }
-  if (s.waitingToClear > 0) {
+  if (!past && s.waitingToClear > 0) {
     summary.push({ label: "Waiting to clear", value: fmtMoney(s.waitingToClear), tone: "plain" });
   }
 
   return {
-    title: `Statement as of ${dayOf(s.asOf)} — ${s.customer.businessName}`,
-    asOfLabel: `As of ${dayOf(s.asOf)}`,
+    title: `Statement as of ${dayOf(day)} — ${s.customer.businessName}`,
+    asOfLabel: `As of ${dayOf(day)}`,
     customerName: s.customer.businessName,
     summary,
     showCreditColumn: s.openInvoices.some((i) => i.credit > 0),
+    sections: view
+      ? view.sections.map((sec) => {
+          const title = sectionTitle(sec.key);
+          return {
+            key: sec.key,
+            title,
+            rows: sec.rows.map((r) => ({
+              key: r.invoiceId,
+              invoice: r.invoiceNumber,
+              notSent: null,
+              due: r.dueDay ? dayOf(r.dueDay) : "—",
+              // a delivered draft is never late, and the section already says "Not sent yet"
+              late:
+                r.daysPastDue > 0 && r.kind !== "DELIVERED_NOT_INVOICED"
+                  ? daysLateWords(r.daysPastDue)
+                  : null,
+              total: fmtMoney(r.total),
+              paid: fmtMoney(r.paidShown),
+              credit: fmtMoney(0),
+              unpaid: fmtMoney(r.balance),
+            })),
+            totalLabel: sectionTotalWords(title),
+            total: {
+              original: fmtMoney(sec.totals.original),
+              paid: fmtMoney(sec.totals.paid),
+              remaining: fmtMoney(sec.totals.remaining),
+            },
+          };
+        })
+      : null,
+    pastNote: past
+      ? `Payments are counted through ${dayOf(day)}. Invoice totals are shown as they are today.`
+      : null,
     invoices: s.openInvoices.map((i) => ({
       key: i.id,
       invoice: i.invoiceNumber,
@@ -113,7 +200,7 @@ export function buildAccountStatementPdfModel(s: AccountStatement): AccountState
       credit: fmtMoney(i.credit),
       unpaid: fmtMoney(i.unpaid),
     })),
-    payments: s.recentPayments.map((p, idx) => ({
+    payments: (past ? [] : s.recentPayments).map((p, idx) => ({
       key: `${p.date}-${p.invoiceNumber}-${idx}`,
       date: fmtPdfDate(p.date),
       what: [methodWords(p.method), p.reference, `Invoice ${p.invoiceNumber}`]
@@ -121,10 +208,11 @@ export function buildAccountStatementPdfModel(s: AccountStatement): AccountState
         .join(" · "),
       amount: fmtMoney(p.amount),
     })),
-    paymentsNote: s.recentPaymentsTruncated
-      ? `The latest ${s.recentPayments.length} payments are shown.`
-      : null,
-    credits: s.credits.map((c) => ({
+    paymentsNote:
+      !past && s.recentPaymentsTruncated
+        ? `The latest ${s.recentPayments.length} payments are shown.`
+        : null,
+    credits: (past ? [] : s.credits).map((c) => ({
       key: c.id,
       date: fmtPdfDate(c.date),
       what: c.label
@@ -139,6 +227,8 @@ export function buildAccountStatementPdfModel(s: AccountStatement): AccountState
             .join(" · "),
       amount: fmtMoney(c.remaining),
     })),
-    foot: { label: "Open balance", value: fmtMoney(s.openBalance) },
+    foot: view
+      ? { label: "Balance due", value: fmtMoney(view.totalDue) }
+      : { label: "Open balance", value: fmtMoney(s.openBalance) },
   };
 }

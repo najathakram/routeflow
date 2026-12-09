@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Check, Package, Pencil, X } from "lucide-react";
 import { Button, cn, TAP_TARGET } from "@routeflow/ui/web";
+import { useBottomBarInset } from "@/hooks/useBottomBarInset";
 
 /** Batch A1: the Details card's Edit / Cancel / Save controls, with words, plus the phone-width sticky bar. */
 
@@ -14,10 +15,14 @@ const WORD_BUTTON = cn(
 /** View-mode Edit. `title` stays: the e2e specs locate it by `button[title="Edit product"]`. */
 export function EditButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} title="Edit product" className={WORD_BUTTON}>
-      <Pencil className="h-4 w-4" />
-      <span className="text-[12.5px] font-medium">Edit</span>
-    </button>
+    <Button
+      onClick={onClick}
+      title="Edit product"
+      className="max-sm:min-h-11"
+      leftIcon={<Pencil className="h-4 w-4" />}
+    >
+      Edit
+    </Button>
   );
 }
 
@@ -56,9 +61,12 @@ export function StickyEditBar({
   onSave: () => void;
   saving: boolean;
 }) {
+  const barRef = React.useRef<HTMLDivElement>(null);
+  useBottomBarInset(barRef);
   return (
     <div
       data-testid="sticky-edit-bar"
+      ref={barRef}
       className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-end gap-2 border-t border-surface-border bg-white/85 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur md:hidden [@media(prefers-reduced-transparency:reduce)]:bg-white [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none"
     >
       <Button variant="secondary" className="min-h-11 flex-1" onClick={onCancel}>

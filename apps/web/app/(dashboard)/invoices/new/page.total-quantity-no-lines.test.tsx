@@ -112,6 +112,17 @@ describe("BF-9: Total quantity with no lines", () => {
     expect(dt.parentElement).toHaveTextContent(/^Total quantity0$/);
   });
 
+  it("PR-10: the footer is 14px navy like its neighbours, not 12px grey", async () => {
+    mockCustomers = [];
+    mockTenantToday = "2026-10-26";
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    const row = (await screen.findByText("Total quantity")).parentElement!;
+    expect(row.className).toContain("text-sm");
+    expect(row.className).not.toContain("text-xs");
+  });
+
   const openSale = async () => {
     mockCustomers = [];
     mockTenantToday = "2026-10-26";

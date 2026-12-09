@@ -86,6 +86,9 @@ describe("the hand-off is INTERNAL and structurally intact (contract pin for C8)
       "orders/change-requests.service.ts",
       "common/testing/copier-contract/copier-registry.ts", // comments naming the hand-off, no code
       "common/testing/copier-contract/copier-ast.ts", // a comment naming the hand-off
+      "orders/sale-options.ts", // IF-1S.R PR 3 rule 7: internal, no route
+      "orders/invoice-first-sale.ts", // IF-1S.R PR 3 rule 7: internal, no route
+      "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 3 rule 7: internal, no route
     ]);
     const offenders = walk(SRC)
       .map((f) => path.relative(SRC, f).split(path.sep).join("/"))

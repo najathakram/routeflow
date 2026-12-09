@@ -55,6 +55,7 @@ describe("InventoryService.getPurchaseOrder: expected charges (W-1482 E0)", () =
         id: "c1",
         poId: "po-1",
         kind: "ESTIMATE",
+        vendorBillId: null,
         basis: "VALUE",
         label: "Freight",
         amount: 12.5,

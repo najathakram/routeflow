@@ -11,6 +11,7 @@ import { orderLineName } from "@/lib/product-display";
 import { useInvoice } from "@/lib/api/invoices";
 import { useInvoiceTaxSplit, useOrderCharges } from "@/lib/use-invoice-tax-split";
 import { orderPreviewTotalsRows } from "@/lib/order-preview-totals";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 
 /**
  * Floating previews that let staff jump between an invoice and its source order (in
@@ -91,26 +92,6 @@ function qtyLabel(li: { qty: number; boxes?: number | null; pieces?: number | nu
     return li.pieces ? `${b} + ${li.pieces}` : b;
   }
   return String(li.qty);
-}
-
-/**
- * These previews open from a plain button, not a Radix trigger, so on close focus would fall to <body>. Remember what
- * had focus as the dialog opened and hand it back as it closes (B1424).
- */
-function useFocusReturn() {
-  const opener = React.useRef<HTMLElement | null>(null);
-  return {
-    onOpenAutoFocus: () => {
-      opener.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    },
-    onCloseAutoFocus: (event: Event) => {
-      if (opener.current && opener.current.isConnected) {
-        event.preventDefault();
-        opener.current.focus();
-      }
-    },
-  };
 }
 
 /**

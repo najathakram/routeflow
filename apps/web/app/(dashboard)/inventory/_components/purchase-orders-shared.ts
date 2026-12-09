@@ -12,6 +12,7 @@ import {
 import { unitsLabel } from "@/lib/stock-label";
 import { displayProductName } from "@/lib/product-display";
 import type {
+  ChargeRow,
   PurchaseOrderBillLink,
   PurchaseOrderReceipt,
   PurchaseOrderStatus,
@@ -87,6 +88,8 @@ export interface PurchaseOrder {
   /** Detail read only (`GET /inventory/purchase-orders/:id`): the receipts history and the linked bill. */
   receipts?: PurchaseOrderReceipt[];
   vendorBill?: PurchaseOrderBillLink | null;
+  /** Detail read only: the live expected (ESTIMATE) charges (W-1482 E0). */
+  charges?: ChargeRow[];
 }
 
 export interface POLineItem {

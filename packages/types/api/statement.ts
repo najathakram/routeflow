@@ -135,12 +135,13 @@ export const STATEMENT_GROUPING_VALUES = ["status", "aging"] as const;
 export type StatementGrouping = (typeof STATEMENT_GROUPING_VALUES)[number];
 
 /**
- * Every section key, in print order within a grouping: status `unpaid`, `partly_paid`, `paid`, `open_before`; aging
+ * Every section key, in print order within a grouping: status `unpaid`, `partly_paid`, `not_sent`, `paid`, `open_before`; aging
  * `current`, `b1`..`b4` (`AGING_BUCKET_VALUES`), `not_sent`, `paid`. An empty section is never sent.
  */
 export const STATEMENT_SECTION_KEY_VALUES = [
   "unpaid",
   "partly_paid",
+  "not_sent",
   "paid",
   "open_before",
   "current",
@@ -148,7 +149,6 @@ export const STATEMENT_SECTION_KEY_VALUES = [
   "b2",
   "b3",
   "b4",
-  "not_sent",
 ] as const;
 export type StatementSectionKey = (typeof STATEMENT_SECTION_KEY_VALUES)[number];
 

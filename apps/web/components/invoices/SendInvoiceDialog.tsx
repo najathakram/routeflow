@@ -4,6 +4,7 @@ import * as React from "react";
 import { Modal, Button } from "@routeflow/ui/web";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 import { InvoiceCcLine, useCcRemoval } from "./InvoiceCcLine";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 
 /**
  * IF-8b: the confirmation before an invoice email goes out when the business copies someone on its invoices. It names who
@@ -31,6 +32,8 @@ export function SendInvoiceDialog({
   loading?: boolean;
 }) {
   const cc = useCcRemoval();
+  // W-1870 feel: opens on its first control (not the Close X); Escape / Cancel hand focus back to the opener.
+  const focus = useFocusReturn(undefined, { focusFirst: true });
   // Every opening starts from the saved list: what was dropped for the last send is not remembered.
   React.useEffect(() => {
     if (!open) cc.reset();
@@ -42,6 +45,7 @@ export function SendInvoiceDialog({
       onClose={onClose}
       title={title}
       className={DIALOG_FIT}
+      {...focus}
       footer={
         <>
           <Button

@@ -85,7 +85,10 @@ export interface PurchaseOrderReconciliation {
 export interface ChargeRow {
   id: string;
   poId: string;
-  kind: "ESTIMATE";
+  /** ESTIMATE: an expected charge. ACTUAL: backed by a vendor bill (W-1483 P4a-2). */
+  kind: "ESTIMATE" | "ACTUAL";
+  /** The bill an ACTUAL charge is backed by; null on an ESTIMATE. */
+  vendorBillId?: string | null;
   basis: string;
   label: string | null;
   amount: number;

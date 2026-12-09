@@ -77,7 +77,10 @@ describe("InvoiceDetailPage — Send Reminder gate (R4)", () => {
   it("shows Send Reminder on a past-due PARTIAL invoice that owes a balance", () => {
     mockInvoice = invoice("PARTIAL", "5.00");
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.getByRole("button", { name: /send reminder/i })).toBeInTheDocument();
+    // not late by the two-fact rule, so it sits behind More options (W-1870 r2) and stays mounted
+    expect(
+      screen.getByRole("button", { name: /send reminder/i, hidden: true }),
+    ).toBeInTheDocument();
   });
 
   it("still shows it on an OVERDUE invoice", () => {
@@ -89,12 +92,16 @@ describe("InvoiceDetailPage — Send Reminder gate (R4)", () => {
   it("hides it on a PARTIAL invoice with nothing left to collect", () => {
     mockInvoice = invoice("PARTIAL", "0.00");
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("button", { name: /send reminder/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /send reminder/i, hidden: true }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides it on a PAID invoice", () => {
     mockInvoice = invoice("PAID", "0.00");
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("button", { name: /send reminder/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /send reminder/i, hidden: true }),
+    ).not.toBeInTheDocument();
   });
 });

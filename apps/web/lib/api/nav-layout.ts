@@ -21,11 +21,15 @@ export function useNavLayout(opts: { enabled?: boolean } = {}) {
  * W-1499 S2 / W-1500: the ONE write of the sidebar layout (TENANT_ADMIN), PATCH /settings/nav-layout with the whole
  * layout. On success the saved layout (the server's normalised copy) goes straight into the shared ["settings"] entry,
  * so the sidebar changes at once, then the entry is re-read.
+ *
+ * R-2560: both screens that use it (Save in SidebarEditor, Undo in UndoLastNavChange) say every failure in their own
+ * line, so the app-wide error toast stays off (`localErrorToast`); a screen that uses this hook must do the same.
  */
 export function useUpdateNavLayout() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (layout: NavLayout) =>
+    meta: { localErrorToast: true },
+    mutationFn: (layout: NavLayout & { undoOf?: string }) =>
       apiClient.patch("/settings/nav-layout", layout).then((r) => r.data as NavLayout),
     onSuccess: (saved) => {
       qc.setQueryData(["settings"], (old: Record<string, unknown> | undefined) =>
@@ -33,5 +37,37 @@ export function useUpdateNavLayout() {
       );
       void qc.invalidateQueries({ queryKey: ["settings"] });
     },
+  });
+}
+
+/** IF-7a 7a-2: what "Undo last change" can restore; every field is null when there is nothing to undo. */
+export interface PreviousNavLayout {
+  previous: NavLayout | null;
+  /** The audit row id the undo save names as `undoOf`. */
+  undoOf: string | null;
+  savedBy: string | null;
+  savedAt: string | null;
+}
+export const NOTHING: PreviousNavLayout = {
+  previous: null,
+  undoOf: null,
+  savedBy: null,
+  savedAt: null,
+};
+
+/**
+ * IF-7a 7a-2: the menu the latest save replaced (TENANT_ADMIN), from the audit trail, for "Undo last change". The server
+ * offers it only for the newest save when that save is not itself an undo. Applying it is a normal save through
+ * `useUpdateNavLayout` that names `undoOf`; the server checks it again.
+ */
+export function usePreviousNavLayout() {
+  return useQuery({
+    queryKey: ["settings", "nav-layout", "previous"],
+    queryFn: () =>
+      apiClient
+        .get("/settings/nav-layout/previous")
+        .then((r) => ({ ...NOTHING, ...(r.data as Partial<PreviousNavLayout> | undefined) })),
+    staleTime: 0,
+    retry: false,
   });
 }

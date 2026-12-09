@@ -241,3 +241,19 @@ describe("driverNavItemVisible (PHASE 1a nav filter)", () => {
     expect(routing.driverNavItemVisible?.("/settings", none)).toBe(true);
   });
 });
+
+describe("loginUrlWithRedirect (W-1812)", () => {
+  it("keeps the page and its query so sign-in lands back where the user was", () => {
+    expect(routing.loginUrlWithRedirect?.("/settings/billing", "?from=payment-notice")).toBe(
+      "/login?redirect=%2Fsettings%2Fbilling%3Ffrom%3Dpayment-notice",
+    );
+    expect(routing.loginUrlWithRedirect?.("/orders", "")).toBe("/login?redirect=%2Forders");
+  });
+
+  it("falls back to a bare /login for anything that is not a safe operator path", () => {
+    expect(routing.loginUrlWithRedirect?.("//evil.test/x", "")).toBe("/login");
+    expect(routing.loginUrlWithRedirect?.("/login", "?redirect=%2Forders")).toBe("/login");
+    expect(routing.loginUrlWithRedirect?.("/buyer/portal", "")).toBe("/login");
+    expect(routing.loginUrlWithRedirect?.(null, "")).toBe("/login");
+  });
+});

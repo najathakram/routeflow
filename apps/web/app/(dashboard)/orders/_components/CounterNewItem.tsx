@@ -19,14 +19,17 @@ import { scanLevelForHit } from "./scan/useScanCodeHandler";
 interface Options {
   /** EDIT_LINE_PRICE and an unlocked sale. False = no door exists. */
   allowed: boolean;
-  /** The counter's ONE add path. */
+  /** The caller's ONE add path (the counter's, or a purchase order's `(product, level)` adder: it ignores `n`). */
   add: (product: any, level: SellLevel, n: number) => void;
   refocus: () => void;
   /** The item is on the cart: the screen clears the scan box and the miss line. */
   onAdded: () => void;
+  /** The counter sells, so a price is required (default). A purchase order passes false: it buys. */
+  requirePrice?: boolean;
 }
 
-type Step = "ask" | "stopped" | "form";
+/** "wait": the tracked-categories read has not answered yet; whether to ask is decided when it does. */
+type Step = "wait" | "ask" | "stopped" | "form";
 
 /** SA-1071 I1: why the question is asked. */
 export const REGULATED_WHY_COPY = "Regulated items need their category and tax set in Products.";
@@ -43,11 +46,18 @@ export function trackedCategoriesLine(
   return `Tracked categories: ${shown}${names.length > 3 ? ` and ${names.length - 3} more` : ""}.`;
 }
 
-export function useCounterNewItem({ allowed, add, refocus, onAdded }: Options) {
-  const { data: categoryRows, isSuccess } = useTrackedCategories();
-  // Unknown (still loading, or the read failed) asks: regulated goods must not slip through on a slow read.
+export function useCounterNewItem({
+  allowed,
+  add,
+  refocus,
+  onAdded,
+  requirePrice = true,
+}: Options) {
+  const { data: categoryRows, isSuccess, isError } = useTrackedCategories();
+  // A failed read asks (regulated goods must not slip through); a read still loading waits (step "wait").
   const asks =
     !isSuccess || (Array.isArray(categoryRows) && categoryRows.some((c) => c.active !== false));
+  const settled = isSuccess || isError;
   const { toast } = useToast();
   const [restore, setRestore] = React.useState<FormDraft | undefined>(undefined);
   const [request, setRequest] = React.useState<{
@@ -59,7 +69,7 @@ export function useCounterNewItem({ allowed, add, refocus, onAdded }: Options) {
   allowedRef.current = allowed;
 
   const open = (text: string, from: PrefillDoor = "typed") =>
-    setRequest({ text, from, step: asks ? "ask" : "form" });
+    setRequest({ text, from, step: settled ? (asks ? "ask" : "form") : "wait" });
   const close = () => {
     setRequest(null); // Esc = Skip: the miss line and its Create item stay
     setRestore(undefined);
@@ -97,28 +107,37 @@ export function useCounterNewItem({ allowed, add, refocus, onAdded }: Options) {
   };
 
   const prefill = request ? newProductPrefill(request.text, request.from) : null;
-  const modal = request ? (
-    request.step === "form" ? (
-      <InlineCreateProductModal
-        isOpen
-        requirePrice
-        initialName={prefill?.name}
-        initialSku={prefill?.sku}
-        initialForm={restore}
-        onCancelWithInput={keepTyped}
-        onClose={close}
-        onCreated={created}
-      />
-    ) : (
-      <RegulatedQuestion
-        stopped={request.step === "stopped"}
-        tracked={trackedCategoriesLine(categoryRows, isSuccess)}
-        onNo={() => setRequest({ ...request, step: "form" })}
-        onYes={() => setRequest({ ...request, step: "stopped" })}
-        onClose={close}
-      />
-    )
-  ) : null;
+  const step = request?.step === "wait" && settled ? (asks ? "ask" : "form") : request?.step;
+  const modal =
+    request && step === "wait" ? (
+      <p
+        role="status"
+        className="fixed bottom-4 left-1/2 z-[200] -translate-x-1/2 rounded bg-navy px-3 py-2 text-xs text-white"
+      >
+        Checking categories…
+      </p>
+    ) : request ? (
+      step === "form" ? (
+        <InlineCreateProductModal
+          isOpen
+          requirePrice={requirePrice}
+          initialName={prefill?.name}
+          initialSku={prefill?.sku}
+          initialForm={restore}
+          onCancelWithInput={keepTyped}
+          onClose={close}
+          onCreated={created}
+        />
+      ) : (
+        <RegulatedQuestion
+          stopped={step === "stopped"}
+          tracked={trackedCategoriesLine(categoryRows, isSuccess)}
+          onNo={() => setRequest({ ...request, step: "form" })}
+          onYes={() => setRequest({ ...request, step: "stopped" })}
+          onClose={close}
+        />
+      )
+    ) : null;
   return { open: allowed ? open : undefined, modal };
 }
 
@@ -146,7 +165,13 @@ function RegulatedQuestion({
   }, [stopped]);
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        // Capture phase + marked handled: a window around the till (Edit purchase order reads Escape at the document)
+        // must not close with the question and lose its edits.
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
       if (e.key !== "Tab") return;
       // Tab stays inside the window (it is modal): cycle its own buttons, never the till behind it.
       const box = boxRef.current;
@@ -166,8 +191,8 @@ function RegulatedQuestion({
         first.focus();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
   return (
     <div

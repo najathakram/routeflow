@@ -15,12 +15,25 @@ import { test, expect, type Page } from "@playwright/test";
 import { setTenantCookie, fillWorkspaceIfShown } from "./helpers/auth";
 import { TENANT_SLUG, LITE_TENANT_SLUG } from "./helpers/constants";
 import { waitForDataLoaded } from "./helpers/overflow";
+import { apiBase, operatorAccessToken } from "./helpers/api";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3001";
 const DELAYED =
   /\/api\/v1\/(orders|invoices|bookkeeping\/finance-dashboard|route-runs|drivers|products|tenants\/me\/(addons|features)|onboarding|settings)/;
 const EMPTY_COPY =
   /No overdue invoices|No runs scheduled|No drivers found|All stock levels healthy/;
+/** The built-in staff order (packages/types dashboard-layout). */
+const DEFAULT_ORDER = [
+  "stat-cards",
+  "pipeline",
+  "ar-aging",
+  "overdue-invoices",
+  "urgent-orders",
+  "route-runs",
+  "driver-status",
+  "low-stock",
+  "recent-orders",
+] as const;
 const ALWAYS = ["Today's revenue", "Overdue invoices", "Active orders", "Low stock items"];
 
 async function installObserver(page: Page) {
@@ -140,3 +153,84 @@ for (const leg of LEGS) {
     });
   }
 }
+
+/**
+ * W-1497 PR-C (A15), the cold-cache leg: a saved non-default layout (two widgets hidden), the browser's cached copy
+ * cleared, every dashboard read delayed. The area must hold reserved slots until the layout answers, so nothing that is
+ * hidden is drawn or fetched and nothing reorders. Same CLS threshold and the same call ceiling as the e2e-routeflow leg
+ * above (no new limit). Reads and writes only the e2e-routeflow operator's own layout, and resets it at the end.
+ */
+/** Recent orders was saved first: it sits above the key figures once the layout is known, and stays there. */
+async function expectSavedOrder(page: Page) {
+  const recent = await page.getByText("Recent orders", { exact: true }).first().boundingBox();
+  const stats = await page.getByTestId("dashboard-stats").boundingBox();
+  expect(recent && stats && recent.y < stats.y).toBe(true);
+}
+
+test.describe("Dashboard CLS, saved layout and no cached copy", () => {
+  test.beforeEach(async ({ context }) => {
+    await setTenantCookie(context, BASE, TENANT_SLUG);
+  });
+
+  test("CLS < 0.1, hidden widgets never drawn", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installObserver(page);
+    await page.goto("/dashboard");
+    await waitForDataLoaded(page);
+    const token = await operatorAccessToken(page);
+    test.skip(!token, "no operator token in this session");
+    const api = `${apiBase(BASE)}/api/v1/layouts/dashboard`;
+    const headers = { Authorization: `Bearer ${token}` };
+    const read = async () => (await (await page.request.get(api, { headers })).json()).user;
+    const save = async (doc: object | null) =>
+      page.request.put(`${api}/me`, {
+        headers,
+        data: { doc, expectedVersion: (await read())?.version ?? 0 },
+      });
+    try {
+      // Reordered AND two hidden: Recent orders moves from the bottom to the top.
+      const SAVED = [
+        "recent-orders",
+        ...DEFAULT_ORDER.filter(
+          (w) => !["recent-orders", "low-stock", "driver-status"].includes(w),
+        ),
+      ];
+      expect((await save({ widgets: SAVED, hidden: ["low-stock", "driver-status"] })).ok()).toBe(
+        true,
+      );
+      await page.evaluate(() => {
+        for (const k of Object.keys(localStorage))
+          if (k.startsWith("rf-dash-layout:")) localStorage.removeItem(k);
+      });
+      await page.route(DELAYED, async (route) => {
+        await new Promise((r) => setTimeout(r, 2000));
+        await route.continue();
+      });
+      // The layout answer is slow too, so the default-to-saved order swap paints and is measured.
+      await page.route("**/api/v1/layouts/dashboard", async (route) => {
+        await new Promise((r) => setTimeout(r, 1000));
+        await route.continue();
+      });
+      let apiCalls = 0;
+      page.on("request", (r) => {
+        if (r.url().includes("/api/v1/")) apiCalls++;
+      });
+      const answered = page.waitForResponse((r) => r.url().includes("/api/v1/layouts/dashboard"));
+      await page.reload();
+      await answered;
+      // The layout is known and every widget read is still delayed: the slots already stand in the saved order.
+      await page.waitForTimeout(300);
+      await expectSavedOrder(page);
+      await waitForDataLoaded(page);
+      await page.waitForTimeout(1000);
+      await expectSavedOrder(page);
+      const cls = await page.evaluate(() => (window as unknown as { __cls: number }).__cls);
+      expect(cls).toBeLessThan(0.1);
+      expect(apiCalls).toBeLessThanOrEqual(22);
+      await expect(page.getByText("Low stock", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("Driver status")).toHaveCount(0);
+    } finally {
+      await save(null);
+    }
+  });
+});

@@ -227,7 +227,7 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
 
 describe("IF-1a: the controller threads the Idempotency-Key header", () => {
   const svc = { create: jest.fn() };
-  const controller = new InvoicesController(svc as never, {} as never, {} as never);
+  const controller = new InvoicesController(svc as never, {} as never, {} as never, {} as never);
   const user = { sub: "u-1" } as any;
   const call = (header?: string) => (controller.create as any)({ items: [] }, user, header);
 

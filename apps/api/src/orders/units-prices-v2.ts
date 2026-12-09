@@ -5,6 +5,7 @@ import {
   customerTierFor,
   effectiveBuyerPrice,
   getTierPrice,
+  packsConflict,
   resolveUnitDefault,
   roundMoney,
   type CustomerLayerPrice,
@@ -14,6 +15,7 @@ import {
   type PriceTier,
   type UnitRef,
 } from "@routeflow/pricing";
+import { resolveHistoryExclusion } from "../customers/price-history-exclusion";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { asLadderProduct } from "../products/line-units";
 import {
@@ -259,6 +261,20 @@ export interface CustomerPricing {
 }
 
 /**
+ * W-1871: the remembered sticky price a line may book, or null when the remembered row was sold at a DIFFERENT pack than the
+ * product has now (both packs known; a null or unknown row pack is today's behaviour). Every order reader goes through this.
+ */
+export function stickyFor(
+  hist: { stickyPrice?: number | null; lastUnitsPerBox?: number | null } | undefined,
+  product: Record<string, any> | undefined,
+): number | null {
+  // the pack is read through the line-units accessor (the call-site ratchet allows no direct read here)
+  const raw = product ? asLadderProduct(product).unitsPerBox : undefined;
+  const pack = raw === undefined ? undefined : raw === null ? null : Number(raw);
+  return packsConflict(hist?.lastUnitsPerBox, pack) ? null : (hist?.stickyPrice ?? null);
+}
+
+/**
  * R-1126 (B1246): the price a buyer is shown and charged on a self-serve screen (catalog, dashboard tiles, cart check).
  * The customer-layer price when there is one, else `effectiveBuyerPrice` over the tier price, the list price and the
  * remembered sticky upsell (`history[product.id].stickyPrice`, from `OrdersService.getCustomerPriceHistory`). The ONE
@@ -266,16 +282,19 @@ export interface CustomerPricing {
  */
 export function buyerShownPrice(
   layer: { price: number } | null | undefined,
-  product: { id: string; pricePerUnit?: unknown },
+  product: { id: string; pricePerUnit?: unknown; unitsPerBox?: unknown },
   tier: number,
-  history: Record<string, { stickyPrice?: number | null } | undefined>,
+  history: Record<
+    string,
+    { stickyPrice?: number | null; lastUnitsPerBox?: number | null } | undefined
+  >,
 ): number {
   return (
     layer?.price ??
     effectiveBuyerPrice(
       getTierPrice(product, tier),
       Number(product.pricePerUnit),
-      history[product.id]?.stickyPrice ?? null,
+      stickyFor(history[product.id], product),
     )
   );
 }
@@ -337,8 +356,15 @@ export async function customerPricing(
 export async function buyerRememberedPrices(
   svc: PricingSvc,
   customerId: string,
+  excludeInvoiceId?: string,
 ): Promise<CustomerPriceHistory> {
-  const history = await loadCustomerPriceHistory(svc.prisma.forTenant(), customerId);
+  const db = svc.prisma.forTenant();
+  // W-1870: the invoice being edited (and its order) is not its own memory; the server resolves the id.
+  const tenantId = excludeInvoiceId ? svc.prisma.getTenantId?.() : null;
+  const exclusion = tenantId
+    ? await resolveHistoryExclusion(db, tenantId, { excludeInvoiceId })
+    : undefined;
+  const history = await loadCustomerPriceHistory(db, customerId, exclusion);
   // S19 R3 (SA-811a): a pack in the customer layer pre-fills the resolver's price, never the last-given one.
   return omitCustomerLayerHistory(svc, customerId, history);
 }

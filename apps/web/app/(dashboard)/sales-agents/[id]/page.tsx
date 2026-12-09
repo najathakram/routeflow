@@ -23,6 +23,7 @@ import { useTenantAddons } from "@/lib/api/tobacco";
 import { SALES_AGENTS_ADDON } from "@/lib/api/addons";
 import { LockedPage } from "@/app/(dashboard)/_components/gates/PlanGates";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { DecimalInput } from "@/components/MoneyInput";
 import { fmt, fmtCalendarDate, todayIso } from "@/lib/formatting";
 import { useCustomers, type Customer } from "@/lib/api/customers";
@@ -110,8 +111,10 @@ export default function SalesAgentDetailPage() {
   const { data: agent, isLoading } = useSalesAgent(id, { enabled: hasSalesAgents });
 
   React.useEffect(() => {
-    setTitle(agent?.name ?? "Sales Agent");
-  }, [setTitle, agent?.name]);
+    setTitle(agent?.name ?? "Sales Agent", {
+      pageHasH1: !addonsLoading && hasSalesAgents && !isLoading,
+    });
+  }, [setTitle, agent?.name, addonsLoading, hasSalesAgents, isLoading]);
 
   if (addonsLoading) {
     return (
@@ -146,7 +149,7 @@ export default function SalesAgentDetailPage() {
   if (!agent) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Sales agent not found.</p>
+        <h1 className="text-base font-medium text-navy">Sales agent not found.</h1>
         <Button variant="secondary" href="/sales-agents">
           Back to sales agents
         </Button>
@@ -238,6 +241,13 @@ function ContactCard({ agent, isOperator }: { agent: SalesAgentDetail; isOperato
     email.trim() !== (agent.email ?? "") ||
     phone.trim() !== (agent.phone ?? "") ||
     notes.trim() !== (agent.notes ?? "");
+  // Typed contact edits are never lost to a link, Back or a tab close without a question. The value is the edit while
+  // dirty and null while clean, so a save (the agent refetches and the fields re-sync) or typing back leaves it clean.
+  const leave = useRecordLeaveGuard({
+    what: "sales agent",
+    ready: true,
+    value: dirty ? { name, email, phone, notes } : null,
+  });
 
   const handleCancel = () => {
     setName(agent.name);
@@ -270,6 +280,7 @@ function ContactCard({ agent, isOperator }: { agent: SalesAgentDetail; isOperato
 
   return (
     <Card title="Contact">
+      {leave.dialog}
       <div className="space-y-3">
         <Input
           label="Name"

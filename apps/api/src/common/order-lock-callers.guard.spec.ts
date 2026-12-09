@@ -633,6 +633,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#markSent": "Order > Invoice > CreditNote",
     "invoices/invoices.service.ts#rebuildIssuedDepositMirrorOnDelivery": "Order > Invoice",
     "invoices/correction/void-sale.ts#voidSale": "Order > Invoice", // IF-1S.5: the cancel's own lock, taken first to judge under it
+    "invoices/invoice-customer-move.ts#writeMove": "Order > Invoice", // W-1850 PR-1 / W-1854: lockInvoiceRow(tx, id, orderId) first (Order, then Invoice); an order-less invoice has no Order; the order-merge advisories and both customers' returns locks are taken before the tx body
     "invoices/invoice-draft-return.ts#revertInvoiceToDraftFlow": "Order > Invoice", // SA-1508: lockInvoiceRow first
     "invoices/invoice-order-match.ts#assertDoorReachesInvoices": "Order > Invoice", // B1659: withOrderBillingLock, then reads
     "invoices/invoice-order-match.ts#assertEditReachesInvoices": "Order > Invoice", // B1659: withOrderBillingLock, then reads
@@ -680,12 +681,13 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
   // W-757 removed the last entry: restoreCreditFromPaymentInTx now takes its payment's Order -> Invoice first.
   const KNOWN_INVERSE: Record<string, string> = {};
 
-  it("the order is the one constant: Return -> Order -> Invoice -> CreditNote", () => {
+  it("the order is the one constant: Return -> Order -> Invoice -> CreditNote -> VendorBill -> PurchaseOrder", () => {
     expect([...ROW_LOCK_ORDER]).toEqual([
       "Return",
       "Order",
       "Invoice",
       "CreditNote",
+      "VendorBill", // W-1483 P4a-2: a bill-backed charge locks the bill, then the PO
       "PurchaseOrder",
     ]);
   });

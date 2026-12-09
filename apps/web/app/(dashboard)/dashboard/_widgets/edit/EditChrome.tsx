@@ -1,0 +1,167 @@
+"use client";
+
+import * as React from "react";
+import { Button, Modal } from "@routeflow/ui/web";
+import type { SurfacePrincipal } from "@routeflow/types";
+import type { DashboardWidgetCtx } from "../ctx";
+import { DASHBOARD_WIDGETS, ReservedWidgetSlot, type PermsState } from "../registry";
+import { WidgetArea } from "../WidgetArea";
+import type { LayoutEdit } from "../use-layout";
+import { AddWidgetSheet } from "./AddWidgetSheet";
+import { EditableGrid } from "./EditableGrid";
+import { EditBar } from "./EditBar";
+import { PhoneEditSheet } from "./PhoneEditSheet";
+
+function useIsWide(): boolean {
+  const q = "(min-width: 1024px)";
+  const [wide, setWide] = React.useState(() =>
+    typeof window !== "undefined" && window.matchMedia ? window.matchMedia(q).matches : true,
+  );
+  React.useEffect(() => {
+    if (!window.matchMedia) return;
+    const m = window.matchMedia(q);
+    const on = (e: MediaQueryListEvent) => setWide(e.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+const dateOf = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+/**
+ * The widget area with its personal edit mode (W-1497 PR-C). The Edit button sits at the right end of the area's header from
+ * 1024 px, and last after the widgets below it. Outside edit mode the area is the page's own `WidgetArea`, untouched.
+ */
+export function EditChrome({
+  edit,
+  ctx,
+  principal,
+  permsState,
+}: {
+  edit: LayoutEdit;
+  ctx: DashboardWidgetCtx;
+  principal: SurfacePrincipal;
+  permsState: PermsState;
+}) {
+  const wide = useIsWide();
+  const [adding, setAdding] = React.useState(false);
+  const editRef = React.useRef<HTMLButtonElement>(null);
+  const wasEditing = React.useRef(false);
+  React.useEffect(() => {
+    if (wasEditing.current && !edit.editing) editRef.current?.focus();
+    wasEditing.current = edit.editing;
+  }, [edit.editing]);
+
+  const onPage = new Set(edit.draft?.widgets ?? []);
+  const allowed = DASHBOARD_WIDGETS.map((w) => w.id as string).filter(edit.isDrawn);
+  const candidates = allowed.filter((id) => !onPage.has(id));
+  const common = {
+    onReset: edit.reset,
+    onCancel: edit.cancel,
+    onDone: edit.done,
+    canReset: edit.canReset,
+    saving: edit.saving,
+    saveFailed: edit.saveFailed,
+  };
+  const area = (
+    <WidgetArea ids={edit.drawn} ctx={ctx} principal={principal} permsState={permsState} />
+  );
+
+  if (!edit.canEdit) return area;
+  // The Edit row's space is held from the first paint (a 28 px row, 44 px below 1024), so the button arriving moves nothing.
+  const editRow = "flex justify-end max-lg:order-last max-lg:min-h-11 min-h-7";
+  if (edit.pending) {
+    return (
+      <div className="flex flex-col gap-6">
+        <div aria-hidden className={editRow} />
+        <WidgetArea
+          ids={edit.reservedIds}
+          ctx={ctx}
+          principal={principal}
+          permsState={permsState}
+          renderSlot={(id) => <ReservedWidgetSlot id={id} ctx={ctx} />}
+        />
+      </div>
+    );
+  }
+  const button = (
+    <div className={editRow}>
+      <Button
+        ref={editRef}
+        size="sm"
+        variant="secondary"
+        className="max-lg:h-11"
+        onClick={edit.start}
+      >
+        Edit dashboard
+      </Button>
+    </div>
+  );
+  const support = !edit.editing && edit.changedBySupportAt && (
+    <p role="status" className="flex flex-wrap items-center gap-2 text-sm text-navy/70">
+      Support changed your dashboard on {dateOf(edit.changedBySupportAt)}.
+      <Button size="sm" variant="secondary" className="max-lg:h-11" onClick={edit.startWithReset}>
+        Reset
+      </Button>
+    </p>
+  );
+  return (
+    <div className="flex flex-col gap-6">
+      {edit.leaveDialog}
+      {!edit.editing && edit.loaded
+        ? button
+        : !edit.editing && <div aria-hidden className={editRow} />}
+      {support}
+      {edit.editing && wide && (
+        <EditBar onAdd={() => setAdding(true)} {...common} onRetry={edit.retry} />
+      )}
+      {edit.editing && wide ? (
+        <EditableGrid
+          ids={edit.visible}
+          ctx={ctx}
+          principal={principal}
+          permsState={permsState}
+          onMove={edit.move}
+          onHide={edit.hide}
+        />
+      ) : (
+        area
+      )}
+      {edit.editing && !wide && (
+        <PhoneEditSheet
+          open
+          shown={edit.visible}
+          hiddenAllowed={allowed.filter((id) => !edit.visible.includes(id))}
+          onMove={edit.move}
+          onShow={edit.add}
+          onHide={edit.hide}
+          {...common}
+        />
+      )}
+      <AddWidgetSheet
+        open={adding && edit.editing}
+        onClose={() => setAdding(false)}
+        candidates={candidates}
+        permsState={permsState}
+        onAdd={edit.add}
+      />
+      <Modal
+        open={edit.conflict}
+        onClose={edit.dismissConflict}
+        title="Your dashboard changed in another window."
+        footer={
+          <>
+            <Button variant="secondary" onClick={edit.useOther}>
+              Use the other one
+            </Button>
+            <Button onClick={edit.keepMine}>Keep mine</Button>
+          </>
+        }
+      >
+        <p className="text-sm text-navy/70">Keep your changes, or use the layout saved there.</p>
+      </Modal>
+    </div>
+  );
+}

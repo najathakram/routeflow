@@ -35,6 +35,7 @@ import {
   type Supplier,
 } from "../../inventory/_components/purchase-orders-shared";
 import { createBillAction, poActions } from "./po-detail-logic";
+import { PoReconciliation } from "./PoReconciliation";
 
 /** A product row as a PO line picker and the receive modal read it. A FAMILY is a container, never a line (B1215 C7);
  *  a variant reads "<Parent> - <Variant>". */
@@ -216,7 +217,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         action={
           <div className="flex flex-wrap items-center gap-2">
             {poStatusBadge(po.status)}
-            {actions.edit && (
+            {actions.edit && !editing && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -226,7 +227,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 Edit
               </Button>
             )}
-            {actions.send && (
+            {actions.send && !editing && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -238,12 +239,12 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 {PO_SEND_WORDS.send}
               </Button>
             )}
-            {actions.send && (
+            {actions.send && !editing && (
               <Button size="sm" variant="secondary" loading={sendPO.isPending} onClick={markSent}>
                 {PO_SEND_WORDS.markSent}
               </Button>
             )}
-            {actions.receive && (
+            {actions.receive && !editing && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -253,7 +254,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 Receive
               </Button>
             )}
-            {actions.close && (
+            {actions.close && !editing && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -268,7 +269,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 Close
               </Button>
             )}
-            {canCancel && (
+            {canCancel && !editing && (
               <Button size="sm" variant="secondary" onClick={() => setConfirmingCancel(true)}>
                 Cancel PO
               </Button>
@@ -379,12 +380,25 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         <h3 id="po-lines-h" className="text-base font-semibold text-navy">
           Lines
         </h3>
-        <PurchaseOrderReadOnlyLines
-          items={po.items ?? []}
-          catalogById={catalogById}
-          status={po.status}
-        />
+        {!editing && (
+          <PurchaseOrderReadOnlyLines
+            items={po.items ?? []}
+            catalogById={catalogById}
+            status={po.status}
+          />
+        )}
+        {editing && (
+          <PurchaseOrdersEditModal
+            inline
+            po={po}
+            suppliers={suppliers as Supplier[]}
+            products={editProducts}
+            onClose={() => setEditing(false)}
+          />
+        )}
       </section>
+
+      <PoReconciliation poId={po.id} nameById={catalogById} />
 
       <section aria-labelledby="po-receipts-h" className="space-y-2">
         <h3 id="po-receipts-h" className="text-base font-semibold text-navy">
@@ -456,14 +470,6 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         loading={cancelPO.isPending}
       />
 
-      {editing && (
-        <PurchaseOrdersEditModal
-          po={po}
-          suppliers={suppliers as Supplier[]}
-          products={editProducts}
-          onClose={() => setEditing(false)}
-        />
-      )}
       {sending && (
         <SendPurchaseOrderDialog po={po} open={sending} onClose={() => setSending(false)} />
       )}

@@ -73,6 +73,8 @@ on:
       - "scripts/lib/install-floor.mjs"
       # .claude/hooks/npm-ci-guard.test.mjs and scripts/janitor.mjs (through launch-once and graph-job): the wt root and the install census.
       - "scripts/lib/wt-root.mjs"
+      # scripts/fleet/pr-review-pack.test.mjs loads the verbatim-move check (its rows skip when typescript is absent).
+      - "scripts/verbatim-move-check.mjs"
       - "scripts/lib/wt-install-census.mjs"
       - "scripts/lib/graph-core.cjs"
       - "scripts/lib/graph-python.mjs"

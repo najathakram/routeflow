@@ -125,6 +125,18 @@ describe("W-1289: tenant SMTP error is redacted in result.error", () => {
         loadTenant: jest.fn().mockResolvedValue({ businessName: "Acme Corp" }),
         renderCurrent: jest.fn().mockResolvedValue(Buffer.from("%PDF-1.4")),
       },
+      // W-1475 PR-B: the email reads the grouped view once, like the page
+      statementView: {
+        forCustomer: jest.fn().mockResolvedValue({
+          kind: "OPEN",
+          asOf: "2026-10-31",
+          grouping: "status",
+          sections: [],
+          totalDue: 0,
+          overdue: 0,
+          overpaid: 0,
+        }),
+      },
     } as any;
     const err = await sendCustomerStatementEmail(deps, "cust-1").catch((e) => e);
     expect(err).toBeInstanceOf(BadRequestException);

@@ -67,6 +67,16 @@ const arAging = (total: number, name = "Acme Co") => ({
       },
     ],
   },
+  columns: [
+    { key: "current", fromDay: 0, toDay: 0 },
+    { key: "days1_30", fromDay: 1, toDay: 30 },
+    { key: "days31_60", fromDay: 31, toDay: 60 },
+    { key: "days61_90", fromDay: 61, toDay: 90 },
+    { key: "days90plus", fromDay: 91, toDay: null },
+  ],
+  customerRows: [
+    { customerId: "c1", businessName: name, buckets: { current: total }, owed: total },
+  ],
   totals: { current: total, total },
   toCollectByCustomer: [],
 });

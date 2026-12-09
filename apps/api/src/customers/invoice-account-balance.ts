@@ -45,7 +45,7 @@ export type InvoiceAccountBalance =
       others: number;
       thisInvoice: number;
       openBalance: number;
-      /** IF-4b account mode only: the statement's `creditAvailable` and `afterCredit` for this customer and instant. */
+      /** The statement's `creditAvailable` and `afterCredit` for this customer and instant: always in `account` mode, in `owed` mode only when credit > 0 (IF-4a). */
       credit?: { available: number; afterCredit: number };
       /** The read day in the tenant's zone, YYYY-MM-DD. */
       asOf: string;
@@ -111,9 +111,10 @@ export async function readInvoiceAccountBalance(
   const thisInvoice = classifyInvoiceBalance(model, overdueCutoff(now, zone)).balanceDue;
   const openBalance = roundMoney(others + thisInvoice);
   // The statement's own figures: the same helper over the same notes and advances, and its `afterCredit` rule.
-  const credit = account
-    ? await loadAvailableCredit(prisma.forTenant() as never, customerId, now)
-    : null;
+  // IF-4a (owner 2026-12-09, "Add credit rows"): `owed` mode adds the two credit rows only when the customer has credit,
+  // so the invoice matches the statement; `account` mode prints them always (at zero too).
+  const read = await loadAvailableCredit(prisma.forTenant() as never, customerId, now);
+  const credit = account || read.total > 0 ? read : null;
   return {
     show: true,
     others,

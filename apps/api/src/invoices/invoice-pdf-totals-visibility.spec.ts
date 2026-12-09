@@ -11,6 +11,7 @@ describe("pdfTotalsVisibility (T10b)", () => {
       paymentHistory: true,
       statusBadge: true,
       paidDate: true,
+      paymentFact: true,
     };
     expect(pdfTotalsVisibility({ ...paid })).toEqual(today);
     expect(pdfTotalsVisibility({ ...paid, hideAmountPaid: false, hideBalanceDue: false })).toEqual(
@@ -25,6 +26,7 @@ describe("pdfTotalsVisibility (T10b)", () => {
       paymentHistory: false,
       statusBadge: true,
       paidDate: false,
+      paymentFact: false,
     });
   });
 
@@ -35,6 +37,7 @@ describe("pdfTotalsVisibility (T10b)", () => {
       paymentHistory: true,
       statusBadge: true,
       paidDate: true,
+      paymentFact: true,
     });
   });
 
@@ -45,13 +48,14 @@ describe("pdfTotalsVisibility (T10b)", () => {
       paymentHistory: false,
       statusBadge: true,
       paidDate: true,
+      paymentFact: true,
     });
   });
 
-  // Owner 2026-11-18 (box 02:22Z 11-19): Paid off hides the PAID / PARTIAL stamp and the paid date.
+  // Owner 2026-11-18 (box 02:22Z 11-19): Paid off hides a settled invoice's stamp and the paid date; the stamp decision reads the server's paymentState.
   it.each([
     ["PAID", false],
-    ["PARTIAL", false],
+    ["PARTIAL", true],
     ["SENT", true],
     ["OVERDUE", true],
     ["VOID", true],

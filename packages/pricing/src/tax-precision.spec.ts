@@ -4,6 +4,9 @@ import {
   TAX_PERCENT_PRECISION_MESSAGE,
   taxPercentPrecisionError,
   sameRateAtLegacyPrecision,
+  taxFractionToPercent,
+  taxPercentToFraction,
+  taxPercentRangeError,
 } from "./tax-precision";
 
 /** R5-1 (SA-814 §3 / B296): one precision for every sales-tax rate: 6 dp fraction = 4 dp percent. */
@@ -66,5 +69,23 @@ describe("tax rate precision", () => {
     expect(taxPercentPrecisionError("abc")).toBeNull();
     expect(taxPercentPrecisionError(150)).toBeNull();
     expect(taxPercentPrecisionError(undefined)).toBeNull();
+  });
+});
+
+describe("tax percent and fraction converters (W-1752)", () => {
+  it("0.070625 reads back as 7.0625, and 8.875 becomes 0.08875", () => {
+    expect(taxFractionToPercent(0.070625)).toBe(7.0625);
+    expect(taxPercentToFraction(8.875)).toBe(0.08875);
+    expect(taxPercentToFraction(8.25)).toBe(0.0825);
+    expect(taxFractionToPercent(0.0825)).toBe(8.25);
+    expect(taxFractionToPercent(0)).toBe(0);
+  });
+
+  it("825 gets the range sentence, 100 does not", () => {
+    expect(taxPercentRangeError(825)).toBe("Tax can't be more than 100%.");
+    expect(taxPercentRangeError(100)).toBeNull();
+    expect(taxPercentRangeError(0)).toBeNull();
+    expect(taxPercentRangeError(-1)).toBe("Tax can't be less than 0%.");
+    expect(taxPercentRangeError("")).toBeNull();
   });
 });

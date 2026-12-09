@@ -247,7 +247,13 @@ describe("OrdersService.create: billing reads typed customer unit prices (S19)",
     flags.add(V2);
     typed(["u-case", 450]);
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-1": { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
+      "prod-1": {
+        lastPrice: 50,
+        stickyPrice: 50,
+        listPriceAtTime: 42,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await create([{ productId: "prod-1", qty: 1, boxes: 1, pieces: 0 }]);
     expect(orderData().lineItems.create[0]).toMatchObject({ unitPrice: 50, priceType: "MANUAL" });
@@ -256,7 +262,13 @@ describe("OrdersService.create: billing reads typed customer unit prices (S19)",
   it("S19-a: typed pack $33 beats a remembered above-list $50 (flag on); flag off the $50 sticky MANUAL holds (guard)", async () => {
     typed(["pack", 33]);
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-1": { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
+      "prod-1": {
+        lastPrice: 50,
+        stickyPrice: 50,
+        listPriceAtTime: 42,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await create([{ productId: "prod-1", qty: 1, boxes: 1, pieces: 0 }]);
     expect(orderData().lineItems.create[0]).toMatchObject({ unitPrice: 50, priceType: "MANUAL" });
@@ -358,6 +370,95 @@ describe("OrdersService.create: billing reads typed customer unit prices (S19)",
       await expect(create([{ productId: "prod-1", qty: 1, unitPrice: 42 }], buyer)).rejects.toThrow(
         ConflictException,
       );
+    });
+  });
+
+  describe("W-1871: create() and a remembered price from an old pack size", () => {
+    // Mirrors the harness above: product prod-1 is pack 24, list $42.
+    let service: OrdersService;
+    let prisma: ReturnType<typeof createMockPrisma>;
+    const orderData = () => prisma.order.create.mock.calls[0][0].data;
+    const remembered = (lastUnitsPerBox: number | null) =>
+      jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
+        "prod-1": {
+          lastPrice: 50,
+          stickyPrice: 50,
+          listPriceAtTime: 42,
+          lastDay: "2026-11-01",
+          lastUnitsPerBox,
+        },
+      });
+    const book = () =>
+      service.create(
+        {
+          customerId: "cust-1",
+          items: [{ productId: "prod-1", qty: 1, boxes: 1, pieces: 0 }],
+        } as never,
+        staff,
+      );
+
+    beforeEach(async () => {
+      prisma = createMockPrisma();
+      stock = wireStockHelper(prisma, { ample: true });
+      const module = await Test.createTestingModule({ providers: [OrdersService] })
+        .useMocker((token) => {
+          if (token === PrismaService) return prisma;
+          if (token === ConfigService) return { get: jest.fn().mockReturnValue(0.1) };
+          if (token === EntitlementsService) {
+            const off = jest.fn(async () => false);
+            return { hasFlag: off, hasFlagStrict: off };
+          }
+          if (token === PromotionsService) return { activeForCatalog: jest.fn(async () => []) };
+          return autoMock();
+        })
+        .compile();
+      service = module.get(OrdersService);
+      prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", pricingTier: 1 });
+      prisma.customer.findUnique.mockResolvedValue({
+        id: "cust-1",
+        pricingTier: 1,
+        user: { status: "ACTIVE" },
+        deletedAt: null,
+      });
+      prisma.product.findMany.mockResolvedValue([PRODUCT]);
+      prisma.order.create.mockResolvedValue({
+        id: "ord-new",
+        customerId: "cust-1",
+        orderNumber: "x",
+        total: 0,
+        urgent: false,
+        createdAt: new Date(),
+        customer: { id: "cust-1", businessName: "Acme" },
+        lineItems: [],
+      });
+      (prisma.tenantTransaction as jest.Mock).mockImplementation((fn: any) =>
+        fn({
+          ...prisma,
+          $queryRaw: stock.queryRaw(jest.fn().mockResolvedValue([{ max: null }])),
+          $executeRaw: jest.fn().mockResolvedValue(0),
+        }),
+      );
+    });
+
+    it("a $50 remembered at pack 12 does not book a pack-24 line: tier $42 STANDARD (it booked $50 MANUAL)", async () => {
+      remembered(12);
+      await book();
+      expect(orderData().lineItems.create[0]).toMatchObject({
+        unitPrice: 42,
+        priceType: "STANDARD",
+      });
+    });
+
+    it("same-pack pin: a $50 remembered at the SAME pack 24 books $50 MANUAL as before", async () => {
+      remembered(24);
+      await book();
+      expect(orderData().lineItems.create[0]).toMatchObject({ unitPrice: 50, priceType: "MANUAL" });
+    });
+
+    it("NEUTRALITY pin (lead ruling 2026-12-08): a null (pre-snapshot) row pack is NOT a conflict; $50 MANUAL as before", async () => {
+      remembered(null);
+      await book();
+      expect(orderData().lineItems.create[0]).toMatchObject({ unitPrice: 50, priceType: "MANUAL" });
     });
   });
 });

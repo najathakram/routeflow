@@ -627,6 +627,48 @@ describe("InvoicesService", () => {
     });
   });
 
+  // W-1850 F4: PATCH carried `customerId` in its DTO (inherited from create) and the save never wrote it.
+  describe("update() — a changed customerId is refused, never dropped (W-1850 F4)", () => {
+    const draft = {
+      id: "inv-10",
+      orderId: null,
+      customerId: "cust-1",
+      invoiceNumber: "INV-2026-0010",
+      status: InvoiceStatus.DRAFT,
+      subtotal: 100,
+      taxAmount: 10,
+      discount: 0,
+      shippingFee: 0,
+      total: 110,
+      notes: null,
+      terms: null,
+      dueDate: null,
+      issueDate: new Date(),
+    };
+
+    it("PATCH with a different customerId is refused, never dropped (W-1850 F4)", async () => {
+      prisma.invoice.findUnique.mockResolvedValue(draft);
+      prisma.invoice.update.mockResolvedValue({ ...draft, notes: "n" });
+
+      await expect(
+        service.update("inv-10", { customerId: "cust-2", notes: "n" }),
+      ).rejects.toMatchObject({
+        status: 400,
+        response: { code: "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT" },
+      });
+      expect(prisma.invoice.update).not.toHaveBeenCalled();
+    });
+
+    it("PATCH echoing the stored customerId saves as before", async () => {
+      prisma.invoice.findUnique.mockResolvedValue(draft);
+      prisma.invoice.update.mockResolvedValue({ ...draft, notes: "n" });
+
+      await service.update("inv-10", { customerId: "cust-1", notes: "n" });
+
+      expect(prisma.invoice.update).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // ─── Boxed-line proration on update() — the invoice-edit over-charge fix ───
   // When the invoice EDIT page saves a boxed line it now forwards boxes/pieces so
   // update() prorates (unitPrice is the BOX price). Regression guard against the

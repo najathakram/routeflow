@@ -154,7 +154,7 @@ describe("W-1470 PR2: the banner's rendered words follow the facts", () => {
     seedSession("OPERATOR");
     mockInvoice = invoice({ status: "PARTIAL", isOverdue: false, dueDate: "2026-10-09" });
     renderWithProviders(<InvoiceDetailPage />);
-    expect(banner()).toHaveTextContent("Invoice has been sent.");
+    expect(banner()).toHaveTextContent("Record payment as soon as you receive it.");
     expect(banner()).not.toHaveTextContent("Partial payment received");
   });
 

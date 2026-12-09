@@ -114,6 +114,18 @@ function buzz() {
   }
 }
 
+/** The three sensors every reorder list uses (pointer handle, touch long-press, scan-safe keyboard). */
+export function useReorderSensors() {
+  return useSensors(
+    useSensor(NonTouchPointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(ScanSafeKeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: KEYBOARD_CODES,
+    }),
+  );
+}
+
 export function SortableLines({
   lines,
   onMove,
@@ -126,14 +138,7 @@ export function SortableLines({
   enabled?: boolean;
   children: React.ReactNode;
 }) {
-  const sensors = useSensors(
-    useSensor(NonTouchPointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
-    useSensor(ScanSafeKeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-      keyboardCodes: KEYBOARD_CODES,
-    }),
-  );
+  const sensors = useReorderSensors();
   const ids = React.useMemo(() => lines.map((l) => l.id), [lines]);
 
   // B1315: while a line is held, the Escape that cancels the move must not also reach a dialog around the lines (Radix

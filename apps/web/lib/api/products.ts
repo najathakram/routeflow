@@ -3,6 +3,9 @@ import { apiClient } from "../api-client";
 import type { ProductKind, FamilyMovePreviewDto } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 
+/** The cache key of the list read below, shared with callers that reset it. */
+export const productsKey = (params?: unknown) => ["products", params] as const;
+
 export function useProducts(
   params?: {
     search?: string;
@@ -24,7 +27,7 @@ export function useProducts(
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
   return useQuery({
-    queryKey: ["products", params],
+    queryKey: productsKey(params),
     queryFn: () => apiClient.get("/products", { params }).then((r) => r.data),
     ...options,
     enabled: options?.enabled ?? true,

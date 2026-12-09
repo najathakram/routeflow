@@ -57,12 +57,6 @@ const SKIP_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|\.d\.ts$/;
  */
 const ALLOWED: Array<{ file: string; members: string; reason: string }> = [
   {
-    file: "apps/web/app/(dashboard)/invoices/[id]/page.tsx",
-    members: "OVERDUE,SENT,VIEWED",
-    reason:
-      "Revert to Draft is offered on SENT/VIEWED/OVERDUE with no payment rows; PARTIAL is excluded on purpose (it has a payment row by definition)",
-  },
-  {
     file: "apps/mobile/lib/invoices-logic.ts",
     members: "OVERDUE,SENT,VIEWED",
     reason: "canRevertToDraft mirrors web's Revert to Draft gate: PARTIAL is excluded on purpose",

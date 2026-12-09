@@ -105,7 +105,7 @@ const IMPORT_SECTIONS: ImportSection[] = [
   {
     id: "invoices",
     label: "Invoices",
-    description: `Import invoices and line items from a CSV file.${keyColumns("invoices")}`,
+    description: `Import invoices and line items from a CSV file. Total is the whole invoice's total, repeated on each of its rows.${keyColumns("invoices")}`,
     endpoint: "/import/invoices",
     icon: FileText,
     color: "text-orange-500 bg-orange-50",

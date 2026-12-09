@@ -82,6 +82,7 @@ export type InvoiceEditAction = (typeof INVOICE_EDIT_ACTION_VALUES)[number];
 export const INVOICE_EDIT_BLOCK_REASONS = [
   "ORDER_LINKED",
   "PART_OF_ORDER",
+  "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
   "PAYING_CASH",
   "PAYING_ONLINE",
@@ -116,6 +117,8 @@ export interface InvoiceEditFields {
   restampRate: number | null;
   /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
   issuedEditOn?: boolean;
+  /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
+  voidSaleOffered?: boolean;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -181,6 +184,16 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /** W-1884: the sum of the live (non-void) credit memos already made from this invoice; `excess` is net of it. */
+  creditedBefore: number;
+  /**
+   * W-1757: the reason the SAVE would refuse this body (an `InvoiceEditBlockReason`, or the credit-limit code), from
+   * the save's own judge; null when it would pass. Same meaning as `SaleEditAnswerPreview.wouldRefuse`. A consent ask
+   * (total not from lines) is never a refusal: it is null here and the save's 409 opens the consent step.
+   */
+  wouldRefuse: string | null;
+  /** The numbers behind a credit-limit `wouldRefuse`, or the reason again; null when nothing would be refused. */
+  refusal: { reason?: string; limit?: number; exposure?: number } | null;
   /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
   resyncs: { commission: boolean; ledger: boolean };
   /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
@@ -220,6 +233,12 @@ export interface InvoiceEditPreview {
 export const SHIPPED_LINE_ANSWER_VALUES = ["KEPT", "CAME_BACK"] as const;
 export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number];
 
+/** IF-1S.5: the body of `POST /invoices/:id/void-sale` (the API's `VoidSaleDto`). An `Idempotency-Key` header is optional. */
+export interface VoidSaleRequest {
+  reason?: string;
+  shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+}
+
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
 export interface ShippedCut {
   orderItemId: string;
@@ -243,6 +262,8 @@ export interface SaleEditAnswerPreview {
   totalAfter: number | null;
   subtotalAfter: number | null;
   taxAfter: number | null;
+  /** taxAfter minus the invoice's tax now, rounded by the server (this answer's own). */
+  taxDifference: number | null;
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;

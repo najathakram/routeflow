@@ -26,6 +26,11 @@ const REGISTRY: Record<string, Entry> = {
   "orders/orders.service.ts::approveChangeRequestAtStop": { kind: "order" },
   "order-templates/order-templates.service.ts::createOrderFromTemplate": { kind: "order" },
   "invoices/order-backsync.ts::recomputeOrderFromInvoices": { kind: "order" }, // R-1711 PR-1: moved out of invoices.service.ts
+  "invoices/invoice-customer-move.ts::restampMsrp": {
+    kind: "exempt",
+    reason:
+      "W-1850: writes only InvoiceItem.msrp (a display snapshot for the new customer) - no qty, price or composition column",
+  },
   "orders/backorder-marker-writes.ts::writeValues": {
     kind: "exempt",
     reason:
@@ -187,6 +192,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason:
       "B1659 PR-B: moves only InvoiceItem.orderItemId (a link to a cancelled line becomes its live pair) on existing rows; no qty, price or composition column",
+  },
+  "legacy-import/post/opening-poster.ts::postCustomerChunk": {
+    kind: "exempt",
+    reason:
+      "IF-3c PR 24a: one product-less 'Balance brought forward' line per opening invoice (no recipe, no components, no order); nothing to compose",
   },
   "invoices/update-from-order.ts::write": {
     kind: "exempt",

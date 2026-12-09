@@ -14,6 +14,9 @@ export interface InvoiceLayoutFlags {
   hideBalanceDue?: boolean;
   showAccountBalance?: boolean;
   accountBalanceMode?: "owed" | "account";
+  hideDueTerms?: boolean; // W-1486
+  showPaymentInstructions?: boolean; // W-1486
+  footerText?: string; // W-1486
 }
 
 const BARS = [2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 3, 2, 1];
@@ -105,6 +108,11 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
             ) : null}
           </div>
         </div>
+        {layout.hideDueTerms ? null : (
+          <p data-testid="preview-due-terms" className="text-xs text-navy/70">
+            Due Date: Dec 21, 2026 · Terms: Net 30
+          </p>
+        )}
         <dl data-testid="preview-totals" className="space-y-1">
           {TOTALS.filter(
             ([label]) =>
@@ -136,12 +144,9 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
                     [INVOICE_ACCOUNT_LABELS.others, SAMPLE_OTHERS],
                     [INVOICE_ACCOUNT_LABELS.thisInvoice, SAMPLE_BALANCE],
                     [INVOICE_ACCOUNT_LABELS.openBalance, SAMPLE_OPEN],
-                    ...(layout.accountBalanceMode === "account"
-                      ? [
-                          [INVOICE_ACCOUNT_LABELS.creditAvailable, SAMPLE_CREDIT],
-                          [INVOICE_ACCOUNT_LABELS.afterCredit, SAMPLE_AFTER_CREDIT],
-                        ]
-                      : []),
+                    // IF-4a (owner 2026-12-09): the sample customer has credit, so both modes print its rows.
+                    [INVOICE_ACCOUNT_LABELS.creditAvailable, SAMPLE_CREDIT],
+                    [INVOICE_ACCOUNT_LABELS.afterCredit, SAMPLE_AFTER_CREDIT],
                   ]
               ).map(([label, amount]) => (
                 <div key={label} className="flex justify-between">
@@ -151,6 +156,16 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
               ))}
             </dl>
           </div>
+        ) : null}
+        {layout.showPaymentInstructions ? (
+          <p data-testid="preview-how-to-pay" className="text-xs font-semibold">
+            How to pay (your payment details print here)
+          </p>
+        ) : null}
+        {layout.footerText?.trim() ? (
+          <p data-testid="preview-footer-text" className="whitespace-pre-line text-xs text-navy/70">
+            {layout.footerText.trim()}
+          </p>
         ) : null}
       </div>
       <p className="mt-2 text-xs text-navy/70">

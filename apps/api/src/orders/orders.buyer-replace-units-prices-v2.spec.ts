@@ -286,7 +286,13 @@ describe("S19: a BUYER replace-all prices a pack line from the customer layer (p
     v2On = true;
     typed(["pack", 9]);
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-a": { lastPrice: 15, stickyPrice: 15, listPriceAtTime: 12 },
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await replace();
     expect(created()[0]).toMatchObject({ unitPrice: 9, priceType: "SPECIAL", originalPrice: 12 });
@@ -296,7 +302,13 @@ describe("S19: a BUYER replace-all prices a pack line from the customer layer (p
     v2On = false;
     typed(["pack", 9]);
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-a": { lastPrice: 15, stickyPrice: 15, listPriceAtTime: 12 },
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await replace();
     expect(created()[0]).toMatchObject({ unitPrice: 15, priceType: "MANUAL" });
@@ -306,9 +318,45 @@ describe("S19: a BUYER replace-all prices a pack line from the customer layer (p
   it("SA-1072: a price remembered from a line staff didn't choose doesn't price a buyer's edit", async () => {
     v2On = false;
     jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
-      "prod-a": { lastPrice: 15, stickyPrice: null, listPriceAtTime: 12 },
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: null,
+        listPriceAtTime: 12,
+        lastDay: null,
+        lastUnitsPerBox: null,
+      },
     });
     await replace();
     expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD" });
+  });
+
+  it("W-1871: a $15 remembered at pack 6 does not price a pack-12 line (books tier $12 STANDARD, not $15 MANUAL)", async () => {
+    v2On = false;
+    jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: "2026-11-01",
+        lastUnitsPerBox: 6,
+      },
+    });
+    await replace();
+    expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD" });
+  });
+
+  it("W-1871 same-pack pin: a $15 remembered at the SAME pack 12 still books $15 MANUAL", async () => {
+    v2On = false;
+    jest.spyOn(service, "getCustomerPriceHistory").mockResolvedValue({
+      "prod-a": {
+        lastPrice: 15,
+        stickyPrice: 15,
+        listPriceAtTime: 12,
+        lastDay: "2026-11-01",
+        lastUnitsPerBox: 12,
+      },
+    });
+    await replace();
+    expect(created()[0]).toMatchObject({ unitPrice: 15, priceType: "MANUAL" });
   });
 });

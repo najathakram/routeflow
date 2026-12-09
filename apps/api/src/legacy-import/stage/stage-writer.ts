@@ -1,5 +1,7 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { advisoryXactLock } from "../../common/db-locks";
+import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
 import { describeChange, documentLinesTotal } from "./document-hash";
@@ -29,6 +31,23 @@ interface PendingIssue {
   recordNo: number | null;
   physicalLine: number;
   sourceDocKey: string | null;
+}
+
+/** Postgres 55P03 (lock_timeout): the business lock was held longer than the wait allows. */
+const isLockTimeout = (e: unknown): boolean => {
+  const x = e as { code?: string; message?: string; meta?: { code?: string } } | null;
+  return x?.meta?.code === "55P03" || x?.code === "55P03" || /55P03/.test(x?.message ?? "");
+};
+/** How many more times the locked redo of a chunk may wait out a 55P03, and the pause before each (times the count). */
+export const LOCKED_REDO_RETRIES = 2;
+export const LOCKED_REDO_BACKOFF_MS = 500;
+
+/** Thrown (the transaction rolls back): the chunk skipped a document another batch holds and is redone under the business lock. */
+class ChunkNeedsLock extends Error {
+  constructor() {
+    super("chunk needs the business lock");
+    this.name = "ChunkNeedsLock";
+  }
 }
 
 interface Placement {
@@ -181,7 +200,9 @@ export class StageWriter {
     heartbeat: boolean | undefined,
     outcome: StageFileOutcome,
   ): Promise<boolean> {
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let locked = false;
+    let lockWaits = 0;
+    for (let attempt = 1; attempt <= 2;) {
       const attemptOutcome: StageFileOutcome = {
         stored: 0,
         lines: 0,
@@ -192,11 +213,30 @@ export class StageWriter {
       try {
         // eslint-disable-next-line no-await-in-loop
         await this.prisma.tenantTransaction(async (tx: any) => {
+          // R-2567 B2: a chunk that skips a document because ANOTHER batch holds it must not race that batch's removal
+          // (the removal deletes the very rows this chunk read). It takes the business's `opening-items` lock, the
+          // poster's and the remover's, BEFORE its batch row (the order every holder uses), and re-reads under it.
+          if (locked) {
+            await advisoryXactLock(tx, "legacy-import-file", `opening-items:${at.tenantId}`);
+          }
           await this.touch(tx, at, heartbeat);
-          await this.stageChunk(tx, at, chunk, attemptOutcome);
+          await this.stageChunk(tx, at, chunk, attemptOutcome, locked);
         });
       } catch (e) {
+        if (e instanceof ChunkNeedsLock) {
+          locked = true; // once: the retry holds the lock, so it never throws this again
+          continue;
+        }
+        // R-2585: ONLY the redo under the business lock waits for it, and a holder can outlast the lock timeout. Two more
+        // tries after a short pause; then it fails exactly as before (the error is rethrown, the job fails the batch).
+        if (locked && isLockTimeout(e) && lockWaits < LOCKED_REDO_RETRIES) {
+          lockWaits += 1;
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((r) => setTimeout(r, LOCKED_REDO_BACKOFF_MS * lockWaits));
+          continue;
+        }
         if ((e as { code?: string } | null)?.code !== "P2002") throw e;
+        attempt += 1;
         continue;
       }
       for (const k of ["stored", "lines", "duplicates", "held", "matched"] as const) {
@@ -295,6 +335,7 @@ export class StageWriter {
     at: Placement,
     chunk: readonly StageDocument[],
     outcome: StageFileOutcome,
+    locked: boolean,
   ): Promise<void> {
     const existingRows = await tx.legacySalesDocument.findMany({
       where: { source: LEGACY_SOURCE, sourceKey: { in: chunk.map((d) => d.sourceKey) } },
@@ -321,7 +362,6 @@ export class StageWriter {
     const lines: ReturnType<typeof toLineRows> = [];
 
     const opening = await this.openingItemsOfOtherSources(tx, at, chunk);
-
     for (const d of chunk) {
       const row = toDocumentRow(d, at);
       const staged = existingByKey.get(d.sourceKey);
@@ -411,6 +451,12 @@ export class StageWriter {
       }
     }
 
+    // R-2581 B1: the gate is the matcher's own verdict, no separate predicate. A chunk that wrote ANY defer-class issue
+    // skipped a document because another batch holds it; it must not race that batch's removal. Roll back and redo it
+    // under the business lock (nothing of this attempt is kept), and the matcher decides again from what the lock shows.
+    if (!locked && issues.some((i) => DEFER_TO_HELD_DOCUMENT_CODES.includes(i.code))) {
+      throw new ChunkNeedsLock();
+    }
     if (docs.length > 0) {
       await tx.legacySalesDocument.createMany({ data: docs });
       for (let i = 0; i < lines.length; i += STAGE_ISSUE_CHUNK) {

@@ -56,9 +56,11 @@ import {
 } from "../products/family-price";
 import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
+import { lockBillRows } from "../vendor-bills/bill-locks";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
 import {
+  createActualCharge,
   createEstimateCharge,
   toChargeRow,
   voidEstimateCharge,
@@ -83,6 +85,9 @@ import {
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
+import { writeStockAdjusted } from "./stock-audit";
+import { auditIdentity } from "../audit/request-actor";
+import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
@@ -261,10 +266,19 @@ export class InventoryService {
       : { unitCost: null, value: null };
   }
 
-  getStockPositions(ids: string[], opts: { excludePoId?: string }) {
+  /**
+   * W-1479: with a `viewer`, the cost figures ride on each item only when `maySeeCost` admits them (the one
+   * cost-access rule, common/cost-fields.ts). No viewer: none. Stays non-async up to the tenant check so a
+   * missing tenant throws at once.
+   */
+  getStockPositions(ids: string[], opts: { excludePoId?: string }, viewer?: PermissionPrincipal) {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
-    return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
+    const db = this.prisma.forTenant();
+    if (!viewer) return readStockPositions(db, tenantId, ids, opts);
+    return operatorDeniedGroups(this.prisma, viewer).then((deniedGroups) =>
+      readStockPositions(db, tenantId, ids, opts, maySeeCost({ role: viewer.role, deniedGroups })),
+    );
   }
 
   /**
@@ -576,6 +590,13 @@ export class InventoryService {
         );
         const locked = { averageCost: lockedAverage as Prisma.Decimal | null };
         const movement = await tx.stockMovement.findUniqueOrThrow({ where: { id: applied.id } });
+        // W-1504 PR2: the audit row commits with the movement; a replay returned above and writes none.
+        await writeStockAdjusted(tx, {
+          tenantId: this.stockTenantId(),
+          planned: [movement],
+          applied: [movement],
+          performedById,
+        });
 
         // If positive adjustment, add to lots
         if (qty.gt(0)) {
@@ -1209,6 +1230,13 @@ export class InventoryService {
 
           const applied = await applyStockMovements(tx, this.stockTenantId(), stockRows);
           const movementIds = applied.map((m) => m.id);
+          // W-1504 PR2: both legs of the transfer are stock changes a person made; one row each, in this tx.
+          await writeStockAdjusted(tx, {
+            tenantId: this.stockTenantId(),
+            planned: stockRows,
+            applied,
+            performedById,
+          });
 
           return {
             reference,
@@ -1464,6 +1492,14 @@ export class InventoryService {
       });
       args.restockedProductIds.push(lot.productId);
     }
+
+    // W-1504 PR2: one `stock.adjusted` row per applied movement, in this tx (a zero delta never reached here).
+    await writeStockAdjusted(tx, {
+      tenantId: this.stockTenantId(),
+      planned: stockRows.map((r, i) => ({ ...r, quantity: rowDeltas[i] })),
+      applied,
+      performedById,
+    });
 
     return { movementIds, skipped, lines };
   }
@@ -2948,7 +2984,7 @@ export class InventoryService {
    * lock, so a close cannot interleave with a receive that is moving the same PO.
    */
   /**
-   * W-1482 PR C (SA-1540 P4a-1): add an ESTIMATE charge (freight, duty) to a PO. Its own request and transaction: the PO row
+   * W-1482 PR C (SA-1540 P4a-1): add an ESTIMATE charge, or with a `vendorBillId` an ACTUAL one (W-1483 P4a-2), to a PO. Its own request and transaction: the PO row
    * lock first (C3), then the key check, the gates and the write. A repeat with the same Idempotency-Key returns the first
    * response (C5, amendment 1). A charge writes no stock movement.
    */
@@ -2962,6 +2998,11 @@ export class InventoryService {
     if (!key) warnNoChargeKey(poId);
     return retryStockTx("inventory.createPoCharge", () =>
       this.stockTx(async (tx) => {
+        // W-1483 P4a-2 lock order: the bill's VendorBill row (tenant-scoped), then the PurchaseOrder row.
+        if (input.vendorBillId) {
+          await setStockLockTimeout(tx); // SA-767 R6: bound the bill row lock wait too
+          await lockBillRows(tx, tenantId, [input.vendorBillId]);
+        }
         await this.lockPurchaseOrder(tx, poId);
         const idem = this.idempotency;
         const scope = poChargeKeyScope(poId);
@@ -2978,6 +3019,15 @@ export class InventoryService {
                 },
               }
             : undefined;
+        if (input.vendorBillId) {
+          return createActualCharge(tx as never, {
+            tenantId,
+            poId,
+            userId,
+            input: { ...input, vendorBillId: input.vendorBillId },
+            replay,
+          });
+        }
         return createEstimateCharge(tx as never, { tenantId, poId, userId, input, replay });
       }),
     );
@@ -3255,7 +3305,10 @@ export class InventoryService {
         productId: product.id,
         before: product.standardCost,
         after: unitCost,
-        actor: { userId: actor.userId, impersonatedBy: actor.impersonatedBy, via: "STAFF" },
+        actor: {
+          ...auditIdentity(actor.userId, currentRequestRole(), actor.impersonatedBy),
+          via: "STAFF",
+        },
       });
     }
 

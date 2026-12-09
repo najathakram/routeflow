@@ -32,7 +32,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
@@ -62,7 +65,7 @@ const draft = (items: unknown[]) => ({
   shippingFee: 0,
   items,
 });
-const WIDE = "grid-cols-[1fr_70px_90px_70px_70px_32px]";
+const WIDE = "grid-cols-[minmax(140px,1fr)_68px_140px_70px_60px_80px_28px]";
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -80,11 +83,11 @@ describe("B890 invoice edit line grid — reachable at 390px", () => {
     expect(screen.getAllByLabelText("Tax %")).toHaveLength(2);
   });
 
-  it("the six fixed columns apply from sm up only; below sm the row uses a layout that fits", () => {
+  it("the seven fixed columns apply from md up only; below md the row uses a layout that fits", () => {
     renderWithProviders(<EditInvoicePage />);
     const row = screen.getAllByRole("button", { name: "Remove line" })[0].closest(".grid")!;
     const classes = row.className.split(/\s+/);
-    expect(classes).toContain(`sm:${WIDE}`);
+    expect(classes).toContain(`md:${WIDE}`);
     expect(classes).not.toContain(WIDE); // never the fixed grid at the base (390px) width
   });
 });
