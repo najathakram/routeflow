@@ -8,6 +8,8 @@ import type { InvoicesService } from "../invoices/invoices.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
+import { assertNoWrittenOffInvoice } from "./edit-overpay-judge";
+import { projectedHeldForCut, projectedPassHolds } from "./delivered-line-projection";
 import {
   deliveredLineModes,
   evidenceOfModes,
@@ -189,17 +191,23 @@ export function inCorrectionLockClass(
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
   const mayEditIssued = issuedEditAsker(i.prisma, i.user, tenantId); // IF-2c: asked once, pre-tx, reused under the lock
-  const modesOn = (db: any, held: DeliveredModeInput["held"], status: string) =>
-    deliveredLineModes({
+  // W-1726: the projected cut (null = judge on the pre-edit lines). `assertPre` and `assertLocked` read the same rule.
+  let projectedNow: DeliveredModeInput["held"] | null = null;
+  const modesOn = async (db: any, held: DeliveredModeInput["held"], status: string) => {
+    projectedNow = await projectedHeldForCut(db, i.order.id, held, i.dto, i.isDiffPayload);
+    return deliveredLineModes({
       deps: i.deps,
       db,
       order: i.order,
       held,
+      projected: projectedNow ?? undefined,
       status,
       user: i.user,
       tenantId,
       mayEditIssued,
     });
+  };
+  let projectedPass = false; // this attempt's CORRECT answer came from the projection (W-1726)
   let lockedStatus = i.order.status;
   // A2 M5: the lock class is decided BEFORE the transaction (`inCorrectionLockClass`). Only that class takes the returns lock
   // for its own sake, so only it may CORRECT.
@@ -284,6 +292,18 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
+      if (projectedPass) {
+        // a2: the WRITTEN rows must still satisfy the pass the decider gave, or nothing is rebuilt
+        const written = await tx.orderItem.findMany({
+          where: { orderId: i.order.id },
+          select: { qty: true, invoicedQty: true },
+        });
+        if (!projectedPassHolds(written))
+          throw new ConflictException({
+            code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
+            message: lockedCopy("SPLIT_BILL"),
+          });
+      }
       const led = !!i.sale || (await invoiceLedOf(lockedModes)); // a sale correction always restates its invoice
       if ((!corrected || corrected.size === 0) && !led) return;
       const live: Array<{
@@ -292,6 +312,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         invoiceGroupId: string | null;
         status: string;
         deliveryBatchId: string | null;
+        total: unknown;
       }> = await tx.invoice.findMany({
         where: { orderId: i.order.id, status: { not: InvoiceStatus.VOID } },
         select: {
@@ -300,6 +321,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           invoiceGroupId: true,
           status: true,
           deliveryBatchId: true,
+          total: true,
         },
         orderBy: { id: "asc" },
       });
@@ -329,7 +351,23 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         i.user?.sub ?? null,
         sale,
       ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
-      if (rebuilt === null) throw needReview(); // an unclean partition: the invoice cannot be restated
+      if (rebuilt === null) {
+        await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
+        throw needReview(); // an unclean partition: the invoice cannot be restated
+      }
+      if (projectedPass) {
+        // R1: a cut changes no issued invoice upward; a rise (price drift, a moved discount or tax) rolls the edit back
+        const issued = live.filter((inv) => inv.status !== InvoiceStatus.DRAFT);
+        const now: Array<{ id: string; total: unknown }> = issued.length
+          ? await tx.invoice.findMany({
+              where: { id: { in: issued.map((inv) => inv.id) } },
+              select: { id: true, total: true },
+            })
+          : [];
+        const was = new Map(issued.map((inv) => [inv.id, roundMoney(Number(inv.total))]));
+        if (now.some((inv) => roundMoney(Number(inv.total)) > (was.get(inv.id) ?? Infinity)))
+          throw needReview();
+      }
       restated = true;
       await dryRunStop(tx);
     },
@@ -354,6 +392,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       routingUnderLock(preHolds, held);
       const modes = await modesOn(tx, held, lockedStatus);
       lockedModes = modes;
+      projectedPass = projectedNow != null && [...modes.values()].some((d) => d.mode === "CORRECT");
       await assertFigures(held, lockedStatus, modes);
       if (!returnsLockTaken && [...modes.values()].some((d) => d.mode === "CORRECT"))
         throw changedDuringEdit(); // CORRECT under the lock, but the returns lock was not the first statement: nothing is written

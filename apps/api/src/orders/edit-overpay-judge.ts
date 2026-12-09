@@ -340,7 +340,9 @@ async function judgeTail(
       },
     );
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
-  const resync = (edit.postDeliveryEdit && !skip) || edit.sale === true;
+  // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
+  const resync =
+    (edit.postDeliveryEdit && !skip) || edit.sale === true || edit.hasCorrectEntry === true;
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the

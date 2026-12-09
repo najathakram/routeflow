@@ -603,7 +603,7 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
   // SA-1536 (aj), asserted at the observed values (SA-1546 (bf): no spec writes outside the tree). A reopened, partly
   // invoiced order: a no-row 10/12 line billed for 10, cut to 10 by an admin. Master's partly-invoiced skip keeps the
   // writer out (0 calls); the lead files the bug row from the observed baseline.
-  it("SA-1536 (aj): a reopened, partly invoiced order, a no-row 10/12 line billed 10 and cut to 10 by an admin: accepted, stock +2, column 10, invoice untouched, 0 rebuilds", async () => {
+  it("SA-1536 (aj): a reopened, partly invoiced order, a no-row 10/12 line billed 10 and cut to 10 by an admin: accepted, stock +2, column 10, invoice untouched, 1 rebuild (W-1726)", async () => {
     const fx = await fixture({ status: "SENT", qty: 12, officeRow: false });
     await raw.orderItem.update({
       where: { id: fx.li.id },
@@ -624,7 +624,9 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
         replaceAll: false,
         items: [{ id: fx.li.id, qty: 10, correctDelivered: true }],
       });
-      expect(resync).toHaveBeenCalledTimes(0);
+      // W-1726: the cut lands on what the invoice bills (10), so the projected pass restates in this tx (was 0 on master);
+      // the invoice, its status and its figures are unchanged (asserted below).
+      expect(resync).toHaveBeenCalledTimes(1);
     } finally {
       resync.mockRestore();
     }

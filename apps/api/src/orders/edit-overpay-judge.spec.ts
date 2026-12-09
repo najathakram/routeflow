@@ -391,3 +391,49 @@ describe("assertEditCannotOverpay", () => {
     });
   });
 });
+
+describe("W-1726 a1: the tail judge's scope follows a CORRECT edit's restate", () => {
+  const judged = async (edit: Partial<Parameters<typeof judgeEditTail>[3]>) => {
+    const projectEditedInvoiceTotals = jest.fn().mockResolvedValue([]);
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(0),
+      invoice: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      orderItem: { findMany: jest.fn().mockResolvedValue([]) },
+      order: { findUnique: jest.fn().mockResolvedValue({ total: 0 }) },
+    };
+    const skip = await judgeEditTail(
+      { invoices: { projectEditedInvoiceTotals }, tenantId: "test-tenant" },
+      tx,
+      "ord-1",
+      {
+        heldItems: [{ qty: 40, invoicedQty: 20 }],
+        postDeliveryEdit: true,
+        role: "TENANT_ADMIN",
+        ...edit,
+      },
+    );
+    return { skip, scope: projectEditedInvoiceTotals.mock.calls[0]?.[2] };
+  };
+
+  it("a CORRECT edit is judged with resync scope even when its pre-edit lines are partly invoiced", async () => {
+    const { skip, scope } = await judged({ hasCorrectEntry: true, role: "OPERATOR" });
+    expect(scope).toMatchObject({ resync: true, requireFullProjection: true }); // wrong value on master: resync false
+    expect(skip).toBe(true); // the post-commit routing still reads the pre-edit lines
+  });
+
+  it("an edit with no CORRECT entry on partly invoiced lines keeps the skip: resync false", async () => {
+    const { scope } = await judged({ role: "OPERATOR" });
+    expect(scope).toMatchObject({ resync: false });
+    expect(scope.requireFullProjection).toBeUndefined();
+  });
+
+  it("a CORRECT edit on lines that are not partly invoiced is judged as before: resync true", async () => {
+    const { skip, scope } = await judged({
+      hasCorrectEntry: true,
+      heldItems: [{ qty: 40, invoicedQty: 40 }],
+    });
+    expect(scope).toMatchObject({ resync: true, requireFullProjection: true });
+    expect(skip).toBe(false);
+  });
+});
