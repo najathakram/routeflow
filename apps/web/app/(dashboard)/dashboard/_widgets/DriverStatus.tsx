@@ -2,17 +2,17 @@ import * as React from "react";
 import { Badge, Card, cn } from "@routeflow/ui/web";
 import { useDrivers, type Driver } from "@/lib/api/drivers";
 import type { DashboardWidgetCtx } from "./ctx";
-import { POLL } from "./use-dashboard-queries";
+import { DRIVER_LIST_PARAMS, POLL } from "./use-dashboard-queries";
 
 const DRIVER_STATUS_MIN_H = "min-h-[116px]";
 
 /** Driver status list (operator, routes add-on): one page of 20; the exact active count is a key figure. */
 export function DriverStatusSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const { routesAccess } = ctx;
-  const { data, isLoading } = useDrivers(
-    { page: 1, limit: 20 },
-    { ...POLL, enabled: ready && routesAccess },
-  );
+  const { data, isLoading } = useDrivers(DRIVER_LIST_PARAMS, {
+    ...POLL,
+    enabled: ready && routesAccess,
+  });
   const drivers = data?.data ?? [];
   const waiting = !ready || !routesAccess || isLoading;
   return (

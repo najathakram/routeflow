@@ -46,7 +46,7 @@ it("every registry Retry key matches exactly one query a widget really registers
   const { queryClient } = renderWithProviders(<Harness />);
   await new Promise((r) => setTimeout(r, 50));
   for (const id of KEYED) {
-    const keys = DASHBOARD_WIDGETS.find((w) => w.id === id)?.queryKeys ?? [];
+    const keys = DASHBOARD_WIDGETS.find((w) => w.id === id)?.queryKeys?.() ?? [];
     expect({ id, keys: keys.length }).toEqual({ id, keys: 1 });
     const hits = queryClient.getQueryCache().findAll({ queryKey: keys[0] }).length;
     expect({ id, hits }).toEqual({ id, hits: 1 });

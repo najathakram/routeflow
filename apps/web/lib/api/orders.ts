@@ -266,6 +266,9 @@ interface PaginatedResponse<T> {
   meta: { total: number; page: number; limit: number; totalPages: number };
 }
 
+/** The cache key of the list read below, shared with callers that reset it. */
+export const ordersKey = (params?: unknown) => ["orders", params] as const;
+
 export function useOrders(
   params?: {
     customerId?: string;
@@ -292,7 +295,7 @@ export function useOrders(
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
   return useQuery<PaginatedResponse<Order>>({
-    queryKey: ["orders", params],
+    queryKey: ordersKey(params),
     queryFn: () => apiClient.get("/orders", { params }).then((r) => r.data),
     ...options,
   });
