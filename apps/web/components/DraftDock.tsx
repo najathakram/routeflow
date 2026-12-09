@@ -73,6 +73,8 @@ function DraftDockInner() {
   const pathname = usePathname();
   const till = isRegisterPath(pathname);
   const slot = useDraftDockSlot();
+  // On the till, or on any page that mounts a slot (the invoice edit Save bar), the button sits in the slot and nothing floats.
+  const docked = till || !!slot;
   const router = useGuardedRouter(); // POS-7: Resume / Start new cannot leave the counter mid-sale
   const { toast } = useToast();
   const { data: drafts } = useDrafts();
@@ -108,7 +110,7 @@ function DraftDockInner() {
   // Escape folds the expanded tray and hands focus back to the pill. On the till the popover owns Escape (it stops it
   // in the capture phase and folds through onClose below), so this listener is the floating dock's only.
   React.useEffect(() => {
-    if (collapsed || till) return;
+    if (collapsed || docked) return;
     const onEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector('[role="dialog"][data-state="open"]')) return;
@@ -117,7 +119,7 @@ function DraftDockInner() {
     };
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
-  }, [collapsed, till]);
+  }, [collapsed, docked]);
 
   // ── Scan-to-draft: a global wedge-scanner listener, active only while at least
   // one draft is parked. A fast keystroke burst ending in Enter (and not typed
@@ -224,7 +226,7 @@ function DraftDockInner() {
             type="button"
             onClick={() => {
               // The confirm is a modal over the page: fold the popover first so its Escape never competes with the dialog's.
-              if (till) setCollapsed(true);
+              if (docked) setCollapsed(true);
               setDeleteTarget(draft);
             }}
             className="shrink-0 rounded p-1 text-white/55 transition-colors hover:bg-white/10 hover:text-white"
@@ -238,7 +240,7 @@ function DraftDockInner() {
 
   return (
     <>
-      {till ? (
+      {docked ? (
         // No floating wrapper at all on the till, not even before the header's slot registers, so nothing flashes in
         // and then moves. The button lives in the header row's flow, where no control can be covered.
         slot &&
@@ -289,7 +291,7 @@ function DraftDockInner() {
 
       {/* The till's chips: the same Resume / Discard rows, a transient panel under the button. Outside pointerdown and
           Escape fold it (Escape also hands focus back to the button); it flips and clamps on screen by itself. */}
-      {till && slot && draftsBtn && !collapsed && (
+      {docked && slot && draftsBtn && !collapsed && (
         <AnchoredPopover
           anchor={draftsBtn}
           label="Parked drafts"

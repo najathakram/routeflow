@@ -51,6 +51,11 @@ export interface DecimalInputProps extends Omit<
   allowNegative?: boolean;
   selectOnFocus?: boolean;
   /**
+   * Unfocused display drops trailing zeros (0.0000 -> 0, 8.2500 -> 8.25). The value keeps full
+   * precision and typing is untouched. Default false: the fixed-decimals output is unchanged.
+   */
+  trimZeros?: boolean;
+  /**
    * Fired once per edit session (blur, or Enter which blurs) with the committed value, and
    * ONLY when it differs from the value the field had at focus time. Use this for side effects
    * that must not run while the user is mid-keystroke — e.g. the product tier-price cascade.
@@ -71,13 +76,16 @@ export const DecimalInput = React.forwardRef<HTMLInputElement, DecimalInputProps
       max,
       allowNegative = false,
       selectOnFocus = true,
+      trimZeros = false,
       className,
       onKeyDown,
       ...rest
     },
     ref,
   ) {
-    const [text, setText] = React.useState(value == null ? "" : value.toFixed(decimals));
+    const show = (n: number) =>
+      trimZeros ? String(Number(n.toFixed(decimals))) : n.toFixed(decimals);
+    const [text, setText] = React.useState(value == null ? "" : show(value));
     const focusedRef = React.useRef(false);
     const valueAtFocusRef = React.useRef<number | null>(null);
     // True once the user has typed since focusing: their text is never overwritten from outside.
@@ -100,7 +108,7 @@ export const DecimalInput = React.forwardRef<HTMLInputElement, DecimalInputProps
         (value == null && current == null) ||
         (value != null && current != null && Math.abs(current - value) < 1e-9);
       if (same) return;
-      setText(value == null ? "" : value.toFixed(decimals));
+      setText(value == null ? "" : show(value));
       if (focusedRef.current) valueAtFocusRef.current = value;
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [value, decimals]);
@@ -149,11 +157,11 @@ export const DecimalInput = React.forwardRef<HTMLInputElement, DecimalInputProps
           typedRef.current = false;
           const parsed = text === "" || text === "-" ? null : parseFloat(text);
           if (parsed == null || Number.isNaN(parsed)) {
-            setText(value == null ? "" : value.toFixed(decimals));
+            setText(value == null ? "" : show(value));
             return; // nothing committed — a cleared/invalid field must not fire onCommit
           }
           const clamped = clamp(parsed);
-          setText(clamped.toFixed(decimals));
+          setText(show(clamped));
           if (clamped !== parsed) onChange(clamped);
           const before = valueAtFocusRef.current;
           const changed = before == null || Math.abs(clamped - before) >= 1e-9;
