@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
+import type { MigrationSource } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { advisoryXactLock } from "../../common/db-locks";
 import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
@@ -14,6 +15,13 @@ import {
   STAGE_ISSUE_CHUNK,
 } from "./stage-constants";
 import { toDocumentRow, toLineRows } from "./stage-rows";
+import {
+  attachHistoryLines,
+  deleteOwnedRows,
+  insertDocuments,
+  lockBusiness,
+  type UpsertContext,
+} from "./document-upsert";
 import {
   BatchNotParsingError,
   STAGE_ISSUE_CODES,
@@ -54,6 +62,8 @@ interface Placement {
   tenantId: string;
   batchId: string;
   fileId: string;
+  source: MigrationSource;
+  linksKnown: boolean;
 }
 
 const refused = () =>
@@ -105,11 +115,14 @@ export class StageWriter {
       tenantId: input.tenantId,
       batchId: input.batchId,
       fileId: input.fileId,
+      source: input.source,
+      linksKnown: input.linksKnown,
     };
     const outcome: StageFileOutcome = { stored: 0, lines: 0, duplicates: 0, held: 0, matched: 0 };
 
     // 1. this file's own earlier rows go (a re-run), then the parser's and the grouper's issues are written
     await this.prisma.tenantTransaction(async (tx: any) => {
+      await this.lockIfRows(tx, at); // the holder order: business lock, then the batch row
       await this.touch(tx, at, input.heartbeat);
       const file = await tx.legacyImportFile.findFirst({
         where: { id: at.fileId, batchId: at.batchId },
@@ -117,7 +130,7 @@ export class StageWriter {
       });
       if (!file) throw refused();
       await tx.legacyImportIssue.deleteMany({ where: { fileId: at.fileId } });
-      await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
+      await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId });
       await this.writeIssues(
         tx,
         at,
@@ -254,8 +267,9 @@ export class StageWriter {
    */
   private async failFile(at: Placement, heartbeat: boolean | undefined): Promise<StageFileOutcome> {
     await this.prisma.tenantTransaction(async (tx: any) => {
+      await this.lockIfRows(tx, at);
       await this.touch(tx, at, heartbeat);
-      await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
+      await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId });
       await this.writeIssues(tx, at, [
         {
           fileId: at.fileId,
@@ -277,6 +291,13 @@ export class StageWriter {
    * "still alive") and matches only while the batch is PARSING; the row lock it takes serialises it with a removal, so a
    * removed batch gets no late write: the statement matches nothing, the transaction rolls back, the job stops.
    */
+  /** A file with rows already (a re-run) clears them under the business lock: they may carry another batch's part. */
+  private async lockIfRows(tx: any, at: Placement): Promise<void> {
+    if ((await tx.legacySalesDocument.count({ where: { fileId: at.fileId } })) > 0) {
+      await lockBusiness(tx, at.tenantId);
+    }
+  }
+
   private async touch(tx: any, at: Placement, heartbeat: boolean | undefined): Promise<void> {
     if (!heartbeat) return;
     const r = await tx.legacyImportBatch.updateMany({
@@ -344,6 +365,8 @@ export class StageWriter {
         batchId: true,
         fileId: true,
         sourceKey: true,
+        sourceNumber: true,
+        openingBatchId: true,
         contentHash: true,
         docDate: true,
         sourceCustomerKey: true,
@@ -362,17 +385,15 @@ export class StageWriter {
     const lines: ReturnType<typeof toLineRows> = [];
 
     const opening = await this.openingItemsOfOtherSources(tx, at, chunk);
+    const upsert: UpsertContext = { at, source: at.source, linksKnown: at.linksKnown };
     for (const d of chunk) {
       const row = toDocumentRow(d, at);
       const staged = existingByKey.get(d.sourceKey);
 
-      // IF-3a never-twice rule 1: an open item already brought in (this key, or another source's same customer and
-      // number) is the one staged row for this document; history never adds a second one.
+      // IF-3a never-twice rule 1: a document another source already brought in as an open item is held (a row of
+      // another source is another row); the same source's open-item row is the one row for this document (PR-9).
       const key = `${normaliseDocNumber(d.docNumber)}|${normalizeCustomerName(d.customerKey ?? "")}`;
-      if (
-        (staged?.file?.kind === "OPEN_ITEMS" && staged.batchId !== at.batchId) ||
-        opening.has(key)
-      ) {
+      if (opening.has(key)) {
         outcome.held += 1;
         issues.push(
           this.docIssue(
@@ -383,6 +404,39 @@ export class StageWriter {
             `Document ${d.docNumber} was already brought in as an open item, so it was not stored.`,
           ),
         );
+        continue;
+      }
+      if (staged?.file?.kind === "OPEN_ITEMS" && staged.batchId !== at.batchId) {
+        // R-2567 B2: a write onto another batch's row never races that batch's removal; redo the chunk under the lock
+        if (!locked) throw new ChunkNeedsLock();
+        // eslint-disable-next-line no-await-in-loop
+        const v = await attachHistoryLines(tx, upsert, staged, d, row, toLineRows(d, row));
+        if (v.kind === "attached") {
+          outcome.stored += 1;
+          outcome.lines += d.lines.length;
+        } else if (v.kind === "duplicate") {
+          outcome.duplicates += 1;
+          issues.push(
+            this.docIssue(
+              at.fileId,
+              d,
+              "WARNING",
+              STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT,
+              "The same document is already staged, so it was not stored again.",
+            ),
+          );
+        } else {
+          outcome.held += 1;
+          issues.push(
+            this.docIssue(
+              at.fileId,
+              d,
+              "ERROR",
+              v.code ?? STAGE_ISSUE_CODES.OPENING_ITEM_MATCH,
+              v.message,
+            ),
+          );
+        }
         continue;
       }
 
@@ -458,11 +512,7 @@ export class StageWriter {
       throw new ChunkNeedsLock();
     }
     if (docs.length > 0) {
-      await tx.legacySalesDocument.createMany({ data: docs });
-      for (let i = 0; i < lines.length; i += STAGE_ISSUE_CHUNK) {
-        // eslint-disable-next-line no-await-in-loop
-        await tx.legacySalesLine.createMany({ data: lines.slice(i, i + STAGE_ISSUE_CHUNK) });
-      }
+      await insertDocuments(tx, { ...upsert, part: "HISTORY" }, docs, lines, STAGE_ISSUE_CHUNK);
       outcome.stored += docs.length;
       outcome.lines += lines.length;
     }

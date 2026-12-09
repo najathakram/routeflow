@@ -12,7 +12,10 @@ const ROW_MODELS = ["legacySalesDocument", "legacySalesLine", "legacyImportIssue
 const HELPER = "stage/batch-removal.ts";
 /** pre-existing (SA-1346 B1); narrowed by the stored link after PR-8, W-1845 */
 const ROW_DELETE_EXCEPTIONS = new Map<string, string>([
-  ["stage/stage-runner.ts", "finish(FAILED): a failed batch discards its rows"],
+  [
+    "stage/document-upsert.ts",
+    "deleteOwnedRows (W-1437 PR-9): the one delete, hands a row that carries another batch's part to that batch first",
+  ],
   [
     "stage/stage-writer.ts",
     "failFile, the stageFile re-run clear, the same-batch DUPLICATE_KEY_CONFLICT delete",

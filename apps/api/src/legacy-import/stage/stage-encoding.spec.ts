@@ -43,7 +43,16 @@ function harness(bytes: Buffer) {
   const tx = {
     legacyImportFile: { updateMany: jest.fn(async () => ({ count: 1 })) },
     legacyImportBatch: { updateMany: jest.fn(async () => ({ count: 1 })) },
-    legacySalesDocument: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    legacySalesDocument: {
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+      updateMany: jest.fn(async () => ({ count: 0 })),
+      findMany: jest.fn(async () => []),
+    },
+    legacySalesLine: {
+      findMany: jest.fn(async () => []),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+    },
+    $executeRaw: jest.fn(async () => 0),
   };
   const prisma = {
     getTenantId: () => "t-a",
