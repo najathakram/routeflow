@@ -202,7 +202,7 @@ describe("InvoiceLayoutCard unsaved edits (W-1486 R-2206)", () => {
     const parent = document.querySelector('[data-section="showAccountBalance"]') as HTMLElement;
     const child = parent.nextElementSibling as HTMLElement;
     const box = within(child).getByRole("checkbox", {
-      name: "Show credit available and balance after credit",
+      name: "Also show the block when nothing else is owed",
     });
     expect(child).toHaveClass("ml-6");
     expect(box).toBeDisabled();
@@ -248,7 +248,7 @@ describe("InvoiceLayoutCard follow-ups (W-1486 R-2206 MINORs)", () => {
   it("does not send accountBalanceMode when open balance is switched off", async () => {
     renderWithProviders(<Harness settings={{ showAccountBalance: true }} />);
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Show credit available and balance after credit" }),
+      screen.getByRole("checkbox", { name: "Also show the block when nothing else is owed" }),
     );
     await userEvent.click(screen.getByRole("checkbox", { name: "Show open balance on invoices" }));
     await userEvent.click(screen.getByRole("button", { name: "Save layout" }));

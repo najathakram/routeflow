@@ -50,6 +50,24 @@ describe("buildInvoiceEmailPayload: the account rows (SA-1197)", () => {
     ]);
   });
 
+  it("IF-4a (owner 2026-12-09): a result with credit prints the two credit rows after Open balance", () => {
+    const withCredit: InvoiceAccountBalance = {
+      ...SHOWN,
+      others: 72.96,
+      openBalance: 122.96,
+      credit: { available: 35.5, afterCredit: 87.46 },
+    };
+    const p = buildInvoiceEmailPayload(INV, { ...CTX, account: withCredit });
+    expect(p.accountRows?.map((r) => [r.kind, r.label, r.amount])).toEqual([
+      ["heading", expect.any(String), null],
+      ["others", "Other unpaid invoices", 72.96],
+      ["thisInvoice", "This invoice", 50],
+      ["openBalance", "Open balance", 122.96],
+      ["creditAvailable", "Credit available", 35.5],
+      ["afterCredit", "Balance after credit", 87.46],
+    ]);
+  });
+
   it("T11: hideBalanceDue -> the single 'Open balance on' row", () => {
     const p = buildInvoiceEmailPayload(INV, { ...CTX, hideBalanceDue: true, account: SHOWN });
     expect(p.accountRows).toEqual([
