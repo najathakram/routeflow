@@ -666,6 +666,9 @@ export function PriceHistoryButton({
   excludeOrderId,
   excludeInvoiceId,
   label,
+  ariaLabel,
+  labelClassName,
+  disabled,
 }: {
   customerId?: string | null;
   customerName?: string | null;
@@ -673,6 +676,12 @@ export function PriceHistoryButton({
   productName: string;
   /** A visible word beside the clock (SA-1066 F07). Part of the same button; the accessible name stays "Price history". */
   label?: string;
+  /** W-1870 PR-9: a name that contains the visible label (WCAG 2.5.3); default "Price history". */
+  ariaLabel?: string;
+  /** W-1870 PR-9: the label's own classes (default: the 11px quiet label). */
+  labelClassName?: string;
+  /** W-1870 PR-9: a chip that is only saying "Checking prices…". */
+  disabled?: boolean;
   /** The unit being entered (case / piece / ...), so history and "Use" never cross units. */
   unitHint?: string | null;
   /** The line's pack size (units per box), so a price from a different pack is never offered. */
@@ -747,8 +756,8 @@ export function PriceHistoryButton({
       <button
         ref={setAnchor}
         type="button"
-        disabled={!ready}
-        aria-label="Price history"
+        disabled={!ready || disabled}
+        aria-label={ariaLabel ?? "Price history"}
         aria-haspopup="dialog"
         aria-keyshortcuts="Alt+H"
         aria-expanded={open}
@@ -772,7 +781,9 @@ export function PriceHistoryButton({
         )}
       >
         <History className="h-3.5 w-3.5" aria-hidden />
-        {label && <span className="text-[11px] font-medium text-navy/70">{label}</span>}
+        {label && (
+          <span className={labelClassName ?? "text-[11px] font-medium text-navy/70"}>{label}</span>
+        )}
       </button>
       {open && ready && anchor && (
         <Panel
@@ -790,6 +801,36 @@ export function PriceHistoryButton({
         />
       )}
     </>
+  );
+}
+
+/**
+ * The summary rows a line may offer, newest first (the chips' and the one-chip label's shared rule). Each row carries its OWN
+ * sale pack, so `canUseHistoryPrice` judges a chip exactly as it judges the same sale in the popover; never borrow the entry's pack.
+ */
+export function usableChipRows(
+  entry: PriceSummaryEntry | null | undefined,
+  unitHint: string | null | undefined,
+  packHint: number | null | undefined,
+  fmtDate: (d: string) => string,
+) {
+  const all = entry?.last3 ?? [];
+  const unitCount = new Set(all.map((r) => normUnit(r.unitLabel))).size;
+  return (
+    all
+      .filter((r) => canUseHistoryPrice(r, unitHint, packHint, unitCount))
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      // W-1870: two sales at one price, unit and pack on one day are one chip (the newest stays)
+      .filter(
+        (r, i, list) =>
+          list.findIndex(
+            (o) =>
+              o.unitPrice === r.unitPrice &&
+              normUnit(o.unitLabel) === normUnit(r.unitLabel) &&
+              o.salePack === r.salePack &&
+              fmtDate(o.date) === fmtDate(r.date),
+          ) === i,
+      )
   );
 }
 
@@ -820,23 +861,7 @@ export function PriceChips({
   // Each row carries its OWN sale pack (`salePack`: 1 piece, > 1 pack, null unknown), so `canUseHistoryPrice`
   // judges a chip exactly as it judges the same sale in the popover. Never borrow the entry's pack:
   // the server groups by label and pack, and two pack sizes can share a label ("Box").
-  const all = entry?.last3 ?? [];
-  const unitCount = new Set(all.map((r) => normUnit(r.unitLabel))).size;
-  const rows = all
-    .filter((r) => canUseHistoryPrice(r, unitHint, packHint, unitCount))
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    // W-1870: two sales at one price, unit and pack on one day are one chip (the newest stays)
-    .filter(
-      (r, i, list) =>
-        list.findIndex(
-          (o) =>
-            o.unitPrice === r.unitPrice &&
-            normUnit(o.unitLabel) === normUnit(r.unitLabel) &&
-            o.salePack === r.salePack &&
-            fmtDate(o.date) === fmtDate(r.date),
-        ) === i,
-    )
-    .slice(0, 3);
+  const rows = usableChipRows(entry, unitHint, packHint, fmtDate).slice(0, 3);
   if (rows.length === 0) return null;
   return (
     <span

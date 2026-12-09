@@ -156,7 +156,7 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.getByRole("button", { name: "Price history" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Price history/ })).toBeEnabled();
     expect(screen.getByRole("button", { name: /^Use last price \$18\.75 from/ })).toBeVisible();
   });
 
@@ -230,7 +230,7 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.getByText("No previous sales to this customer")).toBeVisible();
+    expect(screen.getByText("No past sales")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
   });
 
@@ -249,7 +249,7 @@ describe("InvoiceLineAids", () => {
           onUsePrice={onUse}
         />,
       );
-      expect(screen.queryByText("No previous sales to this customer")).not.toBeInTheDocument();
+      expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -269,7 +269,7 @@ describe("InvoiceLineAids", () => {
       </div>,
     );
     // the button sits directly in the cell: no wrapper element around it
-    expect(screen.getByRole("button", { name: "Price history" }).parentElement).toBe(
+    expect(screen.getByRole("button", { name: /^Price history/ }).parentElement).toBe(
       screen.getByTestId("cell"),
     );
     const input = screen.getByLabelText("Unit price");
@@ -386,7 +386,7 @@ describe("InvoiceLineAids", () => {
         excludeInvoiceId="inv-9"
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Price history" }));
+    await user.click(screen.getByRole("button", { name: /^Price history/ }));
     await screen.findByRole("dialog", { name: "Price history" });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     const historyCalls = mockGet.mock.calls.filter(([u]) => /price-history/.test(String(u)));
@@ -405,7 +405,7 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Price history" }));
+    await user.click(screen.getByRole("button", { name: /^Price history/ }));
     await screen.findByRole("dialog", { name: "Price history" });
     for (const [, cfg] of mockGet.mock.calls) {
       expect((cfg as { params?: Record<string, string> })?.params).not.toHaveProperty(

@@ -1,9 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { formatDayLabel } from "@/lib/day-label";
+import { formatDayLabel, useIsoDayLabel } from "@/lib/day-label";
 import { MarginHint } from "@/components/MarginHint";
-import { PriceChips, PriceHistoryButton, lineHistoryHints } from "@/components/PriceHistory";
+import { PriceHistoryButton, lineHistoryHints, usableChipRows } from "@/components/PriceHistory";
 import { isAboveListLine } from "@routeflow/pricing";
 import { usePriceSummary, type PriceSummaryResponse } from "@/lib/api/price-history";
 
@@ -59,6 +59,10 @@ export interface InvoiceStartedLine {
   packWord: string | null;
 }
 
+/** The aid targets: 44px on a phone (W-1870 PR-9), the 1440 row keeps its compact height. */
+const AID_TARGET = "min-h-11 max-md:min-w-11 lg:min-h-0";
+const fmtMoney = (n: number) => "$" + n.toFixed(2);
+
 export function InvoiceLineAids({
   item,
   customer,
@@ -91,6 +95,7 @@ export function InvoiceLineAids({
 }) {
   // The Avg. cost line stands wherever the 2xl column would show its figure: with no customer yet, no product, or a
   // locked line the history aids are gone but the figure stays (it is not a history aid).
+  const fmtDate = useIsoDayLabel();
   const avgLine = avgCost ? (
     <span
       data-testid="avg-cost-line"
@@ -107,65 +112,64 @@ export function InvoiceLineAids({
   const settled = summary.isSuccess && !summary.isPlaceholderData;
   const failed = !!summary.isError && !summary.isSuccess;
   const loading = !settled && !failed;
-  const none = settled && !(entry?.last3?.length ?? 0);
+  const newest = usableChipRows(entry, hints.unitHint, hints.packHint, fmtDate)[0];
   const day = started ? formatLastDay(started.lastDay) : null;
+  const none = settled && !newest;
+  // W-1870 PR-9 (owner Q1): ONE chip in the price slot. Its states are its own text, never an extra line; using Last is
+  // chip -> Use in the popover (2 taps). The chip's name contains its visible text (WCAG 2.5.3).
+  const when = newest ? fmtDate(newest.date) : null;
+  const chipText = started
+    ? `Last price${day ? ` · ${day}` : ""}`
+    : newest
+      ? `Last ${fmtMoney(newest.unitPrice)}${when ? ` · ${when}` : ""}`
+      : "Checking prices…";
+  const chipName = started
+    ? `Price history: Last price${day ? `, ${day}` : ""}`
+    : newest
+      ? `Price history: Last ${fmtMoney(newest.unitPrice)}${when ? `, ${when}` : ""}`
+      : "Price history: Checking prices";
   return (
     <>
       {started && (
         <span data-testid="price-source" className="mt-0.5 block text-[11px] text-navy/70">
-          Last price{day ? ` · ${day}` : ""}
-          {started.packWord ? ` · per ${started.packWord}` : ""}{" "}
-          <s className="text-navy/50">${started.tierPrice.toFixed(2)}</s>{" "}
           <button
             type="button"
             onClick={() => onBackToTier?.(item.key, started.tierPrice)}
-            className="min-h-11 rounded px-1 text-brand-700 underline underline-offset-2 sm:min-h-0"
+            className={`${AID_TARGET} rounded px-1 text-sm text-brand-700 underline underline-offset-2`}
           >
             Back to ${started.tierPrice.toFixed(2)}
           </button>
         </span>
       )}
-      <PriceHistoryButton
-        customerId={customer.id}
-        customerName={customer.businessName}
-        productId={item.productId}
-        productName={item.description}
-        unitHint={hints.unitHint}
-        packHint={hints.packHint}
-        onUsePrice={(price) => onUsePrice(item.key, price)}
-        label="History"
-        excludeInvoiceId={excludeInvoiceId}
-        scopeSelector={scopeSelector}
-      />
-      <PriceChips
-        entry={entry}
-        unitHint={hints.unitHint}
-        packHint={hints.packHint}
-        onUsePrice={(price) => onUsePrice(item.key, price)}
-        showUnit
-        labelNewest
-      />
-      {none && (
-        <span className="block text-[11px] text-navy/70">No previous sales to this customer</span>
+      {failed ? (
+        <button
+          type="button"
+          onClick={() => void summary.refetch?.()}
+          className={`${AID_TARGET} inline-flex items-center rounded px-1 text-sm text-red-700 underline underline-offset-2`}
+        >
+          Couldn&apos;t load · Try again
+        </button>
+      ) : none ? (
+        <span className="block text-[11px] text-navy/70">No past sales</span>
+      ) : (
+        <PriceHistoryButton
+          customerId={customer.id}
+          customerName={customer.businessName}
+          productId={item.productId}
+          productName={item.description}
+          unitHint={hints.unitHint}
+          packHint={hints.packHint}
+          onUsePrice={(price) => onUsePrice(item.key, price)}
+          label={chipText}
+          ariaLabel={chipName}
+          labelClassName="text-sm font-medium text-navy/70"
+          disabled={loading}
+          className={`${AID_TARGET} h-auto w-auto justify-start text-sm`}
+          excludeInvoiceId={excludeInvoiceId}
+          scopeSelector={scopeSelector}
+        />
       )}
       {avgLine}
-      {loading && (
-        <span role="status" className="block text-[11px] text-navy/50">
-          Checking past prices…
-        </span>
-      )}
-      {failed && (
-        <span className="block text-[11px] text-danger">
-          Couldn&apos;t load past prices.{" "}
-          <button
-            type="button"
-            onClick={() => void summary.refetch?.()}
-            className="min-h-11 rounded px-1 underline underline-offset-2 sm:min-h-0"
-          >
-            Try again
-          </button>
-        </span>
-      )}
     </>
   );
 }
@@ -181,6 +185,7 @@ export function InvoiceLineCost({
   onSetToFloor,
   onSellAnyway,
   onDemand,
+  costShown,
   cueSize,
 }: {
   item: {
@@ -195,13 +200,28 @@ export function InvoiceLineCost({
   onSetToFloor: (key: string, price: number) => void;
   onSellAnyway: (key: string) => void;
   onDemand?: boolean;
+  /**
+   * W-1870 PR-9: the page's ONE "Show cost" toggle (New sale). Defined: cost follows it on every line and there is no
+   * per-line eye; undefined (the Edit page, which has no toggle yet): `onDemand` keeps the eye.
+   */
+  costShown?: boolean;
   /** Forwarded to MarginHint: "body" makes the floor cues body-size (the New sale form only). */
   cueSize?: "body";
 }) {
   const [shown, setShown] = React.useState(false);
+  const wrapRef = React.useRef<HTMLDivElement>(null);
   if (!item.productId) return null;
+  // W-1870 PR-9: Set to floor swaps its own button for a note, so focus goes to the line's Rate input (never to body)
+  const setToFloor = (fp: number) => {
+    const scope = wrapRef.current?.closest("[data-rate-cell]") ?? wrapRef.current?.closest("li");
+    onSetToFloor(item.key, fp);
+    setTimeout(
+      () => scope?.querySelector<HTMLElement>('input[aria-label="Unit price"]')?.focus(),
+      0,
+    );
+  };
   return (
-    <div className="mt-0.5 max-md:[&_button]:min-h-11">
+    <div ref={wrapRef} className="mt-0.5 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
       <MarginHint
         unitPrice={item.unitPrice}
         unitCost={item.avgCost}
@@ -209,10 +229,14 @@ export function InvoiceLineCost({
         productId={item.productId}
         floor={floor}
         acked={acked}
-        onSetToFloor={(fp) => onSetToFloor(item.key, fp)}
+        onSetToFloor={setToFloor}
         onSellAnyway={() => onSellAnyway(item.key)}
         cueSize={cueSize}
-        {...(onDemand ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) } : {})}
+        {...(costShown !== undefined
+          ? { concealed: !costShown }
+          : onDemand
+            ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) }
+            : {})}
       />
     </div>
   );

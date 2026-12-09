@@ -2299,10 +2299,10 @@ export default function NewInvoicePage() {
                         ? "bg-brand-500/10 text-brand-500"
                         : "text-navy/70 hover:text-navy",
                     )}
-                    title="Toggle average cost column (not included in invoice)"
+                    title="Show cost and margin on every line (not included in invoice)"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    {showAvgCost ? "Hide avg. cost" : "Show avg. cost"}
+                    {showAvgCost ? "Hide cost" : "Show cost"}
                   </button>
                 </div>
                 {/* Table header */}
@@ -2634,7 +2634,7 @@ export default function NewInvoicePage() {
                           />
                         )}
                         {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
-                          <p className="text-[9px] text-navy/70 text-right mt-0.5">
+                          <p className="text-[11px] text-navy/70 text-right mt-0.5">
                             ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
                             {w.base.short.one}
                           </p>
@@ -2644,7 +2644,7 @@ export default function NewInvoicePage() {
                           item={item}
                           floor={floorForCategory(marginConfig, item.category)}
                           acked={floorAcked.has(item.key)}
-                          onDemand
+                          costShown={showAvgCost}
                           cueSize="body"
                           onSetToFloor={setLinePrice}
                           onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}

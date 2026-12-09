@@ -142,9 +142,9 @@ beforeEach(() => {
 describe("I-214 RF-INV-01: last prices on the New sale form", () => {
   it("T1: a New sale line with a customer and a product shows Price history beside Rate", async () => {
     const user = await openForm(NEW_SALE);
-    expect(screen.queryByRole("button", { name: "Price history" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Price history/ })).not.toBeInTheDocument();
     await pickProduct(user, "Cola");
-    expect(await screen.findByRole("button", { name: "Price history" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /^Price history/ })).toBeEnabled();
   });
 
   it("T2: two product lines send ONE price-summary request and show the last prices as chips", async () => {
@@ -201,7 +201,7 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
       expect(summaryCalls().some(([u]) => /cust-2/.test(u as string))).toBe(true),
     );
     expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
-    expect(screen.queryByText("No previous sales to this customer")).not.toBeInTheDocument();
+    expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
     release({ data: sale("prod-1", 21) });
     expect(
       await screen.findByRole("button", { name: /^Use last price \$21\.00 from/ }),
@@ -259,7 +259,7 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     mockSummary.mockImplementation(async () => ({ data: {} }));
     const user = await openForm(NEW_SALE);
     await pickProduct(user, "Cola");
-    expect(await screen.findByText("No previous sales to this customer")).toBeVisible();
+    expect(await screen.findByText("No past sales")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
     // the all-customer comparison is the popover's own, separately labelled; the form never asks for it
     expect(
@@ -295,12 +295,12 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await user.click(second);
     await user.type(second, "Delivery fee");
     await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: "Price history" })).toHaveLength(1),
+      expect(screen.getAllByRole("button", { name: /^Price history/ })).toHaveLength(1),
     );
     const cell = screen
       .getAllByLabelText("Unit price")[0]
       .closest("[data-rate-cell]") as HTMLElement;
-    expect(within(cell).getByRole("button", { name: "Price history" })).toBeVisible();
+    expect(within(cell).getByRole("button", { name: /^Price history/ })).toBeVisible();
   });
 
   it("T11: a seven-line form prefetches history for at most AUTO_FETCH_BUDGET lines", async () => {
@@ -336,6 +336,6 @@ describe("I-214 RF-INV-04: the three entry points are unchanged", () => {
     expect(screen.getByRole("button", { name: NEW_SALE })).toBeVisible();
     expect(screen.getByRole("button", { name: OTHER })).toBeVisible();
     // choosing one shows no price-history control until a customer and a product exist
-    expect(screen.queryByRole("button", { name: "Price history" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Price history/ })).not.toBeInTheDocument();
   });
 });
