@@ -1230,7 +1230,7 @@ export default function CustomersPage() {
               title="Show removed customers instead of the live list"
               onClick={() => setUrlFilter("removed", !removedFilter)}
               className={cn(
-                "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors md:h-7 md:order-2",
+                "inline-flex h-11 shrink-0 snap-start items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors max-md:order-first md:h-7 md:order-2",
                 removedFilter
                   ? "border-danger bg-danger-bg text-danger"
                   : "border-surface-border bg-white text-navy hover:bg-surface-raised",

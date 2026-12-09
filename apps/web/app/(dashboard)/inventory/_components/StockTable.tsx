@@ -70,6 +70,7 @@ export function StockTable({
   missingCostOnly,
   sectionFilter,
   showInactive = false,
+  onShowInactive,
   sectionNameById,
   setAdjustPreselectId,
   setShowAdjustModal,
@@ -87,6 +88,8 @@ export function StockTable({
   sectionFilter: string;
   /** OB-11: the "Inactive" chip. Off (default) hides inactive rows. */
   showInactive?: boolean;
+  /** Turns the Inactive chip on: the empty state offers it when only inactive products match. */
+  onShowInactive?: () => void;
   sectionNameById: Map<string, string>;
   setAdjustPreselectId: (id: string | undefined) => void;
   setShowAdjustModal: (v: boolean) => void;
@@ -106,21 +109,22 @@ export function StockTable({
   onScrolled?: () => void;
 }) {
   // 1) Filter by search first so sort only operates on visible rows.
-  const filtered = React.useMemo(() => {
-    const q = stockSearch.trim().toLowerCase();
-    let rows = visibleStockRows(stockItems, showInactive);
-    if (missingCostOnly) rows = rows.filter((i) => i.averageCost == null);
-    if (sectionFilter === "any") rows = rows.filter((i) => i.trackedCategoryId != null);
-    else if (sectionFilter === "none") rows = rows.filter((i) => i.trackedCategoryId == null);
-    else if (sectionFilter) rows = rows.filter((i) => i.trackedCategoryId === sectionFilter);
-    if (!q) return rows;
-    return rows.filter(
-      (i) =>
-        i.name.toLowerCase().includes(q) ||
-        (i.sku ?? "").toLowerCase().includes(q) ||
-        (i.category ?? "").toLowerCase().includes(q),
-    );
-  }, [stockItems, stockSearch, missingCostOnly, sectionFilter, showInactive]);
+  const matching = React.useCallback(
+    (includeInactive: boolean) => {
+      const q = stockSearch.trim().toLowerCase();
+      let rows = visibleStockRows(stockItems, includeInactive);
+      if (missingCostOnly) rows = rows.filter((i) => i.averageCost == null);
+      if (sectionFilter === "any") rows = rows.filter((i) => i.trackedCategoryId != null);
+      else if (sectionFilter === "none") rows = rows.filter((i) => i.trackedCategoryId == null);
+      else if (sectionFilter) rows = rows.filter((i) => i.trackedCategoryId === sectionFilter);
+      if (!q) return rows;
+      return rows.filter((i) =>
+        [i.name, i.sku, i.category].some((field) => (field ?? "").toLowerCase().includes(q)),
+      );
+    },
+    [stockItems, stockSearch, missingCostOnly, sectionFilter],
+  );
+  const filtered = React.useMemo(() => matching(showInactive), [matching, showInactive]);
 
   // 2) Sort. Numeric columns get explicit comparators so "100" sorts after
   // "20" (string compare would put it first).
@@ -171,6 +175,7 @@ export function StockTable({
 
   if (filtered.length === 0) {
     const q = stockSearch.trim();
+    const inactiveCount = showInactive || !onShowInactive ? 0 : matching(true).length;
     return (
       <div className="bg-white py-10 text-center text-navy/70">
         {q
@@ -178,6 +183,18 @@ export function StockTable({
           : missingCostOnly
             ? "Every product has a cost basis — nothing to fix here."
             : "No products found."}
+        {inactiveCount > 0 && (
+          <p className="mt-2">
+            {inactiveCount} inactive product{inactiveCount === 1 ? "" : "s"} match.{" "}
+            <button
+              type="button"
+              onClick={onShowInactive}
+              className="min-h-11 font-medium text-brand-600 underline md:min-h-0"
+            >
+              Show inactive
+            </button>
+          </p>
+        )}
       </div>
     );
   }

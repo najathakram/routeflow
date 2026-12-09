@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { Badge, Select } from "@routeflow/ui/web";
+import { Select } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";

@@ -1613,6 +1613,7 @@ export default function InventoryPage() {
                 missingCostOnly={missingCostOnly}
                 sectionFilter={sectionFilter}
                 showInactive={showInactive}
+                onShowInactive={() => setShowInactive(true)}
                 sectionNameById={sectionNameById}
                 setAdjustPreselectId={setAdjustPreselectId}
                 setShowAdjustModal={setShowAdjustModal}
