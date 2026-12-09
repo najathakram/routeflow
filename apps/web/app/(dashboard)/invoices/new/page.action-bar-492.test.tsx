@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import NewInvoicePage from "./page";
 
@@ -122,5 +122,18 @@ describe("row 492 — invoice action bar at phone width", () => {
     expect(screen.getByRole("button", { name: /^cancel$/i }).className).toMatch(
       /min-h-\[?(11|44px)\]?/,
     );
+  });
+
+  // W-1870 PR-10 fix 2: below md the bar is ONE row; the secondary actions fold into the existing More menu.
+  it("PR-10: one row below md, the secondary actions also live in the More menu (same handlers)", async () => {
+    const user = userEvent.setup();
+    const el = await bar();
+    expect(el.firstElementChild?.className).toContain("max-md:flex-nowrap");
+    await user.click(within(el).getByRole("button", { name: "More actions" }));
+    for (const name of [/^preview$/i, /^download$/i, /^save as draft$/i, /^cancel$/i]) {
+      expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("menuitem", { name: /^cancel$/i }));
+    expect(mockPush).toHaveBeenCalledWith("/invoices");
   });
 });

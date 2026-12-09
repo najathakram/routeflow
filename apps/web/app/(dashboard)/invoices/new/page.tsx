@@ -128,6 +128,7 @@ import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
 import { CustomerSearch } from "./_components/CustomerSearch";
 import { ExistingOrderInvoiceFlow } from "./_components/ExistingOrderInvoiceFlow";
+import { NewSaleBarMore } from "./_components/NewSaleBarMore";
 import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
@@ -1724,6 +1725,30 @@ export default function NewInvoicePage() {
 
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
+  // Below md the secondary buttons fold into the More menu; each runs the handler of the button it mirrors.
+  const barActions = [
+    ...(isSale
+      ? []
+      : [
+          {
+            label: "Preview",
+            run: () => withResolvedItems((l) => handlePreview(l)),
+            disabled: previewLoading || createInvoice.isPending || priceBlocked,
+          },
+          {
+            label: "Download",
+            run: () => withResolvedItems((l) => handleDownload(l)),
+            disabled:
+              downloadLoading || createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+          },
+          {
+            label: "Save as draft",
+            run: () => withResolvedItems((l) => handleSubmit(false, l)),
+            disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+          },
+        ]),
+    { label: "Cancel", run: () => router.push("/invoices") },
+  ];
 
   return (
     <div
@@ -2768,8 +2793,8 @@ export default function NewInvoicePage() {
         style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap">
             {isSale ? (
               deliveredNow ? (
                 <WriteButton
@@ -2796,7 +2821,7 @@ export default function NewInvoicePage() {
               <>
                 <Button
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   leftIcon={<Eye className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handlePreview(l))}
                   loading={previewLoading}
@@ -2806,7 +2831,7 @@ export default function NewInvoicePage() {
                 </Button>
                 <WriteButton
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   leftIcon={<Download className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handleDownload(l))}
                   loading={downloadLoading}
@@ -2822,7 +2847,7 @@ export default function NewInvoicePage() {
                 </WriteButton>
                 <WriteButton
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   onClick={() => withResolvedItems((l) => handleSubmit(false, l))}
                   loading={createInvoice.isPending || updateInvoice.isPending}
                   disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
@@ -2871,16 +2896,17 @@ export default function NewInvoicePage() {
             <ReadOnlyHint className="ml-2 text-xs text-slate-600" />
             <button
               onClick={() => router.push("/invoices")}
-              className="min-h-11 px-3 py-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
+              className="min-h-11 px-3 py-1.5 text-sm text-navy/70 hover:text-navy transition-colors max-md:hidden"
             >
               Cancel
             </button>
+            <NewSaleBarMore actions={barActions} />
             {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
             <DraftDockSlot />
           </div>
           {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
-          <div className="text-right xl:hidden">
-            <p className="text-xs text-navy/70">Total amount</p>
+          <div className="shrink-0 text-right xl:hidden">
+            <p className="text-xs text-navy/70 max-[480px]:sr-only">Total amount</p>
             <p className="text-lg font-bold text-navy">{fmt(total)}</p>
           </div>
         </div>
