@@ -54,7 +54,16 @@ export function OrdersMoreMenu({
           align="end"
           sideOffset={6}
           onCloseAutoFocus={onCloseAutoFocus}
-          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[10rem] overflow-y-auto rounded-lg border border-surface-border bg-white p-1 shadow-dropdown"
+          className={cn(
+            "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[10rem] overflow-y-auto rounded-lg border border-surface-border bg-white p-1 shadow-dropdown",
+            // W-1870 feel: the house enter/exit (as Modal: ease out in 200 ms, ease in out 150 ms), none under reduced motion.
+            "data-[state=open]:animate-in data-[state=closed]:animate-out",
+            "data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0",
+            "data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95",
+            "data-[state=open]:duration-200 data-[state=open]:ease-out",
+            "data-[state=closed]:duration-150 data-[state=closed]:ease-in",
+            "motion-reduce:!animate-none",
+          )}
         >
           {items.map((item) => (
             <DropdownMenu.Item

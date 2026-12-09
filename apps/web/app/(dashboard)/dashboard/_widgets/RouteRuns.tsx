@@ -8,7 +8,7 @@ import { fmtCalendarDate } from "@/lib/formatting";
 import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
 import type { DashboardWidgetCtx } from "./ctx";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
-import { POLL } from "./use-dashboard-queries";
+import { POLL, ROUTE_RUNS_PARAMS } from "./use-dashboard-queries";
 
 const ROUTE_RUNS_MIN_H = "min-h-[455px]";
 
@@ -88,10 +88,10 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
   const zoneQ = useTenantTimeZoneQuery(ready && routesAccess);
   const zone = zoneQ.isError && !zoneQ.loaded ? null : zoneQ.zone;
   const columns = React.useMemo(() => routeColumnsFor(zone), [zone]);
-  const { data, isLoading } = useRouteRuns(
-    { status: "SCHEDULED" },
-    { ...POLL, enabled: ready && routesAccess },
-  );
+  const { data, isLoading } = useRouteRuns(ROUTE_RUNS_PARAMS, {
+    ...POLL,
+    enabled: ready && routesAccess,
+  });
   const waiting = !ready || !routesAccess || isLoading;
   return (
     <Card className={waiting ? ROUTE_RUNS_MIN_H : undefined}>

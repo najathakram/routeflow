@@ -15,6 +15,7 @@ import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
+import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { useStartCarry } from "./_components/useStartCarry";
 import {
   EditPriceAids,
@@ -1045,12 +1046,10 @@ export default function EditInvoicePage() {
 
   if (invoice.status !== "DRAFT" && !(invoice.issuedEditOn && invoice.editAction === "EDIT")) {
     return (
-      <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Only draft invoices can be edited.</p>
-        <Button variant="secondary" href={`/invoices/${id}`}>
-          Back to invoice
-        </Button>
-      </div>
+      <InvoiceNotEditable
+        invoiceId={id}
+        reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
+      />
     );
   }
 

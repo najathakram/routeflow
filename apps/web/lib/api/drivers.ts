@@ -36,12 +36,15 @@ interface PaginatedResponse<T> {
   meta: { total: number; page: number; limit: number; totalPages: number };
 }
 
+/** The cache key of the list read below, shared with callers that reset it. */
+export const driversKey = (params?: unknown) => ["drivers", params] as const;
+
 export function useDrivers(
   params?: ListParams,
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
   return useQuery<PaginatedResponse<Driver>>({
-    queryKey: ["drivers", params],
+    queryKey: driversKey(params),
     queryFn: () => apiClient.get("/drivers", { params }).then((r) => r.data),
     ...options,
   });

@@ -40,6 +40,7 @@ export function CreditAmountPane({
   excessBound,
   onExcessRefused,
   expectedInvoiceUpdatedAt,
+  describeCreated,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
   /** R-1610: the invoice the form's one "For invoice" field holds ("" = none). The pane has no picker of its own. */
@@ -54,7 +55,12 @@ export function CreditAmountPane({
     creditNoteId: string,
     autoApplyResult?: MemoAutoApplyResult,
     creditNoteNumber?: string,
+    forInvoiceId?: string | null,
   ) => void;
+  /** W-1722: a line under the success toast, from the created memo (the saved `invoiceId`, not the form's state). */
+  describeCreated?: (cn: {
+    invoiceId?: string | null;
+  }) => string | undefined | Promise<string | undefined>;
   /** R-1616: the one line under Save when "Automatically apply credits" is on; null/absent = nothing to say. */
   autoApplyLine?: string | null;
   /** W-1722: the server's figure to open on, shown as given (editable); absent = an empty amount. */
@@ -84,6 +90,7 @@ export function CreditAmountPane({
   });
   const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
   const [confirming, setConfirming] = React.useState(false);
+  const [settling, setSettling] = React.useState(false); // the host's re-read after the create is still out
   const [refusal, setRefusal] = React.useState("");
   React.useEffect(() => {
     onConfirmingChange?.(confirming);
@@ -157,6 +164,7 @@ export function CreditAmountPane({
   }
 
   function handleGive() {
+    if (settling) return;
     setRefusal("");
     createCreditNote.mutate(
       {
@@ -180,12 +188,24 @@ export function CreditAmountPane({
       },
       {
         onSuccess: (cn) => {
-          toast({
-            title: "Credit memo created",
-            description: cn.creditNoteNumber,
-            variant: "success",
-          });
-          onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber);
+          const finish = (description?: string) => {
+            setSettling(false);
+            toast({
+              title: cn.creditNoteNumber
+                ? `Credit memo ${cn.creditNoteNumber} created`
+                : "Credit memo created",
+              description,
+              variant: "success",
+            });
+            onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId);
+          };
+          // W-1722: a host's line may need the server's answer after the create, so it is awaited (a failed read says
+          // nothing); with no host line the toast stays synchronous as before.
+          if (!describeCreated) return finish();
+          setSettling(true);
+          Promise.resolve(describeCreated(cn))
+            .catch(() => undefined)
+            .then(finish);
         },
         onError: (err) => {
           setConfirming(false);
@@ -228,7 +248,7 @@ export function CreditAmountPane({
           >
             Back
           </Button>
-          <Button onClick={handleGive} loading={createCreditNote.isPending}>
+          <Button onClick={handleGive} loading={createCreditNote.isPending || settling}>
             Give credit
           </Button>
         </div>

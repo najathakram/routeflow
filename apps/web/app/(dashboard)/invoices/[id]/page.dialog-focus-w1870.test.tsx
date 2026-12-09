@@ -121,3 +121,14 @@ describe("InvoiceDetailPage: No email dialog returns focus to its opener (W-1870
     await waitFor(() => expect(send).toHaveFocus());
   });
 });
+
+describe("InvoiceDetailPage: No email dialog opens on a control, not Close (W-1870 feel)", () => {
+  it("focus starts on Cancel, the first control that is not the Close X", async () => {
+    mockInvoice = noEmailDraft;
+    const user = userEvent.setup();
+    renderWithProviders(<InvoiceDetailPage />);
+    await user.click(screen.getByRole("button", { name: /^send$/i }));
+    await screen.findByRole("dialog", { name: /no email on file/i });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^cancel$/i })).toHaveFocus());
+  });
+});

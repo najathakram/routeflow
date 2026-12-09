@@ -1128,6 +1128,14 @@ const config = defineConfig({
       },
     },
 
+    // W-1870: a saved invoice answers the keyboard (spec 79). WITHOUT THIS ENTRY THE SPEC NEVER RUNS.
+    {
+      name: "saved-invoice-keyboard",
+      testMatch: /79-saved-invoice-keyboard-w1870\.spec\.ts/,
+      dependencies: ["setup"],
+      use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
+    },
+
     // Customers list UX (spec 65). Operator auth, same shape as "orders" et al.
     // WITHOUT THIS ENTRY THE SPEC NEVER RUNS — see 08-create-order-escape's
     // header for the precedent.

@@ -247,6 +247,13 @@ describe("CustomersPage — phone cards", () => {
     }
   });
 
+  it("puts Show removed first in the phone chip row so it is reachable without scrolling", () => {
+    renderWithProviders(<CustomersPage />);
+    expect(screen.getByRole("button", { name: "Show removed" }).className).toContain(
+      "max-md:order-first",
+    );
+  });
+
   it("keeps search outside the Filters panel; Type and Tag open from Filters (n) and search is not counted", async () => {
     const user = userEvent.setup();
     mockTags = [{ id: "t1", name: "VIP", color: "#123456" }];

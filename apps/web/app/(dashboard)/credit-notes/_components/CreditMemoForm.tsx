@@ -109,6 +109,7 @@ export function CreditMemoForm({
   onExcessRefused,
   expectedInvoiceUpdatedAt,
   onMemoCreated,
+  describeCreated,
 }: {
   open: boolean;
   onClose: () => void;
@@ -131,7 +132,15 @@ export function CreditMemoForm({
   /** W-1722: the opened invoice's `updatedAt`; sent with the create only while "For invoice" is still that invoice. */
   expectedInvoiceUpdatedAt?: string;
   /** W-1722: told when an amount memo is saved (before the done screen), with its number. */
-  onMemoCreated?: (creditNoteId: string, creditNoteNumber?: string) => void;
+  onMemoCreated?: (
+    creditNoteId: string,
+    creditNoteNumber?: string,
+    forInvoiceId?: string | null,
+  ) => void;
+  /** W-1722: a line under the success toast, from the created memo. */
+  describeCreated?: (cn: {
+    invoiceId?: string | null;
+  }) => string | undefined | Promise<string | undefined>;
 }) {
   const modes = useCreditMemoModes();
   const [picked, setPicked] = React.useState<MemoCustomer | null>(customer ?? null);
@@ -690,8 +699,9 @@ export function CreditMemoForm({
                   expectedInvoiceUpdatedAt={
                     invoice && invoiceId === invoice.id ? expectedInvoiceUpdatedAt : undefined
                   }
-                  onCreated={(id, result, number) => {
-                    onMemoCreated?.(id, number);
+                  describeCreated={describeCreated}
+                  onCreated={(id, result, number, forInvoiceId) => {
+                    onMemoCreated?.(id, number, forInvoiceId);
                     // The screen stays up whenever there is something to read: an invoice was chosen (R-1615), or the
                     // save-time pass ran (R-1616), so the clerk sees where the credit went.
                     if (chosen || result?.enabled) {

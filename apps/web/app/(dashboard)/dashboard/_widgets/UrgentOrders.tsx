@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Clock } from "lucide-react";
 import { Badge, Button, cn } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
 import type { DashboardWidgetCtx } from "./ctx";
-import { POLL } from "./use-dashboard-queries";
+import { POLL, URGENT_ORDERS_PARAMS } from "./use-dashboard-queries";
 
 /** Loading placeholders reserve the loaded (empty-state) height of each list region (PKG-8). */
 const URGENT_MIN_H = "min-h-[86px]";
@@ -19,7 +19,7 @@ function timeAgo(dateStr: string): string {
 
 /** Urgent orders alert panel (operator only): the five newest urgent orders, or "All clear". */
 export function UrgentOrdersSlot({ ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
-  const { data, isLoading } = useOrders({ urgent: true, limit: 5 }, { ...POLL, enabled: ready });
+  const { data, isLoading } = useOrders(URGENT_ORDERS_PARAMS, { ...POLL, enabled: ready });
   const urgentOrders = data?.data ?? [];
   if (!ready || isLoading) {
     return (

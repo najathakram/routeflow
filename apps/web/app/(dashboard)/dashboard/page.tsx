@@ -155,7 +155,7 @@ export default function DashboardPage() {
     enabled: isOperator,
   });
 
-  const greeting = useGreeting(useTenantTimeZoneQuery(isOperator));
+  const greeting = useGreeting(useTenantTimeZoneQuery(isOperator), user?.tenantId);
 
   const ownerName = settingsData?.ownerName;
   const businessName = settingsData?.businessName;

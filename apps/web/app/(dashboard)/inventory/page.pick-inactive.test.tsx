@@ -92,6 +92,17 @@ describe("InventoryPage picking an inactive suggestion (OB-11)", () => {
     expect(screen.getByRole("row", { name: /UX-off Retired Box/ })).toBeInTheDocument();
   });
 
+  it("offers 'Show inactive' when only inactive products match, and it turns the chip on", () => {
+    render(<InventoryPage />);
+    expect(screen.getByText(/1 inactive product matches\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show inactive" }));
+    expect(screen.getByRole("button", { name: "Inactive" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("row", { name: /UX-off Retired Box/ })).toBeInTheDocument();
+  });
+
   it("the Stock value KPI feeds on every row: inactive stock is counted with the chip off", () => {
     render(<InventoryPage />);
     const tile = screen.getByText("Stock Value (cost)").closest("[data-kpi-cell]") as HTMLElement;
