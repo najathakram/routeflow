@@ -100,3 +100,4 @@ export * from "./effective-deposit";
 export * from "./category-totals";
 export * from "./sum-money";
 export * from "./credit-excess";
+export * from "./amount-off";

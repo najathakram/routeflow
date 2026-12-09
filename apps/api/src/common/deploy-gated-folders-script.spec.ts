@@ -24,7 +24,7 @@ const FAKE_GATE_DB_PRELOAD = path
   .replace(/\\/g, "/");
 
 const ADD = "20261201000100_staff_roles_surface_layouts";
-const USE = "20261201000900_counter_group_stamp";
+const USE = "20261206000300_counter_group_stamp";
 const OLD = "20261129000400_invoice_line_grouping";
 
 const SHIM = `

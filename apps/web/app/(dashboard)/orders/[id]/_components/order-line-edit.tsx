@@ -45,10 +45,12 @@ import { useProducts } from "@/lib/api/products";
 import {
   computeLineSubtotal,
   type CustomerLayerUnit,
+  formatReceiptMoney,
   isStickyUpsell,
   packsConflict,
   needsOverrideReason,
   normalizeBoxesPieces,
+  resolveAmountOff,
 } from "@routeflow/pricing";
 import { type SpecialLine } from "@/lib/useCustomerLinePricing";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
@@ -92,6 +94,8 @@ export interface EditItemState {
   lockedHint?: string;
   /** The delivered quantity a correctable line shows in its note. */
   deliveredNote?: number;
+  /** W-1764: the amount off staff typed that was refused (above the price). Edit state only, never submitted. */
+  refusedOff?: number;
   priceEdited?: boolean; // #2381: the operator typed this price (picker remounts keep it)
   /** Units P0b: the picker shows this derived base option for a pack-pieces line. Display state, never submitted. */
   derivedBase?: string;
@@ -769,6 +773,21 @@ function SubstitutePicker({
 
 // ─── Edit mode line items ──────────────────────────────────────────────────────
 
+/** W-1764: a refusal ends on ANY price or anchor write that is not the refusal itself (a quantity or note edit leaves it). */
+export function endRefusalOnPriceWrite(patch: Partial<EditItemState>): Partial<EditItemState> {
+  if (!("unitPrice" in patch || "basePrice" in patch) || "refusedOff" in patch) return patch;
+  return { ...patch, refusedOff: undefined };
+}
+
+/** W-1764: the Save and Publish refusal for the first visible line whose typed amount off is above its price. */
+export function refusedAmountOffTitle(items: EditItemState[]): string | null {
+  const it = items.find((x) => x.refusedOff != null && !x.cancelled && !x.packLocked);
+  if (!it || it.refusedOff == null) return null;
+  const r = resolveAmountOff(it.refusedOff, it.basePrice);
+  if (r.ok || r.refused !== "AMOUNT_OVER_PRICE") return null;
+  return `The amount off for ${it.productName || "this line"} is more than its price. Enter ${formatReceiptMoney(r.max)} or less to save.`;
+}
+
 export function EditableLineItems({
   items,
   onChange,
@@ -1015,7 +1034,8 @@ export function EditableLineItems({
   }
 
   function update(id: string, patch: Partial<EditItemState>) {
-    onChange(items.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+    const next = endRefusalOnPriceWrite(patch);
+    onChange(items.map((it) => (it.id === id ? { ...it, ...next } : it)));
   }
 
   /**
@@ -1399,6 +1419,14 @@ export function EditableLineItems({
                 originalUnitPrice={item.reasonBaselinePrice ?? item.originalUnitPrice}
                 overrideReason={item.overrideReason}
                 onPriceChange={(net) => update(item.id, { unitPrice: net, priceEdited: true })}
+                refusedOff={item.refusedOff}
+                // W-1764: ONE update writes the pre-edit price and the refusal (never basePrice first: that would trip the special-price reason).
+                onAmountOffRefused={(typed) =>
+                  update(item.id, {
+                    unitPrice: item.reasonBaselinePrice ?? item.originalUnitPrice ?? item.basePrice,
+                    refusedOff: typed,
+                  })
+                }
                 onReasonChange={(reason) =>
                   update(item.id, { overrideReason: reason || undefined })
                 }

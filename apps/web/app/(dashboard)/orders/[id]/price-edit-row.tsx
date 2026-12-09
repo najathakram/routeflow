@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { roundMoney } from "@routeflow/pricing";
+import { amountOverPriceText, resolveAmountOff, roundMoney } from "@routeflow/pricing";
 import { cn } from "@routeflow/ui/web";
 import { MarginHint } from "@/components/MarginHint";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -10,7 +10,7 @@ import { farFromListText } from "@/lib/far-from-list";
 import { priceFieldLabel } from "@/lib/product-unit-label";
 import { EDIT_CONTROL_H } from "./edit-line-controls";
 
-// ─── Per-line price / discount editor (DRAFT only) ────────────────────────────
+// ─── Per-line price / discount editor ────────────────────────────
 // Single source of truth is the line's `unitPrice`. The "$ off / unit" field is a
 // lens over `basePrice - unitPrice`; both inputs resolve to one net unit price,
 // which is what the server stores (net unitPrice + originalPrice strikethrough).
@@ -21,6 +21,8 @@ export function PriceEditRow({
   originalUnitPrice,
   overrideReason,
   onPriceChange,
+  onAmountOffRefused,
+  refusedOff,
   onReasonChange,
   unitCost,
   unitsPerBox,
@@ -44,6 +46,11 @@ export function PriceEditRow({
   /** SA-1069 U-2, REQUIRED so the compiler finds every site: the word this price is quoted per ("Case"). */
   unitWord: string;
   onPriceChange: (netPrice: number) => void;
+  /** W-1764, REQUIRED so there is no fallback that writes a price: the typed amount off was above the price. The
+   *  caller puts the line back to its pre-edit price and keeps the figure as `refusedOff`. */
+  onAmountOffRefused: (typedOff: number) => void;
+  /** W-1764: the refused amount off, kept in the field with the sentence under it until a price write ends it. */
+  refusedOff?: number;
   onReasonChange: (reason: string) => void;
   unitCost?: number | null;
   unitsPerBox?: number | null;
@@ -88,8 +95,16 @@ export function PriceEditRow({
       onPriceChange(basePrice); // no discount → back to list price
       return;
     }
-    onPriceChange(roundMoney(Math.max(0, basePrice - v)));
+    const r = resolveAmountOff(v, basePrice);
+    if (r.ok) onPriceChange(r.unitPrice);
+    else onAmountOffRefused(v);
   };
+  const refusal = refusedOff != null ? resolveAmountOff(refusedOff, basePrice) : null;
+  const refusalText =
+    refusal && !refusal.ok && refusal.refused === "AMOUNT_OVER_PRICE"
+      ? amountOverPriceText(refusal.max)
+      : null;
+  const refusalId = React.useId();
 
   const overridden = Math.abs(unitPrice - basePrice) > 0.0001;
   const isUpsell = unitPrice > basePrice + 0.0001;
@@ -152,13 +167,20 @@ export function PriceEditRow({
         >
           <span className="text-navy/40">−$</span>
           <MoneyInput
-            value={offValue}
+            value={refusedOff ?? offValue}
             onChange={commitOff}
             placeholder="0.00"
+            aria-invalid={refusalText ? true : undefined}
+            aria-describedby={refusalText ? refusalId : undefined}
             className="h-full w-14 rounded-none border-0 bg-transparent px-0 py-0 text-right text-sm placeholder:text-navy/40 focus:ring-0"
           />
         </span>
       </label>
+      {refusalText ? (
+        <span id={refusalId} role="alert" className="basis-full text-danger">
+          {refusalText}
+        </span>
+      ) : null}
       {(overridden || reasonRequired) && (
         <>
           {overridden &&

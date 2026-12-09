@@ -23,7 +23,7 @@
 /** @type {Record<string, { requires: string, why: string }>} */
 export const DEPLOY_GATED_FOLDERS = {
   // W-1496 T3a-2 (SA-1550 point 6): the first use of OperatorPermissionGroup.COUNTER.
-  "20261201000900_counter_group_stamp": {
+  "20261206000300_counter_group_stamp": {
     requires: "20261201000100_staff_roles_surface_layouts",
     why: "first use of the COUNTER enum value: the deploy that knows COUNTER must be serving (P2023 at login otherwise)",
   },

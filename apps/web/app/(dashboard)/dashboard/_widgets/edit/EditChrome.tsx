@@ -10,6 +10,7 @@ import type { LayoutEdit } from "../use-layout";
 import { AddWidgetSheet } from "./AddWidgetSheet";
 import { EditableGrid } from "./EditableGrid";
 import { EditBar } from "./EditBar";
+import { targetLabel } from "./EditForSelect";
 import { PhoneEditSheet } from "./PhoneEditSheet";
 
 function useIsWide(): boolean {
@@ -81,6 +82,21 @@ export function EditChrome({
     wasEditing.current = edit.editing;
   }, [edit.editing]);
 
+  // Below 1024 "Edit for" is gone, so role mode ends: a clean role draft hands over to the Me layout, and a changed one is
+  // kept (never saved from the phone sheet) until the window is wide again.
+  const roleHeld = edit.editing && !wide && edit.target !== "me";
+  React.useEffect(() => {
+    if (roleHeld && !edit.targetLocked && !edit.loadingTarget) void edit.pickTarget("me");
+  }, [roleHeld, edit.targetLocked, edit.loadingTarget]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A kept draft's message replaces the editor's controls, which unmount: focus moves to it, never left on body.
+  const held = roleHeld && edit.targetLocked;
+  const heldRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!held) return;
+    heldRef.current?.focus();
+    heldRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [held]);
+
   const onPage = new Set(edit.draft?.widgets ?? []);
   const allowed = DASHBOARD_WIDGETS.map((w) => w.id as string).filter(edit.isDrawn);
   const candidates = allowed.filter((id) => !onPage.has(id));
@@ -143,7 +159,22 @@ export function EditChrome({
         : !edit.editing && <div aria-hidden className={editRow} />}
       {support}
       {edit.editing && wide && (
-        <EditBar onAdd={() => setAdding(true)} {...common} onRetry={edit.retry} />
+        <EditBar
+          onAdd={() => setAdding(true)}
+          {...common}
+          onRetry={edit.retry}
+          target={
+            edit.canEditRoles
+              ? {
+                  id: edit.target,
+                  locked: edit.targetLocked,
+                  loading: edit.loadingTarget,
+                  personalCount: edit.personalCount,
+                  onPick: edit.pickTarget,
+                }
+              : undefined
+          }
+        />
       )}
       {edit.editing && wide ? (
         <EditableGrid
@@ -153,11 +184,36 @@ export function EditChrome({
           permsState={permsState}
           onMove={edit.move}
           onHide={edit.hide}
+          wait={edit.loadingTarget}
         />
       ) : (
         area
       )}
-      {edit.editing && !wide && (
+      {held && (
+        <div
+          ref={heldRef}
+          role="status"
+          tabIndex={-1}
+          className="flex flex-wrap items-center gap-2 text-sm text-navy/70 outline-none"
+        >
+          <span id="edit-held-reason">
+            Your {targetLabel(edit.target)} default changes are kept. Finish them on a screen 1024
+            px or wider.
+          </span>
+          <Button size="sm" variant="secondary" className="max-lg:h-11" onClick={edit.cancel}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            className="max-lg:h-11"
+            aria-disabled
+            aria-describedby="edit-held-reason"
+          >
+            Done
+          </Button>
+        </div>
+      )}
+      {edit.editing && !wide && edit.target === "me" && (
         <PhoneEditSheet
           open
           shown={edit.visible}

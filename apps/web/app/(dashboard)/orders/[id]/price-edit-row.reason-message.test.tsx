@@ -17,6 +17,7 @@ function Harness({ price = 9, isSpecial = true }: { price?: number; isSpecial?: 
       originalUnitPrice={10}
       overrideReason={reason}
       onPriceChange={() => {}}
+      onAmountOffRefused={() => {}}
       onReasonChange={setReason}
       isSpecial={isSpecial}
     />

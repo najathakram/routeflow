@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { isSpecialTier, roundMoney } from "@routeflow/pricing";
+import { amountOverPriceText, isSpecialTier, roundMoney } from "@routeflow/pricing";
 import { Button, Input, Modal, cn } from "@routeflow/ui/web";
 import { formatReceiptMoney as money } from "@routeflow/pricing";
 import {
@@ -97,7 +97,7 @@ function refusalCopy(
     case "PERCENT_PRECISION":
       return "Use at most two decimals, like 12.5.";
     case "AMOUNT_OVER_PRICE":
-      return `That's more than the price. Enter ${money(max ?? 0)} or less.`;
+      return amountOverPriceText(max ?? 0);
     case "OVER_LIMIT":
       return `That's over the limit. Enter ${money(max ?? 0)} or less.`;
     case "REASON_REQUIRED":

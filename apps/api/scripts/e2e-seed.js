@@ -276,6 +276,16 @@ const CASE_DEFAULT_LEVEL = {
   isDefaultSelling: true,
 };
 
+// W-1859: the product a BETA capture row reaches "Sell anyway" on. The seed only creates it (no rule): the BETA
+// harness (scripts/beta/harness-state.mjs, seed key product.restricted) puts a selling restriction on it for one
+// run and lifts it after, so it is sellable the rest of the time.
+const RESTRICTED_FIXTURE_PRODUCT = {
+  sku: "E2E-FIX-RESTRICTED",
+  name: "E2E Fixture Restricted Item",
+  unit: "each",
+  pricePerUnit: cents(500),
+};
+
 const FIXTURE_INVOICE_NUMBER = "E2E-FIX-INV-001";
 // W-1482: one receivable purchase order (SENT, two lines, nothing received) so a BETA capture row can
 // open /purchase-orders/{seed.purchaseOrder.receivable}/receive. scripts/beta/seed-map.json finds it by
@@ -428,6 +438,29 @@ async function ensureCommerceFixtures(tenantId) {
       },
     },
     update: { isActive: true, pricePerUnit: TIER_EDITOR_PRODUCT.pricePerUnit, ...ZERO_TIERS },
+  });
+
+  // W-1859: find-or-create only; the restriction itself is the BETA harness's, per run.
+  await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: RESTRICTED_FIXTURE_PRODUCT.sku } },
+    create: {
+      tenantId,
+      currentStock: 500,
+      isActive: true,
+      ...RESTRICTED_FIXTURE_PRODUCT,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 500,
+            stockAfter: 500,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: { isActive: true },
   });
 
   // One SENT invoice so 06 CP-01 scans real amount cells on a fresh DB (its "$" scan otherwise
