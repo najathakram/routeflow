@@ -5,7 +5,7 @@ import { OPERATOR_PERMISSION_GROUP_VALUES } from "@routeflow/types";
 /**
  * W-1496 T3a-1 (SA-1548 D2 + D4), T1: folder 1 is schema only. Two new tables (StaffRole, SurfaceLayout), four columns on
  * User, two enums, four CHECKs, one trigger on User and one new OperatorPermissionGroup value (COUNTER). No data step: the COUNTER stamp is folder 2
- * (20261201000900_counter_group_stamp, another PR), which runs after this deploy is serving (a value added in a transaction
+ * (20261206000300_counter_group_stamp, another PR; folder 1's applied header still names it 20261201000900, its first name), which runs after this deploy is serving (a value added in a transaction
  * cannot be used until it commits, and a client generated without it throws P2023).
  */
 const FOLDER = "20261201000100_staff_roles_surface_layouts";
@@ -171,7 +171,9 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     expect(sql).toContain(`CREATE TYPE "SurfaceScope" AS ENUM ('TENANT', 'ROLE', 'USER')`);
   });
 
-  it("documents lock profile, deploy order (folder 2 is 20261201000900) and rollback in its header", () => {
+  // Folder 1 is applied on prod, so its header is frozen: it names folder 2 by the pre-rename name 20261201000900 (renamed to
+  // 20261202000200 on 12-02, then 20261206000300 so it sorts after every applied folder; editing an applied file breaks its checksum).
+  it("documents lock profile, deploy order (folder 2, pre-rename 20261201000900) and rollback in its header", () => {
     const header = raw()
       .split("\n")
       .filter((l) => l.startsWith("--"))
