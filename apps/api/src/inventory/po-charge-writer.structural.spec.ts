@@ -8,10 +8,31 @@ const strip = (s: string) =>
 const read = (f: string) => fs.readFileSync(path.join(__dirname, f), "utf8");
 
 describe("po charge writer sites", () => {
-  it("C1: no allocation rows are written and no local split exists", () => {
+  it("C1: the split is `allocatePoCharge` from @routeflow/pricing; no local split exists (W-1483 P4a-2 writes the rows)", () => {
     const src = strip(read("po-charge-writer.ts")) + strip(read("po-charge-replay.ts"));
-    expect(src).not.toMatch(/purchaseOrderChargeAllocation/);
+    expect(src).toMatch(/allocatePoCharge\(/);
+    expect(src).toMatch(/from "@routeflow\/pricing"/);
     expect(src).not.toMatch(/allocateCents|largest.?remainder/i);
+    // value of a received line goes through the boxed-aware helper, never a bare qty * unitCost
+    expect(src).toMatch(/computeLineSubtotal\(/);
+    expect(src).not.toMatch(/qtyReceived\)?\s*\*\s*\w*\.?unitCost|unitCost\)?\s*\*/);
+  });
+
+  it("W-1483 P4a-2: a bill-backed create locks VendorBill rows, then the PurchaseOrder, and VendorBill sits right before it", () => {
+    const at = ROW_LOCK_ORDER.indexOf("VendorBill" as never);
+    expect(at).toBeGreaterThan(-1);
+    expect(ROW_LOCK_ORDER[at + 1]).toBe("PurchaseOrder");
+    const svc = strip(read("inventory.service.ts"));
+    const body = svc.slice(svc.indexOf("async createPoCharge"), svc.indexOf("async voidPoCharge"));
+    expect(body.indexOf("lockBillRows(")).toBeGreaterThan(-1);
+    expect(body.indexOf("lockBillRows(")).toBeLessThan(body.indexOf("lockPurchaseOrder("));
+  });
+
+  it("fix row 2 (SA-767 R6): the lock timeout is set BEFORE the bill row lock, so that wait is bounded too", () => {
+    const svc = strip(read("inventory.service.ts"));
+    const body = svc.slice(svc.indexOf("async createPoCharge"), svc.indexOf("async voidPoCharge"));
+    expect(body.indexOf("setStockLockTimeout(")).toBeGreaterThan(-1);
+    expect(body.indexOf("setStockLockTimeout(")).toBeLessThan(body.indexOf("lockBillRows("));
   });
 
   it("C2: create is an operator route and void is admin-only", () => {

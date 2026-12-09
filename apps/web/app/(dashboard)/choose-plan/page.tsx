@@ -10,6 +10,7 @@ import { fmt, fmtDate } from "@/lib/formatting";
 import { checkoutAnchorWindowCopy } from "@/lib/checkout-anchor-window";
 import { formatChargeDate } from "@/lib/payment-due";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
+import { usePageTitle } from "@/lib/page-title-context";
 import {
   usePlans,
   useRecommendation,
@@ -59,6 +60,11 @@ export default function ChoosePlanPage() {
 
   const qc = useQueryClient();
   const [wantedCycle, setCycle] = React.useState<Cycle>("MONTHLY");
+  // OB-13: this page renders its own h1, so the top bar renders none.
+  const { setTitle } = usePageTitle();
+  React.useEffect(() => {
+    setTitle("Choose your plan", { pageHasH1: true });
+  }, [setTitle]);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [preview, setPreview] = React.useState<QuoteResult | null>(null);
   // AUTOPAY-1 W2: once the server names CHECKOUT, the pick is paid at Stripe, which bills monthly only: the cycle toggle

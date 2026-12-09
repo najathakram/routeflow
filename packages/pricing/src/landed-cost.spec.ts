@@ -7,7 +7,12 @@
  * share is whole cents and the parts sum EXACTLY to the input.
  */
 import { MoneyInvariantError, allocateCentsLargestRemainder } from "./index";
-import { allocatePoCharge, splitLandedShare, type SplitLandedShareInput } from "./landed-cost";
+import {
+  allocatePoCharge,
+  poAcquisitionTotals,
+  splitLandedShare,
+  type SplitLandedShareInput,
+} from "./landed-cost";
 
 const cents = (n: number) => Math.round(n * 100);
 const sumCents = (xs: number[]) => xs.reduce((a, x) => a + cents(x), 0);
@@ -638,5 +643,45 @@ describe("SA-1540 P1 conservation (seeded property loops)", () => {
       }
     }
     expect(failures).toEqual([]);
+  });
+});
+
+describe("W-1483 P4a-2 poAcquisitionTotals", () => {
+  const totals = poAcquisitionTotals;
+
+  it("sums merchandise, expected and actual charges separately; tax is not an input", () => {
+    expect(
+      totals({
+        lines: [{ merchandise: 7000 }, { merchandise: 3000.1 }],
+        charges: [
+          { kind: "ESTIMATE" as const, amount: 100.55 },
+          { kind: "ACTUAL" as const, amount: 1500 },
+          { kind: "ACTUAL" as const, amount: 0.1 },
+        ],
+      }),
+    ).toEqual({
+      merchandise: 10000.1,
+      expectedCharges: 100.55,
+      actualCharges: 1500.1,
+      total: 11600.75,
+    });
+  });
+
+  it("an empty PO is all zeros", () => {
+    expect(totals({ lines: [], charges: [] })).toEqual({
+      merchandise: 0,
+      expectedCharges: 0,
+      actualCharges: 0,
+      total: 0,
+    });
+  });
+
+  it("a non-finite or negative amount is refused", () => {
+    expect(() => totals({ lines: [{ merchandise: -1 }], charges: [] })).toThrow(
+      MoneyInvariantError,
+    );
+    expect(() =>
+      totals({ lines: [], charges: [{ kind: "ACTUAL" as const, amount: NaN }] }),
+    ).toThrow(MoneyInvariantError);
   });
 });

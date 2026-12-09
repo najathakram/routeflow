@@ -212,7 +212,7 @@ describe("CustomersPage — phone cards", () => {
   it("is one header row below md: description hidden, New customer visible, the rest in More", async () => {
     const user = userEvent.setup();
     renderWithProviders(<CustomersPage />);
-    const desc = screen.getByText(/your current filters are saved/);
+    const desc = screen.getByText(/filters are saved in this page/);
     expect(desc.className).toContain("hidden");
     expect(desc.className).toContain("md:block");
     for (const name of [/Import/, /Export/, /Select/]) {
@@ -242,7 +242,7 @@ describe("CustomersPage — phone cards", () => {
     expect(scroller.className.split(" ")).not.toContain("flex-wrap");
     expect(all.className).toContain("shrink-0");
     expect(all.className).toContain("h-11");
-    for (const name of ["Regulated", "Removed"]) {
+    for (const name of ["Regulated", "Show removed"]) {
       expect(screen.getByRole("button", { name }).parentElement).toBe(scroller);
     }
   });
@@ -251,7 +251,9 @@ describe("CustomersPage — phone cards", () => {
     const user = userEvent.setup();
     mockTags = [{ id: "t1", name: "VIP", color: "#123456" }];
     renderWithProviders(<CustomersPage />);
-    const search = screen.getByPlaceholderText("Name, business or phone…") as HTMLElement;
+    const search = screen.getByPlaceholderText(
+      "Search customers by name, business or phone…",
+    ) as HTMLElement;
     const button = screen.getByRole("button", { name: "Filters" });
     const panel = document.getElementById(button.getAttribute("aria-controls")!) as HTMLElement;
     expect(panel).not.toContainElement(search);
@@ -347,7 +349,9 @@ describe("CustomersPage — phone cards", () => {
   it("keeps Type and Tag as separate items of the desktop bar, in the old order", () => {
     mockTags = [{ id: "t1", name: "VIP", color: "#123456" }];
     renderWithProviders(<CustomersPage />);
-    const search = screen.getByPlaceholderText("Name, business or phone…") as HTMLElement;
+    const search = screen.getByPlaceholderText(
+      "Search customers by name, business or phone…",
+    ) as HTMLElement;
     const bar = search.parentElement as HTMLElement;
     const itemOf = (control: HTMLElement) => {
       let node = control.parentElement as HTMLElement;
@@ -367,7 +371,7 @@ describe("CustomersPage — phone cards", () => {
     expect(tag.className).toContain("md:order-1");
     expect(type.className).toContain("md:w-32");
     expect(tag.className).toContain("md:w-32");
-    expect(search.className).toContain("md:order-3");
+    expect(search.className).toContain("md:order-first");
   });
 
   it("wraps the bulk bar only below md", async () => {

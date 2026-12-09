@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, uncreditedExcess } from "@routeflow/pricing";
 import type {
   InvoiceEditPreview,
   SaleEditAnswerPreview,
@@ -101,7 +101,7 @@ export async function previewInvoiceEdit(
   const storedRows: any[] = await db.invoiceItem.findMany({ where: { invoiceId: id } });
   const payments = await db.invoicePayment.findMany({
     where: { invoiceId: id },
-    select: { amount: true, status: true },
+    select: { amount: true, status: true, method: true },
   });
   const paid = roundMoney(sumConfirmed(payments as any));
   const totalBefore = roundMoney(Number(invoice.total ?? 0));
@@ -113,6 +113,7 @@ export async function previewInvoiceEdit(
     totalBefore,
     taxBefore,
     paid,
+    creditedBefore: 0, // W-1884: only the non-order branch reads the live memos, below
     wouldRefuse: null,
     refusal: null,
   };
@@ -249,7 +250,16 @@ export async function previewInvoiceEdit(
     { tenantId },
   );
   const dueDate = dueDateStamps(dto).dueDate ?? invoice.dueDate ?? null;
-  const route = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
+  // W-1884: the route stays on the save's basis (raw paid); the excess offered is what no memo of this invoice credited yet.
+  const ownNotes = await db.creditNote.findMany({
+    where: { invoiceId: id, status: { not: "VOID" } },
+    select: { amount: true },
+  });
+  const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
+  const route = {
+    ...raw,
+    excess: uncreditedExcess({ payments, total: figures.total, ownNotes }),
+  };
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
@@ -263,6 +273,7 @@ export async function previewInvoiceEdit(
   return {
     ...base,
     ...route,
+    creditedBefore: roundMoney(ownNotes.reduce((s: number, n: any) => s + Number(n.amount), 0)),
     wouldRefuse: refused?.reason ?? null,
     refusal: refused,
     periodKey: filedPeriodKey,
@@ -302,6 +313,7 @@ function saleEditPreview(
     | "totalBefore"
     | "taxBefore"
     | "paid"
+    | "creditedBefore"
     | "wouldRefuse"
     | "refusal"
   >,

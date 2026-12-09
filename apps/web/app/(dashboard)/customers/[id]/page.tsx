@@ -69,6 +69,7 @@ import { useApprovePortalRequest, useDeclinePortalRequest } from "@/lib/api/port
 import { CustomerFormModal } from "../_components/CustomerFormModal";
 import { AuthorizationsTab } from "../_components/AuthorizationsTab";
 import { fmt, fmtCalendarDate, fmtDate, displayEmail } from "@/lib/formatting";
+import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { statementMoney } from "@/lib/customer-statement-display";
 import {
   isSpecialTier,
@@ -209,23 +210,8 @@ const orderColumns: ColumnDef<ApiOrder, unknown>[] = [
       </Link>
     ),
   },
-  {
-    accessorKey: "status",
-    header: "Status",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <OrderStatusBadge
-        status={row.original.status as BadgeStatus}
-        fulfillPath={row.original.fulfillPath as string | undefined}
-      />
-    ),
-  },
-  {
-    accessorKey: "createdAt",
-    header: "Date",
-    enableSorting: false,
-    cell: ({ row }) => <span className="text-navy/70">{fmtDate(row.original.createdAt)}</span>,
-  },
+  orderStatusColumn<ApiOrder>(),
+  orderDateColumn<ApiOrder>(),
 ];
 
 // ── Tab trigger ───────────────────────────────────────────────────────────────
@@ -2026,8 +2012,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const isRemoved = !!customer?.deletedAt;
 
   React.useEffect(() => {
-    setTitle(customer?.businessName ?? "Customer");
-  }, [setTitle, customer?.businessName]);
+    setTitle(customer?.businessName ?? "Customer", { pageHasH1: !isLoading });
+  }, [setTitle, customer?.businessName, isLoading]);
 
   const [isEditOpen, setIsEditOpen] = React.useState(false);
   const [isAddAddressOpen, setIsAddAddressOpen] = React.useState(false);
@@ -2168,7 +2154,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   if (!customer) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Customer not found.</p>
+        <h1 className="text-base font-medium text-navy">Customer not found.</h1>
         <Button variant="secondary" href="/customers">
           Back to Customers
         </Button>

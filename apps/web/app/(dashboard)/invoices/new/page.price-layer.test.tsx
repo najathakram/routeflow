@@ -214,6 +214,17 @@ describe("S19b C-1: invoices/new adds from the customer layer", () => {
     expect(screen.getByText("$10.00")).toHaveClass("line-through");
   });
 
+  // W-1870 polish R6: the struck price follows the input, so the Rate input lines up with its row-mates.
+  it("flag OFF: the struck regular price comes after the Rate input in the cell", async () => {
+    flagOn = false;
+    await openNewSale();
+    capturedOnScan!("111");
+    await screen.findByDisplayValue("Tiered Widget");
+    const input = screen.getByLabelText("Unit price");
+    const struck = screen.getByText("$10.00");
+    expect(input.compareDocumentPosition(struck) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("flag OFF: a tier price above the list ($12 on $10) strikes nothing and keeps the rate", async () => {
     flagOn = false;
     mockBarcodeProduct = { ...TIERED, priceTier3: "12" };

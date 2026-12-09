@@ -111,8 +111,10 @@ export default function SalesAgentDetailPage() {
   const { data: agent, isLoading } = useSalesAgent(id, { enabled: hasSalesAgents });
 
   React.useEffect(() => {
-    setTitle(agent?.name ?? "Sales Agent");
-  }, [setTitle, agent?.name]);
+    setTitle(agent?.name ?? "Sales Agent", {
+      pageHasH1: !addonsLoading && hasSalesAgents && !isLoading,
+    });
+  }, [setTitle, agent?.name, addonsLoading, hasSalesAgents, isLoading]);
 
   if (addonsLoading) {
     return (
@@ -147,7 +149,7 @@ export default function SalesAgentDetailPage() {
   if (!agent) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Sales agent not found.</p>
+        <h1 className="text-base font-medium text-navy">Sales agent not found.</h1>
         <Button variant="secondary" href="/sales-agents">
           Back to sales agents
         </Button>

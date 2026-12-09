@@ -147,11 +147,10 @@ describe("DraftDock on the till (SA-1066 A-3)", () => {
     expect(slot.className).toMatch(/(^|\s)empty:hidden(\s|$)/);
   });
 
-  it("guard: on another route the dock floats as before, even with a slot mounted", () => {
+  it("guard: on another route with no slot mounted the dock floats as before (a mounted slot docks it: DraftDock.edit-slot.test.tsx)", () => {
     mockPathname = "/orders";
-    const { container } = render(withSlot());
+    const { container } = render(dockOnly());
     expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
-    expect(screen.getByTestId("draft-dock-slot")).toBeEmptyDOMElement();
     const wrapper = container.querySelector("div.absolute") as HTMLElement;
     expect(wrapper.className).toMatch(/(^|\s)left-4(\s|$)/);
     expect(wrapper.className).not.toMatch(/md:left-auto|md:right-4/);

@@ -34,7 +34,7 @@ describe("/inventory overflow (B919)", () => {
 });
 
 describe("/dashboard overflow (B919)", () => {
-  const src = read("../dashboard/page.tsx");
+  const src = read("../dashboard/_widgets/RecentOrders.tsx");
 
   it("the Recent Orders header wraps and its table shell scrolls", () => {
     expect(src).toMatch(/<div className="mb-4 flex flex-wrap items-center justify-between gap-2">/);

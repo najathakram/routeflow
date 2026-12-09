@@ -153,7 +153,12 @@ async function typeInto(user: ReturnType<typeof userEvent.setup>, el: HTMLElemen
   await user.clear(el);
   await user.type(el, v);
 }
-const rowTotal = (n: number) => screen.getByText(`= ${fmt(n)}`);
+// W-1870 r2: the line total is the Amount cell (it was the "= $x" strip).
+const rowTotal = (n: number) => {
+  const el = screen.getAllByTestId("line-total-amount").find((e) => e.textContent === fmt(n));
+  if (!el) throw new Error(`no Amount cell reads ${fmt(n)}`);
+  return el;
+};
 const saveDraft = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole("button", { name: /save as draft/i }));
 };

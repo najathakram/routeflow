@@ -297,7 +297,9 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: "Price history" })).toHaveLength(1),
     );
-    const cell = screen.getAllByLabelText("Unit price")[0].parentElement as HTMLElement;
+    const cell = screen
+      .getAllByLabelText("Unit price")[0]
+      .closest("[data-rate-cell]") as HTMLElement;
     expect(within(cell).getByRole("button", { name: "Price history" })).toBeVisible();
   });
 

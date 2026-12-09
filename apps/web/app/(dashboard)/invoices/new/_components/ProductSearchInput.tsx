@@ -75,7 +75,7 @@ export function ProductSearchInput({
   const leave = useDismissOnLeave(setOpen);
 
   React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(query), 300);
+    const t = setTimeout(() => setDebouncedQuery(query), 150);
     return () => clearTimeout(t);
   }, [query]);
 
@@ -151,6 +151,13 @@ export function ProductSearchInput({
     setExpandedParentId(null);
   }
 
+  // W-1870 F02: an open list scrolls fully into view (the page's scroll padding keeps it clear of the action bar).
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const listOpen = open && debouncedQuery.length > 0 && (products.length > 0 || !!onCreateProduct);
+  React.useEffect(() => {
+    if (listOpen) listRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [listOpen, products.length]);
+
   return (
     <div ref={ref} className="relative flex items-center gap-1">
       <input
@@ -158,6 +165,7 @@ export function ProductSearchInput({
         type="text"
         placeholder="Description / product…"
         value={query}
+        title={query || undefined}
         onChange={(e) => {
           setQuery(e.target.value);
           onChange(e.target.value, "", "0", undefined, undefined);
@@ -171,7 +179,7 @@ export function ProductSearchInput({
           nav.onKeyDown(e);
         }}
         {...nav.inputProps}
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-ellipsis text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
       />
       <BarcodeScannerButton
         inputRef={inputRef}
@@ -194,9 +202,13 @@ export function ProductSearchInput({
           }
         }}
       />
-      {open && debouncedQuery.length > 0 && (products.length > 0 || onCreateProduct) && (
+      {listOpen && (
         <div
           {...leave.listProps}
+          ref={(el) => {
+            (leave.listProps.ref as React.MutableRefObject<HTMLDivElement | null>).current = el;
+            listRef.current = el;
+          }}
           className="absolute left-0 top-full z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
         >
           <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">

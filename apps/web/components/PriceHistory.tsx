@@ -661,6 +661,7 @@ export function PriceHistoryButton({
   packHint,
   onUsePrice,
   focusSelector,
+  scopeSelector,
   className,
   excludeOrderId,
   excludeInvoiceId,
@@ -679,6 +680,8 @@ export function PriceHistoryButton({
   onUsePrice: (price: number) => void;
   /** The price input to refocus on close (searched within the row / container); defaults to the first input beside the button. */
   focusSelector?: string;
+  /** W-1870: the container Alt+H listens on and the refocus searches, when it is not the button's own parent (the Rate cell). */
+  scopeSelector?: string;
   className?: string;
   /** The order being edited (order-edit screen): its own price is not history (hunt2 F6). */
   excludeOrderId?: string | null;
@@ -695,18 +698,27 @@ export function PriceHistoryButton({
   React.useEffect(() => {
     if (!anchor || !ready) return;
     const scope =
-      (focusSelector ? anchor.closest("li") : anchor.parentElement) ?? anchor.parentElement;
+      (scopeSelector
+        ? anchor.closest(scopeSelector)
+        : focusSelector
+          ? anchor.closest("li")
+          : anchor.parentElement) ?? anchor.parentElement;
     if (!scope) return;
     const onKey = (e: Event) => {
       const k = e as KeyboardEvent;
-      if (k.altKey && !k.ctrlKey && !k.metaKey && k.key.toLowerCase() === "h") {
+      if (
+        k.altKey &&
+        !k.ctrlKey &&
+        !k.metaKey &&
+        (k.code === "KeyH" || k.key.toLowerCase() === "h")
+      ) {
         k.preventDefault();
         setOpen(true);
       }
     };
     scope.addEventListener("keydown", onKey);
     return () => scope.removeEventListener("keydown", onKey);
-  }, [anchor, ready, focusSelector]);
+  }, [anchor, ready, focusSelector, scopeSelector]);
 
   const close = React.useCallback(
     (reason: CloseReason) => {
@@ -718,12 +730,16 @@ export function PriceHistoryButton({
       setTimeout(() => {
         // Only "Use this price" moves on to the price field; Esc returns to the trigger.
         if (reason !== "use") return anchor?.focus();
-        const scope = focusSelector ? anchor?.closest("li") : anchor?.parentElement;
+        const scope = scopeSelector
+          ? anchor?.closest(scopeSelector)
+          : focusSelector
+            ? anchor?.closest("li")
+            : anchor?.parentElement;
         const input = scope?.querySelector<HTMLElement>(focusSelector ?? "input");
         (input ?? anchor)?.focus();
       }, 0);
     },
-    [anchor, focusSelector],
+    [anchor, focusSelector, scopeSelector],
   );
 
   return (
@@ -734,6 +750,7 @@ export function PriceHistoryButton({
         disabled={!ready}
         aria-label="Price history"
         aria-haspopup="dialog"
+        aria-keyshortcuts="Alt+H"
         aria-expanded={open}
         title={ready ? "Price history (Alt+H)" : "Choose a customer and a product first"}
         onClick={() => setOpen((v) => !v)}
@@ -808,6 +825,17 @@ export function PriceChips({
   const rows = all
     .filter((r) => canUseHistoryPrice(r, unitHint, packHint, unitCount))
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    // W-1870: two sales at one price, unit and pack on one day are one chip (the newest stays)
+    .filter(
+      (r, i, list) =>
+        list.findIndex(
+          (o) =>
+            o.unitPrice === r.unitPrice &&
+            normUnit(o.unitLabel) === normUnit(r.unitLabel) &&
+            o.salePack === r.salePack &&
+            fmtDate(o.date) === fmtDate(r.date),
+        ) === i,
+    )
     .slice(0, 3);
   if (rows.length === 0) return null;
   return (
@@ -821,6 +849,8 @@ export function PriceChips({
           type="button"
           aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}${showUnit ? ` (${r.unitLabel.toLowerCase()})` : ""}`}
           onClick={() => onUsePrice(r.unitPrice)}
+          // W-1870 F09: on the invoice lines the chips are click/tap shortcuts; the History popover (Alt+H) lists the same prices for keys
+          tabIndex={labelNewest ? -1 : undefined}
           className={cn(
             "min-h-11 bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0",
             // W-1870: a chip in a narrow price cell wraps inside the cell (the date stays whole), never into the next column

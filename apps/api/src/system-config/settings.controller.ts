@@ -54,6 +54,7 @@ import {
   readInvoiceLayout,
 } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
+import { LIST_KIT_ROLLOUT_CONFIG_KEY } from "./list-kit-rollout";
 import { INVOICE_START_MODE_CONFIG_KEY, parseInvoiceStartMode } from "./invoice-start-mode";
 import {
   INVOICE_CC_AUTOMATIC_CONFIG_KEY,
@@ -167,6 +168,10 @@ export class SettingsController {
       navLayout: parseNavLayoutSettings(all[NAV_LAYOUT_CONFIG_KEY]),
       // IF-9b: the business's default rows per page on lists; null when unset or not an allowed size (lists use 20).
       listDefaultPageSize: parseListPageSize(await this.svc.get(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY)),
+      // W-1374 P-61d: the business's list kit rollout map, the RAW stored string (null when unset). Not parsed
+      // here on purpose: the one parser is `parseListKitRollout` in @routeflow/types (the web reads it), and api
+      // runtime code may not import that package. Rides the settings.* batch read above; nothing writes it yet.
+      listKitRollout: all[LIST_KIT_ROLLOUT_CONFIG_KEY] ?? null,
       // IF-1b: what web /invoices/new opens on; `chooser` when unset or not a known mode.
       invoiceStartMode:
         parseInvoiceStartMode(await this.svc.get(INVOICE_START_MODE_CONFIG_KEY)) ?? "chooser",
@@ -811,7 +816,7 @@ export class SettingsController {
       // R6a: only the string "true" hides the Amount Paid / Balance Due lines of the invoice PDF and email.
       hideAmountPaid: layout.hideAmountPaid,
       hideBalanceDue: layout.hideBalanceDue,
-      // SA-1197: the account block, absent = off (the same parse: only "true" turns it on).
+      // SA-1197 / IF-4a: the account block, absent = ON (the same parse: only the stored "false" turns it off).
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
       hideDueTerms: layout.hideDueTerms, // W-1486

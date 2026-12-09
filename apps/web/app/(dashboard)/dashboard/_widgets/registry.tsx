@@ -5,11 +5,16 @@ import {
   type DashboardLayoutWidgetId,
   type SurfacePrincipal,
 } from "@routeflow/types";
-import type { DashboardWidgetCtx } from "./ctx";
+import type { DashboardGateCtx, DashboardWidgetCtx } from "./ctx";
 import { ArAgingSlot } from "./ArAgingWidget";
+import { DriverStatusSlot } from "./DriverStatus";
 import { LowStockSlot } from "./LowStockPanel";
+import { OrderPipelineSlot } from "./OrderPipeline";
 import { OverdueInvoicesSlot } from "./OverdueInvoicesPanel";
+import { RecentOrdersSlot } from "./RecentOrders";
+import { RouteRunsSlot } from "./RouteRuns";
 import { StatCardsSlot } from "./StatCards";
+import { UrgentOrdersSlot } from "./UrgentOrders";
 
 /** The ids come from the shared list (packages/types/api/dashboard-layout.ts); a test pins the rows below to it. */
 export type DashboardWidgetId = DashboardLayoutWidgetId;
@@ -20,10 +25,20 @@ export type PermsState = "known" | "loading" | "failed";
 /** What a slot shows: the tile, nothing, its own skeleton (groups loading), or one "could not check" line. */
 export type TileState = "show" | "hide" | "loading" | "failed";
 
+/** Where a widget sits on the page: alone (full), in the two-up finance row (half), or in the main or side column of the middle row. */
+export type WidgetBand = "full" | "half" | "main" | "side";
+
 export interface DashboardWidget {
   id: DashboardWidgetId;
   title: string;
-  component: React.ComponentType<{ ctx: DashboardWidgetCtx }>;
+  /**
+   * `ready` is true once the tile is allowed and the person's groups are known: a widget that owns its read turns it on
+   * only then (`enabled: drawn && allowed`; being mounted means drawn), so a denied or still-unknown tile sends nothing.
+   */
+  component: React.ComponentType<{ ctx: DashboardWidgetCtx; ready: boolean }>;
+  band: WidgetBand;
+  /** The role and add-on rule the page used to inline around the section (before the layout, nothing else hides it). */
+  drawnFor?: (gate: DashboardGateCtx) => boolean;
   /**
    * May this principal see the tile (W-1497 PR2)? Every row asks `tileMayUse`, the one gate: a gated tile follows the pinned
    * permission of the endpoint it reads (DASHBOARD_TILE_SOURCES), not the page it links to. The page's own role gates
@@ -40,12 +55,23 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "stat-cards",
     title: "Key figures",
+    band: "full",
     component: StatCardsSlot,
     mayUse: (p) => tileMayUse(p, "stat-cards"),
   },
   {
+    id: "pipeline",
+    title: "Order pipeline",
+    band: "full",
+    component: OrderPipelineSlot,
+    mayUse: (p) => tileMayUse(p, "pipeline"),
+    drawnFor: (g) => g.isOperator,
+  },
+  {
     id: "ar-aging",
     title: "AR aging",
+    band: "half",
+    drawnFor: (g) => g.isOperator,
     component: ArAgingSlot,
     mayUse: (p) => tileMayUse(p, "ar-aging"),
     loadingPatch: { financeLoading: true },
@@ -53,16 +79,53 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "overdue-invoices",
     title: "Overdue invoices",
+    band: "half",
+    drawnFor: (g) => g.isOperator,
     component: OverdueInvoicesSlot,
     mayUse: (p) => tileMayUse(p, "overdue-invoices"),
     loadingPatch: { overdueLoading: true },
   },
   {
+    id: "urgent-orders",
+    title: "Urgent orders",
+    band: "main",
+    component: UrgentOrdersSlot,
+    mayUse: (p) => tileMayUse(p, "urgent-orders"),
+    drawnFor: (g) => g.isOperator,
+  },
+  {
+    id: "route-runs",
+    title: "Scheduled route runs",
+    band: "main",
+    component: RouteRunsSlot,
+    mayUse: (p) => tileMayUse(p, "route-runs"),
+    drawnFor: (g) => (g.isOperator || g.isDriver) && (g.routesAccess || g.reserveRoutesSlot),
+  },
+  {
+    id: "driver-status",
+    title: "Driver status",
+    band: "side",
+    component: DriverStatusSlot,
+    mayUse: (p) => tileMayUse(p, "driver-status"),
+    drawnFor: (g) => g.isOperator && (g.routesAccess || g.reserveRoutesSlot),
+  },
+  {
     id: "low-stock",
     title: "Low stock",
+    band: "side",
+    drawnFor: (g) => g.isOperator,
     component: LowStockSlot,
     mayUse: (p) => tileMayUse(p, "low-stock"),
     loadingPatch: { lowStockLoading: true },
+  },
+  {
+    id: "recent-orders",
+    title: "Recent orders",
+    band: "full",
+    component: RecentOrdersSlot,
+    // A CUSTOMER reads its own orders through the same list; the staff tile gate is for staff (A10).
+    mayUse: (p) => p.role === "CUSTOMER" || tileMayUse(p, "recent-orders"),
+    drawnFor: (g) => g.readsBusinessData,
   },
 ];
 
@@ -82,6 +145,22 @@ export function tileState(
   if (permsState === "loading") return "loading";
   if (permsState === "failed") return "failed";
   return widget.mayUse(principal) ? "show" : "hide";
+}
+
+/**
+ * Is the widget drawn at all: its role and add-on rule holds and its tile is not hidden (loading and failed still draw: they
+ * show a skeleton or one line). The one answer the page, the data hooks and the wrappers share.
+ */
+export function widgetDrawn(
+  id: string,
+  gate: DashboardGateCtx,
+  principal: SurfacePrincipal,
+  permsState: PermsState = "known",
+): boolean {
+  const widget = DASHBOARD_WIDGETS.find((w) => w.id === id);
+  if (!widget) return false;
+  if (widget.drawnFor && !widget.drawnFor(gate)) return false;
+  return tileState(id, principal, permsState) !== "hide";
 }
 
 /** Renders one widget from the table. The page decides WHERE and WHEN (its role gates stay put). */
@@ -113,5 +192,10 @@ export function DashboardWidgetSlot({
     );
   }
   const Component = widget.component;
-  return <Component ctx={state === "loading" ? { ...ctx, ...widget.loadingPatch } : ctx} />;
+  return (
+    <Component
+      ctx={state === "loading" ? { ...ctx, ...widget.loadingPatch } : ctx}
+      ready={state === "show"}
+    />
+  );
 }

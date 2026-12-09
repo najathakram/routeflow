@@ -128,6 +128,7 @@ export function MarginHint({
   onSellAnyway,
   concealed,
   onToggleConcealed,
+  cueSize,
 }: {
   unitPrice: number;
   unitCost: number | null | undefined;
@@ -146,7 +147,23 @@ export function MarginHint({
    */
   concealed?: boolean;
   onToggleConcealed?: () => void;
+  /** "body" sets the Set to floor / Sell anyway cues in body text (text-sm); the default stays 10px. */
+  cueSize?: "body";
 }) {
+  const cue = cueSize === "body" ? "text-sm" : "text-[10px]";
+  // W-1870: the cost/margin figure follows the cue size; the eye buttons get a name on the invoice lines only
+  const eyeLabel = (name: string) => (cueSize === "body" ? { "aria-label": name } : {});
+  // Toggling swaps one eye button for the other; keep focus on whichever is showing (keyboard and screen-reader users)
+  const refocusEye = React.useRef(false);
+  const eyeRef = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (refocusEye.current) eyeRef.current?.focus();
+    refocusEye.current = false;
+  }, [concealed]);
+  const toggleEye = () => {
+    refocusEye.current = true;
+    onToggleConcealed?.();
+  };
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const costRef = React.useRef<HTMLButtonElement>(null);
 
@@ -165,8 +182,10 @@ export function MarginHint({
       {concealed ? (
         <button
           type="button"
-          onClick={onToggleConcealed}
+          ref={eyeRef}
+          onClick={toggleEye}
           title="Show cost & margin"
+          {...eyeLabel("Show cost & margin")}
           className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
           data-testid="cost-eye"
         >
@@ -180,18 +199,20 @@ export function MarginHint({
               type="button"
               onClick={() => setHistoryOpen((o) => !o)}
               title="View cost history"
-              className={`font-mono text-[10px] underline decoration-dotted underline-offset-2 ${color}`}
+              className={`font-mono ${cue} underline decoration-dotted underline-offset-2 ${color}`}
             >
               {costText}
             </button>
           ) : (
-            <span className={`font-mono text-[10px] ${color}`}>{costText}</span>
+            <span className={`font-mono ${cue} ${color}`}>{costText}</span>
           )}
           {onToggleConcealed && (
             <button
               type="button"
-              onClick={onToggleConcealed}
+              ref={eyeRef}
+              onClick={toggleEye}
               title="Hide cost"
+              {...eyeLabel("Hide cost")}
               className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
               data-testid="cost-eye-off"
             >
@@ -212,7 +233,7 @@ export function MarginHint({
           <button
             type="button"
             onClick={() => onSetToFloor(floorPrice)}
-            className="rounded border border-danger/30 px-1.5 py-0.5 text-[10px] font-semibold text-danger transition-colors hover:bg-danger-bg"
+            className={`rounded border border-danger/30 px-1.5 py-0.5 ${cue} font-semibold text-danger transition-colors hover:bg-danger-bg`}
           >
             Set to floor ${floorPrice.toFixed(2)}
           </button>
@@ -220,7 +241,7 @@ export function MarginHint({
             <button
               type="button"
               onClick={onSellAnyway}
-              className="text-[10px] font-semibold text-navy/50 underline underline-offset-2 hover:text-navy"
+              className={`${cue} font-semibold text-navy/50 underline underline-offset-2 hover:text-navy`}
             >
               Sell anyway
             </button>

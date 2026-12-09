@@ -144,8 +144,13 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
     };
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.queryByRole("link", { name: /^edit$/i })).toBeNull();
-    await userEvent.setup().click(screen.getByTitle("More actions"));
-    expect(screen.getByRole("button", { name: /edit invoice/i })).toBeDisabled();
+    await userEvent
+      .setup({ pointerEventsCheck: 0 })
+      .click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: /edit invoice/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     const reason = screen.getByText("Only an admin can change an invoice that was already sent.");
     expect(reason).toBeInTheDocument();
     // D3: the reason is readable (not the 30% disabled tint) and sits under the label, not beside it
