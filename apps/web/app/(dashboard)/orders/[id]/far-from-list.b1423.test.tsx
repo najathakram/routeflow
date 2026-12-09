@@ -25,6 +25,7 @@ function rowFor(item: Parameters<typeof lineFarFromListReference>[0] & { basePri
       originalUnitPrice={item.originalUnitPrice}
       listReference={lineFarFromListReference(item)}
       onPriceChange={jest.fn()}
+      onAmountOffRefused={() => {}}
       onReasonChange={jest.fn()}
     />,
   );
