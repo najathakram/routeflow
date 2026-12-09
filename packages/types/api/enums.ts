@@ -864,6 +864,7 @@ export const LEGACY_SALES_DOCUMENT_KIND_VALUES = [
   "SALES_RECEIPT",
   "REFUND_RECEIPT",
   "NEGATIVE_UNKNOWN",
+  "PAYMENT",
 ] as const;
 export type LegacySalesDocumentKindValue = (typeof LEGACY_SALES_DOCUMENT_KIND_VALUES)[number];
 
@@ -873,6 +874,7 @@ export const LEGACY_SALES_LINE_KIND_VALUES = [
   "DISCOUNT",
   "NOTE",
   "OTHER",
+  "TAX",
 ] as const;
 export type LegacySalesLineKindValue = (typeof LEGACY_SALES_LINE_KIND_VALUES)[number];
 

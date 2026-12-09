@@ -60,6 +60,10 @@ export const EXPECTED_FKS = [
   "LegacySalesDocument(customerId) -> Customer(id) del=n upd=a",
   "LegacySalesLine(productId) -> Product(id) del=r upd=a",
   "SourceItemAlias(productId) -> Product(id) del=r upd=a",
+  // W-1437 PR-8 (lead amendment 12-07, R-2578): three composite batch pointers, ON DELETE NO ACTION, added after the nine.
+  "LegacySalesDocument(tenantId,openingBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a def=d",
+  "LegacySalesLine(tenantId,batchId) -> LegacyImportBatch(tenantId,id) del=a upd=a def=d",
+  "LegacyImportIssue(tenantId,heldByBatchId) -> LegacyImportBatch(tenantId,id) del=a upd=a def=d",
 ].sort();
 
 const unquote = (s) => String(s).replace(/"/g, "");
@@ -275,7 +279,8 @@ export async function runPost(client) {
                    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS cols,
                 (SELECT string_agg(a.attname, ',' ORDER BY k.ord) FROM unnest(c.confkey) WITH ORDINALITY k(attnum, ord)
                    JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum) AS refcols,
-                c.confdeltype::text AS del, c.confupdtype::text AS upd
+                c.confdeltype::text AS del, c.confupdtype::text AS upd,
+                CASE WHEN c.condeferred THEN ' def=d' WHEN c.condeferrable THEN ' def=i' ELSE '' END AS def
            FROM pg_constraint c
           WHERE c.contype = 'f'
             AND (regexp_replace(c.conrelid::regclass::text, '"', '', 'g') = ANY($1)
@@ -286,7 +291,7 @@ export async function runPost(client) {
     const gotFks = fks
       .map(
         (f) =>
-          `${unquote(f.table)}(${f.cols}) -> ${unquote(f.ref)}(${f.refcols}) del=${f.del} upd=${f.upd}`,
+          `${unquote(f.table)}(${f.cols}) -> ${unquote(f.ref)}(${f.refcols}) del=${f.del} upd=${f.upd}${f.def}`,
       )
       .sort();
     if (JSON.stringify(gotFks) !== JSON.stringify(EXPECTED_FKS)) {

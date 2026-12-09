@@ -47,6 +47,7 @@ const OWNING_WITH_OTHER_FK_NAME: ReadonlySet<string> = new Set([
   "PurchaseOrderReceipt.reverses", // FK scalar: reversesReceiptId
   "PurchaseOrderCharge.reverses", // FK scalar: reversesChargeId
   "PurchaseOrderChargePosting.reverses", // FK scalar: reversesPostingId
+  "LegacyImportIssue.heldBy", // FK scalar: heldByBatchId (W-1437 PR-8): holds an FK, so checked-form stamping applies; it is not the tenant owner
 ]);
 
 function holdsFk(m: Prisma.DMMF.Model, f: Prisma.DMMF.Field): boolean {
