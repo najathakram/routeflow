@@ -666,11 +666,11 @@ describe("edit mode: second Beta 2 round", () => {
     expect(live()).toMatch(/Moved to position 2 of/);
   });
 
-  it("after Keep mine, focus is on Done while the save runs", async () => {
+  it("after Keep mine, focus goes to Done as soon as it can take it (not body)", async () => {
     mockPut.mockRejectedValueOnce({
       response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
     });
-    mockPut.mockImplementation(() => new Promise(() => {}));
+    mockPut.mockRejectedValueOnce({ response: { status: 500, data: {} } });
     renderWithProviders(<DashboardPage />);
     const bar = await openEditor();
     fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));

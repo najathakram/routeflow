@@ -123,14 +123,23 @@ export function EditableGrid({
     t: titleOf(String(id)),
     n: ids.indexOf(String(id)) + 1,
   });
+  const moved = React.useRef(false);
   const announcements: Announcements = {
-    onDragStart: ({ active }) =>
-      `Picked up ${pos(active.id).t}, position ${pos(active.id).n} of ${ids.length}`,
-    // dnd-kit reports the card's own slot the moment it is picked up: that is not a move, and must not replace "Picked up"
-    onDragOver: ({ active, over }) =>
-      over && over.id !== active.id
-        ? `Moved to position ${pos(over.id).n} of ${ids.length}`
-        : undefined,
+    onDragStart: ({ active }) => {
+      moved.current = false;
+      return `Picked up ${pos(active.id).t}, position ${pos(active.id).n} of ${ids.length}`;
+    },
+    // dnd-kit reports the card's own slot once, the moment it is picked up: that is not a move and must not replace
+    // "Picked up". After that, over-self (back at the start slot) is a real move and is announced.
+    onDragOver: ({ active, over }) => {
+      if (!over) return undefined;
+      if (over.id === active.id && !moved.current) {
+        moved.current = true;
+        return undefined;
+      }
+      moved.current = true;
+      return `Moved to position ${pos(over.id).n} of ${ids.length}`;
+    },
     onDragEnd: ({ active, over }) =>
       `${pos(active.id).t} dropped at position ${pos(over?.id ?? active.id).n} of ${ids.length}`,
     onDragCancel: ({ active }) =>
