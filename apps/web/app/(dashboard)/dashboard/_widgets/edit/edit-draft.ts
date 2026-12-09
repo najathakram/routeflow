@@ -62,9 +62,10 @@ export const showWidget = (d: Draft, id: string): Draft =>
     : next(d, { widgets: [...d.widgets, id], hidden: d.hidden.filter((h) => h !== id) });
 
 /** Reset is a draft step: the default shows; the tombstone is sent only on Done. */
-export const resetDraft = (d: Draft, effectiveDefault: LayoutDoc): Draft => ({
+export const resetDraft = (d: Draft, effectiveDefault: LayoutDoc, hasSavedRow = true): Draft => ({
   ...next(d, { widgets: [...effectiveDefault.widgets], hidden: [...effectiveDefault.hidden] }),
-  reset: true,
+  // no saved row: nothing to clear, so Done sends nothing (the draft just equals the default)
+  reset: hasSavedRow,
 });
 
 export function undoDraft(d: Draft): Draft {

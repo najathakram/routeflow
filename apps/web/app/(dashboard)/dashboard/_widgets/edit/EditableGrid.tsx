@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight, GripVertical, Minus } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import type { SurfacePrincipal } from "@routeflow/types";
 import { useReorderSensors } from "@/components/SortableLines";
+import { indexKeyboardCoordinates } from "./grid-keys";
 import { useReducedMotion } from "@/lib/use-reduced-motion";
 import type { DashboardWidgetCtx } from "../ctx";
 import {
@@ -116,7 +117,8 @@ export function EditableGrid({
   onMove: (id: string, to: number) => void;
   onHide: (id: string, title: string) => void;
 }) {
-  const sensors = useReorderSensors();
+  const keys = React.useMemo(() => indexKeyboardCoordinates(ids), [ids]);
+  const sensors = useReorderSensors(keys);
   const pos = (id: unknown) => ({
     t: titleOf(String(id)),
     n: ids.indexOf(String(id)) + 1,
@@ -124,8 +126,11 @@ export function EditableGrid({
   const announcements: Announcements = {
     onDragStart: ({ active }) =>
       `Picked up ${pos(active.id).t}, position ${pos(active.id).n} of ${ids.length}`,
-    onDragOver: ({ over }) =>
-      over ? `Moved to position ${pos(over.id).n} of ${ids.length}` : undefined,
+    // dnd-kit reports the card's own slot the moment it is picked up: that is not a move, and must not replace "Picked up"
+    onDragOver: ({ active, over }) =>
+      over && over.id !== active.id
+        ? `Moved to position ${pos(over.id).n} of ${ids.length}`
+        : undefined,
     onDragEnd: ({ active, over }) =>
       `${pos(active.id).t} dropped at position ${pos(over?.id ?? active.id).n} of ${ids.length}`,
     onDragCancel: ({ active }) =>

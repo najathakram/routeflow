@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button, Modal } from "@routeflow/ui/web";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import type { SurfacePrincipal } from "@routeflow/types";
 import type { DashboardWidgetCtx } from "../ctx";
 import { DASHBOARD_WIDGETS, ReservedWidgetSlot, type PermsState } from "../registry";
@@ -46,6 +47,8 @@ export function EditChrome({
   permsState: PermsState;
 }) {
   const wide = useIsWide();
+  // Done may be disabled (saving) when the prompt opens, so focus returns to it by id once it is back.
+  const conflictFocus = useFocusReturn(() => document.getElementById("edit-done"));
   const [adding, setAdding] = React.useState(false);
   const editRef = React.useRef<HTMLButtonElement>(null);
   const wasEditing = React.useRef(false);
@@ -90,6 +93,7 @@ export function EditChrome({
     <div className={editRow}>
       <Button
         ref={editRef}
+        data-edit-open
         size="sm"
         variant="secondary"
         className="max-lg:h-11"
@@ -149,6 +153,8 @@ export function EditChrome({
       />
       <Modal
         open={edit.conflict}
+        onOpenAutoFocus={conflictFocus.onOpenAutoFocus}
+        onCloseAutoFocus={conflictFocus.onCloseAutoFocus}
         onClose={edit.dismissConflict}
         title="Your dashboard changed in another window."
         footer={

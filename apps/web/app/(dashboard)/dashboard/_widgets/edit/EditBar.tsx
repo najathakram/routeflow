@@ -35,7 +35,7 @@ export function EditBar({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-2 text-sm font-semibold text-navy">Edit dashboard</span>
-        <Button size="sm" variant="secondary" onClick={onAdd}>
+        <Button size="sm" variant="secondary" onClick={onAdd} autoFocus>
           Add widget
         </Button>
         <Button
@@ -56,7 +56,13 @@ export function EditBar({
         <Button size="sm" variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
-        <Button size="sm" onClick={onDone} loading={saving} aria-busy={saving || undefined}>
+        <Button
+          id="edit-done"
+          size="sm"
+          onClick={onDone}
+          loading={saving}
+          aria-busy={saving || undefined}
+        >
           Done
         </Button>
       </div>

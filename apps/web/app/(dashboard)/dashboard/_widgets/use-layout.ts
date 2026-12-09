@@ -17,6 +17,7 @@ import type { DashboardGateCtx } from "./ctx";
 import { widgetDrawn, type PermsState } from "./registry";
 import {
   hideWidget,
+  isChanged,
   moveVisible,
   resetDraft,
   showWidget,
@@ -44,7 +45,14 @@ export function useLayoutEdit(args: {
   permsState: PermsState;
 }) {
   const { user, isDriver, gate, principal, permsState } = args;
-  const { toast, dismiss } = useToast();
+  const { toast: show, dismiss } = useToast();
+  // One toast at a time (the house pattern, as order-created-toast): a new one replaces the last, never stacks.
+  const lastToast = React.useRef<string | null>(null);
+  const toast = (data: Parameters<typeof show>[0]) => {
+    if (lastToast.current) dismiss(lastToast.current);
+    lastToast.current = show(data);
+    return lastToast.current;
+  };
   const role = user?.role ?? "OPERATOR";
   const canEdit =
     (role === "OPERATOR" || role === "TENANT_ADMIN") && !isDriver && !!user?.id && !!user?.tenantId;
@@ -191,7 +199,8 @@ export function useLayoutEdit(args: {
     draft,
     leaveDialog: leave.dialog,
     visible: draft ? visibleOf(draft, isDrawn) : drawn,
-    canReset: hasOwn && !draft?.reset,
+    // Reset does something when a row is saved, or when the draft already differs from the default.
+    canReset: !!draft && !draft.reset && (hasOwn || isChanged(draft, effectiveDefault)),
     changedBySupportAt: data?.user?.changedBySupportAt ?? null,
     saving: save.isPending,
     conflict,
@@ -214,7 +223,7 @@ export function useLayoutEdit(args: {
     ),
     add: (id: string) => apply((d) => showWidget(d, id)),
     reset: () => (
-      apply((d) => resetDraft(d, effectiveDefault)),
+      apply((d) => resetDraft(d, effectiveDefault, hasOwn)),
       withUndo("Dashboard reset to the default")
     ),
   };

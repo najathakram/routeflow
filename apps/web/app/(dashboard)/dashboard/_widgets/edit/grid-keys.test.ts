@@ -25,7 +25,7 @@ const press = (code: string, from: string) => {
       },
     } as never,
   );
-  return { out, preventDefault };
+  return { out: out || undefined, preventDefault };
 };
 /** The id whose centre the returned top-left puts the held card's centre on. */
 const target = (from: string, out: { x: number; y: number } | undefined) => {
