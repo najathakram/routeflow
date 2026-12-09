@@ -19,7 +19,7 @@ export const SHIPPING_WORD = /\b(ship|shipping|freight|delivery|fuel|handling)\b
 /** A tax line is OTHER here; a TAX kind arrives after PR-8. */
 export const TAX_WORD = /\b(sales tax|tax|vat|gst)\b/i;
 export const FEE_WORD = /\b(surcharge|fee|fees)\b/i;
-const DISCOUNT_WORD = /\b(discount|disc|credit|adjustment|adj|rebate|promo|allowance)\b/i;
+export const DISCOUNT_WORD = /\b(discount|disc|credit|adjustment|adj|rebate|promo|allowance)\b/i;
 
 /**
  * Line kind from what the file states (T3). It never invents a quantity and never rebuilds a

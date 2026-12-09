@@ -1,4 +1,5 @@
 import { itemSourceKey, normalizeItemName } from "./normalize-item-name";
+import { confirmedUnit } from "./item-unit";
 import { compareCodePoint, suggestNearNames } from "./near-names";
 import type { CatalogItemRow, ItemAliasRow, ItemMatchResult, ItemSuggestion } from "./types";
 
@@ -7,7 +8,17 @@ function result(
   sourceKey: string,
   extra: Partial<ItemMatchResult> = {},
 ): ItemMatchResult {
-  return { kind, sourceKey, productId: null, ignore: false, suggestions: [], ...extra };
+  return {
+    kind,
+    sourceKey,
+    productId: null,
+    ignore: false,
+    suggestions: [],
+    itemKind: null,
+    unitLabel: null,
+    unitKnown: false,
+    ...extra,
+  };
 }
 
 function asSuggestions(rows: CatalogItemRow[]): ItemSuggestion[] {
@@ -45,6 +56,8 @@ export function resolveItem(
     return result("ALIAS", sourceKey, {
       productId: alias.ignore ? null : alias.productId,
       ignore: alias.ignore,
+      itemKind: alias.kind ?? null,
+      ...confirmedUnit(alias.unitLabel),
     });
   }
 
