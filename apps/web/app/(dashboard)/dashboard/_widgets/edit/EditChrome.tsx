@@ -165,6 +165,10 @@ export function EditChrome({
       />
       <Modal
         open={edit.conflict}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          document.getElementById("edit-keep-mine")?.focus();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           // armed only while Done exists: with no Done (edit mode ended) there is nothing to wait for
@@ -177,7 +181,9 @@ export function EditChrome({
             <Button variant="secondary" onClick={edit.useOther}>
               Use the other one
             </Button>
-            <Button onClick={edit.keepMine}>Keep mine</Button>
+            <Button id="edit-keep-mine" onClick={edit.keepMine}>
+              Keep mine
+            </Button>
           </>
         }
       >

@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight, GripVertical, Minus } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import type { SurfacePrincipal } from "@routeflow/types";
 import { useReorderSensors } from "@/components/SortableLines";
-import { indexKeyboardCoordinates } from "./grid-keys";
+import { indexKeyboardCoordinates, isIntermediate } from "./grid-keys";
 import { useReducedMotion } from "@/lib/use-reduced-motion";
 import type { DashboardWidgetCtx } from "../ctx";
 import {
@@ -54,6 +54,7 @@ function Card({
         transition: reduced ? undefined : (s.transition ?? undefined),
       }}
       data-card-index={n - 1}
+      data-card-id={id}
       className={cn(
         "relative rounded-lg outline-dashed outline-1 outline-navy/25",
         bandOf(id) === "full" && "lg:col-span-2",
@@ -117,8 +118,39 @@ export function EditableGrid({
   onMove: (id: string, to: number) => void;
   onHide: (id: string, title: string) => void;
 }) {
-  const keys = React.useMemo(() => indexKeyboardCoordinates(ids), [ids]);
+  // The slot the last arrow key headed for: dnd-kit can report cards on the way first, and only this one is announced.
+  const intended = React.useRef<string | null>(null);
+  const [edgeSaid, setEdgeSaid] = React.useState("");
+  const keys = React.useMemo(
+    () =>
+      indexKeyboardCoordinates(ids, {
+        target: (id) => {
+          intended.current = id;
+          setEdgeSaid("");
+        },
+        edge: setEdgeSaid,
+      }),
+    [ids],
+  );
   const sensors = useReorderSensors(keys);
+  // Hide: focus goes to the next card's Hide, else the previous one's, else Add widget (never body).
+  const afterHide = React.useRef<string | null>(null);
+  const hideAndKeepFocus = (id: string, title: string) => {
+    const i = ids.indexOf(id);
+    afterHide.current = ids[i + 1] ?? ids[i - 1] ?? "";
+    onHide(id, title);
+  };
+  React.useEffect(() => {
+    const want = afterHide.current;
+    if (want === null) return;
+    afterHide.current = null;
+    const next = want
+      ? document.querySelector<HTMLElement>(`[data-card-id="${want}"] button[aria-label^="Hide "]`)
+      : Array.from(document.querySelectorAll<HTMLElement>("button")).find(
+          (b) => b.textContent?.trim() === "Add widget",
+        );
+    next?.focus();
+  }, [ids]);
   const pos = (id: unknown) => ({
     t: titleOf(String(id)),
     n: ids.indexOf(String(id)) + 1,
@@ -127,12 +159,15 @@ export function EditableGrid({
   const announcements: Announcements = {
     onDragStart: ({ active }) => {
       moved.current = false;
+      intended.current = null;
       return `Picked up ${pos(active.id).t}, position ${pos(active.id).n} of ${ids.length}`;
     },
     // dnd-kit reports the card's own slot once, the moment it is picked up: that is not a move and must not replace
     // "Picked up". After that, over-self (back at the start slot) is a real move and is announced.
     onDragOver: ({ active, over }) => {
       if (!over) return undefined;
+      if (isIntermediate(intended.current, String(over.id))) return undefined;
+      intended.current = null;
       if (over.id === active.id && !moved.current) {
         moved.current = true;
         return undefined;
@@ -158,7 +193,12 @@ export function EditableGrid({
       <SortableContext items={ids} strategy={rectSortingStrategy}>
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {ids.map((id, i) => (
-            <Card key={id} id={id} at={[i + 1, ids.length]} act={{ onMove, onHide }}>
+            <Card
+              key={id}
+              id={id}
+              at={[i + 1, ids.length]}
+              act={{ onMove, onHide: hideAndKeepFocus }}
+            >
               <DashboardWidgetSlot
                 id={id}
                 ctx={ctx}
@@ -169,6 +209,9 @@ export function EditableGrid({
           ))}
         </div>
       </SortableContext>
+      <div id="grid-edge-live" role="status" aria-live="assertive" className="sr-only">
+        {edgeSaid}
+      </div>
     </DndContext>
   );
 }

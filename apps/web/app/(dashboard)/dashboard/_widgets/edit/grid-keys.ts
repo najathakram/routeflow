@@ -7,8 +7,19 @@ import type { KeyboardCoordinateGetter } from "@dnd-kit/core";
  * with cards of different heights and widths it can skip a slot or stall (a tall card dropped on a short one lands below
  * the next card's top and Down finds nothing). The new top-left puts the held card's centre on the target's centre.
  */
+export interface KeyIntent {
+  /** The card the key is heading for (so a report for any other card on the way can be ignored). */
+  target: (id: string) => void;
+  /** An arrow pressed at an end of the list: "Already first" or "Already last". */
+  edge: (message: string) => void;
+}
+
+/** True for a drag-over report that is not the slot the last arrow key headed for (an in-between collision). */
+export const isIntermediate = (intended: string | null, overId: string) =>
+  intended !== null && intended !== overId;
+
 export const indexKeyboardCoordinates =
-  (ids: readonly string[]): KeyboardCoordinateGetter =>
+  (ids: readonly string[], intent?: KeyIntent): KeyboardCoordinateGetter =>
   (event, { context: { active, over, collisionRect, droppableRects } }) => {
     const step =
       event.code === "ArrowDown" || event.code === "ArrowRight"
@@ -22,7 +33,9 @@ export const indexKeyboardCoordinates =
     const at = ids.indexOf(String(over?.id ?? active.id));
     const next = ids[at + step];
     const rect = next === undefined ? undefined : droppableRects.get(next);
-    if (!rect) return undefined;
+    if (next === undefined) intent?.edge(step < 0 ? "Already first" : "Already last");
+    if (!rect || next === undefined) return undefined;
+    intent?.target(next);
     return {
       x: rect.left + rect.width / 2 - collisionRect.width / 2,
       y: rect.top + rect.height / 2 - collisionRect.height / 2,
