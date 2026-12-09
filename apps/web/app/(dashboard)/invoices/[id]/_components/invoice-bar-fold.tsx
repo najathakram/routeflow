@@ -36,11 +36,11 @@ export interface FoldContext {
  * own focus return would then pull focus back to "More actions" (off-screen panel, keyboard stranded). The choice sets a
  * flag at once; the menu's `onCloseAutoFocus` sees it, stands down, and the panel's own mount takes focus.
  */
-export function useAdjustFromMenu() {
+export function useAdjustFromMenu(panelOpen: boolean) {
   const chosen = React.useRef(false);
   return {
     onAdjustChosen: () => {
-      chosen.current = true;
+      chosen.current = !panelOpen; // chosen while open it CLOSES the panel: the menu returns focus as usual
     },
     onCloseAutoFocus: (e: Event) => {
       if (!chosen.current) return;

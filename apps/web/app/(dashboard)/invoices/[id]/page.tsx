@@ -1259,7 +1259,7 @@ export default function InvoiceDetailPage() {
     null,
   );
   const [showAdjustPanel, setShowAdjustPanel] = React.useState(false);
-  const adjustMenu = useAdjustFromMenu();
+  const adjustMenu = useAdjustFromMenu(showAdjustPanel);
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isReopenOpen, setIsReopenOpen] = React.useState(false);
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
