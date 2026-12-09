@@ -128,6 +128,7 @@ export function MarginHint({
   onSellAnyway,
   concealed,
   onToggleConcealed,
+  cueSize,
 }: {
   unitPrice: number;
   unitCost: number | null | undefined;
@@ -146,7 +147,10 @@ export function MarginHint({
    */
   concealed?: boolean;
   onToggleConcealed?: () => void;
+  /** "body" sets the Set to floor / Sell anyway cues in body text (text-sm); the default stays 10px. */
+  cueSize?: "body";
 }) {
+  const cue = cueSize === "body" ? "text-sm" : "text-[10px]";
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const costRef = React.useRef<HTMLButtonElement>(null);
 
@@ -212,7 +216,7 @@ export function MarginHint({
           <button
             type="button"
             onClick={() => onSetToFloor(floorPrice)}
-            className="rounded border border-danger/30 px-1.5 py-0.5 text-[10px] font-semibold text-danger transition-colors hover:bg-danger-bg"
+            className={`rounded border border-danger/30 px-1.5 py-0.5 ${cue} font-semibold text-danger transition-colors hover:bg-danger-bg`}
           >
             Set to floor ${floorPrice.toFixed(2)}
           </button>
@@ -220,7 +224,7 @@ export function MarginHint({
             <button
               type="button"
               onClick={onSellAnyway}
-              className="text-[10px] font-semibold text-navy/50 underline underline-offset-2 hover:text-navy"
+              className={`${cue} font-semibold text-navy/50 underline underline-offset-2 hover:text-navy`}
             >
               Sell anyway
             </button>
