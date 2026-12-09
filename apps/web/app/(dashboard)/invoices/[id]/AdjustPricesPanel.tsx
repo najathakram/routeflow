@@ -56,6 +56,15 @@ export function AdjustPricesPanel({
   const { toast } = useToast();
   const adjust = useAdjustInvoicePrices();
 
+  // W-1870 PR-8: the panel mounts at the foot of the invoice, below the fold. Bring it into view (house pattern:
+  // block "nearest") and put focus on the first price field, so the keyboard and a screen reader land inside it.
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const root = rootRef.current;
+    root?.scrollIntoView?.({ block: "nearest" });
+    root?.querySelector<HTMLInputElement>('input[type="number"]')?.focus({ preventScroll: true });
+  }, []);
+
   const items = invoice.items ?? [];
   const [prices, setPrices] = React.useState<Record<string, string>>(() =>
     Object.fromEntries(items.map((it) => [it.id, String(Number(it.unitPrice).toFixed(2))])),
@@ -117,7 +126,7 @@ export function AdjustPricesPanel({
   }
 
   return (
-    <Card title="Adjust prices">
+    <Card ref={rootRef} title="Adjust prices">
       <p className="mb-4 text-sm text-navy/70">
         Override unit prices on this invoice. Totals will be recalculated and an audit note
         appended.

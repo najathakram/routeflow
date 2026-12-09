@@ -8,6 +8,11 @@ import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: jest.fn() }),
+}));
+
 const invoice: any = {
   id: "inv-1",
   customer: { businessName: "Acme Foods" },

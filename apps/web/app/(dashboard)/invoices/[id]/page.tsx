@@ -1108,10 +1108,23 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  // W-1870 PR-8: opened by a handler, so there is no Radix trigger to return focus to; same capture/restore as LiftRuleDialog.
+  const returnFocusTo = React.useRef<HTMLElement | null>(null);
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
+      onOpenAutoFocus={() => {
+        returnFocusTo.current = document.activeElement as HTMLElement | null;
+      }}
+      onCloseAutoFocus={(e) => {
+        const el = returnFocusTo.current;
+        returnFocusTo.current = null;
+        if (el && el.isConnected && el !== document.body) {
+          e.preventDefault();
+          el.focus();
+        }
+      }}
       title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
       description={
         sendFailed
