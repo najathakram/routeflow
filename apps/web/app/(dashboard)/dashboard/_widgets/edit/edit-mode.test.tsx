@@ -764,13 +764,35 @@ describe("edit mode: second Beta 2 round", () => {
       first.focus();
       await press(first, "Space");
       await press(first, "ArrowUp");
-      expect(edge()).toBe("Already first");
+      expect(edge()).toMatch(/^Already first/);
       await press(first, "Escape");
       const last = handles()[handles().length - 1];
       last.focus();
       await press(last, "Space");
       await press(last, "ArrowDown");
-      expect(edge()).toBe("Already last");
+      expect(edge()).toMatch(/^Already last/);
+    });
+
+    it("a second arrow at the same edge is announced again (Left, Right, Up and Down all count)", async () => {
+      renderWithProviders(<DashboardPage />);
+      await openEditor();
+      await screen.findAllByRole("button", { name: /^Reorder / });
+      rectsMock();
+      const first = handles()[0];
+      first.focus();
+      await press(first, "Space");
+      await press(first, "ArrowLeft");
+      expect(edge()).toMatch(/^Already first/);
+      for (const code of ["ArrowUp", "ArrowLeft"]) {
+        const region = document.getElementById("grid-edge-live") as Element;
+        let changes = 0;
+        const seen = new MutationObserver(() => changes++);
+        seen.observe(region, { childList: true, characterData: true, subtree: true });
+        await press(first, code);
+        seen.disconnect();
+        expect(changes).toBeGreaterThan(0);
+        expect(edge()).toMatch(/^Already first/);
+      }
     });
 
     it("Hide moves focus to the next card's Hide, else the previous, else Add widget", async () => {

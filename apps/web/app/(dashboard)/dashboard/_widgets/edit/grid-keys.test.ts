@@ -94,6 +94,8 @@ describe("keyboard intent hooks", () => {
     expect(first.edge).toHaveBeenCalledWith("Already first");
     expect(first.target).not.toHaveBeenCalled();
     expect(run("ArrowDown", "f").edge).toHaveBeenCalledWith("Already last");
+    expect(run("ArrowLeft", "a").edge).toHaveBeenCalledWith("Already first");
+    expect(run("ArrowRight", "f").edge).toHaveBeenCalledWith("Already last");
   });
   it("only the slot the key headed for is announced", () => {
     expect(isIntermediate("c", "d")).toBe(true);
