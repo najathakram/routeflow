@@ -193,14 +193,20 @@
 - **Lesson:** **A pin that reads source text must handle every shape the repo writes (template expressions included), and its own spec must feed it the repo's real shapes. When a static pin goes red on a new file inside a train, change the source to a shape the pin reads (string concatenation, same classes); never edit the pin or its spec in the train.**
 - **Guard:** the by-hand train pre-check set runs the web static pins (`apps/web/app/*.static.test.ts`) before the long verify, so a red surfaces early. Cf. [[L-322]], [[L-323]].
 
-### L-353 · 2026-10-29 · testing · a spec with literal fixture dates, over code that reads the real clock, turns master red on a calendar date with no commit
-
-- **Symptom:** a train push went red on master's own billing spec (5 of 109 cases) although no commit had touched it; the train's members were suspected first.
-- **Root cause:** the code reads `new Date()` for a 72-hour floor while the spec billed a literal future date, so the case flipped once the wall clock passed the floor. Member passes were days old and nobody had run bare master that day.
-- **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
-- **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
-
 ## domain
+
+### L-072 · 2026-09-03 · domain · wave E `imp-10b`
+
+- **Symptom:** 4 hand-typed client mirrors of Prisma enums drifted from the schema (invented,
+  renamed, or omitted values); one hid a real action and broke a list filter.
+- **Root cause:** each mirror was an independently hand-typed string union — TS never compares
+  two such unions to each other, so the drift compiled clean and stayed invisible.
+- **Lesson:** **Never hand-declare a client mirror of a server (Prisma) enum — derive one
+  const-array union per enum from a shared package and pin it set-equal to `Object.values()` of
+  the real enum in a spec, never against a second hand-typed "expected" list.**
+- **Guard:** `apps/api/src/common/enum-parity.spec.ts` — a generic table (40 enums) against
+  `packages/types/api/enums.ts`, plus a regression layer pinning the drifted files and the
+  mobile jest stub that can't `require` the shared package directly.
 
 ### L-436 · 2026-12-04 · domain · an integrity check that flags a state keys on when the row was written against the state change; an undated row gets its own visible check (#5048, B1665)
 
