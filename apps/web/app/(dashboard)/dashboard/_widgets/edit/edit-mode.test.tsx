@@ -975,6 +975,10 @@ describe("edit mode: role defaults (W-1497 PR-D)", () => {
     for (const done of screen.queryAllByRole("button", { name: "Done" })) fireEvent.click(done);
     expect(rolePuts()).toHaveLength(0);
     expect(screen.getByText(/finish .*wider/i)).toBeTruthy();
+    // the editor's controls unmounted: focus moves to the kept message, never left on body
+    expect(document.activeElement).toBe(
+      screen.getByText(/finish .*wider/i).closest('[role="status"]'),
+    );
     const done = screen.getAllByRole("button", { name: "Done" })[0] as HTMLElement;
     expect(done.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(done.getAttribute("aria-describedby") ?? "none")).toBeTruthy();

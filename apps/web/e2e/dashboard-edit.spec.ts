@@ -138,8 +138,12 @@ test.describe("Dashboard edit mode", () => {
       await page.getByRole("button", { name: "Hide Low stock" }).click();
       await select.focus();
       await expect(select).toHaveAttribute("aria-disabled", "true");
-      // Playwright treats aria-disabled as not actionable, so force the change a real select would send
-      await select.selectOption("builtin:OPERATOR", { force: true });
+      // Playwright treats an aria-disabled select's options as not enabled (force does not help), so send the change a
+      // real select would send; on a clean draft the same event does switch the target
+      await select.evaluate((el: HTMLSelectElement) => {
+        el.value = "builtin:OPERATOR";
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
       let waited = 0;
       for (const ms of [50, 300, 1000]) {
         await page.waitForTimeout(ms - waited);

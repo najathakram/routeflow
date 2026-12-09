@@ -88,6 +88,14 @@ export function EditChrome({
   React.useEffect(() => {
     if (roleHeld && !edit.targetLocked && !edit.loadingTarget) void edit.pickTarget("me");
   }, [roleHeld, edit.targetLocked, edit.loadingTarget]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A kept draft's message replaces the editor's controls, which unmount: focus moves to it, never left on body.
+  const held = roleHeld && edit.targetLocked;
+  const heldRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!held) return;
+    heldRef.current?.focus();
+    heldRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [held]);
 
   const onPage = new Set(edit.draft?.widgets ?? []);
   const allowed = DASHBOARD_WIDGETS.map((w) => w.id as string).filter(edit.isDrawn);
@@ -181,8 +189,13 @@ export function EditChrome({
       ) : (
         area
       )}
-      {roleHeld && edit.targetLocked && (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-navy/70">
+      {held && (
+        <div
+          ref={heldRef}
+          role="status"
+          tabIndex={-1}
+          className="flex flex-wrap items-center gap-2 text-sm text-navy/70 outline-none"
+        >
           <span id="edit-held-reason">
             Your {targetLabel(edit.target)} default changes are kept. Finish them on a screen 1024
             px or wider.
