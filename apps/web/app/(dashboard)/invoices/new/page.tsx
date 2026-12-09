@@ -23,7 +23,12 @@ import { saleUndoAction } from "./sale-undo";
 import { lineRowGrid } from "./row-grid";
 import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
-import { focusSkipTargetNextFrame, useFocusNewLine } from "./use-focus-new-line";
+import {
+  focusAddLineNextFrame,
+  focusRowInputNextFrame,
+  focusSkipTargetNextFrame,
+  useFocusNewLine,
+} from "./use-focus-new-line";
 import { useCreateSale, type CreateSaleDto } from "@/lib/api/orders";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
@@ -128,7 +133,7 @@ import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
 import { CustomerSearch } from "./_components/CustomerSearch";
 import { ExistingOrderInvoiceFlow } from "./_components/ExistingOrderInvoiceFlow";
-import { NewSaleBarMore } from "./_components/NewSaleBarMore";
+import { NewSaleBarMore, newSaleBarActions } from "./_components/NewSaleBarMore";
 import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
@@ -952,7 +957,16 @@ export default function NewInvoicePage() {
   }
 
   function removeItem(key: string) {
+    // W-1870 PR-10: focus goes to the next line's product, else Add line item; never the body.
+    const next = items[items.findIndex((it) => it.key === key) + 1];
+    if (next) focusNewLine(next.key);
+    else focusAddLineNextFrame();
     setItems((prev) => prev.filter((it) => it.key !== key));
+  }
+
+  function pickCustomer(c: Customer | null) {
+    setCustomer(c);
+    if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
   }
 
   function addItem() {
@@ -1726,29 +1740,22 @@ export default function NewInvoicePage() {
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
   // Below md the secondary buttons fold into the More menu; each runs the handler of the button it mirrors.
-  const barActions = [
-    ...(isSale
-      ? []
-      : [
-          {
-            label: "Preview",
-            run: () => withResolvedItems((l) => handlePreview(l)),
-            disabled: previewLoading || createInvoice.isPending || priceBlocked,
-          },
-          {
-            label: "Download",
-            run: () => withResolvedItems((l) => handleDownload(l)),
-            disabled:
-              downloadLoading || createInvoice.isPending || updateInvoice.isPending || saveBlocked,
-          },
-          {
-            label: "Save as draft",
-            run: () => withResolvedItems((l) => handleSubmit(false, l)),
-            disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
-          },
-        ]),
-    { label: "Cancel", run: () => router.push("/invoices") },
-  ];
+  const barActions = newSaleBarActions(isSale, {
+    preview: {
+      run: () => withResolvedItems((l) => handlePreview(l)),
+      disabled: previewLoading || createInvoice.isPending || priceBlocked,
+    },
+    download: {
+      run: () => withResolvedItems((l) => handleDownload(l)),
+      disabled:
+        downloadLoading || createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    saveDraft: {
+      run: () => withResolvedItems((l) => handleSubmit(false, l)),
+      disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    cancel: { run: () => router.push("/invoices") },
+  });
 
   return (
     <div
@@ -1882,7 +1889,7 @@ export default function NewInvoicePage() {
           <div className="space-y-5 xl:col-span-3">
             {/* Customer */}
             <Card title="Customer *">
-              <CustomerSearch value={customer} onSelect={setCustomer} error={errors.customer} />
+              <CustomerSearch value={customer} onSelect={pickCustomer} error={errors.customer} />
             </Card>
 
             {/* Invoice details */}
@@ -2628,6 +2635,7 @@ export default function NewInvoicePage() {
                 <div className="mt-2 flex flex-wrap items-center gap-4">
                   <button
                     type="button"
+                    data-add-line
                     onClick={addItem}
                     className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
                   >

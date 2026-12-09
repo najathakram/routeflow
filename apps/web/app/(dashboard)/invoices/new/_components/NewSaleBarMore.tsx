@@ -27,3 +27,22 @@ export function NewSaleBarMore({ actions }: { actions: BarAction[] }) {
     </div>
   );
 }
+
+type Slot = Pick<BarAction, "run" | "disabled">;
+
+/** New sale offers only Cancel here; Other charge also folds Preview, Download and Save as draft. */
+export function newSaleBarActions(
+  isSale: boolean,
+  s: { preview: Slot; download: Slot; saveDraft: Slot; cancel: Slot },
+): BarAction[] {
+  return [
+    ...(isSale
+      ? []
+      : [
+          { label: "Preview", ...s.preview },
+          { label: "Download", ...s.download },
+          { label: "Save as draft", ...s.saveDraft },
+        ]),
+    { label: "Cancel", ...s.cancel },
+  ];
+}

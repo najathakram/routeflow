@@ -30,3 +30,18 @@ export function focusSkipTargetNextFrame(): void {
     document.querySelector<HTMLElement>("[data-skip-target]")?.focus();
   });
 }
+
+/** W-1870 PR-10: after the last line is removed, Add line item takes focus (never the body). */
+export function focusAddLineNextFrame(): void {
+  requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-add-line]")?.focus());
+}
+
+/** W-1870 PR-10: after the customer pick, the first line's product field takes focus once the pick's list has closed. */
+export function focusRowInputNextFrame(
+  rowRefs: React.RefObject<Map<string, HTMLDivElement>>,
+  key: string,
+): void {
+  requestAnimationFrame(() =>
+    rowRefs.current?.get(key)?.querySelector<HTMLElement>("input")?.focus(),
+  );
+}
