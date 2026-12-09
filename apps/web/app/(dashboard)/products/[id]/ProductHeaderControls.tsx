@@ -146,7 +146,8 @@ export function ProductHeaderControls({
         </Button>
       ))}
       {useMenu && (
-        <div>
+        // From sm up the menu holds only Delete, so a viewer who cannot delete gets it below sm only.
+        <div className={isStaff ? undefined : "sm:hidden"}>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button

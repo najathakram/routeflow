@@ -7,10 +7,14 @@ import { ProductStockCostCard } from "./ProductStockCostCard";
 import { SalesPeriodRow } from "./SalesPeriodRow";
 
 /** OB-10: Edit leads, Delete lives in the menu, the cards say plainly what they are. */
+let role = "OPERATOR";
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
-  useAuth: () => ({ user: { role: "OPERATOR" } }),
+  useAuth: () => ({ user: { role } }),
 }));
+beforeEach(() => {
+  role = "OPERATOR";
+});
 
 describe("F064: Edit is the one primary button", () => {
   it("renders the filled primary style and keeps the e2e title hook", () => {
@@ -22,12 +26,12 @@ describe("F064: Edit is the one primary button", () => {
 });
 
 describe("F062, F065: Delete moves into the menu; Deactivate explains itself", () => {
-  const setup = () =>
+  const setup = (hasTobaccoAddon = false) =>
     render(
       <ProductHeaderControls
         product={{ id: "p1", name: "Acme", isActive: true, parentProductId: null, kind: "SIMPLE" }}
         reactivateFlow={{ start: jest.fn(), askDeactivate: jest.fn(), isPending: false }}
-        hasTobaccoAddon={false}
+        hasTobaccoAddon={hasTobaccoAddon}
         isTobacco={false}
         tobaccoLoading={false}
         onToggleTobacco={jest.fn()}
@@ -43,6 +47,22 @@ describe("F062, F065: Delete moves into the menu; Deactivate explains itself", (
 
   it("the More actions menu is not limited to phones", () => {
     setup();
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    expect((trigger.parentElement as HTMLElement).className).not.toMatch(/sm:hidden/);
+  });
+
+  it.each(["SUPER_ADMIN", "DRIVER"])(
+    "%s on a tobacco tenant gets no More menu from sm up (it would open empty)",
+    (r) => {
+      role = r;
+      setup(true);
+      const trigger = screen.getByRole("button", { name: "More actions" });
+      expect((trigger.parentElement as HTMLElement).className).toMatch(/sm:hidden/);
+    },
+  );
+
+  it("staff keep the menu at every width", () => {
+    setup(true);
     const trigger = screen.getByRole("button", { name: "More actions" });
     expect((trigger.parentElement as HTMLElement).className).not.toMatch(/sm:hidden/);
   });

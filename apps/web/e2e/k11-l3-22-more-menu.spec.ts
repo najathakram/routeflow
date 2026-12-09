@@ -2,7 +2,7 @@
  * K11-22 (P05): the Details header's actions fold into one "More actions" menu below sm, at 1440 / 768 / 390.
  *   390: Edit and the three dots share one row (header <= 64 px); every action is reachable in <= 2 taps;
  *        Delete opens the confirm (never confirmed here).
- *   768 / 1440: the buttons are where they were; no More trigger.
+ *   768 / 1440: the buttons are where they were, except Delete, which lives in the More menu (OB-10 F062).
  *
  * LOCAL LANE ONLY (project `k11-l3`). READ-ONLY: the delete confirm is cancelled. Role: OPERATOR on the approved
  * test tenant; fixture E2E-FIX-UNITS (a standalone product, so Make variant of... is offered).
@@ -26,10 +26,18 @@ for (const vp of VIEWPORTS) {
       const edit = header.getByRole("button", { name: "Edit", exact: true });
 
       if (vp.width >= 640) {
-        await expect(more).toBeHidden();
-        for (const name of ["Make variant of…", "Deactivate", "Delete"]) {
+        // OB-10 F062, owner "Go, all 12 PRs" 2026-12-08: Delete is never a button; staff get the More menu
+        // at every width, with Delete inside it. The other actions stay buttons from sm up.
+        await expect(more).toBeVisible();
+        for (const name of ["Make variant of…", "Deactivate"]) {
           await expect(page.getByRole("button", { name })).toBeVisible();
         }
+        await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
+        await more.click();
+        await expect(
+          page.getByRole("menu").getByRole("menuitem", { name: "Delete" }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
         await shot(page, info, "k11-22-header-wide");
         return;
       }
