@@ -147,6 +147,23 @@ describe("saved invoice page (W-1870 PR-8, R-2853)", () => {
       window.matchMedia = original;
     });
 
+    it("choosing it while the panel is open closes it and returns focus to More actions", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const more = screen.getByRole("button", { name: /more actions/i });
+      await user.click(more);
+      await user.click(await screen.findByRole("menuitem", { name: /adjust prices/i }));
+      await screen.findByText("Override unit prices on this invoice.", { exact: false });
+      await user.click(more);
+      await user.click(await screen.findByRole("menuitem", { name: /adjust prices/i }));
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Override unit prices on this invoice.", { exact: false }),
+        ).toBeNull(),
+      );
+      await waitFor(() => expect(more).toHaveFocus());
+    });
+
     it("by keyboard (Enter on the item) also ends with focus on the first price field, in view", async () => {
       const user = userEvent.setup();
       renderPage();
