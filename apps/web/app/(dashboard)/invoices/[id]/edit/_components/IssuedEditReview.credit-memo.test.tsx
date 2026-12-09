@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { INVOICE_EDIT_REFUSAL_COPY } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
 
 /**
@@ -155,12 +156,14 @@ describe("W-1722 PR B: the credit memo button", () => {
     expect(why).not.toMatch(/3 boxes/);
   });
 
-  it("on success the router goes to the invoice page", async () => {
+  it("W-1722 landing: once the memo is made the router goes to the invoice and the toast names the memo and the credit reason", async () => {
     show(preview());
     const user = userEvent.setup();
     await openAndGive(user);
-    await user.click(await screen.findByRole("button", { name: "Done" }));
-    expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1");
+    // No Done click: the invoice refetch can unmount this form before the clerk reaches Done.
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
+    expect(await screen.findByText("Credit memo CN-1 made")).toBeTruthy();
+    expect(screen.getByText(INVOICE_EDIT_REFUSAL_COPY.CREDIT)).toBeTruthy();
   });
 
   it("an in_place preview shows no button", () => {

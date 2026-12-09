@@ -3,7 +3,8 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { InvoiceEditPreview } from "@routeflow/types";
-import { Button } from "@routeflow/ui/web";
+import { Button, useToast } from "@routeflow/ui/web";
+import { INVOICE_EDIT_REFUSAL_COPY } from "@/lib/invoice-edit-refusal-copy";
 import {
   CreditMemoForm,
   type MemoInvoice,
@@ -54,6 +55,7 @@ export function CreditMemoForDifference({
   onExcessRefused?: () => void;
 }) {
   const router = useRouter();
+  const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const own = React.useRef<MemoHold>({});
   const held = hold ?? own.current;
@@ -86,6 +88,14 @@ export function CreditMemoForDifference({
         onMemoCreated={(_id, number) => {
           held.made = { excess, number };
           redraw();
+          // The invoice refetch after the create can swap this screen for the page's refusal and unmount the form before
+          // Done, so the landing happens now: the saved invoice, the memo named, and why it can't be edited any more.
+          toast({
+            title: number ? `Credit memo ${number} made` : "Credit memo made",
+            description: INVOICE_EDIT_REFUSAL_COPY.CREDIT,
+            duration: 8000,
+          });
+          router.push(`/invoices/${invoice.id}`);
         }}
         customer={customer}
         invoice={invoice}

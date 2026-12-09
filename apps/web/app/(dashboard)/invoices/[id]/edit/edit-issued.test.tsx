@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
+import { INVOICE_EDIT_REFUSAL_COPY } from "@/lib/invoice-edit-refusal-copy";
 import EditInvoicePage from "./page";
 
 /** IF-2.13: the editor opens an issued invoice, shows the server's "What changes" before any write, and saves from it. */
@@ -91,6 +92,20 @@ describe("IF-2.13 editing an issued invoice", () => {
     renderWithProviders(<EditInvoicePage />);
     expect(screen.queryByText("Only draft invoices can be edited.")).toBeNull();
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
+  });
+
+  it("W-1722 landing: an invoice locked by credit says the credit reason, not 'Only draft invoices'", () => {
+    mockInvoice = invoice({ editAction: null, editBlocked: { reason: "CREDIT" } });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByText(INVOICE_EDIT_REFUSAL_COPY.CREDIT)).toBeInTheDocument();
+    expect(screen.queryByText("Only draft invoices can be edited.")).toBeNull();
+    expect(screen.getByRole("link", { name: /back to invoice/i })).toBeInTheDocument();
+  });
+
+  it("a non-draft invoice with no server reason keeps the plain draft-only line", () => {
+    mockInvoice = invoice({ editAction: null, editBlocked: null, issuedEditOn: false });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByText("Only draft invoices can be edited.")).toBeInTheDocument();
   });
 
   it("Review changes shows the preview's figures before anything is written", async () => {
