@@ -2591,7 +2591,6 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Unit price */}
-                    {/* W-1870: a full row below md, so the price aids (chips, floor cues) have room */}
                     <div className="max-md:col-span-4">
                       <span className={MOBILE_FIELD_LABEL}>Rate</span>
                       <MoneyInput
@@ -2603,7 +2602,6 @@ export default function NewInvoicePage() {
                         aria-label="Unit price"
                         className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
                       />
-                      {/* W-1870: after the input, so a struck price never pushes the Rate input off its row-mates */}
                       {item.isSpecialPrice &&
                         item.regularPrice !== undefined &&
                         !isAboveListLine({
