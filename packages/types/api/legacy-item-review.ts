@@ -22,6 +22,13 @@ export interface LegacyItemReviewRow {
   /** The unit a person confirmed; null reads UNIT_UNKNOWN_TEXT. */
   unitLabel: string | null;
   unitText: string;
+  /** The near names for a person to pick from (AMBIGUOUS and SUGGESTED rows); never a confirmed match. */
+  suggestions: { productId: string; name: string }[];
   /** Pre-fill from the price ratio, else the boxed default. A suggestion, never stored unconfirmed. */
   suggestedUnit: string | null;
+}
+
+/** GET legacy-import/review/items. An object, so paging can add `total` later without breaking a reader. */
+export interface LegacyItemReviewList {
+  items: LegacyItemReviewRow[];
 }

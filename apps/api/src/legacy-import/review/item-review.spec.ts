@@ -10,11 +10,13 @@ function harness(opts: {
   lines?: any[];
 }) {
   const writes: string[] = [];
+  const update = jest.fn(async (_a?: any) => ({}));
   const upsert = jest.fn(async (a: any) => ({ ...a.create }));
   const model = (name: string, reads: Record<string, any>) =>
     new Proxy(reads, {
       get: (t, k: string) => {
         if (k === "upsert" && name === "sourceItemAlias") return upsert;
+        if (k === "update" && name === "sourceItemAlias") return update;
         if (WRITES.includes(k)) return () => void writes.push(`${name}.${k}`);
         return t[k];
       },
@@ -28,11 +30,13 @@ function harness(opts: {
     }),
     sourceItemAlias: model("sourceItemAlias", { findMany: async () => opts.aliases ?? [] }),
   };
+  const tenantTransaction = jest.fn(async (fn: (tx: any) => unknown) => fn(t));
   const prisma = {
     getTenantId: () => ("tenant" in opts ? opts.tenant : "t-1"),
     forTenant: () => t,
+    tenantTransaction,
   };
-  return { svc: new ItemReviewService(prisma as any), upsert, writes };
+  return { svc: new ItemReviewService(prisma as any), upsert, update, tenantTransaction, writes };
 }
 
 const gum = {
@@ -59,7 +63,7 @@ describe("PR-12 item review service", () => {
         { sourceItemKey: "Acme Freight", unitPrice: null, qty: null },
       ],
     });
-    const rows = await svc.items();
+    const { items: rows } = await svc.items();
     const g = rows.find((r) => r.sourceItemKey === "Acme Gum")!;
     expect(g.lines).toBe(2);
     expect(g.match).toBe("EXACT");
@@ -84,7 +88,7 @@ describe("PR-12 item review service", () => {
       ],
       lines: [{ sourceItemKey: "Acme Gum", unitPrice: 2, qty: 1 }],
     });
-    const [row] = await svc.items();
+    const [row] = (await svc.items()).items;
     expect(row.match).toBe("ALIAS");
     expect(row.productId).toBe("p-other");
     expect(row.unitText).toBe("Piece");
@@ -104,6 +108,38 @@ describe("PR-12 item review service", () => {
       createdById: "u-1",
     });
     expect(writes).toEqual([]);
+  });
+
+  it("the alias write runs inside tenantTransaction (SA-1338)", async () => {
+    const { svc, tenantTransaction } = harness({});
+    await svc.setKind("u-1", { sourceItemKey: "Acme Freight", kind: "SHIPPING" });
+    expect(tenantTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("a first write that loses the race (P2002) is re-run as an update, not a 500", async () => {
+    const { svc, upsert, update } = harness({});
+    upsert.mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "P2002" }));
+    await expect(
+      svc.setKind("u-1", { sourceItemKey: "Acme Freight", kind: "SHIPPING" }),
+    ).resolves.toBeUndefined();
+    expect(update.mock.calls[0]).toEqual([expect.objectContaining({ data: { kind: "SHIPPING" } })]);
+  });
+
+  it("any other write error is not swallowed", async () => {
+    const { svc, upsert, update } = harness({});
+    upsert.mockRejectedValueOnce(new Error("boom"));
+    await expect(svc.setKind("u-1", { sourceItemKey: "A", kind: "TAX" })).rejects.toThrow("boom");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("a near-name item returns its suggestions for a person to pick from", async () => {
+    const { svc } = harness({
+      products: [{ ...gum, name: "Acme Gum Mint" }],
+      lines: [{ sourceItemKey: "Acme Gum Mints", unitPrice: 2, qty: 1 }],
+    });
+    const [row] = (await svc.items()).items;
+    expect(row.match).toBe("SUGGESTED");
+    expect(row.suggestions.map((x) => x.productId)).toEqual(["p-gum"]);
   });
 
   it("a match to a product another business owns is a 404 and writes nothing", async () => {

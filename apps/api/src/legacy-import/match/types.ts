@@ -1,4 +1,5 @@
 import type { LegacySalesLineKindValue } from "@routeflow/types/api/enums";
+import type { LegacyItemMatchKind } from "@routeflow/types/api/legacy-item-review";
 
 /** A catalog row passed IN by the caller; this module never reads a database. */
 export interface CatalogItemRow {
@@ -23,8 +24,7 @@ export interface ItemSuggestion {
   score: number;
 }
 
-export type ItemMatchKind =
-  "ALIAS" | "EXACT" | "NORMALISED" | "AMBIGUOUS" | "SUGGESTED" | "UNMATCHED";
+export type ItemMatchKind = LegacyItemMatchKind;
 
 export interface ItemMatchResult {
   kind: ItemMatchKind;

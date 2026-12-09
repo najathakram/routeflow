@@ -1,10 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from "@nestjs/common";
-import { UserRole } from "@prisma/client";
+import { LegacySalesLineKind, UserRole } from "@prisma/client";
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length } from "class-validator";
-import {
-  LEGACY_SALES_LINE_KIND_VALUES,
-  type LegacySalesLineKindValue,
-} from "@routeflow/types/api/enums";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { Roles } from "../../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard";
@@ -14,7 +10,7 @@ import { LegacyImportSwitchGuard } from "../stage/legacy-import-switch";
 import { ItemReviewService } from "./item-review.service";
 
 /** A note is not an item kind a person marks; every other kind is. */
-const MARKABLE_KINDS = LEGACY_SALES_LINE_KIND_VALUES.filter((k) => k !== "NOTE");
+const MARKABLE_KINDS = Object.values(LegacySalesLineKind).filter((k) => k !== "NOTE");
 
 class SourceItemDto {
   @IsString()
@@ -34,7 +30,7 @@ export class ConfirmItemMatchDto extends SourceItemDto {
 
 export class SetItemKindDto extends SourceItemDto {
   @IsIn(MARKABLE_KINDS)
-  kind!: LegacySalesLineKindValue;
+  kind!: LegacySalesLineKind;
 }
 
 export class SetItemUnitDto extends SourceItemDto {
@@ -56,19 +52,19 @@ export class ItemReviewController {
   }
 
   @Post("match")
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.NO_CONTENT)
   match(@Body() dto: ConfirmItemMatchDto, @CurrentUser() user: JwtPayload) {
     return this.review.confirmMatch(user.sub, dto);
   }
 
   @Post("kind")
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.NO_CONTENT)
   kind(@Body() dto: SetItemKindDto, @CurrentUser() user: JwtPayload) {
     return this.review.setKind(user.sub, dto);
   }
 
   @Post("unit")
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.NO_CONTENT)
   unit(@Body() dto: SetItemUnitDto, @CurrentUser() user: JwtPayload) {
     return this.review.setUnit(user.sub, dto);
   }
