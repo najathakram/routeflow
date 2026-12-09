@@ -47,7 +47,8 @@ import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./_components
 import { InventoryCards, STOCK_TEXT_CLASS, stockState } from "./_components/InventoryCards";
 import { StockTable, type StockItem, type VariantInfo } from "./_components/StockTable";
 import { InventoryPhoneActions } from "./_components/InventoryPhoneActions";
-import { stockKpis } from "./_components/stock-kpis";
+import { stockKpis, visibleStockRows } from "./_components/stock-kpis";
+import { StockFilterChips } from "./_components/StockFilterChips";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1065,6 +1066,7 @@ export default function InventoryPage() {
   const [showBulkCostModal, setShowBulkCostModal] = React.useState(false);
   const [showRecomputeModal, setShowRecomputeModal] = React.useState(false);
   const [missingCostOnly, setMissingCostOnly] = React.useState(false);
+  const [showInactive, setShowInactive] = React.useState(false);
   const [urlFilters, setUrlFilter] = useUrlFilters({ section: "" });
   const sectionFilter = urlFilters.section;
 
@@ -1138,6 +1140,7 @@ export default function InventoryPage() {
     (id: string) => {
       const target = (stockItems as StockItem[]).find((i) => i.id === id);
       if (target) {
+        if (!target.isActive) setShowInactive(true);
         if (missingCostOnly && target.averageCost != null) setMissingCostOnly(false);
         const hiddenBySection =
           sectionFilter === "any"
@@ -1219,7 +1222,10 @@ export default function InventoryPage() {
           )}
         >
           <div className="flex items-center justify-between">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+            <p
+              title="Stock value at cost: units on hand times average cost, inactive products included."
+              className="cursor-help text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70"
+            >
               Stock Value (cost)
             </p>
             {stockValueKnown && totalInventoryValue === 0 && (
@@ -1279,7 +1285,7 @@ export default function InventoryPage() {
           {outOfStockCount > kpis.total * 0.5 ? (
             <p className="text-xs text-navy/70">Stock may need updating after import</p>
           ) : (
-            <p className="text-xs text-navy/70">none on hand (or negative)</p>
+            <p className="text-xs text-navy/70">none on hand</p>
           )}
         </div>
       </div>
@@ -1297,7 +1303,7 @@ export default function InventoryPage() {
       )}
 
       <Tabs.Root value={activeTab} onValueChange={selectTab}>
-        <Tabs.List className="flex gap-1 overflow-x-auto border-b border-surface-border">
+        <Tabs.List className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-surface-border">
           {tabs.map((tab) =>
             tab.href ? (
               <Link
@@ -1375,7 +1381,7 @@ export default function InventoryPage() {
                   }
                 }}
                 placeholder="Search by name, SKU, or category…"
-                className="h-11 md:h-9 w-full rounded-lg border border-surface-border bg-white pl-9 pr-9 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                className="h-11 md:h-9 w-full rounded-lg border border-surface-border bg-white pl-9 pr-9 [&::-webkit-search-cancel-button]:appearance-none text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                 role="combobox"
                 aria-expanded={stockSuggestOpen && stockSuggestions.length > 0}
                 aria-autocomplete="list"
@@ -1508,12 +1514,23 @@ export default function InventoryPage() {
                 </div>
               )}
             </div>
+            <StockFilterChips
+              showInactive={showInactive}
+              onToggleInactive={() => setShowInactive((v) => !v)}
+              anyFilter={!!stockSearch || missingCostOnly || !!sectionFilter || showInactive}
+              onClear={() => {
+                setStockSearch("");
+                setMissingCostOnly(false);
+                setUrlFilter("section", "");
+                setShowInactive(false);
+              }}
+            />
             <p className="text-sm text-navy/70 whitespace-nowrap">
               {(() => {
-                const total = (stockItems as StockItem[]).length;
+                const total = visibleStockRows(stockItems as StockItem[], showInactive).length;
                 if (!stockSearch.trim()) return `${total} product${total === 1 ? "" : "s"}`;
                 const q = stockSearch.trim().toLowerCase();
-                const shown = (stockItems as StockItem[]).filter(
+                const shown = visibleStockRows(stockItems as StockItem[], showInactive).filter(
                   (i) =>
                     i.name.toLowerCase().includes(q) ||
                     (i.sku ?? "").toLowerCase().includes(q) ||
@@ -1595,6 +1612,7 @@ export default function InventoryPage() {
                 stockSearch={stockSearch}
                 missingCostOnly={missingCostOnly}
                 sectionFilter={sectionFilter}
+                showInactive={showInactive}
                 sectionNameById={sectionNameById}
                 setAdjustPreselectId={setAdjustPreselectId}
                 setShowAdjustModal={setShowAdjustModal}
