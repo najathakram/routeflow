@@ -512,8 +512,8 @@ export default function DispatchPage() {
 
   const routeName = run?.route?.name ?? "Dispatch";
   React.useEffect(() => {
-    setTitle(`Dispatch — ${routeName}`, { pageHasH1: !!run });
-  }, [setTitle, routeName, run]);
+    setTitle(`Dispatch — ${routeName}`, { pageHasH1: !runLoading && !packingLoading });
+  }, [setTitle, routeName, runLoading, packingLoading]);
 
   const isLoading = runLoading || packingLoading;
 
@@ -528,7 +528,7 @@ export default function DispatchPage() {
   if (!run) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Route run not found.</p>
+        <h1 className="text-base font-medium text-navy">Route run not found.</h1>
         <Button variant="secondary" href="/routes">
           Back to routes
         </Button>

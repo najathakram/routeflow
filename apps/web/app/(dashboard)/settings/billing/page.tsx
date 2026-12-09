@@ -371,8 +371,8 @@ export default function BillingSettingsPage() {
   const sub = useSubscription();
   const { setTitle } = usePageTitle();
   React.useEffect(() => {
-    setTitle("Plan & billing", { pageHasH1: !sub.isLoading && !sub.isError && !!sub.data });
-  }, [setTitle, sub.isLoading, sub.isError, sub.data]);
+    setTitle("Plan & billing", { pageHasH1: !sub.isLoading });
+  }, [setTitle, sub.isLoading]);
   const usage = useUsage();
   const plans = usePlans();
   // Cancel / End trial / Disable toast their own fixed failure copy for every error, so the global
@@ -515,9 +515,9 @@ export default function BillingSettingsPage() {
   if (sub.isError || !sub.data) {
     return (
       <div className="p-6">
-        <div className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 ring-1 ring-red-200">
+        <h1 className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 ring-1 ring-red-200">
           Could not load your billing details. Please retry.
-        </div>
+        </h1>
       </div>
     );
   }

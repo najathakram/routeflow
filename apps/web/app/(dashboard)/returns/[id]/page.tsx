@@ -406,8 +406,8 @@ export default function ReturnDetailPage() {
   const undoAccess = useUndoReturnAccess(ret?.kind === "STANDARD" ? "STANDARD" : "INLINE");
 
   React.useEffect(() => {
-    setTitle(ret?.returnNumber ?? "Return", { pageHasH1: !!ret && !isError });
-  }, [ret, isError, setTitle]);
+    setTitle(ret?.returnNumber ?? "Return", { pageHasH1: !isLoading });
+  }, [ret, isLoading, setTitle]);
 
   if (isLoading) {
     return (
@@ -420,7 +420,7 @@ export default function ReturnDetailPage() {
   if (isError || !ret) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Return not found.</p>
+        <h1 className="text-base font-medium text-navy">Return not found.</h1>
         <Button variant="secondary" href="/returns">
           Back to Returns
         </Button>

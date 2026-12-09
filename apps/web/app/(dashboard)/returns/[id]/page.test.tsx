@@ -51,6 +51,14 @@ const baseReturn = {
 } as unknown as Return;
 
 describe("ReturnDetailPage (#2406)", () => {
+  it("OB-13: a return that is not found shows its message as the one visible h1", () => {
+    mockReturn = undefined;
+    renderWithProviders(<ReturnDetailPage />);
+    const h1s = screen.getAllByRole("heading", { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]).toHaveTextContent("Return not found.");
+  });
+
   it("a STANDARD PENDING return still shows Approve/Reject", () => {
     mockReturn = { ...baseReturn, kind: "STANDARD", status: "PENDING" } as Return;
     renderWithProviders(<ReturnDetailPage />);
