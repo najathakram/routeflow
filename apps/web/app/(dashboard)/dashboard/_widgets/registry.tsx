@@ -47,6 +47,8 @@ export type WidgetBand = "full" | "half" | "main" | "side";
 export interface DashboardWidget {
   id: DashboardWidgetId;
   title: string;
+  /** One line for the Add widgets sheet. */
+  description: string;
   /**
    * `ready` is true once the tile is allowed and the person's groups are known: a widget that owns its read turns it on
    * only then (`enabled: drawn && allowed`; being mounted means drawn), so a denied or still-unknown tile sends nothing.
@@ -72,11 +74,16 @@ export interface DashboardWidget {
   minH?: string;
 }
 
+/** The widget's title (the id itself for one the table does not know). */
+export const widgetTitle = (id: string): string =>
+  DASHBOARD_WIDGETS.find((w) => w.id === id)?.title ?? id;
+
 /** Every dashboard widget, in the order the page renders them. */
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "stat-cards",
     title: "Key figures",
+    description: "Today's revenue, active orders and the other key figures",
     band: "full",
     component: StatCardsSlot,
     mayUse: (p) => tileMayUse(p, "stat-cards"),
@@ -84,6 +91,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "pipeline",
     title: "Order pipeline",
+    description: "Orders by status, from new to delivered",
     band: "full",
     component: OrderPipelineSlot,
     mayUse: (p) => tileMayUse(p, "pipeline"),
@@ -92,6 +100,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "ar-aging",
     title: "AR aging",
+    description: "What customers owe, by how late it is",
     band: "half",
     drawnFor: (g) => g.isOperator,
     component: ArAgingSlot,
@@ -104,6 +113,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "overdue-invoices",
     title: "Overdue invoices",
+    description: "Unpaid invoices past their due date",
     band: "half",
     drawnFor: (g) => g.isOperator,
     component: OverdueInvoicesSlot,
@@ -116,6 +126,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "urgent-orders",
     title: "Urgent orders",
+    description: "Orders that are due soon or late",
     band: "main",
     component: UrgentOrdersSlot,
     mayUse: (p) => tileMayUse(p, "urgent-orders"),
@@ -125,6 +136,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "route-runs",
     title: "Scheduled route runs",
+    description: "Route runs scheduled today",
     band: "main",
     component: RouteRunsSlot,
     mayUse: (p) => tileMayUse(p, "route-runs"),
@@ -134,6 +146,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "driver-status",
     title: "Driver status",
+    description: "Who is driving, and who is free",
     band: "side",
     component: DriverStatusSlot,
     mayUse: (p) => tileMayUse(p, "driver-status"),
@@ -143,6 +156,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "low-stock",
     title: "Low stock",
+    description: "Products running low",
     band: "side",
     drawnFor: (g) => g.isOperator,
     component: LowStockSlot,
@@ -155,6 +169,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "recent-orders",
     title: "Recent orders",
+    description: "The latest orders",
     band: "full",
     component: RecentOrdersSlot,
     // A CUSTOMER reads its own orders through the same list; the staff tile gate is for staff (A10).
@@ -198,6 +213,47 @@ export function widgetDrawn(
   return tileState(id, principal, permsState) !== "hide";
 }
 
+/**
+ * A slot held while the saved layout is still unknown: the widget's own loading render (its own skeleton and its own
+ * height), with every read off (`ready` false, every loading flag on), so nothing is fetched and nothing shifts when the
+ * real widget takes its place.
+ */
+export function ReservedWidgetSlot({ id, ctx }: { id: string; ctx: DashboardWidgetCtx }) {
+  const widget = DASHBOARD_WIDGETS.find((w) => w.id === id);
+  if (!widget) return null;
+  const waiting = {
+    ...ctx,
+    ordersLoading: true,
+    runsLoading: true,
+    driversLoading: true,
+    financeLoading: true,
+    overdueLoading: true,
+    lowStockLoading: true,
+    // no plan caps read yet: no shipping cards (they read), but a shipping account keeps their three slots
+    capsLoading: true,
+    reserveShipSlots: ctx.reserveShipSlots || ctx.shippingAccount,
+  };
+  const Component = widget.component;
+  return (
+    <div data-testid="widget-reserved" data-reserved={id} aria-busy="true">
+      <Component ctx={waiting} ready={false} />
+    </div>
+  );
+}
+
+/** The #5246 line: the operator's groups could not be read, so `what` is not drawn. Shared with the Add widgets sheet. */
+export function TileAccessFailed({ what }: { what: string }) {
+  return (
+    <p
+      role="status"
+      data-testid="tile-access-unknown"
+      className="rounded-lg border border-surface-border bg-white px-5 py-3.5 text-sm text-navy/70 shadow-card"
+    >
+      Couldn&apos;t load {what}: access check failed.
+    </p>
+  );
+}
+
 /** Renders one widget from the table. The page decides WHERE and WHEN (its role gates stay put). */
 export function DashboardWidgetSlot({
   id,
@@ -216,15 +272,7 @@ export function DashboardWidgetSlot({
   const state = tileState(id, principal, permsState);
   if (state === "hide") return null;
   if (state === "failed") {
-    return (
-      <p
-        role="status"
-        data-testid="tile-access-unknown"
-        className="rounded-lg border border-surface-border bg-white px-5 py-3.5 text-sm text-navy/70 shadow-card"
-      >
-        Couldn&apos;t load {widget.title}: access check failed.
-      </p>
-    );
+    return <TileAccessFailed what={widget.title} />;
   }
   const Component = widget.component;
   const wctx = state === "loading" ? { ...ctx, ...widget.loadingPatch } : ctx;

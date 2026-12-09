@@ -268,6 +268,19 @@ const config = defineConfig({
       },
     },
 
+    // ── Dashboard edit mode (W-1497 PR-C) ─────────────────────────────────────
+    // Hide a widget, Done, reload; Reset. Touches only the e2e operator's own layout.
+    {
+      name: "dashboard-edit",
+      testMatch: /dashboard-edit.spec.ts/,
+      // after dashboard-cls: both write the same operator's own layout, so they must not race
+      dependencies: ["setup", "dashboard-cls"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: path.join(AUTH_DIR, "operator.json"),
+      },
+    },
+
     // ── CSV export then and there ──────────────────────────────────────────────
     // Products export popover, per-card analytics CSVs, product insights export;
     // every endpoint mocked. Self-skips on builds predating each control.

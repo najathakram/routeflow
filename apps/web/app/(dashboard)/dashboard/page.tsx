@@ -22,7 +22,6 @@ import { isUnsetCapabilities, useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly, newOrderEntry } from "@/lib/counter-sale";
 import { NewOrderButton } from "../orders/_components/NewOrderButton";
-import { defaultLayoutFor, resolveLayoutDoc } from "@routeflow/types";
 import type { SurfacePrincipal } from "@routeflow/types";
 import { useLastKnownRoutesAccess } from "@/lib/last-known-routes-access";
 import { DRIVER_LANDING } from "@/lib/portal-routing";
@@ -37,7 +36,8 @@ import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import type { DashboardGateCtx, DashboardWidgetCtx } from "./_widgets/ctx";
 import { MODE_STORAGE_KEY, ModeSwitcher, type ViewMode } from "./_widgets/ModeSwitcher";
 import { tileState, widgetDrawn, type PermsState } from "./_widgets/registry";
-import { WidgetArea } from "./_widgets/WidgetArea";
+import { EditChrome } from "./_widgets/edit/EditChrome";
+import { useLayoutEdit } from "./_widgets/use-layout";
 import { useGreeting } from "./_widgets/greeting";
 import { useDashboardCtxData } from "./_widgets/use-dashboard-queries";
 
@@ -194,8 +194,8 @@ export default function DashboardPage() {
     routesAccess,
     reserveRoutesSlot,
   };
-  const layout = resolveLayoutDoc(null, defaultLayoutFor(`builtin:${user?.role ?? "OPERATOR"}`));
-  const drawn = layout.widgets.filter((id) => widgetDrawn(id, gate, principal, permsState));
+  const edit = useLayoutEdit({ user, isDriver, gate, principal, permsState });
+  const drawn = edit.drawn;
   const data = useDashboardCtxData({
     drawn: new Set(drawn),
     isOperator,
@@ -317,7 +317,7 @@ export default function DashboardPage() {
       )}
 
       {/* ── The widgets: stat cards, pipeline, finance, urgent, routes, drivers, low stock, recent orders ── */}
-      <WidgetArea ids={drawn} ctx={ctx} principal={principal} permsState={permsState} />
+      <EditChrome edit={edit} ctx={ctx} principal={principal} permsState={permsState} />
     </div>
   );
 }
