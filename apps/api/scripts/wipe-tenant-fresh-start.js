@@ -70,6 +70,7 @@ let execute;
 // name as it appears on the client (lowerCamel of the schema model name).
 const NUKE_MODELS = [
   // 1. Leaf children of orders / invoices / routes / vendor bills / etc.
+  "customerRefund", // SA-1552 PR0: RESTRICT FKs to Customer, Return, AdvancePayment, CreditNote, Invoice, Order, so it goes first
   "invoiceItem",
   "invoicePayment",
   "invoiceWriteOffEvent",

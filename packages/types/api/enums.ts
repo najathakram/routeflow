@@ -450,6 +450,19 @@ export const CHECK_RETURN_REASON_VALUES = [
 ] as const;
 export type CheckReturnReason = (typeof CHECK_RETURN_REASON_VALUES)[number];
 
+// SA-1552 PR0 (one refund model): what a CustomerRefund pays back, and its state. Pinned set-equal to the Prisma
+// `CustomerRefundSourceKind` and `CustomerRefundStatus` enums by `enum-parity.spec.ts`.
+export const CUSTOMER_REFUND_SOURCE_KIND_VALUES = ["RETURN", "ADVANCE", "CREDIT_NOTE"] as const;
+export type CustomerRefundSourceKind = (typeof CUSTOMER_REFUND_SOURCE_KIND_VALUES)[number];
+export const CUSTOMER_REFUND_STATUS_VALUES = [
+  "REQUESTED",
+  "PAID",
+  "REJECTED",
+  "CANCELLED",
+  "VOID",
+] as const;
+export type CustomerRefundStatus = (typeof CUSTOMER_REFUND_STATUS_VALUES)[number];
+
 // W-1469 H-4 (SA-1549 (b)): the surface a payment was recorded through (Prisma `PaymentRecordedVia`). Pinned set-equal
 // by `enum-parity.spec.ts`. A null on the row means "Not recorded" (written before the column existed).
 export const PAYMENT_RECORDED_VIA_VALUES = [

@@ -114,6 +114,9 @@ const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
   ["CHECK_RETURN_REASON_VALUES", "CheckReturnReason"],
   // W-1469 H-4 (SA-1549 (b)): PaymentRecordedVia is a brand-new Prisma enum — see the triage tripwire below.
   ["PAYMENT_RECORDED_VIA_VALUES", "PaymentRecordedVia"],
+  // SA-1552 PR0: two brand-new Prisma enums for CustomerRefund — see the triage tripwire below.
+  ["CUSTOMER_REFUND_SOURCE_KIND_VALUES", "CustomerRefundSourceKind"],
+  ["CUSTOMER_REFUND_STATUS_VALUES", "CustomerRefundStatus"],
   // Feature grants PR-1 (2026-09-16): FeatureOverrideEffect is a brand-new Prisma enum — see
   // the triage tripwire below.
   ["FEATURE_OVERRIDE_EFFECT_VALUES", "FeatureOverrideEffect"],
