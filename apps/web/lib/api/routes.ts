@@ -341,6 +341,9 @@ export function useCustomerRouteAssignments() {
 }
 
 // Route Runs
+/** The cache key of the list read below, shared with callers that reset it. */
+export const routeRunsKey = (params?: unknown) => ["route-runs", params] as const;
+
 export function useRouteRuns(
   params?: {
     status?: string;
@@ -353,7 +356,7 @@ export function useRouteRuns(
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
   return useQuery<PaginatedResponse<RouteRun>>({
-    queryKey: ["route-runs", params],
+    queryKey: routeRunsKey(params),
     queryFn: () => apiClient.get("/route-runs", { params }).then((r) => r.data),
     ...options,
   });

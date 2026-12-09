@@ -372,4 +372,30 @@ describe("OrderTemplatesService — pricing via the shared resolver, PATCH item 
     expect(prisma.orderTemplateItem.deleteMany).not.toHaveBeenCalled();
     expect(prisma.tenantTransaction).not.toHaveBeenCalled();
   });
+
+  it("W-1871: a sticky price remembered at pack 6 does not price a pack-12 standing order (tier, STANDARD)", async () => {
+    prisma.customer.findUnique.mockResolvedValue({ id: "c1", pricingTier: 1 });
+    ordersService.getCustomerPriceHistory.mockResolvedValue({
+      p1: { lastPrice: 30, stickyPrice: 30, listPriceAtTime: 24, lastUnitsPerBox: 6 },
+    });
+    prisma.product.findMany.mockResolvedValue([
+      { id: "p1", pricePerUnit: 24, unitsPerBox: 12, category: null, trackedCategoryId: null },
+    ]);
+    setTemplate([{ productId: "p1", qty: 1, notes: null }]);
+    await service.generateOrder("t1");
+    expect(createdLine()).toMatchObject({ unitPrice: 24, priceType: "STANDARD" });
+  });
+
+  it("W-1871 same-pack pin: remembered at the SAME pack 12 still books the sticky $30 MANUAL", async () => {
+    prisma.customer.findUnique.mockResolvedValue({ id: "c1", pricingTier: 1 });
+    ordersService.getCustomerPriceHistory.mockResolvedValue({
+      p1: { lastPrice: 30, stickyPrice: 30, listPriceAtTime: 24, lastUnitsPerBox: 12 },
+    });
+    prisma.product.findMany.mockResolvedValue([
+      { id: "p1", pricePerUnit: 24, unitsPerBox: 12, category: null, trackedCategoryId: null },
+    ]);
+    setTemplate([{ productId: "p1", qty: 1, notes: null }]);
+    await service.generateOrder("t1");
+    expect(createdLine()).toMatchObject({ unitPrice: 30, priceType: "MANUAL" });
+  });
 });

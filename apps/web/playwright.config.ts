@@ -268,6 +268,19 @@ const config = defineConfig({
       },
     },
 
+    // ── Dashboard edit mode (W-1497 PR-C) ─────────────────────────────────────
+    // Hide a widget, Done, reload; Reset. Touches only the e2e operator's own layout.
+    {
+      name: "dashboard-edit",
+      testMatch: /dashboard-edit.spec.ts/,
+      // after dashboard-cls: both write the same operator's own layout, so they must not race
+      dependencies: ["setup", "dashboard-cls"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: path.join(AUTH_DIR, "operator.json"),
+      },
+    },
+
     // ── CSV export then and there ──────────────────────────────────────────────
     // Products export popover, per-card analytics CSVs, product insights export;
     // every endpoint mocked. Self-skips on builds predating each control.
@@ -1115,12 +1128,32 @@ const config = defineConfig({
       },
     },
 
+    // W-1870: a saved invoice answers the keyboard (spec 79). WITHOUT THIS ENTRY THE SPEC NEVER RUNS.
+    {
+      name: "saved-invoice-keyboard",
+      testMatch: /79-saved-invoice-keyboard-w1870\.spec\.ts/,
+      dependencies: ["setup"],
+      use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
+    },
+
     // Customers list UX (spec 65). Operator auth, same shape as "orders" et al.
     // WITHOUT THIS ENTRY THE SPEC NEVER RUNS — see 08-create-order-escape's
     // header for the precedent.
     {
       name: "customers-list-ux",
       testMatch: /65-customers-list-ux\.spec\.ts/,
+      dependencies: ["setup"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: path.join(AUTH_DIR, "operator.json"),
+      },
+    },
+
+    // OB-13: every sidebar route has exactly one h1 and shows its title once. Operator auth,
+    // read-only. WITHOUT THIS ENTRY THE SPEC NEVER RUNS.
+    {
+      name: "one-page-title",
+      testMatch: /one-page-title\.spec\.ts/,
       dependencies: ["setup"],
       use: {
         ...devices["Desktop Chrome"],

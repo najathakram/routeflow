@@ -345,6 +345,9 @@ interface PaginatedResponse<T> {
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
 
+/** The cache key of the list read below, shared with callers that reset it. */
+export const invoicesKey = (params?: unknown) => ["invoices", params] as const;
+
 export function useInvoices(
   params?: {
     customerId?: string;
@@ -382,7 +385,7 @@ export function useInvoices(
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
   return useQuery<PaginatedResponse<Invoice>>({
-    queryKey: ["invoices", params],
+    queryKey: invoicesKey(params),
     queryFn: () => apiClient.get("/invoices", { params }).then((r) => r.data),
     ...options,
   });
@@ -1124,9 +1127,11 @@ export function useRunRecurringInvoice() {
   });
 }
 
-export function useRevertInvoiceToDraft() {
+/** `localErrorToast`: the new-sale Undo words its own refusal (with an Open invoice action), so the app-wide toast stays off. */
+export function useRevertInvoiceToDraft(options?: { localErrorToast?: boolean }) {
   const qc = useQueryClient();
   return useMutation<any, Error, string>({
+    meta: options?.localErrorToast ? { localErrorToast: true } : undefined,
     mutationFn: (id) => apiClient.post(`/invoices/${id}/revert-to-draft`).then((r) => r.data),
     onSuccess: (_, id) => {
       invalidateInvoiceMoney(qc, id);

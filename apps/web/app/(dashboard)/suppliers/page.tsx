@@ -19,11 +19,15 @@ import {
   LayoutList,
   DollarSign,
 } from "lucide-react";
-import { PageHeader, Badge, Button, cn } from "@routeflow/ui/web";
+import { PageHeader, Badge, Button, Avatar, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useToast } from "@routeflow/ui/web";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CopyButton } from "@/components/CopyButton";
+import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
+import { formatMoney } from "@/lib/format";
 import {
   useSuppliers,
   useCreateSupplier,
@@ -37,7 +41,73 @@ import {
 
 function fmt(n?: number) {
   if (n == null || n === 0) return null;
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return formatMoney(n);
+}
+
+// F141 F142: the initials circle and a name that truncates with the full name on hover; the card and the row share it.
+function SupplierNameCell({
+  name,
+  contactName,
+  layout,
+}: {
+  name: string;
+  contactName?: string | null;
+  layout: "card" | "row";
+}) {
+  const card = layout === "card";
+  return (
+    <div className={card ? "flex items-start gap-2 min-w-0" : "flex items-center gap-2.5"}>
+      <Avatar name={name} size="sm" className={card ? "mt-0.5" : undefined} />
+      <div className={card ? "min-w-0" : "min-w-0 max-w-[16rem]"}>
+        <p
+          className={
+            card
+              ? "truncate font-semibold text-navy leading-snug"
+              : "truncate font-medium text-navy text-sm"
+          }
+          title={name}
+        >
+          {name}
+        </p>
+        {contactName && <p className="text-xs text-navy/70">{contactName}</p>}
+      </div>
+    </div>
+  );
+}
+
+// F143 F144: an Active badge on every row is noise; only Inactive shows, and says what it means.
+function InactiveBadge() {
+  return (
+    <span title="Deactivated. You can reactivate it on its page.">
+      <Badge variant="neutral" label="Inactive" />
+    </span>
+  );
+}
+
+// F128 F129 F148: phone and email are tap-to-call / tap-to-mail links; a long email truncates
+// (full text on hover) and a copy icon shows on hover.
+function ContactLink({
+  kind,
+  value,
+  icon: Icon,
+}: {
+  kind: "tel" | "mailto";
+  value: string;
+  icon: typeof Phone;
+}) {
+  return (
+    <div className="group/contact flex min-w-0 max-w-[16rem] items-center gap-1.5 text-xs text-navy">
+      <Icon className="h-4 w-4 shrink-0 text-navy/60" />
+      <a href={`${kind}:${value}`} title={value} className="truncate hover:underline">
+        {value}
+      </a>
+      <CopyButton
+        value={value}
+        label={`Copy ${kind === "tel" ? "phone number" : "email"}`}
+        className="shrink-0 rounded p-0.5 text-navy/60 opacity-0 hover:text-navy focus:opacity-100 group-hover/contact:opacity-100 [&>span]:sr-only"
+      />
+    </div>
+  );
 }
 
 // Same VALID_TERMS list as the API DTO (create-supplier.dto.ts) and the
@@ -343,7 +413,11 @@ function SupplierCard({
         "cursor-pointer",
         selected && "ring-2 ring-brand-500 border-brand-500",
       )}
-      onClick={selectMode ? onSelect : onView}
+      onClick={(e) => {
+        // F140: a click on any button, link or menu item inside the card acts in place; only the card body opens it
+        if ((e.target as HTMLElement).closest("button,a,[role=menuitem]")) return;
+        (selectMode ? onSelect : onView)?.();
+      }}
     >
       {/* Checkbox — only in selection mode */}
       {selectMode && (
@@ -365,20 +439,9 @@ function SupplierCard({
 
       {/* Header row */}
       <div className={cn("flex items-start justify-between gap-2", selectMode && "pl-6")}>
-        <div className="flex items-start gap-2 min-w-0">
-          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50">
-            <Building2 className="h-4 w-4 text-brand-500" />
-          </div>
-          <div className="min-w-0">
-            <p className="font-semibold text-navy leading-snug">{supplier.name}</p>
-            {supplier.contactName && <p className="text-xs text-navy/70">{supplier.contactName}</p>}
-          </div>
-        </div>
+        <SupplierNameCell name={supplier.name} contactName={supplier.contactName} layout="card" />
         <div className="flex shrink-0 items-center gap-1">
-          <Badge
-            variant={supplier.isActive ? "success" : "neutral"}
-            label={supplier.isActive ? "Active" : "Inactive"}
-          />
+          {!supplier.isActive && <InactiveBadge />}
           <button
             onClick={onEdit}
             className="rounded p-1 text-navy/30 hover:bg-surface-raised hover:text-navy transition-colors"
@@ -409,17 +472,9 @@ function SupplierCard({
       {/* Contact details */}
       <div className="space-y-1">
         {(supplier.phone || supplier.mobile) && (
-          <div className="flex items-center gap-1.5 text-xs text-navy">
-            <Phone className="h-3.5 w-3.5 shrink-0 text-navy/30" />
-            {supplier.phone || supplier.mobile}
-          </div>
+          <ContactLink kind="tel" value={(supplier.phone || supplier.mobile)!} icon={Phone} />
         )}
-        {supplier.email && (
-          <div className="flex items-center gap-1.5 text-xs text-navy">
-            <Mail className="h-3.5 w-3.5 shrink-0 text-navy/30" />
-            {supplier.email}
-          </div>
-        )}
+        {supplier.email && <ContactLink kind="mailto" value={supplier.email} icon={Mail} />}
         {supplier.website && (
           <div className="flex items-center gap-1.5 text-xs text-navy">
             <Globe className="h-3.5 w-3.5 shrink-0 text-navy/30" />
@@ -581,34 +636,18 @@ function SupplierRow({
 
       {/* Name + contact */}
       <td className="px-4 py-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-50">
-            <Building2 className="h-3.5 w-3.5 text-brand-500" />
-          </div>
-          <div>
-            <p className="font-medium text-navy text-sm">{supplier.name}</p>
-            {supplier.contactName && <p className="text-xs text-navy/70">{supplier.contactName}</p>}
-          </div>
-        </div>
+        <SupplierNameCell name={supplier.name} contactName={supplier.contactName} layout="row" />
       </td>
 
       {/* Phone / email */}
       <td className="px-4 py-3">
         <div className="space-y-0.5">
           {(supplier.phone || supplier.mobile) && (
-            <div className="flex items-center gap-1 text-xs text-navy/70">
-              <Phone className="h-3 w-3 shrink-0 text-navy/30" />
-              {supplier.phone || supplier.mobile}
-            </div>
+            <ContactLink kind="tel" value={(supplier.phone || supplier.mobile)!} icon={Phone} />
           )}
-          {supplier.email && (
-            <div className="flex items-center gap-1 text-xs text-navy/70">
-              <Mail className="h-3 w-3 shrink-0 text-navy/30" />
-              {supplier.email}
-            </div>
-          )}
+          {supplier.email && <ContactLink kind="mailto" value={supplier.email} icon={Mail} />}
           {!supplier.phone && !supplier.mobile && !supplier.email && (
-            <span className="text-xs text-navy/30">—</span>
+            <span className="text-xs text-navy/60">—</span>
           )}
         </div>
       </td>
@@ -618,7 +657,7 @@ function SupplierRow({
         {supplier.city || supplier.state ? (
           [supplier.city, supplier.state].filter(Boolean).join(", ")
         ) : (
-          <span className="text-navy/30">—</span>
+          <span className="text-navy/60">—</span>
         )}
       </td>
 
@@ -627,7 +666,7 @@ function SupplierRow({
         {supplier.leadTimeDays != null ? (
           `${supplier.leadTimeDays}d`
         ) : (
-          <span className="text-navy/30">—</span>
+          <span className="text-navy/60">—</span>
         )}
       </td>
 
@@ -643,17 +682,12 @@ function SupplierRow({
             )}
           </div>
         ) : (
-          <span className="text-xs text-navy/30">—</span>
+          <span className="text-xs text-navy/60">{formatMoney(0)}</span>
         )}
       </td>
 
       {/* Status */}
-      <td className="px-4 py-3">
-        <Badge
-          variant={supplier.isActive ? "success" : "neutral"}
-          label={supplier.isActive ? "Active" : "Inactive"}
-        />
-      </td>
+      <td className="px-4 py-3">{!supplier.isActive && <InactiveBadge />}</td>
 
       {/* Actions */}
       <td className="px-4 py-3">
@@ -716,6 +750,7 @@ export default function SuppliersPage() {
   const [selectMode, setSelectMode] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = React.useState(false);
+  const [confirmBulk, setConfirmBulk] = React.useState(false);
 
   const createSupplier = useCreateSupplier();
   const updateSupplier = useUpdateSupplier();
@@ -738,14 +773,24 @@ export default function SuppliersPage() {
     if (isDeleting) return;
     setIsDeleting(true);
     try {
-      await Promise.all(Array.from(selected).map((id) => deleteSupplier.mutateAsync(id)));
-      toast({
-        title: `${selected.size} supplier${selected.size !== 1 ? "s" : ""} deleted`,
-        variant: "success",
-      });
-      exitSelectMode();
-    } catch {
-      toast({ title: "Failed to delete some suppliers", variant: "error" });
+      const ids = Array.from(selected);
+      const results = await Promise.allSettled(ids.map((id) => deleteSupplier.mutateAsync(id)));
+      const failed = ids.filter((_, i) => results[i].status === "rejected");
+      if (failed.length === 0) {
+        toast({
+          title: `${ids.length} supplier${ids.length !== 1 ? "s" : ""} deleted`,
+          variant: "success",
+        });
+        exitSelectMode();
+      } else {
+        const names = failed.map((id) => suppliers.find((s) => s.id === id)?.name ?? id).join(", ");
+        toast({
+          title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
+          description: `${failed.length} couldn't be deleted: ${names}`,
+          variant: "error",
+        });
+        setSelected(new Set(failed)); // a retry confirms the right count
+      }
     } finally {
       setIsDeleting(false);
     }
@@ -887,6 +932,20 @@ export default function SuppliersPage() {
         />
       )}
 
+      {/* F150: bulk delete is permanent, so it asks first */}
+      <ConfirmDialog
+        open={confirmBulk}
+        onClose={() => setConfirmBulk(false)}
+        onConfirm={() => {
+          setConfirmBulk(false);
+          void handleBulkDelete();
+        }}
+        title={`Delete ${selected.size} supplier${selected.size !== 1 ? "s" : ""}?`}
+        description="This permanently deletes them. A supplier with bills or purchase orders cannot be deleted."
+        confirmLabel={`Delete ${selected.size}`}
+        variant="danger"
+      />
+
       {/* Selection action bar */}
       {selectMode && selected.size > 0 && (
         <div className="flex items-center justify-between rounded-lg border border-danger/30 bg-danger-bg px-4 py-3">
@@ -904,7 +963,7 @@ export default function SuppliersPage() {
               variant="danger"
               leftIcon={<Trash2 className="h-4 w-4" />}
               loading={isDeleting}
-              onClick={handleBulkDelete}
+              onClick={() => setConfirmBulk(true)}
             >
               Delete {selected.size}
             </Button>
@@ -946,13 +1005,13 @@ export default function SuppliersPage() {
         </div>
 
         {/* Status filter */}
-        <div className="flex rounded-lg border border-surface-border bg-white p-1">
+        <div className="flex h-10 items-center rounded-lg border border-surface-border bg-white p-1">
           {(["all", "active", "inactive"] as const).map((f) => (
             <button
               key={f}
               onClick={() => setActiveFilter(f)}
               className={cn(
-                "rounded px-3 py-1.5 text-xs font-medium capitalize transition-colors",
+                "h-full rounded px-3 text-xs font-medium capitalize transition-colors",
                 activeFilter === f ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
               )}
             >
@@ -961,8 +1020,16 @@ export default function SuppliersPage() {
           ))}
         </div>
 
+        <ClearFiltersButton
+          active={Boolean(search) || activeFilter !== "all"}
+          onClear={() => {
+            setSearch("");
+            setActiveFilter("all");
+          }}
+        />
+
         {/* View toggle */}
-        <div className="ml-auto flex rounded-lg border border-surface-border bg-white p-1">
+        <div className="ml-auto flex h-10 items-center rounded-lg border border-surface-border bg-white p-1">
           <button
             onClick={() => setViewMode("list")}
             className={cn(
@@ -1027,17 +1094,7 @@ export default function SuppliersPage() {
               ? "No suppliers match your filters."
               : "No suppliers yet. Add your first supplier to get started."}
           </p>
-          {search || activeFilter !== "all" ? (
-            <button
-              onClick={() => {
-                setSearch("");
-                setActiveFilter("all");
-              }}
-              className="mt-2 text-sm text-brand-500 hover:underline"
-            >
-              Clear filters
-            </button>
-          ) : (
+          {search || activeFilter !== "all" ? null : (
             <button
               onClick={() => setShowModal(true)}
               className="mt-2 text-sm text-brand-500 hover:underline"
@@ -1064,10 +1121,10 @@ export default function SuppliersPage() {
                     Location
                   </th>
                   <th className="px-4 py-2.5 text-center text-xs font-semibold text-navy/70 uppercase tracking-wide">
-                    Lead
+                    Lead time
                   </th>
                   <th className="px-4 py-2.5 text-right text-xs font-semibold text-navy/70 uppercase tracking-wide">
-                    Outstanding
+                    Outstanding balance
                   </th>
                   <th className="px-4 py-2.5 text-left text-xs font-semibold text-navy/70 uppercase tracking-wide">
                     Status

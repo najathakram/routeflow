@@ -158,6 +158,7 @@ export const ROW_LOCK_ORDER = [
   "Order",
   "Invoice",
   "CreditNote",
+  "VendorBill",
   "PurchaseOrder",
 ] as const;
 export type RowLockTable = (typeof ROW_LOCK_ORDER)[number];

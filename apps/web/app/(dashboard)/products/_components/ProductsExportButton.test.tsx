@@ -48,16 +48,17 @@ describe("ProductsExportButton", () => {
   it.each(["OPERATOR", "TENANT_ADMIN"])("is shown for %s with the count in the label", (role) => {
     mockRole = role;
     renderBtn(42);
-    expect(screen.getByTestId("products-export-button")).toHaveTextContent(
-      "Export CSV (42 products)",
-    );
+    expect(screen.getByTestId("products-export-button")).toHaveTextContent("Export filtered (42)");
   });
 
-  it("uses the singular for one product", () => {
-    renderBtn(1);
-    expect(screen.getByTestId("products-export-button")).toHaveTextContent(
-      "Export CSV (1 product)",
-    );
+  // OB-9 F048/F050: "Export (N)" by default, "Export filtered (N)" with a filter; N is the rows exported.
+  it("says Export filtered with a filter on, and Export without one", () => {
+    const { unmount } = render(<ProductsExportButton total={3} filters={{ isActive: true }} />);
+    expect(screen.getByTestId("products-export-button")).toHaveTextContent("Export (3)");
+    expect(screen.getByTestId("products-export-button")).not.toHaveTextContent("filtered");
+    unmount();
+    render(<ProductsExportButton total={3} filters={{ isActive: true, search: "cola" }} />);
+    expect(screen.getByTestId("products-export-button")).toHaveTextContent("Export filtered (3)");
   });
 
   it("opens a popover defaulting to the last 30 days, presets change the range", () => {

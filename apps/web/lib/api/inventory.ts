@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
@@ -494,9 +495,12 @@ export interface UpdatePurchaseOrderInput {
   reapplyInventory?: boolean;
 }
 
-export function useUpdatePurchaseOrder() {
+/** `options.localErrorToast`: the editor renders every refusal itself (e.g. the bill-lock sentence), so the
+ *  app-wide generic toast stays quiet. */
+export function useUpdatePurchaseOrder(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
   return useMutation({
+    meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: ({ id, ...data }: UpdatePurchaseOrderInput & { id: string }) =>
       apiClient.patch(`/inventory/purchase-orders/${id}`, data).then((r) => r.data),
     onSuccess: () => {

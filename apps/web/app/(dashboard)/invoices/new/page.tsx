@@ -1,20 +1,12 @@
 "use client";
 
 import * as React from "react";
+import { useShellInsets } from "@/lib/use-shell-left";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
-import {
-  ArrowLeft,
-  Plus,
-  Pencil,
-  Trash2,
-  Search,
-  Loader2,
-  Eye,
-  Download,
-  Check,
-} from "lucide-react";
-import { Button, Card, Input, useToast, cn, badgeStatusLabel } from "@routeflow/ui/web";
+import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download, Check } from "lucide-react";
+import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
@@ -23,14 +15,22 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useCreateInvoice,
   useUpdateInvoice,
-  useCreateInvoiceFromOrder,
   useInvoiceSettings,
+  useRevertInvoiceToDraft,
   type CreateInvoiceItem,
 } from "@/lib/api/invoices";
-import { useCreateSale, useUninvoicedOrders, type CreateSaleDto } from "@/lib/api/orders";
+import { saleUndoAction } from "./sale-undo";
+import { lineRowGrid } from "./row-grid";
+import { useQtySignNote } from "./qty-sign-note";
+import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
+import {
+  focusAddLineNextFrame,
+  focusRowInputNextFrame,
+  focusSkipTargetNextFrame,
+  useFocusNewLine,
+} from "./use-focus-new-line";
+import { useCreateSale, type CreateSaleDto } from "@/lib/api/orders";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { SplitInvoiceModal } from "../../orders/_components/SplitInvoiceModal";
-import { toSplitInvoiceLine, type SplitInvoiceLine } from "@/lib/split-invoice-line";
 import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
@@ -45,7 +45,6 @@ import {
   saleLineMovedOffSpecial,
   saleLineNeedsReason,
   saleLinePricing,
-  type SaleLinePricing,
 } from "@/lib/sale-line-pricing";
 import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
@@ -77,11 +76,9 @@ import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import {
   computeInvoiceLineTotal,
-  computeInvoiceTotals,
   type InvoiceTotalsLine,
   customerLinePrice,
   customerTierFor,
-  isAboveListLine,
   normalizeBoxesPieces,
   perUnitPrice,
   pendingScanDecision,
@@ -89,7 +86,6 @@ import {
   saleTotals,
   taxRowLabel,
   unitWords,
-  type CustomerLayerUnit,
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
@@ -98,10 +94,9 @@ import { saleLinesOf } from "@/lib/sale-lines";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
-import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
 import { PendingUnitStatus } from "@/components/LineItemRow";
 import { useDefaultUnitResolver } from "@/lib/hooks/useDefaultUnitResolver";
-import { productUnitsKey, useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
+import { productUnitsKey, useUnitsEnabled } from "@/lib/api/product-units";
 import {
   UNITS_LOADING_SCAN_MESSAGE,
   isPendingDefaultUnit,
@@ -117,8 +112,6 @@ import {
   mergeIntoPackLine,
   mergeResolvedInvoiceLines,
   hasPackSnapshot,
-  pickerLayerFor,
-  pickerLineOf,
   saleUnitPriceField,
   toUnitLine,
   unitPayload,
@@ -133,10 +126,16 @@ import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
 import { CustomerSearch } from "./_components/CustomerSearch";
+import { useRevealNearest } from "@/lib/hooks/useRevealNearest";
+import { LineUnitControl } from "./_components/LineUnitControl";
+import { ExistingOrderInvoiceFlow } from "./_components/ExistingOrderInvoiceFlow";
+import { NewSaleBarMore, newSaleBarActions } from "./_components/NewSaleBarMore";
 import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
   InvoiceLineCost,
+  SaleReasonInput,
+  StruckRegularPrice,
   useInvoiceLineSummary,
 } from "../_components/InvoiceLineAids";
 import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
@@ -236,158 +235,6 @@ function lineTotal(item: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(item));
 }
 
-// ─── Bill an existing order ─────────────────────────────────────────────────────
-
-function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
-  const router = useRouter();
-  const { toast } = useToast();
-  const [customer, setCustomer] = React.useState<Customer | null>(null);
-  const { orders, isLoading } = useUninvoicedOrders(customer?.id);
-  const createFromOrder = useCreateInvoiceFromOrder();
-  const licenseGuard = useInvoiceLicenseGuard(customer); // no form lines here, so no Remove exit
-  const [splitOrder, setSplitOrder] = React.useState<{
-    id: string;
-    orderNumber: string | null;
-    items: SplitInvoiceLine[];
-  } | null>(null);
-
-  const billWhole = (orderId: string) => {
-    createFromOrder.mutate(orderId, {
-      // W4: createInvoiceFromOrder returns Invoice[] (a mixed regulated order splits
-      // into siblings). Open the primary (standard/first) invoice.
-      onSuccess: (invoices: any) => {
-        const inv = Array.isArray(invoices) ? invoices[0] : invoices;
-        if (!inv) return;
-        toast({ title: "Invoice created", variant: "success" });
-        router.push(`/invoices/${inv.id}`);
-      },
-      onError: (err: any) => {
-        if (licenseGuard.handle(err, () => billWhole(orderId), orderId)) return; // C-1: the License modal, ORDER scope
-        toast({ title: "Could not create the invoice", variant: "error" });
-      },
-    });
-  };
-
-  return (
-    <div className="pb-24">
-      <div className="mx-auto max-w-2xl space-y-5 p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back
-        </button>
-        <h1 className="text-2xl font-bold text-navy">Bill an existing order</h1>
-        <Card title="Customer *">
-          <CustomerSearch value={customer} onSelect={setCustomer} />
-        </Card>
-        {customer && (
-          <Card title="Open orders ready to bill">
-            {isLoading ? (
-              <div className="flex justify-center py-8">
-                <Loader2 className="h-5 w-5 animate-spin text-brand-500" />
-              </div>
-            ) : orders.length === 0 ? (
-              <p className="py-6 text-center text-sm text-navy/70">
-                No un-invoiced orders for this customer. Use “New sale” to add products.
-              </p>
-            ) : (
-              <ul className="divide-y divide-surface-border">
-                {orders.map((o) => (
-                  <li key={o.id} className="flex flex-wrap items-center gap-3 py-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-navy">{o.orderNumber}</p>
-                      <p className="text-xs text-navy/70">
-                        {o.lineItems.length} item{o.lineItems.length !== 1 ? "s" : ""} ·{" "}
-                        {fmt(o.total)} · {badgeStatusLabel(o.status)}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        setSplitOrder({
-                          id: o.id,
-                          orderNumber: o.orderNumber,
-                          items: (o.lineItems ?? []).map((li) =>
-                            toSplitInvoiceLine(li, li.product?.name ?? "Item"),
-                          ),
-                        })
-                      }
-                    >
-                      Choose items…
-                    </Button>
-                    <Button
-                      size="sm"
-                      loading={createFromOrder.isPending}
-                      onClick={() => billWhole(o.id)}
-                    >
-                      Bill whole order
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        )}
-      </div>
-      {splitOrder && (
-        <SplitInvoiceModal
-          isOpen={!!splitOrder}
-          orderId={splitOrder.id}
-          orderNumber={splitOrder.orderNumber}
-          items={splitOrder.items}
-          onClose={() => setSplitOrder(null)}
-          onCreated={(invoiceId: string) => {
-            setSplitOrder(null);
-            router.push(`/invoices/${invoiceId}`);
-          }}
-        />
-      )}
-      {licenseGuard.dialog}
-    </div>
-  );
-}
-
-// ─── Selling unit controls (VU-4a, B1218) ────────────────────────────────────────
-
-/**
- * The "Sell {product} by" picker for one line: the SHARED OrderLineUnitPicker, in the slot the Case | Unit switch
- * used. It owns the row's hooks so the page's `.map()` never calls one. A line that has no picker (units off, not
- * staff, no ladder) renders `legacy`: today's switch, untouched.
- */
-function LineUnitControl({
-  item,
-  enabled,
-  tier,
-  layer,
-  onChoose,
-  legacy,
-}: {
-  item: LineItemState;
-  enabled: boolean;
-  tier: number;
-  /** S19b: the customer's layer rows for this product (priceLayer.layerOf); undefined = master's ladder. */
-  layer?: readonly CustomerLayerUnit[] | null;
-  onChoose: (key: string, option: Parameters<typeof chooseUnit>[2], refresh: boolean) => void;
-  legacy: React.ReactNode;
-}) {
-  const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
-  const hasPicker = enabled && !!item.productId && (units.data?.length ?? 0) > 0;
-  if (!hasPicker) return <>{legacy}</>;
-  return (
-    <div className="mt-1 [&_select]:h-8 max-md:[&_select]:h-11">
-      <OrderLineUnitPicker
-        line={pickerLineOf(item, layer)}
-        tier={tier}
-        layer={pickerLayerFor(item, layer)}
-        startOnDefaultUnit={!!item.startOnDefaultUnit}
-        onChange={(option, refresh) => onChoose(item.key, option, refresh)}
-      />
-    </div>
-  );
-}
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function NewInvoicePage() {
@@ -398,6 +245,7 @@ export default function NewInvoicePage() {
   const createInvoice = useCreateInvoice();
   const updateInvoice = useUpdateInvoice();
   const createSale = useCreateSale();
+  const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
   const saleKey = useSaleAttemptKey(); // row 485: one Idempotency-Key per sale attempt
   // Row 485: set while the outcome of a sale is UNKNOWN; the cart is locked behind it.
@@ -411,7 +259,10 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
+  const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
+  useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
   const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
@@ -471,8 +322,9 @@ export default function NewInvoicePage() {
   const [previewLoading, setPreviewLoading] = React.useState(false);
 
   React.useEffect(() => {
-    setTitle("New Invoice");
-  }, [setTitle]);
+    const named = { newSale: "New sale", standalone: "Other charge" } as const;
+    setTitle(basis === "newSale" || basis === "standalone" ? named[basis] : "New invoice");
+  }, [setTitle, basis]);
 
   const [customer, setCustomer] = React.useState<Customer | null>(null);
   const { alignDraft, draftCustomer } = useDraftCustomerAlign({
@@ -512,6 +364,8 @@ export default function NewInvoicePage() {
     rowRefs.current.get(scrollToKey)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     setScrollToKey(null);
   }, [scrollToKey, items]);
+  const focusNewLine = useFocusNewLine(rowRefs, items);
+  const qtyNote = useQtySignNote();
   const [notes, setNotes, notesWire] = useClearableText(); // B1579
   const [termsText, setTermsText, termsWire] = useClearableText();
   const [adjustment, setAdjustment] = React.useState(0);
@@ -1060,11 +914,23 @@ export default function NewInvoicePage() {
   }
 
   function removeItem(key: string) {
+    // PR-10: focus goes to the next line's product, else Add line item (never the body).
+    const next = items[items.findIndex((it) => it.key === key) + 1];
+    if (next) focusNewLine(next.key);
+    else focusAddLineNextFrame();
     setItems((prev) => prev.filter((it) => it.key !== key));
   }
 
+  function pickCustomer(c: Customer | null) {
+    setCustomer(c);
+    if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
+    else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
+  }
+
   function addItem() {
-    setItems((prev) => [...prev, createEmptyItem()]);
+    const item = createEmptyItem();
+    focusNewLine(item.key); // F05: typing continues in the new row's search
+    setItems((prev) => [...prev, item]);
   }
 
   function setLineSellBy(key: string, sellBy: "case" | "unit") {
@@ -1193,7 +1059,7 @@ export default function NewInvoicePage() {
   const [scanQuery, setScanQuery] = React.useState("");
   const [debouncedScanQuery, setDebouncedScanQuery] = React.useState("");
   React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedScanQuery(scanQuery), 200);
+    const t = setTimeout(() => setDebouncedScanQuery(scanQuery), 150);
     return () => clearTimeout(t);
   }, [scanQuery]);
 
@@ -1211,6 +1077,7 @@ export default function NewInvoicePage() {
   // The rows the dropdown shows, in order — the ONE list both the dropdown and Enter read (M3).
   const scanSuggestions = React.useMemo(() => scanFlat.slice(0, 8), [scanFlat]);
   const scanListOpen = !!scanQuery.trim() && scanSuggestions.length > 0;
+  const scanListRef = useRevealNearest<HTMLDivElement>(scanListOpen); // F02: opens clear of the sticky bar
 
   /** Add a dropdown row (click, or Enter on an arrow-highlighted row). */
   function pickScanSuggestion(p: any) {
@@ -1675,6 +1542,7 @@ export default function NewInvoicePage() {
           toast({
             title: deliveredNow ? "Sale recorded" : send ? "Invoice sent" : "Invoice saved",
             variant: "success",
+            ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push),
           });
           router.push(`/invoices/${inv.id}`);
         },
@@ -1815,6 +1683,7 @@ export default function NewInvoicePage() {
     if (next === "newSale")
       setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
     setBasis(next);
+    focusSkipTargetNextFrame(); // F01: the customer search, never BODY
   }
 
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
@@ -1829,6 +1698,22 @@ export default function NewInvoicePage() {
 
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
+  const barActions = newSaleBarActions(isSale, {
+    preview: {
+      run: () => withResolvedItems((l) => handlePreview(l)),
+      disabled: previewLoading || createInvoice.isPending || priceBlocked,
+    },
+    download: {
+      run: () => withResolvedItems((l) => handleDownload(l)),
+      disabled:
+        downloadLoading || createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    saveDraft: {
+      run: () => withResolvedItems((l) => handleSubmit(false, l)),
+      disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    cancel: { run: () => router.push("/invoices") },
+  });
 
   return (
     <div
@@ -1888,7 +1773,7 @@ export default function NewInvoicePage() {
                       : `Delivered — the order is marked delivered on ${fmtCalendarDate(deliveredOn)} and the invoice is issued now.`}
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap items-end gap-2">
+            <div className="flex shrink-0 flex-wrap items-end gap-2 max-md:grid max-md:w-full max-md:grid-cols-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1927,7 +1812,7 @@ export default function NewInvoicePage() {
               >
                 {!deliveredNow && <Check className="h-4 w-4" />} No, deliver later
               </button>
-              <div>
+              <div className="max-md:col-span-2">
                 <label className="mb-1 block text-[11px] font-medium text-navy/60">
                   Delivery date
                 </label>
@@ -1957,19 +1842,19 @@ export default function NewInvoicePage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
           {/* ── Left column (3/5) ── */}
-          <div className="space-y-5 lg:col-span-3">
+          <div className="space-y-5 xl:col-span-3">
             {/* Customer */}
             <Card title="Customer *">
-              <CustomerSearch value={customer} onSelect={setCustomer} error={errors.customer} />
+              <CustomerSearch value={customer} onSelect={pickCustomer} error={errors.customer} />
             </Card>
 
             {/* Invoice details */}
             <Card title="Invoice details">
               <div className="space-y-4">
                 {/* Order Number + Subject */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">
                       Reference / PO Number{" "}
@@ -1998,7 +1883,7 @@ export default function NewInvoicePage() {
                 </div>
 
                 {/* Dates + Terms */}
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">
                       {isSale ? "Sale date" : "Issue Date *"}
@@ -2009,6 +1894,7 @@ export default function NewInvoicePage() {
                       // onChange path stays handleIssueDateChange, which re-anchors the due date.
                       <CounterDateChip
                         noun="sale"
+                        shape="field"
                         policy="OFFICE"
                         today={saleToday}
                         value={dateIfNotToday(issueDate, saleToday)}
@@ -2029,11 +1915,6 @@ export default function NewInvoicePage() {
                     {errors.issueDate && (
                       <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
                     )}
-                    {isSale && !errors.issueDate && (
-                      <p className="mt-1 text-xs text-navy/70">
-                        The day the sale happened. Defaults to today.
-                      </p>
-                    )}
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
@@ -2045,7 +1926,7 @@ export default function NewInvoicePage() {
                       className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                     />
                   </div>
-                  <div>
+                  <div className="col-span-2 sm:col-span-1">
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">
                       Due Date *
                     </label>
@@ -2192,8 +2073,11 @@ export default function NewInvoicePage() {
                     </button>
                   )}
                   {/* Live suggestion dropdown */}
-                  {scanQuery.trim() && scanSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg">
+                  {scanListOpen && (
+                    <div
+                      ref={scanListRef}
+                      className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg"
+                    >
                       <p className="border-b border-surface-border px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-navy/70">
                         {scanSuggestions.length} suggestion{scanSuggestions.length === 1 ? "" : "s"}
                         <span className="ml-2 normal-case text-navy/30">
@@ -2276,15 +2160,15 @@ export default function NewInvoicePage() {
                     type="button"
                     onClick={() => setShowAvgCost((v) => !v)}
                     className={cn(
-                      "flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors",
+                      "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
                       showAvgCost
                         ? "bg-brand-500/10 text-brand-500"
                         : "text-navy/70 hover:text-navy",
                     )}
-                    title="Toggle average cost column (not included in invoice)"
+                    title="Show cost and margin on every line (not included in invoice)"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    {showAvgCost ? "Hide avg. cost" : "Show avg. cost"}
+                    {showAvgCost ? "Hide cost" : "Show cost"}
                   </button>
                 </div>
                 {/* Table header */}
@@ -2292,18 +2176,19 @@ export default function NewInvoicePage() {
                   className={cn(
                     // Below md the labels sit on each field of the stacked card, so the header hides.
                     "hidden gap-2 rounded-t bg-gray-50 px-1 py-2 text-xs font-semibold uppercase tracking-wider text-gray-500 md:grid",
-                    showAvgCost
-                      ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
-                      : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
+                    lineRowGrid(isSale, showAvgCost),
                   )}
                 >
                   <span>Item details</span>
                   <span className="text-right">Qty</span>
                   <span className="text-right">Rate</span>
-                  {/* C-7: a sale line carries no discount or tax choice; the slots stay so columns align. */}
-                  {isSale ? <span /> : <span className="text-right">Discount</span>}
-                  {showAvgCost && <span className="text-right text-navy/70">Avg. cost</span>}
-                  {isSale ? <span /> : <span className="text-center">Tax</span>}
+                  {/* C-7: a sale line carries no discount or tax choice, so it has no slot for them either. */}
+                  {!isSale && <span className="text-right">Discount</span>}
+                  {showAvgCost && (
+                    <span className="hidden text-right text-navy/70 2xl:block">Avg. cost</span>
+                  )}
+                  {!isSale && <span className="text-center">Tax</span>}
+                  <span className="text-right">Amount</span>
                   <span />
                 </div>
 
@@ -2317,14 +2202,16 @@ export default function NewInvoicePage() {
                     className={cn(
                       // Below md: a 4-column stacked card (item + delete / qty + rate / discount + tax
                       // / total). From md up: the table row it always was.
-                      "grid grid-cols-4 items-start max-md:scroll-mb-60 gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-center md:gap-y-2 md:border-b md:pb-2",
-                      showAvgCost
-                        ? "md:grid-cols-[1fr_70px_100px_90px_72px_44px_32px]"
-                        : "md:grid-cols-[1fr_70px_100px_90px_44px_32px]",
+                      "grid grid-cols-4 items-start max-md:scroll-mb-60 gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-start md:gap-y-2 md:border-b md:pb-2",
+                      lineRowGrid(isSale, showAvgCost),
                     )}
                   >
                     {/* Description / product search */}
-                    <div className="min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1">
+                    <div
+                      className={cn(
+                        "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
+                      )}
+                    >
                       <ProductSearchInput
                         value={item.description}
                         onCreateProduct={(searchTerm) => {
@@ -2430,6 +2317,14 @@ export default function NewInvoicePage() {
                           });
                         }}
                       />
+                      {item.productId && item.description && (
+                        <span
+                          data-testid="line-name-mobile"
+                          data-name={item.description}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-px right-[49px] top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
+                        />
+                      )}
                       {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder
                           (Box = Case mode, Piece = Unit mode). Everyone else keeps the switch. */}
                       <LineUnitControl
@@ -2477,7 +2372,11 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
-                    <div data-qty-cell className="min-w-0 max-md:col-span-2 md:contents">
+                    <div
+                      data-qty-cell
+                      onBlur={() => qtyNote.release(item.key)}
+                      className="min-w-0 max-md:col-span-2 md:block"
+                    >
                       <span className={MOBILE_FIELD_LABEL}>Qty</span>
                       {item.unitLabel ? (
                         <LevelCount
@@ -2493,12 +2392,13 @@ export default function NewInvoicePage() {
                               type="number"
                               min={0}
                               value={item.qty}
+                              onKeyDown={qtyNote.guard(item.key)}
                               onChange={(e) =>
                                 setLineUnitQty(item.key, parseInt(e.target.value, 10) || 0)
                               }
                               onFocus={(e) => e.target.select()}
                               className="aria-disabled:opacity-60 w-full rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
-                              readOnly={!!pendingUnitOf(item)}
+                              readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
                               aria-disabled={!!pendingUnitOf(item) || undefined}
                               title={`Total ${w.base.lowerOther}`}
                             />
@@ -2513,6 +2413,7 @@ export default function NewInvoicePage() {
                                 type="number"
                                 min={0}
                                 value={item.boxes ?? 0}
+                                onKeyDown={qtyNote.guard(item.key)}
                                 onChange={(e) => {
                                   const boxes = Math.max(0, parseInt(e.target.value, 10) || 0);
                                   const pieces = item.pieces ?? 0;
@@ -2523,7 +2424,7 @@ export default function NewInvoicePage() {
                                 }}
                                 onFocus={(e) => e.target.select()}
                                 className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
-                                readOnly={!!pendingUnitOf(item)}
+                                readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
                                 aria-disabled={!!pendingUnitOf(item) || undefined}
                                 title={w.pack.other}
                               />
@@ -2533,6 +2434,7 @@ export default function NewInvoicePage() {
                                 min={0}
                                 max={(item.unitsPerBox ?? 0) - 1}
                                 value={item.pieces ?? 0}
+                                onKeyDown={qtyNote.guard(item.key)}
                                 onChange={(e) => {
                                   const pieces = Math.max(0, parseInt(e.target.value, 10) || 0);
                                   const boxes = item.boxes ?? 0;
@@ -2543,7 +2445,7 @@ export default function NewInvoicePage() {
                                 }}
                                 onFocus={(e) => e.target.select()}
                                 className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
-                                readOnly={!!pendingUnitOf(item)}
+                                readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
                                 aria-disabled={!!pendingUnitOf(item) || undefined}
                                 title={`Extra ${w.base.lowerOther}`}
                               />
@@ -2557,86 +2459,79 @@ export default function NewInvoicePage() {
                         <DecimalInput
                           decimals={3}
                           min={0}
-                          readOnly={!!pendingUnitOf(item)}
+                          readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
                           aria-disabled={!!pendingUnitOf(item) || undefined}
                           value={item.qty}
+                          onKeyDown={qtyNote.guard(item.key)}
                           onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
                           aria-label="Qty"
                           className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11 max-md:w-full"
                         />
                       )}
+                      {qtyNote.note(item.key)}
                       {stockNote(item.key)}
                     </div>
 
                     {/* Unit price */}
-                    <div className="max-md:col-span-2">
-                      <span className={MOBILE_FIELD_LABEL}>Rate</span>
-                      {item.isSpecialPrice &&
-                        item.regularPrice !== undefined &&
-                        !isAboveListLine({
-                          unitPrice: item.unitPrice,
-                          originalPrice: item.regularPrice,
-                        }) && (
-                          <p className="text-xs line-through text-navy/70 mb-0.5 text-right">
-                            ${item.regularPrice.toFixed(2)}
+                    <div
+                      data-rate-cell
+                      className={isSale ? "max-md:contents" : "max-md:col-span-2"}
+                    >
+                      <div className={isSale ? "max-md:col-span-2" : undefined}>
+                        <span className={MOBILE_FIELD_LABEL}>Rate</span>
+                        <MoneyInput
+                          min={0}
+                          value={item.unitPrice}
+                          onChange={(v) => setLinePrice(item.key, v ?? 0)}
+                          readOnly={!!pendingUnitOf(item)}
+                          aria-disabled={!!pendingUnitOf(item) || undefined}
+                          aria-label="Unit price"
+                          className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                        />
+                        <StruckRegularPrice item={item} />
+                      </div>
+                      <div className={isSale ? "max-md:col-span-4 max-md:empty:hidden" : undefined}>
+                        <InvoiceLineAids
+                          scopeSelector="[data-rate-cell]"
+                          item={item}
+                          customer={customer}
+                          summary={priceSummary}
+                          locked={!!pendingUnitOf(item)}
+                          onUsePrice={setLinePrice}
+                          started={startedView(item)}
+                          onBackToTier={setLinePrice}
+                          avgCost={showAvgCost ? { value: item.avgCost } : undefined}
+                        />
+                        {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
+                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
+                        {saleLineMovedOffSpecial(item) && (
+                          <SaleReasonInput
+                            value={item.overrideReason}
+                            invalid={saleLineNeedsReason(item)}
+                            onChange={(v) => updateItem(item.key, { overrideReason: v })}
+                          />
+                        )}
+                        {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
+                          <p className="text-[11px] text-navy/70 text-right mt-0.5">
+                            ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
+                            {w.base.short.one}
                           </p>
                         )}
-                      <MoneyInput
-                        min={0}
-                        value={item.unitPrice}
-                        onChange={(v) => setLinePrice(item.key, v ?? 0)}
-                        readOnly={!!pendingUnitOf(item)}
-                        aria-disabled={!!pendingUnitOf(item) || undefined}
-                        aria-label="Unit price"
-                        className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
-                      />
-                      <InvoiceLineAids
-                        item={item}
-                        customer={customer}
-                        summary={priceSummary}
-                        locked={!!pendingUnitOf(item)}
-                        onUsePrice={setLinePrice}
-                        started={startedView(item)}
-                        onBackToTier={setLinePrice}
-                      />
-                      {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
-                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
-                      {saleLineMovedOffSpecial(item) && (
-                        <input
-                          type="text"
-                          maxLength={200}
-                          value={item.overrideReason ?? ""}
-                          onChange={(e) => updateItem(item.key, { overrideReason: e.target.value })}
-                          aria-label="Reason (required)"
-                          aria-invalid={saleLineNeedsReason(item)}
-                          placeholder="Reason (required)"
-                          className={cn(
-                            "mt-1 h-8 w-full rounded border bg-white px-2 text-xs max-md:h-11 max-md:text-sm text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500",
-                            saleLineNeedsReason(item) ? "border-danger" : "border-surface-border",
-                          )}
+                        {/* Live cost & margin — the negotiation floor (shared component) */}
+                        <InvoiceLineCost
+                          item={item}
+                          floor={floorForCategory(marginConfig, item.category)}
+                          acked={floorAcked.has(item.key)}
+                          costShown={showAvgCost}
+                          cueSize="body"
+                          onSetToFloor={setLinePrice}
+                          onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
                         />
-                      )}
-                      {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
-                        <p className="text-[9px] text-navy/70 text-right mt-0.5">
-                          ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
-                          {w.base.short.one}
-                        </p>
-                      )}
-                      {/* Live cost & margin — the negotiation floor (shared component) */}
-                      <InvoiceLineCost
-                        item={item}
-                        floor={floorForCategory(marginConfig, item.category)}
-                        acked={floorAcked.has(item.key)}
-                        onDemand
-                        onSetToFloor={setLinePrice}
-                        onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
-                      />
+                      </div>
                     </div>
 
                     {/* Discount (not on a sale line, C-7) */}
-                    {isSale ? (
-                      <span className="max-md:hidden" />
-                    ) : (
+                    {!isSale && (
                       <div className="max-md:col-span-2 md:contents">
                         <span className={MOBILE_FIELD_LABEL}>Discount</span>
                         <MoneyInput
@@ -2652,7 +2547,12 @@ export default function NewInvoicePage() {
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
-                      <div className="max-md:col-span-2 md:contents">
+                      <div
+                        className={cn(
+                          "max-md:col-span-2 md:hidden 2xl:contents",
+                          isSale && "max-md:hidden",
+                        )}
+                      >
                         <span className={MOBILE_FIELD_LABEL}>Avg. cost</span>
                         <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
                           {item.avgCost ? "$" + item.avgCost.toFixed(2) : "—"}
@@ -2661,10 +2561,8 @@ export default function NewInvoicePage() {
                     )}
 
                     {/* Taxable checkbox (not on a sale line: the server taxes it, C-7) */}
-                    {isSale ? (
-                      <span className="max-md:hidden" />
-                    ) : (
-                      <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2">
+                    {!isSale && (
+                      <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2 md:h-9">
                         <input
                           type="checkbox"
                           checked={item.taxable}
@@ -2675,11 +2573,19 @@ export default function NewInvoicePage() {
                       </label>
                     )}
 
+                    {/* From md up the line total is the Amount column, before the trash (W-1870 r2); below md the card carries it. */}
+                    <span
+                      data-testid="line-total-amount"
+                      className="hidden whitespace-nowrap pt-2 text-right text-sm font-medium text-navy md:block"
+                    >
+                      {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
+                    </span>
+
                     {/* Remove */}
                     <button
                       onClick={() => removeItem(item.key)}
                       disabled={items.length === 1}
-                      className="flex items-center justify-center rounded p-1 text-navy/30 hover:text-danger transition-colors disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
+                      className="flex items-center justify-center rounded p-1 text-navy/60 hover:text-danger transition-colors md:h-9 disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
                       title="Remove item"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -2688,17 +2594,11 @@ export default function NewInvoicePage() {
                     {/* Line total — inside the card below md (the desktop strip below is md-only) */}
                     <div
                       data-testid="line-total-mobile"
-                      className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
+                      className="flex items-center justify-between gap-2 text-sm font-semibold text-navy max-md:col-span-full md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
                       {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
                     </div>
-                    {/* From md up the total sits in its own row (W-1870 V3); below md the card carries it above. */}
-                    <span className="hidden text-right text-xs font-medium text-navy/70 md:col-span-full md:block">
-                      {isSale && saleLineIssue(item)
-                        ? "Not counted"
-                        : `= ${fmt(shownLineTotal(item))}`}
-                    </span>
                     {isSale && saleLineIssue(item) && (
                       <p className="col-span-full text-xs font-medium text-danger">
                         {saleLineIssue(item)}
@@ -2710,6 +2610,7 @@ export default function NewInvoicePage() {
                 <div className="mt-2 flex flex-wrap items-center gap-4">
                   <button
                     type="button"
+                    data-add-line
                     onClick={addItem}
                     className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
                   >
@@ -2739,12 +2640,12 @@ export default function NewInvoicePage() {
               {/* Totals section */}
               <div className="mt-4 border-t border-surface-border pt-4">
                 <div className="ml-auto w-64 space-y-2 text-sm">
-                  <div className="flex justify-between text-navy/70">
+                  <div className="flex justify-between text-navy/70 xl:hidden">
                     <span>Subtotal</span>
                     <span>{fmt(subtotal)}</span>
                   </div>
                   {tax > 0 && (
-                    <div className="flex justify-between text-navy/70">
+                    <div className="flex justify-between text-navy/70 xl:hidden">
                       <span>{taxRowLabel(settings?.taxRate)}</span>
                       <span>{fmt(tax)}</span>
                     </div>
@@ -2752,17 +2653,22 @@ export default function NewInvoicePage() {
                   {/* Adjustment row (may be negative) */}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-navy/70">Adjustment</span>
-                    <MoneyInput
-                      allowNegative
-                      placeholder="0.00"
-                      value={adjustment || null}
-                      onChange={(v) => setAdjustment(v ?? 0)}
-                      className="w-28 rounded border border-surface-border bg-white px-2 py-1 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                    />
+                    <span className="relative flex items-center">
+                      <span aria-hidden className="absolute left-2 text-navy/70">
+                        $
+                      </span>
+                      <MoneyInput
+                        allowNegative
+                        placeholder="0.00"
+                        value={adjustment}
+                        onChange={(v) => setAdjustment(v ?? 0)}
+                        className="w-28 rounded border border-surface-border bg-white py-1 pl-5 pr-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                      />
+                    </span>
                   </div>
-                  <div className="flex justify-between border-t border-surface-border pt-2 text-base font-bold text-navy">
-                    <span>Total</span>
-                    <span>{fmt(total)}</span>
+                  <div className="flex justify-between border-t border-surface-border pt-2 text-sm text-navy">
+                    <span>Total quantity</span>
+                    <span>{totalQty}</span>
                   </div>
                 </div>
               </div>
@@ -2792,7 +2698,10 @@ export default function NewInvoicePage() {
           </div>
 
           {/* ── Right column (2/5) ── */}
-          <div className="space-y-4 lg:col-span-2">
+          <div
+            data-testid="invoice-summary"
+            className="hidden space-y-4 xl:sticky xl:top-4 xl:col-span-2 xl:block xl:self-start"
+          >
             <Card title="Invoice summary">
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">
@@ -2819,10 +2728,6 @@ export default function NewInvoicePage() {
                 <div className="flex justify-between border-t border-surface-border pt-2">
                   <dt className="font-semibold text-navy">Total</dt>
                   <dd className="text-base font-bold text-navy">{fmt(total)}</dd>
-                </div>
-                <div className="flex justify-between pt-1 text-xs text-navy/70">
-                  <dt>Total quantity</dt>
-                  <dd>{totalQty}</dd>
                 </div>
               </dl>
             </Card>
@@ -2870,10 +2775,11 @@ export default function NewInvoicePage() {
       <div
         data-testid="invoice-action-bar"
         ref={actionBarCb}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
+        style={{ left: shell.left, right: shell.right }}
+        className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap">
             {isSale ? (
               deliveredNow ? (
                 <WriteButton
@@ -2900,7 +2806,7 @@ export default function NewInvoicePage() {
               <>
                 <Button
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   leftIcon={<Eye className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handlePreview(l))}
                   loading={previewLoading}
@@ -2910,7 +2816,7 @@ export default function NewInvoicePage() {
                 </Button>
                 <WriteButton
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   leftIcon={<Download className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handleDownload(l))}
                   loading={downloadLoading}
@@ -2926,7 +2832,7 @@ export default function NewInvoicePage() {
                 </WriteButton>
                 <WriteButton
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   onClick={() => withResolvedItems((l) => handleSubmit(false, l))}
                   loading={createInvoice.isPending || updateInvoice.isPending}
                   disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
@@ -2944,7 +2850,7 @@ export default function NewInvoicePage() {
               </>
             )}
             {firstBadLine && (
-              <span className="flex items-center gap-2 text-xs font-medium text-danger">
+              <span className="flex items-center gap-2 text-xs font-medium text-danger max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:justify-end max-md:border-t max-md:border-surface-border max-md:bg-white max-md:px-4">
                 <span className="max-md:sr-only">{SALE_BLOCKED_COPY}</span>
                 <button
                   type="button"
@@ -2975,14 +2881,18 @@ export default function NewInvoicePage() {
             <ReadOnlyHint className="ml-2 text-xs text-slate-600" />
             <button
               onClick={() => router.push("/invoices")}
-              className="min-h-11 px-3 py-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
+              className="min-h-11 rounded-ctl border border-line-strong px-3 py-1.5 text-sm text-navy hover:bg-surface-raised transition-colors max-md:hidden"
             >
               Cancel
             </button>
+            <NewSaleBarMore actions={barActions} />
+            {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
+            <DraftDockSlot className="max-md:[&_.dd-icon]:inline max-md:[&_.dd-word]:sr-only" />
           </div>
-          <div className="text-right">
-            <p className="text-xs text-navy/70">Total amount</p>
-            <p className="text-lg font-bold text-navy">{fmt(total)}</p>
+          {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
+          <div className="shrink-0 text-right xl:hidden">
+            <p className="text-xs text-navy/70 max-[480px]:sr-only">Total amount</p>
+            <p className="text-lg font-bold text-navy max-[480px]:text-base">{fmt(total)}</p>
           </div>
         </div>
       </div>

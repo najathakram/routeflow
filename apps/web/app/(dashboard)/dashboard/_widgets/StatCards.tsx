@@ -1,17 +1,10 @@
 import * as React from "react";
 import Link from "next/link";
-import {
-  AlertTriangle,
-  DollarSign,
-  FileMinus,
-  MapPin,
-  Package,
-  ShoppingCart,
-  Truck,
-} from "lucide-react";
+import { AlertTriangle, DollarSign, FileMinus, MapPin, ShoppingCart, Truck } from "lucide-react";
 import { StatCard, cn } from "@routeflow/ui/web";
 import { KPI_TILE, STAT_CARD_MIN_H, StatSkeleton, UNKNOWN_KPI } from "./shared";
 import type { DashboardWidgetCtx } from "./ctx";
+import { ShippingCards } from "./ShippingCards";
 
 export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
   const {
@@ -27,10 +20,6 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
     reserveShipSlots,
     capsLoading,
     shippingAccount,
-    readyToShipCount,
-    noTrackingCount,
-    weekStart,
-    shippedWeekCount,
     routesAccess,
     reserveRoutesSlot,
     runsLoading,
@@ -42,6 +31,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
     showRevenueFigure,
     showOverdueFigure,
     showLowStockFigure,
+    showOrdersFigure,
   } = ctx;
   return (
     <div
@@ -55,11 +45,16 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
         ) : (
           <Link href="/finance" className="block">
             <StatCard
+              stacked
               label="Today's revenue"
               value={
-                todayRevenue === null
-                  ? UNKNOWN_KPI
-                  : `$${todayRevenue.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                todayRevenue === null ? (
+                  UNKNOWN_KPI
+                ) : (
+                  <span className="whitespace-nowrap tabular-nums">
+                    {`$${todayRevenue.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  </span>
+                )
               }
               icon={<DollarSign className="h-5 w-5 text-success" />}
               className={cn(
@@ -92,60 +87,31 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
             />
           </Link>
         ))}
-      {ordersLoading ? (
-        <StatSkeleton />
-      ) : (
-        <Link href="/orders" className="block">
-          <StatCard
-            label="Active orders"
-            value={activeOrders ?? UNKNOWN_KPI}
-            icon={<ShoppingCart className="h-5 w-5" />}
-            className={cn(
-              "cursor-pointer transition-shadow hover:shadow-md",
-              KPI_TILE,
-              STAT_CARD_MIN_H,
-            )}
-          />
-        </Link>
-      )}
-      {isOperator && reserveShipSlots && (
+      {showOrdersFigure &&
+        (ordersLoading ? (
+          <StatSkeleton />
+        ) : (
+          <Link href="/orders" className="block">
+            <StatCard
+              label="Active orders"
+              value={activeOrders ?? UNKNOWN_KPI}
+              icon={<ShoppingCart className="h-5 w-5" />}
+              className={cn(
+                "cursor-pointer transition-shadow hover:shadow-md",
+                KPI_TILE,
+                STAT_CARD_MIN_H,
+              )}
+            />
+          </Link>
+        ))}
+      {isOperator && showOrdersFigure && reserveShipSlots && (
         <>
           <StatSkeleton testId="ship-stat-skeleton" />
           <StatSkeleton testId="ship-stat-skeleton" />
           <StatSkeleton testId="ship-stat-skeleton" />
         </>
       )}
-      {isOperator && !capsLoading && shippingAccount && (
-        <>
-          <Link href="/orders?status=CONFIRMED&fulfillPath=SHIP" className="block">
-            <StatCard
-              label="Ready to ship"
-              value={readyToShipCount ?? UNKNOWN_KPI}
-              icon={<Package className="h-5 w-5" />}
-              className={cn("cursor-pointer transition-shadow hover:shadow-md", STAT_CARD_MIN_H)}
-            />
-          </Link>
-          <Link
-            href="/orders?status=OUT_FOR_DELIVERY&fulfillPath=SHIP&shipView=no-tracking"
-            className="block"
-          >
-            <StatCard
-              label="Shipped, no tracking"
-              value={noTrackingCount ?? UNKNOWN_KPI}
-              icon={<AlertTriangle className="h-5 w-5" />}
-              className={cn("cursor-pointer transition-shadow hover:shadow-md", STAT_CARD_MIN_H)}
-            />
-          </Link>
-          <Link href="/orders?fulfillPath=SHIP&shipView=week" className="block">
-            <StatCard
-              label="Shipped this week"
-              value={weekStart ? (shippedWeekCount ?? UNKNOWN_KPI) : UNKNOWN_KPI}
-              icon={<Truck className="h-5 w-5" />}
-              className={cn("cursor-pointer transition-shadow hover:shadow-md", STAT_CARD_MIN_H)}
-            />
-          </Link>
-        </>
-      )}
+      {isOperator && showOrdersFigure && !capsLoading && shippingAccount && <ShippingCards />}
       {(isOperator || isDriver) &&
         (routesAccess || reserveRoutesSlot) &&
         (!routesAccess || runsLoading ? (

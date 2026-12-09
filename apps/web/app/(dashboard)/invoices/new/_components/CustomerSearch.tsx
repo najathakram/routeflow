@@ -23,7 +23,7 @@ export function CustomerSearch({
   const ref = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(query), 300);
+    const t = setTimeout(() => setDebouncedQuery(query), 150);
     return () => clearTimeout(t);
   }, [query]);
 

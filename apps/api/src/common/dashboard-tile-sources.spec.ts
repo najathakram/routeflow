@@ -19,7 +19,7 @@ describe("DASHBOARD_TILE_SOURCES agree with the pinned PERMISSION_MAP", () => {
       access: s.access,
       pinned: PERMISSION_MAP[s.endpoint],
     }));
-    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(rows.length).toBeGreaterThanOrEqual(8);
     // Compare as sets of groups ("A|B" order is not meaningful), word-for-word otherwise.
     const norm = (w: string | undefined) => (w ?? "MISSING").split("|").sort().join("|");
     expect(rows.map((r) => ({ tile: r.tile, access: norm(r.access) }))).toEqual(
@@ -31,6 +31,43 @@ describe("DASHBOARD_TILE_SOURCES agree with the pinned PERMISSION_MAP", () => {
     for (const s of Object.values(DASHBOARD_TILE_SOURCES)) {
       expect(parsePinnedAccess(s.access).kind).not.toBe("UNKNOWN");
     }
+  });
+});
+
+describe("W-1497 B1 order, dispatch and driver widgets", () => {
+  const READS = {
+    pipeline: ["OrdersController.findAll", "ORDERS"],
+    "urgent-orders": ["OrdersController.findAll", "ORDERS"],
+    "recent-orders": ["OrdersController.findAll", "ORDERS"],
+    "route-runs": ["RouteRunsController.findAll", "DISPATCH"],
+    "driver-status": ["DriversController.findAll", "BASE"],
+  } as const;
+  it.each(Object.entries(READS))(
+    "%s reads %s with the pinned access",
+    (tile, [endpoint, access]) => {
+      const row = (DASHBOARD_TILE_SOURCES as Record<string, { endpoint: string; access: string }>)[
+        tile
+      ];
+      expect({
+        endpoint: row?.endpoint,
+        access: row?.access,
+        pinned: PERMISSION_MAP[endpoint],
+      }).toEqual({
+        endpoint,
+        access,
+        pinned: access,
+      });
+    },
+  );
+  it("ORDERS denied closes the order tiles; DISPATCH denied closes route runs only", () => {
+    const op = (...denied: string[]): SurfacePrincipal => ({
+      role: "OPERATOR",
+      deniedGroups: denied,
+    });
+    expect(tileMayUse(op("ORDERS"), "pipeline")).toBe(false);
+    expect(tileMayUse(op("ORDERS"), "urgent-orders")).toBe(false);
+    expect(tileMayUse(op("DISPATCH"), "route-runs")).toBe(false);
+    expect(tileMayUse(op("DISPATCH"), "driver-status")).toBe(true);
   });
 });
 

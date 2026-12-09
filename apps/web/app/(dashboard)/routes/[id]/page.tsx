@@ -859,8 +859,8 @@ export default function RouteRunDetailPage() {
 
   const name = run?.route?.name ?? "Route";
   React.useEffect(() => {
-    setTitle(name);
-  }, [setTitle, name]);
+    setTitle(name, { pageHasH1: !isLoading });
+  }, [setTitle, name, isLoading]);
 
   if (isLoading) {
     return (
@@ -873,7 +873,7 @@ export default function RouteRunDetailPage() {
   if (isError || !run) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Route run not found.</p>
+        <h1 className="text-base font-medium text-navy">Route run not found.</h1>
         <Button variant="secondary" href="/routes">
           Back to routes
         </Button>

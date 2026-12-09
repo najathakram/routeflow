@@ -131,8 +131,8 @@ export default function DriverDetailPage() {
   const totalRuns: number = metrics?.totalRuns ?? 0;
 
   React.useEffect(() => {
-    setTitle(driver?.contactName ?? "Driver");
-  }, [setTitle, driver?.contactName]);
+    setTitle(driver?.contactName ?? "Driver", { pageHasH1: !driverLoading });
+  }, [setTitle, driver?.contactName, driverLoading]);
 
   if (driverLoading) {
     return (
@@ -145,7 +145,7 @@ export default function DriverDetailPage() {
   if (!driver) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Driver not found.</p>
+        <h1 className="text-base font-medium text-navy">Driver not found.</h1>
         <Button variant="secondary" href="/drivers">
           Back to drivers
         </Button>

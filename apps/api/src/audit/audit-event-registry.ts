@@ -5,6 +5,7 @@ import type {
   AuditReadAccess,
   AuditVia,
 } from "@routeflow/types";
+import { PaymentRecordedVia } from "@prisma/client";
 import { BRAND } from "../common/brand";
 
 /**
@@ -14,14 +15,8 @@ import { BRAND } from "../common/brand";
  */
 export type { AuditEventRule } from "@routeflow/types";
 
-export const AUDIT_VIA_VALUES = [
-  "STAFF",
-  "DRIVER",
-  "COUNTER",
-  "BUYER_ONLINE",
-  "IMPORT",
-  "SYSTEM",
-] as const satisfies readonly AuditVia[]; // compile-time half of the parity pin
+// Prisma's own enum, never a hand-typed copy (L-072); the registry spec pins it equal to the shared list.
+export const AUDIT_VIA_VALUES = Object.values(PaymentRecordedVia) satisfies readonly AuditVia[];
 
 export const AUDIT_AREA_VALUES = [
   "PAYMENTS",
@@ -50,6 +45,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "payment",
   "CustomerRefund",
   "StaffRole",
+  "SurfaceLayout",
 ] as const satisfies readonly AuditEntityType[]; // compile-time half of the parity pin
 
 /** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
@@ -199,6 +195,14 @@ export const AUDIT_EVENT_REGISTRY = {
     // renders them. Same stored strings, same entity type.
     ["settings.navLayout.update", "none", "Sidebar layout changed"],
     ["settings.navLayout.reset", "none", "Sidebar layout reset"],
+    // W-1497 PR-A: the dashboard layout store writes these two (a support save names the platform admin in impersonatedBy).
+    [
+      "layout.dashboard.update",
+      "none",
+      "Dashboard layout changed",
+      { entityType: "SurfaceLayout" },
+    ],
+    ["layout.dashboard.reset", "none", "Dashboard layout reset", { entityType: "SurfaceLayout" }],
   ]),
   // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded waits for H-5. Reserved: SA-1552
   // the refund rows, W-1496 T3c/T4 the role rows.

@@ -31,6 +31,8 @@ export function EmailInvoiceAction({
   ccFailed,
   onCcRetry,
   to,
+  primary = true,
+  noEmail,
 }: {
   sendState?: InvoiceSendState | null;
   sendLocked?: InvoiceSendLock | null;
@@ -47,6 +49,10 @@ export function EmailInvoiceAction({
   onCcRetry?: () => void;
   /** The customer's address this send goes to. */
   to?: string | null;
+  /** W-1870 V8: the bar has ONE primary button; the page says when another action leads (a balance is due). */
+  primary?: boolean;
+  /** W-1870 V8: no email on record: never the primary, and the line says what to do. */
+  noEmail?: boolean;
 }) {
   const [asking, setAsking] = React.useState(false);
   const copy = invoiceResendCopy(sendState);
@@ -58,7 +64,7 @@ export function EmailInvoiceAction({
       <span className="inline-flex items-center gap-2">
         <Button
           size="sm"
-          variant="primary"
+          variant={primary ? "primary" : "secondary"}
           leftIcon={<Send className="h-3.5 w-3.5" />}
           disabled
           aria-describedby="send-locked-reason"
@@ -77,7 +83,7 @@ export function EmailInvoiceAction({
     <>
       <Button
         size="sm"
-        variant={copy.confirm ? "secondary" : "primary"}
+        variant={copy.confirm || !primary ? "secondary" : "primary"}
         leftIcon={<Send className="h-3.5 w-3.5" />}
         onClick={() => (asksFirst ? setAsking(true) : onSend())}
         loading={loading}
@@ -85,6 +91,11 @@ export function EmailInvoiceAction({
       >
         {copy.action}
       </Button>
+      {noEmail && (
+        <span className="text-xs font-medium text-navy/70">
+          No email on file. Add an email address to this customer first.
+        </span>
+      )}
       {ccFailed && (
         <span className="inline-flex items-center gap-2 text-xs text-navy/70" role="alert">
           Couldn&apos;t check who is copied on invoices.

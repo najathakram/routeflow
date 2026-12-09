@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import * as ToggleGroup from "@radix-ui/react-toggle-group";
 import { useBottomBarInset } from "@/hooks/useBottomBarInset";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -19,10 +20,23 @@ import {
   ChevronRight,
   GitBranch,
   Layers,
+  Upload,
 } from "lucide-react";
-import { PageHeader, Table, Button, Select, cn, EmptyState } from "@routeflow/ui/web";
+import {
+  PageHeader,
+  Table,
+  Button,
+  buttonVariants,
+  Select,
+  cn,
+  EmptyState,
+} from "@routeflow/ui/web";
+import Link from "next/link";
+import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useToast } from "@routeflow/ui/web";
+import { useAuth } from "@/lib/auth-context";
+import { isAccountAdmin } from "@/lib/auth";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useUrlPage";
@@ -64,6 +78,7 @@ import {
   PortalLimitButtons,
   PortalHiddenBadge,
   PortalHiddenFilter,
+  PortalHiddenFilterHelp,
 } from "./_components/PortalVisibilityControls";
 import { portalBadge, portalVisibleFilterParam } from "@/lib/product-portal-visibility-ui";
 import { NewFamilyButton } from "@/components/family/NewFamilyButton";
@@ -83,6 +98,7 @@ import { SelectAllMatching } from "@/components/restrictions/SelectAllMatching";
 import { OFF_PAGE_HINT, OFF_PAGE_HINT_ID } from "@/lib/rule-chooser";
 import { BulkDeleteButton, useOffPageSelection } from "@/components/restrictions/OffPageSelection";
 import {
+  STATUS_CHIP_CLASS,
   STOCK_FILTER_CHIPS,
   ProductStatusBadge,
   getProductStatus,
@@ -90,6 +106,9 @@ import {
   stockFilterParams,
   type ProductStockFilter,
 } from "./_components/product-status";
+
+// Radix treats an empty ToggleGroup value as "nothing chosen", so the Active chip (filter "") carries this key.
+const ACTIVE_CHIP = "ACTIVE";
 
 // U-3a: this list carries no per-product label yet, so it prints the default words.
 const UW = unitWords();
@@ -194,9 +213,7 @@ function ProductCard({
     <div
       className={cn(
         "relative flex flex-col overflow-hidden rounded-lg border bg-white text-left shadow-card transition-shadow hover:shadow-dropdown cursor-pointer",
-        status === "LOW" && "border-warning/40",
-        status === "OUT_OF_STOCK" && "border-warning/40",
-        (status === "IN_STOCK" || status === "INACTIVE") && "border-surface-border",
+        "border-surface-border",
         selected && "ring-2 ring-brand-500 border-brand-500",
       )}
       onClick={selectionMode ? onSelect : onClick}
@@ -222,10 +239,7 @@ function ProductCard({
       {/* Thumbnail / image placeholder */}
       <div
         className={cn(
-          "relative flex h-28 w-full items-center justify-center overflow-hidden",
-          status === "LOW" && "bg-warning-bg",
-          status === "OUT_OF_STOCK" && "bg-warning-bg",
-          (status === "IN_STOCK" || status === "INACTIVE") && "bg-surface-raised",
+          "relative flex h-28 w-full items-center justify-center overflow-hidden bg-surface-raised",
         )}
         onClick={selectionMode ? undefined : onClick}
       >
@@ -239,21 +253,17 @@ function ProductCard({
             draggable={false}
           />
         ) : (
-          <Package
-            className={cn(
-              "h-10 w-10",
-              status === "LOW" && "text-warning/40",
-              status === "OUT_OF_STOCK" && "text-warning/40",
-              (status === "IN_STOCK" || status === "INACTIVE") && "text-navy/20",
-            )}
-          />
+          <div className="flex flex-col items-center gap-1">
+            <Package className="h-10 w-10 text-navy/20" />
+            <span className="text-[11px] text-navy/70">Add photo</span>
+          </div>
         )}
       </div>
 
       {/* Info */}
       <div className="flex flex-1 flex-col gap-2 p-3" onClick={selectionMode ? undefined : onClick}>
         <div>
-          <p className="font-mono text-[11px] text-navy/40">{product.sku}</p>
+          <p className="font-mono text-[11px] text-navy/70">{product.sku || "No SKU"}</p>
           <p
             className="mt-0.5 text-sm font-semibold leading-snug text-navy line-clamp-2"
             title={displayProductName(product)}
@@ -463,19 +473,9 @@ function makeTableColumns(
       header: "Product",
       cell: ({ row }) => {
         const p = row.original;
-        const status = getProductStatus(p);
         return (
           <div className="flex items-center gap-3">
-            <div
-              className={cn(
-                "flex h-11 w-9 flex-none items-center justify-center overflow-hidden rounded-md border",
-                status === "LOW"
-                  ? "border-warning/40 bg-warning-bg"
-                  : status === "OUT_OF_STOCK"
-                    ? "border-warning/40 bg-warning-bg"
-                    : "border-surface-border bg-surface-raised",
-              )}
-            >
+            <div className="flex h-11 w-9 flex-none items-center justify-center overflow-hidden rounded-md border border-surface-border bg-surface-raised">
               {p.thumbnailUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -770,6 +770,8 @@ export default function ProductsPage() {
   const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
+  // POST /import is admin-only on the api (same gate as the Customers import).
+  const canImport = isAccountAdmin(useAuth().user);
 
   React.useEffect(() => {
     setTitle("Products");
@@ -1190,6 +1192,16 @@ export default function ProductsPage() {
   // Category dropdown: the tenant's distinct categories from their own endpoint (not the whole catalog).
   const { data: tenantCategories } = useProductCategories();
 
+  // F046: any filter on (the Active default is not one). The empty state and the toolbar share the one reset.
+  const filtersActive = !!(search || categoryFilter || stockFilter || sectionFilter || hiddenOnly);
+  const clearFilters = () => {
+    setSearch("");
+    setCategoryFilter("");
+    setStockFilter("");
+    setHiddenOnly(false);
+    setUrlFilter("section", "");
+  };
+
   const productList: ApiProduct[] = result?.data ?? [];
   const meta = result?.meta;
   const totalPages = meta?.totalPages ?? 1;
@@ -1364,6 +1376,12 @@ export default function ProductsPage() {
             >
               {quickEditMode ? "Exit Quick Edit" : "Quick Edit"}
             </Button>
+            {canImport && (
+              <Link href="/settings/import" className={buttonVariants({ variant: "secondary" })}>
+                <Upload className="mr-2 h-4 w-4" />
+                Import
+              </Link>
+            )}
             <ProductsExportButton
               total={totalItems}
               loading={isLoading}
@@ -1443,7 +1461,10 @@ export default function ProductsPage() {
       />
 
       {/* Toolbar — Ledger filter bar */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-surface-border bg-white px-4 py-3 shadow-card">
+      <div
+        data-testid="products-toolbar"
+        className="flex flex-wrap items-center gap-2.5 rounded-lg border border-surface-border bg-white px-4 py-3 shadow-card"
+      >
         {/* Select all checkbox — only shown in selection mode */}
         {selectMode && (
           <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -1462,24 +1483,8 @@ export default function ProductsPage() {
           </label>
         )}
 
-        {/* Stock status filter chips */}
-        {STOCK_FILTER_CHIPS.map((o) => (
-          <button
-            key={o.value || "all"}
-            type="button"
-            aria-pressed={stockFilter === o.value}
-            onClick={() => setStockFilter(o.value)}
-            className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
-              stockFilter === o.value
-                ? "border-navy bg-navy text-white"
-                : "border-surface-border bg-white text-navy hover:bg-surface-raised",
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-
+        {/* F047 (lead ruling 2026-12-09: search box first, seat B): left and wide, before the chips. It takes the free
+            width, never narrower than master's w-64 (16rem) from sm up, and the full row below sm. */}
         <input
           ref={searchInputRef}
           type="search"
@@ -1495,10 +1500,35 @@ export default function ProductsPage() {
             e.preventDefault();
             first.focus();
           }}
-          className="ml-auto h-8 w-64 rounded-lg border border-surface-border bg-white px-3 text-xs text-navy placeholder:text-navy/40 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+          className="h-8 w-full max-w-sm basis-full flex-1 rounded-lg border border-surface-border bg-white px-3 text-xs text-navy placeholder:text-navy/60 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:basis-auto sm:min-w-[16rem]"
         />
+
+        {/* Stock status filter chips: one single-choice group, one Tab stop, arrow keys move between chips
+            (Radix ToggleGroup roving focus). An empty value (click on the active chip) is ignored. */}
+        <ToggleGroup.Root
+          type="single"
+          value={stockFilter || ACTIVE_CHIP}
+          onValueChange={(v) => {
+            if (v) setStockFilter(v === ACTIVE_CHIP ? "" : (v as ProductStockFilter));
+          }}
+          aria-label="Stock status"
+          className="flex flex-wrap items-center gap-2.5"
+        >
+          {STOCK_FILTER_CHIPS.map((o) => (
+            <ToggleGroup.Item
+              key={o.value || ACTIVE_CHIP}
+              value={o.value || ACTIVE_CHIP}
+              className={STATUS_CHIP_CLASS}
+            >
+              {o.label}
+            </ToggleGroup.Item>
+          ))}
+        </ToggleGroup.Root>
+
         <div className="w-40">
           <Select
+            size="sm"
+            className="h-7 rounded-full font-medium"
             options={[
               { value: "", label: "All categories" },
               ...categories.map((c) => ({ value: c, label: c })),
@@ -1509,6 +1539,8 @@ export default function ProductsPage() {
         </div>
 
         <PortalHiddenFilter checked={hiddenOnly} onChange={setHiddenOnly} />
+
+        <ClearFiltersButton active={filtersActive} onClear={clearFilters} />
 
         {/* View toggle */}
         <div className="flex items-center rounded-lg border border-surface-border bg-white p-1">
@@ -1534,6 +1566,8 @@ export default function ProductsPage() {
           </button>
         </div>
       </div>
+
+      <PortalHiddenFilterHelp />
 
       {/* Row 509 (owner Q5): "Select all N matching" - only under the toolbar, only in select mode. */}
       {selectMode && (
@@ -1706,17 +1740,7 @@ export default function ProductsPage() {
               title="No matching products"
               description="No products match your current search and filters."
               action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setSearch("");
-                    setCategoryFilter("");
-                    setStockFilter("");
-                    setHiddenOnly(false);
-                    setUrlFilter("section", "");
-                  }}
-                >
+                <Button variant="secondary" size="sm" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }
@@ -1767,22 +1791,25 @@ export default function ProductsPage() {
       )}
 
       {/* Pagination: the list kit pager (IF-9b) with Products' « » and "Show all" */}
-      {!isLoading && totalItems > 0 && (
-        <div className="rounded-lg border border-surface-border bg-white px-4 py-3">
-          <ListPager
-            page={page}
-            setPage={setPage}
-            limit={pageSize}
-            total={totalItems}
-            totalPages={pageSize === 0 ? 1 : totalPages}
-            noun="products"
-            limits={sizeChoice.limits}
-            onLimitChange={setPageSize}
-            firstLast
-            showAllOption
-          />
-        </div>
-      )}
+      {/* F051: nothing to page or resize when everything fits under the smallest page size. */}
+      {!isLoading &&
+        totalItems > 0 &&
+        (pageSize === 0 || totalItems > Math.min(...sizeChoice.limits)) && (
+          <div className="rounded-lg border border-surface-border bg-white px-4 py-3">
+            <ListPager
+              page={page}
+              setPage={setPage}
+              limit={pageSize}
+              total={totalItems}
+              totalPages={pageSize === 0 ? 1 : totalPages}
+              noun="products"
+              limits={sizeChoice.limits}
+              onLimitChange={setPageSize}
+              firstLast
+              showAllOption
+            />
+          </div>
+        )}
 
       {/* Floating undo/redo bar */}
       {barRecord && (

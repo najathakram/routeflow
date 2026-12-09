@@ -106,13 +106,11 @@ const resolveUrl = (key: string) => `/invoices/payments/by-key/${encodeURICompon
 const RESOLVED_COPY =
   "This payment attempt was cancelled — nothing was charged. Start a new payment.";
 
-// the sidebar / banner Button (the toolbar trigger is a dropdown)
-const openDialog = () =>
-  fireEvent.click(
-    screen
-      .getAllByRole("button", { name: "Record payment" })
-      .find((b) => b.hasAttribute("aria-busy"))!,
-  );
+const openDialog = async () => {
+  // W-1870 V6: ONE control is named "Record payment" (the toolbar's); it opens the form directly.
+  fireEvent.click(screen.getByRole("button", { name: "Record payment" }));
+  await screen.findByRole("dialog");
+};
 const form = () => document.getElementById("invoice-payment-form") as HTMLFormElement | null;
 const record = () =>
   document.querySelector<HTMLButtonElement>('button[form="invoice-payment-form"]')!;
@@ -120,7 +118,7 @@ const checkBtn = () => screen.getByRole("button", { name: "Check payment status"
 const goUnknown = async () => {
   mockPost.mockRejectedValueOnce(httpErr(503));
   renderWithProviders(<InvoiceDetailPage />);
-  openDialog();
+  await openDialog();
   fireEvent.click(record());
   await screen.findByRole("button", { name: "Check payment status" });
 };
@@ -143,7 +141,7 @@ describe("invoices/[id] Record payment: Check payment status (SA-824)", () => {
   it("found: closes like a 2xx, the read is by the held key, and the proof photo is attached", async () => {
     mockPost.mockRejectedValueOnce(httpErr(503));
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     fireEvent.change(form()!.querySelector<HTMLInputElement>('input[type="file"]')!, {
       target: { files: [new File(["x"], "check.png", { type: "image/png" })] },
     });
@@ -166,7 +164,7 @@ describe("invoices/[id] Record payment: Check payment status (SA-824)", () => {
   it("found with no createdPaymentId: the fixed 'add the photo' copy, nothing uploaded", async () => {
     mockPost.mockRejectedValueOnce(httpErr(503));
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     fireEvent.change(form()!.querySelector<HTMLInputElement>('input[type="file"]')!, {
       target: { files: [new File(["x"], "check.png", { type: "image/png" })] },
     });
@@ -232,7 +230,7 @@ describe("invoices/[id] Record payment: Check payment status (SA-824)", () => {
       httpErr(409, { code: "PAYMENT_KEY_RESOLVED", message: "RAW SERVER TEXT" }),
     );
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     fireEvent.click(record());
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
@@ -265,7 +263,7 @@ describe("invoices/[id] Record payment: Check payment status (SA-824)", () => {
     const sent = keyOf(mockPost.mock.calls[0]);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(form()).toBeNull());
-    openDialog();
+    await openDialog();
     expect(checkBtn()).toBeTruthy();
     expect(record()).toBeDisabled();
     fireEvent.click(checkBtn());
@@ -281,7 +279,7 @@ describe("invoices/[id] Record payment: Check payment status (SA-824)", () => {
 
   it("the submit handler re-checks the unknown lock (Enter reaches it even with Record off)", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     const holder = acquirePaymentKeyHolder("invoice:inv-1");
     act(() => {
       holder.keyFor({ amount: 100, method: "ACH" });
@@ -299,7 +297,7 @@ describe("invoices/[id] Record payment: Check payment status (SA-824)", () => {
     act(() => {
       key = holder.keyFor({ amount: 100, method: "ACH" }); // a request out from the closed dialog
     });
-    openDialog();
+    await openDialog();
     expect(checkBtn()).toBeTruthy();
     expect(record()).toBeDisabled();
     expect(screen.getByText(PAYMENT_STATUS_COPY.unknownHint)).toBeTruthy();
@@ -316,7 +314,7 @@ describe("invoices/[id] Record payment: Check payment status (SA-824)", () => {
     });
     renderWithProviders(<InvoiceDetailPage />);
     act(() => holder.settle(other, { ok: true }));
-    openDialog();
+    await openDialog();
     let hold!: (v: unknown) => void;
     mockPost.mockImplementationOnce(() => new Promise((r) => (hold = r)));
     fireEvent.click(record());

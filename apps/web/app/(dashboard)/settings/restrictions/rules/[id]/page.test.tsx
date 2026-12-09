@@ -215,6 +215,18 @@ describe("rule detail: what it shows", () => {
     expect(await screen.findByText("This rule no longer exists.")).toBeInTheDocument();
   });
 
+  it("OB-13: the not-loaded state shows its message as the one visible h1", async () => {
+    get.mockRejectedValue({ response: { status: 404 } });
+    render(
+      <Providers>
+        <RuleDetailPage />
+      </Providers>,
+    );
+    const h1 = await screen.findByRole("heading", { level: 1 });
+    expect(h1).toHaveTextContent("This rule no longer exists.");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
   it("keyset paging: Show more fetches the next page by cursor and appends it", async () => {
     current = (cursor?: string) =>
       cursor === "cur2"
