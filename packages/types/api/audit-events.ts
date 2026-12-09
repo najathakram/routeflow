@@ -12,15 +12,10 @@
 // payments, SA-1552 refunds, W-1496 T3c/T4 roles); that lane flips the row to `live` with its writer and owns the final
 // name. `writeAuditEvent` refuses a reserved row.
 
-/** Who or what made the change (SA-1549's `PaymentRecordedVia` words). */
-export const AUDIT_VIA_VALUES = [
-  "STAFF",
-  "DRIVER",
-  "COUNTER",
-  "BUYER_ONLINE",
-  "IMPORT",
-  "SYSTEM",
-] as const;
+import { PAYMENT_RECORDED_VIA_VALUES } from "./enums";
+
+/** Who or what made the change (SA-1549's `PaymentRecordedVia` words): the one pinned list, never a second hand-typed copy (L-072). */
+export const AUDIT_VIA_VALUES = PAYMENT_RECORDED_VIA_VALUES;
 export type AuditVia = (typeof AUDIT_VIA_VALUES)[number];
 
 /** The History and Activity filter areas. */
