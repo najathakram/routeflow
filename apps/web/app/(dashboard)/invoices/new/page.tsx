@@ -784,11 +784,9 @@ export default function NewInvoicePage() {
       setDeliveredOn(s.deliveredOn || saleToday || "");
       restoreDeposit(s, !!s.customer);
       setAdjustment(s.adjustment);
-      setItems(
-        s.lines.length
-          ? s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState)
-          : [createEmptyItem()],
-      );
+      const mapped = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
+      const restoredItems = mapped.length ? mapped : [createEmptyItem()];
+      setItems(restoredItems);
       setErrors({});
       setDraftNotice(
         draftNoticeCopy(
@@ -801,6 +799,9 @@ export default function NewInvoicePage() {
       );
       setDraftRestored(true);
       draft.resolveOffer();
+      // W-1870: the banner unmounts with its Restore button; focus the first line, else the customer search.
+      if (s.lines.length || s.customer) focusRowInputNextFrame(rowRefs, restoredItems[0].key);
+      else focusSkipTargetNextFrame();
     } finally {
       draftBusyRef.current = false;
       setDraftBusy(false);
