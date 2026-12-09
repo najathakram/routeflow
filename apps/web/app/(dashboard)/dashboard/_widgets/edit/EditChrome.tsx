@@ -57,6 +57,14 @@ export function EditChrome({
   const onPage = new Set(edit.draft?.widgets ?? []);
   const allowed = DASHBOARD_WIDGETS.map((w) => w.id as string).filter(edit.isDrawn);
   const candidates = allowed.filter((id) => !onPage.has(id));
+  const common = {
+    onReset: edit.reset,
+    onCancel: edit.cancel,
+    onDone: edit.done,
+    canReset: edit.canReset,
+    saving: edit.saving,
+    saveFailed: edit.saveFailed,
+  };
   const area = (
     <WidgetArea ids={edit.drawn} ctx={ctx} principal={principal} permsState={permsState} />
   );
@@ -83,16 +91,7 @@ export function EditChrome({
       {!edit.editing && edit.loaded && button}
       {support}
       {edit.editing && wide && (
-        <EditBar
-          onAdd={() => setAdding(true)}
-          onReset={edit.reset}
-          onCancel={edit.cancel}
-          onDone={edit.done}
-          canReset={edit.canReset}
-          saving={edit.saving}
-          saveFailed={edit.saveFailed}
-          onRetry={edit.retry}
-        />
+        <EditBar onAdd={() => setAdding(true)} {...common} onRetry={edit.retry} />
       )}
       {edit.editing && wide ? (
         <EditableGrid
@@ -114,12 +113,7 @@ export function EditChrome({
           onMove={edit.move}
           onShow={edit.add}
           onHide={edit.hide}
-          onReset={edit.reset}
-          onCancel={edit.cancel}
-          onDone={edit.done}
-          canReset={edit.canReset}
-          saving={edit.saving}
-          saveFailed={edit.saveFailed}
+          {...common}
         />
       )}
       <AddWidgetSheet

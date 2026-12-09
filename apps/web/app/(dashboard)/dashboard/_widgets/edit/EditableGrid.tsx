@@ -3,25 +3,17 @@
 import * as React from "react";
 import {
   DndContext,
-  TouchSensor,
   closestCenter,
-  useSensor,
-  useSensors,
   type Announcements,
   type DragEndEvent,
   type DropAnimation,
 } from "@dnd-kit/core";
-import {
-  SortableContext,
-  rectSortingStrategy,
-  sortableKeyboardCoordinates,
-  useSortable,
-} from "@dnd-kit/sortable";
+import { SortableContext, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronLeft, ChevronRight, GripVertical, Minus } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import type { SurfacePrincipal } from "@routeflow/types";
-import { NonTouchPointerSensor, ScanSafeKeyboardSensor } from "@/components/SortableLines";
+import { useReorderSensors } from "@/components/SortableLines";
 import { useReducedMotion } from "@/lib/use-reduced-motion";
 import type { DashboardWidgetCtx } from "../ctx";
 import { DASHBOARD_WIDGETS, DashboardWidgetSlot, type PermsState } from "../registry";
@@ -33,23 +25,23 @@ const bandOf = (id: string) => DASHBOARD_WIDGETS.find((w) => w.id === id)?.band 
 export const dropAnimationFor = (reduced: boolean): DropAnimation | null =>
   reduced ? null : { duration: 250, easing: "var(--ease-settle)" };
 
-const KEYS = { start: ["Space"], end: ["Space"], cancel: ["Escape"] };
-
 function Card({
   id,
-  n,
-  of,
-  onMove,
-  onHide,
+  at: [n, of],
+  act: { onMove: move, onHide: hide },
   children,
 }: {
   id: string;
-  n: number;
-  of: number;
-  onMove: (to: number) => void;
-  onHide: () => void;
+  /** Position and count, 1-based. */
+  at: [number, number];
+  act: {
+    onMove: (id: string, to: number) => void;
+    onHide: (id: string, title: string) => void;
+  };
   children: React.ReactNode;
 }) {
+  const onMove = (to: number) => move(id, to);
+  const onHide = () => hide(id, titleOf(id));
   const reduced = useReducedMotion();
   const s = useSortable({ id });
   const title = titleOf(id);
@@ -131,14 +123,7 @@ export function EditableGrid({
   onHide: (id: string, title: string) => void;
 }) {
   const reduced = useReducedMotion();
-  const sensors = useSensors(
-    useSensor(NonTouchPointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
-    useSensor(ScanSafeKeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-      keyboardCodes: KEYS,
-    }),
-  );
+  const sensors = useReorderSensors();
   const pos = (id: unknown) => ({
     t: titleOf(String(id)),
     n: ids.indexOf(String(id)) + 1,
@@ -170,14 +155,7 @@ export function EditableGrid({
           data-drop={dropAnimationFor(reduced) ? "settle" : "none"}
         >
           {ids.map((id, i) => (
-            <Card
-              key={id}
-              id={id}
-              n={i + 1}
-              of={ids.length}
-              onMove={(to) => onMove(id, to)}
-              onHide={() => onHide(id, titleOf(id))}
-            >
+            <Card key={id} id={id} at={[i + 1, ids.length]} act={{ onMove, onHide }}>
               <DashboardWidgetSlot
                 id={id}
                 ctx={ctx}

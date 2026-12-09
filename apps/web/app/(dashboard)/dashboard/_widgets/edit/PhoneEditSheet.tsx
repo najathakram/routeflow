@@ -13,16 +13,14 @@ const btn =
 
 function Row({
   id,
-  n,
-  of,
-  onMove,
-  onShow,
+  rank: [n, of],
+  go: onMove,
+  off: onShow,
 }: {
   id: string;
-  n: number;
-  of: number;
-  onMove: (to: number) => void;
-  onShow: (on: boolean) => void;
+  rank: [number, number];
+  go: (to: number) => void;
+  off: () => void;
 }) {
   const { setNodeRef, style, handle } = useSortableLine(id);
   const t = titleOf(id);
@@ -159,10 +157,9 @@ export function PhoneEditSheet({
             <Row
               key={id}
               id={id}
-              n={i + 1}
-              of={shown.length}
-              onMove={(to) => onMove(id, to)}
-              onShow={() => onHide(id, titleOf(id))}
+              rank={[i + 1, shown.length]}
+              go={(to) => onMove(id, to)}
+              off={() => onHide(id, titleOf(id))}
             />
           ))}
         </ul>
