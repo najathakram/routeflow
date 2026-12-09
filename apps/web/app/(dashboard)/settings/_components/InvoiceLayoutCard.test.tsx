@@ -265,14 +265,15 @@ describe("InvoiceLayoutCard: statement figures on the open balance block (IF-4b)
 
   // IF-4a (owner 2026-12-09, "Add credit rows"): owed mode prints the credit rows for a customer with credit, and the
   // sample has credit, so the owed preview shows them too (red: owed preview had no credit rows).
-  it("owed mode: the preview shows the credit rows, and one sentence says customers with credit see them", () => {
+  // Mac BETA (IF-4a follow-up): the credit line says it once, in the parent help; the sub-option has no copy of it.
+  it("owed mode: the preview shows the credit rows, and the credit line appears once", () => {
     renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
     expect(screen.getByRole("checkbox", { name: NAME })).not.toBeChecked();
     expect(within(preview()).getByText("Credit available")).toBeInTheDocument();
     expect(within(preview()).getByText("Balance after credit")).toBeInTheDocument();
     expect(
-      screen.getByText("Customers with credit also see Credit available and Balance after credit."),
-    ).toBeInTheDocument();
+      screen.getAllByText(/with credit also sees? Credit available and Balance after credit\./),
+    ).toHaveLength(1);
     expect(
       screen.getByText(
         "Prints the open balance, credit available and balance after credit on every invoice, even when they are $0.00.",
