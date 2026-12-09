@@ -228,6 +228,13 @@
 
 ## tooling
 
+### L-423 · 2026-11-28 · tooling · a wrapper's kill step that fails must fail the run, and a tool flag is probed on every CI host OS before it is relied on (#4581, R-376)
+
+- **Symptom:** the W-1514 Verify wrapper killed the step's whole session with `pkill -s <sid>`. A Mac reader (R-376) found that macOS `pkill` has no `-s` and exits 2, so the budget kill there signalled nothing, and the wrapper still exited 124 as if the kill had worked.
+- **Root cause:** the wrapper ignored the kill tool's exit code, and the flag was checked only on Linux, where procps supports it. A kill that silently does nothing reads exactly like a kill that worked.
+- **Lesson:** **Check the exit code of every signal tool. Exit 2 or more means the kill did not happen: print it, fall back to signalling the leader, and exit with a distinct code (125), never the budget code. A script that runs on more than one OS probes each flag it needs on each host, and its self-test SKIPS (and says so) where the probe fails, never passes.**
+- **Guard:** `scripts/ci-budget.sh` (exit 125 on a broken kill) and `scripts/ci-budget.self-test.mjs` (K1-K3 with a stub `pkill` that exits 2 or 1; the `-s` probe SKIPs W1-W5, P and M where it fails), in `npm run verify` (#4581, `b7231f0cdf`).
+
 ### L-265 · 2026-10-06 · tooling · a `next dev` proof leaves `apps/web/.next/types`, which breaks the web type-check in pre-push; wipe `apps/web/.next` before committing or pushing
 
 - **Symptom:** three builders (#3233, #3238, #3223, 2026-10-06) ran the app under `next dev` to prove a change, then their pre-push `check-types -w apps/web` failed on errors from generated files, none in the diff.
@@ -651,6 +658,13 @@ apps/<ws> && npx jest --maxWorkers=2`) before push — a cache-hit never reruns 
   index 0) or verifying the served commit sha directly.
 
 ## domain
+
+### L-424 · 2026-11-29 · domain · a marker an async-event handler writes is ended by every terminal exit of its session, in either event order; the provider does not order its events (#4604, SA-1340; #4590, W-1518)
+
+- **Symptom:** a settled plan pick that was refused unapplied could arrive before its own unpaid completion. The late completion wrote the link marker, the link stayed pending, and every later checkout was refused as still clearing and every price push skipped until staff acted. #4590 had already closed three other exits that left the same marker pending.
+- **Root cause:** the handler ended the session's marker on the exits someone had tested in the usual order (completion, then settle). A refused-pick exit did not pass `sessionMarker`, so with the events reversed nothing ended the link. Money failed safe; the business was stuck.
+- **Lesson:** **When a webhook handler writes a state marker, list every terminal outcome of the session (paid, refused, failed debit, expired, cancelled) and make each one end that session's marker through the one writer, whatever order the events arrive in. Test each terminal exit with its events in both orders, and keep the writer's own "only this session, only if nothing is linked" guard so an extra end is inert.**
+- **Guard:** the SA-1340 and W-1518 cases in `apps/api/src/billing/` specs (a refused settle before its unpaid completion is not pending; an orphan card-pick row never ends a new session's link); the fix-revert probe of dropping `sessionMarker` turns three red.
 
 ### L-332 · 2026-10-21 · domain · an existing line is shown, edited and previewed in the unit it was sold in, at its own stored pack and price
 

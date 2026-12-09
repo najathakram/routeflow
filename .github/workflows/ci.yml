@@ -341,7 +341,7 @@ jobs:
         run: |
           node scripts/pr-size.mjs --base "origin/${BASE_REF}" --message-ref "${HEAD_SHA}" --github
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           # npm's download cache only (setup-node hashes package-lock.json), not node_modules or .turbo:
@@ -588,7 +588,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bash -c "$RF_TESTED_MERGE"
       - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
@@ -631,7 +631,7 @@ jobs:
           WANT: ${{ needs.resolve.outputs.sha }}
           BASE_REF: ${{ github.base_ref }}
         run: bash -c "$RF_TESTED_MERGE"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -850,7 +850,7 @@ jobs:
           # default depth-1 clone does not contain.
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm

@@ -6,10 +6,14 @@ import { isWholeCents, roundMoney } from "@routeflow/pricing";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import {
   priceAdjustmentFailure,
   type PriceAdjustmentFailure,
 } from "@/lib/price-adjustment-failure";
+
+/** The panel's DOM id: the saved page scrolls to it when the More menu's focus return stands down (W-1870 PR-8). */
+export const ADJUST_PANEL_ID = "adjust-prices-panel";
 
 /** B1058: what a bulk run that stopped partway, or was refused as overpaying, tells the operator (fixed copy). */
 function PriceAdjustmentFailureNotice({ failure }: { failure: PriceAdjustmentFailure }) {
@@ -46,7 +50,7 @@ function subCentPrice(raw: string | undefined): number | null {
  */
 export function AdjustPricesPanel({
   invoice,
-  onClose,
+  onClose: closePanel,
   onCreditRefused,
 }: {
   invoice: Invoice;
@@ -55,6 +59,37 @@ export function AdjustPricesPanel({
 }) {
   const { toast } = useToast();
   const adjust = useAdjustInvoicePrices();
+
+  // W-1870 PR-8: the panel mounts at the foot of the invoice, below the fold. Bring it into view (house pattern:
+  // block "nearest") and put focus on the first price field, so the keyboard and a screen reader land inside it.
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  // W-1870 feel: Escape and Cancel close the panel and hand focus back to the control that opened it (More actions
+  // when that control is gone, e.g. the panel was chosen from the menu).
+  const focusReturn = useFocusReturn(() =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
+    ),
+  );
+  const onClose = () => {
+    closePanel();
+    focusReturn.onCloseAutoFocus(new Event("focus", { cancelable: true }));
+  };
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+  React.useEffect(() => {
+    const root = rootRef.current;
+    focusReturn.onOpenAutoFocus(); // before the first field takes focus
+    const onKey = (e: KeyboardEvent) =>
+      e.key === "Escape" && !e.defaultPrevented && onCloseRef.current();
+    root?.addEventListener("keydown", onKey);
+    return () => root?.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  React.useEffect(() => {
+    const root = rootRef.current;
+    root?.scrollIntoView?.({ block: "nearest" });
+    root?.querySelector<HTMLInputElement>('input[type="number"]')?.focus({ preventScroll: true });
+  }, []);
 
   const items = invoice.items ?? [];
   const [prices, setPrices] = React.useState<Record<string, string>>(() =>
@@ -117,7 +152,7 @@ export function AdjustPricesPanel({
   }
 
   return (
-    <Card title="Adjust prices">
+    <Card ref={rootRef} id={ADJUST_PANEL_ID} title="Adjust prices">
       <p className="mb-4 text-sm text-navy/70">
         Override unit prices on this invoice. Totals will be recalculated and an audit note
         appended.

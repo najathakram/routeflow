@@ -12,15 +12,10 @@
 // payments, SA-1552 refunds, W-1496 T3c/T4 roles); that lane flips the row to `live` with its writer and owns the final
 // name. `writeAuditEvent` refuses a reserved row.
 
-/** Who or what made the change (SA-1549's `PaymentRecordedVia` words). */
-export const AUDIT_VIA_VALUES = [
-  "STAFF",
-  "DRIVER",
-  "COUNTER",
-  "BUYER_ONLINE",
-  "IMPORT",
-  "SYSTEM",
-] as const;
+import { PAYMENT_RECORDED_VIA_VALUES } from "./enums";
+
+/** Who or what made the change (SA-1549's `PaymentRecordedVia` words): the one pinned list, never a second hand-typed copy (L-072). */
+export const AUDIT_VIA_VALUES = PAYMENT_RECORDED_VIA_VALUES;
 export type AuditVia = (typeof AUDIT_VIA_VALUES)[number];
 
 /** The History and Activity filter areas. */
@@ -57,6 +52,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "payment",
   "CustomerRefund",
   "StaffRole",
+  "SurfaceLayout",
 ] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPE_VALUES)[number];
 
@@ -207,6 +203,14 @@ export const AUDIT_EVENT_REGISTRY = {
     // renders them. Same stored strings, same entity type.
     ["settings.navLayout.update", "none", "Sidebar layout changed"],
     ["settings.navLayout.reset", "none", "Sidebar layout reset"],
+    // W-1497 PR-A: the dashboard layout store writes these two (a support save names the platform admin in impersonatedBy).
+    [
+      "layout.dashboard.update",
+      "none",
+      "Dashboard layout changed",
+      { entityType: "SurfaceLayout" },
+    ],
+    ["layout.dashboard.reset", "none", "Dashboard layout reset", { entityType: "SurfaceLayout" }],
   ]),
   // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded waits for H-5. Reserved: SA-1552
   // the refund rows, W-1496 T3c/T4 the role rows.

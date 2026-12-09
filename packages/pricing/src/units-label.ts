@@ -14,24 +14,39 @@ import { formatQtySplit, normalizeBoxesPieces } from "./pricing";
  *
  * Extracted from DemandCard's original `unitsLabel()` — shared so the product
  * detail page's on-hand figures use the identical pattern.
+ *
+ * `unitsLabelParts` returns the same text as separate parts: the piece count first,
+ * then the parenthetical box breakdown only when there is one (a product with no box
+ * unit, or under one whole box, gets a single part). `unitsLabel` is their join.
  */
+export function unitsLabelParts(
+  units: number | string | null | undefined,
+  unitsPerBox?: number | null,
+  unit?: string | null,
+): string[] {
+  // Prisma Decimal columns arrive as numeric STRINGS, and a missing field must
+  // degrade to a dash rather than throw inside a render.
+  const u = Number(units);
+  if (!Number.isFinite(u)) return ["—"];
+  const n = u.toLocaleString("en-US");
+  const upb = Number(unitsPerBox ?? 0);
+  // Not boxed: the figure is denominated in the product's own unit, so keep its noun.
+  if (!(upb > 1)) return [`${n} ${unit?.trim() || "pcs"}`];
+  // Boxed: a piece count — `unit` is the box noun, so it must NOT be used here.
+  if (u <= 0) return [`${n} pcs`];
+  const split = normalizeBoxesPieces({ qty: u, unitsPerBox: upb });
+  // Under one whole box the split only repeats the count ("21 pcs (21 pcs)"), so say it once (B1478).
+  if ((split.boxes ?? 0) <= 0) return [`${n} pcs`];
+  return [
+    `${n} pcs`,
+    `(${formatQtySplit({ qty: split.qty, boxes: split.boxes, pieces: split.pieces })})`,
+  ];
+}
+
 export function unitsLabel(
   units: number | string | null | undefined,
   unitsPerBox?: number | null,
   unit?: string | null,
 ): string {
-  // Prisma Decimal columns arrive as numeric STRINGS, and a missing field must
-  // degrade to a dash rather than throw inside a render.
-  const u = Number(units);
-  if (!Number.isFinite(u)) return "—";
-  const n = u.toLocaleString("en-US");
-  const upb = Number(unitsPerBox ?? 0);
-  // Not boxed: the figure is denominated in the product's own unit, so keep its noun.
-  if (!(upb > 1)) return `${n} ${unit?.trim() || "pcs"}`;
-  // Boxed: a piece count — `unit` is the box noun, so it must NOT be used here.
-  if (u <= 0) return `${n} pcs`;
-  const split = normalizeBoxesPieces({ qty: u, unitsPerBox: upb });
-  // Under one whole box the split only repeats the count ("21 pcs (21 pcs)"), so say it once (B1478).
-  if ((split.boxes ?? 0) <= 0) return `${n} pcs`;
-  return `${n} pcs (${formatQtySplit({ qty: split.qty, boxes: split.boxes, pieces: split.pieces })})`;
+  return unitsLabelParts(units, unitsPerBox, unit).join(" ");
 }

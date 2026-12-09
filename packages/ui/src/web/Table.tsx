@@ -34,6 +34,8 @@ export interface TableProps<TData> {
   onSortingChange?: OnChangeFn<SortingState>;
   /** The server already sorted the rows: the header still shows and changes the sort, rows keep their order. */
   manualSorting?: boolean;
+  /** Extra classes for a body row, merged after the built-in row classes. */
+  rowClassName?: (row: Row<TData>) => string | undefined;
 }
 
 const SKELETON_ROWS = 5;
@@ -50,6 +52,7 @@ export function Table<TData>({
   sorting,
   onSortingChange,
   manualSorting = false,
+  rowClassName,
 }: TableProps<TData>) {
   const [innerSorting, setInnerSorting] = React.useState<SortingState>([]);
   const sortingState = sorting ?? innerSorting;
@@ -163,6 +166,7 @@ export function Table<TData>({
                 className={cn(
                   "transition-colors",
                   onRowClick && "cursor-pointer hover:bg-surface-raised",
+                  rowClassName?.(row),
                 )}
                 onClick={() => onRowClick?.(row)}
               >

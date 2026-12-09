@@ -1,4 +1,4 @@
-import { normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
+import { normalizeBoxesPieces, round3, roundMoney } from "@routeflow/pricing";
 import type { InvoiceEditPreview, InvoiceEditRoute } from "@routeflow/types";
 
 /**
@@ -121,7 +121,7 @@ export function reductionLinesOf(
     .filter((r) => r.change < 0 && r.sourceLineId)
     .map((r) => {
       const row = storedRows.find((x) => x.id === r.sourceLineId)!;
-      const qty = Math.round(-r.change * 1000) / 1000;
+      const qty = round3(-r.change);
       const unitsPerBox = row.unitsPerBox ?? null;
       const split =
         (unitsPerBox ?? 0) > 1 && (row.boxes != null || row.pieces != null)

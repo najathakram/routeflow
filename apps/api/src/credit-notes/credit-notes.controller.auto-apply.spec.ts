@@ -26,4 +26,22 @@ describe("CreditNotesController.create (PR-3d)", () => {
     expect(service.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1");
     expect(out).toMatchObject({ id: "cn-1", autoApplied: false, autoApplyResult: pass });
   });
+
+  it("IF-2c0 pin: the create calls the service with no caller transaction, so the replay lookup and the write share the service's own", async () => {
+    const service = {
+      create: jest.fn().mockResolvedValue({ id: "cn-1" }),
+      autoApplyMemoAcrossInvoices: jest.fn().mockResolvedValue({ enabled: false }),
+    };
+    const controller = new CreditNotesController(service as never, {} as never);
+    const dto = { customerId: "c1", amount: 40 } as never;
+
+    await controller.create(dto, "key-1");
+
+    expect(service.create).toHaveBeenCalledTimes(1);
+    const [dtoArg, internal, request] = service.create.mock.calls[0];
+    expect(dtoArg).toBe(dto);
+    expect(internal).toEqual({}); // no tx, no pooled refund: nothing the caller owns
+    expect(internal).not.toHaveProperty("tx");
+    expect(request).toEqual({ idempotencyKey: "key-1" });
+  });
 });

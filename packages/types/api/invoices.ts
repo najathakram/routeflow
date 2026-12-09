@@ -184,6 +184,8 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /** W-1884: the sum of the live (non-void) credit memos already made from this invoice; `excess` is net of it. */
+  creditedBefore: number;
   /**
    * W-1757: the reason the SAVE would refuse this body (an `InvoiceEditBlockReason`, or the credit-limit code), from
    * the save's own judge; null when it would pass. Same meaning as `SaleEditAnswerPreview.wouldRefuse`. A consent ask
@@ -343,4 +345,19 @@ export interface InvoiceRevisionEntry {
   /** Null on a row written before IF-2b by the order-edit writer (totals only). */
   before: InvoiceRevisionFigures | null;
   after: InvoiceRevisionFigures | null;
+}
+
+/**
+ * W-1723 IF-2h: one address frozen on an invoice (`Invoice.billTo` / `Invoice.shipTo`, nullable Json). Mirrors the fields
+ * of CustomerAddress at the moment it was stamped; null on the invoice means "no address was stamped". No writer or
+ * reader until W-1723 PR 3, which adds the one helper that builds and reads it.
+ */
+export interface InvoiceAddressSnapshot {
+  /** Display name on the address block (the customer's name unless edited on this invoice). */
+  name?: string | null;
+  line1: string;
+  line2?: string | null;
+  city: string;
+  state: string;
+  zip: string;
 }

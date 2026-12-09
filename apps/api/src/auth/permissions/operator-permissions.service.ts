@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { OperatorPermissionGroup, UserRole } from "@prisma/client";
 import type { MyPermissions, PermissionsMode } from "@routeflow/types";
+import { OPERATOR_GRANT_REQUIRED_GROUPS } from "./operator-default-denied";
 import { priceEditReported } from "./price-edit-answer";
 import { PrismaService } from "../../prisma/prisma.service";
 
@@ -28,13 +29,14 @@ export interface EffectivePermissions {
 
 /**
  * The groups an operator holds, from the groups an admin switched OFF: every group minus the denied
- * ones, in display order. An empty or missing deny list means every group. Unknown values in the input
+ * ones, in display order, and minus every grant-required group (`OPERATOR_GRANT_REQUIRED_GROUPS`: no grant
+ * record = denied). An empty or missing deny list means every group except those. Unknown values in the input
  * are ignored (they can never be added to the result).
  */
 export function groupsFromDenied(
   denied: readonly OperatorPermissionGroup[] | null | undefined,
 ): OperatorPermissionGroup[] {
-  const off = new Set(denied ?? []);
+  const off = new Set([...(denied ?? []), ...OPERATOR_GRANT_REQUIRED_GROUPS]);
   return ALL_PERMISSION_GROUPS.filter((group) => !off.has(group));
 }
 
@@ -43,7 +45,7 @@ export function groupsFromDenied(
  * refuses); the price-edit answer reads the same deny list through `operatorDeniedGroups` and does refuse.
  *
  *   TENANT_ADMIN / SUPER_ADMIN -> every group, version 0, no database read.
- *   OPERATOR                   -> every group minus the row's `deniedPermissionGroups`.
+ *   OPERATOR                   -> every group minus the row's `deniedPermissionGroups` and the grant-required groups.
  *   anyone else                -> none.
  */
 @Injectable()

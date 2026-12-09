@@ -54,7 +54,8 @@ export function draftSummary(snapshot: InvoiceDraftSnapshot, savedAt: number): s
 }
 
 /**
- * Calm, non-modal, one sentence and two actions. It never takes focus; the status line is announced politely.
+ * Calm, non-modal, one sentence and two actions. It takes focus once: onto Dismiss, the first time a Restore lands
+ * (the Restore button it replaces held focus). Otherwise it never takes focus; the status line is announced politely.
  * `notice` (after a restore dropped something) replaces the offer with a one-line, dismissible note.
  */
 export function InvoiceDraftBanner({
@@ -78,6 +79,10 @@ export function InvoiceDraftBanner({
   onDiscard: () => void;
   onDismissNotice: () => void;
 }) {
+  const dismissRef = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (restored) dismissRef.current?.focus();
+  }, [restored]);
   if (!summary && !notice && !restored) return null;
   return (
     <section
@@ -123,6 +128,7 @@ export function InvoiceDraftBanner({
           </>
         ) : (
           <Button
+            ref={dismissRef}
             size="sm"
             variant="secondary"
             className={cn(TAP_TARGET)}

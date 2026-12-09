@@ -124,6 +124,13 @@ export interface CreateCreditNoteDto {
   /** P5-13: optional ISO date after which this credit is excluded from the wallet
    *  and can never be applied (manual or auto). Must be in the future. */
   expiresAt?: string;
+  /** IF-2c0: the source invoice's `updatedAt` as the caller saw it (needs `invoiceId`); a mismatch is 409 INVOICE_STALE. */
+  expectedInvoiceUpdatedAt?: string;
+  /**
+   * W-1884: this memo credits what was paid beyond this invoice total (the total the edit review showed; needs `invoiceId`). The
+   * server refuses an amount above the cash paid beyond it that no earlier memo of the invoice already credited.
+   */
+  excessOverTotal?: number;
 }
 
 /** POST /credit-notes answers the saved note plus, when "Automatically apply credits" ran, what the pass did (R-1616).
@@ -132,9 +139,14 @@ export type CreatedCreditNote = CreditNote & { autoApplyResult?: MemoAutoApplyRe
 
 export function useCreateCreditNote(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto>({
+  return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto & { idempotencyKey?: string }>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
-    mutationFn: (dto) => apiClient.post("/credit-notes", dto).then((r) => r.data),
+    // W-1722: an optional key makes a retry of the same prompt a replay (IF-2c0); without one the request is as before.
+    mutationFn: ({ idempotencyKey, ...dto }) =>
+      (idempotencyKey
+        ? apiClient.post("/credit-notes", dto, { headers: { "Idempotency-Key": idempotencyKey } })
+        : apiClient.post("/credit-notes", dto)
+      ).then((r) => r.data),
     // B343: the customer statement's outstanding/available-credit figures come from a
     // separate query (useCustomerStatement) that this mutation never invalidated — a
     // statement left open showed pre-credit-note numbers until an unrelated remount.

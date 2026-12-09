@@ -130,6 +130,7 @@ describe("SalesHistoryCard: returned, net and margin (T6, T10)", () => {
 describe("SalesHistoryCard: period row (T7, T8)", () => {
   it("T7: From 2026-11-01 and To 2026-11-15 reach both hooks", () => {
     renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Custom date range" }));
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-01" } });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-11-15" } });
     const want = { from: "2026-11-01", to: "2026-11-15" };
@@ -139,6 +140,7 @@ describe("SalesHistoryCard: period row (T7, T8)", () => {
 
   it("T7: From after To shows the message and keeps the previous params", () => {
     renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Custom date range" }));
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-01" } });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-11-15" } });
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-20" } });
@@ -171,12 +173,16 @@ describe("SalesHistoryCard: period row (T7, T8)", () => {
       "aria-pressed",
       "true",
     );
+    // OB-10 F084: the dates stay out of sight until Custom is chosen, and then hold the preset's range
+    expect(screen.queryByLabelText("From")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Custom date range" }));
     expect(screen.getByLabelText("From")).toHaveValue("2026-09-01");
     expect(screen.getByLabelText("To")).toHaveValue("2026-11-29");
   });
 
   it("the From input cannot go back further than the server's 36-month window from To", () => {
     renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Custom date range" }));
     const to = screen.getByLabelText("To") as HTMLInputElement;
     fireEvent.change(to, { target: { value: "2026-11-15" } });
     expect(screen.getByLabelText("From")).toHaveAttribute("min", "2023-12-01");

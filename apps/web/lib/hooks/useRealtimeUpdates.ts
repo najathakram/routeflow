@@ -7,7 +7,7 @@ import { connectSocket, disconnectSocket } from "../socket";
 import { OP_KEYS } from "../auth-keys";
 import { describeReturnReason } from "@/lib/reason-copy";
 import { invalidateInvoiceMoney } from "@/lib/api/invoices";
-import { ECHO_GRACE_MS, wasCreatedHere } from "@/lib/order-created-echo";
+import { ECHO_GRACE_MS, holdOrderEcho, wasCreatedHere } from "@/lib/order-created-echo";
 
 export function useRealtimeUpdates() {
   const qc = useQueryClient();
@@ -38,19 +38,23 @@ export function useRealtimeUpdates() {
 
     socket.on(
       "order.created",
-      (data: { orderNumber: string; customerName: string; urgent: boolean }) => {
+      (data: { orderId?: string; orderNumber: string; customerName: string; urgent: boolean }) => {
         void qc.invalidateQueries({ queryKey: ["orders"] });
         void qc.invalidateQueries({ queryKey: ["dashboard"] });
-        // F17: this tab's own create is announced by its "Order created" toast; wait a beat so the create response
-        // can claim the event before we decide whether it is somebody else's order.
-        const timer = setTimeout(() => {
-          echoTimers.delete(timer);
-          if (wasCreatedHere(data.orderNumber)) return;
+        const show = () =>
           toast({
             title: data.urgent ? "🚨 Urgent order placed" : "New order placed",
             description: `${data.customerName} — order ${data.orderNumber}`,
             variant: data.urgent ? "error" : undefined,
           });
+        // W-1870 V2: while this tab's own sale is in flight the echo waits for the reply, which says whose it is.
+        if (holdOrderEcho({ orderId: data.orderId, orderNumber: data.orderNumber, show })) return;
+        // F17: this tab's own create is announced by its "Order created" toast; wait a beat so the create response
+        // can claim the event before we decide whether it is somebody else's order.
+        const timer = setTimeout(() => {
+          echoTimers.delete(timer);
+          if (wasCreatedHere(data.orderNumber, data.orderId)) return;
+          show();
         }, ECHO_GRACE_MS);
         echoTimers.add(timer);
       },

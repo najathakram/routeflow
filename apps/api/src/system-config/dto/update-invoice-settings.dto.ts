@@ -64,7 +64,7 @@ export class UpdateInvoiceSettingsDto {
   hideBalanceDue?: boolean;
 
   // SA-1197: SystemConfig `invoice.showAccountBalance`. When true an account customer's invoice PDF, invoice email and
-  // invoice page print the open balance block under Balance Due. Absent = off (only the string "true" turns it on).
+  // invoice page print the open balance block under Balance Due. Absent = ON (IF-4a: only the stored string "false" turns it off).
   @IsOptional()
   @IsBoolean()
   showAccountBalance?: boolean;

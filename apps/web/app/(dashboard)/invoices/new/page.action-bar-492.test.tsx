@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import NewInvoicePage from "./page";
 
@@ -122,5 +122,57 @@ describe("row 492 — invoice action bar at phone width", () => {
     expect(screen.getByRole("button", { name: /^cancel$/i }).className).toMatch(
       /min-h-\[?(11|44px)\]?/,
     );
+  });
+
+  // W-1870 PR-10 fix 2: below md the bar is ONE row; the secondary actions fold into the existing More menu.
+  it("PR-10: one row below md, the secondary actions also live in the More menu (same handlers)", async () => {
+    const user = userEvent.setup();
+    const el = await bar();
+    expect(el.firstElementChild?.className).toContain("max-md:flex-nowrap");
+    await user.click(within(el).getByRole("button", { name: "More actions" }));
+    for (const name of [/^preview$/i, /^download$/i, /^save as draft$/i, /^cancel$/i]) {
+      expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("menuitem", { name: /^cancel$/i }));
+    expect(mockPush).toHaveBeenCalledWith("/invoices");
+  });
+
+  it("PR-10: at 390 Drafts shows only its count, the Total steps down, and Cancel is a bordered button like Drafts", async () => {
+    const el = await bar();
+    expect(screen.getByTestId("draft-dock-slot").className).toContain(
+      "max-md:[&_.dd-word]:sr-only",
+    );
+    expect(el.textContent).toContain("Total amount");
+    expect(screen.getByText(/^\$/, { selector: "p.font-bold" }).className).toContain(
+      "max-[480px]:text-base",
+    );
+    expect(screen.getByRole("button", { name: /^cancel$/i }).className).toContain("border");
+  });
+
+  // W-1870 PR-10 (Mac BETA must 1): whatever the bar hides below md must be reachable in More, in both modes.
+  async function foldedButNotInMore(basisName: RegExp) {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: basisName }));
+    const el = screen.getByTestId("invoice-action-bar");
+    const hidden = within(el)
+      .getAllByRole("button")
+      .filter((b) => b.className.includes("max-md:hidden"))
+      .map((b) => b.textContent!.trim());
+    await user.click(within(el).getByRole("button", { name: "More actions" }));
+    const items = screen.getAllByRole("menuitem").map((m) => m.textContent!.trim());
+    return { hidden, items, missing: hidden.filter((h) => !items.includes(h)) };
+  }
+
+  it("Other charge: every button hidden at 390 is a More item", async () => {
+    const r = await foldedButNotInMore(/other charge/i);
+    expect(r.hidden).toEqual(["Preview", "Download", "Save as draft", "Cancel"]);
+    expect(r.missing).toEqual([]);
+  });
+
+  it("New sale: the only button hidden at 390 is Cancel, and it is the More item", async () => {
+    const r = await foldedButNotInMore(/new sale/i);
+    expect(r.hidden).toEqual(["Cancel"]);
+    expect(r.items).toEqual(["Cancel"]);
   });
 });

@@ -47,7 +47,6 @@ function useMorePages(id: string, cursors: string[]) {
 
 export default function RuleDetailPage() {
   const { setTitle } = usePageTitle();
-  React.useEffect(() => setTitle("Portal limits & rules"), [setTitle]);
   const { toast } = useToast();
   const id = String(useParams<{ id: string }>()?.id ?? "");
   const role = useAuth().user?.role;
@@ -68,6 +67,10 @@ export default function RuleDetailPage() {
   const [lifting, setLifting] = React.useState(false);
 
   const rule = first.data;
+  React.useEffect(
+    () => setTitle("Portal limits & rules", { pageHasH1: !first.isLoading }),
+    [setTitle, rule, first.isLoading],
+  );
   const pages: RuleDetailDto[] = [
     ...(rule ? [rule] : []),
     ...more.flatMap((q) => (q.data ? [q.data] : [])),
@@ -96,13 +99,13 @@ export default function RuleDetailPage() {
       <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
         <BackLink />
         <Card className="space-y-3 p-4" role="alert">
-          <p className="font-medium text-danger">
+          <h1 className="font-medium text-danger">
             {status === 404
               ? "This rule no longer exists."
               : status === 403
                 ? "You don't have access to selling restrictions."
                 : "Couldn't load this rule."}
-          </p>
+          </h1>
           {status !== 404 && status !== 403 && (
             <Button size="sm" variant="secondary" onClick={() => first.refetch()}>
               Try again

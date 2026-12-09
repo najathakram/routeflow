@@ -142,7 +142,12 @@ describe("invoice terms and due date on a counter sale paid at the till (CQ-26)"
 
   it("an on-account counter invoice keeps the Terms & Conditions row", () => {
     seedSession("OPERATOR");
-    mockInvoice = invoice(COUNTER, { ...TERMS, status: "SENT", terms: "Net 30", payments: [] });
+    mockInvoice = invoice(COUNTER, {
+      ...TERMS,
+      status: "SENT",
+      terms: "Balance due within 30 days of delivery.",
+      payments: [],
+    });
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.getByText("Terms & Conditions:")).toBeInTheDocument();
   });

@@ -24,6 +24,9 @@ export const API_ERROR_CODES = {
   ORDER_REVISION_STALE: "ORDER_REVISION_STALE",
   INVOICE_STALE: "INVOICE_STALE",
   NAV_LAYOUT_CHANGED: "NAV_LAYOUT_CHANGED",
+  LAYOUT_NO_TENANT: "LAYOUT_NO_TENANT",
+  LAYOUT_ROLE_NOT_ALLOWED: "LAYOUT_ROLE_NOT_ALLOWED",
+  LAYOUT_VERSION_CONFLICT: "LAYOUT_VERSION_CONFLICT",
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
   INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
@@ -1038,6 +1041,8 @@ export const API_ERROR_CODES = {
    * credit first (POST /vendor-bills/:id/payments/:paymentId/move-to-credit).
    */
   BILL_HAS_PAYMENTS: "BILL_HAS_PAYMENTS",
+  /** 409 (W-1483 P4a-2): a bill that backs purchase-order charges (live or voided) cannot be deleted; it can be voided. */
+  BILL_HAS_PO_CHARGES: "BILL_HAS_PO_CHARGES",
   /** 409 from move-to-credit: the payment is a draw of supplier credit (void or delete hands it back), not cash. */
   BILL_PAYMENT_NOT_CASH: "BILL_PAYMENT_NOT_CASH",
   /** 409 from move-to-credit: the bill has no supplier, so there is no account to hold the credit. */

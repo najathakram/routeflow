@@ -141,11 +141,12 @@ describe("readInvoiceAccountBalance: the statement's basis, added never subtract
     expect(r.openBalance).toBe(50);
   });
 
-  it("T5: unapplied credit notes and advances are never read or netted", async () => {
-    const { prisma, reads } = fakePrisma([open("inv-b", 30)]);
+  // IF-4a (owner 2026-12-09, "Add credit rows"): credit is now read in owed mode, but it is never netted into the open
+  // balance; it prints as its own two rows (invoice-account-balance.account-mode.spec.ts).
+  it("T5: unapplied credit notes and advances are never netted into the open balance", async () => {
+    const { prisma } = fakePrisma([open("inv-b", 30)]);
     const r = shown(await readInvoiceAccountBalance(prisma, model(), ON, NOW));
     expect(r.openBalance).toBe(80);
-    expect(reads.map((x) => x.model)).toEqual(["invoice"]);
   });
 
   it("T6: a PENDING or DRAFT payment on another invoice leaves others unchanged", async () => {

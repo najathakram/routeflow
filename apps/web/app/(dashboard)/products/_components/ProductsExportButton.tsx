@@ -13,7 +13,7 @@ export interface ProductsExportFilters {
   category?: string;
   stockStatus?: "IN_STOCK" | "LOW" | "OUT_OF_STOCK";
   isActive?: boolean;
-  /** The list's "Hidden from portal" filter (`false` = hidden only). */
+  /** The list's "Hidden from customers" filter (`false` = hidden only). */
   portalVisible?: boolean;
   section?: string;
 }
@@ -22,8 +22,20 @@ const PRESETS = [7, 30, 90] as const;
 /** A preset of N days is N calendar days inclusive of today: from = today − (N − 1). */
 const presetFrom = (days: number) => isoDay(days - 1);
 
+/** A filter beyond the default list (active products): the label then says "Export filtered". */
+function isFiltered(f: ProductsExportFilters): boolean {
+  return !!(
+    f.search ||
+    f.category ||
+    f.stockStatus ||
+    f.isActive === false ||
+    f.portalVisible !== undefined ||
+    f.section
+  );
+}
+
 /**
- * "Export CSV (N products)" — the whole filtered catalog (not just the loaded page) as a
+ * "Export (N)" / "Export filtered (N)" (OB-9 F048/F050; N is the rows exported) — the whole filtered catalog (not just the loaded page) as a
  * streamed CSV from GET /products/export.csv, with sales-stat columns for the chosen period.
  * OPERATOR / TENANT_ADMIN only (the endpoint enforces the same).
  */
@@ -101,7 +113,8 @@ export function ProductsExportButton({
         aria-expanded={open}
         data-testid="products-export-button"
       >
-        Export CSV ({total} {total === 1 ? "product" : "products"})
+        {isFiltered(filters) ? "Export filtered" : "Export"}{" "}
+        <span className="text-xs font-normal opacity-70">({total})</span>
       </Button>
       {open && (
         <div

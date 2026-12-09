@@ -72,12 +72,15 @@ describe("CreditNotesService.validateAndBuildCnItems: B960 own-line check vs the
         findMany: jest.fn().mockResolvedValue(invoices),
       },
       creditNote: {
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: lump ? 100 : 0 } }),
         // the per-invoice legacy term (by invoiceId = Y) finds the lump; so does the POOL read (by OR)
         findMany: jest.fn(async (args: any) =>
-          lump && (args.where.invoiceId === undefined || args.where.invoiceId === "inv-y")
-            ? [{ id: "cn-lump" }]
-            : [],
+          args.select?.amount
+            ? lump
+              ? [{ amount: 100 }]
+              : []
+            : lump && (args.where.invoiceId === undefined || args.where.invoiceId === "inv-y")
+              ? [{ id: "cn-lump" }]
+              : [],
         ),
       },
       creditNoteItem: {
@@ -145,7 +148,7 @@ describe("CreditNotesService.validateAndBuildCnItems: B960 own-line check vs the
     const db = fakeDb();
     await service.validateAndBuildCnItems(db, onY(100), {});
     const byInvoice = db.creditNote.findMany.mock.calls.filter(
-      (c: any[]) => typeof c[0].where.invoiceId === "string", // the per-invoice legacy term; SA-1091's room reads {in: ids}
+      (c: any[]) => typeof c[0].where.invoiceId === "string" && !c[0].select?.amount, // W-1884: not the header cap read (select amount); the per-invoice legacy term; SA-1091's room reads {in: ids}
     );
     expect(byInvoice).toEqual([]);
   });
@@ -175,9 +178,12 @@ describe("CreditNotesService.validateAndBuildCnItems: B960 own-line check vs the
         ]),
       },
       creditNote: {
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 55 } }),
         findMany: jest.fn(async (args: any) =>
-          args.where.invoiceId === undefined ? [{ id: "cn-lump" }] : [],
+          args.select?.amount
+            ? [{ amount: 55 }]
+            : args.where.invoiceId === undefined
+              ? [{ id: "cn-lump" }]
+              : [],
         ),
       },
       creditNoteItem: {

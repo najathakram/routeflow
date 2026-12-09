@@ -78,6 +78,17 @@ import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
 import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
 import { WhatsNextBanner } from "./_components/WhatsNextBanner";
+import {
+  BarButton,
+  foldedBarItems,
+  HIDE_OTHER_ACTIONS,
+  OtherAction,
+  SHOW_OTHER_ACTIONS,
+  useAdjustFromMenu,
+} from "./_components/invoice-bar-fold";
+import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
+import { afterMenuCloses } from "@/lib/after-menu-closes";
+import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
 import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { useCustomerAdvancePayments } from "@/lib/api/customers";
@@ -108,6 +119,7 @@ import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
+import { BarEditLink } from "./_components/BarEditLink";
 import {
   type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
@@ -127,7 +139,12 @@ import { useAuth } from "@/lib/auth-context";
 import { ReviewFlagNotice } from "@/components/ReviewFlagNotice";
 import { HandOverStamp } from "@/components/HandOverStamp";
 import { seesHandOverStamp } from "@/lib/handover-stamp";
-import { isPaidAtSale, termsAndConditionsToShow } from "@/lib/invoice-sale-terms";
+import {
+  isPaidAtSale,
+  isPaymentTermsText,
+  termsAndConditionsToShow,
+} from "@/lib/invoice-sale-terms";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import {
   tenantDateOf,
   tenantTodayIso,
@@ -294,6 +311,14 @@ function RecordPaymentModal({
   prefill?: Partial<PaymentFormState> | null;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
+  // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
+  const focusReturn = useFocusReturn(
+    () =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
+      ),
+    { focusFirst: true },
+  );
   const [form, setForm] = React.useState<PaymentFormState>({
     method: "ACH",
     amount: "",
@@ -343,6 +368,8 @@ function RecordPaymentModal({
       open={isOpen}
       onClose={onClose}
       title="Record payment"
+      onOpenAutoFocus={focusReturn.onOpenAutoFocus}
+      onCloseAutoFocus={focusReturn.onCloseAutoFocus}
       description="Log a payment received for this invoice."
       footer={
         <>
@@ -1085,10 +1112,12 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
+      {...returnFocus}
       title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
       description={
         sendFailed
@@ -1131,71 +1160,6 @@ function NoEmailModal({
   );
 }
 
-// ─── Action Toolbar Dropdown ──────────────────────────────────────────────────
-
-function DropdownMenu({
-  trigger,
-  items,
-}: {
-  trigger: React.ReactNode;
-  items: Array<{
-    label: string;
-    onClick: () => void;
-    disabled?: boolean;
-    danger?: boolean;
-    hint?: string;
-  }>;
-}) {
-  const [open, setOpen] = React.useState(false);
-  const ref = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    function handle(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
-  return (
-    <div ref={ref} className="relative">
-      <div onClick={() => setOpen((v) => !v)}>{trigger}</div>
-      {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] max-w-[18rem] overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
-          {items.map((item, i) => (
-            <button
-              key={i}
-              onClick={() => {
-                item.onClick();
-                setOpen(false);
-              }}
-              disabled={item.disabled}
-              className={cn(
-                "flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm transition-colors",
-                item.hint && "items-start",
-                item.disabled
-                  ? "cursor-not-allowed text-navy/30"
-                  : item.danger
-                    ? "text-danger hover:bg-danger/5"
-                    : "text-navy hover:bg-surface-raised",
-              )}
-            >
-              {item.hint ? (
-                <span className="flex flex-col gap-0.5">
-                  {item.label}
-                  <span className="whitespace-normal text-xs text-navy/70">{item.hint}</span>
-                </span>
-              ) : (
-                item.label
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function InvoiceDetailPage() {
@@ -1203,6 +1167,8 @@ export default function InvoiceDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
+  const folded = useBelowBreakpoint("lg"); // W-1870 V8: the phone/tablet bar keeps three controls
+  const [showOther, setShowOther] = React.useState(false);
   // IF-2.13: the history read needs FINANCE or ORDERS; with both off the row is not offered.
   const deniedGroups = useDeniedGroups();
   const revisionRowAllowed = !(deniedGroups.includes("FINANCE") && deniedGroups.includes("ORDERS"));
@@ -1296,6 +1262,7 @@ export default function InvoiceDetailPage() {
     null,
   );
   const [showAdjustPanel, setShowAdjustPanel] = React.useState(false);
+  const adjustMenu = useAdjustFromMenu(showAdjustPanel);
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isReopenOpen, setIsReopenOpen] = React.useState(false);
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
@@ -1318,8 +1285,11 @@ export default function InvoiceDetailPage() {
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (invoice) setTitle(invoice.invoiceNumber);
-  }, [invoice, setTitle]);
+    // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
+    setTitle(invoice?.invoiceNumber ?? "Invoice", {
+      pageHasH1: !isLoading && !isError && !!invoice,
+    });
+  }, [invoice, isLoading, isError, setTitle]);
 
   // Regulated SEPARATE_SECTION grouping (T1-16#1): lines whose tracked category is
   // treated as SEPARATE_SECTION are pulled out of the flat list and rendered under
@@ -1425,9 +1395,12 @@ export default function InvoiceDetailPage() {
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
   // ...and the "Terms & Conditions" row that falls back to the same payment terms text ("Net 30")
-  const termsAndConditions = termsAndConditionsToShow(
+  const tcText = termsAndConditionsToShow(
     invoice as Parameters<typeof termsAndConditionsToShow>[0],
   );
+  // W-1870 r2: no second row for a T&C text that is only the payment terms label already shown above
+  const termsAndConditions =
+    tcText && showTerms && isPaymentTermsText(tcText, invoice.paymentTermsLabel) ? null : tcText;
 
   // Draft/Final invoice-PDF stage. Default: DRAFT while it's still the
   // pre-delivery proforma; FINAL once the order is delivered or the invoice is
@@ -1944,6 +1917,26 @@ export default function InvoiceDetailPage() {
       )
     : 0;
 
+  // W-1870 V8: one place decides what Edit is, what Adjust prices needs and which button leads (A3: one primary).
+  const barEdit =
+    status === "DRAFT" && !isPendingMirror
+      ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
+      : issuedEditOn && invoice.editAction === "EDIT"
+        ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
+        : issuedEditOn && invoice.editAction === "EDIT_ORDER"
+          ? {
+              label: "Edit on order",
+              href: `/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`,
+            }
+          : null;
+  // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
+  const showRevert = canRecordPayment && status !== "PARTIAL" && payments.length === 0;
+  const showAdjust =
+    status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
+  const paymentPrimary = canRecordPayment && balanceDue > 0;
+  const rawInvoiceEmail = invoice.customer?.email;
+  const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
+
   return (
     <div className="space-y-4 p-6">
       {/* Back */}
@@ -2000,41 +1993,47 @@ export default function InvoiceDetailPage() {
 
         {/* Zoho-style action toolbar */}
         {isStaff && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div data-testid="invoice-action-bar" className="flex flex-wrap items-center gap-1.5">
+            {/* W-1870 r2: Record payment, the one obvious next step, comes first on the bar */}
+            {canRecordPayment && readOnlyGate.readOnly && (
+              <div>
+                <button
+                  type="button"
+                  disabled
+                  aria-describedby={readOnlyGate.hintId}
+                  data-testid="record-payment-trigger"
+                  className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy shadow-card opacity-50"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Record payment
+                </button>
+                <ReadOnlyHint />
+              </div>
+            )}
+            {/* W-1870 V6: the ONE Record payment entry; a plain button that opens the form (Apply advance is in More). */}
+            {canRecordPayment && !readOnlyGate.readOnly && (
+              <button
+                type="button"
+                data-testid="record-payment-trigger"
+                onClick={() => setIsPaymentOpen(true)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium shadow-card transition-colors",
+                  paymentPrimary
+                    ? "bg-accent-strong text-white hover:bg-accent-deep"
+                    : "border border-surface-border bg-white text-navy hover:bg-surface-raised",
+                )}
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+                Record payment
+              </button>
+            )}
+
             {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Edit is hidden
               and Send is locked with its reason beside it; the note below explains (edit the order). */}
-            {/* Edit — only for a draft that isn't a pending mirror */}
-            {status === "DRAFT" && !isPendingMirror && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<Pencil className="h-3.5 w-3.5" />}
-                href={`/invoices/${invoice.id}/edit`}
-              >
-                Edit
-              </Button>
-            )}
-            {issuedEditOn && invoice.editAction === "EDIT" && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<Pencil className="h-3.5 w-3.5" />}
-                href={`/invoices/${invoice.id}/edit`}
-              >
-                Edit
-              </Button>
-            )}
-            {issuedEditOn && invoice.editAction === "EDIT_ORDER" && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<Pencil className="h-3.5 w-3.5" />}
-                href={`/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`}
-              >
-                Edit on order
-              </Button>
-            )}
-            <UpdateFromOrderAction invoice={invoice} status={status} />
+            {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
+            <OtherAction folded={folded} open={showOther}>
+              <UpdateFromOrderAction invoice={invoice} status={status} />
+            </OtherAction>
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
             {((status === "DRAFT" && !isPendingMirror) ||
@@ -2051,58 +2050,66 @@ export default function InvoiceDetailPage() {
                 ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
                 ccFailed={invoiceCc.isError}
                 onCcRetry={() => void invoiceCc.refetch()}
+                primary={!paymentPrimary && !noEmailOnRecord} // W-1870 V8: one primary on the bar
+                noEmail={noEmailOnRecord}
               />
             )}
-            {canSendReminder({ status, balanceDue }) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<Send className="h-3.5 w-3.5" />}
-                onClick={handleReminder}
-                loading={sendInvoiceReminder.isPending}
-              >
-                Send reminder
-              </Button>
+            {!folded && canSendReminder({ status, balanceDue }) && (
+              <OtherAction folded={!facts.late} open={showOther}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<Send className="h-3.5 w-3.5" />}
+                  onClick={handleReminder}
+                  loading={sendInvoiceReminder.isPending}
+                >
+                  Send reminder
+                </Button>
+              </OtherAction>
             )}
 
             {/* B1372 K4.1: a preview of the printed / downloaded / emailed version; the invoice's own stage is the server's */}
-            <InvoicePreviewToggle
-              stage={defaultPdfVariant}
-              preview={pdfVariant}
-              onPreview={setPdfVariant}
-            />
+            <OtherAction folded open={showOther}>
+              <InvoicePreviewToggle
+                stage={defaultPdfVariant}
+                preview={pdfVariant}
+                onPreview={setPdfVariant}
+              />
+            </OtherAction>
 
             {/* Print — always available */}
-            <Button
-              size="sm"
-              variant="secondary"
-              leftIcon={<Printer className="h-3.5 w-3.5" />}
-              onClick={handlePrint}
-              loading={printInvoice.printing}
-            >
-              Print
-            </Button>
+            {!folded && (
+              <BarButton
+                icon={<Printer className="h-3.5 w-3.5" />}
+                onClick={handlePrint}
+                loading={printInvoice.printing}
+              >
+                Print
+              </BarButton>
+            )}
 
             {/* IF-6a: packing slip (to pack) from THIS invoice's own lines; hidden without ORDERS/DISPATCH */}
-            <PackingSlipButton invoiceId={invoice.id} />
+            <OtherAction folded open={showOther}>
+              <PackingSlipButton invoiceId={invoice.id} />
+            </OtherAction>
 
             {/* PDF Download — always available */}
-            <Button
-              size="sm"
-              variant="secondary"
-              leftIcon={<Download className="h-3.5 w-3.5" />}
-              onClick={handleDownloadPdf}
-              loading={downloadPdf.isPending}
-            >
-              PDF
-            </Button>
+            {!folded && (
+              <BarButton
+                icon={<Download className="h-3.5 w-3.5" />}
+                onClick={handleDownloadPdf}
+                loading={downloadPdf.isPending}
+              >
+                PDF
+              </BarButton>
+            )}
 
-            {/* Revert to draft — SENT/VIEWED/OVERDUE with no payment ROWS at all:
+            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all:
               revertInvoiceToDraft refuses on `invoicePayment.count > 0`, which
               counts DRAFT and VOID rows too. Gating on amountPaid (a CONFIRMED
               sum) would offer a button the server always rejects. */}
-            {(status === "SENT" || status === "VIEWED" || status === "OVERDUE") &&
-              payments.length === 0 && (
+            {!folded && showRevert && (
+              <OtherAction folded open={showOther}>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -2112,10 +2119,11 @@ export default function InvoiceDetailPage() {
                 >
                   Revert to draft
                 </Button>
-              )}
+              </OtherAction>
+            )}
 
             {/* Unvoid — VOID invoices */}
-            {status === "VOID" && (
+            {!folded && status === "VOID" && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -2127,58 +2135,10 @@ export default function InvoiceDetailPage() {
               </Button>
             )}
 
-            {/* Record payment dropdown */}
-            {canRecordPayment && readOnlyGate.readOnly && (
-              <div>
-                <button
-                  type="button"
-                  disabled
-                  aria-describedby={readOnlyGate.hintId}
-                  data-testid="record-payment-trigger"
-                  className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy shadow-card opacity-50"
-                >
-                  <CreditCard className="h-3.5 w-3.5" />
-                  Record payment
-                </button>
-                <ReadOnlyHint />
-              </div>
-            )}
-            {canRecordPayment && !readOnlyGate.readOnly && (
-              <DropdownMenu
-                trigger={
-                  <button
-                    data-testid="record-payment-trigger"
-                    className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy shadow-card transition-colors hover:bg-surface-raised"
-                  >
-                    <CreditCard className="h-3.5 w-3.5" />
-                    Record payment
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
-                }
-                items={[
-                  {
-                    label: "Record payment",
-                    onClick: () => setIsPaymentOpen(true),
-                    disabled: readOnlyGate.readOnly,
-                  },
-                  // B13: web had no way to apply a customer's advance-payment wallet balance —
-                  // only mobile could. Same gate as Record payment; the server also refuses a
-                  // settled/dead/forgiven invoice (CREDIT_NOT_APPLICABLE) regardless.
-                  ...(invoice.customerId
-                    ? [
-                        {
-                          label: "Apply advance",
-                          onClick: () => setIsAdvanceOpen(true),
-                          disabled: readOnlyGate.readOnly,
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-            )}
-
             {/* B1660 PR-3c: credit against this invoice */}
-            <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
+            <OtherAction folded open={showOther}>
+              <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
+            </OtherAction>
 
             {/* Adjust prices — operator-only. Match backend gate exactly:
               PAID/VOID/WRITTEN_OFF reject with "Cannot adjust prices on a
@@ -2186,40 +2146,62 @@ export default function InvoiceDetailPage() {
               button avoids the dead-click + invisible-toast UX where the
               panel opens, the user clicks Apply, and the success/error
               toast gets covered by the install prompt or other corner UI. */}
-            {status !== "VOID" &&
-              status !== "WRITTEN_OFF" &&
-              status !== "PAID" &&
-              !isPendingMirror && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leftIcon={<SlidersHorizontal className="h-3.5 w-3.5" />}
-                  onClick={() => setShowAdjustPanel((v) => !v)}
-                >
-                  Adjust prices
-                </Button>
-              )}
+            {!folded && showAdjust && (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+                onClick={() => setShowAdjustPanel((v) => !v)}
+              >
+                Adjust prices
+              </Button>
+            )}
 
             {/* More actions (...) */}
-            <DropdownMenu
-              trigger={
-                <button
-                  title="More actions"
-                  className={cn(
-                    TAP_TARGET,
-                    "rounded-lg border border-surface-border bg-white shadow-card transition-colors hover:bg-surface-raised",
-                  )}
-                >
-                  <MoreHorizontal className="h-4 w-4 text-navy/70" />
-                </button>
-              }
+            <OrdersMoreMenu
+              onCloseAutoFocus={adjustMenu.onCloseAutoFocus}
               items={[
-                { label: "Duplicate", onClick: handleDuplicate },
+                ...(folded
+                  ? foldedBarItems({
+                      edit: barEdit,
+                      canReminder: canSendReminder({ status, balanceDue }),
+                      showRevert,
+                      showUnvoid: status === "VOID",
+                      showAdjust,
+                      busy: {
+                        reminder: sendInvoiceReminder.isPending,
+                        print: printInvoice.printing,
+                        pdf: downloadPdf.isPending,
+                        revert: revertToDraft.isPending,
+                        unvoid: unvoid.isPending,
+                      },
+                      push: (href) => router.push(href),
+                      onReminder: handleReminder,
+                      onPrint: handlePrint,
+                      onPdf: handleDownloadPdf,
+                      onRevert: () => setIsRevertToDraftOpen(true),
+                      onUnvoid: () => setIsUnvoidOpen(true),
+                      onAdjustChosen: adjustMenu.onAdjustChosen,
+                      onAdjust: () => setShowAdjustPanel((v) => !v),
+                    })
+                  : []),
+                // B13: apply a customer's advance-payment wallet balance (web had no way; only mobile did). Same gate as
+                // Record payment; the server also refuses a settled/dead/forgiven invoice (CREDIT_NOT_APPLICABLE).
+                ...(canRecordPayment && invoice.customerId
+                  ? [
+                      {
+                        label: "Apply advance",
+                        onSelect: afterMenuCloses(() => setIsAdvanceOpen(true)),
+                        disabled: readOnlyGate.readOnly,
+                      },
+                    ]
+                  : []),
+                { label: "Duplicate", onSelect: handleDuplicate },
                 ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
                   ? [
                       {
                         label: "Edit invoice",
-                        onClick: () => undefined,
+                        onSelect: () => undefined,
                         disabled: true,
                         hint: invoiceEditHint(invoice.editBlocked.reason, status),
                       },
@@ -2229,22 +2211,25 @@ export default function InvoiceDetailPage() {
                   // WP3: narrow post-issue correction of dueDate/paymentTermsLabel/
                   // reference/subject only — blocked exactly where the API blocks it.
                   label: "Edit terms",
-                  onClick: () => setIsEditTermsOpen(true),
+                  onSelect: afterMenuCloses(() => setIsEditTermsOpen(true)),
                   disabled: status === "VOID" || status === "WRITTEN_OFF",
                 },
                 {
                   label: "Reopen invoice",
-                  onClick: () => setIsReopenOpen(true),
+                  onSelect: afterMenuCloses(() => setIsReopenOpen(true)),
                   disabled: status !== "PAID",
                 },
                 {
                   label: "Void invoice",
-                  onClick: () => setIsVoidOpen(true),
+                  onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
                   danger: true,
                   disabled: !canVoid || readOnlyGate.readOnly,
                   hint: voidMenuHint(canVoid, status, readOnlyGate),
                 },
-                ...voidSaleUi.items,
+                ...voidSaleUi.items.map(({ onClick, ...item }) => ({
+                  ...item,
+                  onSelect: afterMenuCloses(onClick),
+                })),
                 // SA-1050: moved here from the Record payment dropdown (a loss is not a way to be paid). Offered on
                 // an open invoice; read-only keeps it in the menu but disabled, like the other writes. The server
                 // still refuses anything that is not an open invoice.
@@ -2252,12 +2237,16 @@ export default function InvoiceDetailPage() {
                   ? [
                       {
                         label: "Write off",
-                        onClick: () => setIsWriteOffOpen(true),
+                        onSelect: afterMenuCloses(() => setIsWriteOffOpen(true)),
                         danger: true,
                         disabled: readOnlyGate.readOnly,
                       },
                     ]
                   : []),
+                {
+                  label: showOther ? HIDE_OTHER_ACTIONS : SHOW_OTHER_ACTIONS,
+                  onSelect: () => setShowOther((v) => !v),
+                },
               ]}
             />
           </div>
@@ -2287,12 +2276,7 @@ export default function InvoiceDetailPage() {
       {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner
-            state={facts.state}
-            lateBy={facts.lateBy}
-            partial={facts.partial}
-            onRecordPayment={() => setIsPaymentOpen(true)}
-          />
+          <WhatsNextBanner state={facts.state} lateBy={facts.lateBy} partial={facts.partial} />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
@@ -2325,19 +2309,19 @@ export default function InvoiceDetailPage() {
             <StatusRibbon status={status} staff={isStaff} twoFact={twoFact} />
 
             {/* Invoice letterhead */}
-            <div className="mb-6 flex items-start justify-between gap-4">
-              <div>
+            <div className="mb-6 flex flex-col items-start gap-4 pt-8 sm:flex-row sm:justify-between sm:pt-0">
+              <div className="min-w-0">
                 <p className="font-display text-2xl text-navy">Invoice</p>
                 <p className="mt-1 font-mono text-xs text-navy/70">
                   {invoice.invoiceNumber} ·{" "}
                   {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
                 </p>
               </div>
-              <div className="flex flex-col items-end gap-2">
+              <div className="flex flex-col items-start gap-2 sm:shrink-0 sm:items-end sm:pr-14">
                 <TenantLogo
                   className="h-8 w-8"
                   showName
-                  nameClassName="text-base font-semibold text-navy"
+                  nameClassName="text-base font-semibold text-navy sm:whitespace-nowrap"
                 />
                 {balanceDue > 0 && (
                   <div className="text-right">
@@ -2845,9 +2829,12 @@ export default function InvoiceDetailPage() {
                           })()}
                         {isStaff && canSetCheckStatus && (
                           <div className="mt-1.5">
-                            <DropdownMenu
+                            <OrdersMoreMenu
                               trigger={
-                                <button className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-navy/70 transition-colors hover:bg-surface-raised hover:text-navy">
+                                <button
+                                  type="button"
+                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-navy/70 transition-colors hover:bg-surface-raised hover:text-navy"
+                                >
                                   Check
                                   <ChevronDown className="h-3 w-3" />
                                 </button>
@@ -2855,7 +2842,7 @@ export default function InvoiceDetailPage() {
                               items={[
                                 {
                                   label: "Mark deposited",
-                                  onClick: () => handleSetCheckStatus(pmt.id, "DEPOSITED"),
+                                  onSelect: () => handleSetCheckStatus(pmt.id, "DEPOSITED"),
                                   disabled:
                                     readOnlyGate.readOnly ||
                                     !CHECK_TRANSITIONS[checkStatusForRow ?? "RECORDED"].includes(
@@ -2864,7 +2851,7 @@ export default function InvoiceDetailPage() {
                                 },
                                 {
                                   label: "Mark cleared",
-                                  onClick: () => handleSetCheckStatus(pmt.id, "CLEARED"),
+                                  onSelect: () => handleSetCheckStatus(pmt.id, "CLEARED"),
                                   disabled:
                                     readOnlyGate.readOnly ||
                                     !CHECK_TRANSITIONS[checkStatusForRow ?? "RECORDED"].includes(
@@ -2873,7 +2860,7 @@ export default function InvoiceDetailPage() {
                                 },
                                 {
                                   label: "Mark bounced…",
-                                  onClick: () => setBouncingPayment(pmt),
+                                  onSelect: afterMenuCloses(() => setBouncingPayment(pmt)),
                                   danger: true,
                                   disabled:
                                     readOnlyGate.readOnly ||
@@ -2890,20 +2877,6 @@ export default function InvoiceDetailPage() {
                   );
                 })}
               </ul>
-            )}
-            {isStaff && canRecordPayment && (
-              <div className="mt-4">
-                <WriteButton
-                  variant="secondary"
-                  size="sm"
-                  className="w-full"
-                  leftIcon={<CreditCard className="h-4 w-4" />}
-                  onClick={() => setIsPaymentOpen(true)}
-                >
-                  Record payment
-                </WriteButton>
-                <ReadOnlyHint />
-              </div>
             )}
           </Card>
 

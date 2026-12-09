@@ -35,6 +35,8 @@ interface Props {
   todayFailed?: boolean;
   /** what the date is called: "order" (default: the till, the regular order) or "sale" (the New sale invoice) */
   noun?: OrderDateNoun;
+  /** "field" sits among rectangular form fields (the New sale date); the till keeps the pill. */
+  shape?: "pill" | "field";
 }
 
 export function CounterDateChip({
@@ -49,6 +51,7 @@ export function CounterDateChip({
   onScanKey,
   todayFailed,
   noun = "order",
+  shape = "pill",
 }: Props) {
   const words = ORDER_DATE_COPY[noun];
   const [open, setOpen] = React.useState(false);
@@ -130,7 +133,9 @@ export function CounterDateChip({
         data-testid="counter-date-chip"
         data-direction={direction ?? "TODAY"}
         className={cn(
-          "inline-flex min-h-[44px] items-center gap-1 rounded-full border px-3 text-sm font-medium",
+          "inline-flex items-center gap-1 border px-3 text-sm font-medium",
+          // field: as tall as the form fields it sits among (h-10); the till's pill keeps its 44px target
+          shape === "field" ? "min-h-10 rounded-lg" : "min-h-[44px] rounded-full",
           (!direction || direction === "UNKNOWN") && "border-navy/25 text-navy",
           direction === "BACK" && "border-amber-400 bg-amber-100 text-amber-900",
           direction === "FORWARD" &&
@@ -142,7 +147,10 @@ export function CounterDateChip({
         <button
           ref={mainRef}
           type="button"
-          className="inline-flex min-h-[44px] items-center gap-1.5 bg-transparent"
+          className={cn(
+            "inline-flex items-center gap-1.5 bg-transparent",
+            shape === "field" ? "min-h-10" : "min-h-[44px]",
+          )}
           onKeyDown={onEnter(() => {
             if (canOpen) setOpen(true);
           })}
@@ -163,7 +171,10 @@ export function CounterDateChip({
         {direction ? (
           <button
             type="button"
-            className="inline-flex min-h-[44px] w-8 items-center justify-center bg-transparent"
+            className={cn(
+              "inline-flex w-8 items-center justify-center bg-transparent",
+              shape === "field" ? "min-h-10" : "min-h-[44px]",
+            )}
             aria-label={words.clearName}
             disabled={disabled}
             onKeyDown={onEnter(clear)}

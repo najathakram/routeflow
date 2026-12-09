@@ -79,8 +79,8 @@ const block = /const BASELINE: Record<string, number> = \{([\s\S]*?)\n\};/.exec(
 const baseline = [...block.matchAll(/^\s*"([^"]+)":\s*(\d+),/gm)].map((m) => [m[1], Number(m[2])]);
 const VICTIM = "apps/mobile/components/NewOrderScreen.tsx";
 ok(
-  "S3 parsed HEADROOM and the 22 BASELINE rows from the spec",
-  headroom > 0 && baseline.length === 22,
+  "S3 parsed HEADROOM and the 23 BASELINE rows from the spec",
+  headroom > 0 && baseline.length === 23,
   `(headroom ${headroom}, rows ${baseline.length})`,
 );
 ok(
@@ -129,7 +129,7 @@ function gate(dir) {
 }
 
 try {
-  if (gateSrc !== null && baseline.length === 22 && headroom > 0) {
+  if (gateSrc !== null && baseline.length === 23 && headroom > 0) {
     const atCap = gate(plant("at-cap"));
     ok(
       "S3 every tracked file exactly at baseline + headroom -> gate passes",

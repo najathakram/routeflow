@@ -117,7 +117,7 @@ const EXEMPT: Record<string, { count: number; reason: string }> = {
     reason:
       "ITEM_STATUS_VALUES: a line status set (DELIVERED, CANCELLED), not an order terminal list.",
   },
-  "apps/web/app/(dashboard)/dashboard/page.tsx": {
+  "apps/web/app/(dashboard)/dashboard/_widgets/OrderPipeline.tsx": {
     count: 1,
     reason:
       "The order pipeline strip: the 'all time' caption on its cumulative DELIVERED and CANCELLED tiles, a display caption and not a done-list.",

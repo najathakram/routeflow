@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
@@ -82,8 +83,14 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
   useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
 }));
 
-const openMore = () => fireEvent.click(screen.getByTitle("More actions"));
-const openRecordPayment = () => fireEvent.click(screen.getByTestId("record-payment-trigger"));
+const menu = () => userEvent.setup({ pointerEventsCheck: 0 });
+const openMore = () => menu().click(screen.getByRole("button", { name: "More actions" }));
+// A menu entry that opens a dialog runs a tick after the menu closes.
+const chooseWriteOff = async () => {
+  await openMore();
+  await menu().click(await screen.findByRole("menuitem", { name: "Write off" }));
+  await screen.findByRole("dialog");
+};
 
 describe("invoices/[id]: Write off lives in the More menu (SA-1050 PR-A)", () => {
   beforeEach(() => {
@@ -94,48 +101,50 @@ describe("invoices/[id]: Write off lives in the More menu (SA-1050 PR-A)", () =>
   });
   afterEach(() => seedSession(null));
 
-  it("is gone from the Record payment dropdown", () => {
+  it("is not under Record payment, which is one plain button now; Apply advance is in More (W-1870 V6)", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openRecordPayment();
-    expect(screen.getByRole("button", { name: "Apply advance" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Write off" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("record-payment-trigger")).not.toHaveAttribute("aria-haspopup");
+    await openMore();
+    expect(await screen.findByRole("menuitem", { name: "Apply advance" })).toBeInTheDocument();
   });
 
-  it("is the danger item of the More menu on an open invoice", () => {
+  it("is the danger item of the More menu on an open invoice", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openMore();
-    const item = screen.getByRole("button", { name: "Write off" });
-    expect(item).toBeEnabled();
+    await openMore();
+    const item = await screen.findByRole("menuitem", { name: "Write off" });
+    expect(item).not.toHaveAttribute("aria-disabled", "true");
     expect(item.className).toMatch(/text-danger/);
   });
 
-  it("is not offered once the invoice is no longer open", () => {
+  it("is not offered once the invoice is no longer open", async () => {
     mockStatus = "PAID";
     renderWithProviders(<InvoiceDetailPage />);
-    openMore();
-    expect(screen.queryByRole("button", { name: "Write off" })).not.toBeInTheDocument();
+    await openMore();
+    await screen.findByRole("menuitem", { name: "Duplicate" });
+    expect(screen.queryByRole("menuitem", { name: "Write off" })).not.toBeInTheDocument();
   });
 
-  it("stays in the menu but disabled while the workspace is read-only", () => {
+  it("stays in the menu but disabled while the workspace is read-only", async () => {
     mockReadOnly = true;
     renderWithProviders(<InvoiceDetailPage />);
-    openMore();
-    expect(screen.getByRole("button", { name: "Write off" })).toBeDisabled();
+    await openMore();
+    expect(await screen.findByRole("menuitem", { name: "Write off" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
-  it("the confirm states the amount and keeps the cannot-be-undone copy", () => {
+  it("the confirm states the amount and keeps the cannot-be-undone copy", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openMore();
-    fireEvent.click(screen.getByRole("button", { name: "Write off" }));
+    await chooseWriteOff();
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByTestId("write-off-amount")).toHaveTextContent("$107.00");
     expect(dialog).toHaveTextContent("This action cannot be undone.");
   });
 
-  it("quick reasons fill the required text and the write-off sends it", () => {
+  it("quick reasons fill the required text and the write-off sends it", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openMore();
-    fireEvent.click(screen.getByRole("button", { name: "Write off" }));
+    await chooseWriteOff();
     const dialog = screen.getByRole("dialog");
     for (const label of ["Customer closed", "Bankrupt", "Disputed", "Can't reach them", "Other"]) {
       expect(within(dialog).getByRole("button", { name: label })).toBeInTheDocument();
@@ -147,10 +156,9 @@ describe("invoices/[id]: Write off lives in the More menu (SA-1050 PR-A)", () =>
     expect(mockWriteOff.mock.calls[0][0]).toEqual({ id: "inv-1", reason: "Bankrupt" });
   });
 
-  it("Other empties the text and asks for the person's own words", () => {
+  it("Other empties the text and asks for the person's own words", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openMore();
-    fireEvent.click(screen.getByRole("button", { name: "Write off" }));
+    await chooseWriteOff();
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Disputed" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Other" }));
@@ -162,10 +170,9 @@ describe("invoices/[id]: Write off lives in the More menu (SA-1050 PR-A)", () =>
     expect(within(dialog).getByText(/provide a reason/i)).toBeInTheDocument();
   });
 
-  it("an empty reason is still refused", () => {
+  it("an empty reason is still refused", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openMore();
-    fireEvent.click(screen.getByRole("button", { name: "Write off" }));
+    await chooseWriteOff();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Write off" }));
     expect(mockWriteOff).not.toHaveBeenCalled();
   });

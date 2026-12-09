@@ -126,4 +126,32 @@ describe("T6 through the hook: the cart follows the customer", () => {
     const next = setLines.mock.calls[0][0](walkIn) as SaleLine[];
     expect(next[0]).toMatchObject({ unitPrice: 15, priceType: "MANUAL" });
   });
+
+  describe("W-1871: the till shows what the server books", () => {
+    const withPack = (rowPack: number | null, linePack: number | undefined) => {
+      mockHist = hist({
+        isSuccess: true,
+        isFetching: false,
+        data: {
+          "p-1": { lastPrice: 15, stickyPrice: 15, listPriceAtTime: 10, lastUnitsPerBox: rowPack },
+        } as never,
+      });
+      const line = {
+        ...addScannedProduct([], product, "CASE" as never, 1, 1)[0],
+        unitsPerBox: linePack,
+      };
+      return run(customer, [line as SaleLine]).result.current;
+    };
+
+    it("a $15 remembered at pack 12 on a pack-24 line is not the till's price", () => {
+      expect(withPack(12, 24).rememberedOf("p-1")).toBeNull();
+    });
+    it("a $15 remembered at pack 12 on a line of a now-loose product is not the till's price", () => {
+      expect(withPack(12, undefined).rememberedOf("p-1")).toBeNull();
+    });
+    it("same-pack pin: pack 12 on a pack-12 line, and a null row pack, still read $15", () => {
+      expect(withPack(12, 12).rememberedOf("p-1")).toBe(15);
+      expect(withPack(null, 24).rememberedOf("p-1")).toBe(15);
+    });
+  });
 });

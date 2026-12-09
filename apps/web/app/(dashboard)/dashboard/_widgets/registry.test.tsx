@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import DashboardPage from "../page";
 import type { SurfacePrincipal } from "@routeflow/types";
 import { DASHBOARD_WIDGETS, DashboardWidgetSlot } from "./registry";
@@ -48,7 +48,8 @@ jest.mock("@/lib/api/counter-sale", () => ({
 jest.mock("@/lib/stock-label", () => ({ unitsLabel: () => "" }));
 const q = (data: unknown) => ({ data, isLoading: false, isError: false });
 const list = { data: [], meta: { total: 0 } };
-jest.mock("@/lib/api/orders", () => ({ useOrders: () => q(list) }));
+const mockUseOrders = jest.fn((..._a: unknown[]) => q(list));
+jest.mock("@/lib/api/orders", () => ({ useOrders: (...a: unknown[]) => mockUseOrders(...a) }));
 jest.mock("@/lib/api/finance", () => ({
   useFinanceDashboard: () =>
     q({ summaryTable: { today: { sales: 0 } }, arAging: { total: "0", current: "0" } }),
@@ -64,9 +65,14 @@ jest.mock("@/lib/api-client", () => ({
 
 const FIND: Record<string, () => HTMLElement> = {
   "stat-cards": () => screen.getByTestId("dashboard-stats"),
+  pipeline: () => screen.getByTestId("pipeline-strip"),
   "ar-aging": () => screen.getByRole("heading", { name: "AR aging" }),
   "overdue-invoices": () => screen.getByRole("heading", { name: "Overdue invoices" }),
+  "urgent-orders": () => screen.getByText("No urgent orders at this time."),
+  "route-runs": () => screen.getByRole("heading", { name: "Scheduled route runs" }),
+  "driver-status": () => screen.getByText("Driver status"),
   "low-stock": () => screen.getByRole("heading", { name: "Low stock" }),
+  "recent-orders": () => screen.getByRole("heading", { name: "Recent orders" }),
 };
 
 const principal: SurfacePrincipal = { role: "OPERATOR", deniedGroups: [] };
@@ -102,7 +108,7 @@ describe("dashboard widget table", () => {
           return false;
         }
       }).map((w) => w.id);
-      expect(shown).toEqual(["stat-cards"]);
+      expect(shown).toEqual(["stat-cards", "recent-orders"]);
     } finally {
       authUser = { id: "u1", role: "OPERATOR", tenantSlug: "acme", canActAsDriver: true };
     }
@@ -231,7 +237,8 @@ describe("gated tiles on the page as an OPERATOR (W-1497 PR2 fix)", () => {
   it("when the groups read fails, each gated slot says so in one line, never nothing", () => {
     mockGate = { ...knownGate([]), permsKnown: false, permsFailed: true };
     renderWithProviders(<DashboardPage />);
-    expect(screen.getAllByTestId("tile-access-unknown")).toHaveLength(3);
+    // The three W-1497 PR2 tiles plus the five order, dispatch and driver tiles (B1).
+    expect(screen.getAllByTestId("tile-access-unknown")).toHaveLength(8);
     expect(screen.getByText(/Couldn.t load AR aging/)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "AR aging" })).toBeNull();
   });
@@ -261,5 +268,104 @@ describe("gated tiles on the page as an OPERATOR (W-1497 PR2 fix)", () => {
     renderWithProviders(<DashboardPage />);
     expect(screen.getByRole("heading", { name: "Low stock" })).toBeTruthy();
     expect(screen.getByText("Low stock items")).toBeTruthy();
+  });
+});
+
+describe("order and dispatch tiles on the page as an OPERATOR (W-1497 B1)", () => {
+  afterEach(() => {
+    mockGate = knownGate([]);
+  });
+
+  it("ORDERS denied: pipeline, urgent orders and recent orders render nothing", () => {
+    mockGate = knownGate(["ORDERS"]);
+    renderWithProviders(<DashboardPage />);
+    expect(screen.queryByTestId("pipeline-strip")).toBeNull();
+    expect(screen.queryByText("No urgent orders at this time.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recent orders" })).toBeNull();
+  });
+
+  it("ORDERS denied: no /orders query is enabled and no New order control renders", () => {
+    mockUseOrders.mockClear();
+    mockGate = knownGate(["ORDERS"]);
+    renderWithProviders(<DashboardPage />);
+    const enabledReads = mockUseOrders.mock.calls.filter(
+      (c) => (c[1] as { enabled?: boolean } | undefined)?.enabled === true,
+    );
+    expect(enabledReads).toHaveLength(0);
+    expect(screen.queryByText("Active orders")).toBeNull();
+    expect(screen.queryByText("New order")).toBeNull();
+  });
+
+  it("ORDERS allowed: the /orders reads are enabled and New order renders", () => {
+    mockUseOrders.mockClear();
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const enabledReads = mockUseOrders.mock.calls.filter(
+      (c) => (c[1] as { enabled?: boolean } | undefined)?.enabled === true,
+    );
+    expect(enabledReads.length).toBeGreaterThan(0);
+    expect(screen.getByText("Active orders")).toBeTruthy();
+    expect(screen.getByText("New order")).toBeTruthy();
+  });
+
+  it("the revenue figure never wraps mid-number", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const value = within(screen.getByTestId("dashboard-stats")).getByText("$0.00");
+    expect(value.className).toMatch(/whitespace-nowrap/);
+    expect(value.className).toMatch(/tabular-nums/);
+  });
+
+  it("the revenue figure is not in the same row as the card's icon (it has the card's full width)", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const value = within(screen.getByTestId("dashboard-stats")).getByText("$0.00");
+    const card = value.closest("a")!.firstElementChild!;
+    const icon = card.querySelector("svg")!;
+    // The lowest ancestor holding both the figure and the icon is the card itself, never a flex row of the two.
+    let common: HTMLElement | null = icon.parentElement;
+    while (common && !common.contains(value)) common = common.parentElement;
+    expect(common).toBe(card);
+  });
+
+  it("the stacked revenue figure and its ancestors up to the card carry no negative margin", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const value = within(screen.getByTestId("dashboard-stats")).getByText("$0.00");
+    const card = value.closest("a")!.firstElementChild!;
+    const negative: string[] = [];
+    for (
+      let el: HTMLElement | null = value;
+      el && el !== card.parentElement;
+      el = el.parentElement
+    ) {
+      negative.push(...el.className.split(/\s+/).filter((c) => /(^|:)-m[tbylrxs]?-/.test(c)));
+    }
+    expect(negative).toEqual([]);
+  });
+
+  it("a full operator on the phone grid: six one-column cards, no card spans two columns", () => {
+    mockGate = knownGate([]);
+    renderWithProviders(<DashboardPage />);
+    const grid = screen.getByTestId("dashboard-stats");
+    const cards = Array.from(grid.children);
+    expect(cards).toHaveLength(6);
+    cards.forEach((c) => expect(c.className).not.toMatch(/(^|\s)col-span-2(\s|$)/));
+    expect(grid.className).toMatch(/(^|\s)grid-cols-2(\s|$)/);
+  });
+
+  it("permissions still loading: Active orders is a skeleton, not a dash", () => {
+    mockGate = { ...knownGate([]), permsKnown: false, permsFailed: false };
+    renderWithProviders(<DashboardPage />);
+    const grid = screen.getByTestId("dashboard-stats");
+    expect(within(grid).queryByText("Active orders")).toBeNull();
+    expect(within(grid).queryAllByTestId("stat-skeleton").length).toBeGreaterThan(0);
+  });
+
+  it("DISPATCH denied: route runs hidden, driver status (BASE) stays", () => {
+    mockGate = knownGate(["DISPATCH"]);
+    renderWithProviders(<DashboardPage />);
+    expect(screen.queryByRole("heading", { name: "Scheduled route runs" })).toBeNull();
+    expect(screen.getByText("Driver status")).toBeTruthy();
   });
 });

@@ -65,6 +65,30 @@ export function orderBoundCopy(data: unknown): string | null {
     : `That is more than this order was billed, and none is left to give back. ${exit}`;
 }
 
+/**
+ * W-1884: a credit memo for "paid beyond this total" that is more than the cash paid beyond it and not yet credited. The server
+ * marks it `excessBound: true` with the room left in `remaining` (a number, never parsed from the message). null when the body
+ * is not that refusal; the fixed copy then stands.
+ */
+export function excessBoundCopy(data: unknown): string | null {
+  const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  if (d.excessBound !== true || typeof d.remaining !== "number" || !Number.isFinite(d.remaining))
+    return null;
+  return `Already credited, ${formatMoney(d.remaining)} left`;
+}
+
+/**
+ * W-1884: true for the 400 that says the amount is more than the uncredited excess (`excessBound`, `remaining` a number). The
+ * caller re-runs the edit preview then, so its screen cap is the server's figure again.
+ */
+export function isExcessBoundRefusal(err: unknown): boolean {
+  const data = (err as { response?: { data?: unknown } } | null | undefined)?.response?.data;
+  return (
+    (data as { code?: unknown } | undefined)?.code === API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM &&
+    excessBoundCopy(data) !== null
+  );
+}
+
 /** Shown when the request got no response at all (a timeout or a dropped connection): it may have committed. */
 export const UNCONFIRMED_COPY =
   "We couldn't confirm whether this went through. Refresh and check before trying again.";
@@ -90,7 +114,7 @@ export function creditNoteErrorCopy(err: unknown, fallback: string): string {
     ?.data;
   const code = data?.code;
   if (code === API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM) {
-    const bound = orderBoundCopy(data);
+    const bound = orderBoundCopy(data) ?? excessBoundCopy(data);
     if (bound) return bound;
   }
   if (
