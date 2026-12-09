@@ -12,7 +12,7 @@ import { isStaffRole } from "@/lib/default-unit-line";
  * toggle, and Delete (staff only; it opens the page's DeleteProductConfirm). The pencil (Edit) stays in the page.
  *
  * K11-22: from `sm` up these are the buttons they always were. Below `sm` they fold into one "More actions"
- * menu (Delete last, in red) so the header is one row. The switch is CSS (`max-sm:hidden` / `sm:hidden`), never a
+ * menu (Delete last, in red) so the header is one row. OB-10: Delete is never a button; at every width it sits in that menu. The switch is CSS (`max-sm:hidden` / `sm:hidden`), never a
  * JS width hook, so there is no flash and no layout shift. A menu of one item is not worth a tap: that lone
  * action stays a button at every width.
  */
@@ -104,6 +104,9 @@ export function ProductHeaderControls({
     {
       key: "active",
       label: product.isActive ? "Deactivate" : "Reactivate",
+      title: product.isActive
+        ? "Hides the product from ordering but keeps its history."
+        : undefined,
       run: () =>
         product.isActive
           ? reactivateFlow.askDeactivate(product.id, product.name)
@@ -124,6 +127,7 @@ export function ProductHeaderControls({
   ];
   const useMenu = actions.length + (isStaff ? 1 : 0) > 1;
   const busy = actions.some((a) => a.pending);
+  // OB-10: Delete lives only in the menu (every width); the other actions stay buttons from sm up.
   const hideBelowSm = useMenu ? "max-sm:hidden" : undefined;
 
   return (
@@ -141,25 +145,8 @@ export function ProductHeaderControls({
           {a.label}
         </Button>
       ))}
-      {isStaff && (
-        <div
-          className={cn(
-            "flex items-center sm:ml-2 sm:border-l sm:border-surface-border sm:pl-3",
-            hideBelowSm,
-          )}
-        >
-          <Button
-            size="sm"
-            variant="danger-outline"
-            leftIcon={<Trash2 className="h-4 w-4" />}
-            onClick={openDelete}
-          >
-            Delete
-          </Button>
-        </div>
-      )}
       {useMenu && (
-        <div className="sm:hidden">
+        <div>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button
@@ -196,18 +183,19 @@ export function ProductHeaderControls({
                 {actions.map((a) => (
                   <DropdownMenu.Item
                     key={a.key}
+                    title={a.title}
                     disabled={a.pending}
                     onSelect={() => {
                       afterClose.current = a.run;
                     }}
-                    className={ITEM}
+                    className={cn(ITEM, "sm:hidden")}
                   >
                     {a.label}
                   </DropdownMenu.Item>
                 ))}
                 {isStaff && (
                   <>
-                    <DropdownMenu.Separator className="my-1 h-px bg-surface-border" />
+                    <DropdownMenu.Separator className="my-1 h-px bg-surface-border sm:hidden" />
                     <DropdownMenu.Item
                       onSelect={() => {
                         afterClose.current = openDelete;
