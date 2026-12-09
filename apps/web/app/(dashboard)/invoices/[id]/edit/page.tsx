@@ -39,6 +39,7 @@ import { apiClient } from "@/lib/api-client";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanRowQty } from "../../invoice-scan-level";
+import { EDIT_LINE_GRID } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
@@ -1164,7 +1165,7 @@ export default function EditInvoicePage() {
               {errors.items && <p className="text-xs text-danger">{errors.items}</p>}
               {/* Table header */}
               {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
-              <div className="hidden gap-2 px-1 md:grid md:gap-1.5 md:grid-cols-[minmax(0,1fr)_68px_140px_70px_60px_80px_28px]">
+              <div className={cn("hidden gap-2 px-1 md:grid", EDIT_LINE_GRID)}>
                 <span className="text-xs font-medium text-navy/70">Description</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
                 <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
@@ -1180,7 +1181,10 @@ export default function EditInvoicePage() {
                   // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
                   // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
                   // six-column grid applies from sm up.
-                  className="grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:grid-cols-[minmax(0,1fr)_68px_140px_70px_60px_80px_28px] md:items-start md:gap-1.5 md:border-0 md:pb-0"
+                  className={cn(
+                    "grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:items-start md:border-0 md:pb-0",
+                    EDIT_LINE_GRID,
+                  )}
                 >
                   <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                     <ProductSearchInput

@@ -9,12 +9,23 @@
  * for the wide Rate column.
  */
 export function lineRowGrid(isSale: boolean, showAvgCost: boolean): string {
+  // W-1887: the product track has a real floor (a bare 1fr collapsed to 0 beside 360+ px of fixed tracks), and the
+  // Avg. cost column exists only from 2xl; below it the template is the one without it (the figure shows in the aids row).
   if (isSale) {
+    const base = "md:grid-cols-[minmax(140px,1fr)_70px_160px_100px_32px]";
     return showAvgCost
-      ? "md:grid-cols-[1fr_70px_160px_72px_100px_32px]"
-      : "md:grid-cols-[1fr_70px_160px_100px_32px]";
+      ? `${base} 2xl:grid-cols-[minmax(140px,1fr)_70px_160px_72px_100px_32px]`
+      : base;
   }
+  const base = "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1";
   return showAvgCost
-    ? "md:grid-cols-[minmax(0,1fr)_48px_80px_64px_44px_24px_64px_24px] md:gap-x-1"
-    : "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1";
+    ? `${base} 2xl:grid-cols-[minmax(140px,1fr)_48px_80px_64px_44px_24px_64px_24px]`
+    : base;
 }
+
+/**
+ * W-1887: the md+ column template of the invoice EDIT line rows and their header (one place, like lineRowGrid).
+ * The description track has a real floor, so it never collapses to the 22 px / 0 px the old bare 1fr gave.
+ */
+export const EDIT_LINE_GRID =
+  "md:grid-cols-[minmax(140px,1fr)_68px_140px_70px_60px_80px_28px] md:gap-1.5";

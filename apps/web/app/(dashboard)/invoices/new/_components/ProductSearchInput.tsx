@@ -165,6 +165,7 @@ export function ProductSearchInput({
         type="text"
         placeholder="Description / product…"
         value={query}
+        title={query || undefined}
         onChange={(e) => {
           setQuery(e.target.value);
           onChange(e.target.value, "", "0", undefined, undefined);
@@ -178,7 +179,7 @@ export function ProductSearchInput({
           nav.onKeyDown(e);
         }}
         {...nav.inputProps}
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-ellipsis text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
       />
       <BarcodeScannerButton
         inputRef={inputRef}

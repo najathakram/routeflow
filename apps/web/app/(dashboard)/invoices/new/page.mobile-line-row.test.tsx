@@ -139,7 +139,7 @@ describe("new invoice — the line-item row stacks below md (390px clipping)", (
     const c = cls(row);
     expect(c).toContain("grid-cols-4");
     // W-1870 r2: Other charge keeps Discount and Tax; the md grid is slimmer (description keeps its room) and carries the Amount column.
-    expect(c).toContain("md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px]");
+    expect(c).toContain("md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px]");
     expect(c).toContain("max-md:rounded-lg");
   });
 
@@ -147,7 +147,7 @@ describe("new invoice — the line-item row stacks below md (390px clipping)", (
     await openBuilderWithOneLine();
     const header = screen.getByText("Item details").parentElement!;
     expect(cls(header)).toEqual(expect.arrayContaining(["hidden", "md:grid"]));
-    expect(cls(header)).toContain("md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px]");
+    expect(cls(header)).toContain("md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px]");
     for (const t of ["Qty", "Rate", "Discount", "Tax", "Amount"]) {
       expect(within(header).getByText(t)).toBeInTheDocument();
     }

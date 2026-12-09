@@ -69,6 +69,7 @@ export function InvoiceLineAids({
   onBackToTier,
   excludeInvoiceId,
   scopeSelector,
+  avgCost,
 }: {
   item: InvoiceHistoryLine;
   customer: { id: string; businessName: string } | null;
@@ -82,6 +83,11 @@ export function InvoiceLineAids({
   excludeInvoiceId?: string | null;
   /** The Rate cell, when the aids sit in a row of their own beside it (New sale below md): Alt+H listens there. */
   scopeSelector?: string;
+  /**
+   * W-1887: the Avg. cost column is a 2xl-only column; below it the same figure shows here as a quiet line (md up; below md
+   * the stacked card carries the field). Display only: the value and its format are the column's.
+   */
+  avgCost?: { value?: number | null };
 }) {
   if (!customer || !item.productId || locked) return null;
   const hints = lineHistoryHints(item);
@@ -131,6 +137,14 @@ export function InvoiceLineAids({
       />
       {none && (
         <span className="block text-[11px] text-navy/70">No previous sales to this customer</span>
+      )}
+      {avgCost && (
+        <span
+          data-testid="avg-cost-line"
+          className="hidden text-[11px] text-navy/60 md:block 2xl:hidden"
+        >
+          Avg. cost {avgCost.value ? "$" + avgCost.value.toFixed(2) : "—"}
+        </span>
       )}
       {loading && (
         <span role="status" className="block text-[11px] text-navy/50">
