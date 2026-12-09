@@ -855,7 +855,7 @@ describe("edit mode: role defaults (W-1497 PR-D)", () => {
   const operatorView = (user: unknown, role: unknown) => ({
     data: { surface: "DASHBOARD", source: "USER", roleScopeId: "builtin:OPERATOR", user, role },
   });
-  const asAdmin = () => {
+  const asAdmin = (own: unknown = null) => {
     authUser = { id: "adm1", role: "TENANT_ADMIN", tenantSlug: "acme", tenantId: "t1" };
     mockGet.mockImplementation((url: string) =>
       Promise.resolve(
@@ -863,9 +863,9 @@ describe("edit mode: role defaults (W-1497 PR-D)", () => {
           ? {
               data: {
                 surface: "DASHBOARD",
-                source: "BUILT_IN",
+                source: own ? "USER" : "BUILT_IN",
                 roleScopeId: "builtin:TENANT_ADMIN",
-                user: null,
+                user: own,
                 role: null,
               },
             }
@@ -937,6 +937,137 @@ describe("edit mode: role defaults (W-1497 PR-D)", () => {
     fireEvent.change(select, { target: { value: "builtin:OPERATOR" } });
     expect(mockGet).not.toHaveBeenCalledWith(OPS);
     expect(within(bar).getByRole("button", { name: "Done" })).toBeTruthy();
+  });
+
+  // a role read the test releases by hand, so the "loading" moment can be looked at
+  const holdRoleRead = () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const base = mockGet.getMockImplementation() as (url: string) => Promise<unknown>;
+    mockGet.mockImplementation((url: string) =>
+      url === OPS ? gate.then(() => base(url)) : base(url),
+    );
+    return () => act(async () => release());
+  };
+  const rolePuts = () => mockPut.mock.calls.filter(([u]) => String(u).includes("/roles/"));
+  // a matchMedia the test can fire: the 1024 px query starts wide, `resize(false)` is a tablet rotating to portrait
+  const resizable = () => {
+    const fns: Array<(e: { matches: boolean }) => void> = [];
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query.includes("min-width: 1024px"),
+      media: query,
+      addEventListener: (_t: string, cb: (e: { matches: boolean }) => void) => fns.push(cb),
+      removeEventListener: jest.fn(),
+    })) as never;
+    return (wide: boolean) => act(() => fns.forEach((cb) => cb({ matches: wide })));
+  };
+
+  it("resize below 1024 while editing Operators never PUTs /roles/ (a dirty role draft is kept, not saved)", async () => {
+    asAdmin();
+    const resize = resizable();
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    fireEvent.change(await editFor(), { target: { value: "builtin:OPERATOR" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Key figures" }));
+    resize(false);
+    // the Me layout is what the page draws now: Low stock is in it, and not in the Operators draft
+    expect(await screen.findByRole("heading", { name: "Low stock" })).toBeTruthy();
+    for (const done of screen.queryAllByRole("button", { name: "Done" })) fireEvent.click(done);
+    expect(rolePuts()).toHaveLength(0);
+    expect(screen.getByText(/finish .*wider/i)).toBeTruthy();
+    const done = screen.getAllByRole("button", { name: "Done" })[0] as HTMLElement;
+    expect(done.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(done.getAttribute("aria-describedby") ?? "none")).toBeTruthy();
+    // wide again: the kept draft is still there, still the Operators one
+    resize(true);
+    const select = await editFor();
+    expect((select as HTMLSelectElement).value).toBe("builtin:OPERATOR");
+    expect(select.getAttribute("aria-disabled")).toBe("true");
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  it("resize below 1024 with a clean Operators draft ends role mode: the phone sheet's Done only PUTs /me", async () => {
+    asAdmin();
+    const resize = resizable();
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    fireEvent.change(await editFor(), { target: { value: "builtin:OPERATOR" } });
+    await screen.findByRole("button", { name: "Reset the Operators default" });
+    resize(false);
+    const sheet = await screen.findByRole("dialog", { name: "Edit dashboard" });
+    fireEvent.click(await within(sheet).findByRole("switch", { name: "Show Low stock" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    expect(mockPut.mock.calls[0]?.[0]).toBe("/layouts/dashboard/me");
+    expect(rolePuts()).toHaveLength(0);
+  });
+
+  it("Edit for keeps showing the chosen role while its default loads", async () => {
+    asAdmin();
+    const release = holdRoleRead();
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    const select = (await editFor()) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "builtin:OPERATOR" } });
+    expect(select.value).toBe("builtin:OPERATOR");
+    expect(select.getAttribute("aria-busy")).toBe("true");
+    await release();
+    await screen.findByRole("button", { name: "Reset the Operators default" });
+    expect(select.value).toBe("builtin:OPERATOR");
+    expect(select.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("while the role default loads the canvas controls are disabled, so a Hide pressed then is never lost", async () => {
+    asAdmin();
+    const release = holdRoleRead();
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.change(await editFor(), { target: { value: "builtin:OPERATOR" } });
+    const controls = () => [
+      screen.getByRole("button", { name: "Hide Low stock" }),
+      screen.getAllByRole("button", { name: /^Move .* (earlier|later)$/ })[1] as HTMLElement,
+      within(bar).getByRole("button", { name: "Add widget" }),
+    ];
+    for (const c of controls()) expect((c as HTMLButtonElement).disabled).toBe(true);
+    await release();
+    await screen.findByRole("button", { name: "Reset the Operators default" });
+    for (const c of [
+      within(bar).getByRole("button", { name: "Add widget" }),
+      screen.getAllByRole("button", { name: /^Hide / })[0] as HTMLElement,
+    ]) {
+      expect((c as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
+  it("the personal-count line is a polite status region", async () => {
+    asAdmin();
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.change(await editFor(), { target: { value: "builtin:OPERATOR" } });
+    const line = await within(bar).findByText(/2 people use their own layout/);
+    expect(line.closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("Undo on a Me toast writes to /me even after Edit for is switched to Operators", async () => {
+    asAdmin(
+      row({ scopeId: "adm1", doc: { widgets: ["stat-cards", "pipeline"], hidden: ["low-stock"] } }),
+    );
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.click(within(bar).getByRole("button", { name: "Reset" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    await screen.findByText("Dashboard saved");
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    await openEditor();
+    fireEvent.change(await editFor(), { target: { value: "builtin:OPERATOR" } });
+    await screen.findByRole("button", { name: "Reset the Operators default" });
+    const undos = screen.getAllByRole("button", { name: "Undo" });
+    fireEvent.click(undos[undos.length - 1] as HTMLElement);
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(2));
+    expect(mockPut.mock.calls.map(([u]) => u)).toEqual([
+      "/layouts/dashboard/me",
+      "/layouts/dashboard/me",
+    ]);
   });
 
   it("an operator has no Edit for", async () => {

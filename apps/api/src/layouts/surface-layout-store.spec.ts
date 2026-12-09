@@ -416,4 +416,25 @@ describe("SurfaceLayoutStore (W-1497 PR-A)", () => {
     expect(f.db.surfaceLayout.createMany).not.toHaveBeenCalled();
     expect(f.audits).toHaveLength(0);
   });
+
+  it("write() refuses a tenant that is not the request's, on the create and the update path, before any query", async () => {
+    for (const expectedVersion of [0, 1]) {
+      const err = store.write({
+        tenantId: "globex",
+        surface: "DASHBOARD" as never,
+        scope: "ROLE" as never,
+        scopeId: "builtin:OPERATOR",
+        doc: docB,
+        expectedVersion,
+        actor: { userId: "u-op1" },
+        audit: { update: "layout.dashboard.update", reset: "layout.dashboard.reset" },
+      });
+      expect(await status(err)).toBe(404);
+    }
+    expect(f.db.surfaceLayout.findUnique).not.toHaveBeenCalled();
+    expect(f.db.surfaceLayout.createMany).not.toHaveBeenCalled();
+    expect(f.db.surfaceLayout.updateMany).not.toHaveBeenCalled();
+    expect(f.rows).toHaveLength(0);
+    expect(f.audits).toHaveLength(0);
+  });
 });
