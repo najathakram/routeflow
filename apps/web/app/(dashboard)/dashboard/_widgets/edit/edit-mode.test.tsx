@@ -709,4 +709,100 @@ describe("edit mode: second Beta 2 round", () => {
     });
     await conflictThen("Keep mine");
   });
+
+  describe("keyboard walker round", () => {
+    const edge = () => document.getElementById("grid-edge-live")?.textContent ?? "";
+    const rectsMock = () =>
+      jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        const i = Number(this.closest("[data-card-index]")?.getAttribute("data-card-index") ?? 0);
+        const top = i * 100;
+        return {
+          x: 0,
+          y: top,
+          top,
+          left: 0,
+          right: 300,
+          bottom: top + 90,
+          width: 300,
+          height: 90,
+          toJSON() {},
+        } as DOMRect;
+      });
+    const handles = () => screen.getAllByRole("button", { name: /^Reorder / });
+
+    it("mid-list Up announces only the final slot, never a wrong-direction one", async () => {
+      renderWithProviders(<DashboardPage />);
+      await openEditor();
+      await screen.findAllByRole("button", { name: /^Reorder / });
+      rectsMock();
+      const said: string[] = [];
+      const region = document.querySelector("[id^='DndLiveRegion']") as Element;
+      new MutationObserver(() => said.push(region.textContent ?? "")).observe(region, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      const h = handles()[4];
+      const of = handles().length;
+      h.focus();
+      await press(h, "Space");
+      said.length = 0;
+      await press(h, "ArrowUp");
+      expect(said.filter((s) => /Moved to position/.test(s))).toEqual([
+        `Moved to position 4 of ${of}`,
+      ]);
+    });
+
+    it("an arrow at an edge says 'Already first' or 'Already last'", async () => {
+      renderWithProviders(<DashboardPage />);
+      await openEditor();
+      await screen.findAllByRole("button", { name: /^Reorder / });
+      rectsMock();
+      const first = handles()[0];
+      first.focus();
+      await press(first, "Space");
+      await press(first, "ArrowUp");
+      expect(edge()).toBe("Already first");
+      await press(first, "Escape");
+      const last = handles()[handles().length - 1];
+      last.focus();
+      await press(last, "Space");
+      await press(last, "ArrowDown");
+      expect(edge()).toBe("Already last");
+    });
+
+    it("Hide moves focus to the next card's Hide, else the previous, else Add widget", async () => {
+      renderWithProviders(<DashboardPage />);
+      await openEditor();
+      const hides = () => screen.getAllByRole("button", { name: /^Hide / });
+      const titles = () => hides().map((b) => b.getAttribute("aria-label"));
+      const before = titles();
+      fireEvent.click(hides()[1]);
+      await waitFor(() => expect(document.activeElement).toBe(hides()[1]));
+      expect(titles()).not.toContain(before[1]);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(before[2]);
+      fireEvent.click(hides()[hides().length - 1]);
+      await waitFor(() => expect(document.activeElement).toBe(hides()[hides().length - 1]));
+      while (screen.queryAllByRole("button", { name: /^Hide / }).length) {
+        fireEvent.click(hides()[0]);
+      }
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add widget" })),
+      );
+    });
+
+    it("the 409 prompt opens on Keep mine, not the close X", async () => {
+      mockPut.mockRejectedValueOnce({
+        response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
+      });
+      renderWithProviders(<DashboardPage />);
+      const bar = await openEditor();
+      fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+      fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+      const keep = await screen.findByRole("button", { name: "Keep mine" });
+      await waitFor(() => expect(document.activeElement).toBe(keep));
+    });
+  });
 });

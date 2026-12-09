@@ -1,4 +1,4 @@
-import { indexKeyboardCoordinates } from "./grid-keys";
+import { indexKeyboardCoordinates, isIntermediate } from "./grid-keys";
 
 /** A grid of cards of mixed sizes: a full-width card, two halves, a tall half, a short half, a full-width card. */
 const RECTS: Record<string, { left: number; top: number; width: number; height: number }> = {
@@ -65,5 +65,39 @@ describe("grid keyboard: every arrow moves one slot, whatever the card sizes", (
   });
   it("an arrow key is taken (the page does not scroll)", () => {
     expect(press("ArrowDown", "b").preventDefault).toHaveBeenCalled();
+  });
+});
+
+describe("keyboard intent hooks", () => {
+  const run = (code: string, from: string) => {
+    const hooks = { target: jest.fn(), edge: jest.fn() };
+    const r = RECTS[from];
+    indexKeyboardCoordinates(IDS, hooks)(
+      { code, preventDefault: jest.fn() } as unknown as KeyboardEvent,
+      {
+        context: {
+          active: { id: from },
+          over: { id: from },
+          collisionRect: { ...r, right: r.left + r.width, bottom: r.top + r.height },
+          droppableRects: new Map(Object.entries(RECTS)),
+        },
+      } as never,
+    );
+    return hooks;
+  };
+  it("reports the slot the key is heading for", () => {
+    expect(run("ArrowUp", "d").target).toHaveBeenCalledWith("c");
+    expect(run("ArrowDown", "d").target).toHaveBeenCalledWith("e");
+  });
+  it("reports an edge instead of a target", () => {
+    const first = run("ArrowUp", "a");
+    expect(first.edge).toHaveBeenCalledWith("Already first");
+    expect(first.target).not.toHaveBeenCalled();
+    expect(run("ArrowDown", "f").edge).toHaveBeenCalledWith("Already last");
+  });
+  it("only the slot the key headed for is announced", () => {
+    expect(isIntermediate("c", "d")).toBe(true);
+    expect(isIntermediate("c", "c")).toBe(false);
+    expect(isIntermediate(null, "d")).toBe(false);
   });
 });
