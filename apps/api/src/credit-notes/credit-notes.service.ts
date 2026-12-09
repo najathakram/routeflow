@@ -20,7 +20,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
 import { creditRoomRefusal } from "../regulated/credit-reversal-room";
-import { roundMoney, sumConfirmed, remainingCapacity } from "@routeflow/pricing";
+import { roundMoney, sumConfirmed, remainingCapacity, uncreditedExcess } from "@routeflow/pricing";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { InvoiceStatus, PaymentMethod } from "@prisma/client";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -132,6 +132,7 @@ export class CreditNotesService {
       invoiceId?: string;
       amount: number;
       items?: Array<{ invoiceItemId: string; amount: number; qty?: number }>;
+      excessOverTotal?: number;
     },
     // #2648 / SA-535b(1): the reissue's pre-reserve DRY RUN only — leaves the note about to be
     // voided out of BOTH caps, so the dry run counts exactly the headroom its void frees. create()
@@ -199,21 +200,43 @@ export class CreditNotesService {
       );
     }
 
-    const existingCredits = await db.creditNote.aggregate({
+    // One read of the invoice's own live notes serves both caps (W-1884: the invoice-total cap and the excess bound).
+    const ownNotes: Array<{ amount: unknown }> = await db.creditNote.findMany({
       where: {
         invoiceId: dto.invoiceId,
         status: { not: "VOID" },
         ...(opts.excludeCreditNoteId ? { id: { not: opts.excludeCreditNoteId } } : {}),
       },
-      _sum: { amount: true },
+      select: { amount: true },
     });
-    const totalExisting = Number(existingCredits._sum.amount ?? 0);
+    const totalExisting = roundMoney(ownNotes.reduce((sum, n) => sum + Number(n.amount), 0));
     const invoiceTotal = Number(invoice.total);
     if (totalExisting + dto.amount > invoiceTotal + 0.001) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
         `Credit note amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,
       );
+    }
+
+    // W-1884: a memo for "paid beyond this total" may not credit more than the cash paid beyond it that no earlier memo of
+    // this invoice already credited (the one figure, uncreditedExcess). Runs pre-reserve and in-tx under the Invoice lock.
+    if (dto.excessOverTotal != null) {
+      const payments = await db.invoicePayment.findMany({
+        where: { invoiceId: dto.invoiceId },
+        select: { amount: true, status: true, method: true },
+      });
+      const room = uncreditedExcess({
+        payments,
+        total: dto.excessOverTotal,
+        ownNotes: ownNotes as Array<{ amount: number }>,
+      });
+      if (dto.amount > room + 0.001)
+        throw new BadRequestException({
+          code: API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
+          excessBound: true,
+          message: `Credit note amount (${dto.amount}) is more than what was paid beyond the total and not yet credited (${room} left).`,
+          remaining: room,
+        });
     }
 
     // SA-1091 (row 631): ONE order-wide bound, always (SA-1053's, widened). A lump staff note (no line items) has no line check,
@@ -614,6 +637,8 @@ export class CreditNotesService {
       expiresAt?: string;
       /** IF-2c0: the source invoice's updatedAt as the caller saw it; a mismatch is 409 INVOICE_STALE. */
       expectedInvoiceUpdatedAt?: string;
+      /** W-1884: this memo credits the cash paid beyond this total; bounded by what no earlier memo of the invoice credited. */
+      excessOverTotal?: number;
     },
     internal: {
       ledgerReversedByReturn?: boolean;
@@ -654,6 +679,8 @@ export class CreditNotesService {
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
     if (dto.expectedInvoiceUpdatedAt != null && !dto.invoiceId)
       throw new BadRequestException("expectedInvoiceUpdatedAt needs an invoiceId");
+    if (dto.excessOverTotal != null && !dto.invoiceId)
+      throw new BadRequestException("excessOverTotal needs an invoiceId");
 
     // IF-2c0: a committed replay of this key answers before anything is read or reserved.
     const replay = creditNoteReplay<{ creditNoteId: string }>(

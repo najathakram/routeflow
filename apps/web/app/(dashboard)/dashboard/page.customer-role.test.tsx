@@ -31,18 +31,21 @@ jest.mock("@/lib/api/counter-sale", () => ({
     showButton: false,
     mayUseTill: true,
     permsKnown: true,
+    permsFailed: false,
+    deniedGroups: [],
     capability: undefined,
   }),
 }));
 jest.mock("@/lib/stock-label", () => ({ unitsLabel: () => "" }));
 const q = (data: unknown) => ({ data, isLoading: false, isError: false });
 const list = { data: [], meta: { total: 0 } };
+let mockOverdue: unknown = list;
 jest.mock("@/lib/api/orders", () => ({ useOrders: () => q(list) }));
 jest.mock("@/lib/api/finance", () => ({
   useFinanceDashboard: () =>
     q({ summaryTable: { today: { sales: 0 } }, arAging: { total: "0", current: "0" } }),
 }));
-jest.mock("@/lib/api/invoices", () => ({ useInvoices: () => q(list) }));
+jest.mock("@/lib/api/invoices", () => ({ useInvoices: () => q(mockOverdue) }));
 jest.mock("@/lib/api/routes", () => ({ useRouteRuns: () => q(list) }));
 jest.mock("@/lib/api/drivers", () => ({ useDrivers: () => q(list) }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => q(list) }));
@@ -58,6 +61,7 @@ const newOrderLinks = (c: HTMLElement) =>
 
 beforeEach(() => {
   window.localStorage.clear();
+  mockOverdue = list;
   authUser = { id: "u1", role: "OPERATOR", tenantSlug: "acme" };
 });
 
@@ -78,5 +82,17 @@ describe("REG-B1 dashboard Quick create by role", () => {
   it("REG-B1 an OPERATOR twin has New order", () => {
     const { container } = renderWithProviders(<DashboardPage />);
     expect(newOrderLinks(container)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("W-1497 B1 a CUSTOMER keeps what today's page shows", () => {
+  it("a CUSTOMER still sees Recent orders and an Overdue invoices figure read from /invoices", () => {
+    authUser = { id: "u1", role: "CUSTOMER", tenantSlug: "acme" };
+    mockOverdue = { data: [], meta: { total: 3 } };
+    renderWithProviders(<DashboardPage />);
+    expect(screen.getByRole("heading", { name: "Recent orders" })).toBeTruthy();
+    const card = screen.getByText("Overdue invoices").closest("a");
+    expect(card?.getAttribute("href")).toBe("/invoices?status=OVERDUE");
+    expect(card?.textContent).toContain("3");
   });
 });

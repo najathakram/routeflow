@@ -4,11 +4,12 @@ import * as React from "react";
  * Tailwind's `sm` (640px) and `md` (768px): below them a page is its phone layout. The order detail's one-row action bar
  * folds at `sm`; the Orders list's Filters button and the card list fold at `md`.
  */
-export type PhoneBreakpoint = "sm" | "md";
+export type PhoneBreakpoint = "sm" | "md" | "lg";
 
 const QUERIES: Record<PhoneBreakpoint, string> = {
   sm: "(max-width: 639px)",
   md: "(max-width: 767px)",
+  lg: "(max-width: 1023px)",
 };
 
 function subscribeTo(query: string) {
@@ -22,6 +23,7 @@ function subscribeTo(query: string) {
 const SUBSCRIBERS: Record<PhoneBreakpoint, (onChange: () => void) => () => void> = {
   sm: subscribeTo(QUERIES.sm),
   md: subscribeTo(QUERIES.md),
+  lg: subscribeTo(QUERIES.lg),
 };
 
 /**

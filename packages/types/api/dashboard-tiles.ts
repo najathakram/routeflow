@@ -18,6 +18,12 @@ export const DASHBOARD_TILE_SOURCES = {
   "ar-aging": { endpoint: "BookkeepingController.getFinanceDashboard", access: "REPORTS|FINANCE" },
   "overdue-invoices": { endpoint: "InvoicesController.findAll", access: "FINANCE" },
   "low-stock": { endpoint: "ProductsController.findAll", access: "BASE" },
+  // W-1497 B1 (A12): the order, dispatch and driver widgets follow the endpoint each one reads. The key figures stay ungated.
+  pipeline: { endpoint: "OrdersController.findAll", access: "ORDERS" },
+  "urgent-orders": { endpoint: "OrdersController.findAll", access: "ORDERS" },
+  "recent-orders": { endpoint: "OrdersController.findAll", access: "ORDERS" },
+  "route-runs": { endpoint: "RouteRunsController.findAll", access: "DISPATCH" },
+  "driver-status": { endpoint: "DriversController.findAll", access: "BASE" },
 } as const satisfies Record<string, DashboardTileSource>;
 
 export type DashboardGatedTileId = keyof typeof DASHBOARD_TILE_SOURCES;

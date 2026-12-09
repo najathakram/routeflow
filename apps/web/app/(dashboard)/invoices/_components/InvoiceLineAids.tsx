@@ -159,6 +159,7 @@ export function InvoiceLineCost({
   onSetToFloor,
   onSellAnyway,
   onDemand,
+  cueSize,
 }: {
   item: {
     key: string;
@@ -172,6 +173,8 @@ export function InvoiceLineCost({
   onSetToFloor: (key: string, price: number) => void;
   onSellAnyway: (key: string) => void;
   onDemand?: boolean;
+  /** Forwarded to MarginHint: "body" makes the floor cues body-size (the New sale form only). */
+  cueSize?: "body";
 }) {
   const [shown, setShown] = React.useState(false);
   if (!item.productId) return null;
@@ -186,6 +189,7 @@ export function InvoiceLineCost({
         acked={acked}
         onSetToFloor={(fp) => onSetToFloor(item.key, fp)}
         onSellAnyway={() => onSellAnyway(item.key)}
+        cueSize={cueSize}
         {...(onDemand ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) } : {})}
       />
     </div>

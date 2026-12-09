@@ -99,12 +99,11 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
   useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
 }));
 
-const openDialog = () =>
-  fireEvent.click(
-    screen
-      .getAllByRole("button", { name: "Record payment" })
-      .find((b) => b.hasAttribute("aria-busy"))!,
-  );
+const openDialog = async () => {
+  // W-1870 V6: ONE control is named "Record payment" (the toolbar's); it opens the form directly.
+  fireEvent.click(screen.getByRole("button", { name: "Record payment" }));
+  await screen.findByRole("dialog");
+};
 const method = () =>
   within(screen.getByRole("dialog")).getByLabelText("Payment method *") as HTMLSelectElement;
 
@@ -118,7 +117,7 @@ describe("invoices/[id] Record payment: method picker (W-1474 R4w)", () => {
 
   it("with no default it opens on the first enabled method, never Cash or ACH", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     await waitFor(() => expect(method().value).toBe("CHECK"));
     expect(Array.from(method().options).map((o) => o.text)).toEqual(["Check", "Other"]);
   });
@@ -126,7 +125,7 @@ describe("invoices/[id] Record payment: method picker (W-1474 R4w)", () => {
   it("with no default it keeps ACH when ACH is enabled", async () => {
     mockMethods = { methods: ["CASH", "ACH", "OTHER"], defaultMethod: null };
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     await waitFor(() => expect(method().options.length).toBe(3));
     expect(method().value).toBe("ACH");
   });
@@ -134,14 +133,14 @@ describe("invoices/[id] Record payment: method picker (W-1474 R4w)", () => {
   it("opens on the business default", async () => {
     mockMethods = { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: "CHECK" };
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     await waitFor(() => expect(method().value).toBe("CHECK"));
   });
 
   it("shows Check number and no Reference for Check", async () => {
     mockMethods = { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: "CHECK" };
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     await waitFor(() => expect(method().value).toBe("CHECK"));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Check number")).toBeInTheDocument();
@@ -151,11 +150,11 @@ describe("invoices/[id] Record payment: method picker (W-1474 R4w)", () => {
   it("a second open applies the default again", async () => {
     mockMethods = { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: "CHECK" };
     renderWithProviders(<InvoiceDetailPage />);
-    openDialog();
+    await openDialog();
     await waitFor(() => expect(method().value).toBe("CHECK"));
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    openDialog();
+    await openDialog();
     await waitFor(() => expect(method().value).toBe("CHECK"));
   });
 

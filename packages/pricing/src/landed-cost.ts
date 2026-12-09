@@ -123,6 +123,46 @@ export function allocatePoCharge(input: AllocatePoChargeInput): number[] {
   }
 }
 
+export interface PoAcquisitionInput {
+  /** One entry per PO line: its merchandise value in whole-cents dollars (boxed lines through `computeLineSubtotal`). */
+  lines: { merchandise: number }[];
+  /** The LIVE charges (not voided, not reversed): amount BEFORE tax. Tax is never an input. */
+  charges: { kind: "ESTIMATE" | "ACTUAL"; amount: number }[];
+}
+
+export interface PoAcquisitionTotals {
+  merchandise: number;
+  expectedCharges: number;
+  actualCharges: number;
+  total: number;
+}
+
+/** W-1483 P4a-2 (SA-1540 A1 9.4): what a PO costs to acquire. Sums in integer cents, so every field is a whole-cent dollar. */
+export function poAcquisitionTotals(input: PoAcquisitionInput): PoAcquisitionTotals {
+  const sum = (label: string, xs: number[]): number =>
+    xs.reduce((a, x) => {
+      assertCents(label, x);
+      return a + toCents(x);
+    }, 0);
+  const merchandise = sum(
+    "line merchandise",
+    input.lines.map((l) => l.merchandise),
+  );
+  const of = (kind: "ESTIMATE" | "ACTUAL") =>
+    sum(
+      `${kind} charge`,
+      input.charges.filter((c) => c.kind === kind).map((c) => c.amount),
+    );
+  const expected = of("ESTIMATE");
+  const actual = of("ACTUAL");
+  return {
+    merchandise: merchandise / 100,
+    expectedCharges: expected / 100,
+    actualCharges: actual / 100,
+    total: (merchandise + expected + actual) / 100,
+  };
+}
+
 export type LandedShareMode =
   "CAPITALISED" | "EXPENSED_STANDARD" | "EXPENSED_LEDGER_GAP" | "EXPENSED_NO_STOCK";
 

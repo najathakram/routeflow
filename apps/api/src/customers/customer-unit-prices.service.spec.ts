@@ -51,6 +51,7 @@ function build(
       unitPrice: string;
       originalPrice: string;
       priceType?: string;
+      unitsPerBox?: number | null;
     }>;
   } = {},
 ) {
@@ -346,6 +347,43 @@ describe("CustomerUnitPricesService pack price parity with resolveBuyerLinePrice
     )!;
     expect(pack.source).not.toBe("history");
     expect(pack.price).toBe(24);
+  });
+
+  it("W-1871: a $27 remembered at pack 12 on a pack-24 product is not the pack's price (tier $24, not history)", async () => {
+    const { svc } = await build({
+      history: [
+        {
+          productId: PRODUCT_ID,
+          unitPrice: "27.00",
+          originalPrice: "24.00",
+          priceType: "MANUAL",
+          unitsPerBox: 12,
+        },
+      ],
+    });
+    const pack = (await svc.get(CUSTOMER_ID, { productId: PRODUCT_ID })).products[0].rows.find(
+      (r) => r.ref === "pack",
+    )!;
+    expect(pack.price).toBe(24);
+    expect(pack.source).not.toBe("history");
+  });
+
+  it("W-1871 same-pack pin: a $27 remembered at the SAME pack 24 still shows as history", async () => {
+    const { svc } = await build({
+      history: [
+        {
+          productId: PRODUCT_ID,
+          unitPrice: "27.00",
+          originalPrice: "24.00",
+          priceType: "MANUAL",
+          unitsPerBox: 24,
+        },
+      ],
+    });
+    const pack = (await svc.get(CUSTOMER_ID, { productId: PRODUCT_ID })).products[0].rows.find(
+      (r) => r.ref === "pack",
+    )!;
+    expect(pack).toEqual(expect.objectContaining({ price: 27, source: "history" }));
   });
 
   it("the remembered price only moves the pack row, never a smaller unit", async () => {

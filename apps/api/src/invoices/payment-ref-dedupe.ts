@@ -132,7 +132,7 @@ export interface PaymentRefInput {
   opts?: PaymentRefOpts;
 }
 
-interface Existing {
+export interface Existing {
   id: string;
   paymentNumber: string | null;
   paidAt: Date;
@@ -295,6 +295,137 @@ function existingOf(hit: { rows: any[]; cents: number }): Existing {
   };
 }
 
+/**
+ * The ONE duplicate rule (SA-837b, SA-879, G4): the existing payment event or advance a payment of `amount` on
+ * `customerId` with the same method and normalised reference repeats, or null. An event is one payment group (its rows
+ * summed, plus the group's own excess advance, SA-879) or one row; an AdvancePayment matches a payment both ways (G4).
+ * `attempt` ids and the `groupId` rows are this payment's own and never match. `capturedSourceRef` (a Stripe capture)
+ * also reports the SAME charge already on the ledger as `sameCharge`. Called by `createPaymentRefGuard` (the writers)
+ * and by the payment review reader, so the two can never disagree. Reads only; `tx` may be any client.
+ */
+export async function findExistingDuplicate(
+  tx: any,
+  q: {
+    customerId: string;
+    method: string;
+    norm: string;
+    amount: number;
+    attempt?: PaymentAttempt;
+    groupId?: string;
+    capturedSourceRef?: string | null;
+  },
+): Promise<{
+  existing: Existing | null;
+  sameCharge: { id: string; paymentGroupId: string | null } | null;
+}> {
+  const target = toCents(roundMoney(q.amount));
+  const { customerId, groupId, norm } = q;
+  const rows: any[] = await tx.invoicePayment.findMany({
+    where: {
+      method: q.method,
+      // every non-void payment with this ref is a duplicate, in-flight DRAFT/PENDING included
+      status: { in: [...DEDUPE_STATUSES] },
+      reference: { not: null },
+      invoice: { customerId },
+      // M4: a duplicate is the same amount (one row) or a member of a payment group (summed below); never every
+      // referenced payment of the customer. The reference itself is judged by the one JS normaliser.
+      OR: [
+        { amount: roundMoney(q.amount) },
+        { paymentGroupId: { not: null } },
+        // m3: the same charge is recognised by its exact reference whatever its amount was
+        ...(q.capturedSourceRef ? [{ reference: q.capturedSourceRef }] : []),
+      ],
+    },
+    select: {
+      id: true,
+      amount: true,
+      paidAt: true,
+      paymentNumber: true,
+      paymentGroupId: true,
+      reference: true,
+      invoiceId: true,
+      invoice: { select: { invoiceNumber: true } },
+    },
+  });
+  const others = rows.filter(
+    (r) =>
+      !q.attempt?.ids.has(r.id) &&
+      !(groupId && r.paymentGroupId === groupId) &&
+      normalizePaymentRef(r.reference) === norm,
+  );
+  // m3: the SAME charge is already on the ledger when ANY candidate carries its exact reference, whatever amount or
+  // event the hit below picks; the caller then settles idempotently instead of recording it twice.
+  const same = q.capturedSourceRef
+    ? others.find((r) => r.reference === q.capturedSourceRef)
+    : undefined;
+  if (same)
+    return {
+      existing: null,
+      sameCharge: { id: same.id, paymentGroupId: same.paymentGroupId ?? null },
+    };
+  // One logical payment = one group (or one row): its amount is the sum of its rows.
+  const events = new Map<string, { rows: any[]; cents: number; grouped: boolean }>();
+  for (const r of others) {
+    const key = r.paymentGroupId ?? r.id;
+    const e = events.get(key) ?? { rows: [], cents: 0, grouped: r.paymentGroupId != null };
+    e.rows.push(r);
+    e.cents += toCents(Number(r.amount));
+    events.set(key, e);
+  }
+  let hit = [...events.values()].find((e) => e.cents === target);
+  if (!hit && [...events.values()].some((e) => e.grouped)) {
+    // A standalone payment's excess is booked as the group's own AdvancePayment (SA-879: the one helper).
+    for (const e of events.values()) {
+      if (!e.grouped) continue;
+      // eslint-disable-next-line no-await-in-loop -- one indexed read per grouped candidate, only on a miss
+      const own = await groupExcessAdvances(tx, {
+        customerId,
+        method: q.method,
+        normRef: norm,
+        groupId: e.rows[0].paymentGroupId,
+      });
+      const extra = own.reduce((s, a) => s + a.cents, 0);
+      if (extra > 0 && e.cents + extra === target) {
+        hit = e;
+        break;
+      }
+    }
+    if (hit) hit.cents = target; // the named amount is the whole payment, excess included
+  }
+  let existing: Existing | null = hit ? existingOf(hit) : null;
+  if (!existing) {
+    // SA-837b item 2 / G4: an AdvancePayment (no status: every row is live) with the same method, normalised
+    // reference and amount is a duplicate too, in BOTH directions with the invoice payments above.
+    const advances: any[] = await tx.advancePayment.findMany({
+      where: {
+        customerId,
+        method: q.method,
+        reference: { not: null },
+        amount: roundMoney(q.amount),
+      },
+      select: { id: true, amount: true, reference: true, receivedAt: true },
+    });
+    const adv = advances.find(
+      (a) =>
+        !q.attempt?.ids.has(a.id) &&
+        toCents(Number(a.amount)) === target &&
+        normalizePaymentRef(a.reference) === norm,
+    );
+    if (adv) {
+      existing = {
+        id: adv.id,
+        paymentNumber: null,
+        paidAt: new Date(adv.receivedAt),
+        cents: toCents(Number(adv.amount)),
+        invoiceId: null,
+        invoiceNumber: null,
+        paymentGroupId: null,
+      };
+    }
+  }
+  return { existing, sameCharge: null };
+}
+
 export function createPaymentRefGuard(p: PaymentRefInput): PaymentRefGuard {
   const norm = normalizePaymentRef(p.reference);
   const attempt = p.opts?.paymentAttempt;
@@ -330,107 +461,18 @@ export function createPaymentRefGuard(p: PaymentRefInput): PaymentRefGuard {
         });
         if (advance) throw new PaymentAlreadyRecordedError(null, advance.id);
       }
-      const target = toCents(roundMoney(p.amount));
-      const groupId = p.opts?.paymentGroupId;
-      const rows: any[] = await tx.invoicePayment.findMany({
-        where: {
-          method: p.method,
-          // every non-void payment with this ref is a duplicate, in-flight DRAFT/PENDING included
-          status: { in: [...DEDUPE_STATUSES] },
-          reference: { not: null },
-          invoice: { customerId },
-          // M4: a duplicate is the same amount (one row) or a member of a payment group (summed below); never every
-          // referenced payment of the customer. The reference itself is judged by the one JS normaliser.
-          OR: [
-            { amount: roundMoney(p.amount) },
-            { paymentGroupId: { not: null } },
-            // m3: the same charge is recognised by its exact reference whatever its amount was
-            ...(captured ? [{ reference: captured.sourceRef }] : []),
-          ],
-        },
-        select: {
-          id: true,
-          amount: true,
-          paidAt: true,
-          paymentNumber: true,
-          paymentGroupId: true,
-          reference: true,
-          invoiceId: true,
-          invoice: { select: { invoiceNumber: true } },
-        },
+      const found = await findExistingDuplicate(tx, {
+        customerId,
+        method: p.method,
+        norm,
+        amount: p.amount,
+        attempt,
+        groupId: p.opts?.paymentGroupId,
+        capturedSourceRef: captured?.sourceRef ?? null,
       });
-      const others = rows.filter(
-        (r) =>
-          !attempt?.ids.has(r.id) &&
-          !(groupId && r.paymentGroupId === groupId) &&
-          normalizePaymentRef(r.reference) === norm,
-      );
-      if (captured) {
-        // m3: the SAME charge is already on the ledger when ANY candidate carries its exact reference, whatever amount
-        // or event the hit below picks; the caller then settles idempotently instead of recording it twice.
-        const same = others.find((r) => r.reference === captured.sourceRef);
-        if (same) throw new PaymentAlreadyRecordedError(same.paymentGroupId ?? null, same.id);
-      }
-      // One logical payment = one group (or one row): its amount is the sum of its rows.
-      const events = new Map<string, { rows: any[]; cents: number; grouped: boolean }>();
-      for (const r of others) {
-        const key = r.paymentGroupId ?? r.id;
-        const e = events.get(key) ?? { rows: [], cents: 0, grouped: r.paymentGroupId != null };
-        e.rows.push(r);
-        e.cents += toCents(Number(r.amount));
-        events.set(key, e);
-      }
-      let hit = [...events.values()].find((e) => e.cents === target);
-      if (!hit && [...events.values()].some((e) => e.grouped)) {
-        // A standalone payment's excess is booked as the group's own AdvancePayment (SA-879: the one helper).
-        for (const e of events.values()) {
-          if (!e.grouped) continue;
-          // eslint-disable-next-line no-await-in-loop -- one indexed read per grouped candidate, only on a miss
-          const own = await groupExcessAdvances(tx, {
-            customerId,
-            method: p.method,
-            normRef: norm,
-            groupId: e.rows[0].paymentGroupId,
-          });
-          const extra = own.reduce((s, a) => s + a.cents, 0);
-          if (extra > 0 && e.cents + extra === target) {
-            hit = e;
-            break;
-          }
-        }
-        if (hit) hit.cents = target; // the named amount is the whole payment, excess included
-      }
-      let existing: Existing | null = hit ? existingOf(hit) : null;
-      if (!existing) {
-        // SA-837b item 2 / G4: an AdvancePayment (no status: every row is live) with the same method, normalised
-        // reference and amount is a duplicate too, in BOTH directions with the invoice payments above.
-        const advances: any[] = await tx.advancePayment.findMany({
-          where: {
-            customerId,
-            method: p.method,
-            reference: { not: null },
-            amount: roundMoney(p.amount),
-          },
-          select: { id: true, amount: true, reference: true, receivedAt: true },
-        });
-        const adv = advances.find(
-          (a) =>
-            !attempt?.ids.has(a.id) &&
-            toCents(Number(a.amount)) === target &&
-            normalizePaymentRef(a.reference) === norm,
-        );
-        if (adv) {
-          existing = {
-            id: adv.id,
-            paymentNumber: null,
-            paidAt: new Date(adv.receivedAt),
-            cents: toCents(Number(adv.amount)),
-            invoiceId: null,
-            invoiceNumber: null,
-            paymentGroupId: null,
-          };
-        }
-      }
+      if (found.sameCharge)
+        throw new PaymentAlreadyRecordedError(found.sameCharge.paymentGroupId, found.sameCharge.id);
+      const existing = found.existing;
       if (!existing) return;
       const customer = await tx.customer.findUnique({
         where: { id: customerId },

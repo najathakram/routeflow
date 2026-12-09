@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { dialogPortalHost } from "@/lib/dialog-portal-host";
 
 /**
  * A lightweight, NON-modal popover anchored under an element — the hand-rolled pattern of
@@ -34,10 +35,7 @@ export function AnchoredPopover({
   children: React.ReactNode;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
-  const host = React.useMemo(
-    () => anchor.closest<HTMLElement>('[role="dialog"]') ?? document.body,
-    [anchor],
-  );
+  const host = React.useMemo(() => dialogPortalHost(anchor), [anchor]);
   const [pos, setPos] = React.useState<{ top: number; left: number } | null>(null);
 
   // Anchor under the element; flip ABOVE when there is no room below (and more room above), and

@@ -69,6 +69,7 @@ import { useApprovePortalRequest, useDeclinePortalRequest } from "@/lib/api/port
 import { CustomerFormModal } from "../_components/CustomerFormModal";
 import { AuthorizationsTab } from "../_components/AuthorizationsTab";
 import { fmt, fmtCalendarDate, fmtDate, displayEmail } from "@/lib/formatting";
+import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { statementMoney } from "@/lib/customer-statement-display";
 import {
   isSpecialTier,
@@ -209,23 +210,8 @@ const orderColumns: ColumnDef<ApiOrder, unknown>[] = [
       </Link>
     ),
   },
-  {
-    accessorKey: "status",
-    header: "Status",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <OrderStatusBadge
-        status={row.original.status as BadgeStatus}
-        fulfillPath={row.original.fulfillPath as string | undefined}
-      />
-    ),
-  },
-  {
-    accessorKey: "createdAt",
-    header: "Date",
-    enableSorting: false,
-    cell: ({ row }) => <span className="text-navy/70">{fmtDate(row.original.createdAt)}</span>,
-  },
+  orderStatusColumn<ApiOrder>(),
+  orderDateColumn<ApiOrder>(),
 ];
 
 // ── Tab trigger ───────────────────────────────────────────────────────────────

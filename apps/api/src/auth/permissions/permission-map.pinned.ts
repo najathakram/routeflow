@@ -568,6 +568,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "OrdersController.updateShipment": "ORDERS|DISPATCH",
   "PaymentDueController.get": "BASE",
   "PaymentDueController.pay": "ADMIN",
+  "PaymentReviewController.list": "FINANCE",
   "PaymentAllocationController.preview": "FINANCE",
   "PaymentAllocationController.methods": "FINANCE",
   "PaymentKeyStatusController.byKey": "FINANCE",

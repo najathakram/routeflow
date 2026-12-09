@@ -417,16 +417,14 @@ describe("PKG-1 owner rule — nothing on the customers list is lost", () => {
     expect(screen.getByText(/showing 1–3 of 3 customers/i)).toBeInTheDocument();
   });
 
-  it("status chip writes the URL filter; the Open balance header keeps its sort button (the server still sorts newest first; filed LATER)", () => {
+  it("status chip writes the URL filter; the Open balance header is plain text (not a server sort key)", () => {
     renderWithProviders(<CustomersPage />);
     fireEvent.click(screen.getByRole("button", { name: /^active$/i }));
     expect(setUrlFilter).toHaveBeenCalledWith("status", "ACTIVE");
     const th = screen.getByRole("columnheader", { name: /open balance/i });
     expect(lastListParams.sortBy).toBeUndefined();
-    fireEvent.click(th.querySelector("button")!);
-    expect(lastListParams).toMatchObject({ sortBy: "receivables", sortDir: "asc" });
-    fireEvent.click(th.querySelector("button")!);
-    expect(lastListParams).toMatchObject({ sortBy: "receivables", sortDir: "desc" });
+    // OB-4: receivables is not a server sort key, so the header is no longer a sort control
+    expect(th.querySelector("button")).toBeNull();
   });
 
   it("Edit customer opens the editor without navigating; row checkbox + bulk bar + merge in select mode", () => {
