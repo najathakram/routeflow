@@ -29,9 +29,7 @@ export function WhatsNextBanner({
       <div className="flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
         <div className="flex items-start gap-3">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
-          <p className="text-sm text-blue-700">
-            <strong>Invoice has been sent.</strong> Record payment as soon as you receive it.
-          </p>
+          <p className="text-sm text-blue-700">Record payment as soon as you receive it.</p>
         </div>
       </div>
     );
