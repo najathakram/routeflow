@@ -19,8 +19,19 @@ import {
   ChevronRight,
   GitBranch,
   Layers,
+  Upload,
 } from "lucide-react";
-import { PageHeader, Table, Button, Select, cn, EmptyState } from "@routeflow/ui/web";
+import {
+  PageHeader,
+  Table,
+  Button,
+  buttonVariants,
+  Select,
+  cn,
+  EmptyState,
+} from "@routeflow/ui/web";
+import Link from "next/link";
+import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useToast } from "@routeflow/ui/web";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
@@ -194,9 +205,7 @@ function ProductCard({
     <div
       className={cn(
         "relative flex flex-col overflow-hidden rounded-lg border bg-white text-left shadow-card transition-shadow hover:shadow-dropdown cursor-pointer",
-        status === "LOW" && "border-warning/40",
-        status === "OUT_OF_STOCK" && "border-warning/40",
-        (status === "IN_STOCK" || status === "INACTIVE") && "border-surface-border",
+        "border-surface-border",
         selected && "ring-2 ring-brand-500 border-brand-500",
       )}
       onClick={selectionMode ? onSelect : onClick}
@@ -222,10 +231,7 @@ function ProductCard({
       {/* Thumbnail / image placeholder */}
       <div
         className={cn(
-          "relative flex h-28 w-full items-center justify-center overflow-hidden",
-          status === "LOW" && "bg-warning-bg",
-          status === "OUT_OF_STOCK" && "bg-warning-bg",
-          (status === "IN_STOCK" || status === "INACTIVE") && "bg-surface-raised",
+          "relative flex h-28 w-full items-center justify-center overflow-hidden bg-surface-raised",
         )}
         onClick={selectionMode ? undefined : onClick}
       >
@@ -239,21 +245,17 @@ function ProductCard({
             draggable={false}
           />
         ) : (
-          <Package
-            className={cn(
-              "h-10 w-10",
-              status === "LOW" && "text-warning/40",
-              status === "OUT_OF_STOCK" && "text-warning/40",
-              (status === "IN_STOCK" || status === "INACTIVE") && "text-navy/20",
-            )}
-          />
+          <div className="flex flex-col items-center gap-1 text-navy/40">
+            <Package className="h-10 w-10 text-navy/20" />
+            <span className="text-[11px]">Add photo</span>
+          </div>
         )}
       </div>
 
       {/* Info */}
       <div className="flex flex-1 flex-col gap-2 p-3" onClick={selectionMode ? undefined : onClick}>
         <div>
-          <p className="font-mono text-[11px] text-navy/40">{product.sku}</p>
+          <p className="font-mono text-[11px] text-navy/40">{product.sku || "No SKU"}</p>
           <p
             className="mt-0.5 text-sm font-semibold leading-snug text-navy line-clamp-2"
             title={displayProductName(product)}
@@ -463,19 +465,9 @@ function makeTableColumns(
       header: "Product",
       cell: ({ row }) => {
         const p = row.original;
-        const status = getProductStatus(p);
         return (
           <div className="flex items-center gap-3">
-            <div
-              className={cn(
-                "flex h-11 w-9 flex-none items-center justify-center overflow-hidden rounded-md border",
-                status === "LOW"
-                  ? "border-warning/40 bg-warning-bg"
-                  : status === "OUT_OF_STOCK"
-                    ? "border-warning/40 bg-warning-bg"
-                    : "border-surface-border bg-surface-raised",
-              )}
-            >
+            <div className="flex h-11 w-9 flex-none items-center justify-center overflow-hidden rounded-md border border-surface-border bg-surface-raised">
               {p.thumbnailUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -1190,6 +1182,16 @@ export default function ProductsPage() {
   // Category dropdown: the tenant's distinct categories from their own endpoint (not the whole catalog).
   const { data: tenantCategories } = useProductCategories();
 
+  // F046: any filter on (the Active default is not one). The empty state and the toolbar share the one reset.
+  const filtersActive = !!(search || categoryFilter || stockFilter || sectionFilter || hiddenOnly);
+  const clearFilters = () => {
+    setSearch("");
+    setCategoryFilter("");
+    setStockFilter("");
+    setHiddenOnly(false);
+    setUrlFilter("section", "");
+  };
+
   const productList: ApiProduct[] = result?.data ?? [];
   const meta = result?.meta;
   const totalPages = meta?.totalPages ?? 1;
@@ -1364,6 +1366,10 @@ export default function ProductsPage() {
             >
               {quickEditMode ? "Exit Quick Edit" : "Quick Edit"}
             </Button>
+            <Link href="/settings/import" className={buttonVariants({ variant: "secondary" })}>
+              <Upload className="mr-2 h-4 w-4" />
+              Import
+            </Link>
             <ProductsExportButton
               total={totalItems}
               loading={isLoading}
@@ -1480,6 +1486,8 @@ export default function ProductsPage() {
           </button>
         ))}
 
+        {/* F047: wide (it takes the free width) and next to the chips, not pushed to the far end. It stays after the
+            chips so Tab from it still reaches the first product in 6 stops (products-list-keyboard-open). */}
         <input
           ref={searchInputRef}
           type="search"
@@ -1495,10 +1503,13 @@ export default function ProductsPage() {
             e.preventDefault();
             first.focus();
           }}
-          className="ml-auto h-8 w-64 rounded-lg border border-surface-border bg-white px-3 text-xs text-navy placeholder:text-navy/40 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+          className="h-8 w-full max-w-sm flex-1 rounded-lg border border-surface-border bg-white px-3 text-xs text-navy placeholder:text-navy/60 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:min-w-[16rem]"
         />
+
         <div className="w-40">
           <Select
+            size="sm"
+            className="h-7 rounded-full font-medium"
             options={[
               { value: "", label: "All categories" },
               ...categories.map((c) => ({ value: c, label: c })),
@@ -1509,6 +1520,8 @@ export default function ProductsPage() {
         </div>
 
         <PortalHiddenFilter checked={hiddenOnly} onChange={setHiddenOnly} />
+
+        <ClearFiltersButton active={filtersActive} onClear={clearFilters} />
 
         {/* View toggle */}
         <div className="flex items-center rounded-lg border border-surface-border bg-white p-1">
@@ -1706,17 +1719,7 @@ export default function ProductsPage() {
               title="No matching products"
               description="No products match your current search and filters."
               action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setSearch("");
-                    setCategoryFilter("");
-                    setStockFilter("");
-                    setHiddenOnly(false);
-                    setUrlFilter("section", "");
-                  }}
-                >
+                <Button variant="secondary" size="sm" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }
@@ -1767,22 +1770,25 @@ export default function ProductsPage() {
       )}
 
       {/* Pagination: the list kit pager (IF-9b) with Products' « » and "Show all" */}
-      {!isLoading && totalItems > 0 && (
-        <div className="rounded-lg border border-surface-border bg-white px-4 py-3">
-          <ListPager
-            page={page}
-            setPage={setPage}
-            limit={pageSize}
-            total={totalItems}
-            totalPages={pageSize === 0 ? 1 : totalPages}
-            noun="products"
-            limits={sizeChoice.limits}
-            onLimitChange={setPageSize}
-            firstLast
-            showAllOption
-          />
-        </div>
-      )}
+      {/* F051: nothing to page or resize when everything fits under the smallest page size. */}
+      {!isLoading &&
+        totalItems > 0 &&
+        (pageSize === 0 || totalItems > Math.min(...sizeChoice.limits)) && (
+          <div className="rounded-lg border border-surface-border bg-white px-4 py-3">
+            <ListPager
+              page={page}
+              setPage={setPage}
+              limit={pageSize}
+              total={totalItems}
+              totalPages={pageSize === 0 ? 1 : totalPages}
+              noun="products"
+              limits={sizeChoice.limits}
+              onLimitChange={setPageSize}
+              firstLast
+              showAllOption
+            />
+          </div>
+        )}
 
       {/* Floating undo/redo bar */}
       {barRecord && (

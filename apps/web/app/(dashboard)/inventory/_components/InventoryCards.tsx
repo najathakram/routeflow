@@ -6,7 +6,7 @@ import { Badge, Select } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
-import { stockState, type StockState } from "@/lib/stock-status";
+import { STOCK_BADGE, stockState, type StockState } from "@/lib/stock-status";
 import { InventoryCardMenu, type InventoryCardMenuItem } from "./InventoryCardMenu";
 
 export { stockState, type StockState };
@@ -31,15 +31,6 @@ export const STOCK_TEXT_CLASS: Record<StockState, string> = {
   out: "text-danger",
   low: "text-warning",
   ok: "text-navy",
-};
-
-const STATE_BADGE: Record<
-  StockState,
-  { variant: "danger" | "warning" | "success"; label: string }
-> = {
-  out: { variant: "danger", label: "Out of stock" },
-  low: { variant: "warning", label: "Low stock" },
-  ok: { variant: "success", label: "In stock" },
 };
 
 const ACTION =
@@ -101,7 +92,7 @@ export function InventoryCards({
             }
             badges={
               <>
-                <Badge variant={STATE_BADGE[state].variant}>{STATE_BADGE[state].label}</Badge>
+                <Badge variant={STOCK_BADGE[state].variant}>{STOCK_BADGE[state].label}</Badge>
                 {item.trackedCategoryId && (
                   <span className="rounded-full border border-brand-200 bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
                     {sectionNameById.get(item.trackedCategoryId) ?? "Type"}

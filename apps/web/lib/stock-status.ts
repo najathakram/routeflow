@@ -15,3 +15,13 @@ export function stockState(item: {
   if (item.currentStock <= lowStockThreshold(item.reorderPoint)) return "low";
   return "ok";
 }
+
+/** The one badge for each state (tone and sentence-case words): the inventory card and the products list read it. */
+export const STOCK_BADGE: Record<
+  StockState,
+  { variant: "danger" | "warning" | "success"; label: string }
+> = {
+  out: { variant: "danger", label: "Out of stock" },
+  low: { variant: "warning", label: "Low stock" },
+  ok: { variant: "success", label: "In stock" },
+};

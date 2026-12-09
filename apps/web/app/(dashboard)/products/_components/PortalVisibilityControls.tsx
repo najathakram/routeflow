@@ -38,14 +38,17 @@ export function PortalHiddenFilter({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-navy">
+    <label
+      className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-navy"
+      title="Products your customers cannot see or order in their portal"
+    >
       <input
         type="checkbox"
         data-testid="portal-hidden-filter"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
       />
-      Hidden from portal
+      Hidden from customers
     </label>
   );
 }

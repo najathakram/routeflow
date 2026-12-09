@@ -56,7 +56,7 @@ describe("PortalVisibilityControls", () => {
   it("filter reports its checked state", () => {
     const onChange = jest.fn();
     renderWithProviders(<PortalHiddenFilter checked={false} onChange={onChange} />);
-    fireEvent.click(screen.getByLabelText("Hidden from portal"));
+    fireEvent.click(screen.getByLabelText("Hidden from customers"));
     expect(onChange).toHaveBeenCalledWith(true);
   });
 

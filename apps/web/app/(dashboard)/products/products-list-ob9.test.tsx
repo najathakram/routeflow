@@ -1,0 +1,174 @@
+import * as React from "react";
+import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import userEvent from "@testing-library/user-event";
+import ProductsPage from "./page";
+
+// OB-9 (W-1882): the products list screen: Import link, Active chip (inactive behind a chip), Clear filters,
+// plain card labels, neutral image area, pager hidden when everything fits.
+
+const mockUseProducts = jest.fn();
+let lastParams: any = {};
+let lastOptions: any = {};
+let mockSettings: Record<string, unknown> = {};
+let mockPrefs: Record<string, string> = {};
+const mockPatch = jest.fn();
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/products",
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (url: string) => {
+      if (url === "/settings") return Promise.resolve({ data: mockSettings });
+      if (url === "/users/me/preferences") return Promise.resolve({ data: mockPrefs });
+      return Promise.reject(new Error("no network"));
+    },
+    patch: (...args: unknown[]) => {
+      mockPatch(...args);
+      return Promise.resolve({ data: {} });
+    },
+  },
+}));
+jest.mock("@/lib/api/products", () => ({
+  useProducts: (...args: unknown[]) => mockUseProducts(...args),
+  useProductCategories: () => ({ data: [] }),
+  useUpdateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+  useBulkDeleteProducts: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/tier-labels", () => ({ useTierLabels: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
+jest.mock("@/lib/api/tobacco", () => ({ useHasAddon: () => false }));
+jest.mock("@/components/ProductCreateModal", () => ({ ProductCreateModal: () => null }));
+jest.mock("@/components/GroupAsVariantsModal", () => ({ GroupAsVariantsModal: () => null }));
+jest.mock("@/components/AssignToSectionModal", () => ({ AssignToSectionModal: () => null }));
+jest.mock("@/components/family/NewFamilyButton", () => ({ NewFamilyButton: () => null }));
+jest.mock("@/components/restrictions/RestrictMenu", () => ({ RestrictMenu: () => null }));
+jest.mock("@/components/restrictions/SelectAllMatching", () => ({ SelectAllMatching: () => null }));
+jest.mock("./_components/ProductsExportButton", () => ({ ProductsExportButton: () => null }));
+
+const BASE = {
+  id: "p1",
+  name: "Acme Cola 12oz",
+  sku: "ACME-1",
+  unit: "Case",
+  category: "Beverages",
+  pricePerUnit: "30",
+  isActive: true,
+  currentStock: 10,
+};
+let mockRows: any[] = [BASE];
+let mockTotal = 8;
+
+beforeEach(() => {
+  lastParams = {};
+  lastOptions = {};
+  mockSettings = {};
+  mockPrefs = {};
+  mockRows = [BASE];
+  mockTotal = 8;
+  mockPatch.mockClear();
+  mockUseProducts.mockReset();
+  mockUseProducts.mockImplementation((params: any, options: any) => {
+    lastParams = params;
+    lastOptions = options ?? {};
+    const limit = params?.limit ?? 50;
+    return {
+      data: {
+        data: mockRows,
+        meta: {
+          total: mockTotal,
+          page: 1,
+          limit,
+          totalPages: limit === 0 ? 1 : Math.ceil(mockTotal / limit),
+        },
+      },
+      isLoading: false,
+      isError: false,
+    };
+  });
+});
+
+describe("OB-9 products list", () => {
+  it("F028/F053: an Import link at the top opens the product import", async () => {
+    renderWithProviders(<ProductsPage />);
+    const link = await screen.findByRole("link", { name: /^import$/i });
+    expect(link).toHaveAttribute("href", "/settings/import");
+  });
+
+  it("F030: the default list asks for active products and the first chip reads Active", async () => {
+    renderWithProviders(<ProductsPage />);
+    const chip = await screen.findByRole("button", { name: "Active" });
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(lastParams.isActive).toBe(true));
+    expect(screen.queryByRole("button", { name: "All" })).toBeNull();
+  });
+
+  it("F030: the Inactive chip asks for inactive products", async () => {
+    renderWithProviders(<ProductsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Inactive" }));
+    await waitFor(() => expect(lastParams.isActive).toBe(false));
+  });
+
+  it("F046: Clear filters appears only with a filter on, and resets it", async () => {
+    renderWithProviders(<ProductsPage />);
+    await screen.findByRole("button", { name: "Active" });
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Low stock" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("button", { name: "Active" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  });
+
+  it("F035: a card without a SKU says No SKU", async () => {
+    mockRows = [{ ...BASE, sku: null }];
+    renderWithProviders(<ProductsPage />);
+    expect(await screen.findByText("No SKU")).toBeInTheDocument();
+  });
+
+  it("F037: a card without a photo prompts Add photo", async () => {
+    renderWithProviders(<ProductsPage />);
+    expect(await screen.findByText("Add photo")).toBeInTheDocument();
+  });
+
+  it("F032: an out-of-stock card keeps a neutral image area; the badge carries the status", async () => {
+    mockRows = [{ ...BASE, currentStock: 0 }];
+    const { container } = renderWithProviders(<ProductsPage />);
+    expect(await screen.findByTitle("Out of stock")).toBeInTheDocument();
+    expect(container.querySelector(".bg-warning-bg")).toBeNull();
+  });
+
+  it("F047: the search box is wide and not pushed to the far end", async () => {
+    renderWithProviders(<ProductsPage />);
+    const search = await screen.findByPlaceholderText(/Name, SKU/);
+    expect(search.className).not.toContain("ml-auto");
+    expect(search.className).not.toContain("w-64");
+    expect(search.className).toContain("flex-1");
+  });
+
+  it("F044: the category select matches the chip height", async () => {
+    renderWithProviders(<ProductsPage />);
+    const select = await screen.findByRole("combobox", { name: "" });
+    expect(select.className).toContain("h-7");
+    expect(select.className).toContain("rounded-full");
+  });
+
+  it("F051: no rows-per-page or page controls when everything fits on one page", async () => {
+    renderWithProviders(<ProductsPage />);
+    await screen.findByText("Acme Cola 12oz");
+    expect(screen.queryByRole("combobox", { name: /Rows per page/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Last page" })).toBeNull();
+  });
+
+  it("F051: the pager stays when there are more rows than the smallest page", async () => {
+    mockTotal = 125;
+    renderWithProviders(<ProductsPage />);
+    expect(await screen.findByRole("combobox", { name: /Rows per page/ })).toBeInTheDocument();
+  });
+});
