@@ -496,8 +496,10 @@ describe("Escape (the modal is a hand-rolled overlay, so it must handle the key 
     expect(screen.getByLabelText(COST_PER_PIECE)).toHaveValue(4);
     expect(mutate).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    // a second Escape now closes it
+    // the edit is still unsaved, so a second Escape asks before closing (W-1484 beta round)
     esc();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

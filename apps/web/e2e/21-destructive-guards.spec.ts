@@ -213,7 +213,9 @@ test.describe("Destructive-write guards (F02b / P4)", () => {
     await expect(
       page.locator("#main-content").getByRole("heading", { name: throwaway.name }),
     ).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    // OB-10 F062: Delete is no longer a button; it is the last item of the More actions menu.
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
 
     const detailConfirm = page.getByRole("dialog");
     await expect(detailConfirm).toBeVisible({ timeout: 10_000 });

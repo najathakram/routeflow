@@ -13,6 +13,8 @@ import {
   bulkPortalPayload,
   bulkPortalTooMany,
   canBulkSetPortalVisibility,
+  HIDDEN_FROM_CUSTOMERS_HELP,
+  HIDDEN_FROM_CUSTOMERS_LABEL,
   portalBadge,
   PORTAL_BADGE_LABEL,
   type PortalVisibilityRow,
@@ -42,11 +44,21 @@ export function PortalHiddenFilter({
       <input
         type="checkbox"
         data-testid="portal-hidden-filter"
+        aria-describedby="portal-hidden-filter-help"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
       />
-      Hidden from portal
+      {HIDDEN_FROM_CUSTOMERS_LABEL}
     </label>
+  );
+}
+
+/** The visible helper for the filter above. Render it under the toolbar row so it never wraps the row. */
+export function PortalHiddenFilterHelp() {
+  return (
+    <p id="portal-hidden-filter-help" className="px-1 text-[11px] leading-tight text-navy/70">
+      {HIDDEN_FROM_CUSTOMERS_HELP}
+    </p>
   );
 }
 

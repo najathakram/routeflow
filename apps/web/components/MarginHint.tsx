@@ -151,6 +151,19 @@ export function MarginHint({
   cueSize?: "body";
 }) {
   const cue = cueSize === "body" ? "text-sm" : "text-[10px]";
+  // W-1870: the cost/margin figure follows the cue size; the eye buttons get a name on the invoice lines only
+  const eyeLabel = (name: string) => (cueSize === "body" ? { "aria-label": name } : {});
+  // Toggling swaps one eye button for the other; keep focus on whichever is showing (keyboard and screen-reader users)
+  const refocusEye = React.useRef(false);
+  const eyeRef = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (refocusEye.current) eyeRef.current?.focus();
+    refocusEye.current = false;
+  }, [concealed]);
+  const toggleEye = () => {
+    refocusEye.current = true;
+    onToggleConcealed?.();
+  };
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const costRef = React.useRef<HTMLButtonElement>(null);
 
@@ -169,8 +182,10 @@ export function MarginHint({
       {concealed ? (
         <button
           type="button"
-          onClick={onToggleConcealed}
+          ref={eyeRef}
+          onClick={toggleEye}
           title="Show cost & margin"
+          {...eyeLabel("Show cost & margin")}
           className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
           data-testid="cost-eye"
         >
@@ -184,18 +199,20 @@ export function MarginHint({
               type="button"
               onClick={() => setHistoryOpen((o) => !o)}
               title="View cost history"
-              className={`font-mono text-[10px] underline decoration-dotted underline-offset-2 ${color}`}
+              className={`font-mono ${cue} underline decoration-dotted underline-offset-2 ${color}`}
             >
               {costText}
             </button>
           ) : (
-            <span className={`font-mono text-[10px] ${color}`}>{costText}</span>
+            <span className={`font-mono ${cue} ${color}`}>{costText}</span>
           )}
           {onToggleConcealed && (
             <button
               type="button"
-              onClick={onToggleConcealed}
+              ref={eyeRef}
+              onClick={toggleEye}
               title="Hide cost"
+              {...eyeLabel("Hide cost")}
               className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
               data-testid="cost-eye-off"
             >

@@ -54,7 +54,7 @@ const BASELINE: Record<string, number> = {
   "apps/web/app/(dashboard)/products/[id]/page.tsx": 2869,
   "apps/mobile/app/(operator)/(tabs)/orders/[id]/edit-items.tsx": 1405, // #2340 prefactor (re-derived after #2444 moved StepperRow to components/EditItemsStepperRow): DraftItemCard, PriceOverrideModal, the unlisted card+modal, CreateCreditNoteModal, ProductPicker and the StyleSheet moved verbatim to components/edit-items/*; marginFloorPrice -> lib/margin-floor-price.ts (master was 3205 after #2444). Measured, not rounded.
   "apps/mobile/components/NewOrderScreen.tsx": 2560, // #2339: styles, CartModal (+ its sections, UnlistedCartRow), LinePriceModal, UnlistedItemModal, CreateCreditNoteSheet, CustomerPickerView and the shared types -> components/new-order/ (was 4056; measured 2560 on 8fa135c2 + this change); SA-085: lineUnitFor + the total/totalItems memo -> lib/cart-order-total.ts (executable pin for the order-total fix) (was 4078)
-  "apps/web/app/(dashboard)/inventory/page.tsx": 2152, // P10: lowered to measured (was 3303; master 2a0af0f319)
+  "apps/web/app/(dashboard)/inventory/page.tsx": 1765, // OB-5: StockTable + its StockItem/VariantInfo types -> inventory/_components/StockTable.tsx (was 2152; measured 2155 on master bdeeb63970); P10: lowered to measured (was 3303; master 2a0af0f319)
   "apps/web/components/ScanInvoiceModal.tsx": 3134,
   // P10: every apps/web source file of 2,500+ lines, measured on master 2a0af0f319 (wc -l).
   "apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx": 3543, // W-1870 PR-2: the one start rule moved to @routeflow/pricing (was 3549; measured 3543)

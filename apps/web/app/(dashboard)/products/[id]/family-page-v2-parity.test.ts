@@ -72,7 +72,7 @@ describe("family page with units v2 on: parity", () => {
       "isEditing && tierWarns(idx, editDraft, product as any, priceNumber, v2, tierRules);",
       "auto={v2 && !(curVal > 0)}",
       "const hasViolation = ts.some((_, i) => tiersBreakOrder(t1, ts, i, v2, tierRules));",
-      '{v2 ? null : stockStatus === "OUT_OF_STOCK" ? (',
+      '{v2 || stockStatus === "IN_STOCK" ? null : (',
       "<ProductHeaderLine product={product} currentStock={currentStock} pricesV2={v2} />",
       '{v2 && product.kind !== "FAMILY" ? <ProductJumpLinks reserveSpace /> : null}',
       "pricesV2={v2}",

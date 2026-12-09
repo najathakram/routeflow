@@ -99,6 +99,53 @@ describe("InvoiceLineAids", () => {
     }
   });
 
+  it("W-1887: with the Avg. cost column off (below 2xl) the same figure shows as a quiet line, 2xl-hidden", () => {
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+        avgCost={{ value: 4.5 }}
+      />,
+    );
+    const line = screen.getByTestId("avg-cost-line");
+    expect(line).toHaveTextContent("Avg. cost $4.50");
+    expect(line.className).toContain("2xl:hidden");
+    expect(line.className).toContain("md:block");
+  });
+
+  it.each([
+    ["no customer yet", { customer: null, locked: false }],
+    ["a locked line", { customer: CUSTOMER, locked: true }],
+  ])("W-1887: the Avg. cost line still shows with %s", (_n, c) => {
+    renderWithProviders(
+      <InvoiceLineAids
+        {...c}
+        item={CASE_LINE}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+        avgCost={{ value: 4.5 }}
+      />,
+    );
+    expect(screen.getByTestId("avg-cost-line")).toHaveTextContent("Avg. cost $4.50");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("W-1887: no Avg. cost line unless the toggle is on", () => {
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={CUSTOMER}
+        item={CASE_LINE}
+        locked={false}
+        summary={ready(SUMMARY)}
+        onUsePrice={onUse}
+      />,
+    );
+    expect(screen.queryByTestId("avg-cost-line")).not.toBeInTheDocument();
+  });
+
   it("otherwise shows the button and the chips with the line's hints", () => {
     renderWithProviders(
       <InvoiceLineAids

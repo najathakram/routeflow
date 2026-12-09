@@ -2,7 +2,8 @@
  * The ONE reader of the tenant's invoice display switches (SystemConfig, Settings > Invoicing > Invoice layout).
  * Every renderer (PDF, email, reminder, receipt, invoice detail) and the settings controller go through here;
  * invoice-layout.sites.spec.ts fails on a key string anywhere else. Only the string "true" turns a switch on: a hide* key
- * absent = shown, the show* keys (SA-1197 the account block, W-1367 the category summary) absent = off.
+ * absent = shown, the show* keys (W-1367 the category summary) absent = off. The one exception is showAccountBalance (SA-1197,
+ * IF-4a): the one show key that defaults ON, and only the stored string "false" turns it off.
  */
 export const INVOICE_LAYOUT_KEYS = {
   hideOriginalPrice: "invoice.hideOriginalPrice",
@@ -44,7 +45,7 @@ export const INVOICE_FOOTER_MAX_LINES = Math.floor((841.89 - 40 - 600 - 38 - 4 -
 export const LINE_GROUPING_SEED_KEY = "invoice.showCategorySections";
 
 /**
- * IF-4b: how the account block reads. `owed` (default, today) prints the other unpaid invoices and the open balance; `account`
+ * IF-4b: how the account block reads. `owed` (default) prints the other unpaid invoices and the open balance; `account`
  * prints the statement's own figures, credit available and balance after credit included. A string key, not a switch, so it
  * stays out of `INVOICE_LAYOUT_KEYS`; only the exact string "account" turns it on.
  */
@@ -68,7 +69,7 @@ export function parseInvoiceLayout(
     hideSectionSubtotals: on("hideSectionSubtotals"),
     hideAmountPaid: on("hideAmountPaid"),
     hideBalanceDue: on("hideBalanceDue"),
-    showAccountBalance: on("showAccountBalance"),
+    showAccountBalance: raw[INVOICE_LAYOUT_KEYS.showAccountBalance] !== "false", // IF-4a: absent = ON
     hideDueTerms: on("hideDueTerms"),
     showPaymentInstructions: on("showPaymentInstructions"),
     footerText: (raw[INVOICE_TEXT_KEYS.footerText] ?? "").trim(),

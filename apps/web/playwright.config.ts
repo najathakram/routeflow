@@ -1128,6 +1128,18 @@ const config = defineConfig({
       },
     },
 
+    // OB-13: every sidebar route has exactly one h1 and shows its title once. Operator auth,
+    // read-only. WITHOUT THIS ENTRY THE SPEC NEVER RUNS.
+    {
+      name: "one-page-title",
+      testMatch: /one-page-title\.spec\.ts/,
+      dependencies: ["setup"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: path.join(AUTH_DIR, "operator.json"),
+      },
+    },
+
     // PageHeader action-slot wrap (B749/B770 shared root cause) — proves no
     // page-level header action overflows the viewport at 390px across every
     // affected list page. Operator auth, same shape as "orders" et al.

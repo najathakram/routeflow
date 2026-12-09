@@ -4,6 +4,7 @@ import * as React from "react";
 import { formatDayLabel } from "@/lib/day-label";
 import { MarginHint } from "@/components/MarginHint";
 import { PriceChips, PriceHistoryButton, lineHistoryHints } from "@/components/PriceHistory";
+import { isAboveListLine } from "@routeflow/pricing";
 import { usePriceSummary, type PriceSummaryResponse } from "@/lib/api/price-history";
 
 /**
@@ -67,6 +68,8 @@ export function InvoiceLineAids({
   started,
   onBackToTier,
   excludeInvoiceId,
+  scopeSelector,
+  avgCost,
 }: {
   item: InvoiceHistoryLine;
   customer: { id: string; businessName: string } | null;
@@ -78,8 +81,25 @@ export function InvoiceLineAids({
   onBackToTier?: (key: string, price: number) => void;
   /** The invoice being edited (the edit page): history leaves out that invoice and its order. */
   excludeInvoiceId?: string | null;
+  /** The Rate cell, when the aids sit in a row of their own beside it (New sale below md): Alt+H listens there. */
+  scopeSelector?: string;
+  /**
+   * W-1887: the Avg. cost column is a 2xl-only column; below it the same figure shows here as a quiet line (md up; below md
+   * the stacked card carries the field). Display only: the value and its format are the column's.
+   */
+  avgCost?: { value?: number | null };
 }) {
-  if (!customer || !item.productId || locked) return null;
+  // The Avg. cost line stands wherever the 2xl column would show its figure: with no customer yet, no product, or a
+  // locked line the history aids are gone but the figure stays (it is not a history aid).
+  const avgLine = avgCost ? (
+    <span
+      data-testid="avg-cost-line"
+      className="hidden text-[11px] text-navy/60 md:block 2xl:hidden"
+    >
+      Avg. cost {avgCost.value ? "$" + avgCost.value.toFixed(2) : "—"}
+    </span>
+  ) : null;
+  if (!customer || !item.productId || locked) return avgLine;
   const hints = lineHistoryHints(item);
   const entry = summary.data?.[item.productId];
   // Only a settled answer for THIS customer may say "none": never while loading, after a failed read,
@@ -115,6 +135,7 @@ export function InvoiceLineAids({
         onUsePrice={(price) => onUsePrice(item.key, price)}
         label="History"
         excludeInvoiceId={excludeInvoiceId}
+        scopeSelector={scopeSelector}
       />
       <PriceChips
         entry={entry}
@@ -127,6 +148,7 @@ export function InvoiceLineAids({
       {none && (
         <span className="block text-[11px] text-navy/70">No previous sales to this customer</span>
       )}
+      {avgLine}
       {loading && (
         <span role="status" className="block text-[11px] text-navy/50">
           Checking past prices…
@@ -193,5 +215,48 @@ export function InvoiceLineCost({
         {...(onDemand ? { concealed: !shown, onToggleConcealed: () => setShown((v) => !v) } : {})}
       />
     </div>
+  );
+}
+
+/** The regular price, struck, under the Rate input of a line sold below it (a tier above its list strikes nothing). */
+export function StruckRegularPrice({
+  item,
+}: {
+  item: {
+    unitPrice: number;
+    regularPrice?: number;
+    isSpecialPrice?: boolean;
+  };
+}) {
+  if (!item.isSpecialPrice || item.regularPrice === undefined) return null;
+  if (isAboveListLine({ unitPrice: item.unitPrice, originalPrice: item.regularPrice })) return null;
+  return (
+    <p className="text-xs line-through text-navy/70 mt-0.5 text-right">
+      ${item.regularPrice.toFixed(2)}
+    </p>
+  );
+}
+
+/** New sale: the reason a staff price off the customer's special price needs (the server requires it on a sale and on an invoice). */
+export function SaleReasonInput({
+  value,
+  invalid,
+  onChange,
+}: {
+  value?: string;
+  invalid: boolean;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <input
+      type="text"
+      maxLength={200}
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label="Reason (required)"
+      aria-invalid={invalid}
+      placeholder="Reason (required)"
+      className={`mt-1 h-8 w-full rounded border bg-white px-2 text-xs max-md:h-11 max-md:text-sm text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500 ${invalid ? "border-danger" : "border-surface-border"}`}
+    />
   );
 }

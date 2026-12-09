@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { lineRowGrid } from "./row-grid";
 
@@ -134,7 +134,7 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
     await lineAfterScan(/other charge/i);
     expect(cls(lineRow())).toEqual(
       expect.arrayContaining([
-        "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px]",
+        "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px]",
         "md:gap-x-1",
       ]),
     );
@@ -142,9 +142,9 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
 
   it("a sale row carries no empty C-7 slots: item, qty, rate, amount, trash", async () => {
     await lineAfterScan(/new sale/i);
-    expect(cls(lineRow())).toContain("md:grid-cols-[1fr_70px_160px_100px_32px]");
+    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
     const header = screen.getByText("Item details").parentElement!;
-    expect(cls(header)).toContain("md:grid-cols-[1fr_70px_160px_100px_32px]");
+    expect(cls(header)).toContain("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
     expect(header.children).toHaveLength(5);
     expect(screen.queryByLabelText("Line discount")).toBeNull();
   });
@@ -155,7 +155,7 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
   const CARD = { 1440: 626, 768: 657 } as const;
   const room = (width: number, avg: boolean) => {
     const cls = lineRowGrid(false, avg);
-    const cols = /grid-cols-\[([^\]]+)\]/.exec(cls)![1].split("_");
+    const cols = /grid-cols-\[([^\]]+)\](?!.*grid-cols-\[)/.exec(cls)![1].split("_");
     const fixed = cols.slice(1).reduce((n, c) => n + parseInt(c, 10), 0);
     const gap = parseInt(/md:gap-x-(\d)/.exec(cls)![1], 10) * 4;
     return width - fixed - gap * (cols.length - 1);
@@ -171,29 +171,13 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
 
   it("pins the templates (a sale row keeps the wide Rate column)", () => {
     expect(lineRowGrid(false, false)).toBe(
-      "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1",
+      "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1",
     );
     expect(lineRowGrid(false, true)).toBe(
-      "md:grid-cols-[minmax(0,1fr)_48px_80px_64px_44px_24px_64px_24px] md:gap-x-1",
+      "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1 2xl:grid-cols-[minmax(140px,1fr)_48px_80px_64px_44px_24px_64px_24px]",
     );
-    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[1fr_70px_160px_100px_32px]");
+    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
   });
-});
-
-describe("W-1870 r2 round 3: the Other charge row can shrink to the 1024 Item card", () => {
-  const ITEM_CARD_1024 = 377;
-
-  it.each([false, true])(
-    "the description minimum is 0 and the fixed columns plus gaps fit 377 px (Avg. cost %s)",
-    (avg) => {
-      const cls = lineRowGrid(false, avg);
-      const cols = /grid-cols-\[([^\]]+)\]/.exec(cls)![1].split("_");
-      expect(cols[0]).toBe("minmax(0,1fr)");
-      const fixed = cols.slice(1).reduce((n, c) => n + parseInt(c, 10), 0);
-      const gaps = parseInt(/md:gap-x-(\d)/.exec(cls)![1], 10) * 4 * (cols.length - 1);
-      expect(fixed + gaps).toBeLessThanOrEqual(ITEM_CARD_1024);
-    },
-  );
 });
 
 describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () => {
@@ -202,10 +186,111 @@ describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () =
   it.each([false, true])(
     "Discount is >= 64 px and Rate leaves >= 58 px of text (Avg. cost %s)",
     (avg) => {
-      const cols = /grid-cols-\[([^\]]+)\]/.exec(lineRowGrid(false, avg))![1].split("_");
+      const cols = /grid-cols-\[([^\]]+)\](?!.*grid-cols-\[)/
+        .exec(lineRowGrid(false, avg))![1]
+        .split("_");
       const [rate, discount] = [parseInt(cols[2], 10), parseInt(cols[3], 10)];
       expect(discount).toBeGreaterThanOrEqual(64); // "100.00" is 42 px; 64 - 16 = 48 px of room
       expect(rate - INPUT_PAD_X).toBeGreaterThanOrEqual(58);
     },
   );
+});
+
+describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("a sale line keeps Rate beside Qty (col-span-2) and puts the aids on a col-span-4 row below it", async () => {
+    await lineAfterScan(/new sale/i);
+    const history = screen.getByRole("button", { name: /price history/i });
+    const aidsRow = history.parentElement!;
+    const cell = aidsRow.parentElement!;
+    const input = screen.getByLabelText("Unit price");
+    expect(cls(cell)).toContain("max-md:contents");
+    expect(cls(aidsRow)).toContain("max-md:col-span-4");
+    expect(cls(input.parentElement!)).toContain("max-md:col-span-2");
+    expect(aidsRow).not.toContainElement(input);
+    expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
+  });
+
+  it("a blank sale line's aids row is empty and hidden below md (no stray gap)", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    const row = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!.children[1];
+    expect(row).toBeEmptyDOMElement();
+    expect(cls(row)).toContain("max-md:empty:hidden");
+  });
+
+  it("Alt+H from the Rate input still opens the history (the scope is the whole Rate cell)", async () => {
+    await lineAfterScan(/new sale/i);
+    fireEvent.keyDown(screen.getByLabelText("Unit price"), {
+      key: "h",
+      code: "KeyH",
+      altKey: true,
+    });
+    expect(await screen.findByRole("dialog", { name: "Price history" })).toBeInTheDocument();
+  });
+
+  it("an Other charge card keeps its Rate and Qty cells exactly as before (col-span-2, no contents)", async () => {
+    await lineAfterScan(/other charge/i);
+    const cell = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!;
+    expect(cls(cell)).toContain("max-md:col-span-2");
+    expect(cls(cell)).not.toContain("max-md:contents");
+    expect(cell.innerHTML).not.toContain("max-md:col-span-4");
+    expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
+  });
+});
+
+describe("W-1870 PR-7: page rows", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("P1: the action bar carries the page's one Total; the card totals and the summary say none", async () => {
+    await lineAfterScan(/new sale/i);
+    expect(screen.queryAllByText(/^Total$/)).toHaveLength(0);
+    expect(
+      within(screen.getByTestId("invoice-action-bar")).getByText("Total amount"),
+    ).toBeVisible();
+  });
+
+  it("P1: Total quantity shows once, in the totals under the lines; the summary card is large screens only", async () => {
+    await lineAfterScan(/new sale/i);
+    const qty = screen.getByText("Total quantity");
+    expect(qty.closest("[data-testid=invoice-summary]")).toBeNull();
+    const summary = screen.getByTestId("invoice-summary");
+    expect(cls(summary)).toEqual(expect.arrayContaining(["hidden", "xl:block"]));
+  });
+
+  it.each([
+    ["open", 240],
+    ["collapsed", 64],
+  ])(
+    "P2: with the sidebar %s the action bar starts at the page (left %ipx), not under the rail",
+    async (_state, left) => {
+      const main = document.createElement("main");
+      main.id = "main-content";
+      main.getBoundingClientRect = () => ({ left }) as DOMRect;
+      document.body.appendChild(main);
+      try {
+        await lineAfterScan(/new sale/i);
+        expect(screen.getByTestId("invoice-action-bar").style.left).toBe(`${left}px`);
+      } finally {
+        main.remove();
+      }
+    },
+  );
+
+  it("P3: Reference / PO and Subject are one column at 390 and two from sm", async () => {
+    await lineAfterScan(/new sale/i);
+    const grid = screen.getByPlaceholderText(/e\.g\. PO-1234/).parentElement!.parentElement!;
+    expect(cls(grid)).toEqual(expect.arrayContaining(["grid-cols-1", "sm:grid-cols-2"]));
+    expect(cls(grid)).not.toContain("grid-cols-2");
+  });
+
+  it("P4: the sale date chip is field-shaped here, with a one-line helper", async () => {
+    await lineAfterScan(/new sale/i);
+    const chip = screen.getByTestId("counter-date-chip");
+    expect(cls(chip)).toContain("rounded-lg");
+    expect(cls(chip)).not.toContain("rounded-full");
+    expect(screen.getByText("Defaults to today.")).toBeVisible();
+  });
 });

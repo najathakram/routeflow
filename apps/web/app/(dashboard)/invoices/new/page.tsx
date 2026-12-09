@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useShellLeft } from "@/lib/use-shell-left";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import {
@@ -87,7 +88,6 @@ import {
   type InvoiceTotalsLine,
   customerLinePrice,
   customerTierFor,
-  isAboveListLine,
   normalizeBoxesPieces,
   perUnitPrice,
   pendingScanDecision,
@@ -143,6 +143,8 @@ import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
   InvoiceLineCost,
+  SaleReasonInput,
+  StruckRegularPrice,
   useInvoiceLineSummary,
 } from "../_components/InvoiceLineAids";
 import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
@@ -418,6 +420,7 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const shellLeft = useShellLeft(); // the bar starts where the page does, not under the sidebar rail
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
@@ -1207,7 +1210,7 @@ export default function NewInvoicePage() {
   const [scanQuery, setScanQuery] = React.useState("");
   const [debouncedScanQuery, setDebouncedScanQuery] = React.useState("");
   React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedScanQuery(scanQuery), 200);
+    const t = setTimeout(() => setDebouncedScanQuery(scanQuery), 150);
     return () => clearTimeout(t);
   }, [scanQuery]);
 
@@ -1973,9 +1976,9 @@ export default function NewInvoicePage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
           {/* ── Left column (3/5) ── */}
-          <div className="space-y-5 lg:col-span-3">
+          <div className="space-y-5 xl:col-span-3">
             {/* Customer */}
             <Card title="Customer *">
               <CustomerSearch value={customer} onSelect={setCustomer} error={errors.customer} />
@@ -1985,7 +1988,7 @@ export default function NewInvoicePage() {
             <Card title="Invoice details">
               <div className="space-y-4">
                 {/* Order Number + Subject */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">
                       Reference / PO Number{" "}
@@ -2025,6 +2028,7 @@ export default function NewInvoicePage() {
                       // onChange path stays handleIssueDateChange, which re-anchors the due date.
                       <CounterDateChip
                         noun="sale"
+                        shape="field"
                         policy="OFFICE"
                         today={saleToday}
                         value={dateIfNotToday(issueDate, saleToday)}
@@ -2046,9 +2050,7 @@ export default function NewInvoicePage() {
                       <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
                     )}
                     {isSale && !errors.issueDate && (
-                      <p className="mt-1 text-xs text-navy/70">
-                        The day the sale happened. Defaults to today.
-                      </p>
+                      <p className="mt-1 text-xs text-navy/70">Defaults to today.</p>
                     )}
                   </div>
                   <div>
@@ -2316,7 +2318,9 @@ export default function NewInvoicePage() {
                   <span className="text-right">Rate</span>
                   {/* C-7: a sale line carries no discount or tax choice, so it has no slot for them either. */}
                   {!isSale && <span className="text-right">Discount</span>}
-                  {showAvgCost && <span className="text-right text-navy/70">Avg. cost</span>}
+                  {showAvgCost && (
+                    <span className="hidden text-right text-navy/70 2xl:block">Avg. cost</span>
+                  )}
                   {!isSale && <span className="text-center">Tax</span>}
                   <span className="text-right">Amount</span>
                   <span />
@@ -2591,69 +2595,61 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Unit price */}
-                    <div className="max-md:col-span-2">
-                      <span className={MOBILE_FIELD_LABEL}>Rate</span>
-                      {item.isSpecialPrice &&
-                        item.regularPrice !== undefined &&
-                        !isAboveListLine({
-                          unitPrice: item.unitPrice,
-                          originalPrice: item.regularPrice,
-                        }) && (
-                          <p className="text-xs line-through text-navy/70 mb-0.5 text-right">
-                            ${item.regularPrice.toFixed(2)}
+                    <div
+                      data-rate-cell
+                      className={isSale ? "max-md:contents" : "max-md:col-span-2"}
+                    >
+                      <div className={isSale ? "max-md:col-span-2" : undefined}>
+                        <span className={MOBILE_FIELD_LABEL}>Rate</span>
+                        <MoneyInput
+                          min={0}
+                          value={item.unitPrice}
+                          onChange={(v) => setLinePrice(item.key, v ?? 0)}
+                          readOnly={!!pendingUnitOf(item)}
+                          aria-disabled={!!pendingUnitOf(item) || undefined}
+                          aria-label="Unit price"
+                          className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                        />
+                        <StruckRegularPrice item={item} />
+                      </div>
+                      <div className={isSale ? "max-md:col-span-4 max-md:empty:hidden" : undefined}>
+                        <InvoiceLineAids
+                          scopeSelector="[data-rate-cell]"
+                          item={item}
+                          customer={customer}
+                          summary={priceSummary}
+                          locked={!!pendingUnitOf(item)}
+                          onUsePrice={setLinePrice}
+                          started={startedView(item)}
+                          onBackToTier={setLinePrice}
+                          avgCost={showAvgCost ? { value: item.avgCost } : undefined}
+                        />
+                        {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
+                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
+                        {saleLineMovedOffSpecial(item) && (
+                          <SaleReasonInput
+                            value={item.overrideReason}
+                            invalid={saleLineNeedsReason(item)}
+                            onChange={(v) => updateItem(item.key, { overrideReason: v })}
+                          />
+                        )}
+                        {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
+                          <p className="text-[9px] text-navy/70 text-right mt-0.5">
+                            ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
+                            {w.base.short.one}
                           </p>
                         )}
-                      <MoneyInput
-                        min={0}
-                        value={item.unitPrice}
-                        onChange={(v) => setLinePrice(item.key, v ?? 0)}
-                        readOnly={!!pendingUnitOf(item)}
-                        aria-disabled={!!pendingUnitOf(item) || undefined}
-                        aria-label="Unit price"
-                        className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
-                      />
-                      <InvoiceLineAids
-                        item={item}
-                        customer={customer}
-                        summary={priceSummary}
-                        locked={!!pendingUnitOf(item)}
-                        onUsePrice={setLinePrice}
-                        started={startedView(item)}
-                        onBackToTier={setLinePrice}
-                      />
-                      {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
-                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
-                      {saleLineMovedOffSpecial(item) && (
-                        <input
-                          type="text"
-                          maxLength={200}
-                          value={item.overrideReason ?? ""}
-                          onChange={(e) => updateItem(item.key, { overrideReason: e.target.value })}
-                          aria-label="Reason (required)"
-                          aria-invalid={saleLineNeedsReason(item)}
-                          placeholder="Reason (required)"
-                          className={cn(
-                            "mt-1 h-8 w-full rounded border bg-white px-2 text-xs max-md:h-11 max-md:text-sm text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500",
-                            saleLineNeedsReason(item) ? "border-danger" : "border-surface-border",
-                          )}
+                        {/* Live cost & margin — the negotiation floor (shared component) */}
+                        <InvoiceLineCost
+                          item={item}
+                          floor={floorForCategory(marginConfig, item.category)}
+                          acked={floorAcked.has(item.key)}
+                          onDemand
+                          cueSize="body"
+                          onSetToFloor={setLinePrice}
+                          onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
                         />
-                      )}
-                      {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
-                        <p className="text-[9px] text-navy/70 text-right mt-0.5">
-                          ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
-                          {w.base.short.one}
-                        </p>
-                      )}
-                      {/* Live cost & margin — the negotiation floor (shared component) */}
-                      <InvoiceLineCost
-                        item={item}
-                        floor={floorForCategory(marginConfig, item.category)}
-                        acked={floorAcked.has(item.key)}
-                        onDemand
-                        cueSize="body"
-                        onSetToFloor={setLinePrice}
-                        onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
-                      />
+                      </div>
                     </div>
 
                     {/* Discount (not on a sale line, C-7) */}
@@ -2673,7 +2669,7 @@ export default function NewInvoicePage() {
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
-                      <div className="max-md:col-span-2 md:contents">
+                      <div className="max-md:col-span-2 md:hidden 2xl:contents">
                         <span className={MOBILE_FIELD_LABEL}>Avg. cost</span>
                         <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
                           {item.avgCost ? "$" + item.avgCost.toFixed(2) : "—"}
@@ -2784,9 +2780,9 @@ export default function NewInvoicePage() {
                       />
                     </span>
                   </div>
-                  <div className="flex justify-between border-t border-surface-border pt-2 text-base font-bold text-navy">
-                    <span>Total</span>
-                    <span>{fmt(total)}</span>
+                  <div className="flex justify-between border-t border-surface-border pt-2 text-xs text-navy/70">
+                    <span>Total quantity</span>
+                    <span>{totalQty}</span>
                   </div>
                 </div>
               </div>
@@ -2816,7 +2812,7 @@ export default function NewInvoicePage() {
           </div>
 
           {/* ── Right column (2/5) ── */}
-          <div className="space-y-4 lg:col-span-2">
+          <div data-testid="invoice-summary" className="hidden space-y-4 xl:col-span-2 xl:block">
             <Card title="Invoice summary">
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">
@@ -2840,14 +2836,6 @@ export default function NewInvoicePage() {
                     </dd>
                   </div>
                 )}
-                <div className="flex justify-between border-t border-surface-border pt-2">
-                  <dt className="font-semibold text-navy">Total</dt>
-                  <dd className="text-base font-bold text-navy">{fmt(total)}</dd>
-                </div>
-                <div className="flex justify-between pt-1 text-xs text-navy/70">
-                  <dt>Total quantity</dt>
-                  <dd>{totalQty}</dd>
-                </div>
               </dl>
             </Card>
           </div>
@@ -2894,7 +2882,8 @@ export default function NewInvoicePage() {
       <div
         data-testid="invoice-action-bar"
         ref={actionBarCb}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
+        style={{ left: shellLeft }}
+        className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">

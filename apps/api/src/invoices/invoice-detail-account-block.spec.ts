@@ -54,6 +54,10 @@ const makeService = (
       forTenant: () => ({
         invoice: { findUnique: jest.fn().mockResolvedValue(stored(over)), findMany },
         customer: { findFirst: jest.fn().mockResolvedValue({ id: buyerCustomerId }) },
+        // IF-4a: owed mode reads the customer's credit (none here, so the rows stay the four)
+        creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+        advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+        return: { findMany: jest.fn().mockResolvedValue([]) },
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
           count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
@@ -70,6 +74,7 @@ const makeService = (
 };
 
 const ON = { "invoice.showAccountBalance": "true" };
+const OFF = { "invoice.showAccountBalance": "false" };
 const BUYER = { sub: "u-buyer", role: "CUSTOMER", tenantId: "t1" };
 
 describe("findOne: the account block on the invoice detail (SA-1197)", () => {
@@ -97,8 +102,15 @@ describe("findOne: the account block on the invoice detail (SA-1197)", () => {
     ]);
   });
 
-  it("T18: switch off -> no rows and no open-set read", async () => {
+  it("IF-4a: switch absent -> the rows print (on by default)", async () => {
     const { service, findMany } = makeService({});
+    const out: any = await service.findOne("inv-1");
+    expect(out.accountBlock.length).toBeGreaterThan(0);
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("T18: switch stored false -> no rows and no open-set read", async () => {
+    const { service, findMany } = makeService(OFF);
     const out: any = await service.findOne("inv-1");
     expect(out.accountBlock).toEqual([]);
     expect(findMany).not.toHaveBeenCalled();
@@ -136,8 +148,8 @@ describe("findOne: the account block on the invoice detail (SA-1197)", () => {
     }
   });
 
-  it("D5: switch off, the buyer gets [] and no open-set read", async () => {
-    const { service, findMany } = makeService({});
+  it("D5: switch stored false, the buyer gets [] and no open-set read", async () => {
+    const { service, findMany } = makeService(OFF);
     const out: any = await service.findOne("inv-1", BUYER as any);
     expect(out.accountBlock).toEqual([]);
     expect(findMany).not.toHaveBeenCalled();

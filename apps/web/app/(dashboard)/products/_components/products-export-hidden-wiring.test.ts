@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 
 /**
- * N1 (#2856): the products list's "Hidden from portal" filter must reach the CSV export, or the button
+ * N1 (#2856): the products list's "Hidden from customers" filter must reach the CSV export, or the button
  * shows the filtered count while the file exports everything. Source pin on the page's wiring (the page
  * is ~3k lines and not worth mounting for one prop).
  */
