@@ -60,7 +60,7 @@ it("Driver status shows its failed line, not No drivers found", async () => {
 it("Route runs shows its failed line, not No runs scheduled", async () => {
   down();
   renderSlot(<RouteRunsSlot ctx={ctx} ready />);
-  expect(await screen.findByText(/Couldn.t load route runs/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn.t load scheduled route runs/)).toBeInTheDocument();
   expect(screen.queryByText("No runs scheduled")).not.toBeInTheDocument();
 });
 
