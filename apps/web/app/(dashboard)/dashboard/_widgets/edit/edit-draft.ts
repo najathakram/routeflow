@@ -54,9 +54,10 @@ export const hideWidget = (d: Draft, id: string): Draft =>
       })
     : d;
 
-/** Add (or un-hide) a widget: it goes last, and leaves `hidden`. */
+/** Add (or un-hide) a widget: it goes last, and leaves `hidden`. Past the doc cap a new id is refused, never trimmed. */
 export const showWidget = (d: Draft, id: string): Draft =>
-  d.widgets.includes(id)
+  d.widgets.includes(id) ||
+  (!d.hidden.includes(id) && d.widgets.length + d.hidden.length >= MAX_DOC_IDS)
     ? d
     : next(d, { widgets: [...d.widgets, id], hidden: d.hidden.filter((h) => h !== id) });
 
@@ -71,9 +72,8 @@ export function undoDraft(d: Draft): Draft {
   return prev ? { ...prev, past: d.past.slice(0, -1) } : d;
 }
 
-/** PR-A doc cap (32 ids, 64 chars each): Done never sends an over-cap doc. */
+/** PR-A's doc cap: 32 ids in all (widgets + hidden), 64 chars each. */
 export const MAX_DOC_IDS = 32;
-const capIds = (ids: string[]) => ids.filter((id) => id.length <= 64).slice(0, MAX_DOC_IDS);
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -87,5 +87,5 @@ export function toWrite(
 ): null | { doc: null } | { doc: { widgets: string[]; hidden: string[] } } {
   if (d.reset) return { doc: null };
   if (!isChanged(d, base)) return null;
-  return { doc: { widgets: capIds(d.widgets), hidden: capIds(d.hidden) } };
+  return { doc: { widgets: d.widgets, hidden: d.hidden } };
 }

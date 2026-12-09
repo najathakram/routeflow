@@ -2,12 +2,12 @@
 
 import * as React from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { Button, cn } from "@routeflow/ui/web";
+import { Button } from "@routeflow/ui/web";
 import { SortableLines, useSortableLine } from "@/components/SortableLines";
-import { DASHBOARD_WIDGETS } from "../registry";
+import { MiniSwitch } from "@/app/(dashboard)/settings/_components/MiniSwitch";
+import { widgetTitle as titleOf } from "../registry";
 import { EditSheet } from "./EditSheet";
 
-const titleOf = (id: string) => DASHBOARD_WIDGETS.find((w) => w.id === id)?.title ?? id;
 const btn =
   "flex h-11 w-11 items-center justify-center rounded-md text-navy/60 hover:text-navy disabled:opacity-30";
 
@@ -50,43 +50,8 @@ function Row({
       >
         <ChevronDown className="h-4 w-4" aria-hidden />
       </button>
-      <Switch label={`Show ${t}`} on onChange={onShow} />
+      <MiniSwitch checked ariaLabel={`Show ${t}`} onToggle={onShow} />
     </li>
-  );
-}
-
-function Switch({
-  label,
-  on,
-  onChange,
-}: {
-  label: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className="flex h-11 w-12 items-center justify-center"
-    >
-      <span
-        className={cn(
-          "h-6 w-10 rounded-full p-0.5 transition-colors",
-          on ? "bg-brand-600" : "bg-navy/25",
-        )}
-      >
-        <span
-          className={cn(
-            "block h-5 w-5 rounded-full bg-white transition-transform",
-            on && "translate-x-4",
-          )}
-        />
-      </span>
-    </button>
   );
 }
 
@@ -171,7 +136,11 @@ export function PhoneEditSheet({
             className="flex items-center gap-1 border-b border-surface-border py-1 pl-12"
           >
             <span className="flex-1 text-sm text-navy/60">{titleOf(id)}</span>
-            <Switch label={`Show ${titleOf(id)}`} on={false} onChange={() => onShow(id)} />
+            <MiniSwitch
+              checked={false}
+              ariaLabel={`Show ${titleOf(id)}`}
+              onToggle={() => onShow(id)}
+            />
           </li>
         ))}
       </ul>

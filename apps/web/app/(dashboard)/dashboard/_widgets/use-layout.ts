@@ -79,7 +79,17 @@ export function useLayoutEdit(args: {
     [gate, principal, permsState],
   );
   const doc = draft ?? saved;
-  const drawn = React.useMemo(() => doc.widgets.filter(isDrawn), [doc, isDrawn]);
+  // A15: with no cached copy and no answer yet nothing is drawn and nothing is read: reserved slots stand in (reservedIds),
+  // so the area neither reorders nor fetches for a widget the person hid.
+  const pending = canEdit && data === undefined && query.isPending;
+  const drawn = React.useMemo(
+    () => (pending ? [] : doc.widgets.filter(isDrawn)),
+    [pending, doc, isDrawn],
+  );
+  const reservedIds = React.useMemo(
+    () => (pending ? effectiveDefault.widgets.filter(isDrawn) : []),
+    [pending, effectiveDefault, isDrawn],
+  );
   const leave = useRecordLeaveGuard({
     what: "dashboard",
     ready: draft !== null,
@@ -126,7 +136,18 @@ export function useLayoutEdit(args: {
             duration: UNDO_MS,
             action: {
               label: "Undo",
-              onClick: () => save.mutate({ doc: before, expectedVersion: row.version }),
+              onClick: () =>
+                save.mutate(
+                  { doc: before, expectedVersion: row.version },
+                  {
+                    onError: () =>
+                      toast({
+                        title: "Couldn't undo your dashboard change.",
+                        description: "Your dashboard is still as you saved it.",
+                        variant: "error",
+                      }),
+                  },
+                ),
             },
           });
         },
@@ -164,6 +185,8 @@ export function useLayoutEdit(args: {
     /** The saved layout has been read (or cached): editing before that would save against version 0. */
     loaded: data !== undefined,
     drawn,
+    pending,
+    reservedIds,
     editing: draft !== null,
     draft,
     leaveDialog: leave.dialog,
@@ -181,6 +204,8 @@ export function useLayoutEdit(args: {
     retry: () => send(baseVersion),
     keepMine,
     useOther,
+    /** X or Esc on the conflict dialog: decide later. The draft stays open and nothing is sent. */
+    dismissConflict: () => setConflict(false),
     undo,
     move: (id: string, to: number) => apply((d) => moveVisible(d, isDrawn, id, to)),
     hide: (id: string, title: string) => (

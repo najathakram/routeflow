@@ -2,20 +2,8 @@
 
 import * as React from "react";
 import { Button, Skeleton } from "@routeflow/ui/web";
-import { DASHBOARD_WIDGETS, TileAccessFailed, type PermsState } from "../registry";
+import { DASHBOARD_WIDGETS, TileAccessFailed, widgetTitle, type PermsState } from "../registry";
 import { EditSheet } from "./EditSheet";
-
-const DESCRIPTION: Record<string, string> = {
-  "stat-cards": "Today's revenue, active orders and the other key figures",
-  pipeline: "Orders by status, from new to delivered",
-  "ar-aging": "What customers owe, by how late it is",
-  "overdue-invoices": "Unpaid invoices past their due date",
-  "urgent-orders": "Orders that are due soon or late",
-  "route-runs": "Route runs scheduled today",
-  "driver-status": "Who is driving, and who is free",
-  "low-stock": "Products running low",
-  "recent-orders": "The latest orders",
-};
 
 /** Lists only what this person may see now and has not put on the dashboard. The sheet stays open for more. */
 export function AddWidgetSheet({
@@ -51,12 +39,14 @@ export function AddWidgetSheet({
       ) : (
         <ul className="divide-y divide-surface-border">
           {candidates.map((id) => {
-            const title = DASHBOARD_WIDGETS.find((w) => w.id === id)?.title ?? id;
+            const title = widgetTitle(id);
             return (
               <li key={id} className="flex items-center justify-between gap-3 py-3">
                 <div>
                   <p className="text-sm font-medium text-navy">{title}</p>
-                  <p className="text-xs text-navy/60">{DESCRIPTION[id]}</p>
+                  <p className="text-xs text-navy/60">
+                    {DASHBOARD_WIDGETS.find((w) => w.id === id)?.description}
+                  </p>
                 </div>
                 <Button
                   size="sm"

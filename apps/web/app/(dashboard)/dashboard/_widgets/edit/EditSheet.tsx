@@ -57,9 +57,8 @@ export function EditSheet({
           forceMount
           data-sheet={entered ? "in" : "out"}
           aria-describedby={undefined}
-          style={{ transitionTimingFunction: "var(--ease-settle, cubic-bezier(0.2,0,0,1))" }}
           className={cn(
-            "fixed z-[201] flex flex-col bg-white shadow-xl transition-[transform,opacity] duration-300 data-[sheet=out]:duration-200",
+            "fixed z-[201] flex flex-col bg-white shadow-xl ease-out transition-[transform,opacity] duration-300 data-[sheet=out]:duration-200 data-[sheet=out]:ease-in",
             travel,
             side === "right"
               ? "inset-y-0 right-0 w-full max-w-sm"

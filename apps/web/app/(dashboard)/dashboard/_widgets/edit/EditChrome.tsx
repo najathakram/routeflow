@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Button, Modal } from "@routeflow/ui/web";
+import { Button, Modal, Skeleton, cn } from "@routeflow/ui/web";
 import type { SurfacePrincipal } from "@routeflow/types";
 import type { DashboardWidgetCtx } from "../ctx";
-import { DASHBOARD_WIDGETS, type PermsState } from "../registry";
+import { DASHBOARD_WIDGETS, widgetTitle, type PermsState } from "../registry";
 import { WidgetArea } from "../WidgetArea";
 import type { LayoutEdit } from "../use-layout";
 import { AddWidgetSheet } from "./AddWidgetSheet";
@@ -70,9 +70,38 @@ export function EditChrome({
   );
 
   if (!edit.canEdit) return area;
+  // The Edit row's space is held from the first paint (a 28 px row, 44 px below 1024), so the button arriving moves nothing.
+  const editRow = "flex justify-end max-lg:order-last max-lg:min-h-11 min-h-7";
+  if (edit.pending) {
+    return (
+      <div className="flex flex-col gap-6">
+        <div aria-hidden className={editRow} />
+        {edit.reservedIds.map((id) => (
+          <div
+            key={id}
+            data-testid="widget-reserved"
+            aria-busy="true"
+            aria-label={widgetTitle(id)}
+            className={cn(
+              "rounded-lg border border-surface-border bg-white p-4",
+              DASHBOARD_WIDGETS.find((w) => w.id === id)?.minH ?? "min-h-[120px]",
+            )}
+          >
+            <Skeleton className="h-4 w-1/3" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   const button = (
-    <div className="flex justify-end max-lg:order-last">
-      <Button ref={editRef} size="sm" variant="secondary" onClick={edit.start}>
+    <div className={editRow}>
+      <Button
+        ref={editRef}
+        size="sm"
+        variant="secondary"
+        className="max-lg:h-11"
+        onClick={edit.start}
+      >
         Edit dashboard
       </Button>
     </div>
@@ -80,7 +109,7 @@ export function EditChrome({
   const support = !edit.editing && edit.changedBySupportAt && (
     <p role="status" className="flex flex-wrap items-center gap-2 text-sm text-navy/70">
       Support changed your dashboard on {dateOf(edit.changedBySupportAt)}.
-      <Button size="sm" variant="secondary" onClick={edit.startWithReset}>
+      <Button size="sm" variant="secondary" className="max-lg:h-11" onClick={edit.startWithReset}>
         Reset
       </Button>
     </p>
@@ -88,7 +117,9 @@ export function EditChrome({
   return (
     <div className="flex flex-col gap-6">
       {edit.leaveDialog}
-      {!edit.editing && edit.loaded && button}
+      {!edit.editing && edit.loaded
+        ? button
+        : !edit.editing && <div aria-hidden className={editRow} />}
       {support}
       {edit.editing && wide && (
         <EditBar onAdd={() => setAdding(true)} {...common} onRetry={edit.retry} />
@@ -125,7 +156,7 @@ export function EditChrome({
       />
       <Modal
         open={edit.conflict}
-        onClose={() => undefined}
+        onClose={edit.dismissConflict}
         title="Your dashboard changed in another window."
         footer={
           <>

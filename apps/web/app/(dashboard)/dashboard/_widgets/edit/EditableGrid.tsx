@@ -1,13 +1,7 @@
 "use client";
 
 import * as React from "react";
-import {
-  DndContext,
-  closestCenter,
-  type Announcements,
-  type DragEndEvent,
-  type DropAnimation,
-} from "@dnd-kit/core";
+import { DndContext, closestCenter, type Announcements, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronLeft, ChevronRight, GripVertical, Minus } from "lucide-react";
@@ -16,14 +10,14 @@ import type { SurfacePrincipal } from "@routeflow/types";
 import { useReorderSensors } from "@/components/SortableLines";
 import { useReducedMotion } from "@/lib/use-reduced-motion";
 import type { DashboardWidgetCtx } from "../ctx";
-import { DASHBOARD_WIDGETS, DashboardWidgetSlot, type PermsState } from "../registry";
+import {
+  DASHBOARD_WIDGETS,
+  DashboardWidgetSlot,
+  widgetTitle as titleOf,
+  type PermsState,
+} from "../registry";
 
-const titleOf = (id: string) => DASHBOARD_WIDGETS.find((w) => w.id === id)?.title ?? id;
 const bandOf = (id: string) => DASHBOARD_WIDGETS.find((w) => w.id === id)?.band ?? "full";
-
-/** Drop settles in 250 ms with no overshoot (a reorder is not a flick); under reduced motion there is none. */
-export const dropAnimationFor = (reduced: boolean): DropAnimation | null =>
-  reduced ? null : { duration: 250, easing: "var(--ease-settle)" };
 
 function Card({
   id,
@@ -56,7 +50,7 @@ function Card({
             ? { ...s.transform, scaleX: 1.02, scaleY: 1.02 }
             : s.transform,
         ),
-        transition: reduced ? undefined : "transform 200ms var(--ease-settle)",
+        transition: reduced ? undefined : (s.transition ?? undefined),
       }}
       data-card-index={n - 1}
       className={cn(
@@ -122,12 +116,10 @@ export function EditableGrid({
   onMove: (id: string, to: number) => void;
   onHide: (id: string, title: string) => void;
 }) {
-  const reduced = useReducedMotion();
   const sensors = useReorderSensors();
   const pos = (id: unknown) => ({
     t: titleOf(String(id)),
     n: ids.indexOf(String(id)) + 1,
-    m: ids.length,
   });
   const announcements: Announcements = {
     onDragStart: ({ active }) =>
@@ -150,10 +142,7 @@ export function EditableGrid({
       accessibility={{ announcements, restoreFocus: false }}
     >
       <SortableContext items={ids} strategy={rectSortingStrategy}>
-        <div
-          className="grid grid-cols-1 gap-6 lg:grid-cols-2"
-          data-drop={dropAnimationFor(reduced) ? "settle" : "none"}
-        >
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {ids.map((id, i) => (
             <Card key={id} id={id} at={[i + 1, ids.length]} act={{ onMove, onHide }}>
               <DashboardWidgetSlot

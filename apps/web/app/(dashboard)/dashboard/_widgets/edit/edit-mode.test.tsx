@@ -274,12 +274,12 @@ describe("edit mode", () => {
       );
     cached({ widgets: ["stat-cards", "pipeline"], hidden: [] });
     const a = renderWithProviders(<DashboardPage />);
-    expect(await screen.findByText("Order pipeline")).toBeTruthy();
+    expect(await screen.findByTestId(/pipeline-(strip|skeleton)/)).toBeTruthy();
     a.unmount();
     cached({ widgets: ["stat-cards"], hidden: ["pipeline"] });
     renderWithProviders(<DashboardPage />);
     expect(await screen.findByText("Today's revenue")).toBeTruthy();
-    expect(screen.queryByText("Order pipeline")).toBeNull();
+    expect(screen.queryByTestId(/pipeline-(strip|skeleton)/)).toBeNull();
   });
 
   it("no Edit before the layout is read; reserved slots stand in and nothing hidden fetches", async () => {
@@ -292,7 +292,7 @@ describe("edit mode", () => {
     renderWithProviders(<DashboardPage />);
     expect(await screen.findAllByTestId("widget-reserved")).not.toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Edit dashboard" })).toBeNull();
-    expect(screen.queryByText("Order pipeline")).toBeNull();
+    expect(screen.queryByTestId(/pipeline-(strip|skeleton)/)).toBeNull();
     await act(async () => {
       answer(
         layout(
@@ -355,7 +355,10 @@ describe("edit mode", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
     fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
+    });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("toolbar", { name: "Edit dashboard" })).toBeTruthy();
     expect(mockPut).toHaveBeenCalledTimes(1);
@@ -383,7 +386,9 @@ describe("edit mode", () => {
     const bar = await openEditor();
     fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
     fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("Dashboard saved");
+    const undos = screen.getAllByRole("button", { name: "Undo" });
+    fireEvent.click(undos[undos.length - 1]);
     expect(await screen.findByText(/Couldn.t undo your dashboard change/)).toBeTruthy();
   });
 });
