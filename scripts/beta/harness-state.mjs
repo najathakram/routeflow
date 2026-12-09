@@ -52,6 +52,8 @@ export async function session(cfg, fetchFn = fetch) {
 
 const rowsOf = (b) => (Array.isArray(b) ? b : (b?.data ?? b?.items ?? []));
 const listDrafts = async (call) => rowsOf(await call("GET", "/drafts")).map((d) => d.id);
+/** GET /drafts answers the newest 50 only (drafts.service.ts take: 50), so a full page may hide older drafts. */
+export const DRAFTS_PAGE = 50;
 /** Live rules on one product whose reason carries our prefix (optionally one run's tag only). */
 async function ourRules(call, productId, tag) {
   const want = tag ? reasonFor(tag) : REASON_PREFIX;
@@ -68,7 +70,13 @@ const lift = (call, id, reason) => call("POST", `/selling-restrictions/${id}/lif
 /** Start of a run. rows: the unresolved capture rows; map: seed-map.json. Writes <outDir>/harness-state.json. */
 export async function begin({ cfg, tag, rows, map, outDir }, fetchFn = fetch) {
   const call = await session(cfg, fetchFn);
-  const state = { tag, slug: cfg.slug, draftsBefore: await listDrafts(call), rules: [] };
+  const draftsBefore = await listDrafts(call);
+  // A full page means older drafts were not listed; `end` would read those as this run's and delete them.
+  if (draftsBefore.length >= DRAFTS_PAGE)
+    throw new Error(
+      `harness state: the test user already has ${draftsBefore.length} parked drafts (GET /drafts lists at most ${DRAFTS_PAGE}), so this run cannot tell its own drafts apart; discard old drafts on ${cfg.slug} first`,
+    );
+  const state = { tag, slug: cfg.slug, draftsBefore, rules: [] };
   const save = () => writeFileSync(path.join(outDir, STATE_FILE), JSON.stringify(state));
   save(); // before the rule exists: a begin that dies mid-way still leaves `end` the record of what to undo
   if (neededKeys(rows).includes(RESTRICTED_KEY)) {

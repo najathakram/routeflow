@@ -4,7 +4,7 @@ import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { begin, end, runTag, RESTRICTED_KEY } from "./harness-state.mjs";
+import { begin, end, runTag, RESTRICTED_KEY, DRAFTS_PAGE } from "./harness-state.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAP = JSON.parse(readFileSync(path.join(HERE, "seed-map.json"), "utf8"));
@@ -141,6 +141,22 @@ test("end without a begin record does nothing and calls nothing", async () => {
   const r = await end({ cfg, outDir: dir() }, api.fetchFn);
   assert.deepEqual(r, { discarded: [], lifted: [] });
   assert.equal(api.calls.length, 0);
+});
+
+test("begin refuses when the drafts list is a full page, before writing a record or changing anything", async () => {
+  const full = Array.from({ length: DRAFTS_PAGE }, (_, i) => `old-${i}`);
+  const api = fakeApi({ drafts: [...full] });
+  const outDir = dir();
+  await assert.rejects(
+    begin({ cfg, tag: "t", rows: keyRows, map: MAP, outDir }, api.fetchFn),
+    /already has 50 parked drafts/,
+  );
+  assert.equal(existsSync(path.join(outDir, "harness-state.json")), false);
+  assert.deepEqual(
+    api.calls.filter((c) => c.method !== "GET" && c.p !== "/auth/login"),
+    [],
+  );
+  assert.deepEqual(api.drafts, full);
 });
 
 test("a tenant that is not an approved test tenant is refused before any request", async () => {
