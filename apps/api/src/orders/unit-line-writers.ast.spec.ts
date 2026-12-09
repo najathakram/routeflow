@@ -166,6 +166,10 @@ const INVENTORY: Record<string, Row> = {
     kind: "DELETE_ONLY",
     why: "removes the order's lines",
   },
+  "orders/order-delete-invoices.ts::teardownOrderInvoicesInTx": {
+    kind: "DELETE_ONLY",
+    why: "removes the order's invoice lines (moved verbatim out of deleteOrder, W-1503 K0)",
+  },
   "order-templates/order-templates.service.ts::OrderTemplatesService.createOrderFromTemplate": {
     kind: "PACK_ONLY_CREATE",
     why: "OrderTemplateItem has no unit column; creates pack lines",
@@ -443,6 +447,7 @@ const FREE_WRITER_FILES = [
   "orders/office-evidence-completion.ts",
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
+  "orders/order-delete-invoices.ts", // W-1503 K0: the order-delete invoice teardown, moved verbatim out of orders.service.ts
   "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved verbatim out of orders.service.ts
   "invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies (setCheckStatus's NSF line), moved verbatim out of invoices.service.ts
   "invoices/order-backsync.ts", // R-1711 PR-1: recomputeOrderFromInvoices, moved verbatim out of invoices.service.ts
@@ -537,6 +542,8 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "unitPrice",
   ],
   "orders/order-cancel-tx.ts::cancelOrderInTx": ["deliveredQty", "status"],
+  // W-1503 K0: a DELETE_ONLY row; its only line write is the invoice-line deleteMany (a `where`, no data column)
+  "orders/order-delete-invoices.ts::teardownOrderInvoicesInTx": ["..."],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
@@ -1553,6 +1560,7 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   },
   // W26 / W29: both sides wiped
   "orders/orders.service.ts::OrdersService.deleteOrder": BOTH_WIPED,
+  "orders/order-delete-invoices.ts::teardownOrderInvoicesInTx": BOTH_WIPED,
   "customers/customers.service.ts::CustomersService.deleteCustomer": BOTH_WIPED,
   "customers/customers.service.ts::CustomersService.deleteAllCustomers": BOTH_WIPED,
   "customers/customers.service.ts::CustomersService.runImportedCustomersCleanup": BOTH_WIPED,

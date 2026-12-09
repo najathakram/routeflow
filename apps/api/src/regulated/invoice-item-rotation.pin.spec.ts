@@ -31,9 +31,9 @@ const SITES: Record<string, { class: RotationClass; why: string }> = {
     class: "WHOLE_INVOICE_DELETE_REVERSED",
     why: "reverseInvoiceEntries before the delete",
   },
-  "orders/orders.service.ts#deleteOrder": {
+  "orders/order-delete-invoices.ts#teardownOrderInvoicesInTx": {
     class: "WHOLE_INVOICE_DELETE_REVERSED",
-    why: "B65: each linked invoice's ledger is reversed before its items go",
+    why: "B65: each linked invoice's ledger is reversed before its items go (moved verbatim out of deleteOrder, W-1503 K0)",
   },
   "orders/order-merge-fold.ts#forceConsolidateCustomerImpl": {
     class: "WHOLE_INVOICE_DELETE_REVERSED",

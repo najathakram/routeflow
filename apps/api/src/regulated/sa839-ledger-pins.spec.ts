@@ -125,9 +125,9 @@ const SETTLE_SITES: Record<string, LockRow> = {
     locks: ["lockInvoiceRowsInOrder("],
     why: "683 (SA-896): its only caller, forceConsolidateCustomer, holds the merge group's Orders (lockAndRecheckMergeInputs); then the loser's DRAFT Invoice, before INVOICE_ZEROED",
   },
-  "orders/orders.service.ts#deleteOrder": {
-    locks: ["lockDeleteLines(", "lockRows: true"],
-    why: "B284: the Order first; the post-release assertNoUnspentSourcedCredits takes the Invoice rows last",
+  "orders/order-delete-invoices.ts#teardownOrderInvoicesInTx": {
+    locks: ["lockRows: true"],
+    why: "W-1503 K0, moved verbatim out of deleteOrder (B284: lockDeleteLines took the Order first, in the caller, before this runs); the post-release assertNoUnspentSourcedCredits takes the Invoice rows last",
   },
   "customers/customers.service.ts#deleteAllCustomers": {
     locks: ["releaseLiveOrderStockInTx(", "lockInvoiceRowsInOrder("],
