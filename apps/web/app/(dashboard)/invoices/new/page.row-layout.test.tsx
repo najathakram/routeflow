@@ -159,11 +159,33 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
 
   it("a sale row carries no empty C-7 slots: item, qty, rate, amount, trash", async () => {
     await lineAfterScan(/new sale/i);
-    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(180px,1fr)_64px_128px_84px_32px]");
+    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(200px,1fr)_64px_100px_84px_32px]");
     const header = screen.getByText("Item details").parentElement!;
-    expect(cls(header)).toContain("md:grid-cols-[minmax(180px,1fr)_64px_128px_84px_32px]");
+    expect(cls(header)).toContain("md:grid-cols-[minmax(200px,1fr)_64px_100px_84px_32px]");
     expect(header.children).toHaveLength(5);
     expect(screen.queryByLabelText("Line discount")).toBeNull();
+  });
+});
+
+describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
+  it("below md the picked product's full name wraps on its own line (the input can only ellipsize)", async () => {
+    await lineAfterScan(/new sale/i);
+    const name = await screen.findByTestId("line-name-mobile");
+    expect(name).toHaveAttribute("aria-hidden", "true");
+    expect(cls(name)).toEqual(expect.arrayContaining(["md:hidden", "break-words"]));
+    expect(name.getAttribute("data-name")).toBeTruthy(); // drawn by CSS, so the text is not a second DOM copy
+    expect(name.textContent).toBe("");
+  });
+
+  it("at 390 the cost shows once: the Avg. cost field is hidden on a sale line (the cost/margin hint carries it)", async () => {
+    const user = userEvent.setup();
+    await lineAfterScan(/new sale/i);
+    await user.click(screen.getByRole("button", { name: "Show cost" }));
+    const field = screen
+      .getAllByText("Avg. cost")
+      .map((e) => e.parentElement!)
+      .find((p) => cls(p).includes("2xl:contents"))!;
+    expect(cls(field)).toContain("max-md:hidden");
   });
 });
 
@@ -193,7 +215,7 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
     expect(lineRowGrid(false, true)).toBe(
       "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1 2xl:grid-cols-[minmax(140px,1fr)_48px_80px_64px_44px_24px_64px_24px]",
     );
-    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(180px,1fr)_64px_128px_84px_32px]");
+    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(200px,1fr)_64px_100px_84px_32px]");
   });
 });
 

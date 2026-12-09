@@ -111,9 +111,20 @@ describe("W-1870 PR-10 fix 4: focus never drops to the body", () => {
     await user.click(screen.getAllByTitle("Remove item")[0]);
     searches = screen.getAllByPlaceholderText(/description \/ product/i);
     expect(searches).toHaveLength(2);
-    expect(searches[0]).toHaveFocus(); // the old second line, now first
+    await waitFor(() => expect(searches[0]).toHaveFocus()); // the old second line, now first
     await user.click(screen.getAllByTitle("Remove item")[1]); // the last line: no next
-    expect(screen.getByRole("button", { name: /add line item/i })).toHaveFocus();
+    // focus lands on the next frame, after the removed row has unmounted: wait the way a keystroke would
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /add line item/i })).toHaveFocus(),
+    );
+  });
+
+  it("the product results list opens above the sticky action bar (z-50 over the bar's z-40)", async () => {
+    const user = await openOtherCharge();
+    await user.type(screen.getAllByPlaceholderText(/description \/ product/i)[0], "zz");
+    const list = (await screen.findByRole("listbox")).parentElement!;
+    expect(list.className).toContain("z-50");
+    expect(screen.getByTestId("invoice-action-bar").className).toContain("z-40");
   });
 
   it("after the customer pick, focus goes to the first line's product field", async () => {

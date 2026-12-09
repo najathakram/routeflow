@@ -38,6 +38,13 @@ describe("MarginHint at the floor", () => {
     expect(screen.queryByText(/^At floor/)).not.toBeInTheDocument();
   });
 
+  it("PR-10: Set to floor stays on one line", () => {
+    render(<MarginHint {...props} unitPrice={20} unitCost={18} />);
+    expect(screen.getByRole("button", { name: /^Set to floor/ }).className).toContain(
+      "whitespace-nowrap",
+    );
+  });
+
   it("the Set to floor text keeps 4.5:1 on its own tint: it is not text-danger on danger-bg", () => {
     render(<MarginHint {...props} unitPrice={20} unitCost={18} />);
     const cls = screen.getByRole("button", { name: /^Set to floor/ }).className;

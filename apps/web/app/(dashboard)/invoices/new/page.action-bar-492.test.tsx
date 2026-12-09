@@ -148,4 +148,31 @@ describe("row 492 — invoice action bar at phone width", () => {
     );
     expect(screen.getByRole("button", { name: /^cancel$/i }).className).toContain("border");
   });
+
+  // W-1870 PR-10 (Mac BETA must 1): whatever the bar hides below md must be reachable in More, in both modes.
+  async function foldedButNotInMore(basisName: RegExp) {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: basisName }));
+    const el = screen.getByTestId("invoice-action-bar");
+    const hidden = within(el)
+      .getAllByRole("button")
+      .filter((b) => b.className.includes("max-md:hidden"))
+      .map((b) => b.textContent!.trim());
+    await user.click(within(el).getByRole("button", { name: "More actions" }));
+    const items = screen.getAllByRole("menuitem").map((m) => m.textContent!.trim());
+    return { hidden, items, missing: hidden.filter((h) => !items.includes(h)) };
+  }
+
+  it("Other charge: every button hidden at 390 is a More item", async () => {
+    const r = await foldedButNotInMore(/other charge/i);
+    expect(r.hidden).toEqual(["Preview", "Download", "Save as draft", "Cancel"]);
+    expect(r.missing).toEqual([]);
+  });
+
+  it("New sale: the only button hidden at 390 is Cancel, and it is the More item", async () => {
+    const r = await foldedButNotInMore(/new sale/i);
+    expect(r.hidden).toEqual(["Cancel"]);
+    expect(r.items).toEqual(["Cancel"]);
+  });
 });

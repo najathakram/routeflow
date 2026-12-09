@@ -103,6 +103,18 @@ describe("W-1870 r2 F16: a minus in Qty never lands", () => {
   });
 });
 
+describe("W-1870 PR-10: the negative-qty note is one short line, the rest on hover and for screen readers", () => {
+  it("shows one short sentence; the full guidance is the title and stays in the alert's text", async () => {
+    const user = await openOtherCharge();
+    await user.type(screen.getByLabelText("Qty") as HTMLInputElement, "-");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveAttribute("title", expect.stringContaining("credit note"));
+    const visible = alert.querySelector("span:not(.sr-only)")!;
+    expect(visible.textContent).toBe("Quantity can't be negative.");
+    expect(alert.querySelector(".sr-only")!.textContent).toContain("Press Backspace");
+  });
+});
+
 describe("W-1870 r2 F16 round 2: the lock releases on blur and the note says how to fix it", () => {
   beforeEach(() => jest.clearAllMocks());
 

@@ -2308,6 +2308,14 @@ export default function NewInvoicePage() {
                           });
                         }}
                       />
+                      {item.productId && item.description && (
+                        <span
+                          data-testid="line-name-mobile"
+                          data-name={item.description}
+                          aria-hidden="true"
+                          className="mt-1 block break-words text-sm text-navy after:content-[attr(data-name)] md:hidden"
+                        />
+                      )}
                       {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder
                           (Box = Case mode, Piece = Unit mode). Everyone else keeps the switch. */}
                       <LineUnitControl
@@ -2530,7 +2538,12 @@ export default function NewInvoicePage() {
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
-                      <div className="max-md:col-span-2 md:hidden 2xl:contents">
+                      <div
+                        className={cn(
+                          "max-md:col-span-2 md:hidden 2xl:contents",
+                          isSale && "max-md:hidden",
+                        )}
+                      >
                         <span className={MOBILE_FIELD_LABEL}>Avg. cost</span>
                         <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
                           {item.avgCost ? "$" + item.avgCost.toFixed(2) : "—"}

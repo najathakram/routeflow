@@ -8,7 +8,7 @@ import { EDIT_LINE_GRID, lineRowGrid } from "./row-grid";
 // Card, gap-5 split that starts at xl); the real-Chromium measurement is in the PR.
 const FLOOR = 140;
 // W-1870 PR-10: a New sale row has room, so its product track floor is wider (names no longer ellipsize at 1280).
-const floorOf = (name: string) => (name.startsWith("sale") ? 180 : FLOOR);
+const floorOf = (name: string) => (name.startsWith("sale") ? 200 : FLOOR);
 const SCROLLBAR = 15;
 // The header carries px-1 (8 px) that the rows do not, so its tracks are 8 px narrower than the row's.
 const HEADER_PAD = 8;
@@ -42,7 +42,7 @@ const TEMPLATES: Array<[string, string]> = [
 ];
 
 describe("W-1887 line grid keeps the product column readable", () => {
-  it.each(TEMPLATES)("%s: every product track has a real floor (140; a sale row 180)", (n, cls) => {
+  it.each(TEMPLATES)("%s: every product track has a real floor (140; a sale row 200)", (n, cls) => {
     expect(firstTracks(cls)[0]).toBe(`minmax(${floorOf(n)}px,1fr)`);
     expect(lastTracks(cls)[0]).toBe(`minmax(${floorOf(n)}px,1fr)`);
   });

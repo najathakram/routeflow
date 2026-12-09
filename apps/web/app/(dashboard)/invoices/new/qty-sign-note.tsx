@@ -3,6 +3,10 @@ import * as React from "react";
 export const QTY_NEGATIVE_NOTE =
   "Quantity can't be negative. Press Backspace to change it. To take items back, use a return or credit note.";
 
+// One short line on the page; the rest is the tooltip and the screen-reader text (the Qty column is narrow).
+const QTY_NEGATIVE_NOTE_SHORT = "Quantity can't be negative.";
+const QTY_NEGATIVE_NOTE_REST = QTY_NEGATIVE_NOTE.slice(QTY_NEGATIVE_NOTE_SHORT.length + 1);
+
 /**
  * W-1870 F16: typing "-" in a line's quantity never lands, and neither does the number typed after it (so "-3"
  * can not become 3): the field holds still (`locked`) until a key that is not a digit (Backspace, Escape, Tab) or a blur
@@ -29,8 +33,14 @@ export function useQtySignNote() {
     release: (key: string) => set(key, false), // on blur: a mouse round-trip must not leave the field frozen
     note: (key: string) =>
       flagged.has(key) ? (
-        <p role="alert" data-testid="qty-negative-note" className="mt-0.5 text-xs text-danger">
-          {QTY_NEGATIVE_NOTE}
+        <p
+          role="alert"
+          data-testid="qty-negative-note"
+          title={QTY_NEGATIVE_NOTE}
+          className="mt-0.5 text-xs text-danger"
+        >
+          <span>{QTY_NEGATIVE_NOTE_SHORT}</span>
+          <span className="sr-only"> {QTY_NEGATIVE_NOTE_REST}</span>
         </p>
       ) : null,
   };

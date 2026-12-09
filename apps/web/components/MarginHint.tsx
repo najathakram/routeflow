@@ -247,7 +247,7 @@ export function MarginHint({
           <button
             type="button"
             onClick={() => onSetToFloor(floorPrice)}
-            className={`rounded border border-red-700/40 px-1.5 py-0.5 ${cue} font-semibold text-red-700 transition-colors hover:bg-red-50`}
+            className={`whitespace-nowrap rounded border border-red-700/40 px-1.5 py-0.5 ${cue} font-semibold text-red-700 transition-colors hover:bg-red-50`}
           >
             Set to floor ${floorPrice.toFixed(2)}
           </button>
