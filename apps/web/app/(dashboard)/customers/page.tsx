@@ -855,6 +855,14 @@ export default function CustomersPage() {
     unassignedFilter ||
     removedFilter,
   );
+  // The "No matching customers" empty state renders its own Clear filters; show only one.
+  const emptyStateHasOwnClear =
+    !isLoading &&
+    !isError &&
+    visibleCustomers.length === 0 &&
+    !removedFilter &&
+    !unassignedFilter &&
+    Boolean(search || statusFilter || typeFilter || tagFilter || regulatedFilter);
   const clearAllFilters = () => {
     setSearch("");
     setTypeFilter("");
@@ -1256,7 +1264,7 @@ export default function CustomersPage() {
 
           <div className="order-4 md:order-3">
             <ClearFiltersButton
-              active={anyFilterActive && customers.length > 0}
+              active={anyFilterActive && !emptyStateHasOwnClear}
               onClear={clearAllFilters}
             />
           </div>
@@ -1425,7 +1433,7 @@ export default function CustomersPage() {
               sorting={sortBy ? [{ id: sortBy, desc: sortDir === "desc" }] : []}
               manualSorting
               rowClassName={(row) =>
-                (row.original.user?.status ?? "ACTIVE") !== "ACTIVE" ? "opacity-60" : undefined
+                (row.original.user?.status ?? "ACTIVE") !== "ACTIVE" ? "opacity-90" : undefined
               }
               onRowClick={(row) => {
                 if (selectMode) toggleSelect(row.original.id);

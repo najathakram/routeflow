@@ -210,13 +210,34 @@ describe("OB-8 customers list", () => {
     renderWithProviders(<CustomersPage />);
     const rows = within(screen.getByRole("table")).getAllByRole("row");
     expect(rows[1].className).not.toContain("opacity");
-    expect(rows[2].className).toContain("opacity-60");
-    expect(rows[3].className).toContain("opacity-60");
+    expect(rows[2].className).toContain("opacity-90");
+    expect(rows[3].className).toContain("opacity-90");
   });
 
   it("F021: the subtitle is short", () => {
     renderWithProviders(<CustomersPage />);
     expect(screen.queryByText(/copy the URL to share this view/i)).toBeNull();
     expect(screen.getByText(/3 customers · filters are saved/)).toBeInTheDocument();
+  });
+
+  it("Clear filters stays visible while the list loads", () => {
+    mockListLoading = true;
+    mockFilters = { status: "ACTIVE", regulated: false, unassigned: false, removed: false };
+    renderWithProviders(<CustomersPage />);
+    expect(screen.getAllByRole("button", { name: "Clear filters" })).toHaveLength(1);
+  });
+
+  it("filtered to zero: exactly one Clear filters (the empty state's own)", () => {
+    mockRows = [];
+    mockFilters = { status: "ACTIVE", regulated: false, unassigned: false, removed: false };
+    renderWithProviders(<CustomersPage />);
+    expect(screen.getAllByRole("button", { name: "Clear filters" })).toHaveLength(1);
+  });
+
+  it("the removed empty state keeps the toolbar Clear filters", () => {
+    mockRows = [];
+    mockFilters = { status: "", regulated: false, unassigned: false, removed: true };
+    renderWithProviders(<CustomersPage />);
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
   });
 });
