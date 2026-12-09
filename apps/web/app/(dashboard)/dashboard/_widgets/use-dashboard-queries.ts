@@ -134,6 +134,8 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     | "driversLoading"
     | "driversOnRoad"
     | "financeLoading"
+    | "financeFailed"
+    | "onRetryFinance"
     | "showRevenueFigure"
     | "showOverdueFigure"
     | "showLowStockFigure"
@@ -158,6 +160,8 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     driversLoading: activeDrivers.isLoading,
     driversOnRoad: shipCount(activeDrivers),
     financeLoading: finance.isLoading || i.arState === "loading",
+    financeFailed: finance.isError && !finance.data,
+    onRetryFinance: () => void finance.refetch(),
     showRevenueFigure: i.arState === "show" || i.arState === "loading",
     showOverdueFigure: i.overdueState === "show" || i.overdueState === "loading",
     showLowStockFigure: i.lowStockState === "show" || i.lowStockState === "loading",

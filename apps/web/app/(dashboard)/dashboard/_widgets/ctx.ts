@@ -36,6 +36,8 @@ export interface DashboardWidgetCtx {
   driversOnRoad: number | null;
   // finance
   financeLoading: boolean;
+  financeFailed: boolean;
+  onRetryFinance: () => void;
   todayRevenue: number | null;
   arAging: AgingData | null | undefined;
   // overdue invoices

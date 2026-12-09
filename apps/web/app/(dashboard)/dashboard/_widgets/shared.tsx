@@ -34,8 +34,13 @@ export function StatSkeleton({ testId = "stat-skeleton" }: { testId?: string }) 
     </div>
   );
 }
-/** An unknown KPI (failed or unanswered request) reads "—", never a zero that looks like data. */
-export const UNKNOWN_KPI = "—";
+/** An unknown KPI (failed or unanswered request) reads "—" (W-1497 B2: with sr text "Not loaded"), never a zero that looks like data. */
+export const UNKNOWN_KPI = (
+  <>
+    <span aria-hidden="true">—</span>
+    <span className="sr-only">Not loaded</span>
+  </>
+);
 
 export { KPI_TILE } from "@/lib/kpi-tile";
 
