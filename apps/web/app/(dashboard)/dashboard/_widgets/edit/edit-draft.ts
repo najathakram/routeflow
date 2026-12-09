@@ -71,6 +71,10 @@ export function undoDraft(d: Draft): Draft {
   return prev ? { ...prev, past: d.past.slice(0, -1) } : d;
 }
 
+/** PR-A doc cap (32 ids, 64 chars each): Done never sends an over-cap doc. */
+export const MAX_DOC_IDS = 32;
+const capIds = (ids: string[]) => ids.filter((id) => id.length <= 64).slice(0, MAX_DOC_IDS);
+
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 export const isChanged = (d: Draft, base: LayoutDoc): boolean =>
@@ -83,5 +87,5 @@ export function toWrite(
 ): null | { doc: null } | { doc: { widgets: string[]; hidden: string[] } } {
   if (d.reset) return { doc: null };
   if (!isChanged(d, base)) return null;
-  return { doc: { widgets: d.widgets, hidden: d.hidden } };
+  return { doc: { widgets: capIds(d.widgets), hidden: capIds(d.hidden) } };
 }

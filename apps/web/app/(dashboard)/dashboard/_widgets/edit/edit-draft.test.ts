@@ -72,3 +72,17 @@ describe("edit draft (W-1497 PR-C, A13)", () => {
     expect(d.hidden).toEqual([]);
   });
 });
+
+describe("doc cap (PR-A: 32 ids, 64 chars)", () => {
+  it("Done never sends more than 32 ids per list or an id over 64 chars", () => {
+    const many: LayoutDoc = { version: 1, widgets: ["stat-cards"], hidden: [] };
+    const d = startDraft(many);
+    const long = {
+      ...d,
+      widgets: [...Array.from({ length: 40 }, (_, i) => `w${i}`), "x".repeat(65)],
+    };
+    const w = toWrite(long, many) as { doc: { widgets: string[] } };
+    expect(w.doc.widgets).toHaveLength(32);
+    expect(w.doc.widgets.every((id) => id.length <= 64)).toBe(true);
+  });
+});

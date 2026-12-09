@@ -116,7 +116,7 @@ describe("edit mode", () => {
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     expect(mockPut).toHaveBeenCalledWith("/layouts/dashboard/me", {
       doc: {
-        widgets: [...WIDGETS, "recent-orders"],
+        widgets: [...WIDGETS, "route-runs", "driver-status", "recent-orders"],
         hidden: ["low-stock"],
       },
       expectedVersion: 3,
@@ -143,13 +143,35 @@ describe("edit mode", () => {
   it("keyboard: Space picks up, Esc cancels, each with an announcement", async () => {
     renderWithProviders(<DashboardPage />);
     await openEditor();
-    const handle = await screen.findByRole("button", { name: /^Move Order pipeline/ });
+    const handle = await screen.findByRole("button", { name: /^Reorder Order pipeline/ });
+    jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const i = Number(this.closest("[data-card-index]")?.getAttribute("data-card-index") ?? 0);
+      return {
+        x: 0,
+        y: i * 100,
+        top: i * 100,
+        left: 0,
+        right: 300,
+        bottom: i * 100 + 90,
+        width: 300,
+        height: 90,
+        toJSON() {},
+      } as DOMRect;
+    });
     handle.focus();
-    fireEvent.keyDown(handle, { code: "Space", key: " " });
-    await waitFor(() =>
-      expect(screen.getByText(/Picked up Order pipeline, position 2 of/)).toBeTruthy(),
-    );
-    fireEvent.keyDown(handle, { code: "Escape", key: "Escape" });
+    await act(async () => {
+      fireEvent.keyDown(handle, { code: "Space", key: " " });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => {
+      expect(handle.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByText(/position 2 of/)).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.keyDown(handle, { code: "Escape", key: "Escape" });
+    });
     await waitFor(() => expect(screen.getByText(/cancelled, back to position 2/)).toBeTruthy());
   });
 

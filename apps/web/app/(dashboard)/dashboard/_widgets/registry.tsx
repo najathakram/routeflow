@@ -175,6 +175,19 @@ export function widgetDrawn(
   return tileState(id, principal, permsState) !== "hide";
 }
 
+/** The #5246 line: the operator's groups could not be read, so `what` is not drawn. Shared with the Add widgets sheet. */
+export function TileAccessFailed({ what }: { what: string }) {
+  return (
+    <p
+      role="status"
+      data-testid="tile-access-unknown"
+      className="rounded-lg border border-surface-border bg-white px-5 py-3.5 text-sm text-navy/70 shadow-card"
+    >
+      Couldn&apos;t load {what}: access check failed.
+    </p>
+  );
+}
+
 /** Renders one widget from the table. The page decides WHERE and WHEN (its role gates stay put). */
 export function DashboardWidgetSlot({
   id,
@@ -193,15 +206,7 @@ export function DashboardWidgetSlot({
   const state = tileState(id, principal, permsState);
   if (state === "hide") return null;
   if (state === "failed") {
-    return (
-      <p
-        role="status"
-        data-testid="tile-access-unknown"
-        className="rounded-lg border border-surface-border bg-white px-5 py-3.5 text-sm text-navy/70 shadow-card"
-      >
-        Couldn&apos;t load {widget.title}: access check failed.
-      </p>
-    );
+    return <TileAccessFailed what={widget.title} />;
   }
   const Component = widget.component;
   const wctx = state === "loading" ? { ...ctx, ...widget.loadingPatch } : ctx;
