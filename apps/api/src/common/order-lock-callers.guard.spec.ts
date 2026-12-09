@@ -681,12 +681,13 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
   // W-757 removed the last entry: restoreCreditFromPaymentInTx now takes its payment's Order -> Invoice first.
   const KNOWN_INVERSE: Record<string, string> = {};
 
-  it("the order is the one constant: Return -> Order -> Invoice -> CreditNote", () => {
+  it("the order is the one constant: Return -> Order -> Invoice -> CreditNote -> VendorBill -> PurchaseOrder", () => {
     expect([...ROW_LOCK_ORDER]).toEqual([
       "Return",
       "Order",
       "Invoice",
       "CreditNote",
+      "VendorBill", // W-1483 P4a-2: a bill-backed charge locks the bill, then the PO
       "PurchaseOrder",
     ]);
   });

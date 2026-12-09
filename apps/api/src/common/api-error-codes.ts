@@ -1038,6 +1038,8 @@ export const API_ERROR_CODES = {
    * credit first (POST /vendor-bills/:id/payments/:paymentId/move-to-credit).
    */
   BILL_HAS_PAYMENTS: "BILL_HAS_PAYMENTS",
+  /** 409 (W-1483 P4a-2): a bill that backs purchase-order charges (live or voided) cannot be deleted; it can be voided. */
+  BILL_HAS_PO_CHARGES: "BILL_HAS_PO_CHARGES",
   /** 409 from move-to-credit: the payment is a draw of supplier credit (void or delete hands it back), not cash. */
   BILL_PAYMENT_NOT_CASH: "BILL_PAYMENT_NOT_CASH",
   /** 409 from move-to-credit: the bill has no supplier, so there is no account to hold the credit. */

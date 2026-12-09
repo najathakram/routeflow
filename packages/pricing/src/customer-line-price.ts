@@ -162,8 +162,11 @@ export function lastGivenStart(i: {
   memory?: number | null;
   /** A unit (non-pack) line never starts from memory. */
   unitLine?: boolean;
+  /** W-1871: the remembered row's pack and the product's pack; a KNOWN mismatch (`packsConflict`) starts nothing. */
+  rowUnitsPerBox?: number | null;
+  productUnitsPerBox?: number | null;
 }): LastGivenStart | null {
-  if (i.unitLine) return null;
+  if (i.unitLine || packsConflict(i.rowUnitsPerBox, i.productUnitsPerBox)) return null;
   const permanentPrice = i.linePrice.priceType === "SPECIAL" || i.linePrice.layered;
   const hist = i.hist ?? undefined;
   const hasDiscount = !permanentPrice && hist != null && hist.lastPrice < i.linePrice.price;
@@ -187,6 +190,21 @@ function packKey(v: number | null | undefined): number | null {
   if (v === undefined) return null;
   if (v === null) return 1;
   return Number.isInteger(v) && v >= 1 ? v : null;
+}
+
+/**
+ * W-1871: a remembered price from an OLD pack size. True only when BOTH packs are known and differ (null and 1 are the
+ * same loose pack). A row pack that is null or unknown, or an unknown product pack, is no conflict: order create keeps
+ * today's behaviour there (lead ruling 2026-12-08). `invoiceLineStart` stays stricter and fails closed.
+ */
+export function packsConflict(
+  rowUnitsPerBox: number | null | undefined,
+  productUnitsPerBox: number | null | undefined,
+): boolean {
+  if (rowUnitsPerBox == null) return false;
+  const row = packKey(rowUnitsPerBox);
+  const prod = packKey(productUnitsPerBox);
+  return row != null && prod != null && row !== prod;
 }
 
 /**

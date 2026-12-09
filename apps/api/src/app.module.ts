@@ -36,6 +36,7 @@ import { OrderTemplatesModule } from "./order-templates/order-templates.module";
 import { InventoryModule } from "./inventory/inventory.module";
 import { InvoicesModule } from "./invoices/invoices.module";
 import { CollectionsModule } from "./collections/collections.module";
+import { PaymentReviewModule } from "./payment-review/payment-review.module";
 import { AnalyticsModule } from "./analytics/analytics.module";
 import { CreditNotesModule } from "./credit-notes/credit-notes.module";
 import { EstimatesModule } from "./estimates/estimates.module";
@@ -163,6 +164,7 @@ import { AppService } from "./app.service";
     // ─── Zoho-parity new modules ──────────────────────────────────────────────
     InvoicesModule,
     CollectionsModule,
+    PaymentReviewModule,
     AnalyticsModule,
     CreditNotesModule,
     EstimatesModule,

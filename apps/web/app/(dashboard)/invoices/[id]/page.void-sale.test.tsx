@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
@@ -86,7 +87,10 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
   useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
 }));
 
-const openMenu = () => fireEvent.click(screen.getByTitle("More actions"));
+const openMenu = () =>
+  userEvent
+    .setup({ pointerEventsCheck: 0 })
+    .click(screen.getByRole("button", { name: "More actions" }));
 
 describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
   beforeEach(() => {
@@ -99,32 +103,39 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
   });
   afterEach(() => seedSession(null));
 
-  it("shows Void sale in the More menu when the server offered it, and opens the dialog", () => {
+  it("shows Void sale in the More menu when the server offered it, and opens the dialog", async () => {
     renderWithProviders(<InvoiceDetailPage />);
-    openMenu();
-    fireEvent.click(screen.getByText("Void sale"));
-    expect(screen.getByRole("dialog", { name: /void sale inv-0014/i })).toBeInTheDocument();
+    await openMenu();
+    fireEvent.click(await screen.findByText("Void sale"));
+    expect(await screen.findByRole("dialog", { name: /void sale inv-0014/i })).toBeInTheDocument();
   });
 
-  it.each([[false], [undefined]])("is not in the menu when voidSaleOffered is %s", (offered) => {
-    mockOffered = offered;
-    renderWithProviders(<InvoiceDetailPage />);
-    openMenu();
-    expect(screen.getByText("Void invoice")).toBeInTheDocument();
-    expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
-  });
+  it.each([[false], [undefined]])(
+    "is not in the menu when voidSaleOffered is %s",
+    async (offered) => {
+      mockOffered = offered;
+      renderWithProviders(<InvoiceDetailPage />);
+      await openMenu();
+      expect(await screen.findByText("Void invoice")).toBeInTheDocument();
+      expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
+    },
+  );
 
-  it("is not in the menu for an operator whose FINANCE group is off (the route's own gate)", () => {
+  it("is not in the menu for an operator whose FINANCE group is off (the route's own gate)", async () => {
     mockDenied = ["FINANCE"];
     renderWithProviders(<InvoiceDetailPage />);
-    openMenu();
+    await openMenu();
+    await screen.findByText("Void invoice");
     expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
   });
 
-  it("is disabled while the workspace is read-only", () => {
+  it("is disabled while the workspace is read-only", async () => {
     mockReadOnly = true;
     renderWithProviders(<InvoiceDetailPage />);
-    openMenu();
-    expect(screen.getByText("Void sale").closest("button")).toBeDisabled();
+    await openMenu();
+    expect((await screen.findByText("Void sale")).closest("[role=menuitem]")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 });

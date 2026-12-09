@@ -55,6 +55,7 @@ import {
   stockState,
 } from "./_components/InventoryCards";
 import { InventoryPhoneActions } from "./_components/InventoryPhoneActions";
+import { stockKpis } from "./_components/stock-kpis";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1473,11 +1474,10 @@ export default function InventoryPage() {
   // so the tile reads "—" (never $0.00) and gives no "record purchases" hint.
   const stockValueKnown =
     valuation != null || (stockItems as StockItem[]).some((item) => item.totalValue != null);
-  const totalInventoryValue =
-    valuation?.totalValue ??
-    (stockItems as StockItem[]).reduce((sum, item) => sum + (item.totalValue ?? 0), 0);
+  const kpis = stockKpis(stockItems as StockItem[]);
+  const totalInventoryValue = valuation?.totalValue ?? kpis.stockValue;
   const missingCostCount = valuation?.missingCostCount ?? 0;
-  const outOfStockCount = (stockItems as StockItem[]).filter((i) => i.currentStock <= 0).length;
+  const outOfStockCount = kpis.outOfStock;
 
   // Close the typeahead when clicking outside, and reset the highlight whenever
   // the query changes so the first match is always preselected.
@@ -1597,9 +1597,7 @@ export default function InventoryPage() {
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
             Total Products
           </p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-navy">
-            {(stockItems as StockItem[]).length}
-          </p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-navy">{kpis.total}</p>
           <p className="text-xs text-navy/70">tracked SKUs</p>
         </div>
 
@@ -1668,7 +1666,7 @@ export default function InventoryPage() {
           >
             {outOfStockCount}
           </p>
-          {outOfStockCount > (stockItems as StockItem[]).length * 0.5 ? (
+          {outOfStockCount > kpis.total * 0.5 ? (
             <p className="text-xs text-navy/70">Stock may need updating after import</p>
           ) : (
             <p className="text-xs text-navy/70">none on hand (or negative)</p>
@@ -1677,7 +1675,7 @@ export default function InventoryPage() {
       </div>
 
       {/* Import artifact notice */}
-      {outOfStockCount > (stockItems as StockItem[]).length * 0.5 && (
+      {outOfStockCount > kpis.total * 0.5 && (
         <div className="flex items-start gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
           <p className="text-sm text-brand-700">

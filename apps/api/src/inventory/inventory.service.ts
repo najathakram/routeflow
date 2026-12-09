@@ -56,9 +56,11 @@ import {
 } from "../products/family-price";
 import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
+import { lockBillRows } from "../vendor-bills/bill-locks";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
 import {
+  createActualCharge,
   createEstimateCharge,
   toChargeRow,
   voidEstimateCharge,
@@ -2982,7 +2984,7 @@ export class InventoryService {
    * lock, so a close cannot interleave with a receive that is moving the same PO.
    */
   /**
-   * W-1482 PR C (SA-1540 P4a-1): add an ESTIMATE charge (freight, duty) to a PO. Its own request and transaction: the PO row
+   * W-1482 PR C (SA-1540 P4a-1): add an ESTIMATE charge, or with a `vendorBillId` an ACTUAL one (W-1483 P4a-2), to a PO. Its own request and transaction: the PO row
    * lock first (C3), then the key check, the gates and the write. A repeat with the same Idempotency-Key returns the first
    * response (C5, amendment 1). A charge writes no stock movement.
    */
@@ -2996,6 +2998,11 @@ export class InventoryService {
     if (!key) warnNoChargeKey(poId);
     return retryStockTx("inventory.createPoCharge", () =>
       this.stockTx(async (tx) => {
+        // W-1483 P4a-2 lock order: the bill's VendorBill row (tenant-scoped), then the PurchaseOrder row.
+        if (input.vendorBillId) {
+          await setStockLockTimeout(tx); // SA-767 R6: bound the bill row lock wait too
+          await lockBillRows(tx, tenantId, [input.vendorBillId]);
+        }
         await this.lockPurchaseOrder(tx, poId);
         const idem = this.idempotency;
         const scope = poChargeKeyScope(poId);
@@ -3012,6 +3019,15 @@ export class InventoryService {
                 },
               }
             : undefined;
+        if (input.vendorBillId) {
+          return createActualCharge(tx as never, {
+            tenantId,
+            poId,
+            userId,
+            input: { ...input, vendorBillId: input.vendorBillId },
+            replay,
+          });
+        }
         return createEstimateCharge(tx as never, { tenantId, poId, userId, input, replay });
       }),
     );

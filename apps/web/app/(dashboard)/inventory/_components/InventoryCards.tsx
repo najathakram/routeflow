@@ -3,11 +3,13 @@
 import * as React from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Badge, Select } from "@routeflow/ui/web";
-import { lowStockThreshold } from "@routeflow/types";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
+import { stockState, type StockState } from "@/lib/stock-status";
 import { InventoryCardMenu, type InventoryCardMenuItem } from "./InventoryCardMenu";
+
+export { stockState, type StockState };
 
 /** The fields of a stock row the phone card reads (the page's StockItem satisfies this). */
 export interface InventoryCardItem {
@@ -22,21 +24,6 @@ export interface InventoryCardItem {
   totalValue: number | null;
   unitsPerBox?: number | null;
   trackedCategoryId?: string | null;
-}
-
-export type StockState = "out" | "low" | "ok";
-
-/**
- * The one rule for how a stock figure reads: out at zero or below, low at or below the reorder
- * point (5 when none is set), otherwise fine. The table's Current stock colour and the card's
- * status and amount tone both read it, so they always agree.
- */
-export function stockState(
-  item: Pick<InventoryCardItem, "currentStock" | "reorderPoint">,
-): StockState {
-  if (item.currentStock <= 0) return "out";
-  if (item.currentStock <= lowStockThreshold(item.reorderPoint)) return "low";
-  return "ok";
 }
 
 /** The table's text colour for each state. */

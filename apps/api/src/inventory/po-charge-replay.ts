@@ -35,16 +35,27 @@ interface ChargeBody {
   taxAmount?: number | string | null;
   basis?: string | null;
   label?: string | null;
+  /** W-1483 P4a-2: an ACTUAL charge's bill, the estimate it replaces and its MANUAL shares. */
+  vendorBillId?: string | null;
+  replacesChargeId?: string | null;
+  lines?: { purchaseOrderItemId: string; amount: number | string }[] | null;
 }
 
 /** sha256 of the canonical body: money rounded once with roundMoney, basis defaulted, label trimmed. */
 export function poChargeBodyHash(body: ChargeBody): string {
-  const canonical = [
+  const canonical: unknown[] = [
     ["amount", roundMoney(Number(body.amount))],
     ["basis", body.basis ?? "VALUE"],
     ["label", body.label?.trim() ? body.label.trim() : null],
     ["taxAmount", roundMoney(Number(body.taxAmount ?? 0))],
   ];
+  // Appended only when present, so an ESTIMATE body hashes exactly as before.
+  if (body.vendorBillId) canonical.push(["vendorBillId", body.vendorBillId]);
+  if (body.replacesChargeId) canonical.push(["replacesChargeId", body.replacesChargeId]);
+  if (body.lines?.length) {
+    const lines = body.lines.map((l) => [l.purchaseOrderItemId, roundMoney(Number(l.amount))]);
+    canonical.push(["lines", lines.sort((a, b) => String(a[0]).localeCompare(String(b[0])))]);
+  }
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 

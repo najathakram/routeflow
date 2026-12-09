@@ -401,7 +401,7 @@ describe("CreditNotesService — W5c regulated reversal", () => {
 
   it("rejects a credit that would exceed the invoice total", async () => {
     prisma.invoice.findFirst.mockResolvedValue({ total: 100, customerId: "c1", items: [] });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 80 } }); // 80 already credited
+    prisma.creditNote.findMany.mockResolvedValue([{ amount: 80 }]); // 80 already credited
     await expect(
       service.create({ customerId: "c1", invoiceId: "inv-1", amount: 30 }),
     ).rejects.toThrow(/exceed invoice total/);
