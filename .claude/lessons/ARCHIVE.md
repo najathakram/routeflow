@@ -228,6 +228,13 @@
 
 ## tooling
 
+### L-423 · 2026-11-28 · tooling · a wrapper's kill step that fails must fail the run, and a tool flag is probed on every CI host OS before it is relied on (#4581, R-376)
+
+- **Symptom:** the W-1514 Verify wrapper killed the step's whole session with `pkill -s <sid>`. A Mac reader (R-376) found that macOS `pkill` has no `-s` and exits 2, so the budget kill there signalled nothing, and the wrapper still exited 124 as if the kill had worked.
+- **Root cause:** the wrapper ignored the kill tool's exit code, and the flag was checked only on Linux, where procps supports it. A kill that silently does nothing reads exactly like a kill that worked.
+- **Lesson:** **Check the exit code of every signal tool. Exit 2 or more means the kill did not happen: print it, fall back to signalling the leader, and exit with a distinct code (125), never the budget code. A script that runs on more than one OS probes each flag it needs on each host, and its self-test SKIPS (and says so) where the probe fails, never passes.**
+- **Guard:** `scripts/ci-budget.sh` (exit 125 on a broken kill) and `scripts/ci-budget.self-test.mjs` (K1-K3 with a stub `pkill` that exits 2 or 1; the `-s` probe SKIPs W1-W5, P and M where it fails), in `npm run verify` (#4581, `b7231f0cdf`).
+
 ### L-265 · 2026-10-06 · tooling · a `next dev` proof leaves `apps/web/.next/types`, which breaks the web type-check in pre-push; wipe `apps/web/.next` before committing or pushing
 
 - **Symptom:** three builders (#3233, #3238, #3223, 2026-10-06) ran the app under `next dev` to prove a change, then their pre-push `check-types -w apps/web` failed on errors from generated files, none in the diff.
@@ -425,13 +432,6 @@ apps/<ws> && npx jest --maxWorkers=2`) before push — a cache-hit never reruns 
 
 ## testing
 
-### L-353 · 2026-10-29 · testing · a spec with literal fixture dates, over code that reads the real clock, turns master red on a calendar date with no commit
-
-- **Symptom:** a train push went red on master's own billing spec (5 of 109 cases) although no commit had touched it; the train's members were suspected first.
-- **Root cause:** the code reads `new Date()` for a 72-hour floor while the spec billed a literal future date, so the case flipped once the wall clock passed the floor. Member passes were days old and nobody had run bare master that day.
-- **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
-- **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
-
 ### L-262 · 2026-10-05 · testing · a generated Prisma client is per install: a worktree that shares or hoists `node_modules` verifies against another tree's schema
 
 - **Symptom:** a worktree that shared `node_modules` with another tree (symlinked or hoisted) ran specs and queries against the OTHER tree's generated Prisma client, so a green run said nothing about this tree's `schema/*.prisma`.
@@ -600,13 +600,6 @@ apps/<ws> && npx jest --maxWorkers=2`) before push — a cache-hit never reruns 
 
 ## deploy
 
-### L-360 · 2026-10-30 · deploy · a landing is deployed only when every service status on the merge commit is SUCCESS; the repo has more than api and web
-
-- **Symptom:** a train merge showed api and web SUCCESS while the mobile service failed. A gate that named "both services" would have called the landing done.
-- **Root cause:** the deploy gate counted two services, but the commit carries one status per Railway service (api, web, mobile and the root), and mobile builds from the same packages and lockfile.
-- **Lesson:** **Read every status context on the merge commit (`gh api repos/<owner>/<repo>/commits/<sha>/status`). A landing is done when none is failure or pending, and a failed one is read before anything else ships.**
-- **Guard:** the window script prints every context and stops on any failure; the runbook wording is owed. Extended 2026-10-31 (train Y): the script also waits until NO service is pending before it flips private (the Y script flipped on the web failure while api and mobile were still building); the Z merge script's `wait_settled` does this and its EXIT trap waits the same way.
-
 ### L-019 · 2026-08-31 · deploy · #565
 
 - **Symptom:** the first real APK run crashed at launch, then hung on an eternal spinner.
@@ -665,6 +658,13 @@ apps/<ws> && npx jest --maxWorkers=2`) before push — a cache-hit never reruns 
   index 0) or verifying the served commit sha directly.
 
 ## domain
+
+### L-424 · 2026-11-29 · domain · a marker an async-event handler writes is ended by every terminal exit of its session, in either event order; the provider does not order its events (#4604, SA-1340; #4590, W-1518)
+
+- **Symptom:** a settled plan pick that was refused unapplied could arrive before its own unpaid completion. The late completion wrote the link marker, the link stayed pending, and every later checkout was refused as still clearing and every price push skipped until staff acted. #4590 had already closed three other exits that left the same marker pending.
+- **Root cause:** the handler ended the session's marker on the exits someone had tested in the usual order (completion, then settle). A refused-pick exit did not pass `sessionMarker`, so with the events reversed nothing ended the link. Money failed safe; the business was stuck.
+- **Lesson:** **When a webhook handler writes a state marker, list every terminal outcome of the session (paid, refused, failed debit, expired, cancelled) and make each one end that session's marker through the one writer, whatever order the events arrive in. Test each terminal exit with its events in both orders, and keep the writer's own "only this session, only if nothing is linked" guard so an extra end is inert.**
+- **Guard:** the SA-1340 and W-1518 cases in `apps/api/src/billing/` specs (a refused settle before its unpaid completion is not pending; an orphan card-pick row never ends a new session's link); the fix-revert probe of dropping `sessionMarker` turns three red.
 
 ### L-332 · 2026-10-21 · domain · an existing line is shown, edited and previewed in the unit it was sold in, at its own stored pack and price
 

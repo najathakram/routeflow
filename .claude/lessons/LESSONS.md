@@ -113,13 +113,6 @@
 - **Lesson:** **Every file a path-filtered test reads is listed in that workflow's `paths`, in the same PR that adds the read. Treat two PRs that are each green as untested together until a run on the combined master says otherwise.**
 - **Guard:** `scripts/ci/path-filters.test.mjs` and the `scripts/verify-chain.txt` entry in `.github/workflows/tool-tests.yml`. Cf. [[L-264]] (verify the combined master).
 
-### L-423 · 2026-11-28 · tooling · a wrapper's kill step that fails must fail the run, and a tool flag is probed on every CI host OS before it is relied on (#4581, R-376)
-
-- **Symptom:** the W-1514 Verify wrapper killed the step's whole session with `pkill -s <sid>`. A Mac reader (R-376) found that macOS `pkill` has no `-s` and exits 2, so the budget kill there signalled nothing, and the wrapper still exited 124 as if the kill had worked.
-- **Root cause:** the wrapper ignored the kill tool's exit code, and the flag was checked only on Linux, where procps supports it. A kill that silently does nothing reads exactly like a kill that worked.
-- **Lesson:** **Check the exit code of every signal tool. Exit 2 or more means the kill did not happen: print it, fall back to signalling the leader, and exit with a distinct code (125), never the budget code. A script that runs on more than one OS probes each flag it needs on each host, and its self-test SKIPS (and says so) where the probe fails, never passes.**
-- **Guard:** `scripts/ci-budget.sh` (exit 125 on a broken kill) and `scripts/ci-budget.self-test.mjs` (K1-K3 with a stub `pkill` that exits 2 or 1; the `-s` probe SKIPs W1-W5, P and M where it fails), in `npm run verify` (#4581, `b7231f0cdf`).
-
 ### L-414 · 2026-11-26 · tooling · a hook that dies with exit 127 or 0xC0000374 and prints nothing is a runtime crash, not a missing command; the hook prints a refusal for every exit code it does not expect (#4563)
 
 - **Symptom:** pushes from the Windows PC died with exit 127 or 0xC0000374 and no output from the leak check, only on master-merge pushes with piped refs. The laptop passed the same pushes, so the first guesses were a missing command and a hook-shell problem.
@@ -135,6 +128,13 @@
 - **Guard:** none in the repo (lead tooling); the window script carries the explicit mapping.
 
 ## testing
+
+### L-353 · 2026-10-29 · testing · a spec with literal fixture dates, over code that reads the real clock, turns master red on a calendar date with no commit
+
+- **Symptom:** a train push went red on master's own billing spec (5 of 109 cases) although no commit had touched it; the train's members were suspected first.
+- **Root cause:** the code reads `new Date()` for a 72-hour floor while the spec billed a literal future date, so the case flipped once the wall clock passed the floor. Member passes were days old and nobody had run bare master that day.
+- **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
+- **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
 
 ### L-434 · 2026-12-03 · testing · a hand edit made to prove a test red carries a marker, and the push refuses any added marker line (#4945)
 
@@ -242,13 +242,6 @@
 - **Root cause:** every refund and reversal reader priced the return's raw `qty` as if all of it had been billed. "Billed" was never separated from "returned", and a split recomputed later from a live, editable invoice could shift.
 - **Lesson:** **When a quantity feeds money, store the billed/never-billed split once, at the moment the state is claimed and under the same lock, and have every money reader consume one helper (`billedPart`) instead of the raw qty. "Never billed" means never CHARGED on a creditable invoice, not "not delivered".**
 - **Guard:** `apps/api/src/returns/b1458-never-billed-return.db.spec.ts` (real Postgres, the amount in each case) and `apps/api/src/credit-notes/line-credit-headroom.never-billed.spec.ts` (red if either replay line goes back to raw qty); NOT VALID CHECKs on `neverBilledQty`. Cf. [[L-301]] (read under the lock).
-
-### L-424 · 2026-11-29 · domain · a marker an async-event handler writes is ended by every terminal exit of its session, in either event order; the provider does not order its events (#4604, SA-1340; #4590, W-1518)
-
-- **Symptom:** a settled plan pick that was refused unapplied could arrive before its own unpaid completion. The late completion wrote the link marker, the link stayed pending, and every later checkout was refused as still clearing and every price push skipped until staff acted. #4590 had already closed three other exits that left the same marker pending.
-- **Root cause:** the handler ended the session's marker on the exits someone had tested in the usual order (completion, then settle). A refused-pick exit did not pass `sessionMarker`, so with the events reversed nothing ended the link. Money failed safe; the business was stuck.
-- **Lesson:** **When a webhook handler writes a state marker, list every terminal outcome of the session (paid, refused, failed debit, expired, cancelled) and make each one end that session's marker through the one writer, whatever order the events arrive in. Test each terminal exit with its events in both orders, and keep the writer's own "only this session, only if nothing is linked" guard so an extra end is inert.**
-- **Guard:** the SA-1340 and W-1518 cases in `apps/api/src/billing/` specs (a refused settle before its unpaid completion is not pending; an orphan card-pick row never ends a new session's link); the fix-revert probe of dropping `sessionMarker` turns three red.
 
 ### L-425 · 2026-11-29 · domain · a requirement stamped once at a lifecycle step goes stale when its inputs change later; derive it live through one function that the gate and every open read call (#4606, B149, B186)
 
@@ -384,6 +377,13 @@
 - **Guard:** `use-held-qty.ts`; `CounterSaleScreen.qty-hold.test.tsx`, `CounterLineRow.qty-refusal.test.tsx` (a scanned code, Esc, Undo merge).
 
 ## deploy
+
+### L-360 · 2026-10-30 · deploy · a landing is deployed only when every service status on the merge commit is SUCCESS; the repo has more than api and web
+
+- **Symptom:** a train merge showed api and web SUCCESS while the mobile service failed. A gate that named "both services" would have called the landing done.
+- **Root cause:** the deploy gate counted two services, but the commit carries one status per Railway service (api, web, mobile and the root), and mobile builds from the same packages and lockfile.
+- **Lesson:** **Read every status context on the merge commit (`gh api repos/<owner>/<repo>/commits/<sha>/status`). A landing is done when none is failure or pending, and a failed one is read before anything else ships.**
+- **Guard:** the window script prints every context and stops on any failure; the runbook wording is owed. Extended 2026-10-31 (train Y): the script also waits until NO service is pending before it flips private (the Y script flipped on the web failure while api and mobile were still building); the Z merge script's `wait_settled` does this and its EXIT trap waits the same way.
 
 ### L-418 · 2026-11-27 · deploy · a post-merge job that is cancelled at its time cap every run is no signal; PR checks show the E2E job as skipped, so a red there goes unseen
 
