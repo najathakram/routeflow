@@ -193,8 +193,9 @@ export function InvoiceLineAids({
           onUsePrice={(price) => onUsePrice(item.key, price)}
           label={chipText}
           ariaLabel={chipName}
-          labelClassName="text-sm font-medium text-navy/70"
-          className={`${AID_TARGET} h-auto w-auto max-w-full justify-start text-sm`}
+          title={chipName}
+          labelClassName="block min-w-0 truncate whitespace-nowrap text-sm font-medium text-navy/70"
+          className={`${AID_TARGET} h-auto w-auto min-w-0 max-w-full justify-start text-sm`}
           excludeInvoiceId={excludeInvoiceId}
           scopeSelector={scopeSelector}
         />

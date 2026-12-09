@@ -667,6 +667,7 @@ export function PriceHistoryButton({
   excludeInvoiceId,
   label,
   ariaLabel,
+  title,
   labelClassName,
 }: {
   customerId?: string | null;
@@ -677,6 +678,8 @@ export function PriceHistoryButton({
   label?: React.ReactNode;
   /** W-1870 PR-9: a name that contains the visible label (WCAG 2.5.3); default "Price history". */
   ariaLabel?: string;
+  /** W-1870 PR-10: the hover/long-press text when the label ellipsizes; default "Price history (Alt+H)". */
+  title?: string;
   /** W-1870 PR-9: the label's own classes (default: the 11px quiet label). */
   labelClassName?: string;
   /** The unit being entered (case / piece / ...), so history and "Use" never cross units. */
@@ -758,7 +761,7 @@ export function PriceHistoryButton({
         aria-haspopup="dialog"
         aria-keyshortcuts="Alt+H"
         aria-expanded={open}
-        title={ready ? "Price history (Alt+H)" : "Choose a customer and a product first"}
+        title={ready ? (title ?? "Price history (Alt+H)") : "Choose a customer and a product first"}
         onClick={() => setOpen((v) => !v)}
         // The host form (order builder) swallows every Enter; handle Enter/Space here and stop them so
         // the trigger opens by keyboard. Space's click fires on keyup in some browsers: swallow that too.
