@@ -356,6 +356,39 @@ describe("edit mode", () => {
     expect(on).toEqual([]);
   });
 
+  it("a reordered saved doc: reserved slots hold the default order, then the area follows the saved order", async () => {
+    let answer: (v: unknown) => void = () => {};
+    mockGet.mockImplementation((url: string) =>
+      url === "/layouts/dashboard"
+        ? new Promise((r) => (answer = r))
+        : Promise.resolve({ data: {} }),
+    );
+    renderWithProviders(<DashboardPage />);
+    await screen.findAllByTestId("widget-reserved");
+    // nothing is known yet: the slots stand in the built-in order
+    const ids = () => screen.getAllByTestId("widget-reserved").map((n) => n.dataset.reserved);
+    expect(ids().indexOf("stat-cards")).toBeLessThan(ids().indexOf("pipeline"));
+    await act(async () => {
+      answer(
+        layout(
+          row({
+            doc: {
+              widgets: ["pipeline", "stat-cards", "ar-aging", "overdue-invoices"],
+              hidden: ["low-stock", "driver-status"],
+            },
+          }),
+        ),
+      );
+    });
+    await screen.findByRole("button", { name: "Edit dashboard" });
+    expect(screen.queryAllByTestId("widget-reserved")).toHaveLength(0);
+    const strip = screen.getByTestId(/pipeline-(strip|skeleton)/);
+    const stats = screen.getByTestId("dashboard-stats");
+    // the saved order: the pipeline now sits above the key figures
+    expect(strip.compareDocumentPosition(stats) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("Low stock")).toBeNull();
+  });
+
   it("the arrow keys really move a widget", async () => {
     renderWithProviders(<DashboardPage />);
     const bar = await openEditor();

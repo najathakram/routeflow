@@ -160,6 +160,13 @@ for (const leg of LEGS) {
  * hidden is drawn or fetched and nothing reorders. Same CLS threshold and the same call ceiling as the e2e-routeflow leg
  * above (no new limit). Reads and writes only the e2e-routeflow operator's own layout, and resets it at the end.
  */
+/** Recent orders was saved first: it sits above the key figures once the layout is known, and stays there. */
+async function expectSavedOrder(page: Page) {
+  const recent = await page.getByText("Recent orders", { exact: true }).first().boundingBox();
+  const stats = await page.getByTestId("dashboard-stats").boundingBox();
+  expect(recent && stats && recent.y < stats.y).toBe(true);
+}
+
 test.describe("Dashboard CLS, saved layout and no cached copy", () => {
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE, TENANT_SLUG);
@@ -181,9 +188,16 @@ test.describe("Dashboard CLS, saved layout and no cached copy", () => {
         data: { doc, expectedVersion: (await read())?.version ?? 0 },
       });
     try {
-      expect(
-        (await save({ widgets: [...DEFAULT_ORDER], hidden: ["low-stock", "driver-status"] })).ok(),
-      ).toBe(true);
+      // Reordered AND two hidden: Recent orders moves from the bottom to the top.
+      const SAVED = [
+        "recent-orders",
+        ...DEFAULT_ORDER.filter(
+          (w) => !["recent-orders", "low-stock", "driver-status"].includes(w),
+        ),
+      ];
+      expect((await save({ widgets: SAVED, hidden: ["low-stock", "driver-status"] })).ok()).toBe(
+        true,
+      );
       await page.evaluate(() => {
         for (const k of Object.keys(localStorage))
           if (k.startsWith("rf-dash-layout:")) localStorage.removeItem(k);
@@ -196,9 +210,15 @@ test.describe("Dashboard CLS, saved layout and no cached copy", () => {
       page.on("request", (r) => {
         if (r.url().includes("/api/v1/")) apiCalls++;
       });
+      const answered = page.waitForResponse((r) => r.url().includes("/api/v1/layouts/dashboard"));
       await page.reload();
+      await answered;
+      // The layout is known and every widget read is still delayed: the slots already stand in the saved order.
+      await page.waitForTimeout(300);
+      await expectSavedOrder(page);
       await waitForDataLoaded(page);
       await page.waitForTimeout(1000);
+      await expectSavedOrder(page);
       const cls = await page.evaluate(() => (window as unknown as { __cls: number }).__cls);
       expect(cls).toBeLessThan(0.1);
       expect(apiCalls).toBeLessThanOrEqual(22);
