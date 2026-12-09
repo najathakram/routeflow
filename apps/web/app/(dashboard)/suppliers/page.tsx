@@ -47,7 +47,7 @@ function fmt(n?: number) {
 // F143 F144: an Active badge on every row is noise; only Inactive shows, and says what it means.
 function InactiveBadge() {
   return (
-    <span title="Can't receive new purchase orders">
+    <span title="Deactivated. You can reactivate it on its page.">
       <Badge variant="neutral" label="Inactive" />
     </span>
   );

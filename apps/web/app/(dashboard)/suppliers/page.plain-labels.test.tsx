@@ -65,7 +65,7 @@ describe("OB-12 suppliers list", () => {
     expect(within(table).queryByText("Active")).toBeNull();
     expect(within(table).getByText("Inactive").closest("[title]")).toHaveAttribute(
       "title",
-      "Can't receive new purchase orders",
+      "Deactivated. You can reactivate it on its page.",
     );
   });
 
