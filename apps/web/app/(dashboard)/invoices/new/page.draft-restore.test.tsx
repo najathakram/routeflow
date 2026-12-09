@@ -793,7 +793,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
 });
 
 describe("W-1870 — focus after Restore", () => {
-  it("lands on the banner's Dismiss button, then Dismiss hands focus to the first line's product field", async () => {
+  it("lands on the banner's Dismiss button, then Dismiss hands focus to the page heading", async () => {
     seed({ basis: "newSale" });
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
@@ -801,11 +801,12 @@ describe("W-1870 — focus after Restore", () => {
     const dismiss = await screen.findByRole("button", { name: "Dismiss" });
     await waitFor(() => expect(document.activeElement).toBe(dismiss));
     await user.click(dismiss);
-    const product = screen.getByDisplayValue("Widget");
-    await waitFor(() => expect(document.activeElement).toBe(product));
+    const h1 = screen.getByRole("heading", { level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+    expect(document.querySelector('[aria-expanded="true"]')).toBeNull();
   });
 
-  it("with no lines in the draft and no customer, Dismiss hands focus to the customer search", async () => {
+  it("with no lines in the draft and no customer, Dismiss still hands focus to the page heading", async () => {
     seed({ basis: "newSale", lines: [], customer: null });
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
@@ -813,8 +814,9 @@ describe("W-1870 — focus after Restore", () => {
     const dismiss = await screen.findByRole("button", { name: "Dismiss" });
     await waitFor(() => expect(document.activeElement).toBe(dismiss));
     await user.click(dismiss);
-    const search = await screen.findByPlaceholderText("Search customers…");
-    await waitFor(() => expect(document.activeElement).toBe(search));
+    const h1 = screen.getByRole("heading", { level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+    expect(document.querySelector('[aria-expanded="true"]')).toBeNull();
   });
 
   it("a cancelled Restore moves no focus", async () => {
