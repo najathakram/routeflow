@@ -11,7 +11,7 @@
 import { test as setup } from "@playwright/test";
 import fs from "fs";
 import path from "path";
-import { fillWorkspaceIfShown, setTenantCookie } from "../helpers/auth";
+import { fillWorkspaceIfShown, setTenantCookie, waitForBuyerPortal } from "../helpers/auth";
 import { CREDENTIALS, HAS_SUPER_ADMIN_CREDS, TENANT_SLUG, isLocalUrl } from "../helpers/constants";
 import { assertSafeSetupTarget } from "../../lib/e2e-setup-guard";
 
@@ -140,7 +140,7 @@ setup("authenticate as buyer", async ({ page, baseURL }) => {
     throw new Error(`buyer login failed with an unexpected message: ${shown}`);
   }
   await page.locator('button[data-testid="seller-card"]').first().click();
-  await page.waitForURL("**/buyer/portal/*/orders", { timeout: 60_000 });
+  await waitForBuyerPortal(page);
 
   const keys = await page.evaluate(() => ({
     accessToken: localStorage.getItem("rf:buyer:accessToken"),

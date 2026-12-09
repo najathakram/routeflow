@@ -524,7 +524,10 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
   );
 
   return (
-    <div className="surface-buyer flex min-h-screen bg-surface-raised">
+    <div
+      data-testid="buyer-portal-shell"
+      className="surface-buyer flex min-h-screen bg-surface-raised"
+    >
       {/* Sidebar — Buyer: dark teal/emerald theme. Static rail on lg+ (collapsible to an
           icon-only width), replaced by a drawer below lg. */}
       <aside

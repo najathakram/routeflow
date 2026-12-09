@@ -8,6 +8,7 @@ import fs from "fs";
 import path from "path";
 import { test as setup, type Page } from "@playwright/test";
 import { parityStateFile } from "./parity-auth";
+import { waitForBuyerPortal } from "../helpers/auth";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const {
@@ -29,7 +30,7 @@ async function loginBuyer(page: Page, email: string, password: string, file: str
     throw new Error(`parity buyer ${email} could not log in: run \`npm run local:seed\` first`);
   }
   await page.locator('button[data-testid="seller-card"]').first().click();
-  await page.waitForURL("**/buyer/portal/*/orders", { timeout: 60_000 });
+  await waitForBuyerPortal(page);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   await page.context().storageState({ path: file });
 }
