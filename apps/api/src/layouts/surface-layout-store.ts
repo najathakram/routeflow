@@ -8,6 +8,7 @@ import { Prisma, SurfaceKind, SurfaceScope, UserRole } from "@prisma/client";
 import type { LayoutPick, SurfaceLayoutGetResponse, SurfaceLayoutRowView } from "@routeflow/types";
 import { isDeepStrictEqual } from "util";
 import { writeAuditEvent } from "../audit/audit-event";
+import type { AuditEventId } from "../audit/audit-event-registry";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -20,7 +21,12 @@ import { PrismaService } from "../prisma/prisma.service";
 export const LAYOUT_RESET_DOC = { reset: true } as const;
 /** Where a support save is remembered: inside `doc`, stripped on every read and every compare, never client-settable. */
 export const LAYOUT_SUPPORT_KEY = "changedBySupportAt";
-const DOC_MAX_BYTES = 32_768;
+/** G6: a saved doc is small by rule: at most this many serialized bytes, widget ids across its lists, characters an id. */
+const DOC_MAX_BYTES = 4096;
+const DOC_MAX_IDS = 32;
+const ID_MAX_CHARS = 64;
+/** The doc's id lists (packages/types dashboard-layout.ts `LayoutDoc`). */
+const ID_LISTS = ["widgets", "hidden"] as const;
 const WRITABLE: readonly UserRole[] = [UserRole.OPERATOR, UserRole.TENANT_ADMIN];
 
 export interface LayoutReader {
@@ -33,7 +39,11 @@ export interface LayoutWriter extends LayoutReader {
   impersonatedBy?: string | null;
 }
 
-/** G4: the generic compare-and-set write, keyed by owner (surface + scope + scopeId). Red stub: the build replaces the body. */
+/**
+ * G4: one compare-and-set write for ANY owner key (surface + scope + scopeId), so the dashboard's own save, PR-D role
+ * defaults and W-1499's NAV rows all call it unchanged. `doc: null` resets; `actor.impersonatedBy` sets the support
+ * marker. The caller has already decided who may write this key; `audit` names the registry rows it writes.
+ */
 export interface LayoutWrite {
   tenantId: string;
   surface: SurfaceKind;
@@ -42,8 +52,13 @@ export interface LayoutWrite {
   doc?: unknown;
   expectedVersion: number;
   actor: { userId: string | null; impersonatedBy?: string | null };
-  audit: { update: "layout.dashboard.update"; reset: "layout.dashboard.reset" };
+  audit: { update: AuditEventId; reset: AuditEventId };
 }
+
+const DASHBOARD_AUDIT = {
+  update: "layout.dashboard.update",
+  reset: "layout.dashboard.reset",
+} as const;
 
 type Row = {
   scopeId: string;
@@ -79,16 +94,29 @@ export function assertMayWriteOwnLayout(tenantId: string | null, role: UserRole)
   return tenantId;
 }
 
-/** A8: the seam. USER beats ROLE beats TENANT; PR-A passes no tenant row (NAV will). */
-export function pickLayoutRow<T>(user: T | null, role: T | null, tenant: T | null): LayoutPick<T> {
-  if (user) return { source: "USER", row: user };
-  if (role) return { source: "ROLE", row: role };
-  if (tenant) return { source: "TENANT", row: tenant };
+/**
+ * A8: the seam. USER beats ROLE beats TENANT, and a reset (tombstone) row never wins: it only keeps the version, so the
+ * next source speaks. PR-A passes no tenant row (NAV will).
+ */
+export function pickLayoutRow<T extends { doc: unknown }>(
+  user: T | null,
+  role: T | null,
+  tenant: T | null,
+): LayoutPick<T> {
+  if (user && !isTombstone(user.doc)) return { source: "USER", row: user };
+  if (role && !isTombstone(role.doc)) return { source: "ROLE", row: role };
+  if (tenant && !isTombstone(tenant.doc)) return { source: "TENANT", row: tenant };
   return { source: "BUILT_IN", row: null };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
+
+/** A reset's stored doc: `{ reset: true }` and nothing else (the support marker aside). */
+const isTombstone = (doc: unknown): boolean =>
+  isObject(doc) &&
+  doc.reset === true &&
+  Object.keys(doc).every((k) => k === "reset" || k === LAYOUT_SUPPORT_KEY);
 
 /** The stored doc without the support marker, and the marker. */
 function splitDoc(stored: unknown): { doc: unknown; changedBySupportAt: string | null } {
@@ -111,7 +139,14 @@ function toStoredDoc(doc: unknown): Record<string, unknown> {
   if (doc === null) return { ...LAYOUT_RESET_DOC };
   if (!isObject(doc)) throw new BadRequestException("doc must be an object, or null to reset");
   if (Buffer.byteLength(JSON.stringify(doc)) > DOC_MAX_BYTES) {
-    throw new BadRequestException("doc is too large");
+    throw new BadRequestException(`The layout is too large: at most ${DOC_MAX_BYTES} bytes`);
+  }
+  const ids = ID_LISTS.flatMap((k) => (Array.isArray(doc[k]) ? (doc[k] as unknown[]) : []));
+  if (ids.length > DOC_MAX_IDS) {
+    throw new BadRequestException(`A layout lists at most ${DOC_MAX_IDS} widgets in all`);
+  }
+  if (ids.some((id) => typeof id === "string" && id.length > ID_MAX_CHARS)) {
+    throw new BadRequestException(`A widget id is at most ${ID_MAX_CHARS} characters`);
   }
   const { [LAYOUT_SUPPORT_KEY]: _forged, ...rest } = doc;
   return rest;
@@ -127,7 +162,7 @@ function snapshot(r: Row | null): Record<string, unknown> | null {
   };
   return {
     version: r.version,
-    reset: isObject(doc) && doc.reset === true,
+    reset: isTombstone(doc),
     widgets: ids("widgets"),
     hidden: ids("hidden"),
   };
@@ -162,10 +197,6 @@ export class SurfaceLayoutStore {
     };
   }
 
-  write(_w: LayoutWrite): Promise<SurfaceLayoutRowView> {
-    return Promise.reject(new Error("W-1497 PR-A fix round: write() not built yet"));
-  }
-
   /** A7: the person's StaffRole id when that role exists in this business, else `builtin:<role>`. */
   private async roleScopeId(who: LayoutReader): Promise<string> {
     const db = this.prisma.forTenant();
@@ -183,34 +214,43 @@ export class SurfaceLayoutStore {
     return `builtin:${who.role}`;
   }
 
-  /**
-   * Save (or, with `doc: null`, reset) the caller's own USER row. A1-A3: a create is version 1; a save must name the
-   * version it read; a miss is a 409 unless the stored doc is exactly what was sent at expected+1 (a retry after a lost
-   * response: 200, nothing more written). The change and its one audit row commit together or not at all. Under
-   * impersonation the row is still the impersonated person's, the audit row names the support actor, and the row
-   * carries `changedBySupportAt` until the person's own next save.
-   */
+  /** The caller's own dashboard row (A5, A6 checked here, then the generic write on their USER key). */
   async saveOwnDashboard(
     who: LayoutWriter,
     input: { doc?: unknown; expectedVersion: number },
   ): Promise<SurfaceLayoutRowView> {
     const tenantId = assertMayWriteOwnLayout(who.tenantId, who.role);
-    const { expectedVersion } = input;
-    if (input.doc === undefined) throw new BadRequestException("doc is required (null resets)");
-    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
-      throw new BadRequestException("expectedVersion must be a whole number, 0 or more");
-    }
-    const sent = toStoredDoc(input.doc);
-    // The client's JSON, stored as it came (a request body is JSON by construction).
-    const doc = (
-      who.impersonatedBy ? { ...sent, [LAYOUT_SUPPORT_KEY]: new Date().toISOString() } : sent
-    ) as Prisma.InputJsonObject;
-    const key = {
+    return this.write({
       tenantId,
       surface: SurfaceKind.DASHBOARD,
       scope: SurfaceScope.USER,
       scopeId: who.userId,
-    };
+      doc: input.doc,
+      expectedVersion: input.expectedVersion,
+      actor: { userId: who.userId, impersonatedBy: who.impersonatedBy },
+      audit: DASHBOARD_AUDIT,
+    });
+  }
+
+  /**
+   * Save (or, with `doc: null`, reset) one owner's row. A1-A3: a create is version 1; a save must name the version it
+   * read; a miss is a 409 unless the stored doc is exactly what was sent at expected+1 (a retry after a lost response:
+   * 200, nothing more written). The change and its one audit row commit together or not at all. Under impersonation the
+   * audit row names the support actor and the row carries `changedBySupportAt` until the owner's own next save.
+   */
+  async write(w: LayoutWrite): Promise<SurfaceLayoutRowView> {
+    const { tenantId, expectedVersion } = w;
+    if (w.doc === undefined) throw new BadRequestException("doc is required (null resets)");
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      throw new BadRequestException("expectedVersion must be a whole number, 0 or more");
+    }
+    const sent = toStoredDoc(w.doc);
+    const support = w.actor.impersonatedBy ?? null;
+    // The client's JSON, stored as it came (a request body is JSON by construction).
+    const doc = (
+      support ? { ...sent, [LAYOUT_SUPPORT_KEY]: new Date().toISOString() } : sent
+    ) as Prisma.InputJsonObject;
+    const key = { tenantId, surface: w.surface, scope: w.scope, scopeId: w.scopeId };
     const unique = { tenantId_surface_scope_scopeId: key };
 
     return this.prisma.tenantTransaction(async (tx: Prisma.TransactionClient) => {
@@ -245,9 +285,9 @@ export class SurfaceLayoutStore {
       if (!row) throw new Error("layout row missing after write");
       await writeAuditEvent(tx, {
         tenantId,
-        action: input.doc === null ? "layout.dashboard.reset" : "layout.dashboard.update",
-        entity: { type: "SystemConfig", id: `layout:DASHBOARD:USER:${who.userId}` },
-        actor: { userId: who.userId, impersonatedBy: who.impersonatedBy ?? null, via: "STAFF" },
+        action: w.doc === null ? w.audit.reset : w.audit.update,
+        entity: { type: "SurfaceLayout", id: `layout:${w.surface}:${w.scope}:${w.scopeId}` },
+        actor: { userId: w.actor.userId, impersonatedBy: support, via: "STAFF" },
         before: snapshot(before),
         after: snapshot(row),
         refs: [],

@@ -19,7 +19,9 @@ function sources(dir: string): string[] {
   });
 }
 
-const TOUCHES = /\bsurfaceLayout\b|["'`]SurfaceLayout["'`]/;
+// The delegate, or the table in raw SQL (the audit entity type is also spelled SurfaceLayout, as a plain string).
+const TOUCHES =
+  /\bsurfaceLayout\b|\b(?:FROM|INTO|UPDATE|JOIN|from|into|update|join)\s+"SurfaceLayout"/;
 
 describe("only the store writes SurfaceLayout (W-1497 PR-A)", () => {
   const files = sources(SRC);
