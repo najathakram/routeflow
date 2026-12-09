@@ -26,7 +26,7 @@ function Harness() {
   const principal = { role: "TENANT_ADMIN", deniedGroups: [] };
   return (
     <>
-      {["urgent-orders", "route-runs", "driver-status"].map((id) => (
+      {["urgent-orders", "route-runs", "driver-status", "recent-orders"].map((id) => (
         <DashboardWidgetSlot key={id} id={id} ctx={ctx} principal={principal} />
       ))}
     </>
@@ -40,6 +40,7 @@ const KEYED = [
   "urgent-orders",
   "route-runs",
   "driver-status",
+  "recent-orders",
 ];
 
 it("every registry Retry key matches exactly one query a widget really registers", async () => {

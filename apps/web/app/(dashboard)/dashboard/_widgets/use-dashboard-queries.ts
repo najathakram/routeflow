@@ -16,6 +16,7 @@ export const POLL = { refetchInterval: 30_000 };
 /** The list params each dashboard widget reads with, shared by the hook calls and the registry's Retry keys. */
 export const ROUTE_RUNS_PARAMS = { status: "SCHEDULED" };
 export const DRIVER_LIST_PARAMS = { page: 1, limit: 20 };
+export const RECENT_ORDERS_PARAMS = { page: 1, limit: 5 };
 export const URGENT_ORDERS_PARAMS = { urgent: true, limit: 5 };
 export const LOW_STOCK_PARAMS = { isActive: true, stockStatus: "LOW", limit: 5 } as const;
 export const OVERDUE_PARAMS = {

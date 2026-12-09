@@ -16,7 +16,7 @@ jest.mock("@/lib/api/orders", () => ({
     }),
 }));
 
-async function renderFailedTile() {
+async function renderFailedTile(id = "urgent-orders", title = "Urgent orders") {
   jest.spyOn(console, "error").mockImplementation(() => {});
   mockFetch.mockResolvedValue({ data: [null], meta: { total: 1 } }); // a bad row makes the tile throw
   const queryClient = new QueryClient({
@@ -24,13 +24,13 @@ async function renderFailedTile() {
   });
   renderWithProviders(
     <DashboardWidgetSlot
-      id="urgent-orders"
+      id={id}
       ctx={{} as DashboardWidgetCtx}
       principal={{ role: "TENANT_ADMIN", deniedGroups: [] }}
     />,
     { queryClient },
   );
-  expect(await screen.findByText(/Couldn.t load Urgent orders/)).toBeInTheDocument();
+  expect(await screen.findByText(new RegExp(`Couldn.t load ${title}`))).toBeInTheDocument();
   return screen.getByRole("button", { name: /try again|retry/i });
 }
 
@@ -47,4 +47,11 @@ it("Try again is busy and disabled while the reads reload", async () => {
   fireEvent.click(retry);
   await waitFor(() => expect(retry).toHaveAttribute("aria-busy", "true"));
   expect(retry).toBeDisabled();
+});
+
+it("Recent orders: Try again after the API recovers renders the widget from fresh data", async () => {
+  const retry = await renderFailedTile("recent-orders", "Recent orders");
+  mockFetch.mockResolvedValue({ data: [], meta: { total: 0 } }); // the API is back
+  fireEvent.click(retry);
+  expect(await screen.findByText("No orders yet")).toBeInTheDocument();
 });

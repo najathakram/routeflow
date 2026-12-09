@@ -25,6 +25,7 @@ import {
   DRIVER_LIST_PARAMS,
   LOW_STOCK_PARAMS,
   OVERDUE_PARAMS,
+  RECENT_ORDERS_PARAMS,
   ROUTE_RUNS_PARAMS,
   URGENT_ORDERS_PARAMS,
 } from "./use-dashboard-queries";
@@ -158,6 +159,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     component: RecentOrdersSlot,
     // A CUSTOMER reads its own orders through the same list; the staff tile gate is for staff (A10).
     mayUse: (p) => p.role === "CUSTOMER" || tileMayUse(p, "recent-orders"),
+    queryKeys: () => [ordersKey(RECENT_ORDERS_PARAMS)],
     drawnFor: (g) => g.readsBusinessData,
   },
 ];
