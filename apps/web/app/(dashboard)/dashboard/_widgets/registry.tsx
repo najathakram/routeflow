@@ -206,6 +206,9 @@ export function ReservedWidgetSlot({ id, ctx }: { id: string; ctx: DashboardWidg
     financeLoading: true,
     overdueLoading: true,
     lowStockLoading: true,
+    // no plan caps read yet: no shipping cards (they read), but a shipping account keeps their three slots
+    capsLoading: true,
+    reserveShipSlots: ctx.reserveShipSlots || ctx.shippingAccount,
   };
   const Component = widget.component;
   return (

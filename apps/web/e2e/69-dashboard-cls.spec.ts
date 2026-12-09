@@ -206,6 +206,11 @@ test.describe("Dashboard CLS, saved layout and no cached copy", () => {
         await new Promise((r) => setTimeout(r, 2000));
         await route.continue();
       });
+      // The layout answer is slow too, so the default-to-saved order swap paints and is measured.
+      await page.route("**/api/v1/layouts/dashboard", async (route) => {
+        await new Promise((r) => setTimeout(r, 1000));
+        await route.continue();
+      });
       let apiCalls = 0;
       page.on("request", (r) => {
         if (r.url().includes("/api/v1/")) apiCalls++;
