@@ -175,7 +175,8 @@ apps/api/src/orders/counter-sale/counter-sale-void-handback.ts | PaymentMethod |
 apps/api/src/settings-fulfilment/settings-fulfilment.service.ts | FulfillPath | 1 | pending:B7 | object {ROUTE,SHIP,PICKUP}
 apps/web/app/(dashboard)/customers/[id]/page.tsx | CustomerLinkStatus | 1 | pending:B5 | chain {ACTIVE,INVITED,PENDING_SELLER_APPROVAL}
 apps/web/app/(dashboard)/customers/_components/walk-in-protection.tsx | UserStatus | 1 | pending:B5 | array {ACTIVE,INACTIVE,SUSPENDED}
-apps/web/app/(dashboard)/dashboard/page.tsx | OrderStatus | 2 | pending:B5 | object {PENDING,CONFIRMED,OUT_FOR_DELIVERY,PARTIALLY_D…
+apps/web/app/(dashboard)/dashboard/_widgets/OrderPipeline.tsx | OrderStatus | 1 | pending:B5 | object {PENDING,CONFIRMED,OUT_FOR_DELIVERY,PARTIALLY_D…
+apps/web/app/(dashboard)/dashboard/_widgets/use-dashboard-queries.ts | OrderStatus | 1 | pending:B5 | object {PENDING,CONFIRMED,OUT_FOR_DELIVERY,PARTIALLY_D…
 apps/web/app/(dashboard)/dashboard/page.tsx | UserRole | 1 | pending:B5 | chain {OPERATOR,SUPER_ADMIN,TENANT_ADMIN}
 apps/web/app/(dashboard)/dispatch/page.tsx | RouteRunStatus | 1 | pending:B5 | union {IN_PROGRESS,COMPLETED,CANCELLED,SCHEDULED}
 apps/web/app/(dashboard)/finance/commissions/[id]/page.tsx | CommissionAdjustmentKind | 1 | pending:B5 | object {CLAWBACK,RATE_CHANGE,REASSIGNMENT,MANUAL}

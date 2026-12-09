@@ -68,6 +68,7 @@ export function InvoiceBasisChooser({
               key={o.key}
               type="button"
               onClick={() => onPick(o.key)}
+              data-skip-target={o.key === "newSale" ? true : undefined}
               className="flex w-full items-center gap-4 rounded-xl border border-surface-border bg-white p-4 text-left transition-colors hover:border-brand-400 hover:bg-brand-50/40"
             >
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">

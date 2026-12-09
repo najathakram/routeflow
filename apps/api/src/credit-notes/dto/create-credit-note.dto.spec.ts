@@ -79,6 +79,11 @@ describe("CreateCreditNoteDto", () => {
       expect(await pipe({ ...base, invoiceId: "inv-1", excessOverTotal: 80 })).toHaveLength(0);
     });
 
+    it("refuses null (a null would skip the server bound)", async () => {
+      const errors = await pipe({ ...base, invoiceId: "inv-1", excessOverTotal: null });
+      expect(errors.map((e) => e.property)).toContain("excessOverTotal");
+    });
+
     it("accepts 0 and the 1,000,000 cap", async () => {
       expect(await pipe({ ...base, excessOverTotal: 0 })).toHaveLength(0);
       expect(await pipe({ ...base, excessOverTotal: 1_000_000 })).toHaveLength(0);

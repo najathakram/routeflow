@@ -140,7 +140,7 @@ describe("Dashboard KPIs — unknown is never zero (REG-B1015)", () => {
       const t = tile(label);
       expect(t).toHaveTextContent("—");
       expect(t).not.toHaveTextContent("$0.00");
-      expect(t.querySelector("p:nth-of-type(2)")?.textContent).toBe("—");
+      expect(t.querySelector("p.tabular-nums")?.textContent).toBe("—");
     }
   });
 

@@ -11,6 +11,7 @@ import {
   Min,
   ValidateNested,
 } from "class-validator";
+import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
 export class CreateCreditNoteLineDto {
   @IsString()
@@ -67,7 +68,7 @@ export class CreateCreditNoteDto {
    * W-1884: this memo credits what was paid beyond this invoice total (the total the edit review showed). The server
    * bounds the amount by the cash paid beyond it and not yet credited by an earlier memo of this invoice. Needs an invoiceId.
    */
-  @IsOptional()
+  @IsOptionalNotNull()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(1_000_000)

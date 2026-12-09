@@ -243,7 +243,6 @@ describe("CreditNotesService — W5c regulated reversal", () => {
         { id: "ii-2", subtotal: 100, qty: 10, trackedCategoryId: null, categoryTaxAmount: 0 },
       ],
     });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 100 } }); // header cap still has $100 headroom
     prisma.creditNoteItem.findMany.mockResolvedValue([{ invoiceItemId: "ii-1", amount: 100 }]); // ii-1 already fully credited
     await expect(
       service.create({
@@ -263,7 +262,6 @@ describe("CreditNotesService — W5c regulated reversal", () => {
           { id: "ii-std", subtotal: 50, qty: 5, trackedCategoryId: null, categoryTaxAmount: 0 },
         ]),
       );
-      prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 10 } });
       prisma.creditNoteItem.findMany.mockResolvedValue([
         { invoiceItemId: "ii-std", amount: 10, qty: 4 },
       ]);
@@ -304,9 +302,6 @@ describe("CreditNotesService — W5c regulated reversal", () => {
             { id: "ii-3", subtotal: 3, qty: 2, trackedCategoryId: null, categoryTaxAmount: 0 },
           ]),
         );
-        prisma.creditNote.aggregate.mockResolvedValue({
-          _sum: { amount: prior.reduce((t, p) => t + p.amount, 0) },
-        });
         prisma.creditNoteItem.findMany.mockResolvedValue(
           prior.map((p) => ({ invoiceItemId: "ii-3", ...p })),
         );
