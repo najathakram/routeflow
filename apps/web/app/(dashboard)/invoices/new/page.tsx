@@ -957,7 +957,7 @@ export default function NewInvoicePage() {
   }
 
   function removeItem(key: string) {
-    // W-1870 PR-10: focus goes to the next line's product, else Add line item; never the body.
+    // PR-10: focus goes to the next line's product, else Add line item (never the body).
     const next = items[items.findIndex((it) => it.key === key) + 1];
     if (next) focusNewLine(next.key);
     else focusAddLineNextFrame();
@@ -967,6 +967,7 @@ export default function NewInvoicePage() {
   function pickCustomer(c: Customer | null) {
     setCustomer(c);
     if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
+    else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
   }
 
   function addItem() {
@@ -1739,7 +1740,6 @@ export default function NewInvoicePage() {
 
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
-  // Below md the secondary buttons fold into the More menu; each runs the handler of the button it mirrors.
   const barActions = newSaleBarActions(isSale, {
     preview: {
       run: () => withResolvedItems((l) => handlePreview(l)),

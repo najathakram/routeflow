@@ -124,4 +124,12 @@ describe("W-1870 PR-10 fix 4: focus never drops to the body", () => {
       expect(screen.getAllByPlaceholderText(/description \/ product/i)[0]).toHaveFocus(),
     );
   });
+
+  it("after Remove customer, focus goes to the customer search field", async () => {
+    const user = await openOtherCharge();
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    await user.click(await screen.findByTitle("Remove customer"));
+    await waitFor(() => expect(screen.getByPlaceholderText(/search customers/i)).toHaveFocus());
+  });
 });
