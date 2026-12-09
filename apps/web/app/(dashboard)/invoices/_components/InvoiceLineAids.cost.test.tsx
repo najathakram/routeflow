@@ -32,6 +32,11 @@ describe("InvoiceLineCost costShown", () => {
     expect(screen.queryByText(/^cost \$/)).not.toBeInTheDocument();
   });
 
+  it("PR-10 F12: a revealed cue scrolls clear of the sticky bar (scroll margin = the bar's height variable)", () => {
+    const { container } = render(<InvoiceLineCost {...props} costShown />);
+    expect(container.firstElementChild!.className).toContain("scroll-mb-[var(--invoice-bar-h");
+  });
+
   it("undefined (the Edit page): the eye stays, with a 44px minimum width on a phone", () => {
     const { container } = render(<InvoiceLineCost {...props} onDemand />);
     expect(screen.getByTestId("cost-eye")).toBeVisible();

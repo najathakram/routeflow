@@ -2072,7 +2072,7 @@ export default function NewInvoicePage() {
                   )}
                   {/* Live suggestion dropdown */}
                   {scanQuery.trim() && scanSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg">
+                    <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg">
                       <p className="border-b border-surface-border px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-navy/70">
                         {scanSuggestions.length} suggestion{scanSuggestions.length === 1 ? "" : "s"}
                         <span className="ml-2 normal-case text-navy/30">
@@ -2202,7 +2202,12 @@ export default function NewInvoicePage() {
                     )}
                   >
                     {/* Description / product search */}
-                    <div className="min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1">
+                    <div
+                      className={cn(
+                        "min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
+                        item.productId && item.description && "max-md:[&_input]:text-transparent",
+                      )}
+                    >
                       <ProductSearchInput
                         value={item.description}
                         onCreateProduct={(searchTerm) => {

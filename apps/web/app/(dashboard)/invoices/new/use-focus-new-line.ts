@@ -41,7 +41,10 @@ export function focusRowInputNextFrame(
   rowRefs: React.RefObject<Map<string, HTMLDivElement>>,
   key: string,
 ): void {
-  requestAnimationFrame(() =>
-    rowRefs.current?.get(key)?.querySelector<HTMLElement>("input")?.focus(),
-  );
+  requestAnimationFrame(() => {
+    // Focus already sits on something real (the operator moved on within the frame): never pull it away.
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    rowRefs.current?.get(key)?.querySelector<HTMLElement>("input")?.focus();
+  });
 }

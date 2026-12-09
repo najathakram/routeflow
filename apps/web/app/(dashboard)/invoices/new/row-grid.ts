@@ -14,9 +14,9 @@ export function lineRowGrid(isSale: boolean, showAvgCost: boolean): string {
   if (isSale) {
     // W-1870 PR-10: the product floor is 200 (names no longer ellipsize at 1280 with the sidebar open); Qty, Rate and
     // Amount give back 6 + 44 + 16 px for it (Rate's chip is w-max from md, so it never needed the column).
-    const base = "md:grid-cols-[minmax(200px,1fr)_64px_100px_84px_32px]";
+    const base = "md:grid-cols-[minmax(200px,1fr)_64px_92px_80px_32px]";
     return showAvgCost
-      ? `${base} 2xl:grid-cols-[minmax(200px,1fr)_64px_100px_72px_84px_32px]`
+      ? `${base} 2xl:grid-cols-[minmax(200px,1fr)_64px_92px_72px_80px_32px]`
       : base;
   }
   const base = "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1";

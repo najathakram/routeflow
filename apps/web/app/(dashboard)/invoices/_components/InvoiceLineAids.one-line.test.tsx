@@ -40,6 +40,7 @@ describe("PR-10 one-line chip", () => {
     const label = chip.querySelector("span") as HTMLElement;
     expect(label.className).toContain("max-md:truncate"); // a phone card ellipsizes
     expect(label.className).toContain("whitespace-nowrap");
+    expect(label.className).toContain("font-normal"); // secondary, not body weight
     expect(label.className).not.toMatch(/(^|\s)truncate/); // from md the date is never clipped
     expect(chip.className).toContain("md:w-max"); // the chip takes the width its text needs, past the Rate cell
     expect(chip.className).toContain("min-w-0");

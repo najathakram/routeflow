@@ -194,7 +194,7 @@ export function InvoiceLineAids({
           label={chipText}
           ariaLabel={chipName}
           title={chipName}
-          labelClassName="block min-w-0 whitespace-nowrap text-sm font-medium text-navy/70 max-md:truncate"
+          labelClassName="block min-w-0 whitespace-nowrap text-sm font-normal text-navy/70 max-md:truncate"
           className={`${AID_TARGET} h-auto w-auto min-w-0 max-w-full justify-start text-sm md:w-max md:max-w-none`}
           excludeInvoiceId={excludeInvoiceId}
           scopeSelector={scopeSelector}
@@ -252,7 +252,10 @@ export function InvoiceLineCost({
     );
   };
   return (
-    <div ref={wrapRef} className="mt-0.5 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
+    <div
+      ref={wrapRef}
+      className="mt-0.5 scroll-mb-[var(--invoice-bar-h,5rem)] max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11"
+    >
       <MarginHint
         unitPrice={item.unitPrice}
         unitCost={item.avgCost}

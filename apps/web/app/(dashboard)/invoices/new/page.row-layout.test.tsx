@@ -159,9 +159,9 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
 
   it("a sale row carries no empty C-7 slots: item, qty, rate, amount, trash", async () => {
     await lineAfterScan(/new sale/i);
-    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(200px,1fr)_64px_100px_84px_32px]");
+    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(200px,1fr)_64px_92px_80px_32px]");
     const header = screen.getByText("Item details").parentElement!;
-    expect(cls(header)).toContain("md:grid-cols-[minmax(200px,1fr)_64px_100px_84px_32px]");
+    expect(cls(header)).toContain("md:grid-cols-[minmax(200px,1fr)_64px_92px_80px_32px]");
     expect(header.children).toHaveLength(5);
     expect(screen.queryByLabelText("Line discount")).toBeNull();
   });
@@ -175,6 +175,13 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
     expect(cls(name)).toEqual(expect.arrayContaining(["md:hidden", "break-words"]));
     expect(name.getAttribute("data-name")).toBeTruthy(); // drawn by CSS, so the text is not a second DOM copy
     expect(name.textContent).toBe("");
+  });
+
+  it("at 390 only the wrapped full name is visible: the truncated input text is transparent below md", async () => {
+    await lineAfterScan(/new sale/i);
+    await screen.findByTestId("line-name-mobile");
+    const input = screen.getAllByPlaceholderText(/description \/ product/i)[0];
+    expect(input.closest('[class*="max-md:[&_input]:text-transparent"]')).not.toBeNull();
   });
 
   it("at 390 the cost shows once: the Avg. cost field is hidden on a sale line (the cost/margin hint carries it)", async () => {
@@ -240,7 +247,7 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
     expect(lineRowGrid(false, true)).toBe(
       "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1 2xl:grid-cols-[minmax(140px,1fr)_48px_80px_64px_44px_24px_64px_24px]",
     );
-    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(200px,1fr)_64px_100px_84px_32px]");
+    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(200px,1fr)_64px_92px_80px_32px]");
   });
 });
 
