@@ -40,6 +40,16 @@ jest.mock("@/lib/api/finance", () => ({
           },
         ],
       },
+      columns: [
+        { key: "current", fromDay: 0, toDay: 0 },
+        { key: "days1_30", fromDay: 1, toDay: 30 },
+        { key: "days31_60", fromDay: 31, toDay: 60 },
+        { key: "days61_90", fromDay: 61, toDay: 90 },
+        { key: "days90plus", fromDay: 91, toDay: null },
+      ],
+      customerRows: [
+        { customerId: "c1", businessName: "Acme Co", buckets: { current: 1000 }, owed: 1000 },
+      ],
       totals: { current: 1000, total: 1000 },
       toCollectByCustomer: [],
     },

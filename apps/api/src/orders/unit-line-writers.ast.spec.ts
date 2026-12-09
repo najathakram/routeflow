@@ -115,6 +115,11 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "categoryTaxAmount, plus the rate trio on a NULL-trio line (stamped once); prices at the line snapshot first",
   },
+  // W-1850: the customer move re-stamps the display MSRP for the new customer.
+  "invoices/invoice-customer-move.ts::InvoiceCustomerMove.restampMsrp": {
+    kind: "FIELD_ONLY",
+    why: "InvoiceItem.msrp only (a display snapshot, never billed); never a factor, quantity, price or tax",
+  },
   // B297 row 355: re-allocates a split product's BUY_N_GET_M free units across its lines after an edit.
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "FIELD_ONLY",

@@ -58,8 +58,12 @@ const SHOWN_IDS = [
   "creditsApplied",
   "hideAmountPaid",
   "hideBalanceDue",
+  "sectionSubtotals",
   "showAccountBalance",
   "paymentInstructionsLink",
+  "showPaymentInstructions",
+  "hideDueTerms",
+  "footerText",
   "poweredBy",
 ];
 
@@ -86,6 +90,19 @@ describe("InvoiceLayoutCard template sections (W-1486 PR-1)", () => {
     expect(screen.queryByText("Always printed")).toBeNull();
   });
 
+  it("W-1486: the three new settings save their own keys, the footer as text", async () => {
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show how to pay" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show due date and terms" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Footer text" }), "Thank you");
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", {
+      showPaymentInstructions: true,
+      hideDueTerms: true,
+      footerText: "Thank you",
+    });
+  });
+
   it("a switch saves its own key on Save through PATCH /settings/invoice", async () => {
     renderWithProviders(<Harness />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Show balance due" }));
@@ -93,6 +110,16 @@ describe("InvoiceLayoutCard template sections (W-1486 PR-1)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
     expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { hideBalanceDue: true });
+  });
+
+  it("the category summary switch is off until a tenant turns it on, then saves showCategorySummary", async () => {
+    renderWithProviders(<Harness />);
+    const box = screen.getByRole("checkbox", { name: "Show a summary by category" });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save layout" }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showCategorySummary: true });
   });
 
   it("Save is off until an edit, sends only the edited fields, and Discard restores the stored view", async () => {
@@ -175,7 +202,7 @@ describe("InvoiceLayoutCard unsaved edits (W-1486 R-2206)", () => {
     const parent = document.querySelector('[data-section="showAccountBalance"]') as HTMLElement;
     const child = parent.nextElementSibling as HTMLElement;
     const box = within(child).getByRole("checkbox", {
-      name: "Show credit available and balance after credit",
+      name: "Also show the block when nothing else is owed",
     });
     expect(child).toHaveClass("ml-6");
     expect(box).toBeDisabled();
@@ -221,7 +248,7 @@ describe("InvoiceLayoutCard follow-ups (W-1486 R-2206 MINORs)", () => {
   it("does not send accountBalanceMode when open balance is switched off", async () => {
     renderWithProviders(<Harness settings={{ showAccountBalance: true }} />);
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Show credit available and balance after credit" }),
+      screen.getByRole("checkbox", { name: "Also show the block when nothing else is owed" }),
     );
     await userEvent.click(screen.getByRole("checkbox", { name: "Show open balance on invoices" }));
     await userEvent.click(screen.getByRole("button", { name: "Save layout" }));

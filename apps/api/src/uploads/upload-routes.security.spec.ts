@@ -43,6 +43,7 @@ import { CustomersService } from "../customers/customers.service";
 import { StatementService } from "../buyer/statement.service";
 import { StatementPdfService } from "../buyer/statement-pdf.service";
 import { CustomerStatementEmailService } from "../customers/customer-statement-email";
+import { StatementViewService } from "../customers/statement-view";
 import { VendorBillsController } from "../vendor-bills/vendor-bills.controller";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { SupplierStatementsController } from "../supplier-statements/supplier-statements.controller";
@@ -54,6 +55,7 @@ import { InvoicesController } from "../invoices/invoices.controller";
 import { InvoicesService } from "../invoices/invoices.service";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { InvoiceCustomerMove } from "../invoices/invoice-customer-move";
 import { BookkeepingController } from "../bookkeeping/bookkeeping.controller";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { ImportController } from "../import/import.controller";
@@ -233,6 +235,7 @@ describe("POST /customers/:id/tax-documents and /documents", () => {
       { provide: StatementService, useValue: {} },
       { provide: StatementPdfService, useValue: {} },
       { provide: CustomerStatementEmailService, useValue: {} },
+      { provide: StatementViewService, useValue: {} },
     ]);
   });
 
@@ -445,6 +448,7 @@ describe("POST /invoices/payments/:paymentId/image", () => {
         },
       },
       { provide: InvoicePdfService, useValue: {} },
+      { provide: InvoiceCustomerMove, useValue: {} },
       { provide: UpdateFromOrderService, useValue: {} },
     ]);
   });

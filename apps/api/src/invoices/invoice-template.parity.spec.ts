@@ -12,7 +12,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { getMetadataStorage } from "class-validator";
 import type { InvoiceTemplateSection } from "@routeflow/types";
-import { INVOICE_LAYOUT_KEYS, LINE_GROUPING_SEED_KEY } from "./invoice-layout";
+import {
+  INVOICE_FOOTER_TEXT_MAX,
+  INVOICE_LAYOUT_KEYS,
+  INVOICE_TEXT_KEYS,
+  LINE_GROUPING_SEED_KEY,
+} from "./invoice-layout";
 import { UpdateInvoiceSettingsDto } from "../system-config/dto/update-invoice-settings.dto";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
@@ -49,8 +54,10 @@ describe("W-1486 T2: the invoice template list and the api agree", () => {
     expect(LINE_GROUPING_SEED_KEY).toBe("invoice.showCategorySections");
   });
 
-  it("no invoice-store text exists before its key does (PR-4 adds INVOICE_TEXT_KEYS and pins the two equal)", () => {
-    expect(fieldsOf("text", "invoice")).toEqual([]);
+  it("the list's invoice-store texts are exactly the keys of INVOICE_TEXT_KEYS, with the footer limit pinned equal", () => {
+    expect(sorted(fieldsOf("text", "invoice"))).toEqual(sorted(Object.keys(INVOICE_TEXT_KEYS)));
+    const footer = SECTIONS.find((s) => s.id === "footerText")?.control as { max?: number };
+    expect(footer?.max).toBe(INVOICE_FOOTER_TEXT_MAX);
   });
 
   it("every field sent to PATCH /settings/invoice is a validated property of UpdateInvoiceSettingsDto", () => {

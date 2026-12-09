@@ -31,6 +31,7 @@ import {
   type ActiveOrderSummary,
 } from "@/lib/api/orders";
 import { usePriceSummary } from "@/lib/api/price-history";
+import { packOf, rememberedAtPack } from "@/lib/remembered-at-pack";
 import { useCreateDraft, useUpdateDraft, useDeleteDraft, useDraft } from "@/lib/api/drafts";
 import type { OrderDraftPayload } from "@/lib/drafts";
 import { readDraftSubmitKey } from "@routeflow/types/draft-submit-key";
@@ -61,8 +62,8 @@ import {
 } from "./add-line-merge";
 import {
   customerLinePrice,
+  lastGivenStart,
   computeLineSubtotal,
-  isStickyUpsell,
   pendingScanDecision,
   undoPendingTap,
   type DerivedBaseMarker,
@@ -602,7 +603,9 @@ export function CreateOrderModal({
   const priceHistoryRead = useCustomerPriceHistory(selectedCustomer?.id);
   const priceHistory = priceHistoryRead.data;
   // SA-1068 M17: the only memory read in this modal.
-  const rememberedOf = (productId: string) => priceHistory?.[productId]?.stickyPrice;
+  // W-1871: a price sold at another known pack is not remembered (rememberedAtPack).
+  const rememberedOf = (productId: string, pack?: number | null) =>
+    rememberedAtPack(priceHistory, lineItems, productId, pack);
   // ONE batched request feeds every line's "Recent prices" chips (no per-line request, no mount budget).
   // This screen creates a new order, so there is no order of its own to exclude.
   const { data: priceSummary } = usePriceSummary(
@@ -1067,21 +1070,22 @@ export function CreateOrderModal({
     // the effective tier price, and only when this isn't already a SPECIAL price
     // — SPECIAL prices are permanent, the discount is already in tierPrice).
     // R3 (SA-811a): a price from the customer's layer is that same permanent price, so last-given is skipped for it too.
-    const histEntry = priceHistory?.[product.id as string];
-    const permanentPrice = priceType === "SPECIAL" || linePrice.layered;
-    const hasHistDiscount = !permanentPrice && histEntry != null && histEntry.lastPrice < tierPrice;
-    // Carry forward a remembered UPSELL too (a saved price ABOVE list). It pre-fills
-    // as a MANUAL override, mirroring the operator's last agreed above-list price.
-    const hasHistUpsell = !permanentPrice && isStickyUpsell(histEntry?.stickyPrice, listPrice);
-    const hasHistOverride = hasHistDiscount || hasHistUpsell;
-    // SA-1068 M20: no pre-fill, but the server books the memory: the line starts there, sends nothing and keeps its tier.
-    const memory = hasHistOverride
-      ? undefined
-      : memoryOf({
-          productId: product.id as string,
-          listPrice,
-          tierPrices: product as LineItem["tierPrices"],
-        });
+    // W-1870: ONE start rule (@routeflow/pricing lastGivenStart): permanent prices skip history; a last price below the
+    // price or a sticky upsell pre-fills; else SA-1068 M20: no pre-fill, but the server books the memory (the line starts
+    // there, sends nothing and keeps its tier).
+    const start = lastGivenStart({
+      linePrice,
+      listPrice,
+      hist: priceHistory?.[product.id as string],
+      rowUnitsPerBox: priceHistory?.[product.id as string]?.lastUnitsPerBox,
+      productUnitsPerBox: packOf(product.unitsPerBox),
+      memory: memoryOf({
+        productId: product.id as string,
+        listPrice,
+        tierPrices: product as LineItem["tierPrices"],
+      }),
+    });
+    const fromHistory = start != null && start.basis !== "memory";
     const orderedUnit =
       opts?.ordered?.unit && opts.ordered.unit.kind !== "pack" ? opts.ordered.unit : undefined;
     const baseLine: LineItem = {
@@ -1094,10 +1098,10 @@ export function CreateOrderModal({
       unit: product.unit ?? "each",
       listPrice: linePrice.layered ? (linePrice.listPrice ?? listPrice) : listPrice,
       specialPrice: customerLineSpecial(linePrice),
-      discountedPrice: hasHistOverride ? histEntry!.lastPrice : undefined,
+      discountedPrice: fromHistory ? start.unitPrice : undefined,
       // a price the system pre-filled from history: the layer replaces it if one turns out to price this line (review 1)
-      systemPrefill: hasHistOverride && priceLayer.enabled ? true : undefined,
-      prefillCustomerId: hasHistOverride ? selectedCustomer?.id : undefined,
+      systemPrefill: fromHistory && priceLayer.enabled ? true : undefined,
+      prefillCustomerId: fromHistory ? selectedCustomer?.id : undefined,
       // the pre-layer (master) values, restored if the layer's row goes away
       layerFrom: linePrice.layered
         ? masterLayerFrom(
@@ -1111,13 +1115,8 @@ export function CreateOrderModal({
             effectiveTier,
           )
         : undefined,
-      unitPrice: hasHistOverride ? histEntry!.lastPrice : (memory ?? tierPrice),
-      priceType:
-        hasHistUpsell || memory != null
-          ? ("MANUAL" as const)
-          : hasHistDiscount
-            ? ("DISCOUNTED" as const)
-            : priceType,
+      unitPrice: start?.unitPrice ?? tierPrice,
+      priceType: start?.priceType ?? priceType,
       ...(opts?.ordered ? opts.ordered.qty : newLineQtyForLevel(upb, level, n)),
       unitsPerBox: upb,
       startOnDefaultUnit: opts?.startOnDefaultUnit,
@@ -1140,7 +1139,7 @@ export function CreateOrderModal({
           ...applyLineUnit(baseLine, orderedUnit, {
             tier: effectiveTier,
             layer: priceLayer.layerOf(product.id),
-            remembered: rememberedOf(product.id),
+            remembered: rememberedOf(product.id, packOf(product.unitsPerBox)),
           }),
           qty: opts!.ordered!.qty.qty,
         }

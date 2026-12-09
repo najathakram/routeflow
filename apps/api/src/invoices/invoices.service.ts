@@ -72,6 +72,7 @@ import {
   inPlacePatch,
   assertEditAuthoredPrices,
   invoiceHeaderData,
+  editedIssueDate,
 } from "./invoice-edit-plan";
 import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
@@ -233,7 +234,12 @@ import {
   type DefaultTerms,
 } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
-import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import {
+  orderInvoiceDue,
+  orderInvoiceText,
+  type OrderInvoiceOverrides,
+} from "./order-invoice-text";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLAIM_ITEMS, CLAIM_LINE_QUERY, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
@@ -279,6 +285,7 @@ import {
   planEditedLines,
 } from "./invoice-edit-figures";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
+import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders } from "../orders/unit-line-build";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
@@ -305,6 +312,7 @@ import { assertNoWriteOffHistory } from "./invoice-write-off-history";
 import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
+import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import {
   isPostDeliveryOrderStatus,
   isTerminalOrderStatus,
@@ -594,14 +602,8 @@ export class InvoicesService {
   async createInvoiceFromOrder(
     orderId: string,
     txClient?: any,
-    overrides?: {
-      dueDate?: string;
-      terms?: string;
-      paymentTermsLabel?: string;
-      /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
-      depositPercent?: number;
-      depositDueDate?: string;
-    },
+    overrides?: OrderInvoiceOverrides,
+    now: Date = new Date(), // W-1806: the invoice-first finalize passes the one instant it read for its own issue day
   ) {
     const db = txClient ?? this.prisma;
 
@@ -657,24 +659,14 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
-    let dueDate: Date;
-    if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
-    const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: whatever string drove the dueDate math above is what gets
-    // persisted here — an explicit caller-supplied label when given, else the
-    // resolved default-terms label, so the label and the arithmetic can never
-    // disagree. An explicit dueDate override with NO label means no term string
-    // drove that date, so the label stays null (renders as nothing, exactly like
-    // a historical row) rather than claiming arithmetic that never ran.
-    // (overrideTerms above is the separate long-form T&C override and never
-    // participates in the dueDate computation, so it is not a candidate.)
-    const paymentTermsLabel =
-      overrides?.paymentTermsLabel?.trim() || (overrides?.dueDate ? null : defaultTerms);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone, now);
+    const text = await orderInvoiceText(
+      overrides,
+      { defaultTerms, dueDays },
+      tenantDefaults,
+      issueDate,
+      { db: this.prisma, order }, // W-1855: the marker commits with the order, before any invoice
+    );
     // Deposit default ("X% upfront, remainder on terms"): applies ONLY when this invoice doesn't
     // already carry an explicit deposit — an explicit caller-supplied deposit
     // (overrides.depositPercent, e.g. a future "New sale" deposit field) always wins and is never
@@ -687,14 +679,8 @@ export class InvoicesService {
     const depositFields = orderDepositFields(overrides, effectiveDeposit, issueDate);
 
     const extraInvoiceData: Record<string, any> = {
-      dueDate,
-      terms: newInvoiceText(
-        overrides?.terms,
-        overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
-      ), // B1579
-      paymentTermsLabel,
+      ...text, // dueDate, terms, paymentTermsLabel, notes (order-invoice-text.ts)
       issueDate,
-      notes: tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
       ...depositFields,
       // Carry carrier shipment tracking from the order onto the invoice so the
       // shipment shows on the customer's invoice + PDF.
@@ -2275,20 +2261,14 @@ export class InvoicesService {
 
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantTimezone);
-    let dueDate: Date;
-    if (overrides?.dueDate) {
-      dueDate = calendarFieldStamp(overrides.dueDate, "dueDate"); // #2256
-    } else {
-      dueDate = addCalendarDays(issueDate, dueDays);
-    }
-
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantTimezone);
+    const { dueDate, paymentTermsLabel } = orderInvoiceDue(
+      overrides,
+      issueDate,
+      defaultTerms,
+      dueDays,
+    );
     const overrideTerms = overrides?.terms?.trim() || undefined;
-    // INVARIANT: see createInvoiceFromOrder — persist whichever string drove the
-    // dueDate math (an explicit override label, else the resolved default), and
-    // null when an explicit dueDate override means no term string drove it.
-    const paymentTermsLabel =
-      overrides?.paymentTermsLabel?.trim() || (overrides?.dueDate ? null : defaultTerms);
     // Deposit resolution — the SAME rule as resolveDefaultTerms/createInvoiceFromOrder
     // (customer wins when SET: >0 = their percent, 0 = explicit opt-out; null/undefined
     // inherits the tenant default), adapted for this explicit-tenantId path: there is no
@@ -2494,7 +2474,7 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
     // that date — not from when the invoice happened to be generated.
-    const issueDate = order.orderDate ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
+    const issueDate = orderInvoiceIssueDate(order.orderDate, tenantDefaults.timezone);
     // W-1790: the due date and the stored label (the label always describes the arithmetic that set the date).
     const { dueDate, paymentTermsLabel } = resolvePartialInvoiceTerms({
       postedDueDate: dto.dueDate || overrides?.dueDate,
@@ -2749,6 +2729,7 @@ export class InvoicesService {
       payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
       hideOriginalPrice: layout.hideOriginalPrice,
       hidePerPiece: layout.hidePerPiece,
+      showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
       accountBlock: await acct.detailAccountBlock(this.prisma, inv, layout), // SA-1197: staff only until PR-2
       ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
       pendingMirror: await resolvePendingMirror(this.featureConfig, inv.tenantId, inv, inv.order),
@@ -2776,6 +2757,7 @@ export class InvoicesService {
     const warnNoToken = noTokenWarner(id, this.prisma.getTenantId(), hdrs); // H4 + SA-837 row 500 step 1
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
+    assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
     assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
@@ -2803,8 +2785,7 @@ export class InvoicesService {
         tenantId: iGate.tenantId(this.prisma),
         invoiceId: id,
       });
-    // #2197: the same literal calendar-day stamp create() writes.
-    const issueDate = dto.issueDate ? issueDateStamp(dto.issueDate) : undefined;
+    const issueDate = editedIssueDate(dto.issueDate, inv.issueDate); // #2197 stamp; W-1757
     const due = dueDateStamps(dto); // #2256: and the due dates, before either rewrite path runs
     const creditCheck = await credit.issuedEditCreditCheck(() => this.creditDeps(), mode); // C-2: off-tx
     const edit = {

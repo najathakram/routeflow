@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useParams, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   Building2,
@@ -24,13 +25,19 @@ import {
 import { Badge, Button, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useToast } from "@routeflow/ui/web";
-import { useSupplier, useUpdateSupplier, type Supplier } from "@/lib/api/suppliers";
+import {
+  useSupplier,
+  useUpdateSupplier,
+  useDeactivateSupplier,
+  type Supplier,
+} from "@/lib/api/suppliers";
 import { useVendorBills, type VendorBill, type VendorBillStatus } from "@/lib/api/vendor-bills";
 import {
   useSupplierStatement,
   type SupplierStatementRow,
   type SupplierStatementRowType,
 } from "@/lib/api/supplier-payments";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RecordSupplierPaymentModal } from "@/components/RecordSupplierPaymentModal";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -365,17 +372,18 @@ function StatementRow({
 
 function SupplierDetailPageInner() {
   const params = useParams<{ id: string }>();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
   const [showEdit, setShowEdit] = React.useState(false);
   const [showRecordPayment, setShowRecordPayment] = React.useState(false);
+  const [confirmDeactivate, setConfirmDeactivate] = React.useState(false);
 
   const { data: supplier, isLoading, isError } = useSupplier(params.id);
   const { data: billsResult } = useVendorBills({ supplierId: params.id, limit: 50 });
   const { data: statement } = useSupplierStatement(params.id);
   const updateSupplier = useUpdateSupplier();
+  const deactivateSupplier = useDeactivateSupplier();
 
   React.useEffect(() => {
     if (supplier?.name) setTitle(supplier.name);
@@ -441,8 +449,33 @@ function SupplierDetailPageInner() {
     }
   };
 
+  // F140: the same mutations the list card uses (deactivate, or update isActive:true)
+  const handleToggleActive = async () => {
+    try {
+      if (supplier.isActive) await deactivateSupplier.mutateAsync(supplier.id);
+      else await updateSupplier.mutateAsync({ id: supplier.id, isActive: true });
+      toast({
+        title: supplier.isActive ? "Supplier deactivated" : "Supplier reactivated",
+        variant: "success",
+      });
+    } catch {
+      toast({ title: "Update failed", variant: "error" });
+    }
+  };
+
   return (
     <div className="space-y-5 p-6">
+      <ConfirmDialog
+        open={confirmDeactivate}
+        onClose={() => setConfirmDeactivate(false)}
+        onConfirm={() => {
+          setConfirmDeactivate(false);
+          void handleToggleActive();
+        }}
+        title="Deactivate supplier?"
+        confirmLabel="Yes"
+        variant="warning"
+      />
       {showEdit && (
         <EditModal
           supplier={supplier}
@@ -460,14 +493,27 @@ function SupplierDetailPageInner() {
         />
       )}
 
+      {/* F147: breadcrumb plus one back link to the list */}
+      <nav aria-label="Breadcrumb" className="text-xs text-navy/70">
+        <Link href="/suppliers" className="hover:text-navy hover:underline">
+          Suppliers
+        </Link>
+        <span className="mx-1.5" aria-hidden="true">
+          /
+        </span>
+        <span className="text-navy">{supplier.name}</span>
+      </nav>
+
       {/* Header */}
       <div className="flex items-start gap-4">
-        <button
-          onClick={() => router.back()}
+        <Link
+          href="/suppliers"
+          aria-label="Back to Suppliers"
+          title="Back to Suppliers"
           className="mt-0.5 rounded-lg border border-surface-border bg-white p-2 text-navy/70 hover:text-navy transition-colors shadow-card"
         >
           <ArrowLeft className="h-4 w-4" />
-        </button>
+        </Link>
         <div className="flex flex-1 items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 border border-brand-100">
@@ -500,6 +546,15 @@ function SupplierDetailPageInner() {
               onClick={() => setShowEdit(true)}
             >
               Edit
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                supplier.isActive ? setConfirmDeactivate(true) : handleToggleActive()
+              }
+              disabled={updateSupplier.isPending || deactivateSupplier.isPending}
+            >
+              {supplier.isActive ? "Deactivate" : "Reactivate"}
             </Button>
           </div>
         </div>
@@ -572,18 +627,29 @@ function SupplierDetailPageInner() {
             <div className="space-y-3">
               {(supplier.phone || supplier.mobile) && (
                 <div className="flex items-center gap-2.5">
-                  <Phone className="h-4 w-4 shrink-0 text-navy/30" />
+                  <Phone className="h-5 w-5 shrink-0 text-navy/60" />
                   <div>
-                    {supplier.phone && <p className="text-sm text-navy">{supplier.phone}</p>}
+                    {supplier.phone && (
+                      <a
+                        href={`tel:${supplier.phone}`}
+                        className="text-sm text-navy hover:underline"
+                      >
+                        {supplier.phone}
+                      </a>
+                    )}
                     {supplier.mobile && supplier.mobile !== supplier.phone && (
-                      <p className="text-sm text-navy/70">{supplier.mobile}</p>
+                      <p className="text-sm text-navy/70">
+                        <a href={`tel:${supplier.mobile}`} className="hover:underline">
+                          {supplier.mobile}
+                        </a>
+                      </p>
                     )}
                   </div>
                 </div>
               )}
               {supplier.email && (
                 <div className="flex items-center gap-2.5">
-                  <Mail className="h-4 w-4 shrink-0 text-navy/30" />
+                  <Mail className="h-5 w-5 shrink-0 text-navy/60" />
                   <a
                     href={`mailto:${supplier.email}`}
                     className="text-sm text-brand-600 hover:underline break-all"

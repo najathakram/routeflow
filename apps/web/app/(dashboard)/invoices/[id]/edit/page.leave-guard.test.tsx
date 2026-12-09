@@ -55,7 +55,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({ data: undefined }),
+}));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
@@ -75,14 +78,14 @@ function renderPage() {
 beforeEach(() => jest.clearAllMocks());
 
 describe("invoice edit — leave guard (item 37)", () => {
-  it("a typed PO number + the back link asks first; Keep editing keeps the value", async () => {
+  it("a typed PO number + the Cancel link asks first; Keep editing keeps the value", async () => {
     renderPage();
     const po = screen.getByPlaceholderText("e.g. PO-1234");
     await userEvent.type(po, "PO-77");
 
     const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     act(() => {
-      screen.getByRole("link", { name: /INV-0001/ }).dispatchEvent(click);
+      screen.getByRole("link", { name: "Cancel" }).dispatchEvent(click);
     });
     expect(click.defaultPrevented).toBe(true);
     expect(await screen.findByText("Discard your changes?")).toBeInTheDocument();
@@ -102,12 +105,12 @@ describe("invoice edit — leave guard (item 37)", () => {
     expect(screen.queryByText("Discard your changes?")).toBeNull();
   });
 
-  it("Discard after the back link goes to the invoice through the router", async () => {
+  it("Discard after the Cancel link goes to the invoice through the router", async () => {
     renderPage();
     await userEvent.type(screen.getByPlaceholderText("e.g. PO-1234"), "PO-77");
     act(() => {
       screen
-        .getByRole("link", { name: /INV-0001/ })
+        .getByRole("link", { name: "Cancel" })
         .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
     });
     await userEvent.click(await screen.findByRole("button", { name: "Discard" }));

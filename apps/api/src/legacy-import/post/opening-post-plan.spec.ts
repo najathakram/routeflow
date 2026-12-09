@@ -1,7 +1,9 @@
 import { markerCandidates, openingMarker } from "./opening-marker";
 import { signedCents } from "../opening-balance/open-items-reconcile";
 import {
+  isPostingCustomer,
   planOpeningPost,
+  willPostItems,
   type OpeningPlan,
   type OpeningPlanInput,
   type OpeningPlanRow,
@@ -244,5 +246,47 @@ describe("REG-IF3B PR6 planOpeningPost", () => {
   it("an ERROR item with the totals still equal holds HAS_ERROR_ITEM", () => {
     const plan = planOpeningPost(input([row()], { errorItemCustomerKeys: ["Acme Foods"] }));
     expect(plan.customers[0].hold).toEqual({ code: "HAS_ERROR_ITEM" });
+  });
+});
+
+describe("IF-3c PR 24a planner additions", () => {
+  it("a 0.00 balance is ZERO_AMOUNT: never WILL_POST, so no invoice and no number; a posted marker still wins", () => {
+    const zero = row({ balance: 0 });
+    const posted = row({ balance: 0 });
+    const plan = planOpeningPost(
+      input([zero, posted, row({ balance: 5 })], {
+        posted: new Map([[openingMarker(posted), "POSTED"]]),
+      }),
+    );
+    const c = plan.customers[0];
+    expect(c.items.map((i) => i.state)).toEqual(["ZERO_AMOUNT", "POSTED", "WILL_POST"]);
+    expect(c.hold).toBeNull();
+    expect(plan.totals).toMatchObject({ invoices: 1, netCents: 500 });
+  });
+
+  it("a customer with only 0.00 items does not post (nothing left to write)", () => {
+    const plan = planOpeningPost(input([row({ balance: 0 })]));
+    expect(plan.customers.filter(isPostingCustomer)).toEqual([]);
+  });
+
+  it("a negative balance holds the customer as NEGATIVE_AMOUNT, an issue, not a run stop", () => {
+    const plan = planOpeningPost(
+      input([row({ balance: -5 }), row({ customerId: "c-2", sourceCustomerKey: "Beta" })]),
+    );
+    expect(plan.customers[0].hold).toEqual({ code: "NEGATIVE_AMOUNT", amountCents: -500 });
+    expect(plan.customers.filter(isPostingCustomer).map((c) => c.customerId)).toEqual(["c-2"]);
+  });
+
+  it("every item carries the candidates list, and `isPostingCustomer` is the one predicate for who posts", () => {
+    const plan = planOpeningPost(
+      input([row({}), row({ customerId: null, sourceCustomerKey: "Nobody Ltd" })]),
+    );
+    for (const c of plan.customers) for (const i of c.items) expect(i.markers).toEqual([i.marker]);
+    const matched = plan.customers.find((c) => c.customerId === "c-1")!;
+    expect(isPostingCustomer(matched)).toBe(true);
+    expect(willPostItems(matched)).toHaveLength(1);
+    expect(isPostingCustomer({ ...matched, hold: { code: "NO_CUSTOMER" } })).toBe(false);
+    expect(isPostingCustomer({ ...matched, customerId: null })).toBe(false);
+    expect(plan.totals.invoices).toBe(1); // the unmatched (held) customer's item is not counted
   });
 });

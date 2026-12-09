@@ -1,4 +1,4 @@
-import { defineAdapter, type SourceAdapter } from "./adapter-types";
+import { assertAdapter, defineAdapter, type SourceAdapter } from "./adapter-types";
 import { SALES_LINES_SAMPLE_ADAPTER } from "./sales-lines-sample";
 
 export { defineAdapter };
@@ -22,6 +22,7 @@ export interface AdapterRegistry {
 export function createAdapterRegistry(adapters: readonly SourceAdapter[]): AdapterRegistry {
   const keys = new Set<string>();
   for (const a of adapters) {
+    assertAdapter(a);
     if (keys.has(a.key)) throw new Error(`Duplicate adapter key "${a.key}".`);
     keys.add(a.key);
   }

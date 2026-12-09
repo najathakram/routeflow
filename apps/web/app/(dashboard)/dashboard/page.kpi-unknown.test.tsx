@@ -140,7 +140,8 @@ describe("Dashboard KPIs — unknown is never zero (REG-B1015)", () => {
       const t = tile(label);
       expect(t).toHaveTextContent("—");
       expect(t).not.toHaveTextContent("$0.00");
-      expect(t.querySelector("p:nth-of-type(2)")?.textContent).toBe("—");
+      // W-1497 B2: unknown figures carry sr text ("—" visible, "Not loaded" for assistive tech)
+      expect(t.querySelector("p.tabular-nums")?.textContent).toBe("—Not loaded");
     }
   });
 

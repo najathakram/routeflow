@@ -317,7 +317,9 @@ describe("S19b: Piece off a layered pack, and the SPECIAL judgement of a layered
     const pcs = screen.getByTitle("Total pieces");
     await user.clear(pcs);
     await user.type(pcs, "24");
-    expect(screen.getByText("= $40.00")).toBeInTheDocument();
+    expect(screen.getAllByTestId("line-total-amount").map((e) => e.textContent)).toContain(
+      "$40.00",
+    );
     await user.click(btn(/save as draft/i));
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());
     expect(posted()[0]).toMatchObject({ unitPrice: 40, boxes: 1, pieces: 0 });

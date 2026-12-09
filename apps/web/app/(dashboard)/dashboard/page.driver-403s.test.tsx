@@ -29,7 +29,7 @@ const idle = { data: undefined, isLoading: false, isError: false };
 /** Every options object the dashboard passed to an operator/customer-only read. */
 const reads: {
   hook: string;
-  params?: { fulfillPath?: string };
+  params?: { fulfillPath?: string; limit?: number; page?: number; status?: string };
   options: { enabled?: boolean } | undefined;
 }[] = [];
 /** Served `GET /tenants/me/features` body: undefined = an unset account (today's behaviour). */
@@ -69,8 +69,29 @@ jest.mock("@/lib/api/invoices", () => ({
     return idle;
   },
 }));
-jest.mock("@/lib/api/routes", () => ({ useRouteRuns: () => idle }));
-jest.mock("@/lib/api/drivers", () => ({ useDrivers: () => idle }));
+jest.mock("@/lib/api/routes", () => ({
+  useRouteRuns: (params: { status?: string }, options?: { enabled?: boolean }) => {
+    reads.push({ hook: "useRouteRuns", params, options });
+    return idle;
+  },
+}));
+jest.mock("@/lib/api/drivers", () => ({
+  useDrivers: (params: { limit?: number }, options?: { enabled?: boolean }) => {
+    reads.push({ hook: "useDrivers", params, options });
+    return idle;
+  },
+}));
+// A staff member whose groups are known: every gated tile is allowed, so its own read is on.
+jest.mock("@/lib/api/counter-sale", () => ({
+  useCounterSaleGate: () => ({
+    deniedGroups: [],
+    showButton: false,
+    mayUseTill: true,
+    permsKnown: true,
+    permsFailed: false,
+    capability: undefined,
+  }),
+}));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => idle }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -110,22 +131,44 @@ describe("DashboardPage — #2254 a DRIVER fires no operator-only reads", () => 
   it("an OPERATOR's reads stay enabled and the Recent orders card still renders", () => {
     authUser = { role: "OPERATOR" };
     renderWithProviders(<DashboardPage />);
-    // Unset account: the ONLY disabled reads are the three SHIP-filtered shipping-tile reads.
+    // Unset account: no SHIP-filtered shipping-tile read is made at all.
     // The overdue panel now reads the tenant zone, so the page may render twice: count each read once.
     const once = (rs: typeof reads) => [
       ...new Map(rs.map((r) => [JSON.stringify([r.hook, r.params]), r])).values(),
     ];
     const disabled = once(reads.filter((r) => r.options?.enabled === false));
-    expect(disabled.length).toBe(3);
-    expect(disabled.every(isShipTile)).toBe(true);
-    expect(once(reads.filter(isShipTile)).length).toBe(3);
+    // W-1497 B1: the shipping cards own their reads and mount only for a shipping account, so an unset one sends none.
+    expect(disabled.some(isShipTile)).toBe(false);
+    expect(once(reads.filter(isShipTile)).length).toBe(0);
     expect(screen.getByText("Recent orders")).toBeInTheDocument();
     expect(
       screen.queryByText(/plan doesn't include routes or deliveries/i),
     ).not.toBeInTheDocument();
   });
 
-  it("a shipping account's OPERATOR enables both tile reads; a DRIVER keeps them disabled", async () => {
+  it("an OPERATOR's Recent orders, Route runs and Driver status reads are each enabled (W-1497 B1)", () => {
+    authUser = { role: "OPERATOR" };
+    access = { routes: true, delivery: false };
+    renderWithProviders(<DashboardPage />);
+    const enabledFor = (
+      hook: string,
+      match: (p: NonNullable<(typeof reads)[number]["params"]>) => boolean,
+    ) =>
+      reads
+        .filter((r) => r.hook === hook && r.params && match(r.params))
+        .map((r) => r.options?.enabled);
+    // The key figures also read the SCHEDULED runs, so a disabled widget read shows as a false entry, not as a missing one.
+    const runs = enabledFor("useRouteRuns", (p) => p.status === "SCHEDULED");
+    const drivers = enabledFor("useDrivers", (p) => p.limit === 20);
+    const recent = enabledFor("useOrders", (p) => p.page === 1 && p.limit === 5 && !p.status);
+    expect({
+      recent: recent.length > 0 && recent.every((e) => e !== false),
+      runsEverySent: runs.length >= 2 && runs.every((e) => e !== false),
+      drivers: drivers.length > 0 && drivers.every((e) => e !== false),
+    }).toEqual({ recent: true, runsEverySent: true, drivers: true });
+  });
+
+  it("a shipping account's OPERATOR enables both tile reads; a DRIVER sends none", async () => {
     features = SHIPPING_CAPS;
     authUser = { role: "OPERATOR" };
     renderWithProviders(<DashboardPage />);
@@ -143,8 +186,7 @@ describe("DashboardPage — #2254 a DRIVER fires no operator-only reads", () => 
     reads.length = 0;
     authUser = { role: "DRIVER" };
     renderWithProviders(<DashboardPage />);
-    const tiles = reads.filter(isShipTile);
-    expect(tiles.length).toBe(3);
+    expect(reads.filter(isShipTile).length).toBe(0);
     for (const r of reads) expect(r.options?.enabled).toBe(false);
   });
 });

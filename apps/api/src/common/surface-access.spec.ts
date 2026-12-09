@@ -35,13 +35,23 @@ describe("mayUse closed world (T1-3)", () => {
   });
 });
 
+describe("mayUse SUPER_ADMIN (W-1497 PR2 fix)", () => {
+  it("is served like TENANT_ADMIN (the RolesGuard hierarchy): any registered page, groups never apply", () => {
+    const sa: SurfacePrincipal = { role: "SUPER_ADMIN", deniedGroups: ["FINANCE", "CATALOG"] };
+    expect(page(sa, "/invoices")).toBe(true);
+    expect(page(sa, "/inventory")).toBe(true);
+    expect(page({ role: "SUPER_ADMIN", deniedGroups: undefined }, "/finance/dashboard")).toBe(true);
+    expect(page(sa, "/no-such-page")).toBe(false);
+  });
+});
+
 describe("mayUse page verdicts (T1-9)", () => {
   it("buyers and drivers never read operator rows", () => {
     expect(page({ role: "DRIVER", deniedGroups: [] }, "/routes")).toBe(false);
     expect(page({ role: "CUSTOMER", deniedGroups: [] }, "/orders")).toBe(false);
     expect(page({ role: undefined, deniedGroups: [] }, "/orders")).toBe(false);
     expect(page({ role: null, deniedGroups: [] }, "/orders")).toBe(false);
-    expect(page({ role: "SUPER_ADMIN", deniedGroups: [] }, "/orders")).toBe(false);
+    expect(page({ role: "SUPER_ADMIN", deniedGroups: [] }, "/orders")).toBe(true); // W-1497 PR2: served like TENANT_ADMIN
   });
 
   it("TENANT_ADMIN opens an analytics page whose plan flag is on, whatever is denied", () => {

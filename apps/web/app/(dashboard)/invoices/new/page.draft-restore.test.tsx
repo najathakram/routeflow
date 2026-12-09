@@ -4,6 +4,9 @@ import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/
 import NewInvoicePage from "./page";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 import { clearImpersonation, setImpersonation } from "@/lib/impersonation";
+import { computeInvoiceTotals } from "@routeflow/pricing";
+import { fmt } from "@/lib/formatting";
+import { newDocumentDiscountBase } from "@/lib/discount-tax-base";
 
 /**
  * ROW 447 — the in-progress new invoice survives a refresh. The draft lives in localStorage under a tenant + user
@@ -186,6 +189,64 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     await user.click(await screen.findByRole("button", { name: "Restore" }));
     expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
     expect(footerTotal()).toBe("$30.00");
+  });
+
+  it("C-7: a new-sale draft saved with a line discount previews without it (a sale line has none)", async () => {
+    seed({
+      basis: "newSale",
+      lines: [
+        {
+          productId: "p-1",
+          description: "Widget",
+          qty: 3,
+          unitPrice: 10,
+          discount: 5,
+          taxable: false,
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
+    expect(footerTotal()).toBe("$30.00");
+  });
+
+  it("W-1755 R-2313: a restored fractional Adjustment is previewed at the rounded value the invoice POST sends", async () => {
+    // The Adjustment box keeps 2 decimals, but a stored draft can carry more. -0.005 posts as discount 0.01; the
+    // footer must price that same 0.01 (total 32.39), not the raw 0.005 (32.40).
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === "/settings" ? { taxRate: 8 } : {} }),
+    );
+    seed({
+      adjustment: -0.005,
+      lines: [
+        {
+          productId: "p-1",
+          description: "Widget",
+          qty: 3,
+          unitPrice: 10,
+          discount: 0,
+          taxable: true,
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await screen.findByDisplayValue("Widget");
+    await waitFor(() => expect(footerTotal()).toBe("$32.39"));
+    await user.click(screen.getByRole("button", { name: /save as draft/i }));
+    await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());
+    const body = createInvoiceMutate.mock.calls[0][0] as Record<string, unknown>;
+    expect(body.discount).toBe(0.01);
+    const posted = computeInvoiceTotals([{ unitPrice: 10, qty: 3, discount: 0, taxable: true }], {
+      discount: 0.01,
+      shipping: 0,
+      taxRate: 0.08,
+      discountBase: newDocumentDiscountBase(),
+    });
+    expect(footerTotal()).toBe(fmt(posted.total));
   });
 
   it("Discard clears the storage and removes the banner", async () => {

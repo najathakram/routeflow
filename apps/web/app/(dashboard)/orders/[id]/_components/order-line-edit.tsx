@@ -46,6 +46,7 @@ import {
   computeLineSubtotal,
   type CustomerLayerUnit,
   isStickyUpsell,
+  packsConflict,
   needsOverrideReason,
   normalizeBoxesPieces,
 } from "@routeflow/pricing";
@@ -60,6 +61,7 @@ import { resolveProductByCode } from "@/lib/barcode-resolve";
 import * as scan from "../scan-level-line";
 import { storedPackBasis } from "../stored-pack-basis";
 import { lineDisplayPack, lineOwnPack } from "@/lib/line-own-pack";
+import { packOf } from "@/lib/remembered-at-pack";
 import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
 import { priceFieldUnitWord } from "@/lib/product-unit-label";
 import { derivedUnitPatch } from "@/lib/edit-line-derived-unit";
@@ -243,12 +245,18 @@ function substituteDtoUpdate(it: EditItemState): ItemUpdate {
  * memory must never outrank a tier price. Mirrors mobile's `addPickedToDraft`.
  */
 export function addedLineStartPrice(
-  hist: { lastPrice: number; stickyPrice?: number | null } | null | undefined,
+  hist:
+    | { lastPrice: number; stickyPrice?: number | null; lastUnitsPerBox?: number | null }
+    | null
+    | undefined,
   base: number,
   list: number,
   contractedTier: boolean,
+  /** W-1871: the product's pack (`packOf`); a price sold at another KNOWN pack never starts a line. */
+  productUnitsPerBox?: number | null,
 ): number {
-  if (contractedTier || hist == null) return base;
+  if (contractedTier || hist == null || packsConflict(hist.lastUnitsPerBox, productUnitsPerBox))
+    return base;
   return hist.lastPrice < base || isStickyUpsell(hist.stickyPrice, list) ? hist.lastPrice : base;
 }
 
@@ -926,6 +934,7 @@ export function EditableLineItems({
         base,
         Number(p.pricePerUnit ?? 0),
         isSpecialTierFor(p),
+        packOf(p.unitsPerBox),
       );
       const newId = `new-${Date.now()}-${Math.random()}`;
       onAdd(

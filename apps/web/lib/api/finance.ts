@@ -1,4 +1,4 @@
-import type { ToCollectState } from "@routeflow/types";
+import type { ArAgingColumnWire, ArAgingCustomerRowWire, ToCollectState } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
@@ -10,11 +10,33 @@ export type { ExpenseCategory } from "@routeflow/types";
 export interface FinanceDashboard {
   arAging: {
     total: number;
+    /** The server's overdue total (every non-current bucket); the web never sums buckets itself. */
+    overdue: number;
+    /** The server's "more than 30 days late" total. */
+    over30: number;
     current: number;
-    days1_15: number;
-    days16_30: number;
-    days31_45: number;
-    days45plus: number;
+    days1_30: number;
+    days31_60: number;
+    days61_90: number;
+    days90plus: number;
+    /** Delivered orders not invoiced yet: its own line, not part of `total`. */
+    deliveredNotInvoiced: number;
+    topOwers: Array<{
+      customerId: string;
+      customerName: string;
+      owed: number;
+      overdue: number;
+      deliveredNotInvoiced: number;
+    }>;
+    oldestOverdue: Array<{
+      invoiceId: string;
+      invoiceNumber: string;
+      customerId: string;
+      customerName: string;
+      balance: number;
+      dueDate: string | null;
+      daysPastDue: number;
+    }>;
   };
   monthlySales: {
     data: Array<{ month: string; sales: number; receipts: number; expenses: number }>;
@@ -104,9 +126,12 @@ export interface CustomerBalance {
 
 // ─── Finance Dashboard ────────────────────────────────────────────────────────
 
+/** The cache key of the finance dashboard read, shared with callers that reset it. */
+export const FINANCE_DASHBOARD_KEY = ["finance-dashboard"] as const;
+
 export function useFinanceDashboard(options?: { refetchInterval?: number; enabled?: boolean }) {
   return useQuery<FinanceDashboard>({
-    queryKey: ["finance-dashboard"],
+    queryKey: FINANCE_DASHBOARD_KEY,
     queryFn: () => apiClient.get("/bookkeeping/finance-dashboard").then((r) => r.data),
     staleTime: 60_000,
     ...options,
@@ -134,6 +159,14 @@ export function useArAgingInvoices(intervalDays?: number) {
     };
     /** #1529: overdue deposits, never a totals key (the buckets already hold those balances). */
     depositOverdue?: { count: number; outstanding: number };
+    /** W-1503 R2w: the Summary's per-customer rows from the one reader (absent from an older server). */
+    customerRows?: ArAgingCustomerRowWire[];
+    /** W-1503 R2w: the Summary's columns, built by the server (absent from an older server). */
+    columns?: ArAgingColumnWire[];
+    intervalDays?: number;
+    /** SA-1164: delivered, unsent drafts: their own line, never in a bucket or the total. */
+    deliveredNotInvoiced?: number;
+    deliveredInvoices?: unknown[];
     /** SA-1026 A-G11: per customer, how many invoices read To collect and their summed balance (absent from an older server). */
     toCollectByCustomer?: {
       customerId: string;
@@ -177,7 +210,11 @@ export function useSalesByItem(from?: string, to?: string) {
 // ─── Customer Balance ─────────────────────────────────────────────────────────
 
 export function useCustomerBalanceSummary() {
-  return useQuery<{ data: CustomerBalance[] }>({
+  return useQuery<{
+    data: CustomerBalance[];
+    /** W-1503 R2w: the footer, summed by the server (absent from an older server). */
+    totals?: { balance: number; overdue: number };
+  }>({
     queryKey: ["reports", "customer-balance"],
     queryFn: () => apiClient.get("/bookkeeping/reports/customer-balance").then((r) => r.data),
   });
@@ -485,7 +522,11 @@ export function useSalesByDriver(from?: string, to?: string) {
 }
 
 export function useArAgingDetails(from?: string, to?: string, customerId?: string) {
-  return useQuery({
+  return useQuery<{
+    data: any[];
+    /** W-1503 R2w: the footer, summed by the server (absent from an older server). */
+    totals?: { amount: number; balance: number };
+  }>({
     queryKey: ["reports", "ar-aging-details", from, to, customerId],
     queryFn: () =>
       apiClient

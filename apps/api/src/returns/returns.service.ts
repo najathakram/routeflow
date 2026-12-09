@@ -527,6 +527,7 @@ export class ReturnsService {
         where: { id: dto.orderId },
         select: {
           status: true,
+          customerId: true, // W-1854: a customer move writes Order.customerId under this lock
           lineItems: { select: RETURN_CREATE_LINE_SELECT },
           // B1531b C1: what the invoices charge a product with no live line, read under the lock like the lines
           invoices: { select: { status: true, items: { select: CHARGE_ITEM_SELECT } } },
@@ -534,6 +535,14 @@ export class ReturnsService {
       });
       if (!lockedStatus || !isReturnable(lockedStatus.status, userRole))
         throw new BadRequestException("Returns can only be submitted for delivered orders");
+      // W-1854: the customer was read (and its returns lock taken) BEFORE the Order lock. A move that committed in between
+      // left this return on the old customer's books; refuse it, nothing written.
+      if (lockedStatus.customerId !== order.customerId)
+        throw new ConflictException({
+          code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED,
+          message:
+            "This order was moved to another customer while you were returning it. Reload and try again.",
+        });
       if (lockedStatus.lineItems) order.lineItems = lockedStatus.lineItems;
 
       // B4/m-6: prior-returned pieces per product, shared with the (PR-1c/1d) INLINE

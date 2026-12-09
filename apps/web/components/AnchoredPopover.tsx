@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { dialogPortalHost } from "@/lib/dialog-portal-host";
 
 /**
  * A lightweight, NON-modal popover anchored under an element — the hand-rolled pattern of
@@ -21,6 +22,7 @@ export function AnchoredPopover({
   label,
   width = 360,
   onKeyDown,
+  leaving,
   children,
 }: {
   anchor: HTMLElement;
@@ -31,13 +33,12 @@ export function AnchoredPopover({
   width?: number;
   /** Extra key handling inside the panel (arrows / Enter); Escape is handled here. */
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  /** W-1870 PR-10: the owner is fading it out (accelerate, 150 ms) before it unmounts. */
+  leaving?: boolean;
   children: React.ReactNode;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
-  const host = React.useMemo(
-    () => anchor.closest<HTMLElement>('[role="dialog"]') ?? document.body,
-    [anchor],
-  );
+  const host = React.useMemo(() => dialogPortalHost(anchor), [anchor]);
   const [pos, setPos] = React.useState<{ top: number; left: number } | null>(null);
 
   // Anchor under the element; flip ABOVE when there is no room below (and more room above), and
@@ -99,6 +100,7 @@ export function AnchoredPopover({
       ref={ref}
       role="dialog"
       data-anchored-popover=""
+      data-leaving={leaving ? "" : undefined}
       aria-label={label}
       tabIndex={-1}
       onKeyDown={(e) => {
@@ -123,7 +125,7 @@ export function AnchoredPopover({
       {/* Quick fade-in; skipped for reduced motion. (Local style: app/globals.css is byte-pinned.) */}
       <style>
         {
-          "@media (prefers-reduced-motion: no-preference){.ph-pop{animation:ph-fade 120ms ease-out}}@keyframes ph-fade{from{opacity:0}to{opacity:1}}"
+          "@media (prefers-reduced-motion: no-preference){.ph-pop{animation:ph-fade 120ms ease-out}.ph-pop[data-leaving]{animation:ph-out 150ms ease-in forwards}}@keyframes ph-fade{from{opacity:0}to{opacity:1}}@keyframes ph-out{from{opacity:1}to{opacity:0}}"
         }
       </style>
       {children}

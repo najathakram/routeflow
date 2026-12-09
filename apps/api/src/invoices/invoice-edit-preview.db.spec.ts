@@ -8,6 +8,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { describeDb } from "../common/testing/db-spec";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   issuedEditDbHarness,
   type IssuedEditDbContext,
@@ -195,6 +196,58 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
     const s = await paidInvoice("cut");
     const p = await preview(s, { items: screen(s, { qty: 8 }) });
     expect(p).toMatchObject({ route: "credit_note", totalAfter: 80, paid: 100, excess: 20 });
+  });
+
+  describe("W-1884: the excess nets the memos already made from this invoice", () => {
+    let cnSeq = 0;
+    const memo = (s: S, amount: number, o: { status?: "ISSUED" | "APPLIED" | "VOID" } = {}) =>
+      prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          invoiceId: s.inv.id,
+          creditNoteNumber: `CN-W1884-${RUN_SUFFIX}-${++cnSeq}`,
+          amount,
+          status: o.status ?? "ISSUED",
+        },
+      });
+
+    it("W-1884: a second cut after an unapplied memo offers only the remainder", async () => {
+      const s = await paidInvoice("w1884-remainder");
+      await memo(s, 20);
+      const p = await preview(s, { items: screen(s, { qty: 7 }) });
+      expect(p).toMatchObject({
+        route: "credit_note",
+        totalAfter: 70,
+        paid: 100,
+        excess: 10,
+        creditedBefore: 20,
+      });
+    });
+
+    it("W-1884: a memo applied to its own invoice nets out", async () => {
+      const s = await paidInvoice("w1884-self-applied", { status: "PARTIAL", paid: 60 });
+      const cn = await memo(s, 10, { status: "APPLIED" });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: s.inv.id,
+          amount: 10,
+          method: "CREDIT_NOTE",
+          status: "PAID",
+          creditNoteId: cn.id,
+          tenantId: s.tenantId,
+        },
+      });
+      const p = await preview(s, { items: screen(s, { qty: 5 }) });
+      expect(p).toMatchObject({ totalAfter: 50, excess: 0, creditedBefore: 10 });
+    });
+
+    it("W-1884: a void memo does not net", async () => {
+      const s = await paidInvoice("w1884-void");
+      await memo(s, 20, { status: "VOID" });
+      const p = await preview(s, { items: screen(s, { qty: 8 }) });
+      expect(p).toMatchObject({ route: "credit_note", excess: 20, creditedBefore: 0 });
+    });
   });
 
   it("W-1722: a cut below the paid amount lists the line cut: its own line id and the quantity removed", async () => {
@@ -403,6 +456,149 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       await setPolicy(s, "admins-and-finance");
       const p = await previewAs(s, await operator(s));
       expect(p).toMatchObject({ route: "in_place", totalBefore: 100, totalAfter: 120 });
+    });
+  });
+
+  // W-1850 F4: the PATCH body's `customerId` is never written, so a dry run of it must refuse it as the save does.
+  it("edit-preview with a different customerId is refused (W-1850 F4)", async () => {
+    const s = await seed("custmove", { status: "DRAFT", lines: [TEN] });
+    const u = await prisma.user.create({
+      data: {
+        email: `other-${s.tenantId}@example.invalid`,
+        username: `other-${s.tenantId}`,
+        role: "CUSTOMER",
+        tenantId: s.tenantId,
+      },
+    });
+    const other = await prisma.customer.create({
+      data: {
+        userId: u.id,
+        businessName: "acme other",
+        contactName: "other",
+        tenantId: s.tenantId,
+      },
+    });
+    await expect(preview(s, { items: screen(s), customerId: other.id })).rejects.toMatchObject({
+      status: 400,
+      response: { code: "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT" },
+    });
+    // the echo of the stored customer is a no-op, not a refusal
+    await expect(preview(s, { items: screen(s), customerId: s.customerId })).resolves.toMatchObject(
+      {
+        route: "in_place",
+      },
+    );
+  });
+
+  // W-1757: the preview's `wouldRefuse` is the save's own refusal, from the same judge (`issuedEditVerdict`).
+  describe("W-1757: wouldRefuse equals the PATCH 409 reason on the same body", () => {
+    /** The save's refusal as the page reads it: its reason, or its code when it carries none. */
+    const saveReason = async (s: S, dto: Record<string, unknown>) => {
+      const e: any = await save(s, dto).then(
+        () => null,
+        (x: any) => x,
+      );
+      expect(e).not.toBeNull(); // control: the save refuses this body
+      const r = e.getResponse();
+      return { reason: r.reason ?? r.code, body: r };
+    };
+    const money = (s: S) => ({ items: screen(s, { qty: 13 }) });
+
+    it("a real date change: ISSUE_DATE on both", async () => {
+      const s = await seed("pw-date", { lines: [TEN] });
+      const dto = { issueDate: "2031-01-02", items: screen(s) };
+      const p = await preview(s, dto);
+      const saved = await saveReason(s, dto);
+      expect({ wouldRefuse: p.wouldRefuse, refusal: p.refusal }).toEqual({
+        wouldRefuse: saved.reason,
+        refusal: { reason: "ISSUE_DATE" },
+      });
+    });
+
+    it("a deposit change: DEPOSIT on both", async () => {
+      const s = await seed("pw-deposit", { lines: [TEN] });
+      const dto = { depositPercent: 50, items: screen(s) };
+      const p = await preview(s, dto);
+      expect(p.wouldRefuse).toBe((await saveReason(s, dto)).reason);
+      expect(p.wouldRefuse).toBe("DEPOSIT");
+    });
+
+    it("a total of zero: ZERO_TOTAL on both", async () => {
+      const s = await seed("pw-zero", { lines: [TEN] });
+      const dto = { items: screen(s, { unitPrice: 0 }) };
+      const p = await preview(s, dto);
+      expect(p.wouldRefuse).toBe((await saveReason(s, dto)).reason);
+      expect(p.wouldRefuse).toBe("ZERO_TOTAL");
+    });
+
+    it("a line a credit note covers: CREDIT on both", async () => {
+      const s = await seed("pw-credit", { lines: [TEN] });
+      await prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          invoiceId: s.inv.id,
+          creditNoteNumber: `CN-IF2P-${RUN_SUFFIX}`,
+          amount: 5,
+        },
+      });
+      const dto = money(s);
+      const p = await preview(s, dto);
+      expect(p.wouldRefuse).toBe((await saveReason(s, dto)).reason);
+      expect(p.wouldRefuse).toBe("CREDIT");
+    });
+
+    it("a raise past the credit limit: the save's credit code, with its limit and exposure", async () => {
+      const s = await seed("pw-limit", { lines: [TEN] });
+      await prisma.customer.update({ where: { id: s.customerId }, data: { creditLimit: 110 } });
+      const dto = money(s);
+      const p = await preview(s, dto);
+      const saved = await saveReason(s, dto);
+      expect(saved.reason).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+      expect(p.wouldRefuse).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+      expect(p.refusal).toEqual({
+        reason: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
+        limit: saved.body.limit,
+        exposure: saved.body.exposure,
+      });
+    });
+
+    it("F1: a total-not-from-lines answer is a consent ask, wouldRefuse null, while the PATCH 409 carries storedTotal", async () => {
+      const s = await seed("pw-consent", { lines: [TEN], header: { taxAmount: 0, total: 108.25 } });
+      const dto = money(s);
+      const p = await preview(s, dto);
+      expect(p.wouldRefuse).toBeNull();
+      expect(p.refusal).toBeNull();
+      const saved = await saveReason(s, dto);
+      expect(saved.reason).toBe("TOTAL_NOT_FROM_LINES");
+      expect(saved.body.storedTotal).toBe(108.25);
+    });
+
+    it("filed month: the route is the dated note and wouldRefuse is null; the save's own guard is FILED_PERIOD_LOCKED", async () => {
+      const s = await paidInvoice("pw-filed");
+      await fileMonth(s);
+      const dto = money(s);
+      const p = await preview(s, dto);
+      expect(p).toMatchObject({ route: "dated_note", wouldRefuse: null });
+      expect((await saveReason(s, dto)).reason).toBe("FILED_PERIOD_LOCKED");
+    });
+
+    it("a legacy non-stamp issue date with the same day sent: null on both", async () => {
+      const s = await seed("pw-legacy", { lines: [TEN] });
+      await prisma.invoice.update({
+        where: { id: s.inv.id },
+        data: { issueDate: new Date("2026-12-06T14:32:10.000Z") },
+      });
+      const dto = { issueDate: "2026-12-06", items: screen(s, { taxRate: 0.035 }) };
+      const p = await preview(s, dto);
+      expect(p.wouldRefuse).toBeNull();
+      await expect(save(s, dto)).resolves.toBeDefined();
+    });
+
+    it("a plain passing edit: wouldRefuse null and refusal null", async () => {
+      const s = await seed("pw-pass", { lines: [TEN] });
+      const p = await preview(s, money(s));
+      expect({ w: p.wouldRefuse, r: p.refusal }).toEqual({ w: null, r: null });
     });
   });
 });

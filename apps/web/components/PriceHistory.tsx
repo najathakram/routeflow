@@ -14,6 +14,7 @@ import {
   type PriceSummaryEntry,
 } from "@/lib/api/price-history";
 import { fmt } from "@/lib/formatting";
+import { useIsoDayLabel } from "@/lib/day-label";
 import { countNoun } from "@/lib/plural";
 import { PriceHistoryChart } from "@/components/price-history/PriceHistoryChart";
 import {
@@ -61,19 +62,27 @@ export function canUseHistoryPrice(
   return packHint == null || rowPack === packHint;
 }
 
+/**
+ * The unit and pack a line asks history for. A boxed line's price is the CASE price, so its hint is "case"
+ * at its pack; a level line names its own unit; no unit and no pack gives null hints (a one-unit history only).
+ */
+export function lineHistoryHints(line: {
+  unitLabel?: string | null;
+  unitsPerBox?: number | null;
+  unit?: string | null;
+}): { unitHint: string | null; packHint: number | null } {
+  return {
+    unitHint:
+      line.unitLabel ?? (line.unitsPerBox && line.unitsPerBox > 1 ? "case" : (line.unit ?? null)),
+    packHint: line.unitsPerBox ?? null,
+  };
+}
+
 const PRICE_TYPE_TAG: Record<string, string> = {
   SPECIAL: "Special",
   DISCOUNTED: "Discount",
   MANUAL: "Override",
 };
-
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
-  });
-}
 
 function Skeleton() {
   return (
@@ -170,6 +179,7 @@ function PanelBody({
   /** The panel's key handler, handed up so the popover SHELL (where focus really lands) can call it: a key pressed on a parent never reaches a child's handler. */
   keyRef: React.MutableRefObject<((e: React.KeyboardEvent) => void) | null>;
 }) {
+  const fmtDate = useIsoDayLabel();
   const [showCost, setShowCost] = React.useState(false);
   // -1 = nothing chosen. A scanner's keyboard ends in Enter and cannot press arrows, so Enter alone must never commit a row.
   const [active, setActive] = React.useState(-1);
@@ -535,6 +545,8 @@ function Panel({
   onClose,
   onUsePrice,
   excludeOrderId,
+  excludeInvoiceId,
+  leaving,
 }: {
   customerId: string;
   customerName?: string | null;
@@ -546,6 +558,9 @@ function Panel({
   onClose: (reason: CloseReason) => void;
   onUsePrice: (price: number) => void;
   excludeOrderId?: string | null;
+  excludeInvoiceId?: string | null;
+  /** W-1870 PR-10: fading out before it unmounts. */
+  leaving?: boolean;
 }) {
   const [compare, setCompare] = React.useState(false);
   // SA-1067 P4: AnchoredPopover focuses its own shell once placed, so Down and Enter arrive there, not on the panel body.
@@ -554,9 +569,25 @@ function Panel({
   // history is always shown; `?compare=all` is a separate query that only adds the aggregate (and its
   // average line, which the chart always draws). Both leave the order being edited out of the history
   // (hunt2 F6).
-  const q = usePriceHistory(customerId, productId, true, 25, excludeOrderId);
+  const q = usePriceHistory(
+    customerId,
+    productId,
+    true,
+    25,
+    excludeOrderId,
+    false,
+    excludeInvoiceId,
+  );
   // The compare query also carries this customer's rows up to the API's cap (100) for the chart's own line (W-1058 H-2.7).
-  const cmp = usePriceHistory(customerId, productId, true, 100, excludeOrderId, true);
+  const cmp = usePriceHistory(
+    customerId,
+    productId,
+    true,
+    100,
+    excludeOrderId,
+    true,
+    excludeInvoiceId,
+  );
   const shown = q.data
     ? { ...q.data, aggregate: cmp.data?.aggregate ?? null, comparison: cmp.data?.comparison }
     : undefined;
@@ -570,6 +601,7 @@ function Panel({
       anchor={anchor}
       onClose={(r) => onClose(r ?? "escape")}
       label="Price history"
+      leaving={leaving}
       width={520}
       onKeyDown={(e) => keyRef.current?.(e)}
     >
@@ -633,16 +665,27 @@ export function PriceHistoryButton({
   packHint,
   onUsePrice,
   focusSelector,
+  scopeSelector,
   className,
   excludeOrderId,
+  excludeInvoiceId,
   label,
+  ariaLabel,
+  title,
+  labelClassName,
 }: {
   customerId?: string | null;
   customerName?: string | null;
   productId?: string | null;
   productName: string;
   /** A visible word beside the clock (SA-1066 F07). Part of the same button; the accessible name stays "Price history". */
-  label?: string;
+  label?: React.ReactNode;
+  /** W-1870 PR-9: a name that contains the visible label (WCAG 2.5.3); default "Price history". */
+  ariaLabel?: string;
+  /** W-1870 PR-10: the hover/long-press text when the label ellipsizes; default "Price history (Alt+H)". */
+  title?: string;
+  /** W-1870 PR-9: the label's own classes (default: the 11px quiet label). */
+  labelClassName?: string;
   /** The unit being entered (case / piece / ...), so history and "Use" never cross units. */
   unitHint?: string | null;
   /** The line's pack size (units per box), so a price from a different pack is never offered. */
@@ -650,36 +693,59 @@ export function PriceHistoryButton({
   onUsePrice: (price: number) => void;
   /** The price input to refocus on close (searched within the row / container); defaults to the first input beside the button. */
   focusSelector?: string;
+  /** W-1870: the container Alt+H listens on and the refocus searches, when it is not the button's own parent (the Rate cell). */
+  scopeSelector?: string;
   className?: string;
   /** The order being edited (order-edit screen): its own price is not history (hunt2 F6). */
   excludeOrderId?: string | null;
+  /** W-1870: the invoice being edited; the server leaves out that invoice and its order. */
+  excludeInvoiceId?: string | null;
 }) {
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = React.useState(false);
+  const [leaving, setLeaving] = React.useState(false);
   const ready = !!customerId && !!productId;
   const slot = useAutoFetchSlot(customerId, productId);
-  usePrefetchPriceHistory(customerId, productId, 25, slot, excludeOrderId);
+  usePrefetchPriceHistory(customerId, productId, 25, slot, excludeOrderId, excludeInvoiceId);
 
   // Alt+H from the price field (or anywhere on the line) opens the panel.
   React.useEffect(() => {
     if (!anchor || !ready) return;
     const scope =
-      (focusSelector ? anchor.closest("li") : anchor.parentElement) ?? anchor.parentElement;
+      (scopeSelector
+        ? anchor.closest(scopeSelector)
+        : focusSelector
+          ? anchor.closest("li")
+          : anchor.parentElement) ?? anchor.parentElement;
     if (!scope) return;
     const onKey = (e: Event) => {
       const k = e as KeyboardEvent;
-      if (k.altKey && !k.ctrlKey && !k.metaKey && k.key.toLowerCase() === "h") {
+      if (
+        k.altKey &&
+        !k.ctrlKey &&
+        !k.metaKey &&
+        (k.code === "KeyH" || k.key.toLowerCase() === "h")
+      ) {
         k.preventDefault();
         setOpen(true);
       }
     };
     scope.addEventListener("keydown", onKey);
     return () => scope.removeEventListener("keydown", onKey);
-  }, [anchor, ready, focusSelector]);
+  }, [anchor, ready, focusSelector, scopeSelector]);
 
   const close = React.useCallback(
     (reason: CloseReason) => {
-      setOpen(false);
+      if (leaving) return;
+      // The house exit: accelerate, 150 ms; with reduced motion (or no matchMedia) it unmounts at once.
+      const calm = window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches === true;
+      if (calm) {
+        setLeaving(true);
+        setTimeout(() => {
+          setOpen(false);
+          setLeaving(false);
+        }, 150);
+      } else setOpen(false);
       // An outside click leaves focus wherever the user put it (APG): never refocus the trigger.
       if (reason === "outside") return;
       // Deferred a tick: "Use this price" has just changed the line's price, and the price input keeps
@@ -687,12 +753,16 @@ export function PriceHistoryButton({
       setTimeout(() => {
         // Only "Use this price" moves on to the price field; Esc returns to the trigger.
         if (reason !== "use") return anchor?.focus();
-        const scope = focusSelector ? anchor?.closest("li") : anchor?.parentElement;
+        const scope = scopeSelector
+          ? anchor?.closest(scopeSelector)
+          : focusSelector
+            ? anchor?.closest("li")
+            : anchor?.parentElement;
         const input = scope?.querySelector<HTMLElement>(focusSelector ?? "input");
         (input ?? anchor)?.focus();
       }, 0);
     },
-    [anchor, focusSelector],
+    [anchor, focusSelector, scopeSelector, leaving],
   );
 
   return (
@@ -701,10 +771,11 @@ export function PriceHistoryButton({
         ref={setAnchor}
         type="button"
         disabled={!ready}
-        aria-label="Price history"
+        aria-label={ariaLabel ?? "Price history"}
         aria-haspopup="dialog"
+        aria-keyshortcuts="Alt+H"
         aria-expanded={open}
-        title={ready ? "Price history (Alt+H)" : "Choose a customer and a product first"}
+        title={ready ? (title ?? "Price history (Alt+H)") : "Choose a customer and a product first"}
         onClick={() => setOpen((v) => !v)}
         // The host form (order builder) swallows every Enter; handle Enter/Space here and stop them so
         // the trigger opens by keyboard. Space's click fires on keyup in some browsers: swallow that too.
@@ -724,7 +795,9 @@ export function PriceHistoryButton({
         )}
       >
         <History className="h-3.5 w-3.5" aria-hidden />
-        {label && <span className="text-[11px] font-medium text-navy/70">{label}</span>}
+        {label && (
+          <span className={labelClassName ?? "text-[11px] font-medium text-navy/70"}>{label}</span>
+        )}
       </button>
       {open && ready && anchor && (
         <Panel
@@ -736,11 +809,43 @@ export function PriceHistoryButton({
           packHint={packHint}
           anchor={anchor}
           onClose={close}
+          leaving={leaving}
           onUsePrice={onUsePrice}
           excludeOrderId={excludeOrderId}
+          excludeInvoiceId={excludeInvoiceId}
         />
       )}
     </>
+  );
+}
+
+/**
+ * The summary rows a line may offer, newest first (the chips' and the one-chip label's shared rule). Each row carries its OWN
+ * sale pack, so `canUseHistoryPrice` judges a chip exactly as it judges the same sale in the popover; never borrow the entry's pack.
+ */
+export function usableChipRows(
+  entry: PriceSummaryEntry | null | undefined,
+  unitHint: string | null | undefined,
+  packHint: number | null | undefined,
+  fmtDate: (d: string) => string,
+) {
+  const all = entry?.last3 ?? [];
+  const unitCount = new Set(all.map((r) => normUnit(r.unitLabel))).size;
+  return (
+    all
+      .filter((r) => canUseHistoryPrice(r, unitHint, packHint, unitCount))
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      // W-1870: two sales at one price, unit and pack on one day are one chip (the newest stays)
+      .filter(
+        (r, i, list) =>
+          list.findIndex(
+            (o) =>
+              o.unitPrice === r.unitPrice &&
+              normUnit(o.unitLabel) === normUnit(r.unitLabel) &&
+              o.salePack === r.salePack &&
+              fmtDate(o.date) === fmtDate(r.date),
+          ) === i,
+      )
   );
 }
 
@@ -755,33 +860,47 @@ export function PriceChips({
   unitHint,
   packHint,
   onUsePrice,
+  showUnit,
+  labelNewest,
 }: {
   entry?: PriceSummaryEntry | null;
   unitHint?: string | null;
   packHint?: number | null;
   onUsePrice: (price: number) => void;
+  /** Name each chip's unit ("$18.75 / case · Sep 26"); off on the order screen, which words it elsewhere. */
+  showUnit?: boolean;
+  /** W-1870 V5: the newest chip says what it is ("Last: $18.75 / case · Sep 26"). Off elsewhere. */
+  labelNewest?: boolean;
 }) {
+  const fmtDate = useIsoDayLabel();
   // Each row carries its OWN sale pack (`salePack`: 1 piece, > 1 pack, null unknown), so `canUseHistoryPrice`
   // judges a chip exactly as it judges the same sale in the popover. Never borrow the entry's pack:
   // the server groups by label and pack, and two pack sizes can share a label ("Box").
-  const all = entry?.last3 ?? [];
-  const unitCount = new Set(all.map((r) => normUnit(r.unitLabel))).size;
-  const rows = all
-    .filter((r) => canUseHistoryPrice(r, unitHint, packHint, unitCount))
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    .slice(0, 3);
+  const rows = usableChipRows(entry, unitHint, packHint, fmtDate).slice(0, 3);
   if (rows.length === 0) return null;
   return (
-    <span className="flex flex-wrap items-center gap-1" aria-label="Recent prices">
+    <span
+      className={cn("flex flex-wrap items-center gap-1", labelNewest && "min-w-0 max-w-full")}
+      aria-label="Recent prices"
+    >
       {rows.map((r, i) => (
         <button
           key={`${r.date}-${i}`}
           type="button"
-          aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}`}
+          aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}${showUnit ? ` (${r.unitLabel.toLowerCase()})` : ""}`}
           onClick={() => onUsePrice(r.unitPrice)}
-          className="min-h-11 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0"
+          // W-1870 F09: on the invoice lines the chips are click/tap shortcuts; the History popover (Alt+H) lists the same prices for keys
+          tabIndex={labelNewest ? -1 : undefined}
+          className={cn(
+            "min-h-11 bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0",
+            // W-1870: a chip in a narrow price cell wraps inside the cell (the date stays whole), never into the next column
+            labelNewest ? "max-w-full rounded-xl text-left" : "rounded-full",
+          )}
         >
-          {fmt(r.unitPrice)} · {fmtDate(r.date)}
+          {labelNewest && i === 0 && "Last: "}
+          {fmt(r.unitPrice)}
+          {showUnit && ` / ${r.unitLabel.toLowerCase()}`}{" "}
+          <span className={labelNewest ? "whitespace-nowrap" : undefined}>· {fmtDate(r.date)}</span>
         </button>
       ))}
     </span>

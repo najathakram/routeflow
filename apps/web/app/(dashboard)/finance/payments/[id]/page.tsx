@@ -25,6 +25,7 @@ import {
   type ReceiptTender,
 } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 
 const BANK_DATE_HELP =
   "When the funds actually landed in your account — e.g. a post-dated check's clearing date. Leave blank if unknown.";
@@ -463,6 +464,9 @@ export default function PaymentDetailPage() {
               )}
             </Card>
           )}
+
+          {/* W-1504 PR1: this payment's History (edit, void, bounce). A 403 (no FINANCE group) renders nothing. */}
+          <AuditHistoryPanel entityType="payment" entityId={payment.id} />
 
           {status !== "VOID" && (
             <Card className="border border-danger-bg">

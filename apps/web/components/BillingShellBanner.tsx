@@ -169,6 +169,8 @@ export function BillingShellBanner({
           role={role}
           view={view}
           dismiss={state.dismiss}
+          // the Billing page's own card keeps the one Pay button (W-1812)
+          payAction={onBillingPage ? null : state.cardPay}
           hideBillingLink={onBillingPage}
         />
       );

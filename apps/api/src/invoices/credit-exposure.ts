@@ -1,5 +1,6 @@
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { roundMoney, splitConfirmed } from "@routeflow/pricing";
+import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { CREDIT_EXPOSURE_EXCLUDED, CREDIT_NOT_APPLICABLE } from "./invoice-status-sets";
 
 /**
@@ -377,6 +378,8 @@ export async function loadCreditExposure(
   const invoices = (await db.invoice.findMany({
     where: {
       customerId,
+      // IF-3c D6: opening-balance invoices (marked) are outside the credit limit by default; the ONE opening predicate.
+      ...EXCLUDE_OPENING_INVOICES,
       OR: [
         { status: { notIn: CREDIT_NOT_APPLICABLE } },
         // B577: a PAID invoice has no balance but still covers its OPEN order's value. Open orders

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { FRAME_BORDER } from "../../ProductPricesGrid";
 import { StaleRevisionNotice } from "../confirm/StaleRevisionNotice";
 import { UNITS_V2_TESTIDS as T } from "../../units-v2-testids";
+import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import { useShellBottom } from "./useClearOfShellPadding";
 import { usePriceDraft } from "./usePriceDraft";
 
@@ -40,22 +41,7 @@ function useBarScrollPadding(): [(el: HTMLDivElement | null) => void, number] {
     observer.current = new ResizeObserver(measure);
     observer.current.observe(el);
   }, []);
-  React.useEffect(() => {
-    const main = document.getElementById("main-content");
-    if (!main || height === 0) return;
-    const before = main.style.getPropertyValue("scroll-padding-bottom");
-    main.style.setProperty("scroll-padding-bottom", `${height}px`);
-    // K13 P10/P11: the content under the sticky bar is padded by the bar's height, so the last card scrolls clear of it.
-    const padBefore = main.style.getPropertyValue("padding-bottom");
-    const pad = Number(getComputedStyle(main).paddingBottom.replace("px", ""));
-    main.style.setProperty("padding-bottom", `${(Number.isFinite(pad) ? pad : 0) + height}px`);
-    return () => {
-      if (before) main.style.setProperty("scroll-padding-bottom", before);
-      else main.style.removeProperty("scroll-padding-bottom");
-      if (padBefore) main.style.setProperty("padding-bottom", padBefore);
-      else main.style.removeProperty("padding-bottom");
-    };
-  }, [height]);
+  useMainScrollPadding(height, { padBottom: true }); // K13 P10/P11: the last card scrolls clear of the bar too
   return [ref, height];
 }
 

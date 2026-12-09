@@ -135,6 +135,103 @@ export function customerLinePrice(i: {
   };
 }
 
+/** The customer's remembered price for a product, as `/orders/price-history` serves it. */
+export interface LastGivenHistory {
+  lastPrice: number;
+  stickyPrice?: number | null;
+}
+
+export interface LastGivenStart {
+  unitPrice: number;
+  priceType: "DISCOUNTED" | "MANUAL";
+  basis: "last-discount" | "last-upsell" | "memory";
+  /** False for `memory`: the server books that figure itself, so a client that sends a price would book something else. */
+  sendsPrice: boolean;
+}
+
+/**
+ * W-1870: the ONE start rule for a line's remembered price (moved verbatim from order create). `linePrice` is the line's
+ * resolved price (`customerLinePrice`, called without `remembered`); `memory` is the price the server books from a sticky
+ * upsell when no last-price start applies (order create's `memoryOf`). A SPECIAL or layered price is permanent: it never
+ * starts from history. Returns null when nothing starts.
+ */
+export function lastGivenStart(i: {
+  linePrice: CustomerLinePrice;
+  listPrice: number;
+  hist?: LastGivenHistory | null;
+  memory?: number | null;
+  /** A unit (non-pack) line never starts from memory. */
+  unitLine?: boolean;
+  /** W-1871: the remembered row's pack and the product's pack; a KNOWN mismatch (`packsConflict`) starts nothing. */
+  rowUnitsPerBox?: number | null;
+  productUnitsPerBox?: number | null;
+}): LastGivenStart | null {
+  if (i.unitLine || packsConflict(i.rowUnitsPerBox, i.productUnitsPerBox)) return null;
+  const permanentPrice = i.linePrice.priceType === "SPECIAL" || i.linePrice.layered;
+  const hist = i.hist ?? undefined;
+  const hasDiscount = !permanentPrice && hist != null && hist.lastPrice < i.linePrice.price;
+  const hasUpsell = !permanentPrice && isStickyUpsell(hist?.stickyPrice, i.listPrice);
+  if (hasDiscount || hasUpsell) {
+    return {
+      unitPrice: hist!.lastPrice,
+      priceType: hasUpsell ? "MANUAL" : "DISCOUNTED",
+      basis: hasUpsell ? "last-upsell" : "last-discount",
+      sendsPrice: true,
+    };
+  }
+  if (i.memory != null) {
+    return { unitPrice: i.memory, priceType: "MANUAL", basis: "memory", sendsPrice: false };
+  }
+  return null;
+}
+
+/** A pack size as a comparable number: null and 1 are the loose pack; absent, non-integer or below 1 is unknown (null here). */
+function packKey(v: number | null | undefined): number | null {
+  if (v === undefined) return null;
+  if (v === null) return 1;
+  return Number.isInteger(v) && v >= 1 ? v : null;
+}
+
+/**
+ * W-1871: a remembered price from an OLD pack size. True only when BOTH packs are known and differ (null and 1 are the
+ * same loose pack). A row pack that is null or unknown, or an unknown product pack, is no conflict: order create keeps
+ * today's behaviour there (lead ruling 2026-12-08). `invoiceLineStart` stays stricter and fails closed.
+ */
+export function packsConflict(
+  rowUnitsPerBox: number | null | undefined,
+  productUnitsPerBox: number | null | undefined,
+): boolean {
+  if (rowUnitsPerBox == null) return false;
+  const row = packKey(rowUnitsPerBox);
+  const prod = packKey(productUnitsPerBox);
+  return row != null && prod != null && row !== prod;
+}
+
+/**
+ * W-1870: the invoice entry point. Same rule, but a start must be sendable and provable: the memory basis is refused, a unit
+ * line is refused, and the remembered row's pack must equal the product's pack (`rowUnitsPerBox` is the row's snapshot,
+ * `lastUnitsPerBox`). An unknown pack on either side never starts.
+ */
+export function invoiceLineStart(i: {
+  linePrice: CustomerLinePrice;
+  listPrice: number;
+  hist?: LastGivenHistory | null;
+  memory?: number | null;
+  unitLine: boolean;
+  rowUnitsPerBox: number | null | undefined;
+  productUnitsPerBox: number | null | undefined;
+}): LastGivenStart | null {
+  // R-2658 N1: only a plain STANDARD price may be replaced; a remembered (MANUAL) or any other basis never starts.
+  if (i.linePrice.priceType !== "STANDARD" || i.linePrice.layered || i.linePrice.remembered) {
+    return null;
+  }
+  const row = packKey(i.rowUnitsPerBox);
+  const prod = packKey(i.productUnitsPerBox);
+  if (row == null || prod == null || row !== prod) return null;
+  const start = lastGivenStart(i);
+  return start && start.sendsPrice ? start : null;
+}
+
 /**
  * SA-813 M1/M3: what a client may do with the price-layer read. While the layer is pending or failed (flag on) a line's price is
  * UNCONFIRMED: show "Checking this customer's prices…" (failed: "Couldn't load this customer's prices. Retry"), never a final

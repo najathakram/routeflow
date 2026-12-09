@@ -77,6 +77,7 @@ import {
 } from "./live-pack-map";
 import { resolveEditedLineQty } from "./edited-line-qty";
 import {
+  assertDraftNotDelivered,
   oldestFirst,
   resolveSaleDelivery,
   saleCreateOptions,
@@ -246,7 +247,7 @@ import * as flags from "./offline/review-flags";
 import { resolveLineUnits } from "../products/line-units";
 import * as unitLines from "./unit-line-build";
 import * as unitEdit from "./unit-line-edit";
-import { buyerRememberedPrices, customerPricing } from "./units-prices-v2";
+import { buyerRememberedPrices, customerPricing, stickyFor } from "./units-prices-v2";
 import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
@@ -415,7 +416,7 @@ export class OrdersService implements OnApplicationBootstrap {
    * on scan and to resolve a customer's sticky effective buyer price.
    *
    * Tenant scoping comes from `forTenant()` (the request ALS tenant) — every
-   * caller is request-scoped, so no tenantId argument is needed.
+   * caller is request-scoped, so no tenantId argument is needed. `ex` (W-1870): an invoice being edited, left out with its order.
    *
    * P5-04: PROMO lines are excluded — a promotion's net price is transient
    * (window-bound) and must NOT become the customer's remembered operator price,
@@ -426,8 +427,8 @@ export class OrdersService implements OnApplicationBootstrap {
    * product's price it would price a plain pack line at the Case price (2 boxes at $450 each),
    * and `distinct: productId` would let a newer Case row shadow a real pack override.
    */
-  async getCustomerPriceHistory(customerId: string): Promise<CustomerPriceHistory> {
-    return buyerRememberedPrices(this, customerId);
+  async getCustomerPriceHistory(customerId: string, ex?: string): Promise<CustomerPriceHistory> {
+    return buyerRememberedPrices(this, customerId, ex);
   }
 
   private fulfilDeps() {
@@ -589,13 +590,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // P2002 branch further down catches the narrow concurrent-race window that pre-check can't.
     assertCustomerMayNotDraft(dto.status, user.role, options); // F1(ii)
     // SA-1158: status DRAFT with immediateDelivery is refused (400) before any read or write.
-    if (dto.status === "DRAFT" && dto.immediateDelivery === true) {
-      throw new BadRequestException({
-        code: API_ERROR_CODES.ORDER_DRAFT_CANNOT_DELIVER_NOW,
-        message:
-          "A draft can't be delivered on the spot. Save it as an order first, then deliver it.",
-      });
-    }
+    assertDraftNotDelivered(dto.status === "DRAFT", dto.immediateDelivery === true);
     const idempotencyKey = (dto as any).idempotencyKey as string | undefined;
     keep.assertSafeOverrideReasons(dto.items ?? [], []); // row 496: a typed reason, before any read or write
     const inlineRet = await prepareInlineReturn(this.inlineReturns, dto.inlineReturn, user);
@@ -1024,7 +1019,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // is honored verbatim, so they can still sell at list for one order.
         const rememberedForLine =
           user.role === UserRole.CUSTOMER || overridePrice == null
-            ? (priceHistory[item.productId]?.stickyPrice ?? null)
+            ? stickyFor(priceHistory[item.productId], product)
             : null;
         const resolved = this.resolveBuyerLinePrice(
           product,
@@ -1305,7 +1300,8 @@ export class OrdersService implements OnApplicationBootstrap {
               },
             });
             await this.syncCompositions(tx, created.id);
-            await od.recordOrderDated(tx, user, created, { orderDate, zone: orderZone, options });
+            const dated = { orderDate, zone: orderZone, options }; // one line: the order-date inventory counts `orderDate,` lines
+            await od.recordOrderDatedAndOrigin(tx, user, created, dated);
             await restriction?.stamp(tx, created.id);
             await off.writeFlags(tx, created, items, lineItemsData); // SA-1124: one createMany, never nested
             inlineMinted = await applyReturn(tx, inlineRet, {
@@ -1488,6 +1484,8 @@ export class OrdersService implements OnApplicationBootstrap {
         dueDate: dto.dueDate,
         terms: dto.terms,
         paymentTermsLabel: dto.paymentTermsLabel,
+        invoiceNotes: sale.invoiceNotes,
+        plainTerms: sale.plainTerms,
       }),
     );
 
@@ -1627,7 +1625,7 @@ export class OrdersService implements OnApplicationBootstrap {
         const allowOversell = await resolveOversellAllowed(this.oversellReader, {
           tenantId: (user.tenantId ?? this.prisma.getTenantId()) as string,
           role: user.role,
-          source: "promotion",
+          source: opts.oversellSource ?? "promotion",
           customerId: order.customerId,
         });
         return this.stockTx(
@@ -2405,7 +2403,7 @@ export class OrdersService implements OnApplicationBootstrap {
               buyerPromos,
               qtyPieces,
               qtyUnits,
-              stickyPrice: buyerPriceHistory[item.productId]?.stickyPrice ?? null,
+              stickyPrice: stickyFor(buyerPriceHistory[item.productId], product),
               denomination: { boxes, pieces, unitsPerBox: upb },
             });
             const made = await tx.orderItem.create({
@@ -4197,7 +4195,7 @@ export class OrdersService implements OnApplicationBootstrap {
               buyerPromos,
               qtyPieces,
               qtyUnits,
-              priceHistory[product.id]?.stickyPrice ?? null,
+              stickyFor(priceHistory[product.id], product),
               // REG-B109: the exact denomination this line bills with below.
               { boxes: split.boxes, pieces: split.pieces, unitsPerBox: upb },
               crPc.layer(product),

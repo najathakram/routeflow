@@ -1,3 +1,4 @@
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { Test } from "@nestjs/testing";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -540,7 +541,7 @@ describe("CreditNoteReissueService (#2648)", () => {
       new ConflictException("This credit note backs a return (RET-0004). Edit the return instead."),
     );
     expect(prisma.return.findFirst).toHaveBeenCalledWith({
-      where: { creditNoteId: "cn-old", status: { notIn: ["CANCELLED", "REJECTED"] } },
+      where: { creditNoteId: "cn-old", status: { notIn: DEAD_RETURN_STATUSES } },
       select: { returnNumber: true },
     });
     expect(numbering.reserveNext).not.toHaveBeenCalled();
@@ -795,9 +796,9 @@ describe("validateAndBuildCnItems excludeCreditNoteId (SA-535b(1))", () => {
       status: "SENT",
       items: [{ id: "ii-1", subtotal: 50, qty: 5, trackedCategoryId: null, categoryTaxAmount: 0 }],
     });
-    prisma.creditNote.aggregate.mockImplementation(async (args: any) => ({
-      _sum: { amount: args.where.id?.not === "cn-old" ? 0 : 50 },
-    }));
+    prisma.creditNote.findMany.mockImplementation(async (args: any) =>
+      args.where.id?.not === "cn-old" ? [] : [{ amount: 50 }],
+    );
     prisma.creditNoteItem.findMany.mockImplementation(async (args: any) =>
       args.where.creditNote.id?.not === "cn-old"
         ? []
@@ -880,7 +881,7 @@ describe("validateAndBuildCnItems excludeCreditNoteId (SA-535b(1))", () => {
           { id: "ii-1", subtotal: 50, qty: 5, trackedCategoryId: null, categoryTaxAmount: 0 },
         ],
       });
-      prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+      prisma.creditNote.findMany.mockResolvedValue([]);
       prisma.creditNoteItem.findMany.mockResolvedValue([]);
       expect(
         await codeFrom(
@@ -919,7 +920,7 @@ describe("validateAndBuildCnItems excludeCreditNoteId (SA-535b(1))", () => {
     await expect(service.validateAndBuildCnItems(prisma, dto(10))).rejects.toBeInstanceOf(
       BadRequestException,
     );
-    expect(prisma.creditNote.aggregate.mock.calls[0][0].where).toEqual({
+    expect(prisma.creditNote.findMany.mock.calls[0][0].where).toEqual({
       invoiceId: "inv-1",
       status: { not: "VOID" },
     });
@@ -934,7 +935,7 @@ describe("validateAndBuildCnItems excludeCreditNoteId (SA-535b(1))", () => {
         excludeCreditNoteId: "cn-old",
       },
     );
-    expect(prisma.creditNote.aggregate.mock.calls[0][0].where.id).toEqual({ not: "cn-old" });
+    expect(prisma.creditNote.findMany.mock.calls[0][0].where.id).toEqual({ not: "cn-old" });
     expect(prisma.creditNoteItem.findMany.mock.calls[0][0].where.creditNote.id).toEqual({
       not: "cn-old",
     });

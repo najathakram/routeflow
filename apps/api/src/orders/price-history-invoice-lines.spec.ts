@@ -200,12 +200,26 @@ describe("last price paid reads plain-invoice lines (n3 owner ruling)", () => {
   it("a price set on a plain invoice is the customer's last price", async () => {
     expect(
       await history([], [invoiceLine({ unitPrice: 39, priceType: PriceType.DISCOUNTED })]),
-    ).toEqual({ p1: { lastPrice: 39, stickyPrice: null, listPriceAtTime: 42 } });
+    ).toEqual({
+      p1: {
+        lastPrice: 39,
+        stickyPrice: null,
+        listPriceAtTime: 42,
+        lastDay: "2026-11-01",
+        lastUnitsPerBox: null,
+      },
+    });
   });
 
   it("a staff-set (MANUAL) price on a plain invoice is remembered like one on an order", async () => {
     expect(await history([], [invoiceLine({ unitPrice: 55 })])).toEqual({
-      p1: { lastPrice: 55, stickyPrice: 55, listPriceAtTime: 42 },
+      p1: {
+        lastPrice: 55,
+        stickyPrice: 55,
+        listPriceAtTime: 42,
+        lastDay: "2026-11-01",
+        lastUnitsPerBox: null,
+      },
     });
   });
 

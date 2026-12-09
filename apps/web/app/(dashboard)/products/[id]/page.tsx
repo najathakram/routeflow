@@ -3,13 +3,12 @@
 import { priceRowLabel } from "@/lib/product-unit-label";
 import { expectedPackFor, packWordToSend } from "@/lib/product-edit-unit";
 import type { ProductPackAtOpen } from "@routeflow/types";
-import { getDetailStockStatus } from "../_components/product-status";
+import { getDetailStockStatus, ProductStatusBadge } from "../_components/product-status";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ArrowLeft,
   Pencil,
   Check,
   X,
@@ -52,7 +51,6 @@ import {
 import { useTierLabels } from "@/lib/api/tier-labels";
 import { productTierLabel, tierOneLabel } from "@/lib/tier-one-label";
 import { unitsLabel } from "@/lib/stock-label";
-import { stockCountLabel } from "../_components/product-status";
 import { PiecesPerBoxValue } from "./PiecesPerBoxValue";
 import { usePackReadingSave } from "@/components/PackReadingAsk";
 import { MoneyFigure } from "./MoneyFigure";
@@ -361,9 +359,10 @@ export default function ProductDetailPage() {
     setActiveImageIdx(0);
   }, [product?.id]);
 
+  const hasProduct = !!product;
   React.useEffect(() => {
-    setTitle(product?.name ?? "Product");
-  }, [setTitle, product?.name]);
+    setTitle(product?.name ?? "Product", { pageHasH1: hasProduct });
+  }, [setTitle, product?.name, hasProduct]);
 
   if (isLoading || v2Pending) {
     return <div className="flex items-center justify-center p-12 text-navy/70">Loading…</div>;
@@ -1308,15 +1307,6 @@ export default function ProductDetailPage() {
         {isEditing && (
           <StickyEditBar onCancel={cancelEdit} onSave={saveEdit} saving={updateProduct.isPending} />
         )}
-        {/* Back */}
-        <Link
-          href="/products"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Products
-        </Link>
-
         {/* Page header — name, status badges, provenance line */}
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-0">
@@ -1328,11 +1318,9 @@ export default function ProductDetailPage() {
                 variant={product.isActive ? "success" : "neutral"}
                 label={product.isActive ? "Active" : "Inactive"}
               />
-              {v2 ? null : stockStatus === "OUT_OF_STOCK" ? (
-                <Badge variant="warning" label={stockCountLabel(currentStock)} />
-              ) : stockStatus === "LOW" ? (
-                <Badge variant="warning" label="Low Stock" />
-              ) : null}
+              {v2 || stockStatus === "IN_STOCK" ? null : (
+                <ProductStatusBadge status={stockStatus} currentStock={currentStock} />
+              )}
               {(product as any).isTobacco && <Badge variant="warning" label="Tobacco" />}
               {(product as any).isFeatured && <Badge variant="info" label="Featured" />}
               {(product as any).isNew && <Badge variant="info" label="New" />}

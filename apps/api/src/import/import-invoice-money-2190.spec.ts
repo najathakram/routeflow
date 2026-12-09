@@ -1,8 +1,8 @@
 /**
  * #2190 - the INVOICE importer no longer coerces a present-but-unparseable money cell to $0.
  * Contract (same as the products/customers path, #2185): a blank cell keeps today's default; a
- * non-blank cell that is not a number skips the WHOLE invoice group before any write, with the
- * reason `<Column header>: not a number`. Negative money is legitimate on an invoice (credits).
+ * non-blank cell that is not a plain number refuses the whole file before any write, naming the cell.
+ * Negative money is legitimate on a line (credits).
  */
 import { Test } from "@nestjs/testing";
 import { ImportService } from "./import.service";
@@ -19,6 +19,7 @@ import { ExternalRefService } from "./external-ref.service";
 const HEAD = [
   "Invoice Number",
   "Customer Name",
+  "Invoice Date",
   "Total",
   "SubTotal",
   "Entity Discount Amount",
@@ -37,6 +38,7 @@ function csv(over: Record<string, string> = {}, extraRows: Array<Record<string, 
   const base: Record<string, string> = {
     "Invoice Number": "INV-9001",
     "Customer Name": "Acme Corp",
+    "Invoice Date": "2026-09-15",
     Total: "100.00",
     SubTotal: "100.00",
     "Entity Discount Amount": "0",
@@ -55,7 +57,7 @@ function csv(over: Record<string, string> = {}, extraRows: Array<Record<string, 
   return lines.join("\n");
 }
 
-describe("#2190 invoice importer: a bad money cell skips the invoice, never imports $0", () => {
+describe("#2190 invoice importer: a bad money cell refuses the file, never imports $0", () => {
   let service: ImportService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let numbering: { reserveNext: jest.Mock };
@@ -147,38 +149,47 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
   ];
 
   it.each(BAD)(
-    "(a) a present unparseable %s skips the invoice and writes nothing",
+    "(a) a present unparseable %s refuses the file and writes nothing",
     async (col, over) => {
-      const r = await run(csv(over));
-      expect(r.imported).toBe(0);
-      expect(r.skipped).toBe(1);
-      expect(r.errors).toHaveLength(1);
-      expect(r.errors[0]).toContain(`${col}: not a number`);
+      // round 7: a money cell that is not a plain number refuses the file, naming the cell
+      await expect(run(csv(over))).rejects.toMatchObject({
+        response: { code: "IMPORT_INVOICE_FILE_REFUSED", message: expect.stringContaining(col) },
+      });
       expect(prisma.invoice.create).not.toHaveBeenCalled();
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
       expect(prisma.tenantTransaction).not.toHaveBeenCalled();
     },
   );
 
-  it("(a) a bad cell on a LATER line row skips the whole invoice group", async () => {
-    const r = await run(csv({}, [{ "Item Name": "Gadget", "Item Price": "abc" }]));
-    expect(r.skipped).toBe(1);
-    expect(r.imported).toBe(0);
-    expect(r.errors[0]).toContain("Item Price: not a number");
+  it("(a) a bad cell on a LATER line row refuses the whole file", async () => {
+    await expect(
+      run(csv({}, [{ "Item Name": "Gadget", "Item Price": "abc" }])),
+    ).rejects.toMatchObject({
+      response: {
+        code: "IMPORT_INVOICE_FILE_REFUSED",
+        message: expect.stringContaining("Item Price"),
+      },
+    });
     expect(prisma.invoice.create).not.toHaveBeenCalled();
   });
 
   it("(a) a value beyond the Decimal(10,2) column is a bad cell too", async () => {
-    const r = await run(csv({ Total: "999999999.99" }));
-    expect(r.skipped).toBe(1);
-    expect(r.errors[0]).toContain("Total:");
+    await expect(run(csv({ Total: "999999999.99" }))).rejects.toMatchObject({
+      response: { code: "IMPORT_INVOICE_FILE_REFUSED", message: expect.stringContaining("Total") },
+    });
     expect(prisma.invoice.create).not.toHaveBeenCalled();
   });
 
-  it("(b) blank cells keep today's defaults", async () => {
+  it("(b) a blank Total is refused before any write: the importer never imports a stated-nothing invoice at $0", async () => {
+    await expect(run(csv({ Total: "" }))).rejects.toMatchObject({
+      response: { code: "IMPORT_INVOICE_FILE_REFUSED" },
+    });
+    expect(prisma.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("(b) every other blank money cell keeps today's defaults", async () => {
     const r = await run(
       csv({
-        Total: "",
         SubTotal: "",
         "Entity Discount Amount": "",
         "Shipping Charge": "",
@@ -191,24 +202,36 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
     expect(r.errors).toEqual([]);
     expect(r.imported).toBe(1);
     const d = created[0];
-    expect([d.total, d.subtotal, d.discount, d.shippingFee]).toEqual([0, 0, 0, 0]);
+    expect([d.total, d.subtotal, d.discount, d.shippingFee]).toEqual([100, 100, 0, 0]);
     expect(d.items.create[0]).toMatchObject({ unitPrice: 0, discount: 0, subtotal: 0 });
   });
 
-  it("(b) blank SubTotal falls back to Total; blank Item Total falls back to qty*price-discount", async () => {
+  it("(b) blank SubTotal falls back to Total; blank Item Total falls back to qty*price (Discount Amount is invoice-level, applied once)", async () => {
     const r = await run(csv({ SubTotal: "", "Item Total": "", "Discount Amount": "5" }));
     expect(r.errors).toEqual([]);
     expect(created[0].subtotal).toBe(100);
-    expect(created[0].items.create[0].subtotal).toBe(95);
+    expect(created[0].items.create[0].subtotal).toBe(100);
+    expect(created[0].items.create[0].discount).toBe(0);
   });
 
   it("W-924: a stated Item Total of 0.00 imports the line at 0.00; an empty cell keeps the qty*price fallback", async () => {
     // qty 2 x 5.00: master re-prices the stated 0.00 to 10.00 (and a 100.00 line total here)
-    const stated = await run(csv({ Quantity: "2", "Item Price": "5.00", "Item Total": "0.00" }));
+    const stated = await run(
+      csv({ Quantity: "2", "Item Price": "5.00", SubTotal: "0", "Item Total": "0.00" }),
+    );
     expect(stated.errors).toEqual([]);
     expect(created[0].items.create[0].subtotal).toBe(0);
     created.length = 0;
-    const absent = await run(csv({ Quantity: "2", "Item Price": "5.00", "Item Total": "" }));
+    const absent = await run(
+      csv({
+        Quantity: "2",
+        "Item Price": "5.00",
+        SubTotal: "10",
+        Total: "10",
+        "Balance Due": "10",
+        "Item Total": "",
+      }),
+    );
     expect(absent.errors).toEqual([]);
     expect(created[0].items.create[0].subtotal).toBe(10);
   });
@@ -240,21 +263,27 @@ describe("#2190 invoice importer: a bad money cell skips the invoice, never impo
   });
 
   it("(c) a NEGATIVE money cell is legitimate (credit-like) and imports", async () => {
-    const r = await run(csv({ "Entity Discount Amount": "-5.00", "Item Total": "-20" }));
+    const r = await run(csv({ SubTotal: "", "Item Total": "-20" }));
     expect(r.errors).toEqual([]);
     expect(r.imported).toBe(1);
-    expect(created[0].discount).toBe(-5);
     expect(created[0].items.create[0].subtotal).toBe(-20);
   });
 
-  it("a good invoice in the same file still imports when another is skipped", async () => {
+  it("a bad money cell in one invoice refuses the whole file: the good invoice is not posted either", async () => {
     const text = csv({ "Invoice Number": "INV-1", Total: "abc" }, [
-      { "Invoice Number": "INV-2", Total: "50" },
+      {
+        "Invoice Number": "INV-2",
+        Total: "50",
+        SubTotal: "50",
+        "Balance Due": "50",
+        "Item Price": "25",
+        "Item Total": "50",
+      },
     ]);
-    const r = await run(text);
-    expect(r.skipped).toBe(1);
-    expect(r.imported).toBe(1);
-    expect(created).toHaveLength(1);
-    expect(created[0].invoiceNumber).toBe("INV-2");
+    // round 7: one bad money cell refuses the whole file, so the good invoice is not posted either
+    await expect(run(text)).rejects.toMatchObject({
+      response: { code: "IMPORT_INVOICE_FILE_REFUSED" },
+    });
+    expect(created).toHaveLength(0);
   });
 });

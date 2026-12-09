@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@routeflow/ui/web";
+import { useBottomBarInset } from "@/hooks/useBottomBarInset";
 
 const SELECT_ALL_TEXT = "Select all on this page";
 
@@ -31,9 +32,13 @@ export function SelectionBar({
   };
   children: React.ReactNode;
 }) {
+  const barRef = React.useRef<HTMLDivElement>(null);
+  // Only fixed below md; from md up the dock ignores the variable, so publishing it there is harmless.
+  useBottomBarInset(barRef);
   return (
     <div
       data-selection-bar
+      ref={barRef}
       className={cn(
         className,
         "max-md:fixed max-md:inset-x-3 max-md:bottom-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:z-40 max-md:max-h-[60vh] max-md:overflow-y-auto max-md:shadow-card",

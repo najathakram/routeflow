@@ -1,6 +1,7 @@
 "use client";
 
 import { useCatalogWhenOpen } from "@/lib/api/catalog-when-open";
+import { useEscapeClosesInner } from "@/lib/use-escape-closes-inner";
 import * as React from "react";
 import { X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
@@ -71,6 +72,9 @@ const PRICE_REQUIRED_COPY = "Enter a price to sell this item.";
 const PRICE_BELOW_ZERO_COPY = "A price can't be below $0.00.";
 const PRICE_DECIMALS_COPY = "Use at most two decimals, like 12.50.";
 const UNITS_PER_BOX_COPY = "Enter a whole number, 1 or more.";
+
+/** The price field writes the product's sell price (`pricePerUnit`), never its cost: a purchase order must not read it as the cost. */
+export const SELL_PRICE_LABEL = "Sell price ($)";
 
 type FieldErrors = { name?: string; unit?: string; price?: string; units?: string };
 
@@ -175,30 +179,8 @@ export function InlineCreateProductModal({
     onClose();
   };
 
-  // SA-1066 FL1: Escape closes the window by the same call as Cancel and X (none of the three asks about a discard). Read at the
-  // window in the capture phase so it works wherever focus sits, and so an order-builder Modal around us (Radix reads Escape at the
-  // document, also in capture) is not closed with it. An open Unit / Category / parent list sets `aria-controls` on its input and
-  // takes the first Escape: we only mark the event handled (`preventDefault`, which Radix honours by not dismissing) and let it
-  // reach the list. Without that mark the builder closed too, losing the order.
-  React.useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      // IME composition (isComposing / legacy keyCode 229, as use-listbox-nav reads it): that Escape cancels the composition, so
-      // we do not close. We still mark it handled: Radix reads it next and would dismiss the order builder around us. The mark
-      // does not touch the IME (a keydown during composition is not cancelable as far as the IME is concerned).
-      if (e.isComposing || e.keyCode === 229) {
-        e.preventDefault();
-        return;
-      }
-      e.preventDefault();
-      if ((e.target as Element | null)?.hasAttribute?.("aria-controls")) return; // the list closes itself
-      e.stopPropagation();
-      closeRef.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [isOpen]);
+  // SA-1066 FL1: Escape closes the window by the same call as Cancel and X (none of the three asks about a discard).
+  useEscapeClosesInner(isOpen, closeRef);
 
   if (!isOpen) return null;
 
@@ -494,7 +476,7 @@ export function InlineCreateProductModal({
           {/* ── Price + Category ── */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-navy">Price ($)</label>
+              <label className="mb-1 block text-xs font-medium text-navy">{SELL_PRICE_LABEL}</label>
               <input
                 ref={priceRef}
                 type="number"

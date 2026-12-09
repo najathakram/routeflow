@@ -6,6 +6,7 @@ import { InvoicesModule } from "../invoices/invoices.module";
 import { SellingRestrictionsModule } from "../selling-restrictions/selling-restrictions.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { EntitlementsModule } from "../billing/entitlements.module";
+import { OrdersModule } from "../orders/orders.module";
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { EntitlementsModule } from "../billing/entitlements.module";
     EntitlementsModule,
     SellingRestrictionsModule,
     NotificationsModule,
+    OrdersModule, // IF-1S.R PR 3: the recurring sale runs through the order engine
   ],
   controllers: [RecurringInvoicesController],
   providers: [RecurringInvoicesService],
