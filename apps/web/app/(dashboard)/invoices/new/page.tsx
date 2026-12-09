@@ -142,6 +142,7 @@ import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
   InvoiceLineCost,
+  SaleReasonInput,
   StruckRegularPrice,
   useInvoiceLineSummary,
 } from "../_components/InvoiceLineAids";
@@ -2622,20 +2623,10 @@ export default function NewInvoicePage() {
                         {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
                         {saleLineMovedOffSpecial(item) && (
-                          <input
-                            type="text"
-                            maxLength={200}
-                            value={item.overrideReason ?? ""}
-                            onChange={(e) =>
-                              updateItem(item.key, { overrideReason: e.target.value })
-                            }
-                            aria-label="Reason (required)"
-                            aria-invalid={saleLineNeedsReason(item)}
-                            placeholder="Reason (required)"
-                            className={cn(
-                              "mt-1 h-8 w-full rounded border bg-white px-2 text-xs max-md:h-11 max-md:text-sm text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500",
-                              saleLineNeedsReason(item) ? "border-danger" : "border-surface-border",
-                            )}
+                          <SaleReasonInput
+                            value={item.overrideReason}
+                            invalid={saleLineNeedsReason(item)}
+                            onChange={(v) => updateItem(item.key, { overrideReason: v })}
                           />
                         )}
                         {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
