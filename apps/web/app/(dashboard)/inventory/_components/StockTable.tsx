@@ -7,6 +7,7 @@ import { cn } from "@routeflow/ui/web";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
+import { displayProductName } from "@/lib/product-display";
 import type { CostingMethod } from "@/lib/api/products";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { SortableTh } from "@/components/SortableTh";
@@ -284,7 +285,7 @@ export function StockTable({
               >
                 <td className="px-4 py-3 font-medium text-navy">
                   <span className="inline-flex items-center gap-1.5">
-                    {item.name}
+                    {displayProductName(item)}
                     {item.trackedCategoryId && (
                       <span
                         className="rounded-full border border-brand-200 bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700"
