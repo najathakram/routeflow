@@ -60,3 +60,26 @@ it("Route runs shows its failed line, not No runs scheduled", async () => {
   expect(await screen.findByText(/Couldn.t load route runs/)).toBeInTheDocument();
   expect(screen.queryByText("No runs scheduled")).not.toBeInTheDocument();
 });
+
+it("Driver status draws its failed line outside the list", async () => {
+  down();
+  const { container } = renderSlot(<DriverStatusSlot ctx={ctx} ready />);
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(screen.getByRole("alert").closest("ul")).toBeNull();
+  expect(container.querySelector("ul > div")).toBeNull();
+});
+
+it.each([
+  ["Urgent orders", <UrgentOrdersSlot key="u" ctx={ctx} ready />],
+  ["Driver status", <DriverStatusSlot key="d" ctx={ctx} ready />],
+  ["Route runs", <RouteRunsSlot key="r" ctx={ctx} ready />],
+])("%s Retry shows busy while it refetches", async (_name, el) => {
+  down();
+  renderSlot(el);
+  const retry = await screen.findByRole("button", { name: /retry/i });
+  mockFetch.mockReturnValue(new Promise(() => {}));
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /retry/i })).toHaveAttribute("aria-busy", "true"),
+  );
+});
