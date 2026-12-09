@@ -13,6 +13,8 @@ import {
   bulkPortalPayload,
   bulkPortalTooMany,
   canBulkSetPortalVisibility,
+  HIDDEN_FROM_CUSTOMERS_HELP,
+  HIDDEN_FROM_CUSTOMERS_LABEL,
   portalBadge,
   PORTAL_BADGE_LABEL,
   type PortalVisibilityRow,
@@ -38,18 +40,21 @@ export function PortalHiddenFilter({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <label
-      className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-navy"
-      title="Products your customers cannot see or order in their portal"
-    >
-      <input
-        type="checkbox"
-        data-testid="portal-hidden-filter"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      Hidden from customers
-    </label>
+    <div className="flex flex-col gap-0.5">
+      <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-navy">
+        <input
+          type="checkbox"
+          data-testid="portal-hidden-filter"
+          aria-describedby="portal-hidden-filter-help"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        {HIDDEN_FROM_CUSTOMERS_LABEL}
+      </label>
+      <span id="portal-hidden-filter-help" className="text-[11px] leading-tight text-navy/70">
+        {HIDDEN_FROM_CUSTOMERS_HELP}
+      </span>
+    </div>
   );
 }
 

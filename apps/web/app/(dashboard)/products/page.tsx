@@ -34,6 +34,8 @@ import Link from "next/link";
 import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useToast } from "@routeflow/ui/web";
+import { useAuth } from "@/lib/auth-context";
+import { isAccountAdmin } from "@/lib/auth";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useUrlPage";
@@ -245,9 +247,9 @@ function ProductCard({
             draggable={false}
           />
         ) : (
-          <div className="flex flex-col items-center gap-1 text-navy/40">
+          <div className="flex flex-col items-center gap-1">
             <Package className="h-10 w-10 text-navy/20" />
-            <span className="text-[11px]">Add photo</span>
+            <span className="text-[11px] text-navy/70">Add photo</span>
           </div>
         )}
       </div>
@@ -255,7 +257,7 @@ function ProductCard({
       {/* Info */}
       <div className="flex flex-1 flex-col gap-2 p-3" onClick={selectionMode ? undefined : onClick}>
         <div>
-          <p className="font-mono text-[11px] text-navy/40">{product.sku || "No SKU"}</p>
+          <p className="font-mono text-[11px] text-navy/70">{product.sku || "No SKU"}</p>
           <p
             className="mt-0.5 text-sm font-semibold leading-snug text-navy line-clamp-2"
             title={displayProductName(product)}
@@ -762,6 +764,8 @@ export default function ProductsPage() {
   const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
+  // POST /import is admin-only on the api (same gate as the Customers import).
+  const canImport = isAccountAdmin(useAuth().user);
 
   React.useEffect(() => {
     setTitle("Products");
@@ -1366,10 +1370,12 @@ export default function ProductsPage() {
             >
               {quickEditMode ? "Exit Quick Edit" : "Quick Edit"}
             </Button>
-            <Link href="/settings/import" className={buttonVariants({ variant: "secondary" })}>
-              <Upload className="mr-2 h-4 w-4" />
-              Import
-            </Link>
+            {canImport && (
+              <Link href="/settings/import" className={buttonVariants({ variant: "secondary" })}>
+                <Upload className="mr-2 h-4 w-4" />
+                Import
+              </Link>
+            )}
             <ProductsExportButton
               total={totalItems}
               loading={isLoading}
@@ -1468,26 +1474,8 @@ export default function ProductsPage() {
           </label>
         )}
 
-        {/* Stock status filter chips */}
-        {STOCK_FILTER_CHIPS.map((o) => (
-          <button
-            key={o.value || "all"}
-            type="button"
-            aria-pressed={stockFilter === o.value}
-            onClick={() => setStockFilter(o.value)}
-            className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
-              stockFilter === o.value
-                ? "border-navy bg-navy text-white"
-                : "border-surface-border bg-white text-navy hover:bg-surface-raised",
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-
-        {/* F047: wide (it takes the free width) and next to the chips, not pushed to the far end. It stays after the
-            chips so Tab from it still reaches the first product in 6 stops (products-list-keyboard-open). */}
+        {/* F047 (lead ruling 2026-12-09: search box first, seat B): left and wide, before the chips. It takes the free
+            width, never narrower than master's w-64 (16rem) from sm up, and the full row below sm. */}
         <input
           ref={searchInputRef}
           type="search"
@@ -1505,6 +1493,24 @@ export default function ProductsPage() {
           }}
           className="h-8 w-full max-w-sm flex-1 rounded-lg border border-surface-border bg-white px-3 text-xs text-navy placeholder:text-navy/60 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:min-w-[16rem]"
         />
+
+        {/* Stock status filter chips */}
+        {STOCK_FILTER_CHIPS.map((o) => (
+          <button
+            key={o.value || "all"}
+            type="button"
+            aria-pressed={stockFilter === o.value}
+            onClick={() => setStockFilter(o.value)}
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
+              stockFilter === o.value
+                ? "border-navy bg-navy text-white"
+                : "border-surface-border bg-white text-navy hover:bg-surface-raised",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
 
         <div className="w-40">
           <Select

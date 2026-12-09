@@ -11,6 +11,7 @@ let lastParams: any = {};
 let lastOptions: any = {};
 let mockSettings: Record<string, unknown> = {};
 let mockPrefs: Record<string, string> = {};
+let mockRole = "OPERATOR";
 const mockPatch = jest.fn();
 
 jest.mock("next/navigation", () => ({
@@ -21,7 +22,7 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
-  useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
+  useAuth: () => ({ user: { id: "u1", role: mockRole } }),
 }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -73,6 +74,7 @@ beforeEach(() => {
   mockPrefs = {};
   mockRows = [BASE];
   mockTotal = 8;
+  mockRole = "OPERATOR";
   mockPatch.mockClear();
   mockUseProducts.mockReset();
   mockUseProducts.mockImplementation((params: any, options: any) => {
@@ -96,10 +98,44 @@ beforeEach(() => {
 });
 
 describe("OB-9 products list", () => {
-  it("F028/F053: an Import link at the top opens the product import", async () => {
+  it("F028/F053: an admin sees an Import link that opens the product import", async () => {
+    mockRole = "TENANT_ADMIN";
     renderWithProviders(<ProductsPage />);
     const link = await screen.findByRole("link", { name: /^import$/i });
     expect(link).toHaveAttribute("href", "/settings/import");
+  });
+
+  it("F028/F053: an operator does not see Import (the import API is admin-only)", async () => {
+    renderWithProviders(<ProductsPage />);
+    await screen.findByRole("button", { name: "Active" });
+    expect(screen.queryByRole("link", { name: /^import$/i })).toBeNull();
+  });
+
+  it("F047 (lead ruling 2026-12-09: search box first, seat B): the search box comes before the first chip", async () => {
+    renderWithProviders(<ProductsPage />);
+    const chip = await screen.findByRole("button", { name: "Active" });
+    const search = screen.getByRole("searchbox");
+    expect(search.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // never narrower than master's w-64 (256px) at 390px; its own full-width row below sm
+    expect(search.className).toMatch(/(^| )w-full( |$)/);
+    expect(search.className).toMatch(/sm:min-w-\[16rem\]|sm:w-64|sm:min-w-64/);
+  });
+
+  it("F035/F037: the No SKU and Add photo hints use the readable muted text, not navy/40", async () => {
+    mockRows = [{ ...BASE, sku: null }];
+    renderWithProviders(<ProductsPage />);
+    for (const t of ["No SKU", "Add photo"]) {
+      const el = await screen.findByText(t);
+      expect(el.className).toMatch(/text-navy\/70/);
+      expect(el.className).not.toMatch(/text-navy\/(40|30|20)/);
+    }
+  });
+
+  it("F045: the hidden filter says Hidden from customers and explains itself in visible text", async () => {
+    renderWithProviders(<ProductsPage />);
+    expect(await screen.findByLabelText("Hidden from customers")).toBeInTheDocument();
+    expect(screen.getByText(/cannot see or order in their portal/i)).toBeVisible();
+    expect(screen.queryByText(/Hidden from portal/)).toBeNull();
   });
 
   it("F030: the default list asks for active products and the first chip reads Active", async () => {

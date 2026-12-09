@@ -14,12 +14,18 @@ export function portalBadge(row: PortalVisibilityRow): PortalBadge {
   return null;
 }
 
+/** F045: the one name for "not shown to customers" (row badge and list filter). */
+export const HIDDEN_FROM_CUSTOMERS_LABEL = "Hidden from customers";
+/** Plain-words explanation, shown as visible helper text next to the filter. */
+export const HIDDEN_FROM_CUSTOMERS_HELP =
+  "Products your customers cannot see or order in their portal";
+
 export const PORTAL_BADGE_LABEL: Record<Exclude<PortalBadge, null>, string> = {
-  hidden: "Hidden from portal",
+  hidden: HIDDEN_FROM_CUSTOMERS_LABEL,
   "hidden-by-parent": "Hidden by parent",
 };
 
-/** List-query param: only set when the "Hidden from portal" filter is on. */
+/** List-query param: only set when the "Hidden from customers" filter is on. */
 export function portalVisibleFilterParam(hiddenOnly: boolean): { portalVisible?: false } {
   return hiddenOnly ? { portalVisible: false } : {};
 }

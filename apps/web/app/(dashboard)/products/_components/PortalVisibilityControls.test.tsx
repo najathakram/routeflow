@@ -34,7 +34,7 @@ describe("PortalVisibilityControls", () => {
     const { rerender } = renderWithProviders(
       <PortalHiddenBadge product={{ portalVisible: false }} />,
     );
-    expect(screen.getByText("Hidden from portal")).toBeInTheDocument();
+    expect(screen.getByText("Hidden from customers")).toBeInTheDocument();
     rerender(
       <PortalHiddenBadge product={{ portalVisible: true, parent: { portalVisible: false } }} />,
     );
