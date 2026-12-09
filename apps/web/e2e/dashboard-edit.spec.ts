@@ -2,6 +2,7 @@
  * W-1497 PR-C: personal dashboard edit mode (approved test tenant e2e-routeflow, pre-authenticated operator, local stack).
  * Hide a widget, Done, reload: it stays hidden; Reset brings it back. Leaves the tenant's operator layout as it found it.
  */
+import path from "path";
 import { test, expect } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
 import { TENANT_SLUG } from "./helpers/constants";
@@ -110,5 +111,52 @@ test.describe("Dashboard edit mode", () => {
       expect(await active(page), `focus at ${ms} ms`).not.toBe("BODY");
     }
     await expect(page.getByRole("button", { name: "Done" })).toBeFocused({ timeout: 5000 });
+  });
+
+  // W-1497 PR-D, real Chromium. "Edit for" draws for a business admin only, so this block signs in as the e2e tenant admin
+  // (the state the setup project writes). A native select with aria-disabled still opens and changes, so only timed reads
+  // after a real change event show the choice never switches and focus stays on the select. Reads and saves are stubbed;
+  // nothing presses Done, so no layout is stored.
+  test.describe("Edit for (tenant admin)", () => {
+    test.use({ storageState: path.join(__dirname, "setup/.auth/tenant-admin.json") });
+
+    test("while the draft is dirty, choosing Operators never switches the target, and focus stays", async ({
+      page,
+    }) => {
+      let roleReads = 0;
+      await page.route("**/layouts/dashboard/roles/**", (route) => {
+        roleReads += 1;
+        return route.fulfill({
+          json: { roleScopeId: "builtin:OPERATOR", role: null, personalCount: 0 },
+        });
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/dashboard");
+      await waitForDataLoaded(page);
+      await page.getByRole("button", { name: "Edit dashboard" }).click();
+      const select = page.getByRole("combobox", { name: "Edit for" });
+      await page.getByRole("button", { name: "Hide Low stock" }).click();
+      await select.focus();
+      await expect(select).toHaveAttribute("aria-disabled", "true");
+      // Playwright treats an aria-disabled select's options as not enabled (force does not help), so send the change a
+      // real select would send; on a clean draft the same event does switch the target
+      await select.evaluate((el: HTMLSelectElement) => {
+        el.value = "builtin:OPERATOR";
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      let waited = 0;
+      for (const ms of [50, 300, 1000]) {
+        await page.waitForTimeout(ms - waited);
+        waited = ms;
+        const now = await page.evaluate(() => {
+          const el = document.getElementById("edit-for") as HTMLSelectElement | null;
+          return { value: el?.value, focused: document.activeElement === el };
+        });
+        expect(now, `select at ${ms} ms`).toEqual({ value: "me", focused: true });
+      }
+      const reason = await select.getAttribute("aria-describedby");
+      await expect(page.locator(`#${reason}`)).toContainText("Done or Cancel");
+      expect(roleReads).toBe(0);
+    });
   });
 });

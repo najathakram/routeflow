@@ -381,4 +381,60 @@ describe("SurfaceLayoutStore (W-1497 PR-A)", () => {
       expect(await save(edge, 0)).toMatchObject({ version: 1 });
     });
   });
+
+  it("write() refuses a target row that belongs to another business, for a personal and a role key, before any write", async () => {
+    const foreign = {
+      id: "r-x",
+      tenantId: "globex",
+      surface: "DASHBOARD",
+      scope: "USER",
+      scopeId: "u-op1",
+      doc: docA,
+      version: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    for (const [scope, scopeId] of [
+      ["USER", "u-op1"],
+      ["ROLE", "builtin:OPERATOR"],
+    ] as const) {
+      // a client that lost its tenant filter hands back the other business's row
+      f.db.surfaceLayout.findUnique.mockResolvedValueOnce({ ...foreign, scope, scopeId });
+      const err = store.write({
+        tenantId: "acme",
+        surface: "DASHBOARD" as never,
+        scope: scope as never,
+        scopeId,
+        doc: docB,
+        expectedVersion: 1,
+        actor: { userId: "u-op1" },
+        audit: { update: "layout.dashboard.update", reset: "layout.dashboard.reset" },
+      });
+      expect(await status(err)).toBe(404);
+    }
+    expect(f.db.surfaceLayout.updateMany).not.toHaveBeenCalled();
+    expect(f.db.surfaceLayout.createMany).not.toHaveBeenCalled();
+    expect(f.audits).toHaveLength(0);
+  });
+
+  it("write() refuses a tenant that is not the request's, on the create and the update path, before any query", async () => {
+    for (const expectedVersion of [0, 1]) {
+      const err = store.write({
+        tenantId: "globex",
+        surface: "DASHBOARD" as never,
+        scope: "ROLE" as never,
+        scopeId: "builtin:OPERATOR",
+        doc: docB,
+        expectedVersion,
+        actor: { userId: "u-op1" },
+        audit: { update: "layout.dashboard.update", reset: "layout.dashboard.reset" },
+      });
+      expect(await status(err)).toBe(404);
+    }
+    expect(f.db.surfaceLayout.findUnique).not.toHaveBeenCalled();
+    expect(f.db.surfaceLayout.createMany).not.toHaveBeenCalled();
+    expect(f.db.surfaceLayout.updateMany).not.toHaveBeenCalled();
+    expect(f.rows).toHaveLength(0);
+    expect(f.audits).toHaveLength(0);
+  });
 });
