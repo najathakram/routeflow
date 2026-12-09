@@ -6,10 +6,11 @@
 - `apps/web/lib/hooks/useBuyerNotifications.ts`: `BUYER_CREDIT_VIEW_KEYS`, `type BuyerNotificationType`, `interface BuyerNotification`, `useBuyerNotifications(sellerTenantId?)`
 - `apps/web/lib/hooks/useDebounce.ts`: `useDebounce(value, delay)`
 - `apps/web/lib/hooks/useDefaultUnitResolver.ts`: `useDefaultUnitResolver(lines, setLines, tierFor, isStaff, rememberedOf)`
+- `apps/web/lib/hooks/useFocusReturn.ts`: `useFocusReturn(fallback?)`
 - `apps/web/lib/hooks/useNotifications.ts`: `type NotificationType`, `interface AppNotification`, `useNotifications()`
 - `apps/web/lib/hooks/usePortalPresence.ts`: `interface PortalPresence`, `usePortalPresence()`
 - `apps/web/lib/hooks/useRealtimeUpdates.ts`: `useRealtimeUpdates()`
 - `apps/web/lib/hooks/useUrlFilters.ts`: `type UrlParamsWriter`, `useUrlFilters(defaults)`
-- `apps/web/lib/hooks/useUrlPage.ts`: `useUrlPage(key)`, `useClampPage(setPage, page, totalPages)`, `useResetPageOnChange(setPage, values)`
+- `apps/web/lib/hooks/useUrlPage.ts`: `useUrlPage(key, scope?)`, `useClampPage(setPage, page, totalPages)`, `useResetPageOnChange(setPage, values)`
 - `apps/web/lib/hooks/useUrlSearch.ts`: `useUrlSearch(key, delay)`
 - `apps/web/lib/hooks/useUrlSort.ts`: `type SortDir`, `SORT_PARAM_KEYS`, `useUrlSort(allowed, defaultCol, defaultDir, write?)`
