@@ -84,6 +84,7 @@ import {
   HIDE_OTHER_ACTIONS,
   OtherAction,
   SHOW_OTHER_ACTIONS,
+  useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
@@ -117,7 +118,7 @@ import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
-import { ADJUST_PANEL_ID, AdjustPricesPanel } from "./AdjustPricesPanel";
+import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import {
   type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
@@ -1108,7 +1109,6 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
-  // W-1870 PR-8: opened by a handler, so there is no Radix trigger to return focus to.
   const returnFocus = useFocusReturn();
   return (
     <Modal
@@ -1259,9 +1259,7 @@ export default function InvoiceDetailPage() {
     null,
   );
   const [showAdjustPanel, setShowAdjustPanel] = React.useState(false);
-  // W-1870 PR-8: set when Adjust prices is chosen from the More menu, so the menu's own focus return stands down
-  // (it would pull focus back to "More actions" after the panel took it).
-  const adjustChosenFromMenu = React.useRef(false);
+  const adjustMenu = useAdjustFromMenu();
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isReopenOpen, setIsReopenOpen] = React.useState(false);
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
@@ -1284,7 +1282,7 @@ export default function InvoiceDetailPage() {
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
 
   React.useEffect(() => {
-    // W-1870 PR-8: the loaded page renders its own h1 (the number), so the top bar's steps aside only then.
+    // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
     setTitle(invoice?.invoiceNumber ?? "Invoice", {
       pageHasH1: !isLoading && !isError && !!invoice,
     });
@@ -2167,12 +2165,7 @@ export default function InvoiceDetailPage() {
 
             {/* More actions (...) */}
             <OrdersMoreMenu
-              onCloseAutoFocus={(e) => {
-                if (!adjustChosenFromMenu.current) return;
-                adjustChosenFromMenu.current = false;
-                e.preventDefault();
-                document.getElementById(ADJUST_PANEL_ID)?.scrollIntoView?.({ block: "nearest" });
-              }}
+              onCloseAutoFocus={adjustMenu.onCloseAutoFocus}
               items={[
                 ...(folded
                   ? foldedBarItems({
@@ -2194,9 +2187,7 @@ export default function InvoiceDetailPage() {
                       onPdf: handleDownloadPdf,
                       onRevert: () => setIsRevertToDraftOpen(true),
                       onUnvoid: () => setIsUnvoidOpen(true),
-                      onAdjustChosen: () => {
-                        adjustChosenFromMenu.current = true;
-                      },
+                      onAdjustChosen: adjustMenu.onAdjustChosen,
                       onAdjust: () => setShowAdjustPanel((v) => !v),
                     })
                   : []),
