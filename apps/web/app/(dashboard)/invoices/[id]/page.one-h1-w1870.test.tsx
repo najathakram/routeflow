@@ -147,6 +147,20 @@ describe("saved invoice page (W-1870 PR-8, R-2853)", () => {
       window.matchMedia = original;
     });
 
+    it("by keyboard (Enter on the item) also ends with focus on the first price field, in view", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      screen.getByRole("button", { name: /more actions/i }).focus();
+      await user.keyboard("{Enter}");
+      const item = await screen.findByRole("menuitem", { name: /adjust prices/i });
+      item.focus();
+      await user.keyboard("{Enter}");
+      await screen.findByText("Override unit prices on this invoice.", { exact: false });
+      await new Promise((r) => setTimeout(r, 50)); // the menu's own focus return runs after the close
+      expect(screen.getAllByRole("spinbutton")[0]).toHaveFocus();
+      expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: "nearest" }));
+    });
+
     it("opens the panel in view and focuses its first price field once the menu has closed", async () => {
       const user = userEvent.setup();
       renderPage();
