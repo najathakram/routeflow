@@ -66,4 +66,29 @@ describe("CreateCreditNoteDto", () => {
     });
     expect(errors).toHaveLength(0);
   });
+
+  describe("W-1884: excessOverTotal", () => {
+    // the global pipe whitelists and forbids unknown properties, so the field must be declared to pass it
+    const pipe = async (payload: Record<string, unknown>) =>
+      validate(plainToInstance(CreateCreditNoteDto, payload), {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      });
+
+    it("accepts excessOverTotal: 80 (an undeclared field is a whitelist 400)", async () => {
+      expect(await pipe({ ...base, invoiceId: "inv-1", excessOverTotal: 80 })).toHaveLength(0);
+    });
+
+    it("accepts 0 and the 1,000,000 cap", async () => {
+      expect(await pipe({ ...base, excessOverTotal: 0 })).toHaveLength(0);
+      expect(await pipe({ ...base, excessOverTotal: 1_000_000 })).toHaveLength(0);
+    });
+
+    it("refuses 80.005 (3 decimals), -1 and a value over the cap", async () => {
+      for (const v of [80.005, -1, 1_000_001]) {
+        const errors = await pipe({ ...base, excessOverTotal: v });
+        expect(errors.map((e) => e.property)).toContain("excessOverTotal");
+      }
+    });
+  });
 });
