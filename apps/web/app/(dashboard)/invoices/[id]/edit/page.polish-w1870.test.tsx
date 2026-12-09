@@ -124,7 +124,7 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     renderWithProviders(<EditInvoicePage />);
     const row = screen.getByRole("button", { name: "Remove line" }).closest(".grid")!;
     const tpl = row.className.split(/\s+/).find((c) => c.startsWith("md:grid-cols-["))!;
-    expect(tpl).toBe("md:grid-cols-[minmax(0,1fr)_68px_140px_70px_60px_80px_28px]");
+    expect(tpl).toBe("md:grid-cols-[minmax(140px,1fr)_68px_140px_70px_60px_80px_28px]");
     expect(fixedTrackPx(tpl) + 36).toBeLessThanOrEqual(672 - 156);
     // money cells never shrink below what "$12,345.67" and a 4-decimal tax need
     const tracks = tpl

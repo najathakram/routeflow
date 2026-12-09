@@ -1974,9 +1974,9 @@ export default function NewInvoicePage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
           {/* ── Left column (3/5) ── */}
-          <div className="space-y-5 lg:col-span-3">
+          <div className="space-y-5 xl:col-span-3">
             {/* Customer */}
             <Card title="Customer *">
               <CustomerSearch value={customer} onSelect={setCustomer} error={errors.customer} />
@@ -2317,7 +2317,9 @@ export default function NewInvoicePage() {
                   <span className="text-right">Rate</span>
                   {/* C-7: a sale line carries no discount or tax choice, so it has no slot for them either. */}
                   {!isSale && <span className="text-right">Discount</span>}
-                  {showAvgCost && <span className="text-right text-navy/70">Avg. cost</span>}
+                  {showAvgCost && (
+                    <span className="hidden text-right text-navy/70 2xl:block">Avg. cost</span>
+                  )}
                   {!isSale && <span className="text-center">Tax</span>}
                   <span className="text-right">Amount</span>
                   <span />
@@ -2619,6 +2621,7 @@ export default function NewInvoicePage() {
                           onUsePrice={setLinePrice}
                           started={startedView(item)}
                           onBackToTier={setLinePrice}
+                          avgCost={showAvgCost ? { value: item.avgCost } : undefined}
                         />
                         {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
@@ -2665,7 +2668,7 @@ export default function NewInvoicePage() {
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
-                      <div className="max-md:col-span-2 md:contents">
+                      <div className="max-md:col-span-2 md:hidden 2xl:contents">
                         <span className={MOBILE_FIELD_LABEL}>Avg. cost</span>
                         <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
                           {item.avgCost ? "$" + item.avgCost.toFixed(2) : "—"}
@@ -2808,7 +2811,7 @@ export default function NewInvoicePage() {
           </div>
 
           {/* ── Right column (2/5) ── */}
-          <div className="space-y-4 lg:col-span-2">
+          <div className="space-y-4 xl:col-span-2">
             <Card title="Invoice summary">
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">

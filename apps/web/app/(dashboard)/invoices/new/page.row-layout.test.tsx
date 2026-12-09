@@ -134,7 +134,7 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
     await lineAfterScan(/other charge/i);
     expect(cls(lineRow())).toEqual(
       expect.arrayContaining([
-        "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px]",
+        "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px]",
         "md:gap-x-1",
       ]),
     );
@@ -142,9 +142,9 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
 
   it("a sale row carries no empty C-7 slots: item, qty, rate, amount, trash", async () => {
     await lineAfterScan(/new sale/i);
-    expect(cls(lineRow())).toContain("md:grid-cols-[1fr_70px_160px_100px_32px]");
+    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
     const header = screen.getByText("Item details").parentElement!;
-    expect(cls(header)).toContain("md:grid-cols-[1fr_70px_160px_100px_32px]");
+    expect(cls(header)).toContain("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
     expect(header.children).toHaveLength(5);
     expect(screen.queryByLabelText("Line discount")).toBeNull();
   });
@@ -155,7 +155,7 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
   const CARD = { 1440: 626, 768: 657 } as const;
   const room = (width: number, avg: boolean) => {
     const cls = lineRowGrid(false, avg);
-    const cols = /grid-cols-\[([^\]]+)\]/.exec(cls)![1].split("_");
+    const cols = /grid-cols-\[([^\]]+)\](?!.*grid-cols-\[)/.exec(cls)![1].split("_");
     const fixed = cols.slice(1).reduce((n, c) => n + parseInt(c, 10), 0);
     const gap = parseInt(/md:gap-x-(\d)/.exec(cls)![1], 10) * 4;
     return width - fixed - gap * (cols.length - 1);
@@ -171,29 +171,13 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
 
   it("pins the templates (a sale row keeps the wide Rate column)", () => {
     expect(lineRowGrid(false, false)).toBe(
-      "md:grid-cols-[minmax(0,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1",
+      "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1",
     );
     expect(lineRowGrid(false, true)).toBe(
-      "md:grid-cols-[minmax(0,1fr)_48px_80px_64px_44px_24px_64px_24px] md:gap-x-1",
+      "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1 2xl:grid-cols-[minmax(140px,1fr)_48px_80px_64px_44px_24px_64px_24px]",
     );
-    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[1fr_70px_160px_100px_32px]");
+    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
   });
-});
-
-describe("W-1870 r2 round 3: the Other charge row can shrink to the 1024 Item card", () => {
-  const ITEM_CARD_1024 = 377;
-
-  it.each([false, true])(
-    "the description minimum is 0 and the fixed columns plus gaps fit 377 px (Avg. cost %s)",
-    (avg) => {
-      const cls = lineRowGrid(false, avg);
-      const cols = /grid-cols-\[([^\]]+)\]/.exec(cls)![1].split("_");
-      expect(cols[0]).toBe("minmax(0,1fr)");
-      const fixed = cols.slice(1).reduce((n, c) => n + parseInt(c, 10), 0);
-      const gaps = parseInt(/md:gap-x-(\d)/.exec(cls)![1], 10) * 4 * (cols.length - 1);
-      expect(fixed + gaps).toBeLessThanOrEqual(ITEM_CARD_1024);
-    },
-  );
 });
 
 describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () => {
@@ -202,7 +186,9 @@ describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () =
   it.each([false, true])(
     "Discount is >= 64 px and Rate leaves >= 58 px of text (Avg. cost %s)",
     (avg) => {
-      const cols = /grid-cols-\[([^\]]+)\]/.exec(lineRowGrid(false, avg))![1].split("_");
+      const cols = /grid-cols-\[([^\]]+)\](?!.*grid-cols-\[)/
+        .exec(lineRowGrid(false, avg))![1]
+        .split("_");
       const [rate, discount] = [parseInt(cols[2], 10), parseInt(cols[3], 10)];
       expect(discount).toBeGreaterThanOrEqual(64); // "100.00" is 42 px; 64 - 16 = 48 px of room
       expect(rate - INPUT_PAD_X).toBeGreaterThanOrEqual(58);
