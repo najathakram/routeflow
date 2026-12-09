@@ -11,6 +11,9 @@ import {
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { invoiceRefusalSentence } from "@/lib/invoice-edit-refusal-copy";
+import { formatMoney } from "@/lib/format";
+import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
+import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
@@ -57,6 +60,25 @@ const ANSWER_COPY: Record<ShippedLineAnswerValue, { label: string; hint: string 
 const OVERPAY_COPY =
   "This would take the invoice below what was already paid. Add a credit memo for the difference instead.";
 
+/**
+ * W-1884: the money sentence over a credit-note route with something left to credit. Every figure is the server's (`paid`,
+ * `totalAfter`, `creditedBefore`, `excess`) or a stored amount (`nonCashPaid`: applied credit and advance); nothing is worked
+ * out here. `excess` is net of earlier credit memos and of non-cash paid, so each is named and the figures sum:
+ * paid - applied credit/advance - earlier memos - new total = what can be credited. With neither, the short form already sums.
+ */
+function sumsSentence(preview: InvoiceEditPreview, nonCashPaid: number): string {
+  const paid = formatMoney(preview.paid);
+  const total = formatMoney(preview.totalAfter);
+  if (!(preview.creditedBefore > 0) && !(nonCashPaid > 0))
+    return `Paid ${paid}. The new total ${total} is ${formatMoney(preview.excess)} less than that. Add a credit memo for the difference instead.`;
+  const parts = [`Paid ${paid}.`, `New total ${total}.`];
+  if (nonCashPaid > 0) parts.push(`Applied credit or advance ${formatMoney(nonCashPaid)}.`);
+  if (preview.creditedBefore > 0)
+    parts.push(`Earlier credit memos ${formatMoney(preview.creditedBefore)}.`);
+  parts.push(`You can credit up to ${formatMoney(preview.excess)}.`);
+  return parts.join(" ");
+}
+
 export function IssuedEditReview({
   preview: serverPreview,
   saving,
@@ -65,6 +87,8 @@ export function IssuedEditReview({
   onReload,
   onSave,
   onBack,
+  creditMemo,
+  onRerunPreview,
 }: {
   preview: InvoiceEditPreview;
   saving: boolean;
@@ -79,6 +103,19 @@ export function IssuedEditReview({
     shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>,
   ) => void;
   onBack: () => void;
+  /** W-1722: this invoice and its customer; with them a below-paid edit offers the credit memo for the difference. */
+  creditMemo?: {
+    customer: { id: string; businessName: string };
+    invoice: MemoInvoice;
+    /** The invoice's `updatedAt` this review was opened on, sent with the memo so a changed invoice is refused. */
+    invoiceUpdatedAt?: string;
+    /** The page's holder for the memo's key and "made" state, so Back and Review again does not lose them. */
+    hold?: MemoHold;
+    /** What was paid by an applied credit note or advance (not cash); a memo is made only for cash paid beyond the total. */
+    nonCashPaid?: number;
+  };
+  /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
+  onRerunPreview?: () => void;
 }) {
   const [reason, setReason] = useState("");
   const [answer, setAnswer] = useState<ShippedLineAnswerValue>("KEPT");
@@ -118,12 +155,47 @@ export function IssuedEditReview({
           </Button>
         </div>
       )}
-      {preview.route === "credit_note" && (
-        <p className="text-sm text-navy">
-          Paid {fmt(preview.paid)}. The new total {fmt(preview.totalAfter)} is {fmt(preview.excess)}{" "}
-          less than that. Add a credit memo for the difference instead.
+      {preview.route === "credit_note" && preview.excess > 0 && (
+        <p className="text-sm text-navy" data-testid="credit-memo-sums">
+          {sumsSentence(preview, creditMemo?.nonCashPaid ?? 0)}
         </p>
       )}
+      {preview.route === "credit_note" && preview.excess <= 0 && (
+        // Nothing is left to credit; say why, in ONE sentence: earlier credit memos first, else applied credit or an advance.
+        <>
+          {preview.creditedBefore > 0 ? (
+            <p className="text-sm text-navy">
+              Earlier credit memos from this invoice: {formatMoney(preview.creditedBefore)}. Nothing
+              more can be credited here.
+            </p>
+          ) : (
+            (creditMemo?.nonCashPaid ?? 0) > 0 && (
+              <p className="text-sm text-navy">
+                {formatMoney(creditMemo?.nonCashPaid)} of what was paid is credit or an advance
+                applied to this invoice. Take that back off the invoice instead of making a memo for
+                it.
+              </p>
+            )
+          )}
+        </>
+      )}
+      {preview.route === "credit_note" &&
+        creditMemo &&
+        preview.excess > 0 &&
+        preview.totalAfter != null && (
+          <div>
+            <CreditMemoForDifference
+              excess={preview.excess}
+              overTotal={preview.totalAfter}
+              reductionLines={preview.reductionLines}
+              customer={creditMemo.customer}
+              invoice={creditMemo.invoice}
+              invoiceUpdatedAt={creditMemo.invoiceUpdatedAt}
+              hold={creditMemo.hold}
+              onExcessRefused={onRerunPreview}
+            />
+          </div>
+        )}
       {preview.route === "dated_note" && (
         <p className="text-sm text-navy">
           {monthOf(preview.periodKey)} is a filed tax month, so this invoice can&apos;t be changed

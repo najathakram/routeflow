@@ -14,6 +14,7 @@ import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
+import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { useStartCarry } from "./_components/useStartCarry";
 import {
   EditPriceAids,
@@ -462,6 +463,8 @@ export default function EditInvoicePage() {
   const queryClient = useQueryClient();
   // H4: the updatedAt the form was SEEDED from (a background refetch never moves it) and the 409 notice.
   const openedUpdatedAt = React.useRef<string | undefined>(undefined);
+  // W-1722: the credit memo prompt's key and "made" state outlive the review step (Back unmounts it).
+  const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
   const updateInvoice = useUpdateInvoice();
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
@@ -1079,10 +1082,36 @@ export default function EditInvoicePage() {
         saving={updateInvoice.isPending}
         consent={consent}
         stale={stale}
+        creditMemo={
+          invoice.customer
+            ? {
+                customer: { id: invoice.customer.id, businessName: invoice.customer.businessName },
+                invoice: {
+                  id: invoice.id,
+                  invoiceNumber: invoice.invoiceNumber,
+                  orderId: invoice.orderId ?? null,
+                  status: invoice.status,
+                },
+                invoiceUpdatedAt: openedUpdatedAt.current,
+                hold: memoHold.current,
+                nonCashPaid: roundMoney(
+                  Number(invoice.creditApplied ?? 0) + Number(invoice.advanceApplied ?? 0),
+                ),
+              }
+            : undefined
+        }
         onReload={() => {
           setReview(null);
           setConsent(null);
           void reloadStale();
+        }}
+        onRerunPreview={() => {
+          // W-1884: the server said less is left to credit than the review showed; ask the same preview again on the same body.
+          const dto = review.dto;
+          previewEdit.mutate(dto, {
+            onSuccess: (p) => setReview({ dto, preview: p }),
+            onError: (err: any) => issuedError(err),
+          });
         }}
         onSave={(reason, shippedLines) =>
           saveDto({
