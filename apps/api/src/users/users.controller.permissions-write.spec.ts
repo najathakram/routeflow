@@ -132,6 +132,14 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
     ]);
   });
 
+  it("PAYMENT_SPLIT (not drawn) keeps its stored state: a save that omits it does not deny it", async () => {
+    stored(row(), row(["REPORTS"], 1));
+    await put({ granted: without("REPORTS"), expectedVersion: 0 }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
+    ]);
+  });
+
   it("a write that changes nothing writes nothing and keeps the version", async () => {
     stored(row(["REPORTS"], 2));
     const res = await put({ granted: without("REPORTS"), expectedVersion: 2 }).expect(200);

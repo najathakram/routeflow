@@ -333,6 +333,8 @@ enum OperatorPermissionGroup {
   BAD_DEBT
   /// W-1496 T3a: the counter (point of sale) screens. Read by nothing until T3b moves USE_POS_MODE here.
   COUNTER
+  /// W-1469 H-4a: split one payment across invoices by hand. Read by nothing until hand splitting ships; not editable until A3.
+  PAYMENT_SPLIT
 }
 
 // ─── Models (tenancy) ───────────────────────────────────────────────────────────────────
