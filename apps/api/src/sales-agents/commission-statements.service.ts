@@ -15,6 +15,7 @@ import {
 } from "./commission-statements.controller";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { paidInstantOf } from "../common/paid-instant";
+import { lockCommissionStatement } from "./commission-statement-locks";
 
 type PendingLine = {
   kind: "CLAIM" | "ADJUSTMENT" | "CARRYFORWARD";
@@ -227,6 +228,7 @@ export class CommissionStatementsService {
   async approve(id: string) {
     return this.prisma.tenantTransaction(
       async (tx) => {
+        await lockCommissionStatement(tx, this.prisma.getTenantId(), id);
         const statement = await tx.commissionStatement.findUnique({
           where: { id },
           include: { lines: { where: { kind: "CLAIM" } } },
@@ -294,6 +296,7 @@ export class CommissionStatementsService {
 
   async voidStatement(id: string) {
     return this.prisma.tenantTransaction(async (tx) => {
+      await lockCommissionStatement(tx, this.prisma.getTenantId(), id);
       const statement = await tx.commissionStatement.findUnique({
         where: { id },
         include: { lines: true },
@@ -332,6 +335,7 @@ export class CommissionStatementsService {
   async recordPayout(id: string, dto: RecordCommissionPayoutDto) {
     const tz = await tenantTimeZone(this.prisma); // SA-943: once per request, outside the tx
     return this.prisma.tenantTransaction(async (tx) => {
+      await lockCommissionStatement(tx, this.prisma.getTenantId(), id);
       const statement = await tx.commissionStatement.findUnique({
         where: { id },
         include: { agent: { select: { name: true } } },
@@ -359,14 +363,15 @@ export class CommissionStatementsService {
         );
       }
 
-      let category = await tx.expenseCategory.findFirst({
+      // One non-aborting INSERT ... ON CONFLICT DO NOTHING: a P2002 caught here would leave the transaction aborted.
+      await tx.expenseCategory.createMany({
+        data: [{ name: "Commissions and Fees", code: "COMMISSIONS_AND_FEES", isCustom: false }],
+        skipDuplicates: true,
+      });
+      const category = await tx.expenseCategory.findFirst({
         where: { code: "COMMISSIONS_AND_FEES" },
       });
-      if (!category) {
-        category = await tx.expenseCategory.create({
-          data: { name: "Commissions and Fees", code: "COMMISSIONS_AND_FEES", isCustom: false },
-        });
-      }
+      if (!category) throw new ConflictException("Commission expense category is unavailable.");
 
       // SA-943: the payout row's paidAt is an INSTANT (tenant-local day, today = now); Expense.date is a CALENDAR column
       // and keeps its date-only value exactly as before (never through the paid-instant helper).

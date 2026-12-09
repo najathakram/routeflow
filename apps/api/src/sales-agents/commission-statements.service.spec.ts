@@ -403,23 +403,77 @@ describe("CommissionStatementsService", () => {
       models.commissionPayout.findMany.mockResolvedValue([]);
       const expenseCategoryModel = (prisma as any).expenseCategory;
       const expenseModel = (prisma as any).expense;
-      expenseCategoryModel.findFirst.mockResolvedValue(null);
-      expenseCategoryModel.create.mockResolvedValue({ id: "cat-new" });
+      expenseCategoryModel.createMany = jest.fn().mockResolvedValue({ count: 1 });
+      expenseCategoryModel.findFirst.mockResolvedValue({ id: "cat-new" });
       expenseModel.create.mockResolvedValue({ id: "exp-2" });
 
       await service.recordPayout("s1", { amount: 20, method: "CASH" as any });
 
-      expect(expenseCategoryModel.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ code: "COMMISSIONS_AND_FEES", isCustom: false }),
-        }),
-      );
+      expect(expenseCategoryModel.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ code: "COMMISSIONS_AND_FEES", isCustom: false })],
+        skipDuplicates: true,
+      });
+      expect(expenseModel.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ categoryId: "cat-new" }),
+      });
       // Partial payout — statement stays APPROVED, not PAID.
       expect(models.commissionStatement.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ paidAmount: 20, status: "APPROVED" }),
         }),
       );
+    });
+  });
+
+  // W-1888: every writer of an existing statement takes the statement row lock as its FIRST query, so each
+  // guard value (status, payouts already paid, accrual state) is read under it (L-301).
+  describe("statement row lock is the first query (W-1888)", () => {
+    let order: string[];
+    let raw: jest.Mock;
+
+    beforeEach(() => {
+      order = [];
+      raw = jest.fn().mockImplementation(async () => {
+        order.push("lock");
+        return 1;
+      });
+      const base = (prisma as any).forTenant();
+      (prisma.tenantTransaction as jest.Mock).mockImplementation((fn: any) =>
+        fn({ ...base, $executeRaw: raw, $queryRaw: jest.fn() }),
+      );
+      for (const [name, model] of [
+        ["statement.findUnique", models.commissionStatement.findUnique],
+        ["payout.findMany", models.commissionPayout.findMany],
+        ["accrual.findUnique", models.commissionAccrual.findUnique],
+      ] as const) {
+        model.mockImplementation(async () => {
+          order.push(name);
+          return null;
+        });
+      }
+    });
+
+    function expectLockedFirst() {
+      expect(order[0]).toBe("lock");
+      const [strings, ...values] = raw.mock.calls[0];
+      expect(strings.join("?")).toContain('FROM "CommissionStatement"');
+      expect(strings.join("?")).toContain("FOR UPDATE");
+      expect(values).toEqual(["s1", "test-tenant"]);
+    }
+
+    it("recordPayout takes the statement lock before any other query in the transaction", async () => {
+      await service.recordPayout("s1", { amount: 10, method: "ACH" as any }).catch(() => undefined);
+      expectLockedFirst();
+    });
+
+    it("voidStatement takes the statement lock before any other query in the transaction", async () => {
+      await service.voidStatement("s1").catch(() => undefined);
+      expectLockedFirst();
+    });
+
+    it("approve takes the statement lock before any other query in the transaction", async () => {
+      await service.approve("s1").catch(() => undefined);
+      expectLockedFirst();
     });
   });
 
