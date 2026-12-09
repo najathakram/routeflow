@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useShellLeft } from "@/lib/use-shell-left";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import {
@@ -419,6 +420,7 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const shellLeft = useShellLeft(); // the bar starts where the page does, not under the sidebar rail
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
@@ -2884,9 +2886,10 @@ export default function NewInvoicePage() {
       <div
         data-testid="invoice-action-bar"
         ref={actionBarCb}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
+        style={{ left: shellLeft }}
+        className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
-        <div className="flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 lg:ml-60">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {isSale ? (
               deliveredNow ? (

@@ -260,12 +260,24 @@ describe("W-1870 PR-7: page rows", () => {
     expect(cls(summary)).toEqual(expect.arrayContaining(["hidden", "lg:block"]));
   });
 
-  it("P2: the action bar's content starts right of the sidebar from lg, not centred under it", async () => {
-    await lineAfterScan(/new sale/i);
-    const inner = screen.getByTestId("invoice-action-bar").firstElementChild!;
-    expect(cls(inner)).toContain("lg:ml-60");
-    expect(cls(inner)).not.toContain("mx-auto");
-  });
+  it.each([
+    ["open", 240],
+    ["collapsed", 64],
+  ])(
+    "P2: with the sidebar %s the action bar starts at the page (left %ipx), not under the rail",
+    async (_state, left) => {
+      const main = document.createElement("main");
+      main.id = "main-content";
+      main.getBoundingClientRect = () => ({ left }) as DOMRect;
+      document.body.appendChild(main);
+      try {
+        await lineAfterScan(/new sale/i);
+        expect(screen.getByTestId("invoice-action-bar").style.left).toBe(`${left}px`);
+      } finally {
+        main.remove();
+      }
+    },
+  );
 
   it("P3: Reference / PO and Subject are one column at 390 and two from sm", async () => {
     await lineAfterScan(/new sale/i);
