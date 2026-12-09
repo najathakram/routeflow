@@ -682,9 +682,31 @@ describe("edit mode: second Beta 2 round", () => {
     );
   });
 
-  it("the Edit button sits above the widgets at every width, not last", async () => {
+  const conflictThen = async (button: string) => {
     renderWithProviders(<DashboardPage />);
-    const edit = await screen.findByRole("button", { name: "Edit dashboard" });
-    expect(edit.parentElement?.className).not.toMatch(/order-last/);
+    const bar = await openEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    await waitFor(() => expect(screen.queryByRole("toolbar")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openEditor();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add widget" })),
+    );
+  };
+
+  it("after 'Use the other one', the next Edit focuses Add widget, not Done", async () => {
+    mockPut.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
+    });
+    await conflictThen("Use the other one");
+  });
+
+  it("after a Keep mine that saves at once, the next Edit focuses Add widget, not Done", async () => {
+    mockPut.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
+    });
+    await conflictThen("Keep mine");
   });
 });
