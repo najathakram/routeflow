@@ -130,7 +130,6 @@ import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPi
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { useModalReturnFocus } from "@/lib/use-modal-return-focus";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
@@ -1110,7 +1109,7 @@ function NoEmailModal({
 }) {
   const sendFailed = reason?.kind === "send-failed";
   // W-1870 PR-8: opened by a handler, so there is no Radix trigger to return focus to.
-  const returnFocus = useModalReturnFocus();
+  const returnFocus = useFocusReturn();
   return (
     <Modal
       open={reason !== null}
