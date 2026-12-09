@@ -65,7 +65,7 @@ test.describe("saved invoice keyboard path (W-1870)", () => {
 });
 
 test.describe("new sale draft restore (W-1870)", () => {
-  test("Restore puts focus on the first line's field and keeps it there", async ({ page }) => {
+  test("Restore focuses Dismiss, and Dismiss hands focus to the first line", async ({ page }) => {
     const customer = "E2E Fixture Deli Three";
     const product = "E2E Fixture Case Default";
     await page.goto("/invoices/new");
@@ -83,26 +83,23 @@ test.describe("new sale draft restore (W-1870)", () => {
     await page.goto("/invoices/new");
     await page.getByRole("button", { name: "Restore" }).click();
     await expect(page.locator(`input[value="${product}"]`)).toBeVisible();
-    const isFirstLineField = () =>
-      page.evaluate(() => {
-        const a = document.activeElement;
-        const first = document.querySelector<HTMLElement>("input[value]:not([value=''])");
-        return (
-          !!a &&
-          a !== document.body &&
-          a.tagName === "INPUT" &&
-          a === first?.closest("div[class*='grid']")?.querySelector("input")
-        );
-      });
+    // After Restore the banner's Dismiss button holds focus (never a field: that would open the product list).
+    const dismiss = page
+      .getByRole("region", { name: "Unsaved invoice" })
+      .getByRole("button", { name: "Dismiss" });
+    const dismissHasFocus = () =>
+      dismiss.evaluate((el) => el === document.activeElement && el !== document.body);
     for (const [wait, at] of [
       [50, 50],
       [250, 300],
       [700, 1000],
     ] as const) {
       await page.waitForTimeout(wait);
-      expect(await isFirstLineField(), `focus is not on the first line's field at ${at} ms`).toBe(
-        true,
-      );
+      expect(await dismissHasFocus(), `focus is not on Dismiss at ${at} ms`).toBe(true);
     }
+    // Dismiss hands focus to the first line's product field.
+    await page.keyboard.press("Enter");
+    const firstLineProduct = page.getByPlaceholder("Description / product…").first();
+    await expect(firstLineProduct).toBeFocused();
   });
 });

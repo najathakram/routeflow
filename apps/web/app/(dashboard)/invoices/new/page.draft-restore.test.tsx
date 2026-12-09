@@ -801,7 +801,7 @@ describe("W-1870 — focus after Restore", () => {
     const dismiss = await screen.findByRole("button", { name: "Dismiss" });
     await waitFor(() => expect(document.activeElement).toBe(dismiss));
     await user.click(dismiss);
-    const product = screen.getAllByPlaceholderText(/scan barcode, or type product name/i)[0];
+    const product = screen.getByDisplayValue("Widget");
     await waitFor(() => expect(document.activeElement).toBe(product));
   });
 
