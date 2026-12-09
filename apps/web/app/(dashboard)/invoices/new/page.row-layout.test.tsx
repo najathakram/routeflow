@@ -159,9 +159,9 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
 
   it("a sale row carries no empty C-7 slots: item, qty, rate, amount, trash", async () => {
     await lineAfterScan(/new sale/i);
-    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
+    expect(cls(lineRow())).toContain("md:grid-cols-[minmax(180px,1fr)_64px_128px_84px_32px]");
     const header = screen.getByText("Item details").parentElement!;
-    expect(cls(header)).toContain("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
+    expect(cls(header)).toContain("md:grid-cols-[minmax(180px,1fr)_64px_128px_84px_32px]");
     expect(header.children).toHaveLength(5);
     expect(screen.queryByLabelText("Line discount")).toBeNull();
   });
@@ -193,7 +193,7 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
     expect(lineRowGrid(false, true)).toBe(
       "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1 2xl:grid-cols-[minmax(140px,1fr)_48px_80px_64px_44px_24px_64px_24px]",
     );
-    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]");
+    expect(lineRowGrid(true, false)).toBe("md:grid-cols-[minmax(180px,1fr)_64px_128px_84px_32px]");
   });
 });
 

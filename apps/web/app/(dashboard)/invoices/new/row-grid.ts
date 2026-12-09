@@ -12,9 +12,11 @@ export function lineRowGrid(isSale: boolean, showAvgCost: boolean): string {
   // W-1887: the product track has a real floor (a bare 1fr collapsed to 0 beside 360+ px of fixed tracks), and the
   // Avg. cost column exists only from 2xl; below it the template is the one without it (the figure shows in the aids row).
   if (isSale) {
-    const base = "md:grid-cols-[minmax(140px,1fr)_70px_144px_100px_32px]";
+    // W-1870 PR-10: the product floor is 180 (names no longer ellipsize at 1280 with the sidebar open); Qty, Rate and
+    // Amount give back 6 + 16 + 16 px for it (Rate's chip now ellipsizes on one line).
+    const base = "md:grid-cols-[minmax(180px,1fr)_64px_128px_84px_32px]";
     return showAvgCost
-      ? `${base} 2xl:grid-cols-[minmax(140px,1fr)_70px_144px_72px_100px_32px]`
+      ? `${base} 2xl:grid-cols-[minmax(180px,1fr)_64px_128px_72px_84px_32px]`
       : base;
   }
   const base = "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px] md:gap-x-1";
