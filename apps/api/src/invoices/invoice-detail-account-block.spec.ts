@@ -54,6 +54,10 @@ const makeService = (
       forTenant: () => ({
         invoice: { findUnique: jest.fn().mockResolvedValue(stored(over)), findMany },
         customer: { findFirst: jest.fn().mockResolvedValue({ id: buyerCustomerId }) },
+        // IF-4a: owed mode reads the customer's credit (none here, so the rows stay the four)
+        creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+        advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+        return: { findMany: jest.fn().mockResolvedValue([]) },
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
           count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet

@@ -288,7 +288,7 @@ export interface InvoiceSettingsDto {
   hideAmountPaid?: boolean;
   /** true = no Balance Due line on printed invoices. Absent/false = shown. */
   hideBalanceDue?: boolean;
-  /** SA-1197: true = an account customer's invoices print the open balance block. Absent/false = off. */
+  /** SA-1197: true = an account customer's invoices print the open balance block. IF-4a: absent = on; only false turns it off. */
   showAccountBalance?: boolean;
   /** IF-4b: `account` = the open balance block prints the statement's own figures, credit available and balance after credit included. Absent = `owed` (today). */
   accountBalanceMode?: "owed" | "account";

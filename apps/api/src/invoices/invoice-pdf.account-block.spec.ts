@@ -57,6 +57,8 @@ const INVOICE = {
 async function render(opts: {
   config?: Record<string, string>;
   others?: { total: number }[];
+  /** IF-4a: the customer's credit notes (owed mode reads them). */
+  notes?: { id: string; amount: number; amountUsed: number; status: string }[];
   handed?: InvoiceAccountBalance;
   customer?: Record<string, unknown>;
   zone?: string;
@@ -80,6 +82,7 @@ async function render(opts: {
       id: `other-${i}`,
     }));
   }) as any);
+  if (opts.notes) prisma.creditNote.findMany.mockResolvedValue(opts.notes as any);
   // The mock answers only the invoice's own tenant: a read aimed at any other tenant finds no config (M3).
   prisma.tenantConfig.findUnique.mockImplementation((async (args: any) =>
     args?.where?.tenantId === INVOICE.tenantId && opts.zone
@@ -142,6 +145,22 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
       ["others", 30],
       ["thisInvoice", 50],
       ["openBalance", 80],
+    ]);
+  });
+
+  it("IF-4a (owner 2026-12-09): owed mode with credit 35.50 prints Credit available and Balance after credit 87.46", async () => {
+    const { props } = await render({
+      config: ON,
+      others: [{ total: 72.96 }],
+      notes: [{ id: "cn-1", amount: 35.5, amountUsed: 0, status: "ISSUED" }],
+    });
+    expect(props.accountRows.map((r: any) => [r.kind, r.amount])).toEqual([
+      ["heading", null],
+      ["others", 72.96],
+      ["thisInvoice", 50],
+      ["openBalance", 122.96],
+      ["creditAvailable", 35.5],
+      ["afterCredit", 87.46],
     ]);
   });
 
