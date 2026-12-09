@@ -90,6 +90,7 @@ export function CreditAmountPane({
   });
   const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
   const [confirming, setConfirming] = React.useState(false);
+  const [settling, setSettling] = React.useState(false); // the host's re-read after the create is still out
   const [refusal, setRefusal] = React.useState("");
   React.useEffect(() => {
     onConfirmingChange?.(confirming);
@@ -163,6 +164,7 @@ export function CreditAmountPane({
   }
 
   function handleGive() {
+    if (settling) return;
     setRefusal("");
     createCreditNote.mutate(
       {
@@ -187,6 +189,7 @@ export function CreditAmountPane({
       {
         onSuccess: (cn) => {
           const finish = (description?: string) => {
+            setSettling(false);
             toast({
               title: cn.creditNoteNumber
                 ? `Credit memo ${cn.creditNoteNumber} created`
@@ -199,6 +202,7 @@ export function CreditAmountPane({
           // W-1722: a host's line may need the server's answer after the create, so it is awaited (a failed read says
           // nothing); with no host line the toast stays synchronous as before.
           if (!describeCreated) return finish();
+          setSettling(true);
           Promise.resolve(describeCreated(cn))
             .catch(() => undefined)
             .then(finish);
@@ -244,7 +248,7 @@ export function CreditAmountPane({
           >
             Back
           </Button>
-          <Button onClick={handleGive} loading={createCreditNote.isPending}>
+          <Button onClick={handleGive} loading={createCreditNote.isPending || settling}>
             Give credit
           </Button>
         </div>

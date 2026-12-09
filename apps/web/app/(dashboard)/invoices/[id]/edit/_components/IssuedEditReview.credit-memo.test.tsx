@@ -180,6 +180,22 @@ describe("W-1722 PR B: the credit memo button", () => {
     expect(screen.getByText(INVOICE_LOCKED_BY_CREDIT)).toBeTruthy();
   });
 
+  it("landing: a second click on Give credit while the invoice re-read is out shows no second toast", async () => {
+    let release!: (v: unknown) => void;
+    mockGet.mockReturnValue(new Promise((r) => (release = r)));
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    const give = screen.getByRole("button", { name: "Give credit" });
+    expect((give as HTMLButtonElement).disabled).toBe(true);
+    await user.click(give);
+    release(LOCKED);
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
   it("landing: a memo on this invoice that cites lines leaves it editable: plain toast, no lock sentence, no push, Done closes", async () => {
     mockGet.mockResolvedValue(EDITABLE);
     show(preview());
