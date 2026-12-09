@@ -190,6 +190,31 @@ export function widgetDrawn(
   return tileState(id, principal, permsState) !== "hide";
 }
 
+/**
+ * A slot held while the saved layout is still unknown: the widget's own loading render (its own skeleton and its own
+ * height), with every read off (`ready` false, every loading flag on), so nothing is fetched and nothing shifts when the
+ * real widget takes its place.
+ */
+export function ReservedWidgetSlot({ id, ctx }: { id: string; ctx: DashboardWidgetCtx }) {
+  const widget = DASHBOARD_WIDGETS.find((w) => w.id === id);
+  if (!widget) return null;
+  const waiting = {
+    ...ctx,
+    ordersLoading: true,
+    runsLoading: true,
+    driversLoading: true,
+    financeLoading: true,
+    overdueLoading: true,
+    lowStockLoading: true,
+  };
+  const Component = widget.component;
+  return (
+    <div data-testid="widget-reserved" data-reserved={id} aria-busy="true">
+      <Component ctx={waiting} ready={false} />
+    </div>
+  );
+}
+
 /** The #5246 line: the operator's groups could not be read, so `what` is not drawn. Shared with the Add widgets sheet. */
 export function TileAccessFailed({ what }: { what: string }) {
   return (

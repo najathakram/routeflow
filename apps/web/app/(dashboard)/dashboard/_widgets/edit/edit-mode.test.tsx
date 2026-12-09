@@ -338,7 +338,7 @@ describe("edit mode", () => {
       .map((n) => n.getAttribute("data-reserved"));
     expect(order.slice(0, 4)).toEqual(["stat-cards", "pipeline", "ar-aging", "overdue-invoices"]);
     expect(screen.queryByRole("button", { name: "Edit dashboard" })).toBeNull();
-    expect(screen.queryByTestId(/pipeline-(strip|skeleton)/)).toBeNull();
+    expect(screen.queryByTestId("pipeline-strip")).toBeNull();
     await act(async () => {
       answer(
         layout(

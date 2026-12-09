@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Button, Modal, Skeleton, cn } from "@routeflow/ui/web";
+import { Button, Modal } from "@routeflow/ui/web";
 import type { SurfacePrincipal } from "@routeflow/types";
 import type { DashboardWidgetCtx } from "../ctx";
-import { DASHBOARD_WIDGETS, widgetTitle, type PermsState } from "../registry";
+import { DASHBOARD_WIDGETS, ReservedWidgetSlot, type PermsState } from "../registry";
 import { WidgetArea } from "../WidgetArea";
 import type { LayoutEdit } from "../use-layout";
 import { AddWidgetSheet } from "./AddWidgetSheet";
@@ -76,20 +76,13 @@ export function EditChrome({
     return (
       <div className="flex flex-col gap-6">
         <div aria-hidden className={editRow} />
-        {edit.reservedIds.map((id) => (
-          <div
-            key={id}
-            data-testid="widget-reserved"
-            aria-busy="true"
-            aria-label={widgetTitle(id)}
-            className={cn(
-              "rounded-lg border border-surface-border bg-white p-4",
-              DASHBOARD_WIDGETS.find((w) => w.id === id)?.minH ?? "min-h-[120px]",
-            )}
-          >
-            <Skeleton className="h-4 w-1/3" />
-          </div>
-        ))}
+        <WidgetArea
+          ids={edit.reservedIds}
+          ctx={ctx}
+          principal={principal}
+          permsState={permsState}
+          renderSlot={(id) => <ReservedWidgetSlot id={id} ctx={ctx} />}
+        />
       </div>
     );
   }
