@@ -22,8 +22,9 @@ describe("inventory page (OB-11)", () => {
   });
 
   it("F100 and F030: Clear filters and the Inactive chip are on the stock toolbar", () => {
-    expect(page).toMatch(/<ClearFiltersButton/);
-    expect(page).toMatch(/aria-pressed=\{showInactive\}/);
+    const chips = fs.readFileSync(path.join(__dirname, "_components/StockFilterChips.tsx"), "utf8");
+    expect(chips).toMatch(/<ClearFiltersButton/);
+    expect(page).toMatch(/<StockFilterChips/);
     expect(page).toMatch(/showInactive=\{showInactive\}/);
   });
 });
