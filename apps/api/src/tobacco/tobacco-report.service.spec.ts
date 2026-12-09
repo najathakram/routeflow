@@ -186,6 +186,88 @@ describe("TobaccoReportService", () => {
     });
   });
 
+  describe("W-1889: the month ends on the TENANT's calendar, not UTC's", () => {
+    // Only Date is faked: promises, nextTick and timers stay real so the awaited mocks resolve.
+    const at = (iso: string) =>
+      jest.useFakeTimers({
+        now: new Date(iso),
+        doNotFake: [
+          "nextTick",
+          "setImmediate",
+          "clearImmediate",
+          "setTimeout",
+          "clearTimeout",
+          "setInterval",
+          "clearInterval",
+          "queueMicrotask",
+        ],
+      });
+    afterEach(() => jest.useRealTimers());
+
+    it.each([
+      ["America/Chicago", "2027-01-01T02:00:00Z"],
+      ["America/New_York", "2027-01-01T02:00:00Z"],
+    ])("refuses December at 02:00Z on Jan 1 for %s (still Dec 31 locally)", async (zone, iso) => {
+      at(iso);
+      prisma.tenantConfig.findUnique.mockResolvedValue({ businessName: "Acme", timezone: zone });
+      await expect(service.generateForPeriod(2026, 12)).rejects.toThrow(BadRequestException);
+      expect(prisma.tobaccoReport.create).not.toHaveBeenCalled();
+    });
+
+    it("allows December at 06:30Z on Jan 1 for America/Chicago (Jan 1 00:30 locally)", async () => {
+      at("2027-01-01T06:30:00Z");
+      seedPeriodData();
+      prisma.tenantConfig.findUnique.mockResolvedValue({
+        businessName: "Acme",
+        timezone: "America/Chicago",
+      });
+      prisma.tobaccoReport.findFirst.mockResolvedValue(null);
+      prisma.tobaccoReport.create.mockResolvedValue({ id: "rep-1" });
+      await service.generateForPeriod(2026, 12);
+      expect(prisma.tobaccoReport.create).toHaveBeenCalledTimes(1);
+    });
+
+    const chicagoTenant = () => {
+      prisma.tenant.findMany.mockResolvedValue([{ id: "t1" }]);
+      prisma.tenantAddon.findMany.mockResolvedValue([{ tenantId: "t1" }]);
+      prisma.tenantConfig.findUnique.mockResolvedValue({
+        businessName: "Acme",
+        timezone: "America/Chicago",
+      });
+    };
+
+    it("the cron does not cut December at 02:00Z on Jan 1 for a Chicago tenant", async () => {
+      at("2027-01-01T02:00:00Z");
+      chicagoTenant();
+      // November is already generated; December is not.
+      prisma.tobaccoReport.findFirst.mockImplementation(async (args: any) =>
+        args.where.periodMonth === 11 ? { id: "nov", status: "GENERATED" } : null,
+      );
+      const spy = jest.spyOn(service, "generateForPeriod").mockResolvedValue({} as any);
+      await service.generateMonthlyReports();
+      expect(spy).not.toHaveBeenCalledWith(2026, 12, expect.anything());
+    });
+
+    it("the cron generates December once Chicago's Jan 1 has begun, and a second run is a no-op", async () => {
+      at("2027-01-01T08:00:00Z");
+      chicagoTenant();
+      let decDone = false;
+      prisma.tobaccoReport.findFirst.mockImplementation(async (args: any) => {
+        if (args.where.periodMonth === 11) return { id: "nov", status: "GENERATED" };
+        return decDone ? { id: "dec", status: "GENERATED" } : null;
+      });
+      const spy = jest.spyOn(service, "generateForPeriod").mockImplementation(async () => {
+        decDone = true;
+        return {} as any;
+      });
+      await service.generateMonthlyReports();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith(2026, 12, { userId: null });
+      await service.generateMonthlyReports();
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("downloadUrl", () => {
     it("returns a presigned URL for the stored artifact", async () => {
       prisma.tobaccoReport.findUnique.mockResolvedValue({ id: "rep-1", csvKey: "k.csv" });
