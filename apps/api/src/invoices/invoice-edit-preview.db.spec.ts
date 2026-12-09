@@ -198,6 +198,58 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
     expect(p).toMatchObject({ route: "credit_note", totalAfter: 80, paid: 100, excess: 20 });
   });
 
+  describe("W-1884: the excess nets the memos already made from this invoice", () => {
+    let cnSeq = 0;
+    const memo = (s: S, amount: number, o: { status?: "ISSUED" | "APPLIED" | "VOID" } = {}) =>
+      prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          invoiceId: s.inv.id,
+          creditNoteNumber: `CN-W1884-${RUN_SUFFIX}-${++cnSeq}`,
+          amount,
+          status: o.status ?? "ISSUED",
+        },
+      });
+
+    it("W-1884: a second cut after an unapplied memo offers only the remainder", async () => {
+      const s = await paidInvoice("w1884-remainder");
+      await memo(s, 20);
+      const p = await preview(s, { items: screen(s, { qty: 7 }) });
+      expect(p).toMatchObject({
+        route: "credit_note",
+        totalAfter: 70,
+        paid: 100,
+        excess: 10,
+        creditedBefore: 20,
+      });
+    });
+
+    it("W-1884: a memo applied to its own invoice nets out", async () => {
+      const s = await paidInvoice("w1884-self-applied", { status: "PARTIAL", paid: 60 });
+      const cn = await memo(s, 10, { status: "APPLIED" });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: s.inv.id,
+          amount: 10,
+          method: "CREDIT_NOTE",
+          status: "PAID",
+          creditNoteId: cn.id,
+          tenantId: s.tenantId,
+        },
+      });
+      const p = await preview(s, { items: screen(s, { qty: 5 }) });
+      expect(p).toMatchObject({ totalAfter: 50, excess: 0, creditedBefore: 10 });
+    });
+
+    it("W-1884: a void memo does not net", async () => {
+      const s = await paidInvoice("w1884-void");
+      await memo(s, 20, { status: "VOID" });
+      const p = await preview(s, { items: screen(s, { qty: 8 }) });
+      expect(p).toMatchObject({ route: "credit_note", excess: 20, creditedBefore: 0 });
+    });
+  });
+
   it("W-1722: a cut below the paid amount lists the line cut: its own line id and the quantity removed", async () => {
     const s = await paidInvoice("redlines");
     const p = await preview(s, { items: screen(s, { qty: 8 }) });
