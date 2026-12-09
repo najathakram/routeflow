@@ -14,6 +14,9 @@ import { EXCLUDE_OPENING_INVOICES, REAL_INVOICE_STATUSES } from "../common/invoi
 import { csvCell } from "../common/csv";
 import { findGeneratedTobaccoReport } from "../regulated/filed-periods";
 import { sellerDisplayName } from "../common/seller-display-name";
+import { tenantTimeZone } from "../common/tenant-time-zone";
+import { tenantTodayDay } from "../common/calendar-date";
+import { periodEndedForTenant } from "../regulated/period";
 
 @Injectable()
 export class TobaccoReportService {
@@ -48,14 +51,19 @@ export class TobaccoReportService {
   async generateForPeriod(year: number, month: number, opts?: { userId?: string | null }) {
     const periodStart = new Date(Date.UTC(year, month - 1, 1));
     const periodEnd = new Date(Date.UTC(year, month, 1) - 1);
-    if (periodEnd >= new Date()) {
+
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) throw new BadRequestException("Tobacco reports are tenant-scoped");
+
+    // W-1889 (SA-995 §3): the month is complete on the TENANT's calendar, not UTC's, so a US business's
+    // 31st is still the 31st when UTC has turned the 1st (an 11:30 PM local sale would land in no report).
+    if (
+      !periodEndedForTenant(new Date(Date.UTC(year, month, 1)), await tenantTimeZone(this.prisma))
+    ) {
       throw new BadRequestException(
         "Reports can only be generated for completed months — the period must be in the past.",
       );
     }
-
-    const tenantId = this.prisma.getTenantId();
-    if (!tenantId) throw new BadRequestException("Tobacco reports are tenant-scoped");
 
     const { rows, totals } = await this.buildRows(periodStart, periodEnd);
     const periodLabel = `${year}-${String(month).padStart(2, "0")}`;
@@ -317,9 +325,11 @@ export class TobaccoReportService {
     return lines.join("\n") + "\n";
   }
 
-  // ─── Monthly cron — 02:00 UTC on the 1st, for the month just ended ─────────
+  // ─── Daily cron (08:00 UTC) — each tenant's just-ended month, once, on that tenant's own calendar ───
+  // W-1889: a US tenant's month ends hours after UTC's, so the tick is daily and idempotent (skip when the
+  // period is already GENERATED). A tick that lost the race, or a FAILED month, is retried the next day (B332).
 
-  @LeaderCron("0 2 1 * *", "tobacco-report.generateMonthlyReports")
+  @LeaderCron("0 8 * * *", "tobacco-report.generateMonthlyReports")
   async generateMonthlyReports() {
     // One query for all active tobacco_dealer addons, intersect active tenants
     const [activeTenants, tobaccoAddons] = await Promise.all([
@@ -334,15 +344,24 @@ export class TobaccoReportService {
     if (tenants.length === 0) return;
 
     const now = new Date();
-    const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-    const year = prev.getUTCFullYear();
-    const month = prev.getUTCMonth() + 1;
-
     let ok = 0;
     let failed = 0;
     for (const tenant of tenants) {
       // Cron has no HTTP context — run each tenant in its own ALS scope
       await this.tenantCtx.run(tenant.id, async () => {
+        // The month before the tenant's own current month (its zone, not UTC's).
+        let today: string;
+        try {
+          today = tenantTodayDay(await tenantTimeZone(this.prisma), now);
+        } catch (err) {
+          failed++; // zone unreadable: leave this tenant to tomorrow's tick, never abort the others
+          this.logger.error(`[tenant:${tenant.id}] Tobacco report zone read failed: ${err}`);
+          return;
+        }
+        const [ty, tm] = today.split("-").map(Number);
+        const prev = new Date(Date.UTC(ty, tm - 2, 1));
+        const year = prev.getUTCFullYear();
+        const month = prev.getUTCMonth() + 1;
         try {
           // Idempotent: skip if this period already generated (deploy restarts)
           const existing = await findGeneratedTobaccoReport(this.prisma.forTenant(), tenant.id, {
@@ -388,8 +407,10 @@ export class TobaccoReportService {
         }
       });
     }
-    this.logger.log(
-      `Tobacco reports ${year}-${String(month).padStart(2, "0")}: ${ok} generated, ${failed} failed across ${tenants.length} tenant(s).`,
-    );
+    if (ok > 0 || failed > 0) {
+      this.logger.log(
+        `Tobacco reports: ${ok} generated, ${failed} failed across ${tenants.length} tenant(s).`,
+      );
+    }
   }
 }
