@@ -2,7 +2,6 @@ import * as React from "react";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
 import DashboardPage from "../../page";
-import { dropAnimationFor } from "./EditableGrid";
 
 /** W-1497 PR-C: personal edit mode, through the page (test tenant data only). */
 jest.mock("@/components/PwaInstallPrompt", () => ({ PwaInstallPrompt: () => null }));
@@ -45,7 +44,10 @@ jest.mock("@/lib/api/finance", () => ({
 jest.mock("@/lib/api/invoices", () => ({ useInvoices: () => empty }));
 jest.mock("@/lib/api/routes", () => ({ useRouteRuns: () => empty }));
 jest.mock("@/lib/api/drivers", () => ({ useDrivers: () => empty }));
-jest.mock("@/lib/api/products", () => ({ useProducts: () => empty }));
+const mockProducts = jest.fn();
+jest.mock("@/lib/api/products", () => ({
+  useProducts: (...a: unknown[]) => (mockProducts(...a), empty),
+}));
 let impersonating: object | null = null;
 jest.mock("@/lib/impersonation", () => ({
   ...jest.requireActual("@/lib/impersonation"),
@@ -74,9 +76,13 @@ const row = (over: Record<string, unknown> = {}) => ({
 const layout = (user: unknown) => ({
   data: { surface: "DASHBOARD", source: "USER", roleScopeId: "builtin:OPERATOR", user, role: null },
 });
-const asMatchMedia = (wide: boolean) =>
+const asMatchMedia = (wide: boolean, reduced = false) =>
   (window.matchMedia = jest.fn().mockImplementation((query: string) => ({
-    matches: query.includes("min-width: 1024px") ? wide : false,
+    matches: query.includes("min-width: 1024px")
+      ? wide
+      : query.includes("reduce")
+        ? reduced
+        : false,
     media: query,
     addEventListener: jest.fn(),
     removeEventListener: jest.fn(),
@@ -185,9 +191,14 @@ describe("edit mode", () => {
     expect(sent.indexOf("pipeline")).toBe(2);
   });
 
-  it("reduced motion: dropAnimation null", () => {
-    expect(dropAnimationFor(true)).toBeNull();
-    expect(dropAnimationFor(false)).toEqual({ duration: 250, easing: "var(--ease-settle)" });
+  it("reduced motion: the cards carry no lift scale and no transform transition", async () => {
+    asMatchMedia(true, true);
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    const handle = await screen.findByRole("button", { name: /^Reorder Order pipeline/ });
+    const card = handle.closest("[data-card-index]") as HTMLElement;
+    expect(card.style.transition).toBe("");
+    expect(card.style.transform).not.toMatch(/scale/);
   });
 
   it("below 1024 px Edit opens the list sheet with visible Move up/down", async () => {
@@ -255,15 +266,124 @@ describe("edit mode", () => {
   });
 
   it("a cached copy draws the saved layout at once, before the GET answers", async () => {
-    window.localStorage.setItem(
-      "rf-dash-layout:t1:u1",
-      JSON.stringify(layout(row({ doc: { widgets: ["stat-cards"], hidden: ["pipeline"] } })).data),
-    );
     mockGet.mockImplementation(() => new Promise(() => {}));
+    const cached = (doc: unknown) =>
+      window.localStorage.setItem(
+        "rf-dash-layout:t1:u1",
+        JSON.stringify(layout(row({ doc })).data),
+      );
+    cached({ widgets: ["stat-cards", "pipeline"], hidden: [] });
+    const a = renderWithProviders(<DashboardPage />);
+    expect(await screen.findByText("Order pipeline")).toBeTruthy();
+    a.unmount();
+    cached({ widgets: ["stat-cards"], hidden: ["pipeline"] });
     renderWithProviders(<DashboardPage />);
-    expect(
-      await screen.findByText("Key figures", {}, { timeout: 100 }).catch(() => null),
-    ).toBeDefined();
+    expect(await screen.findByText("Today's revenue")).toBeTruthy();
     expect(screen.queryByText("Order pipeline")).toBeNull();
+  });
+
+  it("no Edit before the layout is read; reserved slots stand in and nothing hidden fetches", async () => {
+    let answer: (v: unknown) => void = () => {};
+    mockGet.mockImplementation((url: string) =>
+      url === "/layouts/dashboard"
+        ? new Promise((r) => (answer = r))
+        : Promise.resolve({ data: {} }),
+    );
+    renderWithProviders(<DashboardPage />);
+    expect(await screen.findAllByTestId("widget-reserved")).not.toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Edit dashboard" })).toBeNull();
+    expect(screen.queryByText("Order pipeline")).toBeNull();
+    await act(async () => {
+      answer(
+        layout(
+          row({
+            doc: { widgets: ["recent-orders", "pipeline"], hidden: ["stat-cards", "low-stock"] },
+          }),
+        ),
+      );
+    });
+    expect(await screen.findByRole("button", { name: "Edit dashboard" })).toBeTruthy();
+    expect(screen.queryAllByTestId("widget-reserved")).toHaveLength(0);
+    expect(screen.queryByText("Low stock")).toBeNull();
+    // low stock and the key figures are both hidden: the products read never ran
+    const on = mockProducts.mock.calls.filter((c) => (c[1] as { enabled?: boolean })?.enabled);
+    expect(on).toEqual([]);
+  });
+
+  it("the arrow keys really move a widget", async () => {
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    const handle = await screen.findByRole("button", { name: /^Reorder Order pipeline/ });
+    jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const i = Number(this.closest("[data-card-index]")?.getAttribute("data-card-index") ?? 0);
+      const top = i * 100;
+      return {
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        right: 300,
+        bottom: top + 90,
+        width: 300,
+        height: 90,
+        toJSON() {},
+      } as DOMRect;
+    });
+    handle.focus();
+    const key = async (code: string) =>
+      act(async () => {
+        fireEvent.keyDown(handle, { code, key: code === "Space" ? " " : code });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    await key("Space");
+    await key("ArrowDown");
+    await key("Space");
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(mockPut).toHaveBeenCalled());
+    const sent = mockPut.mock.calls[0][1].doc.widgets as string[];
+    expect(sent.indexOf("pipeline")).toBeGreaterThan(1);
+  });
+
+  it("the 'changed in another window' dialog closes with Esc, sending nothing", async () => {
+    mockPut.mockRejectedValue({
+      response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
+    });
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("toolbar", { name: "Edit dashboard" })).toBeTruthy();
+    expect(mockPut).toHaveBeenCalledTimes(1);
+  });
+
+  it("at 390 the Edit button and the support line's Reset are 44 px tall", async () => {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === "/layouts/dashboard"
+          ? layout(row({ changedBySupportAt: "2026-12-05T12:00:00.000Z" }))
+          : { data: {} },
+      ),
+    );
+    renderWithProviders(<DashboardPage />);
+    const edit = await screen.findByRole("button", { name: "Edit dashboard" });
+    expect(edit.className).toMatch(/max-lg:h-11/);
+    expect(screen.getByRole("button", { name: "Reset" }).className).toMatch(/max-lg:h-11/);
+  });
+
+  it("a failed Undo after Done says so", async () => {
+    mockPut
+      .mockResolvedValueOnce({ data: row({ version: 4 }) })
+      .mockRejectedValueOnce(new Error("offline"));
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText(/Couldn.t undo your dashboard change/)).toBeTruthy();
   });
 });

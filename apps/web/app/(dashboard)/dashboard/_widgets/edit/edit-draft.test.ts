@@ -73,16 +73,16 @@ describe("edit draft (W-1497 PR-C, A13)", () => {
   });
 });
 
-describe("doc cap (PR-A: 32 ids, 64 chars)", () => {
-  it("Done never sends more than 32 ids per list or an id over 64 chars", () => {
-    const many: LayoutDoc = { version: 1, widgets: ["stat-cards"], hidden: [] };
-    const d = startDraft(many);
-    const long = {
-      ...d,
-      widgets: [...Array.from({ length: 40 }, (_, i) => `w${i}`), "x".repeat(65)],
-    };
-    const w = toWrite(long, many) as { doc: { widgets: string[] } };
-    expect(w.doc.widgets).toHaveLength(32);
-    expect(w.doc.widgets.every((id) => id.length <= 64)).toBe(true);
+describe("doc cap (PR-A: 32 ids in all, widgets + hidden combined)", () => {
+  it("adding past 32 ids in all is refused; moving an id between the lists is not an add", () => {
+    const widgets = Array.from({ length: 30 }, (_, i) => `w${i}`);
+    const full: LayoutDoc = { version: 1, widgets, hidden: ["h1", "h2"] };
+    const d = startDraft(full);
+    expect(showWidget(d, "brand-new")).toBe(d);
+    const un = showWidget(d, "h1");
+    expect(un.widgets).toContain("h1");
+    expect(un.widgets.length + un.hidden.length).toBe(32);
+    const hid = hideWidget(d, "w0");
+    expect(hid.widgets.length + hid.hidden.length).toBe(32);
   });
 });
