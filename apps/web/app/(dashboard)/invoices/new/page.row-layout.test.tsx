@@ -26,7 +26,24 @@ jest.mock("@/lib/api-client", () => ({
           ? { id: "prod-1", name: "Gum", pricePerUnit: "5" }
           : url === "/settings"
             ? { taxRate: 0 }
-            : {},
+            : /\/price-summary$/.test(url)
+              ? // PR-9: the price chip only exists once a past sale is known
+                {
+                  "prod-1": {
+                    last3: [
+                      {
+                        date: "2026-09-26T12:00:00.000Z",
+                        unitPrice: 4.5,
+                        unitLabel: "Each",
+                        unitsPerBox: null,
+                        salePack: 1,
+                      },
+                    ],
+                    low: 4.5,
+                    high: 4.5,
+                  },
+                }
+              : {},
       }),
     ),
     post: jest.fn().mockResolvedValue({ data: {} }),
@@ -201,7 +218,7 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
 
   it("a sale line keeps Rate beside Qty (col-span-2) and puts the aids on a col-span-4 row below it", async () => {
     await lineAfterScan(/new sale/i);
-    const history = screen.getByRole("button", { name: /price history/i });
+    const history = await screen.findByRole("button", { name: /^price history: last/i });
     const aidsRow = history.parentElement!;
     const cell = aidsRow.parentElement!;
     const input = screen.getByLabelText("Unit price");
@@ -223,6 +240,7 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
 
   it("Alt+H from the Rate input still opens the history (the scope is the whole Rate cell)", async () => {
     await lineAfterScan(/new sale/i);
+    await screen.findByRole("button", { name: /^price history: last/i });
     fireEvent.keyDown(screen.getByLabelText("Unit price"), {
       key: "h",
       code: "KeyH",
@@ -244,9 +262,10 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
 describe("W-1870 PR-7: page rows", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("P1: the action bar carries the page's one Total; the card totals and the summary say none", async () => {
+  it("P1: the action bar carries the page's one Total; the line cards say none; the summary card repeats it from xl", async () => {
     await lineAfterScan(/new sale/i);
-    expect(screen.queryAllByText(/^Total$/)).toHaveLength(0);
+    // one Total per width: the bar's below xl, the summary card's from xl (the bar's hides there)
+    expect(screen.queryAllByText(/^Total$/)).toHaveLength(1);
     expect(
       within(screen.getByTestId("invoice-action-bar")).getByText("Total amount"),
     ).toBeVisible();
@@ -278,6 +297,51 @@ describe("W-1870 PR-7: page rows", () => {
       }
     },
   );
+
+  it("PR-9 (Mac): the Drafts button has its place in the action bar, so it never floats over a line", async () => {
+    await lineAfterScan(/new sale/i);
+    expect(
+      within(screen.getByTestId("invoice-action-bar")).getByTestId("draft-dock-slot"),
+    ).toBeInTheDocument();
+  });
+
+  it("PR-9 (Mac): the bar stops where the scroller's content ends, not under its 15px scrollbar", async () => {
+    const main = document.createElement("main");
+    main.id = "main-content";
+    main.getBoundingClientRect = () => ({ left: 240 }) as DOMRect;
+    Object.defineProperty(main, "clientWidth", { value: window.innerWidth - 240 - 15 });
+    document.body.appendChild(main);
+    try {
+      await lineAfterScan(/new sale/i);
+      const bar = screen.getByTestId("invoice-action-bar");
+      expect(bar.style.left).toBe("240px");
+      expect(bar.style.right).toBe("15px");
+    } finally {
+      main.remove();
+    }
+  });
+
+  it("PR-9 (Mac): the summary card at xl carries the Total (the bar's Total hides there), never a lone Subtotal", async () => {
+    await lineAfterScan(/new sale/i);
+    const summary = screen.getByTestId("invoice-summary");
+    expect(within(summary).getByText("Total")).toBeVisible();
+    const barTotal = within(screen.getByTestId("invoice-action-bar")).getByText("Total amount");
+    expect(cls(barTotal.parentElement!)).toContain("xl:hidden");
+  });
+
+  it("PR-9 (seat B): the xl summary card is sticky, so the Total stays on screen on a long sale", async () => {
+    await lineAfterScan(/new sale/i);
+    expect(cls(screen.getByTestId("invoice-summary"))).toEqual(
+      expect.arrayContaining(["xl:sticky", "xl:top-4", "xl:self-start"]),
+    );
+  });
+
+  it("PR-9 (seat B): Show cost is 14px text and a 44px target below md", async () => {
+    await lineAfterScan(/new sale/i);
+    const toggle = screen.getByRole("button", { name: "Show cost" });
+    expect(cls(toggle)).toEqual(expect.arrayContaining(["text-sm", "max-md:min-h-11"]));
+    expect(cls(toggle)).not.toContain("text-xs");
+  });
 
   it("P3: Reference / PO and Subject are one column at 390 and two from sm", async () => {
     await lineAfterScan(/new sale/i);

@@ -881,4 +881,16 @@ describe("W-1870 PR-7 P4: the chip's shape", () => {
     expect(cls).toContain("rounded-lg");
     expect(cls).not.toContain("rounded-full");
   });
+
+  it("PR-9 (Mac): the field shape is as tall as the form fields (h-10), and the till's pill keeps 44px", () => {
+    const { rerender } = render(<CounterDateChip value="" today={TODAY} onChange={jest.fn()} />);
+    expect(screen.getByTestId("counter-date-chip").className).toContain("min-h-[44px]");
+    rerender(<CounterDateChip value="" today={TODAY} onChange={jest.fn()} shape="field" />);
+    const chip = screen.getByTestId("counter-date-chip");
+    expect(chip.className).toContain("min-h-10");
+    expect(chip.className).not.toContain("min-h-[44px]");
+    expect(screen.getByRole("button", { name: /Sale date|Order date/ }).className).toContain(
+      "min-h-10",
+    );
+  });
 });

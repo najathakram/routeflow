@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { Eye, EyeOff } from "lucide-react";
+import { Check, Eye, EyeOff } from "lucide-react";
 import {
   computeMarginFraction,
   priceForMarginFloor,
@@ -173,24 +173,29 @@ export function MarginHint({
   const cls = classifyMargin(margin, floor);
   const cost = costPerSellingUnit(Number(unitCost), unitsPerBox);
   const below = cls === "belowFloor" || cls === "belowCost";
-  const color = below ? "text-danger" : cls === "warn" ? "text-amber-600" : "text-navy/40";
+  const color = below ? "text-danger" : cls === "warn" ? "text-amber-700" : "text-navy/60";
   const floorPrice = priceForMarginFloor(Number(unitCost), floor, unitsPerBox);
   const costText = `cost $${cost.toFixed(2)} · ${(margin * 100).toFixed(1)}%`;
+  // W-1870 PR-9: the line already has the floor price (both cents-rounded): a button that re-offers it is a dead control
+  const atFloor = !!onSetToFloor && unitPrice === floorPrice;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       {concealed ? (
-        <button
-          type="button"
-          ref={eyeRef}
-          onClick={toggleEye}
-          title="Show cost & margin"
-          {...eyeLabel("Show cost & margin")}
-          className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
-          data-testid="cost-eye"
-        >
-          <Eye className="h-3.5 w-3.5" />
-        </button>
+        // No toggle handed in: the caller owns one control for every line, so no eye here
+        onToggleConcealed && (
+          <button
+            type="button"
+            ref={eyeRef}
+            onClick={toggleEye}
+            title="Show cost & margin"
+            {...eyeLabel("Show cost & margin")}
+            className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
+            data-testid="cost-eye"
+          >
+            <Eye className="h-3.5 w-3.5" />
+          </button>
+        )
       ) : (
         <>
           {productId ? (
@@ -228,12 +233,21 @@ export function MarginHint({
           onClose={() => setHistoryOpen(false)}
         />
       )}
-      {below && !acked && onSetToFloor && (
+      {atFloor && (
+        <span
+          data-testid="at-floor"
+          className="inline-flex items-center gap-1 text-[11px] text-navy/70"
+        >
+          <Check className="h-3 w-3" aria-hidden />
+          At floor ${floorPrice.toFixed(2)}
+        </span>
+      )}
+      {below && !acked && !atFloor && onSetToFloor && (
         <>
           <button
             type="button"
             onClick={() => onSetToFloor(floorPrice)}
-            className={`rounded border border-danger/30 px-1.5 py-0.5 ${cue} font-semibold text-danger transition-colors hover:bg-danger-bg`}
+            className={`rounded border border-red-700/40 px-1.5 py-0.5 ${cue} font-semibold text-red-700 transition-colors hover:bg-red-50`}
           >
             Set to floor ${floorPrice.toFixed(2)}
           </button>
@@ -241,7 +255,7 @@ export function MarginHint({
             <button
               type="button"
               onClick={onSellAnyway}
-              className={`${cue} font-semibold text-navy/50 underline underline-offset-2 hover:text-navy`}
+              className={`${cue} font-semibold text-navy/70 underline underline-offset-2 hover:text-navy`}
             >
               Sell anyway
             </button>

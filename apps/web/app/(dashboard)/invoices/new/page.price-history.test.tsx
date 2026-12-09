@@ -50,6 +50,8 @@ jest.mock("@/lib/api/tracked-categories", () => ({
   useTrackedCategories: () => ({ data: [] }),
 }));
 
+/** The popover's own rows (PR-9: using a last price is chip, then Use in the popover). */
+let mockHistoryRows: Array<Record<string, unknown>> = [];
 const mockSummary = jest.fn<Promise<{ data: PriceSummaryResponse }>, [string, string[]]>();
 const mockGet = jest.fn((url: string, config?: { params?: Record<string, string> }) => {
   const m = /^\/customers\/([^/]+)\/price-summary$/.exec(url);
@@ -62,7 +64,7 @@ const mockGet = jest.fn((url: string, config?: { params?: Record<string, string>
         productId: "p",
         productName: "p",
         costVisible: false,
-        rows: [],
+        rows: mockHistoryRows,
         summaries: [],
         references: { listPrice: null, tierPrice: null, changeSinceLast: null },
       },
@@ -107,6 +109,27 @@ const sale = (productId: string, unitPrice: number, date = "2026-09-26T12:00:00.
     },
   }) as unknown as PriceSummaryResponse;
 
+const historyRow = (unitPrice: number, date = "2026-09-26T12:00:00.000Z") => ({
+  date,
+  source: "INVOICE",
+  unitPrice,
+  unitLabel: "Case",
+  unitsPerBox: 12,
+  salePack: 12,
+  qty: 1,
+  boxes: 1,
+  pieces: 0,
+  avgCostAtSale: null,
+  invoiceId: "i1",
+  invoiceNumber: "INV-1",
+  orderId: "o1",
+  orderNumber: "ORD-1",
+  priceType: null,
+});
+/** The one chip: "Last $18.75 · Sep 26" (its accessible name contains that text). */
+const chipRe = (price: string) =>
+  new RegExp("^Price history: Last \\$" + price.replace(".", "\\."));
+
 type User = ReturnType<typeof userEvent.setup>;
 async function openForm(name: RegExp, customer = "Acme Co") {
   const user = userEvent.setup();
@@ -136,18 +159,21 @@ beforeEach(() => {
     { id: "cust-2", businessName: "Beta Co" },
   ];
   mockSearchProducts = [COLA, CHIPS];
+  mockHistoryRows = [];
   mockSummary.mockImplementation(async () => ({ data: {} }));
 });
 
 describe("I-214 RF-INV-01: last prices on the New sale form", () => {
-  it("T1: a New sale line with a customer and a product shows Price history beside Rate", async () => {
+  it("T1: a New sale line with a customer and a product shows ONE price chip beside Rate, once history is known", async () => {
+    mockSummary.mockImplementation(async () => ({ data: sale("prod-1", 18.75) }));
     const user = await openForm(NEW_SALE);
-    expect(screen.queryByRole("button", { name: "Price history" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Price history/ })).not.toBeInTheDocument();
     await pickProduct(user, "Cola");
-    expect(await screen.findByRole("button", { name: "Price history" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: chipRe("18.75") })).toBeEnabled();
+    expect(screen.getAllByRole("button", { name: /^Price history/ })).toHaveLength(1);
   });
 
-  it("T2: two product lines send ONE price-summary request and show the last prices as chips", async () => {
+  it("T2: two product lines send ONE price-summary request and show each line's last price as its one chip", async () => {
     mockSummary.mockImplementation(async () => ({
       data: { ...sale("prod-1", 18.75), ...sale("prod-2", 8.5, "2026-08-03T12:00:00.000Z") },
     }));
@@ -155,10 +181,8 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await pickProduct(user, "Cola");
     await user.click(screen.getByRole("button", { name: /add line item/i }));
     await pickProduct(user, "Chips", 1);
-    expect(
-      await screen.findByRole("button", { name: /^Use last price \$18\.75 from/ }),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: /^Use last price \$8\.50 from/ })).toBeVisible();
+    expect(await screen.findByRole("button", { name: chipRe("18.75") })).toBeVisible();
+    expect(screen.getByRole("button", { name: chipRe("8.50") })).toBeVisible();
     // the last request carries both ids; no request per line, none with an order to exclude
     const calls = summaryCalls();
     const last = calls[calls.length - 1][1] as { params: Record<string, string> };
@@ -170,15 +194,21 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
 
   it("T3 / Rev05-3: a history price reaches Rate only on a tap, and a special price then asks for a reason", async () => {
     mockSummary.mockImplementation(async () => ({ data: sale("prod-1", 18.75) }));
+    mockHistoryRows = [historyRow(18.75)];
     const user = await openForm(NEW_SALE);
     await pickProduct(user, "Cola");
-    const chip = await screen.findByRole("button", { name: /^Use last price \$18\.75 from/ });
+    const chip = await screen.findByRole("button", { name: chipRe("18.75") });
     const rate = screen.getByLabelText("Unit price") as HTMLInputElement;
     await new Promise((r) => setTimeout(r, 50)); // let any effect that would write a price run
     expect(rate.value).toContain("15"); // the customer's special price, not the history price
     expect(rate.value).not.toContain("18.75");
     expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
     await user.click(chip);
+    // the chip only opens the popover: nothing reaches Rate until Use this price
+    expect((screen.getByLabelText("Unit price") as HTMLInputElement).value).not.toContain("18.75");
+    const dialog = await screen.findByRole("dialog", { name: "Price history" });
+    await within(dialog).findByText("INV-1");
+    await user.click(within(dialog).getByRole("button", { name: /Use this price/ }));
     expect((screen.getByLabelText("Unit price") as HTMLInputElement).value).toContain("18.75");
     expect(screen.getByLabelText("Reason (required)")).toBeInTheDocument();
   });
@@ -194,18 +224,18 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     );
     const user = await openForm(NEW_SALE);
     await pickProduct(user, "Cola");
-    await screen.findByRole("button", { name: /^Use last price \$18\.75 from/ });
+    await screen.findByRole("button", { name: chipRe("18.75") });
     await user.click(screen.getByTitle("Remove customer"));
     await pickCustomer(user, "Beta Co");
     await waitFor(() =>
       expect(summaryCalls().some(([u]) => /cust-2/.test(u as string))).toBe(true),
     );
-    expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
-    expect(screen.queryByText("No previous sales to this customer")).not.toBeInTheDocument();
+    // the first customer's price is gone: the chip only says it is checking, and claims no "no sales"
+    expect(screen.queryByRole("button", { name: chipRe("18.75") })).not.toBeInTheDocument();
+    expect(screen.getByText("Checking prices…")).toBeVisible();
+    expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
     release({ data: sale("prod-1", 21) });
-    expect(
-      await screen.findByRole("button", { name: /^Use last price \$21\.00 from/ }),
-    ).toBeVisible();
+    expect(await screen.findByRole("button", { name: chipRe("21.00") })).toBeVisible();
   });
 
   it("Rev05-2: a slow answer for the earlier customer is discarded when it arrives late", async () => {
@@ -222,13 +252,11 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await waitFor(() => expect(summaryCalls().length).toBe(1));
     await user.click(screen.getByTitle("Remove customer"));
     await pickCustomer(user, "Beta Co");
-    expect(
-      await screen.findByRole("button", { name: /^Use last price \$21\.00 from/ }),
-    ).toBeVisible();
+    expect(await screen.findByRole("button", { name: chipRe("21.00") })).toBeVisible();
     releaseFirst({ data: sale("prod-1", 99) });
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole("button", { name: /\$99\.00/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Use last price \$21\.00 from/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: chipRe("21.00") })).toBeVisible();
   });
 
   it("Rev05-2: a slow answer for the earlier PRODUCT is discarded when the line changes product", async () => {
@@ -246,41 +274,43 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     const desc = screen.getAllByPlaceholderText("Description / product…")[0];
     await user.clear(desc);
     await pickProduct(user, "Chips");
-    expect(
-      await screen.findByRole("button", { name: /^Use last price \$8\.50 from/ }),
-    ).toBeVisible();
+    expect(await screen.findByRole("button", { name: chipRe("8.50") })).toBeVisible();
     releaseFirst({ data: sale("prod-1", 99) });
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole("button", { name: /\$99\.00/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Use last price \$8\.50 from/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: chipRe("8.50") })).toBeVisible();
   });
 
   it("Rev05-1: no history for this customer says so and never shows another customer's price", async () => {
     mockSummary.mockImplementation(async () => ({ data: {} }));
     const user = await openForm(NEW_SALE);
     await pickProduct(user, "Cola");
-    expect(await screen.findByText("No previous sales to this customer")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
+    expect(await screen.findByText("No past sales")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Price history/ })).not.toBeInTheDocument();
     // the all-customer comparison is the popover's own, separately labelled; the form never asks for it
     expect(
       mockGet.mock.calls.some(([, c]) => (c as { params?: { compare?: string } })?.params?.compare),
     ).toBe(false);
   });
 
-  it("Rev05-4: a chip names its unit and its date", async () => {
+  it("Rev05-4: the chip names its price and its date, and the popover row names the unit", async () => {
     mockSummary.mockImplementation(async () => ({ data: sale("prod-1", 18.75) }));
+    mockHistoryRows = [historyRow(18.75)];
     const user = await openForm(NEW_SALE);
     await pickProduct(user, "Cola");
-    const chip = await screen.findByRole("button", { name: /^Use last price \$18\.75 from/ });
-    expect(chip.textContent).toMatch(/case/i);
+    const chip = await screen.findByRole("button", { name: chipRe("18.75") });
     expect(chip.textContent).toMatch(/Sep 26/);
+    await user.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "Price history" });
+    await within(dialog).findByText("INV-1");
+    expect(dialog.textContent).toMatch(/case/i);
   });
 
   it("Rev05-5: the form's own preview draft never counts as history (no draft or order id is sent)", async () => {
     mockSummary.mockImplementation(async () => ({ data: sale("prod-1", 18.75) }));
     const user = await openForm(NEW_SALE);
     await pickProduct(user, "Cola");
-    await screen.findByRole("button", { name: /^Use last price/ });
+    await screen.findByRole("button", { name: /^Price history: Last/ });
     for (const [, config] of summaryCalls()) {
       expect(Object.keys((config as { params: object }).params)).toEqual(["productIds"]);
     }
@@ -295,12 +325,12 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await user.click(second);
     await user.type(second, "Delivery fee");
     await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: "Price history" })).toHaveLength(1),
+      expect(screen.getAllByRole("button", { name: /^Price history/ })).toHaveLength(1),
     );
     const cell = screen
       .getAllByLabelText("Unit price")[0]
       .closest("[data-rate-cell]") as HTMLElement;
-    expect(within(cell).getByRole("button", { name: "Price history" })).toBeVisible();
+    expect(within(cell).getByRole("button", { name: /^Price history/ })).toBeVisible();
   });
 
   it("T11: a seven-line form prefetches history for at most AUTO_FETCH_BUDGET lines", async () => {
@@ -336,6 +366,6 @@ describe("I-214 RF-INV-04: the three entry points are unchanged", () => {
     expect(screen.getByRole("button", { name: NEW_SALE })).toBeVisible();
     expect(screen.getByRole("button", { name: OTHER })).toBeVisible();
     // choosing one shows no price-history control until a customer and a product exist
-    expect(screen.queryByRole("button", { name: "Price history" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Price history/ })).not.toBeInTheDocument();
   });
 });

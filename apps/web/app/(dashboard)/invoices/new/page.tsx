@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useShellLeft } from "@/lib/use-shell-left";
+import { useShellInsets } from "@/lib/use-shell-left";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import {
@@ -420,7 +421,7 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
-  const shellLeft = useShellLeft(); // the bar starts where the page does, not under the sidebar rail
+  const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
@@ -2294,15 +2295,15 @@ export default function NewInvoicePage() {
                     type="button"
                     onClick={() => setShowAvgCost((v) => !v)}
                     className={cn(
-                      "flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors",
+                      "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
                       showAvgCost
                         ? "bg-brand-500/10 text-brand-500"
                         : "text-navy/70 hover:text-navy",
                     )}
-                    title="Toggle average cost column (not included in invoice)"
+                    title="Show cost and margin on every line (not included in invoice)"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    {showAvgCost ? "Hide avg. cost" : "Show avg. cost"}
+                    {showAvgCost ? "Hide cost" : "Show cost"}
                   </button>
                 </div>
                 {/* Table header */}
@@ -2634,7 +2635,7 @@ export default function NewInvoicePage() {
                           />
                         )}
                         {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
-                          <p className="text-[9px] text-navy/70 text-right mt-0.5">
+                          <p className="text-[11px] text-navy/70 text-right mt-0.5">
                             ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
                             {w.base.short.one}
                           </p>
@@ -2644,7 +2645,7 @@ export default function NewInvoicePage() {
                           item={item}
                           floor={floorForCategory(marginConfig, item.category)}
                           acked={floorAcked.has(item.key)}
-                          onDemand
+                          costShown={showAvgCost}
                           cueSize="body"
                           onSetToFloor={setLinePrice}
                           onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
@@ -2812,7 +2813,10 @@ export default function NewInvoicePage() {
           </div>
 
           {/* ── Right column (2/5) ── */}
-          <div data-testid="invoice-summary" className="hidden space-y-4 xl:col-span-2 xl:block">
+          <div
+            data-testid="invoice-summary"
+            className="hidden space-y-4 xl:sticky xl:top-4 xl:col-span-2 xl:block xl:self-start"
+          >
             <Card title="Invoice summary">
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">
@@ -2836,6 +2840,10 @@ export default function NewInvoicePage() {
                     </dd>
                   </div>
                 )}
+                <div className="flex justify-between border-t border-surface-border pt-2">
+                  <dt className="font-semibold text-navy">Total</dt>
+                  <dd className="text-base font-bold text-navy">{fmt(total)}</dd>
+                </div>
               </dl>
             </Card>
           </div>
@@ -2882,7 +2890,7 @@ export default function NewInvoicePage() {
       <div
         data-testid="invoice-action-bar"
         ref={actionBarCb}
-        style={{ left: shellLeft }}
+        style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -2992,8 +3000,11 @@ export default function NewInvoicePage() {
             >
               Cancel
             </button>
+            {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
+            <DraftDockSlot />
           </div>
-          <div className="text-right">
+          {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
+          <div className="text-right xl:hidden">
             <p className="text-xs text-navy/70">Total amount</p>
             <p className="text-lg font-bold text-navy">{fmt(total)}</p>
           </div>

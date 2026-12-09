@@ -334,8 +334,8 @@ describe("U: the picker", () => {
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
     await typeInto(user, screen.getByLabelText("Unit price"), "22.50");
-    await user.click(screen.getByRole("button", { name: /show avg\. cost/i }));
-    await user.click(screen.getByRole("button", { name: /hide avg\. cost/i }));
+    await user.click(screen.getByRole("button", { name: /^show cost$/i }));
+    await user.click(screen.getByRole("button", { name: /^hide cost$/i }));
     expect(screen.getByLabelText("Unit price")).toHaveValue("22.50");
     await saveDraft(user);
     expect(posted()[0]).toMatchObject({ unitPrice: 22.5, unitLabel: "Case" });
