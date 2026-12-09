@@ -509,3 +509,121 @@ describe("edit mode", () => {
     expect(await screen.findByText(/Couldn.t undo your dashboard change/)).toBeTruthy();
   });
 });
+
+describe("edit mode: focus, announcements, hint and toasts (Beta 2)", () => {
+  const live = () => document.querySelector("[id^='DndLiveRegion']")?.textContent ?? "";
+  const rects = () =>
+    jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const i = Number(this.closest("[data-card-index]")?.getAttribute("data-card-index") ?? 0);
+      const top = i * 100;
+      return {
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        right: 300,
+        bottom: top + 90,
+        width: 300,
+        height: 90,
+        toJSON() {},
+      } as DOMRect;
+    });
+  const key = async (el: HTMLElement, code: string) =>
+    act(async () => {
+      fireEvent.keyDown(el, { code, key: code === "Space" ? " " : code });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  const esc = async (el: Element) =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      fireEvent.keyDown(el, { key: "Escape", code: "Escape" });
+    });
+
+  it("entering edit mode focuses the bar's first control", async () => {
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add widget" })),
+    );
+  });
+
+  it("Esc on the Add widgets sheet returns focus to Add widget", async () => {
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    const add = within(bar).getByRole("button", { name: "Add widget" });
+    add.focus();
+    fireEvent.click(add);
+    await esc(await screen.findByRole("dialog"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(add));
+  });
+
+  it("Esc on the 'changed in another window' prompt returns focus to Done", async () => {
+    mockPut.mockRejectedValue({
+      response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
+    });
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    const done = within(bar).getByRole("button", { name: "Done" });
+    done.focus();
+    fireEvent.click(done);
+    await esc(await screen.findByRole("dialog"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Done" })),
+    );
+  });
+
+  it("Esc on the phone sheet returns focus to Edit dashboard", async () => {
+    asMatchMedia(false);
+    renderWithProviders(<DashboardPage />);
+    const edit = await screen.findByRole("button", { name: "Edit dashboard" });
+    edit.focus();
+    fireEvent.click(edit);
+    await esc(await screen.findByRole("dialog"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit dashboard" })),
+    );
+  });
+
+  it("pick-up says 'Picked up', and 'Moved to position' only after a move", async () => {
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    const handle = await screen.findByRole("button", { name: /^Reorder Order pipeline/ });
+    rects();
+    handle.focus();
+    await key(handle, "Space");
+    expect(live()).toMatch(/Picked up Order pipeline, position 2 of/);
+    await key(handle, "ArrowDown");
+    expect(live()).toMatch(/Moved to position 3 of/);
+  });
+
+  it("the 'Already using the default' hint clears as soon as the draft differs", async () => {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(url === "/layouts/dashboard" ? layout(null) : { data: {} }),
+    );
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    expect(within(bar).getByText("Already using the default")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    expect(within(bar).queryByText("Already using the default")).toBeNull();
+    fireEvent.click(within(bar).getByRole("button", { name: "Reset" }));
+    expect(within(bar).getByText("Already using the default")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("toolbar")).toBeNull());
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  it("toasts replace each other: a second hide never stacks a second 'hidden' toast", async () => {
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Order pipeline" }));
+    expect(await screen.findAllByText(/hidden$/)).toHaveLength(1);
+    expect(screen.queryByText("Low stock hidden")).toBeNull();
+  });
+});
