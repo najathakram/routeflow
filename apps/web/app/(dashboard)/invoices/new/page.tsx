@@ -2322,7 +2322,7 @@ export default function NewInvoicePage() {
                           data-testid="line-name-mobile"
                           data-name={item.description}
                           aria-hidden="true"
-                          className="pointer-events-none absolute left-px right-12 top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
+                          className="pointer-events-none absolute left-px right-[49px] top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
                         />
                       )}
                       {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder
@@ -2576,7 +2576,7 @@ export default function NewInvoicePage() {
                     {/* From md up the line total is the Amount column, before the trash (W-1870 r2); below md the card carries it. */}
                     <span
                       data-testid="line-total-amount"
-                      className="hidden pt-2 text-right text-sm font-medium text-navy md:block"
+                      className="hidden whitespace-nowrap pt-2 text-right text-sm font-medium text-navy md:block"
                     >
                       {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
                     </span>

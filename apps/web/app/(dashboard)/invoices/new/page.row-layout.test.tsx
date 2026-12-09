@@ -189,6 +189,7 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
       ]),
     );
     expect(name).toHaveAttribute("aria-hidden", "true");
+    expect(cls(name)).toContain("right-[49px]"); // clear of the input's right border
     expect(cls(name.parentElement!)).toContain("group");
     expect(cls(name.parentElement!)).toContain("relative");
   });
@@ -206,6 +207,11 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
 });
 
 describe("W-1870 PR-10 A6 polish (class checks)", () => {
+  it('the Amount cell never wraps ("Not counted" at 78 px)', async () => {
+    await lineAfterScan(/new sale/i);
+    expect(cls(screen.getByTestId("line-total-amount"))).toContain("whitespace-nowrap");
+  });
+
   it("the delivered-today pair is one row of two at 390, the date field takes the next row", async () => {
     await lineAfterScan(/new sale/i);
     const yes = screen.getByRole("button", { name: /yes, delivered today/i });

@@ -37,18 +37,40 @@ describe("InvoiceLineCost costShown", () => {
     expect(container.firstElementChild!.className).toContain("scroll-mb-[var(--invoice-bar-h");
   });
 
-  it("PR-10 F12: the red cue scrolls itself into view once when it first appears (nearest, above the bar)", () => {
+  it("PR-10 F12: below-floor lines on load or when data arrives never scroll (New sale draft restore, Edit)", () => {
     const spy = jest.fn();
     Element.prototype.scrollIntoView = spy;
     const { rerender } = render(
-      <InvoiceLineCost {...props} item={{ ...item, unitPrice: 30 }} costShown />,
+      <div data-rate-cell>
+        <input aria-label="Unit price" />
+        <InvoiceLineCost {...props} item={{ ...item, unitPrice: 1 }} costShown />
+      </div>,
     );
-    expect(spy).not.toHaveBeenCalled(); // a healthy margin shows no cue
-    rerender(<InvoiceLineCost {...props} item={{ ...item, unitPrice: 1 }} costShown />);
+    rerender(
+      <div data-rate-cell>
+        <input aria-label="Unit price" />
+        <InvoiceLineCost {...props} item={{ ...item, unitPrice: 1, avgCost: 1.6 }} costShown />
+      </div>,
+    );
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("PR-10 F12: the cue scrolls once when the person's own edit in that line's Rate cell makes it appear", () => {
+    const spy = jest.fn();
+    Element.prototype.scrollIntoView = spy;
+    const ui = (unitPrice: number) => (
+      <div data-rate-cell>
+        <input aria-label="Unit price" />
+        <InvoiceLineCost {...props} item={{ ...item, unitPrice }} costShown />
+      </div>
+    );
+    const { rerender, getByLabelText } = render(ui(30));
+    getByLabelText("Unit price").focus();
+    rerender(ui(1));
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({ block: "nearest" });
-    rerender(<InvoiceLineCost {...props} item={{ ...item, unitPrice: 1.1 }} costShown />);
-    expect(spy).toHaveBeenCalledTimes(1); // still the same cue: no second scroll
+    rerender(ui(1.1));
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("undefined (the Edit page): the eye stays, with a 44px minimum width on a phone", () => {

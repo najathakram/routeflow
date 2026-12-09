@@ -245,7 +245,11 @@ export function InvoiceLineCost({
   const cueUp = React.useRef(false);
   React.useEffect(() => {
     const cue = wrapRef.current?.querySelector("[data-floor-cue]");
-    if (cue && !cueUp.current) wrapRef.current?.scrollIntoView?.({ block: "nearest" });
+    // Only the person's own edit scrolls: focus sits in this line's Rate cell. A load, a restored draft or arriving
+    // cost data (also the Edit page) never moves the page.
+    const scope = wrapRef.current?.closest("[data-rate-cell]") ?? wrapRef.current?.closest("li");
+    const mine = !!scope?.contains(document.activeElement);
+    if (cue && !cueUp.current && mine) wrapRef.current?.scrollIntoView?.({ block: "nearest" });
     cueUp.current = !!cue;
   });
   if (!item.productId) return null;
