@@ -2,6 +2,7 @@ import * as React from "react";
 import { Badge, Card, cn } from "@routeflow/ui/web";
 import { useDrivers, type Driver } from "@/lib/api/drivers";
 import type { DashboardWidgetCtx } from "./ctx";
+import { PanelLoadError } from "./shared";
 import { DRIVER_LIST_PARAMS, POLL } from "./use-dashboard-queries";
 
 const DRIVER_STATUS_MIN_H = "min-h-[116px]";
@@ -9,7 +10,7 @@ const DRIVER_STATUS_MIN_H = "min-h-[116px]";
 /** Driver status list (operator, routes add-on): one page of 20; the exact active count is a key figure. */
 export function DriverStatusSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const { routesAccess } = ctx;
-  const { data, isLoading } = useDrivers(DRIVER_LIST_PARAMS, {
+  const { data, isLoading, isError, refetch } = useDrivers(DRIVER_LIST_PARAMS, {
     ...POLL,
     enabled: ready && routesAccess,
   });
@@ -23,7 +24,9 @@ export function DriverStatusSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; read
         </div>
       ) : (
         <ul key="drivers-loaded" className="-mx-6 -mb-6 divide-y divide-surface-border">
-          {drivers.length === 0 ? (
+          {isError && !data ? (
+            <PanelLoadError message="Couldn't load driver status." onRetry={() => void refetch()} />
+          ) : drivers.length === 0 ? (
             <li className="px-6 py-4 text-sm text-navy/70">No drivers found</li>
           ) : (
             drivers.map((driver: Driver) => (
