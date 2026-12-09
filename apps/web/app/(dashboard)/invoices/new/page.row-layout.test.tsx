@@ -257,7 +257,7 @@ describe("W-1870 PR-7: page rows", () => {
     const qty = screen.getByText("Total quantity");
     expect(qty.closest("[data-testid=invoice-summary]")).toBeNull();
     const summary = screen.getByTestId("invoice-summary");
-    expect(cls(summary)).toEqual(expect.arrayContaining(["hidden", "lg:block"]));
+    expect(cls(summary)).toEqual(expect.arrayContaining(["hidden", "xl:block"]));
   });
 
   it.each([

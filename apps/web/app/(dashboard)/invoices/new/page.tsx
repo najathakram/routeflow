@@ -2812,11 +2812,7 @@ export default function NewInvoicePage() {
           </div>
 
           {/* ── Right column (2/5) ── */}
-<<<<<<< HEAD
-          <div className="space-y-4 xl:col-span-2">
-=======
-          <div data-testid="invoice-summary" className="hidden space-y-4 lg:col-span-2 lg:block">
->>>>>>> 34959dd116 (feat(web): new sale page rows for the Apple bar (W-1870 PR-7))
+          <div data-testid="invoice-summary" className="hidden space-y-4 xl:col-span-2 xl:block">
             <Card title="Invoice summary">
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">
