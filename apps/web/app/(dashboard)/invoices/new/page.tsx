@@ -2295,7 +2295,7 @@ export default function NewInvoicePage() {
                     type="button"
                     onClick={() => setShowAvgCost((v) => !v)}
                     className={cn(
-                      "flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors",
+                      "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
                       showAvgCost
                         ? "bg-brand-500/10 text-brand-500"
                         : "text-navy/70 hover:text-navy",
@@ -2813,7 +2813,10 @@ export default function NewInvoicePage() {
           </div>
 
           {/* ── Right column (2/5) ── */}
-          <div data-testid="invoice-summary" className="hidden space-y-4 xl:col-span-2 xl:block">
+          <div
+            data-testid="invoice-summary"
+            className="hidden space-y-4 xl:sticky xl:top-4 xl:col-span-2 xl:block xl:self-start"
+          >
             <Card title="Invoice summary">
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">

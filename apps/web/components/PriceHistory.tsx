@@ -674,7 +674,7 @@ export function PriceHistoryButton({
   productId?: string | null;
   productName: string;
   /** A visible word beside the clock (SA-1066 F07). Part of the same button; the accessible name stays "Price history". */
-  label?: string;
+  label?: React.ReactNode;
   /** W-1870 PR-9: a name that contains the visible label (WCAG 2.5.3); default "Price history". */
   ariaLabel?: string;
   /** W-1870 PR-9: the label's own classes (default: the 11px quiet label). */

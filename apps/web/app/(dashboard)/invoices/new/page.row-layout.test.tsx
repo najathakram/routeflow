@@ -329,6 +329,20 @@ describe("W-1870 PR-7: page rows", () => {
     expect(cls(barTotal.parentElement!)).toContain("xl:hidden");
   });
 
+  it("PR-9 (seat B): the xl summary card is sticky, so the Total stays on screen on a long sale", async () => {
+    await lineAfterScan(/new sale/i);
+    expect(cls(screen.getByTestId("invoice-summary"))).toEqual(
+      expect.arrayContaining(["xl:sticky", "xl:top-4", "xl:self-start"]),
+    );
+  });
+
+  it("PR-9 (seat B): Show cost is 14px text and a 44px target below md", async () => {
+    await lineAfterScan(/new sale/i);
+    const toggle = screen.getByRole("button", { name: "Show cost" });
+    expect(cls(toggle)).toEqual(expect.arrayContaining(["text-sm", "max-md:min-h-11"]));
+    expect(cls(toggle)).not.toContain("text-xs");
+  });
+
   it("P3: Reference / PO and Subject are one column at 390 and two from sm", async () => {
     await lineAfterScan(/new sale/i);
     const grid = screen.getByPlaceholderText(/e\.g\. PO-1234/).parentElement!.parentElement!;

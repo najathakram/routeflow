@@ -139,3 +139,34 @@ describe("PR-9 two type steps and 44px targets", () => {
     expect(retry.className).toContain("max-md:min-w-11");
   });
 });
+
+describe("PR-9 (seat B) quiet states keep their height and tone", () => {
+  it("'No past sales' reserves the 44px row below lg, so the row does not shrink when history settles", () => {
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={{ id: "c1", businessName: "Acme Co" }}
+        item={{ key: "k1", productId: "prod-1", description: "Cola", unitsPerBox: 12 }}
+        locked={false}
+        summary={{ data: {}, isSuccess: true, isPlaceholderData: false }}
+        onUsePrice={jest.fn()}
+      />,
+    );
+    expect(screen.getByText("No past sales").className).toContain("min-h-11");
+    expect(screen.getByText("No past sales").className).toContain("lg:min-h-0");
+  });
+
+  it("'Checking prices…' is as readable as the notes (navy/60), not dimmed", () => {
+    renderWithProviders(
+      <InvoiceLineAids
+        customer={{ id: "c1", businessName: "Acme Co" }}
+        item={{ key: "k1", productId: "prod-1", description: "Cola", unitsPerBox: 12 }}
+        locked={false}
+        summary={{ data: undefined, isSuccess: false, isPlaceholderData: false }}
+        onUsePrice={jest.fn()}
+      />,
+    );
+    const cls = screen.getByRole("button", { name: /Checking prices/ }).className;
+    expect(cls).toContain("text-navy/60");
+    expect(cls).not.toContain("opacity-40");
+  });
+});

@@ -188,9 +188,11 @@ describe("InvoiceLineAids", () => {
         onUsePrice={onUse}
       />,
     );
-    expect(screen.queryByRole("button", { name: /Use last price/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Price history/ })).not.toBeInTheDocument();
-    expect(screen.getByText("No past sales")).toBeVisible();
+    // never offered as a price: no "Last $2.00" chip text, no direct use
+    expect(screen.queryByText(/\$2\.00/)).not.toBeInTheDocument();
+    // but the customer HAS past sales: no "No past sales" claim, and the history stays one tap away
+    expect(screen.queryByText("No past sales")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Price history/ })).toBeEnabled();
   });
 
   it("Rev05-4: the chip carries its price and its date, and the popover row names the unit", async () => {
@@ -379,7 +381,12 @@ describe("InvoiceLineAids", () => {
     );
     const chip = screen.getByRole("button", { name: /^Price history: Last \$18\.75/ });
     expect(chip.textContent).toBe("Last $18.75 · Sep 26");
-    expect(within(chip).getByText("Last $18.75 · Sep 26")).toHaveClass("text-sm");
+    expect(chip.querySelector("span.text-sm")).not.toBeNull();
+    // the chip wraps inside its own cell and never runs under the next column
+    expect(chip).not.toHaveClass("whitespace-nowrap");
+    expect(chip).toHaveClass("max-w-full");
+    // the date is kept whole
+    expect(within(chip).getByText("Sep 26")).toHaveClass("whitespace-nowrap");
     for (let el: HTMLElement | null = chip; el && el !== document.body; el = el.parentElement) {
       expect(el.className).not.toMatch(/overflow-hidden|truncate|whitespace-nowrap/);
     }

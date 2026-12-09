@@ -121,20 +121,31 @@ export function InvoiceLineAids({
   const failed = !!summary.isError && !summary.isSuccess;
   const newest = usableChipRows(entry, hints.unitHint, hints.packHint, fmtDate)[0];
   const day = started ? formatLastDay(started.lastDay) : null;
-  const none = settled && !newest && !started;
+  // Any past sale (even in another unit or pack) keeps the chip, so the history popover stays reachable
+  const hasPast = (entry?.last3?.length ?? 0) > 0;
+  const none = settled && !hasPast && !started;
   // W-1870 PR-9 (owner Q1): ONE chip in the price slot. Its states are its own text, never an extra line; using Last is
   // chip -> Use in the popover (2 taps). The chip's name contains its visible text (WCAG 2.5.3).
   const when = newest ? fmtDate(newest.date) : null;
+  // the date is kept whole: the label wraps before it, never inside it
+  const withDay = (head: string, d: string | null) =>
+    d ? (
+      <>
+        {head} · <span className="whitespace-nowrap">{d}</span>
+      </>
+    ) : (
+      head
+    );
   const chipText = started
-    ? `Last price${day ? ` · ${day}` : ""}`
+    ? withDay("Last price", day)
     : newest
-      ? `Last ${fmtMoney(newest.unitPrice)}${when ? ` · ${when}` : ""}`
-      : "Last price";
+      ? withDay(`Last ${fmtMoney(newest.unitPrice)}`, when)
+      : "Past prices";
   const chipName = started
     ? `Price history: Last price${day ? `, ${day}` : ""}`
     : newest
       ? `Price history: Last ${fmtMoney(newest.unitPrice)}${when ? `, ${when}` : ""}`
-      : "Price history";
+      : "Price history: Past prices";
   return (
     <>
       {started && (
@@ -157,14 +168,16 @@ export function InvoiceLineAids({
           Couldn&apos;t load · Try again
         </button>
       ) : none ? (
-        <span className="block text-[11px] text-navy/70">No past sales</span>
-      ) : !newest && !started ? (
+        <span className="flex min-h-11 items-center text-[11px] text-navy/70 lg:min-h-0">
+          No past sales
+        </span>
+      ) : !newest && !started && !hasPast ? (
         // Still checking: a label only. It mounts no history button, so it fetches nothing and holds no slot
         <button
           type="button"
           disabled
           aria-label="Price history: Checking prices"
-          className={`${AID_TARGET} inline-flex h-auto w-auto items-center justify-start gap-1 rounded px-1 text-sm font-medium text-navy/70 disabled:cursor-not-allowed disabled:opacity-40`}
+          className={`${AID_TARGET} inline-flex h-auto w-auto items-center justify-start gap-1 rounded px-1 text-sm font-medium text-navy/60 disabled:cursor-not-allowed`}
         >
           <History className="h-3.5 w-3.5" aria-hidden />
           Checking prices…
@@ -181,7 +194,7 @@ export function InvoiceLineAids({
           label={chipText}
           ariaLabel={chipName}
           labelClassName="text-sm font-medium text-navy/70"
-          className={`${AID_TARGET} h-auto w-auto justify-start text-sm`}
+          className={`${AID_TARGET} h-auto w-auto max-w-full justify-start text-sm`}
           excludeInvoiceId={excludeInvoiceId}
           scopeSelector={scopeSelector}
         />
