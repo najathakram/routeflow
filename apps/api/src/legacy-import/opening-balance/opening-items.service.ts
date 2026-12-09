@@ -209,6 +209,7 @@ export class OpeningItemsService {
         },
       });
 
+      const linksKnown = read.items.some((i) => i.txnId !== null);
       const issues: StageIssueInput[] = [...read.issues];
       const rows = read.items.map((i) => ({
         item: i,
@@ -243,22 +244,12 @@ export class OpeningItemsService {
               ...(txnIds.length ? [{ sourceTxnId: { in: txnIds } }] : []),
             ],
           },
-          select: {
-            id: true,
-            batchId: true,
-            openingBatchId: true,
-            sourceKey: true,
-            sourceNumber: true,
-            sourceCustomerKey: true,
-            sourceTxnSpace: true,
-            sourceTxnId: true,
-            file: { select: { kind: true } },
-          },
+          include: { file: { select: { kind: true } } },
         });
         const upsert = {
           at: { tenantId, batchId: batch.id, fileId },
           source,
-          linksKnown: read.items.some((i) => i.txnId !== null),
+          linksKnown,
         };
         const otherSource = await tx.legacySalesDocument.findMany({
           where: {
@@ -326,13 +317,7 @@ export class OpeningItemsService {
         }
       }
       const kept = rows.filter((r) => !hold.has(r.row.id)).map((r) => r.row);
-      await insertDocuments(
-        tx,
-        { source, linksKnown: read.items.some((i) => i.txnId !== null), part: "OPENING" },
-        kept,
-        [],
-        1,
-      );
+      await insertDocuments(tx, { source, linksKnown, part: "OPENING" }, kept, [], 1);
       if (issues.length > 0) {
         await tx.legacyImportIssue.createMany({
           data: issues.map((i) => ({
