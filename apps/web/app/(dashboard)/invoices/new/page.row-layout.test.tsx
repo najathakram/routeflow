@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { lineRowGrid } from "./row-grid";
 
@@ -208,4 +208,49 @@ describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () =
       expect(rate - INPUT_PAD_X).toBeGreaterThanOrEqual(58);
     },
   );
+});
+
+describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("a sale line keeps Rate beside Qty (col-span-2) and puts the aids on a col-span-4 row below it", async () => {
+    await lineAfterScan(/new sale/i);
+    const history = screen.getByRole("button", { name: /price history/i });
+    const aidsRow = history.parentElement!;
+    const cell = aidsRow.parentElement!;
+    const input = screen.getByLabelText("Unit price");
+    expect(cls(cell)).toContain("max-md:contents");
+    expect(cls(aidsRow)).toContain("max-md:col-span-4");
+    expect(cls(input.parentElement!)).toContain("max-md:col-span-2");
+    expect(aidsRow).not.toContainElement(input);
+    expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
+  });
+
+  it("a blank sale line's aids row is empty and hidden below md (no stray gap)", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    const row = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!.children[1];
+    expect(row).toBeEmptyDOMElement();
+    expect(cls(row)).toContain("max-md:empty:hidden");
+  });
+
+  it("Alt+H from the Rate input still opens the history (the scope is the whole Rate cell)", async () => {
+    await lineAfterScan(/new sale/i);
+    fireEvent.keyDown(screen.getByLabelText("Unit price"), {
+      key: "h",
+      code: "KeyH",
+      altKey: true,
+    });
+    expect(await screen.findByRole("dialog", { name: "Price history" })).toBeInTheDocument();
+  });
+
+  it("an Other charge card keeps its Rate and Qty cells exactly as before (col-span-2, no contents)", async () => {
+    await lineAfterScan(/other charge/i);
+    const cell = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!;
+    expect(cls(cell)).toContain("max-md:col-span-2");
+    expect(cls(cell)).not.toContain("max-md:contents");
+    expect(cell.innerHTML).not.toContain("max-md:col-span-4");
+    expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
+  });
 });

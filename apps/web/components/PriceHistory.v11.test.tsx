@@ -151,6 +151,20 @@ describe("keyboard", () => {
     await waitFor(() => expect(input).toHaveFocus());
   });
 
+  it("W-1870: Alt+H opens on a Mac layout (key is a symbol, code is KeyH) and the button names its shortcut", async () => {
+    renderBtn();
+    expect(screen.getByRole("button", { name: "Price history" })).toHaveAttribute(
+      "aria-keyshortcuts",
+      "Alt+H",
+    );
+    fireEvent.keyDown(screen.getByLabelText("price input"), {
+      key: "˙",
+      code: "KeyH",
+      altKey: true,
+    });
+    expect(await screen.findByRole("dialog", { name: "Price history" })).toBeInTheDocument();
+  });
+
   it("Esc closes and returns focus to the trigger (not the price field)", async () => {
     const user = userEvent.setup();
     renderBtn();
