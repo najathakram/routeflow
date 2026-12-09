@@ -8,6 +8,7 @@ import { fmtCalendarDate } from "@/lib/formatting";
 import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
 import type { DashboardWidgetCtx } from "./ctx";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
+import { PanelLoadError } from "./shared";
 import { POLL, ROUTE_RUNS_PARAMS } from "./use-dashboard-queries";
 
 const ROUTE_RUNS_MIN_H = "min-h-[455px]";
@@ -88,11 +89,15 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
   const zoneQ = useTenantTimeZoneQuery(ready && routesAccess);
   const zone = zoneQ.isError && !zoneQ.loaded ? null : zoneQ.zone;
   const columns = React.useMemo(() => routeColumnsFor(zone), [zone]);
-  const { data, isLoading } = useRouteRuns(ROUTE_RUNS_PARAMS, {
-    ...POLL,
-    enabled: ready && routesAccess,
-  });
-  const waiting = !ready || !routesAccess || isLoading;
+  const { data, isLoading, isError, isFetching, errorUpdateCount, refetch } = useRouteRuns(
+    ROUTE_RUNS_PARAMS,
+    {
+      ...POLL,
+      enabled: ready && routesAccess,
+    },
+  );
+  const failed = !data && (isError || errorUpdateCount > 0);
+  const waiting = !ready || !routesAccess || (isLoading && !failed);
   return (
     <Card className={waiting ? ROUTE_RUNS_MIN_H : undefined}>
       <div className="mb-4 flex items-center justify-between">
@@ -110,6 +115,12 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
             <div key={i} className="h-10 rounded bg-navy/10" />
           ))}
         </div>
+      ) : failed ? (
+        <PanelLoadError
+          message="Couldn't load scheduled route runs."
+          onRetry={() => void refetch()}
+          busy={isFetching}
+        />
       ) : (
         <div key="runs-loaded" className="-mx-6 -mb-6">
           <Table
