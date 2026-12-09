@@ -52,6 +52,8 @@ export interface DashboardWidget {
   loadingPatch?: Partial<DashboardWidgetCtx>;
   /** Try again for a widget fed by a shared read (the others own their query and refetch on remount). */
   retry?: (ctx: DashboardWidgetCtx) => void;
+  /** The cached reads this widget draws from (key prefixes); Retry resets them before it redraws. */
+  queryKeys?: readonly (readonly unknown[])[];
   /** Reserved height class for the widget's error line. */
   minH?: string;
 }
@@ -82,6 +84,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     mayUse: (p) => tileMayUse(p, "ar-aging"),
     loadingPatch: { financeLoading: true },
     retry: (c) => c.onRetryFinance(),
+    queryKeys: [["finance-dashboard"]],
     minH: AR_AGING_MIN_H,
   },
   {
@@ -93,6 +96,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     mayUse: (p) => tileMayUse(p, "overdue-invoices"),
     loadingPatch: { overdueLoading: true },
     retry: (c) => c.onRetryOverdue(),
+    queryKeys: [["invoices"]],
     minH: OVERDUE_PANEL_MIN_H,
   },
   {
@@ -101,6 +105,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     band: "main",
     component: UrgentOrdersSlot,
     mayUse: (p) => tileMayUse(p, "urgent-orders"),
+    queryKeys: [["orders", { urgent: true }]],
     drawnFor: (g) => g.isOperator,
   },
   {
@@ -109,6 +114,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     band: "main",
     component: RouteRunsSlot,
     mayUse: (p) => tileMayUse(p, "route-runs"),
+    queryKeys: [["routes"]],
     drawnFor: (g) => (g.isOperator || g.isDriver) && (g.routesAccess || g.reserveRoutesSlot),
   },
   {
@@ -117,6 +123,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     band: "side",
     component: DriverStatusSlot,
     mayUse: (p) => tileMayUse(p, "driver-status"),
+    queryKeys: [["drivers"]],
     drawnFor: (g) => g.isOperator && (g.routesAccess || g.reserveRoutesSlot),
   },
   {
@@ -128,6 +135,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     mayUse: (p) => tileMayUse(p, "low-stock"),
     loadingPatch: { lowStockLoading: true },
     retry: (c) => c.onRetryLowStock(),
+    queryKeys: [["products"]],
     minH: LOW_STOCK_MIN_H,
   },
   {
@@ -211,6 +219,7 @@ export function DashboardWidgetSlot({
       busy={state === "loading"}
       onRetry={widget.retry ? () => widget.retry?.(ctx) : undefined}
       minH={widget.minH}
+      queryKeys={widget.queryKeys}
     >
       <Component ctx={wctx} ready={state === "show"} />
     </WidgetFrame>
