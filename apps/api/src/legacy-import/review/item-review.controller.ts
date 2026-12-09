@@ -4,9 +4,9 @@ import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length } from "class-val
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { Roles } from "../../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard";
-import { RolesGuard } from "../../auth/guards/roles.guard";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { LegacyImportSwitchGuard } from "../stage/legacy-import-switch";
+import { RolesGuard } from "../../auth/guards/roles.guard";
 import { ItemReviewService } from "./item-review.service";
 
 /** A note is not an item kind a person marks; every other kind is. */
