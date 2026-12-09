@@ -119,6 +119,7 @@ import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
+import { BarEditLink } from "./_components/BarEditLink";
 import {
   type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
@@ -311,10 +312,12 @@ function RecordPaymentModal({
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
-  const focusReturn = useFocusReturn(() =>
-    document.querySelector<HTMLElement>(
-      '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
-    ),
+  const focusReturn = useFocusReturn(
+    () =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
+      ),
+    { focusFirst: true },
   );
   const [form, setForm] = React.useState<PaymentFormState>({
     method: "ACH",
@@ -1109,7 +1112,7 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
-  const returnFocus = useFocusReturn();
+  const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
       open={reason !== null}
@@ -2027,16 +2030,7 @@ export default function InvoiceDetailPage() {
 
             {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Edit is hidden
               and Send is locked with its reason beside it; the note below explains (edit the order). */}
-            {!folded && barEdit && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<Pencil className="h-3.5 w-3.5" />}
-                href={barEdit.href}
-              >
-                {barEdit.label}
-              </Button>
-            )}
+            {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
               <UpdateFromOrderAction invoice={invoice} status={status} />
             </OtherAction>
