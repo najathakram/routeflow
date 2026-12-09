@@ -28,6 +28,13 @@ export interface SurfaceLayoutGetResponse {
   role: SurfaceLayoutRowView | null;
 }
 
+/** GET /layouts/dashboard/roles/:roleScopeId (W-1497 PR-D): a role's saved default, and how many people keep their own. */
+export interface SurfaceLayoutRoleResponse {
+  roleScopeId: string;
+  role: SurfaceLayoutRowView | null;
+  personalCount: number;
+}
+
 /** PUT /layouts/dashboard/me. `doc: null` resets (the row stays, holding a tombstone). */
 export interface SurfaceLayoutSaveBody {
   doc: Record<string, unknown> | null;

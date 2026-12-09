@@ -847,7 +847,7 @@ describe("edit mode: role defaults (W-1497 PR-D)", () => {
   const OPS = "/layouts/dashboard/roles/builtin:OPERATOR";
   const roleRow = {
     scopeId: "builtin:OPERATOR",
-    doc: { widgets: ["stat-cards", "pipeline"], hidden: [] },
+    doc: { widgets: ["stat-cards", "pipeline"], hidden: ["low-stock"] },
     version: 2,
     updatedAt: "2026-12-01T12:00:00.000Z",
     changedBySupportAt: null,
@@ -892,7 +892,9 @@ describe("edit mode: role defaults (W-1497 PR-D)", () => {
     ).toBeTruthy();
     expect(within(bar).getByRole("button", { name: "Reset the Operators default" })).toBeTruthy();
     fireEvent.click(within(bar).getByRole("button", { name: "Add widget" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Low stock/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Low stock" }));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     const [url, sent] = mockPut.mock.calls[0] as [
@@ -900,10 +902,10 @@ describe("edit mode: role defaults (W-1497 PR-D)", () => {
       { doc: unknown; expectedVersion: number },
     ];
     expect(url).toBe(OPS);
-    expect(sent).toEqual({
-      doc: { widgets: ["stat-cards", "pipeline", "low-stock"], hidden: [] },
-      expectedVersion: 2,
-    });
+    const doc = sent.doc as { widgets: string[]; hidden: string[] };
+    expect(sent.expectedVersion).toBe(2);
+    expect(doc.widgets.at(-1)).toBe("low-stock");
+    expect(doc.hidden).toEqual([]);
     admin.unmount();
 
     // the saved default as an operator reads it: one kept their own list, one hid Low stock

@@ -143,7 +143,21 @@ export function EditChrome({
         : !edit.editing && <div aria-hidden className={editRow} />}
       {support}
       {edit.editing && wide && (
-        <EditBar onAdd={() => setAdding(true)} {...common} onRetry={edit.retry} />
+        <EditBar
+          onAdd={() => setAdding(true)}
+          {...common}
+          onRetry={edit.retry}
+          target={
+            edit.canEditRoles
+              ? {
+                  id: edit.target,
+                  locked: edit.targetLocked,
+                  personalCount: edit.personalCount,
+                  onPick: edit.pickTarget,
+                }
+              : undefined
+          }
+        />
       )}
       {edit.editing && wide ? (
         <EditableGrid

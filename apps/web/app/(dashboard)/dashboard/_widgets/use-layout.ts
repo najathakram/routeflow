@@ -4,9 +4,11 @@ import {
   defaultLayoutFor,
   resolveLayoutDoc,
   type LayoutDoc,
+  type SurfaceLayoutRowView,
   type SurfacePrincipal,
 } from "@routeflow/types";
 import {
+  fetchRoleDefault,
   isLayoutConflict,
   layoutCacheKey,
   useDashboardLayoutQuery,
@@ -30,6 +32,13 @@ import {
 
 const UNDO_MS = 8000;
 const isRecord = (v: unknown): v is { widgets: unknown } => !!v && typeof v === "object";
+const hasDoc = (doc: unknown) => isRecord(doc) && Array.isArray(doc.widgets);
+/** A role whose default the admin is editing (W-1497 PR-D), with its saved row and how many people keep their own. */
+interface RoleEdit {
+  id: string;
+  row: SurfaceLayoutRowView | null;
+  personalCount: number;
+}
 
 /**
  * W-1497 PR-C: the dashboard's saved layout and the personal edit mode over it. Only an operator or a business admin with a
@@ -63,7 +72,10 @@ export function useLayoutEdit(args: {
   const [saveFailed, setSaveFailed] = React.useState(false);
   const discarded = React.useRef<Draft | null>(null);
   const query = useDashboardLayoutQuery({ enabled: canEdit, cacheKey, paused: draft !== null });
-  const save = useSaveDashboardLayout(cacheKey);
+  // PR-D: null = the person's own layout; else the role default an admin edits. Kept after Done so Undo writes to the same
+  // place; the next Edit starts from Me.
+  const [roleEdit, setRoleEdit] = React.useState<RoleEdit | null>(null);
+  const save = useSaveDashboardLayout(cacheKey, roleEdit?.id ?? null);
   const data = canEdit ? query.data : undefined;
 
   const effectiveDefault = React.useMemo(
@@ -81,7 +93,17 @@ export function useLayoutEdit(args: {
     () => resolveLayoutDoc(data?.user?.doc ?? null, effectiveDefault, data?.user?.version),
     [data, effectiveDefault],
   );
-  const hasOwn = isRecord(data?.user?.doc) && Array.isArray(data?.user?.doc.widgets);
+  const hasOwn = hasDoc(data?.user?.doc);
+  // What the draft is compared with, reset to and saved against: the person's layout, or the role's default.
+  const target = React.useMemo(() => {
+    if (!roleEdit) return { base: saved, dflt: effectiveDefault, hasRow: hasOwn };
+    const dflt = defaultLayoutFor(roleEdit.id);
+    return {
+      base: resolveLayoutDoc(roleEdit.row?.doc ?? null, dflt, roleEdit.row?.version),
+      dflt,
+      hasRow: hasDoc(roleEdit.row?.doc),
+    };
+  }, [roleEdit, saved, effectiveDefault, hasOwn]);
   const isDrawn = React.useCallback(
     (id: string) => widgetDrawn(id, gate, principal, permsState),
     [gate, principal, permsState],
@@ -104,8 +126,8 @@ export function useLayoutEdit(args: {
     value: draft && [draft.widgets, draft.hidden, draft.reset],
   });
 
-  const open = (from: Draft = startDraft(saved)) => {
-    setBaseVersion(saved.version);
+  const open = (from: Draft = startDraft(target.base), version = target.base.version) => {
+    setBaseVersion(version);
     setConflict(false);
     setSaveFailed(false);
     setDraft(from);
@@ -130,7 +152,7 @@ export function useLayoutEdit(args: {
   };
 
   const send = (expectedVersion: number) => {
-    const w = draft && toWrite(draft, saved);
+    const w = draft && toWrite(draft, target.base);
     if (!w) return setDraft(null);
     setSaveFailed(false);
     save.mutate(
@@ -138,7 +160,9 @@ export function useLayoutEdit(args: {
       {
         onSuccess: (row) => {
           setDraft(null);
-          const before = hasOwn ? { widgets: saved.widgets, hidden: saved.hidden } : null;
+          const before = target.hasRow
+            ? { widgets: target.base.widgets, hidden: target.base.hidden }
+            : null;
           toast({
             title: "Dashboard saved",
             duration: UNDO_MS,
@@ -164,12 +188,14 @@ export function useLayoutEdit(args: {
     );
   };
   const keepMine = async () => {
-    const fresh = await query.refetch();
+    const version = roleEdit
+      ? ((await fetchRoleDefault(roleEdit.id)).role?.version ?? 0)
+      : ((await query.refetch()).data?.user?.version ?? 0);
     setConflict(false);
-    send(fresh.data?.user?.version ?? 0);
+    send(version);
   };
   const useOther = async () => {
-    await query.refetch();
+    if (!roleEdit) await query.refetch();
     setConflict(false);
     discard("Your changes were dropped");
   };
@@ -190,6 +216,8 @@ export function useLayoutEdit(args: {
 
   return {
     canEdit,
+    /** Only a business admin sets a role's default. */
+    canEditRoles: canEdit && role === "TENANT_ADMIN",
     /** The saved layout has been read (or cached): editing before that would save against version 0. */
     loaded: data !== undefined,
     drawn,
@@ -200,14 +228,39 @@ export function useLayoutEdit(args: {
     leaveDialog: leave.dialog,
     visible: draft ? visibleOf(draft, isDrawn) : drawn,
     // Reset does something when a row is saved, or when the draft already differs from the default.
-    canReset: !!draft && !draft.reset && (hasOwn || isChanged(draft, effectiveDefault)),
+    canReset: !!draft && !draft.reset && (target.hasRow || isChanged(draft, target.dflt)),
     changedBySupportAt: data?.user?.changedBySupportAt ?? null,
     saving: save.isPending,
     conflict,
     saveFailed,
     isDrawn,
-    start: () => open(),
-    startWithReset: () => open(resetDraft(startDraft(saved), effectiveDefault)),
+    start: () => (setRoleEdit(null), open(startDraft(saved), saved.version)),
+    startWithReset: () => (
+      setRoleEdit(null),
+      open(resetDraft(startDraft(saved), effectiveDefault), saved.version)
+    ),
+    /** Which "Edit for" target is open: "me" or a role slot id (an admin only). */
+    target: roleEdit?.id ?? "me",
+    personalCount: roleEdit?.personalCount ?? 0,
+    /** Switching target needs Done or Cancel first, so a draft is never carried across. */
+    targetLocked: !!draft && isChanged(draft, target.base),
+    pickTarget: async (id: string) => {
+      if (draft && isChanged(draft, target.base)) return;
+      if (id === "me") return void (setRoleEdit(null), open(startDraft(saved), saved.version));
+      try {
+        const r = await fetchRoleDefault(id);
+        const next = { id, row: r.role, personalCount: r.personalCount };
+        const doc = resolveLayoutDoc(
+          next.row?.doc ?? null,
+          defaultLayoutFor(id),
+          next.row?.version,
+        );
+        setRoleEdit(next);
+        open(startDraft(doc), doc.version);
+      } catch {
+        toast({ title: "Couldn't open that default. Try again.", variant: "error" });
+      }
+    },
     cancel: () => discard(),
     done: () => send(baseVersion),
     retry: () => send(baseVersion),
@@ -223,7 +276,7 @@ export function useLayoutEdit(args: {
     ),
     add: (id: string) => apply((d) => showWidget(d, id)),
     reset: () => (
-      apply((d) => resetDraft(d, effectiveDefault, hasOwn)),
+      apply((d) => resetDraft(d, target.dflt, target.hasRow)),
       withUndo("Dashboard reset to the default")
     ),
   };

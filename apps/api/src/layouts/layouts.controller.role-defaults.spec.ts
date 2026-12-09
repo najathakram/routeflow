@@ -40,10 +40,13 @@ describe("PUT /layouts/dashboard/roles/:roleScopeId (W-1497 PR-D)", () => {
   beforeEach(async () => {
     audits.length = 0;
     created.mockClear();
-    let stored: Record<string, unknown> | null = null;
+    const stored = new Map<string, Record<string, unknown>>();
     const db = {
       surfaceLayout: {
-        findUnique: jest.fn(async () => stored),
+        findUnique: jest.fn(
+          async (a: { where: { tenantId_surface_scope_scopeId: { scopeId: string } } }) =>
+            stored.get(a.where.tenantId_surface_scope_scopeId.scopeId) ?? null,
+        ),
         // the personal rows of the people in the slot: one kept, one reset (a tombstone is not "their own layout")
         findMany: jest.fn(async () => [
           { doc: { widgets: ["pipeline"], hidden: [] } },
@@ -51,7 +54,8 @@ describe("PUT /layouts/dashboard/roles/:roleScopeId (W-1497 PR-D)", () => {
         ]),
         createMany: jest.fn(async (a: { data: Array<Record<string, unknown>> }) => {
           created(a);
-          stored = { ...a.data[0], tenantId: "acme", updatedAt: new Date() };
+          const d = a.data[0] as { scopeId: string };
+          stored.set(d.scopeId, { ...d, tenantId: "acme", updatedAt: new Date() });
           return { count: 1 };
         }),
       },

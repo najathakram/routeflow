@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   API_ERROR_CODES,
   type SurfaceLayoutGetResponse,
+  type SurfaceLayoutRoleResponse,
   type SurfaceLayoutRowView,
   type SurfaceLayoutSaveBody,
 } from "@routeflow/types";
@@ -58,18 +59,31 @@ export function useDashboardLayoutQuery(opts: {
 export const isLayoutConflict = (e: unknown) =>
   apiErrorCodeOf(e) === API_ERROR_CODES.LAYOUT_VERSION_CONFLICT;
 
+/** W-1497 PR-D: a role's saved default and how many people keep their own layout (an admin reads it on choosing "Edit for"). */
+export const fetchRoleDefault = (roleScopeId: string) =>
+  apiClient
+    .get<SurfaceLayoutRoleResponse>(`/layouts/dashboard/roles/${roleScopeId}`)
+    .then((r) => r.data);
+
 /**
- * PUT /layouts/dashboard/me, one compare-and-set write per Done. Never auto-retried (A3): a 409 goes to the person. The
- * screen words every failure itself, so the app-wide error toast stays off.
+ * PUT /layouts/dashboard/me (or, with a `roleScopeId`, the role's default), one compare-and-set write per Done. Never
+ * auto-retried (A3): a 409 goes to the person. The screen words every failure itself, so the app-wide error toast stays off.
  */
-export function useSaveDashboardLayout(cacheKey: string) {
+export function useSaveDashboardLayout(cacheKey: string, roleScopeId: string | null = null) {
   const qc = useQueryClient();
   return useMutation({
     meta: { localErrorToast: true },
     retry: false,
     mutationFn: (body: SurfaceLayoutSaveBody) =>
-      apiClient.put<SurfaceLayoutRowView>("/layouts/dashboard/me", body).then((r) => r.data),
+      apiClient
+        .put<SurfaceLayoutRowView>(
+          `/layouts/dashboard/${roleScopeId ? `roles/${roleScopeId}` : "me"}`,
+          body,
+        )
+        .then((r) => r.data),
     onSuccess: (row) => {
+      // a role default changes what the admin's own page resolves to too: read it again, never patch it
+      if (roleScopeId) return void qc.invalidateQueries({ queryKey: KEY(cacheKey) });
       qc.setQueryData<SurfaceLayoutGetResponse | undefined>(KEY(cacheKey), (old) => {
         if (!old) return old;
         const next = { ...old, user: row };

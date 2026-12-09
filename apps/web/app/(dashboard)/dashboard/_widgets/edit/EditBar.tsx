@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button, cn } from "@routeflow/ui/web";
+import { EditForSelect, targetLabel } from "./EditForSelect";
 
 /** The sticky bar over the widgets while editing (A14: Reset is a draft step; a disabled one is aria-disabled with its reason). */
 export function EditBar({
@@ -13,6 +14,7 @@ export function EditBar({
   saving,
   saveFailed,
   onRetry,
+  target,
 }: {
   onAdd: () => void;
   onReset: () => void;
@@ -22,7 +24,10 @@ export function EditBar({
   saving: boolean;
   saveFailed: boolean;
   onRetry: () => void;
+  /** An admin's "Edit for" (PR-D); absent for everyone else. */
+  target?: { id: string; locked: boolean; personalCount: number; onPick: (id: string) => void };
 }) {
+  const role = target && target.id !== "me";
   return (
     <div
       id="edit-bar"
@@ -37,6 +42,9 @@ export function EditBar({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-2 text-sm font-semibold text-navy">Edit dashboard</span>
+        {target && (
+          <EditForSelect value={target.id} locked={target.locked} onChange={target.onPick} />
+        )}
         <Button size="sm" variant="secondary" onClick={onAdd} autoFocus>
           Add widget
         </Button>
@@ -47,7 +55,7 @@ export function EditBar({
           aria-describedby={canReset ? undefined : "edit-reset-reason"}
           onClick={canReset ? onReset : undefined}
         >
-          Reset
+          {role ? `Reset the ${targetLabel(target.id)} default` : "Reset"}
         </Button>
         {!canReset && (
           <span id="edit-reset-reason" className="text-xs text-navy/60">
@@ -68,6 +76,12 @@ export function EditBar({
           Done
         </Button>
       </div>
+      {role && target.personalCount > 0 && (
+        <p className="mt-2 text-sm text-navy/70">
+          {target.personalCount === 1 ? "1 person uses" : `${target.personalCount} people use`}{" "}
+          their own layout. They keep it until they reset.
+        </p>
+      )}
       {saveFailed && (
         <p role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-navy">
           Couldn&apos;t save your dashboard. Check your connection and try again.

@@ -3,9 +3,15 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from "@nestjs/common";
-import { Prisma, SurfaceKind, SurfaceScope, UserRole } from "@prisma/client";
-import type { LayoutPick, SurfaceLayoutGetResponse, SurfaceLayoutRowView } from "@routeflow/types";
+import { Prisma, SurfaceKind, SurfaceScope, UserRole, UserStatus } from "@prisma/client";
+import type {
+  LayoutPick,
+  SurfaceLayoutGetResponse,
+  SurfaceLayoutRoleResponse,
+  SurfaceLayoutRowView,
+} from "@routeflow/types";
 import { isDeepStrictEqual } from "util";
 import { writeAuditEvent } from "../audit/audit-event";
 import type { AuditEventId } from "../audit/audit-event-registry";
@@ -79,6 +85,8 @@ export const layoutRoleNotAllowed = (): ForbiddenException =>
   new ForbiddenException(
     coded(API_ERROR_CODES.LAYOUT_ROLE_NOT_ALLOWED, "Your account cannot save its own layout"),
   );
+/** One answer for "no such row" and "not yours", so an id from another business never confirms it exists. */
+const layoutNotFound = (): NotFoundException => new NotFoundException("Role not found");
 const layoutConflict = (currentVersion: number): ConflictException =>
   new ConflictException({
     statusCode: 409,
@@ -232,6 +240,95 @@ export class SurfaceLayoutStore {
     });
   }
 
+  /** PR-D: the slot must be a built-in role someone keeps a layout for, or a StaffRole of THIS business (else 404). */
+  private async roleSlot(tenantId: string, id: string): Promise<{ builtin: UserRole | null }> {
+    const m = /^builtin:([A-Z_]+)$/.exec(id);
+    if (m) {
+      const role = WRITABLE.find((r) => r === m[1]);
+      if (!role) throw layoutNotFound();
+      return { builtin: role };
+    }
+    const found = /^[A-Za-z0-9_-]{1,64}$/.test(id)
+      ? await this.prisma
+          .forTenant()
+          .staffRole.findFirst({ where: { id, tenantId }, select: { id: true } })
+      : null;
+    if (!found) throw layoutNotFound();
+    return { builtin: null };
+  }
+
+  /** PR-D: a role's saved default and how many of its people keep their own layout (a reset row is not one). */
+  async readRoleDashboard(
+    tenantId: string,
+    roleScopeId: string,
+  ): Promise<SurfaceLayoutRoleResponse> {
+    const { builtin } = await this.roleSlot(tenantId, roleScopeId);
+    const db = this.prisma.forTenant();
+    const people = await db.user.findMany({
+      where: {
+        tenantId,
+        status: UserStatus.ACTIVE,
+        ...(builtin ? { role: builtin, staffRoleId: null } : { staffRoleId: roleScopeId }),
+      },
+      select: { id: true },
+    });
+    const [role, own] = await Promise.all([
+      db.surfaceLayout.findUnique({
+        where: {
+          tenantId_surface_scope_scopeId: {
+            tenantId,
+            surface: SurfaceKind.DASHBOARD,
+            scope: SurfaceScope.ROLE,
+            scopeId: roleScopeId,
+          },
+        },
+      }),
+      db.surfaceLayout.findMany({
+        where: {
+          tenantId,
+          surface: SurfaceKind.DASHBOARD,
+          scope: SurfaceScope.USER,
+          scopeId: { in: people.map((u) => u.id) },
+        },
+        select: { doc: true },
+      }),
+    ]);
+    return {
+      roleScopeId,
+      role: role && role.tenantId === tenantId ? view(role) : null,
+      personalCount: own.filter((r) => !isTombstone(r.doc)).length,
+    };
+  }
+
+  /**
+   * PR-D: a business admin (or support, owner Q2) saves or resets a role's default. Support is named in the audit row
+   * whether it impersonates or acts as itself; a platform admin has no person row, so its actor userId is null.
+   */
+  async saveRoleDashboard(
+    who: LayoutWriter,
+    roleScopeId: string,
+    input: { doc?: unknown; expectedVersion: number },
+  ): Promise<SurfaceLayoutRowView> {
+    if (who.role !== UserRole.TENANT_ADMIN && who.role !== UserRole.SUPER_ADMIN) {
+      throw layoutRoleNotAllowed();
+    }
+    await this.roleSlot(who.tenantId, roleScopeId);
+    const platform = who.role === UserRole.SUPER_ADMIN && !who.impersonatedBy;
+    return this.write({
+      tenantId: who.tenantId,
+      surface: SurfaceKind.DASHBOARD,
+      scope: SurfaceScope.ROLE,
+      scopeId: roleScopeId,
+      doc: input.doc,
+      expectedVersion: input.expectedVersion,
+      actor: {
+        userId: platform ? null : who.userId,
+        impersonatedBy: platform ? who.userId : who.impersonatedBy,
+      },
+      audit: DASHBOARD_AUDIT,
+    });
+  }
+
   /**
    * Save (or, with `doc: null`, reset) one owner's row. A1-A3: a create is version 1; a save must name the version it
    * read; a miss is a 409 unless the stored doc is exactly what was sent at expected+1 (a retry after a lost response:
@@ -255,6 +352,8 @@ export class SurfaceLayoutStore {
 
     return this.prisma.tenantTransaction(async (tx: Prisma.TransactionClient) => {
       const before = await tx.surfaceLayout.findUnique({ where: unique });
+      // The store asserts the tenant itself: a row of another business is never written, whatever the client scoped to.
+      if (before && before.tenantId !== tenantId) throw layoutNotFound();
       let wrote = false;
       if ((before?.version ?? 0) === expectedVersion) {
         // Both forms are atomic and never raise on a lost race: createMany skips a duplicate key, updateMany matches
