@@ -241,6 +241,13 @@ export function InvoiceLineCost({
 }) {
   const [shown, setShown] = React.useState(false);
   const wrapRef = React.useRef<HTMLDivElement>(null);
+  // W-1870 PR-10 (F12): when the red cue first appears it scrolls itself clear of the sticky bar (once per appearance).
+  const cueUp = React.useRef(false);
+  React.useEffect(() => {
+    const cue = wrapRef.current?.querySelector("[data-floor-cue]");
+    if (cue && !cueUp.current) wrapRef.current?.scrollIntoView?.({ block: "nearest" });
+    cueUp.current = !!cue;
+  });
   if (!item.productId) return null;
   // W-1870 PR-9: Set to floor swaps its own button for a note, so focus goes to the line's Rate input (never to body)
   const setToFloor = (fp: number) => {

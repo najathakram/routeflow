@@ -126,6 +126,7 @@ import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
 import { CustomerSearch } from "./_components/CustomerSearch";
+import { useRevealNearest } from "@/lib/hooks/useRevealNearest";
 import { LineUnitControl } from "./_components/LineUnitControl";
 import { ExistingOrderInvoiceFlow } from "./_components/ExistingOrderInvoiceFlow";
 import { NewSaleBarMore, newSaleBarActions } from "./_components/NewSaleBarMore";
@@ -1076,6 +1077,7 @@ export default function NewInvoicePage() {
   // The rows the dropdown shows, in order — the ONE list both the dropdown and Enter read (M3).
   const scanSuggestions = React.useMemo(() => scanFlat.slice(0, 8), [scanFlat]);
   const scanListOpen = !!scanQuery.trim() && scanSuggestions.length > 0;
+  const scanListRef = useRevealNearest<HTMLDivElement>(scanListOpen); // F02: opens clear of the sticky bar
 
   /** Add a dropdown row (click, or Enter on an arrow-highlighted row). */
   function pickScanSuggestion(p: any) {
@@ -2071,8 +2073,11 @@ export default function NewInvoicePage() {
                     </button>
                   )}
                   {/* Live suggestion dropdown */}
-                  {scanQuery.trim() && scanSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg">
+                  {scanListOpen && (
+                    <div
+                      ref={scanListRef}
+                      className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg"
+                    >
                       <p className="border-b border-surface-border px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-navy/70">
                         {scanSuggestions.length} suggestion{scanSuggestions.length === 1 ? "" : "s"}
                         <span className="ml-2 normal-case text-navy/30">
@@ -2204,8 +2209,7 @@ export default function NewInvoicePage() {
                     {/* Description / product search */}
                     <div
                       className={cn(
-                        "min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
-                        item.productId && item.description && "max-md:[&_input]:text-transparent",
+                        "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
                       )}
                     >
                       <ProductSearchInput
@@ -2318,7 +2322,7 @@ export default function NewInvoicePage() {
                           data-testid="line-name-mobile"
                           data-name={item.description}
                           aria-hidden="true"
-                          className="mt-1 block break-words text-sm text-navy after:content-[attr(data-name)] md:hidden"
+                          className="pointer-events-none absolute left-px right-12 top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
                         />
                       )}
                       {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder

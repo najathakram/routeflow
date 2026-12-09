@@ -246,6 +246,7 @@ export function MarginHint({
         <>
           <button
             type="button"
+            data-floor-cue
             onClick={() => onSetToFloor(floorPrice)}
             className={`whitespace-nowrap rounded border border-red-700/40 px-1.5 py-0.5 ${cue} font-semibold text-red-700 transition-colors hover:bg-red-50`}
           >

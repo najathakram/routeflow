@@ -37,6 +37,20 @@ describe("InvoiceLineCost costShown", () => {
     expect(container.firstElementChild!.className).toContain("scroll-mb-[var(--invoice-bar-h");
   });
 
+  it("PR-10 F12: the red cue scrolls itself into view once when it first appears (nearest, above the bar)", () => {
+    const spy = jest.fn();
+    Element.prototype.scrollIntoView = spy;
+    const { rerender } = render(
+      <InvoiceLineCost {...props} item={{ ...item, unitPrice: 30 }} costShown />,
+    );
+    expect(spy).not.toHaveBeenCalled(); // a healthy margin shows no cue
+    rerender(<InvoiceLineCost {...props} item={{ ...item, unitPrice: 1 }} costShown />);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ block: "nearest" });
+    rerender(<InvoiceLineCost {...props} item={{ ...item, unitPrice: 1.1 }} costShown />);
+    expect(spy).toHaveBeenCalledTimes(1); // still the same cue: no second scroll
+  });
+
   it("undefined (the Edit page): the eye stays, with a 44px minimum width on a phone", () => {
     const { container } = render(<InvoiceLineCost {...props} onDemand />);
     expect(screen.getByTestId("cost-eye")).toBeVisible();
