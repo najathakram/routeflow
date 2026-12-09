@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
@@ -96,5 +96,51 @@ describe("W-1870 r2 F05: Add line item keeps the keys going", () => {
     const user = await openOtherCharge();
     await user.click(screen.getByRole("button", { name: /add custom item/i }));
     expect(screen.getAllByPlaceholderText(/description \/ product/i)[1]).toHaveFocus();
+  });
+});
+
+describe("W-1870 PR-10 fix 4: focus never drops to the body", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("after Remove line, focus goes to the next line's product; with no next line, to Add line item", async () => {
+    const user = await openOtherCharge();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    let searches = screen.getAllByPlaceholderText(/description \/ product/i);
+    expect(searches).toHaveLength(3);
+    await user.click(screen.getAllByTitle("Remove item")[0]);
+    searches = screen.getAllByPlaceholderText(/description \/ product/i);
+    expect(searches).toHaveLength(2);
+    await waitFor(() => expect(searches[0]).toHaveFocus()); // the old second line, now first
+    await user.click(screen.getAllByTitle("Remove item")[1]); // the last line: no next
+    // focus lands on the next frame, after the removed row has unmounted: wait the way a keystroke would
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /add line item/i })).toHaveFocus(),
+    );
+  });
+
+  it("the product results list opens above the sticky action bar (z-50 over the bar's z-40)", async () => {
+    const user = await openOtherCharge();
+    await user.type(screen.getAllByPlaceholderText(/description \/ product/i)[0], "zz");
+    const list = (await screen.findByRole("listbox")).parentElement!;
+    expect(list.className).toContain("z-50");
+    expect(screen.getByTestId("invoice-action-bar").className).toContain("z-40");
+  });
+
+  it("after the customer pick, focus goes to the first line's product field", async () => {
+    const user = await openOtherCharge();
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    await waitFor(() =>
+      expect(screen.getAllByPlaceholderText(/description \/ product/i)[0]).toHaveFocus(),
+    );
+  });
+
+  it("after Remove customer, focus goes to the customer search field", async () => {
+    const user = await openOtherCharge();
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    await user.click(await screen.findByTitle("Remove customer"));
+    await waitFor(() => expect(screen.getByPlaceholderText(/search customers/i)).toHaveFocus());
   });
 });

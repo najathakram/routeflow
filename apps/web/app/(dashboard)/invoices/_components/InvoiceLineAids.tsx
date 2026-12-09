@@ -193,8 +193,9 @@ export function InvoiceLineAids({
           onUsePrice={(price) => onUsePrice(item.key, price)}
           label={chipText}
           ariaLabel={chipName}
-          labelClassName="text-sm font-medium text-navy/70"
-          className={`${AID_TARGET} h-auto w-auto max-w-full justify-start text-sm`}
+          title={chipName}
+          labelClassName="block min-w-0 whitespace-nowrap text-sm font-normal text-navy/70 max-md:truncate"
+          className={`${AID_TARGET} h-auto w-auto min-w-0 max-w-full justify-start text-sm md:w-max md:max-w-none`}
           excludeInvoiceId={excludeInvoiceId}
           scopeSelector={scopeSelector}
         />
@@ -240,6 +241,19 @@ export function InvoiceLineCost({
 }) {
   const [shown, setShown] = React.useState(false);
   const wrapRef = React.useRef<HTMLDivElement>(null);
+  // W-1870 PR-10 (F12): when the red cue first appears BECAUSE the product or price changed (a pick, an edit), it scrolls
+  // itself clear of the sticky bar, once. A load, a restored draft or arriving cost data (also the Edit page) never moves
+  // the page: there the product and price are unchanged since the first render.
+  const cueUp = React.useRef(false);
+  const lastLine = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const cue = wrapRef.current?.querySelector("[data-floor-cue]");
+    const line = `${item.productId ?? ""}|${item.unitPrice}`;
+    const changed = lastLine.current !== null && lastLine.current !== line;
+    lastLine.current = line;
+    if (cue && !cueUp.current && changed) wrapRef.current?.scrollIntoView?.({ block: "nearest" });
+    cueUp.current = !!cue;
+  });
   if (!item.productId) return null;
   // W-1870 PR-9: Set to floor swaps its own button for a note, so focus goes to the line's Rate input (never to body)
   const setToFloor = (fp: number) => {
@@ -251,7 +265,10 @@ export function InvoiceLineCost({
     );
   };
   return (
-    <div ref={wrapRef} className="mt-0.5 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
+    <div
+      ref={wrapRef}
+      className="mt-0.5 scroll-mb-[var(--invoice-bar-h,5rem)] max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11"
+    >
       <MarginHint
         unitPrice={item.unitPrice}
         unitCost={item.avgCost}
@@ -285,9 +302,7 @@ export function StruckRegularPrice({
   if (!item.isSpecialPrice || item.regularPrice === undefined) return null;
   if (isAboveListLine({ unitPrice: item.unitPrice, originalPrice: item.regularPrice })) return null;
   return (
-    <p className="text-xs line-through text-navy/70 mt-0.5 text-right">
-      ${item.regularPrice.toFixed(2)}
-    </p>
+    <p className="text-xs line-through text-navy/70 mt-0.5">${item.regularPrice.toFixed(2)}</p>
   );
 }
 

@@ -5,18 +5,8 @@ import { useShellInsets } from "@/lib/use-shell-left";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
-import {
-  ArrowLeft,
-  Plus,
-  Pencil,
-  Trash2,
-  Search,
-  Loader2,
-  Eye,
-  Download,
-  Check,
-} from "lucide-react";
-import { Button, Card, Input, useToast, cn, badgeStatusLabel } from "@routeflow/ui/web";
+import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download, Check } from "lucide-react";
+import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
@@ -25,7 +15,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useCreateInvoice,
   useUpdateInvoice,
-  useCreateInvoiceFromOrder,
   useInvoiceSettings,
   useRevertInvoiceToDraft,
   type CreateInvoiceItem,
@@ -34,11 +23,14 @@ import { saleUndoAction } from "./sale-undo";
 import { lineRowGrid } from "./row-grid";
 import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
-import { focusSkipTargetNextFrame, useFocusNewLine } from "./use-focus-new-line";
-import { useCreateSale, useUninvoicedOrders, type CreateSaleDto } from "@/lib/api/orders";
+import {
+  focusAddLineNextFrame,
+  focusRowInputNextFrame,
+  focusSkipTargetNextFrame,
+  useFocusNewLine,
+} from "./use-focus-new-line";
+import { useCreateSale, type CreateSaleDto } from "@/lib/api/orders";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { SplitInvoiceModal } from "../../orders/_components/SplitInvoiceModal";
-import { toSplitInvoiceLine, type SplitInvoiceLine } from "@/lib/split-invoice-line";
 import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
@@ -53,7 +45,6 @@ import {
   saleLineMovedOffSpecial,
   saleLineNeedsReason,
   saleLinePricing,
-  type SaleLinePricing,
 } from "@/lib/sale-line-pricing";
 import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
@@ -85,7 +76,6 @@ import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import {
   computeInvoiceLineTotal,
-  computeInvoiceTotals,
   type InvoiceTotalsLine,
   customerLinePrice,
   customerTierFor,
@@ -96,7 +86,6 @@ import {
   saleTotals,
   taxRowLabel,
   unitWords,
-  type CustomerLayerUnit,
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
@@ -105,10 +94,9 @@ import { saleLinesOf } from "@/lib/sale-lines";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
-import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
 import { PendingUnitStatus } from "@/components/LineItemRow";
 import { useDefaultUnitResolver } from "@/lib/hooks/useDefaultUnitResolver";
-import { productUnitsKey, useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
+import { productUnitsKey, useUnitsEnabled } from "@/lib/api/product-units";
 import {
   UNITS_LOADING_SCAN_MESSAGE,
   isPendingDefaultUnit,
@@ -124,8 +112,6 @@ import {
   mergeIntoPackLine,
   mergeResolvedInvoiceLines,
   hasPackSnapshot,
-  pickerLayerFor,
-  pickerLineOf,
   saleUnitPriceField,
   toUnitLine,
   unitPayload,
@@ -140,6 +126,10 @@ import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
 import { CustomerSearch } from "./_components/CustomerSearch";
+import { useRevealNearest } from "@/lib/hooks/useRevealNearest";
+import { LineUnitControl } from "./_components/LineUnitControl";
+import { ExistingOrderInvoiceFlow } from "./_components/ExistingOrderInvoiceFlow";
+import { NewSaleBarMore, newSaleBarActions } from "./_components/NewSaleBarMore";
 import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
@@ -243,158 +233,6 @@ function toTotalsLine(item: LineItemState): InvoiceTotalsLine {
 /** One line's post-discount, boxed-aware, rounded total. */
 function lineTotal(item: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(item));
-}
-
-// ─── Bill an existing order ─────────────────────────────────────────────────────
-
-function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
-  const router = useRouter();
-  const { toast } = useToast();
-  const [customer, setCustomer] = React.useState<Customer | null>(null);
-  const { orders, isLoading } = useUninvoicedOrders(customer?.id);
-  const createFromOrder = useCreateInvoiceFromOrder();
-  const licenseGuard = useInvoiceLicenseGuard(customer); // no form lines here, so no Remove exit
-  const [splitOrder, setSplitOrder] = React.useState<{
-    id: string;
-    orderNumber: string | null;
-    items: SplitInvoiceLine[];
-  } | null>(null);
-
-  const billWhole = (orderId: string) => {
-    createFromOrder.mutate(orderId, {
-      // W4: createInvoiceFromOrder returns Invoice[] (a mixed regulated order splits
-      // into siblings). Open the primary (standard/first) invoice.
-      onSuccess: (invoices: any) => {
-        const inv = Array.isArray(invoices) ? invoices[0] : invoices;
-        if (!inv) return;
-        toast({ title: "Invoice created", variant: "success" });
-        router.push(`/invoices/${inv.id}`);
-      },
-      onError: (err: any) => {
-        if (licenseGuard.handle(err, () => billWhole(orderId), orderId)) return; // C-1: the License modal, ORDER scope
-        toast({ title: "Could not create the invoice", variant: "error" });
-      },
-    });
-  };
-
-  return (
-    <div className="pb-24">
-      <div className="mx-auto max-w-2xl space-y-5 p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back
-        </button>
-        <h1 className="text-2xl font-bold text-navy">Bill an existing order</h1>
-        <Card title="Customer *">
-          <CustomerSearch value={customer} onSelect={setCustomer} />
-        </Card>
-        {customer && (
-          <Card title="Open orders ready to bill">
-            {isLoading ? (
-              <div className="flex justify-center py-8">
-                <Loader2 className="h-5 w-5 animate-spin text-brand-500" />
-              </div>
-            ) : orders.length === 0 ? (
-              <p className="py-6 text-center text-sm text-navy/70">
-                No un-invoiced orders for this customer. Use “New sale” to add products.
-              </p>
-            ) : (
-              <ul className="divide-y divide-surface-border">
-                {orders.map((o) => (
-                  <li key={o.id} className="flex flex-wrap items-center gap-3 py-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-navy">{o.orderNumber}</p>
-                      <p className="text-xs text-navy/70">
-                        {o.lineItems.length} item{o.lineItems.length !== 1 ? "s" : ""} ·{" "}
-                        {fmt(o.total)} · {badgeStatusLabel(o.status)}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        setSplitOrder({
-                          id: o.id,
-                          orderNumber: o.orderNumber,
-                          items: (o.lineItems ?? []).map((li) =>
-                            toSplitInvoiceLine(li, li.product?.name ?? "Item"),
-                          ),
-                        })
-                      }
-                    >
-                      Choose items…
-                    </Button>
-                    <Button
-                      size="sm"
-                      loading={createFromOrder.isPending}
-                      onClick={() => billWhole(o.id)}
-                    >
-                      Bill whole order
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        )}
-      </div>
-      {splitOrder && (
-        <SplitInvoiceModal
-          isOpen={!!splitOrder}
-          orderId={splitOrder.id}
-          orderNumber={splitOrder.orderNumber}
-          items={splitOrder.items}
-          onClose={() => setSplitOrder(null)}
-          onCreated={(invoiceId: string) => {
-            setSplitOrder(null);
-            router.push(`/invoices/${invoiceId}`);
-          }}
-        />
-      )}
-      {licenseGuard.dialog}
-    </div>
-  );
-}
-
-// ─── Selling unit controls (VU-4a, B1218) ────────────────────────────────────────
-
-/**
- * The "Sell {product} by" picker for one line: the SHARED OrderLineUnitPicker, in the slot the Case | Unit switch
- * used. It owns the row's hooks so the page's `.map()` never calls one. A line that has no picker (units off, not
- * staff, no ladder) renders `legacy`: today's switch, untouched.
- */
-function LineUnitControl({
-  item,
-  enabled,
-  tier,
-  layer,
-  onChoose,
-  legacy,
-}: {
-  item: LineItemState;
-  enabled: boolean;
-  tier: number;
-  /** S19b: the customer's layer rows for this product (priceLayer.layerOf); undefined = master's ladder. */
-  layer?: readonly CustomerLayerUnit[] | null;
-  onChoose: (key: string, option: Parameters<typeof chooseUnit>[2], refresh: boolean) => void;
-  legacy: React.ReactNode;
-}) {
-  const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
-  const hasPicker = enabled && !!item.productId && (units.data?.length ?? 0) > 0;
-  if (!hasPicker) return <>{legacy}</>;
-  return (
-    <div className="mt-1 [&_select]:h-8 max-md:[&_select]:h-11">
-      <OrderLineUnitPicker
-        line={pickerLineOf(item, layer)}
-        tier={tier}
-        layer={pickerLayerFor(item, layer)}
-        startOnDefaultUnit={!!item.startOnDefaultUnit}
-        onChange={(option, refresh) => onChoose(item.key, option, refresh)}
-      />
-    </div>
-  );
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -1076,7 +914,17 @@ export default function NewInvoicePage() {
   }
 
   function removeItem(key: string) {
+    // PR-10: focus goes to the next line's product, else Add line item (never the body).
+    const next = items[items.findIndex((it) => it.key === key) + 1];
+    if (next) focusNewLine(next.key);
+    else focusAddLineNextFrame();
     setItems((prev) => prev.filter((it) => it.key !== key));
+  }
+
+  function pickCustomer(c: Customer | null) {
+    setCustomer(c);
+    if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
+    else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
   }
 
   function addItem() {
@@ -1229,6 +1077,7 @@ export default function NewInvoicePage() {
   // The rows the dropdown shows, in order — the ONE list both the dropdown and Enter read (M3).
   const scanSuggestions = React.useMemo(() => scanFlat.slice(0, 8), [scanFlat]);
   const scanListOpen = !!scanQuery.trim() && scanSuggestions.length > 0;
+  const scanListRef = useRevealNearest<HTMLDivElement>(scanListOpen); // F02: opens clear of the sticky bar
 
   /** Add a dropdown row (click, or Enter on an arrow-highlighted row). */
   function pickScanSuggestion(p: any) {
@@ -1849,6 +1698,22 @@ export default function NewInvoicePage() {
 
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
+  const barActions = newSaleBarActions(isSale, {
+    preview: {
+      run: () => withResolvedItems((l) => handlePreview(l)),
+      disabled: previewLoading || createInvoice.isPending || priceBlocked,
+    },
+    download: {
+      run: () => withResolvedItems((l) => handleDownload(l)),
+      disabled:
+        downloadLoading || createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    saveDraft: {
+      run: () => withResolvedItems((l) => handleSubmit(false, l)),
+      disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    cancel: { run: () => router.push("/invoices") },
+  });
 
   return (
     <div
@@ -1908,7 +1773,7 @@ export default function NewInvoicePage() {
                       : `Delivered — the order is marked delivered on ${fmtCalendarDate(deliveredOn)} and the invoice is issued now.`}
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap items-end gap-2">
+            <div className="flex shrink-0 flex-wrap items-end gap-2 max-md:grid max-md:w-full max-md:grid-cols-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1947,7 +1812,7 @@ export default function NewInvoicePage() {
               >
                 {!deliveredNow && <Check className="h-4 w-4" />} No, deliver later
               </button>
-              <div>
+              <div className="max-md:col-span-2">
                 <label className="mb-1 block text-[11px] font-medium text-navy/60">
                   Delivery date
                 </label>
@@ -1982,7 +1847,7 @@ export default function NewInvoicePage() {
           <div className="space-y-5 xl:col-span-3">
             {/* Customer */}
             <Card title="Customer *">
-              <CustomerSearch value={customer} onSelect={setCustomer} error={errors.customer} />
+              <CustomerSearch value={customer} onSelect={pickCustomer} error={errors.customer} />
             </Card>
 
             {/* Invoice details */}
@@ -2049,9 +1914,6 @@ export default function NewInvoicePage() {
                     )}
                     {errors.issueDate && (
                       <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
-                    )}
-                    {isSale && !errors.issueDate && (
-                      <p className="mt-1 text-xs text-navy/70">Defaults to today.</p>
                     )}
                   </div>
                   <div>
@@ -2211,8 +2073,11 @@ export default function NewInvoicePage() {
                     </button>
                   )}
                   {/* Live suggestion dropdown */}
-                  {scanQuery.trim() && scanSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg">
+                  {scanListOpen && (
+                    <div
+                      ref={scanListRef}
+                      className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg"
+                    >
                       <p className="border-b border-surface-border px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-navy/70">
                         {scanSuggestions.length} suggestion{scanSuggestions.length === 1 ? "" : "s"}
                         <span className="ml-2 normal-case text-navy/30">
@@ -2342,7 +2207,11 @@ export default function NewInvoicePage() {
                     )}
                   >
                     {/* Description / product search */}
-                    <div className="min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1">
+                    <div
+                      className={cn(
+                        "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
+                      )}
+                    >
                       <ProductSearchInput
                         value={item.description}
                         onCreateProduct={(searchTerm) => {
@@ -2448,6 +2317,14 @@ export default function NewInvoicePage() {
                           });
                         }}
                       />
+                      {item.productId && item.description && (
+                        <span
+                          data-testid="line-name-mobile"
+                          data-name={item.description}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-px right-[49px] top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
+                        />
+                      )}
                       {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder
                           (Box = Case mode, Piece = Unit mode). Everyone else keeps the switch. */}
                       <LineUnitControl
@@ -2670,7 +2547,12 @@ export default function NewInvoicePage() {
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
-                      <div className="max-md:col-span-2 md:hidden 2xl:contents">
+                      <div
+                        className={cn(
+                          "max-md:col-span-2 md:hidden 2xl:contents",
+                          isSale && "max-md:hidden",
+                        )}
+                      >
                         <span className={MOBILE_FIELD_LABEL}>Avg. cost</span>
                         <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
                           {item.avgCost ? "$" + item.avgCost.toFixed(2) : "—"}
@@ -2694,7 +2576,7 @@ export default function NewInvoicePage() {
                     {/* From md up the line total is the Amount column, before the trash (W-1870 r2); below md the card carries it. */}
                     <span
                       data-testid="line-total-amount"
-                      className="hidden pt-2 text-right text-sm font-medium text-navy md:block"
+                      className="hidden whitespace-nowrap pt-2 text-right text-sm font-medium text-navy md:block"
                     >
                       {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
                     </span>
@@ -2712,7 +2594,7 @@ export default function NewInvoicePage() {
                     {/* Line total — inside the card below md (the desktop strip below is md-only) */}
                     <div
                       data-testid="line-total-mobile"
-                      className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
+                      className="flex items-center justify-between gap-2 text-sm font-semibold text-navy max-md:col-span-full md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
                       {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
@@ -2728,6 +2610,7 @@ export default function NewInvoicePage() {
                 <div className="mt-2 flex flex-wrap items-center gap-4">
                   <button
                     type="button"
+                    data-add-line
                     onClick={addItem}
                     className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
                   >
@@ -2757,12 +2640,12 @@ export default function NewInvoicePage() {
               {/* Totals section */}
               <div className="mt-4 border-t border-surface-border pt-4">
                 <div className="ml-auto w-64 space-y-2 text-sm">
-                  <div className="flex justify-between text-navy/70">
+                  <div className="flex justify-between text-navy/70 xl:hidden">
                     <span>Subtotal</span>
                     <span>{fmt(subtotal)}</span>
                   </div>
                   {tax > 0 && (
-                    <div className="flex justify-between text-navy/70">
+                    <div className="flex justify-between text-navy/70 xl:hidden">
                       <span>{taxRowLabel(settings?.taxRate)}</span>
                       <span>{fmt(tax)}</span>
                     </div>
@@ -2770,18 +2653,20 @@ export default function NewInvoicePage() {
                   {/* Adjustment row (may be negative) */}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-navy/70">Adjustment</span>
-                    <span className="flex items-center gap-1">
-                      <span className="text-navy/70">$</span>
+                    <span className="relative flex items-center">
+                      <span aria-hidden className="absolute left-2 text-navy/70">
+                        $
+                      </span>
                       <MoneyInput
                         allowNegative
                         placeholder="0.00"
                         value={adjustment}
                         onChange={(v) => setAdjustment(v ?? 0)}
-                        className="w-28 rounded border border-surface-border bg-white px-2 py-1 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        className="w-28 rounded border border-surface-border bg-white py-1 pl-5 pr-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                       />
                     </span>
                   </div>
-                  <div className="flex justify-between border-t border-surface-border pt-2 text-xs text-navy/70">
+                  <div className="flex justify-between border-t border-surface-border pt-2 text-sm text-navy">
                     <span>Total quantity</span>
                     <span>{totalQty}</span>
                   </div>
@@ -2893,8 +2778,8 @@ export default function NewInvoicePage() {
         style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap">
             {isSale ? (
               deliveredNow ? (
                 <WriteButton
@@ -2921,7 +2806,7 @@ export default function NewInvoicePage() {
               <>
                 <Button
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   leftIcon={<Eye className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handlePreview(l))}
                   loading={previewLoading}
@@ -2931,7 +2816,7 @@ export default function NewInvoicePage() {
                 </Button>
                 <WriteButton
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   leftIcon={<Download className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handleDownload(l))}
                   loading={downloadLoading}
@@ -2947,7 +2832,7 @@ export default function NewInvoicePage() {
                 </WriteButton>
                 <WriteButton
                   variant="secondary"
-                  className="min-h-11"
+                  className="min-h-11 max-md:hidden"
                   onClick={() => withResolvedItems((l) => handleSubmit(false, l))}
                   loading={createInvoice.isPending || updateInvoice.isPending}
                   disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
@@ -2965,7 +2850,7 @@ export default function NewInvoicePage() {
               </>
             )}
             {firstBadLine && (
-              <span className="flex items-center gap-2 text-xs font-medium text-danger">
+              <span className="flex items-center gap-2 text-xs font-medium text-danger max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:justify-end max-md:border-t max-md:border-surface-border max-md:bg-white max-md:px-4">
                 <span className="max-md:sr-only">{SALE_BLOCKED_COPY}</span>
                 <button
                   type="button"
@@ -2996,17 +2881,18 @@ export default function NewInvoicePage() {
             <ReadOnlyHint className="ml-2 text-xs text-slate-600" />
             <button
               onClick={() => router.push("/invoices")}
-              className="min-h-11 px-3 py-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
+              className="min-h-11 rounded-ctl border border-line-strong px-3 py-1.5 text-sm text-navy hover:bg-surface-raised transition-colors max-md:hidden"
             >
               Cancel
             </button>
+            <NewSaleBarMore actions={barActions} />
             {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
-            <DraftDockSlot />
+            <DraftDockSlot className="max-md:[&_.dd-icon]:inline max-md:[&_.dd-word]:sr-only" />
           </div>
           {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
-          <div className="text-right xl:hidden">
-            <p className="text-xs text-navy/70">Total amount</p>
-            <p className="text-lg font-bold text-navy">{fmt(total)}</p>
+          <div className="shrink-0 text-right xl:hidden">
+            <p className="text-xs text-navy/70 max-[480px]:sr-only">Total amount</p>
+            <p className="text-lg font-bold text-navy max-[480px]:text-base">{fmt(total)}</p>
           </div>
         </div>
       </div>

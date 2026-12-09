@@ -32,6 +32,42 @@ describe("InvoiceLineCost costShown", () => {
     expect(screen.queryByText(/^cost \$/)).not.toBeInTheDocument();
   });
 
+  it("PR-10 F12: a revealed cue scrolls clear of the sticky bar (scroll margin = the bar's height variable)", () => {
+    const { container } = render(<InvoiceLineCost {...props} costShown />);
+    expect(container.firstElementChild!.className).toContain("scroll-mb-[var(--invoice-bar-h");
+  });
+
+  it.each([
+    ["New sale (costShown)", { costShown: true }],
+    ["Edit (onDemand)", { onDemand: true }],
+  ])(
+    "PR-10 F12: %s: below-floor lines on load, or cost data arriving later, never scroll",
+    (_n, mode) => {
+      const spy = jest.fn();
+      Element.prototype.scrollIntoView = spy;
+      const ui = (avgCost: number) => (
+        <InvoiceLineCost {...props} item={{ ...item, unitPrice: 1, avgCost }} {...mode} />
+      );
+      const { rerender } = render(ui(1.5));
+      rerender(ui(1.6));
+      expect(spy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("PR-10 F12: a price edit that makes the cue appear scrolls once, and only once", () => {
+    const spy = jest.fn();
+    Element.prototype.scrollIntoView = spy;
+    const ui = (unitPrice: number) => (
+      <InvoiceLineCost {...props} item={{ ...item, unitPrice }} costShown />
+    );
+    const { rerender } = render(ui(30));
+    rerender(ui(1));
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ block: "nearest" });
+    rerender(ui(1.1));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it("undefined (the Edit page): the eye stays, with a 44px minimum width on a phone", () => {
     const { container } = render(<InvoiceLineCost {...props} onDemand />);
     expect(screen.getByTestId("cost-eye")).toBeVisible();

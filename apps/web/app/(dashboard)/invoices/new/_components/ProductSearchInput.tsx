@@ -209,7 +209,7 @@ export function ProductSearchInput({
             (leave.listProps.ref as React.MutableRefObject<HTMLDivElement | null>).current = el;
             listRef.current = el;
           }}
-          className="absolute left-0 top-full z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
+          className="absolute left-0 top-full z-50 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
         >
           <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">
             {products.length === 0 && (

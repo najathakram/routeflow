@@ -253,7 +253,8 @@ function DraftDockInner() {
             aria-haspopup="dialog"
             onClick={() => setCollapsed((c) => !c)}
           >
-            Drafts ({list.length})
+            <Layers className="dd-icon hidden h-4 w-4" aria-hidden />
+            <span className="dd-word">Drafts </span>({list.length})
           </Button>,
           slot,
         )

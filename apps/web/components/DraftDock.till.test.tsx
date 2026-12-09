@@ -62,6 +62,13 @@ describe("DraftDock on the till (SA-1066 A-3)", () => {
     expect(screen.queryByRole("button", { name: /Drafts/ })).toBeNull();
   });
 
+  it("PR-10: the word is its own span so a narrow host can show only the count, name unchanged", () => {
+    render(withSlot());
+    const btn = screen.getByRole("button", { name: "Drafts (2)" });
+    expect(btn.querySelector(".dd-word")).toHaveTextContent("Drafts");
+    expect(btn.querySelector(".dd-icon")).not.toBeNull();
+  });
+
   it("puts a closed Drafts (n) button in the slot, a secondary 44px button with no floating dock", () => {
     const { container } = render(withSlot());
     const slot = screen.getByTestId("draft-dock-slot");
