@@ -7,6 +7,9 @@ import { EDIT_LINE_GRID, lineRowGrid } from "./row-grid";
 // template floor and models the card width the pages give it (sidebar lg:w-60 / lg:w-16, p-6 main, p-6
 // Card, gap-5 split that starts at xl); the real-Chromium measurement is in the PR.
 const FLOOR = 140;
+const SCROLLBAR = 15;
+// The header carries px-1 (8 px) that the rows do not, so its tracks are 8 px narrower than the row's.
+const HEADER_PAD = 8;
 const lastTracks = (cls: string) =>
   /grid-cols-\[([^\]]+)\](?!.*grid-cols-\[)/.exec(cls)![1].split("_") as string[];
 const firstTracks = (cls: string) => /grid-cols-\[([^\]]+)\]/.exec(cls)![1].split("_") as string[];
@@ -20,7 +23,8 @@ const needed = (cols: string[], cls: string) =>
 /** Inner width of the Line items card at a viewport width. */
 const cardInner = (vw: number, sidebarOpen: boolean, cols = 5) => {
   const sidebar = vw >= 1024 ? (sidebarOpen ? 240 : 64) : 0;
-  const content = vw - sidebar - 48;
+  // Windows Chrome shows a 15 px classic scrollbar inside <main>, which the content loses.
+  const content = vw - SCROLLBAR - sidebar - 48;
   const col = vw >= 1280 ? ((content - (cols - 1) * 20) / cols) * 3 + 2 * 20 : content;
   return col - 48;
 };
@@ -56,12 +60,15 @@ describe("W-1887 line grid keeps the product column readable", () => {
         [n, c, w, false],
       ]),
     ),
-  )("%s at %i px (sidebar open: %s) never needs more than the card has", (_n, cls, vw, open) => {
-    const room =
-      cardInner(vw as number, open as boolean, _n === "edit" ? 4 : 5) -
-      needed(tracksAt(cls as string, vw as number), cls as string);
-    expect(room).toBeGreaterThanOrEqual(FLOOR);
-  });
+  )(
+    "%s at %i px (sidebar open: %s): row AND header keep the product floor, no overflow",
+    (_n, cls, vw, open) => {
+      const inner = cardInner(vw as number, open as boolean, _n === "edit" ? 4 : 5);
+      const need = needed(tracksAt(cls as string, vw as number), cls as string);
+      expect(inner - need).toBeGreaterThanOrEqual(FLOOR); // the row
+      expect(inner - HEADER_PAD - need).toBeGreaterThanOrEqual(FLOOR); // the header
+    },
+  );
 
   it("both pages split into columns from xl, never at lg", () => {
     const here = path.dirname(__filename);
