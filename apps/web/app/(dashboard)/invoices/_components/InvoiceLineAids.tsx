@@ -194,8 +194,8 @@ export function InvoiceLineAids({
           label={chipText}
           ariaLabel={chipName}
           title={chipName}
-          labelClassName="block min-w-0 truncate whitespace-nowrap text-sm font-medium text-navy/70"
-          className={`${AID_TARGET} h-auto w-auto min-w-0 max-w-full justify-start text-sm`}
+          labelClassName="block min-w-0 whitespace-nowrap text-sm font-medium text-navy/70 max-md:truncate"
+          className={`${AID_TARGET} h-auto w-auto min-w-0 max-w-full justify-start text-sm md:w-max md:max-w-none`}
           excludeInvoiceId={excludeInvoiceId}
           scopeSelector={scopeSelector}
         />

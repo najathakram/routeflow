@@ -355,6 +355,15 @@ describe("W-1870 PR-7: page rows", () => {
     const chip = screen.getByTestId("counter-date-chip");
     expect(cls(chip)).toContain("rounded-lg");
     expect(cls(chip)).not.toContain("rounded-full");
-    expect(screen.getByText("Defaults to today.")).toBeVisible();
+    expect(screen.queryByText("Defaults to today.")).toBeNull(); // PR-10 A5: the chip already says Today
+  });
+
+  it("PR-10 A5: at xl each figure is shown once; the footer Subtotal and tax rows step aside for the summary card", async () => {
+    await lineAfterScan(/new sale/i);
+    const [footerRow, railRow] = screen.getAllByText("Subtotal").map((e) => e.parentElement!);
+    expect(footerRow.closest("[data-testid=invoice-summary]")).toBeNull();
+    expect(cls(footerRow)).toContain("xl:hidden");
+    expect(railRow.closest("[data-testid=invoice-summary]")).not.toBeNull();
+    expect(cls(railRow)).not.toContain("xl:hidden");
   });
 });

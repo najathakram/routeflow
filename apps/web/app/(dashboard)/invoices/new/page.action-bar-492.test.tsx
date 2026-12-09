@@ -136,4 +136,16 @@ describe("row 492 — invoice action bar at phone width", () => {
     await user.click(screen.getByRole("menuitem", { name: /^cancel$/i }));
     expect(mockPush).toHaveBeenCalledWith("/invoices");
   });
+
+  it("PR-10: at 390 Drafts shows only its count, the Total steps down, and Cancel is a bordered button like Drafts", async () => {
+    const el = await bar();
+    expect(screen.getByTestId("draft-dock-slot").className).toContain(
+      "max-md:[&_.dd-word]:sr-only",
+    );
+    expect(el.textContent).toContain("Total amount");
+    expect(screen.getByText(/^\$/, { selector: "p.font-bold" }).className).toContain(
+      "max-[480px]:text-base",
+    );
+    expect(screen.getByRole("button", { name: /^cancel$/i }).className).toContain("border");
+  });
 });

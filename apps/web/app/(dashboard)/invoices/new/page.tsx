@@ -132,6 +132,7 @@ import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { LevelCount } from "./_components/LevelCount";
 import { CustomerSearch } from "./_components/CustomerSearch";
+import { LineUnitControl } from "./_components/LineUnitControl";
 import { ExistingOrderInvoiceFlow } from "./_components/ExistingOrderInvoiceFlow";
 import { NewSaleBarMore, newSaleBarActions } from "./_components/NewSaleBarMore";
 import { ProductSearchInput } from "./_components/ProductSearchInput";
@@ -237,45 +238,6 @@ function toTotalsLine(item: LineItemState): InvoiceTotalsLine {
 /** One line's post-discount, boxed-aware, rounded total. */
 function lineTotal(item: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(item));
-}
-
-// ─── Selling unit controls (VU-4a, B1218) ────────────────────────────────────────
-
-/**
- * The "Sell {product} by" picker for one line: the SHARED OrderLineUnitPicker, in the slot the Case | Unit switch
- * used. It owns the row's hooks so the page's `.map()` never calls one. A line that has no picker (units off, not
- * staff, no ladder) renders `legacy`: today's switch, untouched.
- */
-function LineUnitControl({
-  item,
-  enabled,
-  tier,
-  layer,
-  onChoose,
-  legacy,
-}: {
-  item: LineItemState;
-  enabled: boolean;
-  tier: number;
-  /** S19b: the customer's layer rows for this product (priceLayer.layerOf); undefined = master's ladder. */
-  layer?: readonly CustomerLayerUnit[] | null;
-  onChoose: (key: string, option: Parameters<typeof chooseUnit>[2], refresh: boolean) => void;
-  legacy: React.ReactNode;
-}) {
-  const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
-  const hasPicker = enabled && !!item.productId && (units.data?.length ?? 0) > 0;
-  if (!hasPicker) return <>{legacy}</>;
-  return (
-    <div className="mt-1 [&_select]:h-8 max-md:[&_select]:h-11">
-      <OrderLineUnitPicker
-        line={pickerLineOf(item, layer)}
-        tier={tier}
-        layer={pickerLayerFor(item, layer)}
-        startOnDefaultUnit={!!item.startOnDefaultUnit}
-        onChange={(option, refresh) => onChoose(item.key, option, refresh)}
-      />
-    </div>
-  );
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -1957,9 +1919,6 @@ export default function NewInvoicePage() {
                     {errors.issueDate && (
                       <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
                     )}
-                    {isSale && !errors.issueDate && (
-                      <p className="mt-1 text-xs text-navy/70">Defaults to today.</p>
-                    )}
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
@@ -2665,12 +2624,12 @@ export default function NewInvoicePage() {
               {/* Totals section */}
               <div className="mt-4 border-t border-surface-border pt-4">
                 <div className="ml-auto w-64 space-y-2 text-sm">
-                  <div className="flex justify-between text-navy/70">
+                  <div className="flex justify-between text-navy/70 xl:hidden">
                     <span>Subtotal</span>
                     <span>{fmt(subtotal)}</span>
                   </div>
                   {tax > 0 && (
-                    <div className="flex justify-between text-navy/70">
+                    <div className="flex justify-between text-navy/70 xl:hidden">
                       <span>{taxRowLabel(settings?.taxRate)}</span>
                       <span>{fmt(tax)}</span>
                     </div>
@@ -2904,18 +2863,18 @@ export default function NewInvoicePage() {
             <ReadOnlyHint className="ml-2 text-xs text-slate-600" />
             <button
               onClick={() => router.push("/invoices")}
-              className="min-h-11 px-3 py-1.5 text-sm text-navy/70 hover:text-navy transition-colors max-md:hidden"
+              className="min-h-11 rounded-ctl border border-line-strong px-3 py-1.5 text-sm text-navy hover:bg-surface-raised transition-colors max-md:hidden"
             >
               Cancel
             </button>
             <NewSaleBarMore actions={barActions} />
             {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
-            <DraftDockSlot />
+            <DraftDockSlot className="max-md:[&_.dd-icon]:inline max-md:[&_.dd-word]:sr-only" />
           </div>
           {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
           <div className="shrink-0 text-right xl:hidden">
             <p className="text-xs text-navy/70 max-[480px]:sr-only">Total amount</p>
-            <p className="text-lg font-bold text-navy">{fmt(total)}</p>
+            <p className="text-lg font-bold text-navy max-[480px]:text-base">{fmt(total)}</p>
           </div>
         </div>
       </div>

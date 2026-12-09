@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useReadOnlyGate } from "@/lib/read-only-gate";
 import {
   OrdersMoreMenu,
   type OrdersMoreMenuItem,
@@ -13,13 +14,16 @@ export interface BarAction {
   label: string;
   run: () => void;
   disabled?: boolean;
+  /** A write: disabled while the workspace is read-only, like the WriteButton it mirrors. */
+  write?: boolean;
 }
 
 export function NewSaleBarMore({ actions }: { actions: BarAction[] }) {
+  const { readOnly } = useReadOnlyGate();
   const items: OrdersMoreMenuItem[] = actions.map((a) => ({
     label: a.label,
     onSelect: a.run,
-    disabled: a.disabled,
+    disabled: a.disabled || (a.write && readOnly),
   }));
   return (
     <div className="md:hidden">
@@ -40,8 +44,8 @@ export function newSaleBarActions(
       ? []
       : [
           { label: "Preview", ...s.preview },
-          { label: "Download", ...s.download },
-          { label: "Save as draft", ...s.saveDraft },
+          { label: "Download", write: true, ...s.download },
+          { label: "Save as draft", write: true, ...s.saveDraft },
         ]),
     { label: "Cancel", ...s.cancel },
   ];
