@@ -51,12 +51,16 @@ export function EditChrome({
   const wasEditing = React.useRef(false);
   // The prompt hands focus to Done. While the save runs Done is disabled and cannot take it, so it waits (never body).
   const doneWanted = React.useRef(false);
+  const wasEditingForDone = React.useRef(false);
   const focusDone = () => {
     const done = document.getElementById("edit-done") as HTMLButtonElement | null;
     if (done && !done.disabled) done.focus();
     return document.activeElement === done;
   };
   React.useEffect(() => {
+    // entering or leaving edit mode drops any armed wait
+    if (edit.editing !== wasEditingForDone.current) doneWanted.current = false;
+    wasEditingForDone.current = edit.editing;
     if (!edit.editing) doneWanted.current = false;
     else if (doneWanted.current && focusDone()) doneWanted.current = false;
   }, [edit.saving, edit.editing]);
@@ -82,7 +86,7 @@ export function EditChrome({
 
   if (!edit.canEdit) return area;
   // The Edit row's space is held from the first paint (a 28 px row, 44 px below 1024), so the button arriving moves nothing.
-  const editRow = "flex justify-end max-lg:min-h-11 min-h-7";
+  const editRow = "flex justify-end max-lg:order-last max-lg:min-h-11 min-h-7";
   if (edit.pending) {
     return (
       <div className="flex flex-col gap-6">
@@ -163,7 +167,8 @@ export function EditChrome({
         open={edit.conflict}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          doneWanted.current = !focusDone();
+          // armed only while Done exists: with no Done (edit mode ended) there is nothing to wait for
+          doneWanted.current = !focusDone() && !!document.getElementById("edit-done");
         }}
         onClose={edit.dismissConflict}
         title="Your dashboard changed in another window."
