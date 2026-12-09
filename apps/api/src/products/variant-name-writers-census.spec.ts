@@ -237,8 +237,8 @@ const BLOCKS: Record<string, BlockPin> = {
     standalone: true,
   },
   "scripts/e2e-seed.js": {
-    blocks: { "ensureCommerceFixtures:upsert": 2, "ensureUnitsFixture:upsert": 2 },
-    why: "seeds standalone e2e fixture products; W-1526 adds the second commerce upsert, the E2E-FIX-ESPRESSO tier-editor product: a standalone row (sku, name, unit, price, stock; no parentProductId, no variantName)",
+    blocks: { "ensureCommerceFixtures:upsert": 3, "ensureUnitsFixture:upsert": 2 },
+    why: "seeds standalone e2e fixture products; W-1526 adds the second commerce upsert, the E2E-FIX-ESPRESSO tier-editor product: a standalone row (sku, name, unit, price, stock; no parentProductId, no variantName); W-1859 adds the third, E2E-FIX-RESTRICTED for the BETA harness, standalone the same way",
     standalone: true,
   },
   "scripts/reset-and-seed.ts": {
