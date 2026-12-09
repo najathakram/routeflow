@@ -593,6 +593,13 @@ apps/<ws> && npx jest --maxWorkers=2`) before push — a cache-hit never reruns 
 
 ## deploy
 
+### L-360 · 2026-10-30 · deploy · a landing is deployed only when every service status on the merge commit is SUCCESS; the repo has more than api and web
+
+- **Symptom:** a train merge showed api and web SUCCESS while the mobile service failed. A gate that named "both services" would have called the landing done.
+- **Root cause:** the deploy gate counted two services, but the commit carries one status per Railway service (api, web, mobile and the root), and mobile builds from the same packages and lockfile.
+- **Lesson:** **Read every status context on the merge commit (`gh api repos/<owner>/<repo>/commits/<sha>/status`). A landing is done when none is failure or pending, and a failed one is read before anything else ships.**
+- **Guard:** the window script prints every context and stops on any failure; the runbook wording is owed. Extended 2026-10-31 (train Y): the script also waits until NO service is pending before it flips private (the Y script flipped on the web failure while api and mobile were still building); the Z merge script's `wait_settled` does this and its EXIT trap waits the same way.
+
 ### L-019 · 2026-08-31 · deploy · #565
 
 - **Symptom:** the first real APK run crashed at launch, then hung on an eternal spinner.
@@ -651,6 +658,19 @@ apps/<ws> && npx jest --maxWorkers=2`) before push — a cache-hit never reruns 
   index 0) or verifying the served commit sha directly.
 
 ## domain
+
+### L-072 · 2026-09-03 · domain · wave E `imp-10b`
+
+- **Symptom:** 4 hand-typed client mirrors of Prisma enums drifted from the schema (invented,
+  renamed, or omitted values); one hid a real action and broke a list filter.
+- **Root cause:** each mirror was an independently hand-typed string union — TS never compares
+  two such unions to each other, so the drift compiled clean and stayed invisible.
+- **Lesson:** **Never hand-declare a client mirror of a server (Prisma) enum — derive one
+  const-array union per enum from a shared package and pin it set-equal to `Object.values()` of
+  the real enum in a spec, never against a second hand-typed "expected" list.**
+- **Guard:** `apps/api/src/common/enum-parity.spec.ts` — a generic table (40 enums) against
+  `packages/types/api/enums.ts`, plus a regression layer pinning the drifted files and the
+  mobile jest stub that can't `require` the shared package directly.
 
 ### L-332 · 2026-10-21 · domain · an existing line is shown, edited and previewed in the unit it was sold in, at its own stored pack and price
 

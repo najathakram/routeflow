@@ -316,19 +316,6 @@
 - **Guard:** none automatic; DB specs that race two callers against one row. Cf. [[L-239]].
 - **Recurrence 2026-10-18 (B1234):** the delivered-line lock ran on the locked rows but decided whether it applied from the order status read before the lock, so a delivery landing in between skipped it. Applicability is guard state too: read it under the lock. Unit + DB stale-read cases now pin it.
 
-### L-072 · 2026-09-03 · domain · wave E `imp-10b`
-
-- **Symptom:** 4 hand-typed client mirrors of Prisma enums drifted from the schema (invented,
-  renamed, or omitted values); one hid a real action and broke a list filter.
-- **Root cause:** each mirror was an independently hand-typed string union — TS never compares
-  two such unions to each other, so the drift compiled clean and stayed invisible.
-- **Lesson:** **Never hand-declare a client mirror of a server (Prisma) enum — derive one
-  const-array union per enum from a shared package and pin it set-equal to `Object.values()` of
-  the real enum in a spec, never against a second hand-typed "expected" list.**
-- **Guard:** `apps/api/src/common/enum-parity.spec.ts` — a generic table (40 enums) against
-  `packages/types/api/enums.ts`, plus a regression layer pinning the drifted files and the
-  mobile jest stub that can't `require` the shared package directly.
-
 ### L-223 · 2026-09-26 · domain · "one ledger writer" needs a sweep of every emit site, not the named ones (B863–B866)
 
 - **Symptom:** after the named add-on call sites were routed through the new single ledger writer, `subscribe()` still booked add-ons with its own emit on the old live-catalog formula. Only the run's final review caught it.
@@ -339,6 +326,13 @@
 
 ## security
 
+### L-438 · 2026-12-09 · security · a new controller on `RolesGuard` declares `@Roles` per route, and a spec runs the real guard, because the guard fails closed and a mocked one hides it (#5356, W-1497)
+
+- **Symptom:** GET and PUT `/layouts/dashboard` returned a bare 403 for an operator and a tenant admin, while `/orders` returned 200 on the same token.
+- **Root cause:** `LayoutsController` used `@UseGuards(JwtAuthGuard, RolesGuard)` with no `@Roles`, and `RolesGuard` refuses when no roles are declared. The unit specs called the controller or mocked the guard, so the refusal never ran.
+- **Lesson:** **Putting `RolesGuard` on a class without `@Roles` on its routes locks out every role. Declare `@Roles` on each route (a read and a write can admit different roles), and run the real `RolesGuard` and `Reflector` in front of the controller in the spec, for each role.**
+- **Guard:** `apps/api/src/layouts/layouts.controller.roles.spec.ts` (all five roles on GET, the write roles on PUT); the operator-permission census pins the controller as `@PermissionBase`. No scan yet for a `RolesGuard` class with an undecorated route.
+
 ### L-188 · 2026-09-17 · security · demo-booking OAuth/booking tokens in URL query strings
 
 - **Symptom:** an OAuth/booking token traveled as a URL query parameter, the exact shape that ends up in server access logs, browser history, `Referer` headers, and analytics scripts.
@@ -347,6 +341,13 @@
 - **Guard:** none yet; propose a lint/review checklist item flagging `token`/`code`/`secret`-named query params on any new route. Restored 2026-11-01 (it was archived on 2026-10-31 for room): this is a rule about RouteFlow's own routes, and the agent privacy rules cover what an agent does with URLs, not what the app puts in them.
 
 ## web
+
+### L-437 · 2026-12-09 · web · a focus fix needs a check in a real browser; jsdom has no exit animation, so a Radix close handler that passes in jest can fire late in Chromium (#5359, W-1497)
+
+- **Symptom:** edit-mode focus rows passed jest, yet the "changed in another window" prompt set a `doneWanted` flag that stayed set after edit mode ended, so the next Edit dashboard put focus on Done, and one Enter closed edit mode. One focus case also passed at its own red commit, so it proved nothing.
+- **Root cause:** Radix fires `onCloseAutoFocus` after the dialog unmounts, and in a browser after the 150 ms exit animation, so passive effects have already run by then. jsdom has no animation, so jest ordered the events differently from Chromium. Trusting the jest run, and the reviewers who judged from the diff, left the late handler unchecked.
+- **Lesson:** **A handler that Radix defers past unmount keeps no state that another effect resets, and every focus test is watched red first. Before calling a focus fix done, run the Playwright keyboard spec in Chromium; a jest green on focus is not evidence about timing.**
+- **Guard:** the late restore was dropped and the handler parks focus while the save runs (#5359 rounds 3 and 4); `apps/web/e2e/dashboard-edit.spec.ts` carries the Chromium cases (E2E is skipped on PRs, so the Mac's run is the check). No automatic scan for a stateful `onCloseAutoFocus` yet.
 
 ### L-415 · 2026-11-27 · web · a rename that deletes CSS custom properties leaves every `var()` that named them invalid, and an invalid background computes to transparent while the text stays white; a static test resolves every `var()` of a shared shell (#4566)
 
@@ -392,9 +393,3 @@
 - **Lesson:** **A smoke script's target is part of its result. Print the base URL first and name it in the report; production proof sets `SMOKE_BASE_URL` to the deployed API and says so, and a pass without that line counts as local only.**
 - **Guard:** none automatic. Cf. [[L-360]], [[L-393]].
 
-### L-360 · 2026-10-30 · deploy · a landing is deployed only when every service status on the merge commit is SUCCESS; the repo has more than api and web
-
-- **Symptom:** a train merge showed api and web SUCCESS while the mobile service failed. A gate that named "both services" would have called the landing done.
-- **Root cause:** the deploy gate counted two services, but the commit carries one status per Railway service (api, web, mobile and the root), and mobile builds from the same packages and lockfile.
-- **Lesson:** **Read every status context on the merge commit (`gh api repos/<owner>/<repo>/commits/<sha>/status`). A landing is done when none is failure or pending, and a failed one is read before anything else ships.**
-- **Guard:** the window script prints every context and stops on any failure; the runbook wording is owed. Extended 2026-10-31 (train Y): the script also waits until NO service is pending before it flips private (the Y script flipped on the web failure while api and mobile were still building); the Z merge script's `wait_settled` does this and its EXIT trap waits the same way.
