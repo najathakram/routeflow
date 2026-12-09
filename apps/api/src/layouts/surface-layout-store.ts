@@ -337,6 +337,7 @@ export class SurfaceLayoutStore {
    */
   async write(w: LayoutWrite): Promise<SurfaceLayoutRowView> {
     const { tenantId, expectedVersion } = w;
+    if (tenantId !== this.prisma.getTenantId()) throw layoutNotFound();
     if (w.doc === undefined) throw new BadRequestException("doc is required (null resets)");
     if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
       throw new BadRequestException("expectedVersion must be a whole number, 0 or more");
