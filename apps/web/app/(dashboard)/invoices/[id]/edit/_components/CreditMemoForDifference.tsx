@@ -33,6 +33,7 @@ export interface MemoHold {
  */
 export function CreditMemoForDifference({
   excess,
+  overTotal,
   reductionLines,
   customer,
   invoice,
@@ -40,6 +41,8 @@ export function CreditMemoForDifference({
   hold,
 }: {
   excess: number;
+  /** The invoice total the review showed (`totalAfter`): with `excess` it is the one bound, sent to the server as well. */
+  overTotal: number;
   reductionLines: InvoiceEditPreview["reductionLines"];
   customer: { id: string; businessName: string };
   invoice: MemoInvoice;
@@ -84,7 +87,7 @@ export function CreditMemoForDifference({
         initialAmount={excess}
         initialReason={reductionMemoText(invoice.invoiceNumber, reductionLines)}
         idempotencyKey={held.key?.value}
-        maxAmount={excess}
+        excessBound={{ max: excess, overTotal }}
         expectedInvoiceUpdatedAt={invoiceUpdatedAt}
       />
     </>

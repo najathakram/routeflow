@@ -37,7 +37,7 @@ export function CreditAmountPane({
   initialAmount,
   initialReason,
   idempotencyKey,
-  maxAmount,
+  excessBound,
   expectedInvoiceUpdatedAt,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
@@ -62,12 +62,17 @@ export function CreditAmountPane({
   initialReason?: string;
   /** W-1722: sent as `Idempotency-Key` on the create, so a retry of one prompt makes one memo. */
   idempotencyKey?: string;
-  /** W-1722: the most this credit may be (the server's figure); a larger amount is refused here. Absent = no cap. */
-  maxAmount?: number;
+  /**
+   * W-1884: this memo is for the cash paid beyond `overTotal` (the invoice total the edit review showed). It caps the amount at
+   * `max` (the server's figure) AND is sent as `excessOverTotal`, so the screen never caps without the server checking. Only
+   * applies with an invoice; absent = no cap.
+   */
+  excessBound?: { max: number; overTotal: number };
   /** W-1722: the invoice's `updatedAt` as the caller saw it; sent only with an invoice (the server needs both). */
   expectedInvoiceUpdatedAt?: string;
 }) {
   const { toast } = useToast();
+  const bound = invoiceId ? excessBound : undefined; // the server needs an invoice for the bound, so the cap goes with it
   const createCreditNote = useCreateCreditNote({ localErrorToast: true }); // a refusal is said in the pane, not in a toast
   const [form, setForm] = React.useState<CreateFormState>({
     ...EMPTY_FORM,
@@ -127,8 +132,8 @@ export function CreditAmountPane({
       const amt = parseFloat(form.amount);
       if (!form.amount || isNaN(amt) || amt <= 0) e.amount = "Enter an amount greater than 0.";
     }
-    if (!e.amount && maxAmount != null && amount > maxAmount)
-      e.amount = `The most you can credit here is ${fmt(maxAmount)}.`;
+    if (!e.amount && bound && amount > bound.max)
+      e.amount = `The most you can credit here is ${fmt(bound.max)}.`;
     if (!form.reason.trim()) e.reason = "Reason is required.";
     if (form.expiresAt) {
       const d = new Date(form.expiresAt);
@@ -168,6 +173,7 @@ export function CreditAmountPane({
         expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : undefined,
         ...(idempotencyKey ? { idempotencyKey } : {}),
         ...(invoiceId && expectedInvoiceUpdatedAt ? { expectedInvoiceUpdatedAt } : {}),
+        ...(bound ? { excessOverTotal: bound.overTotal } : {}),
       },
       {
         onSuccess: (cn) => {

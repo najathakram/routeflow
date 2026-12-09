@@ -78,6 +78,7 @@ const preview = (extra: Record<string, unknown> = {}) =>
     paid: 100,
     balanceAfter: null,
     excess: 12.345,
+    creditedBefore: 0,
     reductionLines: REDUCTIONS,
     resyncs: { commission: false, ledger: false },
     stockEffect: [],
@@ -237,6 +238,87 @@ describe("W-1722 fix round: one memo per review, capped, version-checked", () =>
     expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     expect(screen.queryByText(/created/i)).toBeNull();
     expect(screen.queryByText("Credit memo CN-1 created")).toBeNull();
+  });
+});
+
+describe("W-1884: the screen cap and the server bound travel together", () => {
+  const typeAmount = async (user: ReturnType<typeof userEvent.setup>, v: string) => {
+    const f = screen.getByPlaceholderText("0.00");
+    await user.clear(f);
+    await user.type(f, v);
+  };
+
+  it("the create carries excessOverTotal = the total the review showed, beside the capped amount", async () => {
+    show(preview({ excess: 20, totalAfter: 80 }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: BUTTON }));
+    await typeAmount(user, "50");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText(/most you can credit/i)).toBeTruthy(); // the cap is on screen
+    await typeAmount(user, "20");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Give credit" }));
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][1].amount).toBe(20);
+    expect(mockPost.mock.calls[0][1].excessOverTotal).toBe(80);
+  });
+
+  it("moving 'For invoice' off this invoice lifts the cap AND the bound together: nothing capped without the field", async () => {
+    show(preview({ excess: 20, totalAfter: 80 }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: BUTTON }));
+    await user.selectOptions(screen.getByLabelText("For invoice"), "");
+    await typeAmount(user, "50");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.queryByText(/most you can credit/i)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Give credit" }));
+    expect(mockPost.mock.calls[0][1].amount).toBe(50);
+    expect(mockPost.mock.calls[0][1].invoiceId).toBeUndefined();
+    expect(mockPost.mock.calls[0][1].excessOverTotal).toBeUndefined();
+  });
+
+  it("the server's 400 excessBound reads 'Already credited, X left' in the form", async () => {
+    mockPost.mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: { code: "CREDIT_NOTE_OVER_HEADROOM", excessBound: true, remaining: 5 },
+      },
+    });
+    show(preview({ excess: 20 }));
+    const user = userEvent.setup();
+    await openAndGive(user);
+    expect(await screen.findByText("Already credited, $5.00 left")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  });
+
+  it("room 0 with an earlier memo: one sentence names the earlier credit and there is no button", () => {
+    show(preview({ excess: 0, creditedBefore: 30 }));
+    expect(
+      screen.getByText("This invoice already has $30.00 credited for the difference."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+  });
+
+  it("room 0 and nothing credited before says no earlier-credit sentence", () => {
+    show(preview({ excess: 0, creditedBefore: 0 }));
+    expect(screen.queryByText(/already has/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+  });
+
+  it("paid that includes applied credit or an advance: one sentence says take it back off the invoice", () => {
+    show(preview({ excess: 0 }), { ...MEMO, nonCashPaid: 40 });
+    expect(
+      screen.getByText(
+        "$40.00 of what was paid is credit or an advance applied to this invoice. Take that back off the invoice instead of making a memo for it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+  });
+
+  it("all cash paid says nothing about applied credit", () => {
+    show(preview(), { ...MEMO, nonCashPaid: 0 });
+    expect(screen.queryByText(/applied to this invoice/i)).toBeNull();
+    expect(screen.getByRole("button", { name: BUTTON })).toBeTruthy();
   });
 });
 

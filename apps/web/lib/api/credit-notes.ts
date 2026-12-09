@@ -126,6 +126,11 @@ export interface CreateCreditNoteDto {
   expiresAt?: string;
   /** IF-2c0: the source invoice's `updatedAt` as the caller saw it (needs `invoiceId`); a mismatch is 409 INVOICE_STALE. */
   expectedInvoiceUpdatedAt?: string;
+  /**
+   * W-1884: this memo credits what was paid beyond this invoice total (the total the edit review showed; needs `invoiceId`). The
+   * server refuses an amount above the cash paid beyond it that no earlier memo of the invoice already credited.
+   */
+  excessOverTotal?: number;
 }
 
 /** POST /credit-notes answers the saved note plus, when "Automatically apply credits" ran, what the pass did (R-1616).

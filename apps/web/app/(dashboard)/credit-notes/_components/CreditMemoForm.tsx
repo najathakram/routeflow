@@ -105,7 +105,7 @@ export function CreditMemoForm({
   initialAmount,
   initialReason,
   idempotencyKey,
-  maxAmount,
+  excessBound,
   expectedInvoiceUpdatedAt,
   onMemoCreated,
 }: {
@@ -120,8 +120,11 @@ export function CreditMemoForm({
   initialReason?: string;
   /** W-1722: one key per opening, sent on the create so a retry or double confirm makes one memo. */
   idempotencyKey?: string;
-  /** W-1722: the most an amount memo may be (the server's figure); absent = no cap. */
-  maxAmount?: number;
+  /**
+   * W-1884: an amount memo for the cash paid beyond `overTotal`: capped at `max` on screen AND sent as `excessOverTotal`, as one
+   * prop so neither goes without the other. Applies only while "For invoice" is still the opened invoice; absent = no cap.
+   */
+  excessBound?: { max: number; overTotal: number };
   /** W-1722: the opened invoice's `updatedAt`; sent with the create only while "For invoice" is still that invoice. */
   expectedInvoiceUpdatedAt?: string;
   /** W-1722: told when an amount memo is saved (before the done screen), with its number. */
@@ -679,7 +682,7 @@ export function CreditMemoForm({
                   initialAmount={initialAmount}
                   initialReason={initialReason}
                   idempotencyKey={idempotencyKey}
-                  maxAmount={maxAmount}
+                  excessBound={invoice && invoiceId === invoice.id ? excessBound : undefined}
                   expectedInvoiceUpdatedAt={
                     invoice && invoiceId === invoice.id ? expectedInvoiceUpdatedAt : undefined
                   }

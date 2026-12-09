@@ -63,6 +63,7 @@ import {
   taxFractionToPercent,
   taxPercentToFraction,
   taxPercentRangeError,
+  roundMoney,
 } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -1058,6 +1059,9 @@ export default function EditInvoicePage() {
                 },
                 invoiceUpdatedAt: openedUpdatedAt.current,
                 hold: memoHold.current,
+                nonCashPaid: roundMoney(
+                  Number(invoice.creditApplied ?? 0) + Number(invoice.advanceApplied ?? 0),
+                ),
               }
             : undefined
         }

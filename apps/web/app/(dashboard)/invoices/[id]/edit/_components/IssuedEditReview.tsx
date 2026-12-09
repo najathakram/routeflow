@@ -11,6 +11,7 @@ import {
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { invoiceRefusalSentence } from "@/lib/invoice-edit-refusal-copy";
+import { formatMoney } from "@/lib/format";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
 import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
 
@@ -90,6 +91,8 @@ export function IssuedEditReview({
     invoiceUpdatedAt?: string;
     /** The page's holder for the memo's key and "made" state, so Back and Review again does not lose them. */
     hold?: MemoHold;
+    /** What was paid by an applied credit note or advance (not cash); a memo is made only for cash paid beyond the total. */
+    nonCashPaid?: number;
   };
 }) {
   const [reason, setReason] = useState("");
@@ -136,18 +139,37 @@ export function IssuedEditReview({
           less than that. Add a credit memo for the difference instead.
         </p>
       )}
-      {preview.route === "credit_note" && creditMemo && preview.excess > 0 && (
-        <div>
-          <CreditMemoForDifference
-            excess={preview.excess}
-            reductionLines={preview.reductionLines}
-            customer={creditMemo.customer}
-            invoice={creditMemo.invoice}
-            invoiceUpdatedAt={creditMemo.invoiceUpdatedAt}
-            hold={creditMemo.hold}
-          />
-        </div>
+      {preview.route === "credit_note" && creditMemo && (creditMemo.nonCashPaid ?? 0) > 0 && (
+        <p className="text-sm text-navy">
+          {formatMoney(creditMemo.nonCashPaid)} of what was paid is credit or an advance applied to
+          this invoice. Take that back off the invoice instead of making a memo for it.
+        </p>
       )}
+      {preview.route === "credit_note" &&
+        creditMemo &&
+        preview.excess <= 0 &&
+        preview.creditedBefore > 0 && (
+          <p className="text-sm text-navy">
+            This invoice already has {formatMoney(preview.creditedBefore)} credited for the
+            difference.
+          </p>
+        )}
+      {preview.route === "credit_note" &&
+        creditMemo &&
+        preview.excess > 0 &&
+        preview.totalAfter != null && (
+          <div>
+            <CreditMemoForDifference
+              excess={preview.excess}
+              overTotal={preview.totalAfter}
+              reductionLines={preview.reductionLines}
+              customer={creditMemo.customer}
+              invoice={creditMemo.invoice}
+              invoiceUpdatedAt={creditMemo.invoiceUpdatedAt}
+              hold={creditMemo.hold}
+            />
+          </div>
+        )}
       {preview.route === "dated_note" && (
         <p className="text-sm text-navy">
           {monthOf(preview.periodKey)} is a filed tax month, so this invoice can&apos;t be changed
