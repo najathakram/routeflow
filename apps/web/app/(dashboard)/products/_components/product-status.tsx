@@ -39,7 +39,7 @@ export function initialStockFilter(lowStockParam: string | null | undefined): Pr
 
 /** The navy status chip: the products list and the inventory Stock tab (OB-11) share this look. */
 export const STATUS_CHIP_CLASS = cn(
-  "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
+  "inline-flex h-7 items-center max-md:min-h-11 gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors",
   "border-surface-border bg-white text-navy hover:bg-surface-raised",
   "data-[state=on]:border-navy data-[state=on]:bg-navy data-[state=on]:text-white data-[state=on]:hover:bg-navy",
 );

@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import {
+  STATUS_CHIP_CLASS,
   STOCK_FILTER_CHIPS,
   ProductStatusBadge,
   stockCountLabel,
@@ -111,5 +112,11 @@ describe("SA-1002 (W-925): the badge reads the one rule's threshold (reorder poi
     expect(initialStockFilter("true")).toBe("LOW");
     expect(initialStockFilter("false")).toBe("");
     expect(initialStockFilter(null)).toBe("");
+  });
+});
+
+describe("STATUS_CHIP_CLASS (products and inventory chips)", () => {
+  it("gives the 28 px chip a 44 px tap target on a phone", () => {
+    expect(STATUS_CHIP_CLASS).toContain("min-h-11");
   });
 });
