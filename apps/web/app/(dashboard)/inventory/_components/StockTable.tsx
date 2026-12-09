@@ -12,24 +12,14 @@ import { useSortableData } from "@/lib/use-sortable-data";
 import { SortableTh } from "@/components/SortableTh";
 import {
   InventoryCards,
+  type InventoryCardItem,
   InventorySortControl,
   STOCK_TEXT_CLASS,
   stockState,
 } from "./InventoryCards";
 
-export interface StockItem {
-  id: string;
-  name: string;
-  sku?: string;
-  category?: string;
-  unit: string;
-  currentStock: number;
-  reorderPoint?: number | null;
-  averageCost: number | null;
-  totalValue: number | null;
+export interface StockItem extends InventoryCardItem {
   isActive: boolean;
-  unitsPerBox?: number | null;
-  trackedCategoryId?: string | null;
   /** Additive: `getStockOverview` already selects this, just not previously
    *  typed here — needed so a row's "Assign to variants" split (PR-D) can
    *  hide the cost-override field for STANDARD-costed generics. */
