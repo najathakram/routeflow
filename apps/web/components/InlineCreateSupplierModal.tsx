@@ -1,9 +1,12 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
+import { useEscapeClosesInner } from "@/lib/use-escape-closes-inner";
+import { dialogPortalHost } from "@/lib/dialog-portal-host";
 import { useCreateSupplier, type Supplier } from "@/lib/api/suppliers";
 
 /**
@@ -19,6 +22,8 @@ interface InlineCreateSupplierModalProps {
   onCreated: (supplier: Supplier) => void;
   /** Pre-fill name from a search term the operator typed */
   initialName?: string;
+  /** The trigger: inside a Radix Modal the window portals into that dialog (else <body>), so it stays clickable. */
+  anchor?: Element | null;
 }
 
 export function InlineCreateSupplierModal({
@@ -26,6 +31,7 @@ export function InlineCreateSupplierModal({
   onClose,
   onCreated,
   initialName = "",
+  anchor,
 }: InlineCreateSupplierModalProps) {
   const { toast } = useToast();
   const createSupplier = useCreateSupplier();
@@ -49,10 +55,18 @@ export function InlineCreateSupplierModal({
     }
   }, [isOpen, initialName]);
 
+  // Escape closes only this window, never the Radix Modal around it (the typed bill is kept).
+  const closeRef = React.useRef(onClose);
+  closeRef.current = onClose;
+  useEscapeClosesInner(isOpen, closeRef);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
+    // Root cause (OB-1): this form sat inside the host's own form element (nested forms are invalid HTML).
+    // Portal it out of the host DOM (below) AND stop the React submit bubbling through the portal to the host.
     e.preventDefault();
+    e.stopPropagation();
     const name = form.name.trim();
     if (!name) {
       toast({ title: "Supplier name is required", variant: "error" });
@@ -103,7 +117,7 @@ export function InlineCreateSupplierModal({
     });
   };
 
-  return (
+  const modal = (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4">
       <div className="w-full max-w-md rounded-xl bg-white shadow-xl">
         {/* Header */}
@@ -237,4 +251,5 @@ export function InlineCreateSupplierModal({
       </div>
     </div>
   );
+  return typeof document === "undefined" ? modal : createPortal(modal, dialogPortalHost(anchor));
 }
