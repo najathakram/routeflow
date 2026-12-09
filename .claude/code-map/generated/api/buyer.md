@@ -57,6 +57,6 @@
 - `apps/api/src/buyer/shelf.service.ts`: `interface ShelfEstimate`, `ShelfService{shelf(customerId, now), lowItems(customerId, now), snooze(customerId, productId, tenantId, now), unsnooze(customerId, productId)}`
 - `apps/api/src/buyer/statement-pdf-shared.tsx`: `interface StatementTenantInfo`, `DEFAULT_NAVY`, `DEFAULT_BRAND`, `GRAY`, `LIGHT_GRAY`, `BORDER`, `SUCCESS`, `DANGER`, `darken(hex, factor)`, `buildStyles(primary, navy)`, `statementBrand(tenant)`, `StatementLetterhead({…})`, `StatementFooter({…})`
 - `apps/api/src/buyer/statement-pdf-template.tsx`: `{StatementTenantInfo}`, `StatementPdfTemplate({…})`
-- `apps/api/src/buyer/statement-pdf.service.ts`: `StatementPdfService{generateAndUpload(customerId, month), generateCurrent(customerId), renderCurrent(statement, tenant, now), loadTenant()}`
+- `apps/api/src/buyer/statement-pdf.service.ts`: `StatementPdfService{generateAndUpload(customerId, month), generateCurrent(customerId, view?, clock), renderCurrent(statement, tenant, now, view?), loadTenant()}`
 - `apps/api/src/buyer/statement.service.ts`: `interface StatementLineItem`, `interface MonthlyStatement`, `StatementService{buildMonthlyStatement(customerId, month, now), listAvailableMonths(customerId, now)}`
 - `apps/api/src/buyer/strategies/buyer-jwt.strategy.ts`: `BuyerJwtStrategy{validate(payload)}`
