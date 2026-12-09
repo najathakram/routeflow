@@ -1,6 +1,7 @@
 "use client";
 
 import { endTrialToast } from "./end-trial-toast";
+import { usePageTitle } from "@/lib/page-title-context";
 import { planMoney } from "@/lib/plan-money";
 import * as React from "react";
 import { CreditCard, Check, AlertTriangle, Loader2, Zap } from "lucide-react";
@@ -368,6 +369,10 @@ export default function BillingSettingsPage() {
   const { user } = useAuth();
   const isAdmin = isAccountAdmin(user);
   const sub = useSubscription();
+  const { setTitle } = usePageTitle();
+  React.useEffect(() => {
+    setTitle("Plan & billing", { pageHasH1: !sub.isLoading });
+  }, [setTitle, sub.isLoading]);
   const usage = useUsage();
   const plans = usePlans();
   // Cancel / End trial / Disable toast their own fixed failure copy for every error, so the global
@@ -510,9 +515,9 @@ export default function BillingSettingsPage() {
   if (sub.isError || !sub.data) {
     return (
       <div className="p-6">
-        <div className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 ring-1 ring-red-200">
+        <h1 className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 ring-1 ring-red-200">
           Could not load your billing details. Please retry.
-        </div>
+        </h1>
       </div>
     );
   }

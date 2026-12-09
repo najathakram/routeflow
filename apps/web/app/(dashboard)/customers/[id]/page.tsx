@@ -2012,8 +2012,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const isRemoved = !!customer?.deletedAt;
 
   React.useEffect(() => {
-    setTitle(customer?.businessName ?? "Customer");
-  }, [setTitle, customer?.businessName]);
+    setTitle(customer?.businessName ?? "Customer", { pageHasH1: !isLoading });
+  }, [setTitle, customer?.businessName, isLoading]);
 
   const [isEditOpen, setIsEditOpen] = React.useState(false);
   const [isAddAddressOpen, setIsAddAddressOpen] = React.useState(false);
@@ -2154,7 +2154,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   if (!customer) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Customer not found.</p>
+        <h1 className="text-base font-medium text-navy">Customer not found.</h1>
         <Button variant="secondary" href="/customers">
           Back to Customers
         </Button>
