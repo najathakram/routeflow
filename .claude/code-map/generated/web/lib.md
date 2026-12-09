@@ -9,7 +9,7 @@
 - `apps/web/lib/ai-paused.ts`: `aiResetDay(iso?)`
 - `apps/web/lib/api-client.ts`: `apiClient`, `registerPlanGateListener(fn)`
 - `apps/web/lib/app-route-paths.mjs`: `NEXT_HELPERS`, `assertNextHelpers(mods)`, `APP_DIR`, `listAppRoutes(appDir, readdir, readSource)`, `placeStays(routes)`
-- `apps/web/lib/ar-aging-rows.ts`: `interface ArAgingCustomerRow`, `groupArAgingByCustomer(buckets)`, `toCollectLookup(list?)`, `depositOverdueLine(summary, fmt)`
+- `apps/web/lib/ar-aging-rows.ts`: `interface ArAgingCustomerRow`, `agingCustomerRows(list?)`, `agingColumnLabel(c)`, `agingCaption(intervalDays)`, `deliveredLine(amount, count, fmt)`, `toCollectLookup(list?)`, `depositOverdueLine(summary, fmt)`
 - `apps/web/lib/armed-enter.ts`: `useArmedEnter(key)`
 - `apps/web/lib/auth-context.tsx`: `{AuthUser}`, `AuthProvider({…})`, `useOptionalAuth()`, `useAuth()`
 - `apps/web/lib/auth-keys.ts`: `OP_KEYS`, `BUYER_KEYS`, `DRIVER_KEYS`
@@ -75,7 +75,7 @@
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
 - `apps/web/lib/credit-limit-copy.ts`: `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
-- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
+- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
 - `apps/web/lib/customer-form-error-copy.ts`: `CUSTOMER_CODE_COPY`, `KNOWN_SERVER_SENTENCES`, `customerFormErrorCopy(err)`
@@ -85,8 +85,10 @@
 - `apps/web/lib/customer-pricing-gate.ts`: `{customerPricingGate} from @routeflow/pricing`, `gateNoticeLayer(gate, priceLayer, refetchReads)`
 - `apps/web/lib/customer-statement-display.ts`: `STATEMENT_UNAVAILABLE`, `statementMoney(statement, failed, pick, format)`
 - `apps/web/lib/day-closed-copy.ts`: `DAY_CLOSED_FOR_PAYMENT_DATE_COPY`, `COUNTER_SALE_DAY_CLOSED_COPY`, `REFUND_DAY_CLOSED_COPY`, `isDayClosedRefusal(err)`, `isCounterSaleDayClosed(err)`, `dayClosedCopy(err)`
+- `apps/web/lib/day-label.ts`: `formatDayLabel(day, now)`, `useIsoDayLabel()`
 - `apps/web/lib/days-past-due.ts`: `daysPastDue(tenantDay, dueDate)`
 - `apps/web/lib/default-unit-line.ts`: `UNITS_LOADING_SCAN_MESSAGE`, `interface DefaultUnitLine`, `isShapedLine(line)`, `keepsDefaultStart(prev, dflt?)`, `pendingCount(line)`, `isPendingDefaultUnit(line)`, `interface UnitFold`, `applyUnitToLines(prev, tempId, option, refresh, tier, layer?, remembered?)`, `applyUnitToLinesDetailed(prev, tempId, option, refresh, tier, layer?, remembered?)`, `startLineOnDefault(line, units, tier, remembered?)`, `isStaffRole(role?)`, `seesStaffControls(role?)`, `interface DefaultUnitDeps`, `refreshUnitsAnswer`, `resolvePendingDefaultUnits(lines, deps)`, `mergeResolvedLines(cur, before, done, folds)`
+- `apps/web/lib/dialog-portal-host.ts`: `dialogPortalHost(anchor)`
 - `apps/web/lib/discount-tax-base.ts`: `wireDiscountBase(field)`, `newDocumentDiscountBase(now)`, `invoiceFooterTotals(lines, o)`
 - `apps/web/lib/document-nav.ts`: `documentNav`
 - `apps/web/lib/document-prefix.ts`: `DOCUMENT_PREFIX_MAX_LENGTH`, `validateDocumentPrefix(prefix)`
@@ -111,7 +113,7 @@
 - `apps/web/lib/feature-modes.ts`: `interface RoutesDispatchVisibility`, `getRoutesDispatchVisibility(modes?)`
 - `apps/web/lib/fetch-pdf-blob.ts`: `fetchPdfBlob(url, authClient)`
 - `apps/web/lib/form-errors.ts`: `countFieldErrors(errors)`, `fixFieldsTitle(n)`, `onInvalidFocus(errors, toast)`, `useInvalidFocus()`
-- `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `humanizeEnum(value)`
+- `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `formatDateTime(value)`, `humanizeEnum(value)`
 - `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
@@ -129,9 +131,10 @@
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
 - `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
-- `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCopyNote(text, copiedTo?)`
+- `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `invoiceRefusalSentence(reason, refusal?)`
+- `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
 - `apps/web/lib/invoice-item-display-lines.ts`: `invoiceItemDisplayLines(item)`, `showPerPieceColumn(items, opts?)`
-- `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping)`
+- `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`, `invoiceCategorySummary(items, lineGrouping, storedSubtotal)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`
 - `apps/web/lib/invoice-list-filter.ts`: `OVERDUE_FILTER`, `invoiceListStatusParams(statusFilter)`
 - `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly)`, `paidInAdvance(inv)`
@@ -141,13 +144,15 @@
 - `apps/web/lib/invoice-send-refusal.ts`: `isSendOutOfStep(err)`, `SEND_OUT_OF_STEP_TOAST`, `OPEN_UPDATE_FROM_ORDER_EVENT`, `sendOutOfStepToast()`
 - `apps/web/lib/invoice-send-state.ts`: `{EMAIL_AGAIN_STATUSES, sendsAfterLabel, canEmailAgain, invoiceResendCopy, invoiceSendStateLine, InvoiceResendCopy, InvoiceSendLock, InvoiceSendState, InvoiceSendStateName} from @routeflow/types/invoice-send-state`
 - `apps/web/lib/invoice-stale.ts`: `INVOICE_STALE_COPY`, `isInvoiceStale(err)`
-- `apps/web/lib/invoice-status-display.tsx`: `INVOICE_STATUS_TEXT_CLASS`, `INVOICE_STATUS_PILL_CLASS`, `INVOICE_STATUS_BADGE_VARIANT`, `invoiceStatusBuyerVariant(status)`, `interface InvoiceStatusView`, `interface InvoiceStatusContext`, `invoiceStatusView(status, dueDate?, ctx)`, `InvoiceStatusText({…})`, `customerListStatusView(status, dueDate?)`, `CustomerInvoiceStatusText({…})`, `InvoiceStatusPill({…})`, `InvoiceStatusLegend({…})`
+- `apps/web/lib/invoice-status-display.tsx`: `INVOICE_STATUS_TAB_ORDER`, `INVOICE_STATUS_TEXT_CLASS`, `INVOICE_STATUS_PILL_CLASS`, `INVOICE_STATUS_BADGE_VARIANT`, `INVOICE_STATUS_RIBBON_CLASS`, `InvoiceStatusBadge({…})`, `customerDetailRibbon(status)`, `staffDetailRibbon(status, twoFact?)`, `invoiceDetailFacts(status, twoFact?)`, `invoiceStatusBuyerVariant(status)`, `interface InvoiceStatusView`, `interface InvoiceStatusContext`, `invoiceStatusView(status, dueDate?, ctx)`, `InvoiceStatusText({…})`, `customerListStatusView(status, dueDate?)`, `CustomerInvoiceStatusText({…})`, `InvoiceStatusPill({…})`, `InvoiceStatusLegend({…})`
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
 - `apps/web/lib/invoice-update-link.ts`: `UPDATE_FROM_ORDER_PARAM`, `invoiceUpdateFromOrderHref(invoiceId)`
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
+- `apps/web/lib/issued-edit-local-refusal.ts`: `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
+- `apps/web/lib/kpi-tile.ts`: `KPI_TILE`
 - `apps/web/lib/last-known-routes-access.ts`: `lastKnownRoutesKey(tenantSlug, userId)`, `useLastKnownRoutesAccess(user, routes)`
 - `apps/web/lib/last-workspace.ts`: `isWorkspaceId(text)`, `rememberLastWorkspace(slug)`, `readLastWorkspace()`
 - `apps/web/lib/line-note-list.ts`: `splitLineNote(note)`
@@ -167,22 +172,23 @@
 - `apps/web/lib/open-invoice-status.ts`: `OPEN_INVOICE_STATUS_LIST`, `isOpenInvoiceStatus(status)`
 - `apps/web/lib/order-builder-totals.ts`: `interface OrderBuilderLine`, `interface OrderBuilderTotalsContext`, `interface OrderBuilderTotals`, `orderBuilderTotals(lines, ctx)`
 - `apps/web/lib/order-cancel-copy.ts`: `cancelToastCopy(err)`, `cancelErrorToastProps(err, open)`
-- `apps/web/lib/order-created-echo.ts`: `ECHO_GRACE_MS`, `markOrderCreatedHere(orderNumber)`, `wasCreatedHere(orderNumber)`
+- `apps/web/lib/order-created-echo.ts`: `ECHO_GRACE_MS`, `markOrderCreatedHere(orderNumber)`, `wasCreatedHere(orderNumber, orderId?)`, `SALE_ECHO_CAP_MS`, `beginSaleInFlight()`, `endSaleInFlight(sale, reply?)`, `holdOrderEcho(echo)`
 - `apps/web/lib/order-date-copy.ts`: `type OrderDateNoun`, `interface OrderDateCopy`, `ORDER_DATE_COPY`
 - `apps/web/lib/order-edit-saved-toast.ts`: `INVOICE_NOT_UPDATED_TITLE`, `orderEditSavedToast(title, saved, router, order?)`
 - `apps/web/lib/order-error-text.ts`: `orderErrorText(err)`, `DEMOTE_HAS_RETURN_COPY`, `DEMOTE_WALK_IN_PAID_COPY`, `DEMOTE_ON_ROUTE_RUN_COPY`, `isDemoteRefusal(err)`, `demoteErrorText(err)`, `bulkDeleteResultTitle(deleted, kept)`, `markSentErrorText(err)`, `sendEmailErrorText(err)`
 - `apps/web/lib/order-line-lock.ts`: `DELIVERED_LINE_LOCK_HINT`, `correctableLineNote(qty, unit?)`, `takeOffTitle(item)`, `TAKE_OFF_BODY`, `CORRECTED_SAVED_TITLE`, `isLineDeliveredLocked(orderStatus, line)`, `isLineCorrectable(line)`, `takeOffFields(line)`, `correctedQtyFields(line, qtyChanged)`, `deleteUpdates(lines, ids)`, `deliveredLockedLineIds(orderStatus, lines)`, `lockedLineHint(line, itemName?)`, `savedTitle(order, items, pendingDeletes)`
 - `apps/web/lib/order-line-unit.ts`: `interface PackBase`, `interface UnitLine`, `applyLineUnit(li, option, ctx)`, `customerLineSpecial(lp, keep?)`, `interface LayerFrom`, `interface LayerPricedLine`, `masterLayerFrom(tierPrices, tier)`, `repriceLineFromLayer(li, ctx)`, `unitPickerValueOf(li)`, `ladderProductOf(li)`, `unitLabelPayload(li)`, `sameProductUnit(a, b)`, `mergeSameLine(into, add)`, `lineIsSpecialAt(i)`, `isLayerManualLine(line, layer?)`
-- `apps/web/lib/order-overpay.ts`: `interface OrderOverpayInfo`, `parseOrderEditWouldOverpay(err)`, `orderOverpayCopy(info, canRecordReturn)`, `ORDER_OVERPAY_GENERIC_COPY`
+- `apps/web/lib/order-list-columns.tsx`: `orderStatusColumn()`, `orderDateColumn()`
+- `apps/web/lib/order-overpay.ts`: `interface OrderOverpayInfo`, `parseOrderEditWouldOverpay(err)`, `orderOverpayCopy(info, canRecordReturn)`, `ORDER_OVERPAY_GENERIC_COPY`, `parseOrderEditBelowCredit(err)`
 - `apps/web/lib/order-preview-totals.ts`: `interface OrderPreviewTotalsSource`, `interface OrderPreviewRow`, `orderPreviewTotalsRows(o)`
 - `apps/web/lib/order-status-label.ts`: `{FULFILMENT_METHODS}`, `orderStatusText(status, method, normal)`
 - `apps/web/lib/order-tax-label.ts`: `orderTaxLabel(order, invoices, configuredPercent)`
-- `apps/web/lib/page-title-context.tsx`: `PageTitleProvider({…})`, `usePageTitle()`
+- `apps/web/lib/page-title-context.tsx`: `PageTitleProvider({…})`, `usePageTitle()`, `PageTitleHeading()`
 - `apps/web/lib/parse-products-csv.ts`: `UNCLOSED_QUOTE_PRICE`, `splitCsvChecked(text)`, `splitCsv(text)`, `parseProductsCsv(text)`
 - `apps/web/lib/password-policy.ts`: `interface PasswordRule`, `PASSWORD_RULES`, `missingRules(password)`, `missingMessage(missing)`, `newPasswordSchema`, `PASSWORD_ERROR_FALLBACK`, `passwordErrorMessage(err, newPassword?, fallback)`
 - `apps/web/lib/payment-allocation.ts`: `clampAllocationInput(raw, amountDue)`
 - `apps/web/lib/payment-due.ts`: `BILLING_HREF`, `shownTermsOf(view)`, `checkoutShownOf(selfPay)`, `type PaymentDueKind`, `interface PaymentDueCopy`, `paymentDueCopy(due, role)`, `formatChargeDate(iso, zone)`, `cardReminderCopy(due, role, zone)`, `cardReminderDismiss(due, role, now)`, `failedRenewalCopy(role, view?)`
-- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
+- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, paymentMethodChoices, newPaymentMethod, CHECK_NUMBER_MAX_LENGTH, CHECK_BANK_MAX_LENGTH, PaymentCheckFields, ResolvedPaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
 - `apps/web/lib/payment-submit-key.ts`: `{PAYMENT_KEY_RESOLVED_COPY, PAYMENT_MAY_BE_RECORDED_COPY, PAYMENT_PHOTO_LATER_COPY, finishFoundPayment, forgetPaymentProof, paymentKeyRefusalCopy, paymentKeyScope, paymentMayBeRecordedCopy, rememberPaymentProof, sendWithPaymentKey, PaymentKeyHolder} from @routeflow/types/payment-submit-key`, `usePaymentSubmitKey(isOpen, scope)`
 - `apps/web/lib/pdf-worker.ts`: `pdfWorkerSrc()`
 - `apps/web/lib/plan-gate-lock.ts`: `setRouteLocked(pathname, locked)`, `isRouteLocked(pathname)`
@@ -194,7 +200,7 @@
 - `apps/web/lib/po-prefill.ts`: `interface PoPrefillRow`, `interface PoForPrefill`, `interface PoBillPrefill`, `prefillBillFromPO(po)`, `billItemFromRow(row)`
 - `apps/web/lib/portal-hide-admin.ts`: `ASK_ACCOUNT_ADMIN`, `mayHideFromAllPortal(role)`, `hidesFromAllPortalCustomers(rule)`
 - `apps/web/lib/portal-limits.ts`: `type LimitScope`, `LIMIT_MAX`, `UNDO_REASON`, `UNDO_VISIBLE_MS`, `LIFT_DEFAULT_REASON`, `LIMIT_SAVE_FAILED`, `LIMIT_TOO_MANY`, `stateLabel(code)`, `dialogTitle(scope)`, `whoLabel(states)`, `primaryLabel(states)`, `liveLine(scope, states, legalBan)`, `noStateLine(count)`, `doneTitle(scope, states, created, skipped)`, `undoneTitle(states, lifted, scope)`, `buildBulkRequest(args)`, `limitChipText(l)`, `limitViaText(l)`
-- `apps/web/lib/portal-routing.ts`: `{Portal}`, `OPERATOR_PATH_PREFIXES`, `isOperatorPath(pathname)`, `interface Presence`, `resolveOperatorPathGuard(input)`, `resolveLandingTarget(input)`, `DEFAULT_OPERATOR_LANDING`, `DRIVER_LANDING`, `landingForRole(resolvedPath, role)`, `safeOperatorRedirect(raw)`, `type SwitchVariant`, `PORTAL_SWITCH_LABELS`, `portalSwitchTarget(to, presence)`, `driverNavItemVisible(href, access)`
+- `apps/web/lib/portal-routing.ts`: `{Portal}`, `OPERATOR_PATH_PREFIXES`, `isOperatorPath(pathname)`, `interface Presence`, `resolveOperatorPathGuard(input)`, `loginUrlWithRedirect(pathname, search)`, `resolveLandingTarget(input)`, `DEFAULT_OPERATOR_LANDING`, `DRIVER_LANDING`, `landingForRole(resolvedPath, role)`, `safeOperatorRedirect(raw)`, `type SwitchVariant`, `PORTAL_SWITCH_LABELS`, `portalSwitchTarget(to, presence)`, `driverNavItemVisible(href, access)`
 - `apps/web/lib/pos-copy.ts`: `POS_COPY`
 - `apps/web/lib/presence-cookies.ts`: `OP_PRESENCE_COOKIE`, `BUYER_PRESENCE_COOKIE`, `PRESENCE_COOKIE_MAX_AGE`, `setOpPresenceCookie()`, `clearOpPresenceCookie()`, `setBuyerPresenceCookie()`, `clearBuyerPresenceCookie()`, `type Portal`, `LAST_PORTAL_COOKIE`, `hasOpPresence()`, `hasBuyerPresence()`, `readLastPortalCookie()`, `setLastPortalCookie(portal)`
 - `apps/web/lib/price-adjustment-failure.ts`: `interface PriceAdjustmentFailure`, `priceAdjustmentFailure(err)`
@@ -206,7 +212,7 @@
 - `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `splitProductName(name)`
 - `apps/web/lib/product-edit-unit.ts`: `packWordToSend(draftUnit, unitWhenEditStarted)`, `expectedPackFor(sent, opened)`
 - `apps/web/lib/product-family-cascade.ts`: `interface FamilyCascadePrompt`, `getFamilyCascadePrompt(err, action)`
-- `apps/web/lib/product-portal-visibility-ui.ts`: `interface PortalVisibilityRow`, `type PortalBadge`, `portalBadge(row)`, `PORTAL_BADGE_LABEL`, `portalVisibleFilterParam(hiddenOnly)`, `canBulkSetPortalVisibility(role, selectedCount)`, `BULK_PORTAL_MAX`, `bulkPortalTooMany(selectedCount)`, `bulkPortalPayload(selected, portalVisible)`
+- `apps/web/lib/product-portal-visibility-ui.ts`: `interface PortalVisibilityRow`, `type PortalBadge`, `portalBadge(row)`, `HIDDEN_FROM_CUSTOMERS_LABEL`, `HIDDEN_FROM_CUSTOMERS_HELP`, `PORTAL_BADGE_LABEL`, `portalVisibleFilterParam(hiddenOnly)`, `canBulkSetPortalVisibility(role, selectedCount)`, `BULK_PORTAL_MAX`, `bulkPortalTooMany(selectedCount)`, `bulkPortalPayload(selected, portalVisible)`
 - `apps/web/lib/product-prefill.ts`: `type PrefillDoor`, `newProductPrefill(text, from)`
 - `apps/web/lib/product-reactivation-refusal.ts`: `interface ReactivationHolderView`, `type ReactivationRefusal`, `type ReplaceableCodeField`, `CODE_NOUN`, `BLOCKED_TAIL`, `getReactivationRefusal(err)`, `newCodeFields(refusal)`, `codeTakenOnSubmit(err, sent)`, `reactivationResolveLabel(names)`, `isReadOnlyRefusal(err)`, `deactivateFailureToast(err, title)`
 - `apps/web/lib/product-search-groups.ts`: `interface PickerRow`, `isFamilyProduct(p)`, `sellableOnly(rows)`, `groupSearchRows(rows)`, `isGroupExpanded(toggled, autoExpandedIds, id)`, `pickerProductName(p, parent?)`, `attachParent(variant, parent)`, `sellableFlat(rows)`, `type GroupEnterAction`, `groupEnterAction(first, expanded, highlight)`, `groupOffered(rows)`
@@ -228,6 +234,7 @@
 - `apps/web/lib/refused-text-field.ts`: `refusedTextField(err)`, `focusRefusedContactField(err)`
 - `apps/web/lib/register-mode.ts`: `COUNTER_PATH`, `REGISTER_FALLBACK_PATH`, `isRegisterPath(pathname)`, `isSafeExitPath(p)`, `recordPreviousPath(pathname)`, `readExitTarget()`
 - `apps/web/lib/regulated-format.ts`: `interface RegulatedPickerOption`, `sectionPickerOptions(activeSections, current?)`, `subcategoryPickerOptions(subcategories, currentId?)`, `lastCompletedPeriod(cadence)`, `taxRuleLabel(c)`, `treatmentLabel(t)`, `type ReportRangePreset`, `presetRange(preset, today)`
+- `apps/web/lib/remembered-at-pack.ts`: `packOf(raw)`, `rememberedAtPack(history, lines, productId, pack?)`
 - `apps/web/lib/repo-links.ts`: `SECURITY_POLICY_URL`
 - `apps/web/lib/report-export.ts`: `exportReportCSV(filename, headers, rows)`, `printReport()`
 - `apps/web/lib/resend-verification.ts`: `RESEND_SENT_COPY`, `RESEND_FAILED_COPY`, `requestVerificationResend(email)`
@@ -242,6 +249,7 @@
 - `apps/web/lib/rule-targets.ts`: `interface PickedTarget`, `PICKER_CHIP_COLLAPSE_AT`, `targetsToInput(list)`, `countsOf(list)`, `targetCountText(products, labels, sep)`, `appliesToLine(list, jurisdiction, states)`, `ruleCardTarget(r)`
 - `apps/web/lib/run-settlement-controls.ts`: `runHoldsMoney(run)`, `type DriverRunFooter`, `driverRunFooter(run)`, `interface OfficeSettlementControls`, `officeSettlementControls(run, isOperator)`
 - `apps/web/lib/safe-text-error-copy.ts`: `SAFE_TEXT_FIELD_LABELS`, `OVERRIDE_REASON_FORMULA_COPY`, `safeTextBodyCopy(body)`, `safeTextErrorCopy(err)`
+- `apps/web/lib/sale-dto.ts`: `interface SaleDtoInput`, `type SaleBody`, `adjustmentWire(adjustment)`, `buildSaleDto(i)`
 - `apps/web/lib/sale-line-pricing.ts`: `interface SaleLinePricing`, `saleLinePricing(product, tier, linePrice?)`, `saleLineMovedOffSpecial(li)`, `saleLineNeedsReason(li)`
 - `apps/web/lib/sale-lines.ts`: `interface CartLine`, `interface CartCategory`, `saleLinesOf(lines, categories?)`
 - `apps/web/lib/scan-aim.ts`: `AIM_BOX_FRACTION`, `interface VideoGeometry`, `aimBoxInVideoPixels(g)`, `interface ResultPointLike`, `boundsFromResultPoints(points)`
@@ -270,6 +278,7 @@
 - `apps/web/lib/static-site-page.ts`: `{STATIC_SITE_PAGES, STATIC_SITE_PAGE_NAMES, StaticSitePage}`, `ANALYTICS_SRC`, `FIRST_TOUCH_SRC`, `FIRST_TOUCH_TAG`, `BRAND_TOKENS_ID`, `brandTokensTag(palette)`, `renderSitePage(html, brand, palette)`, `visitCountTags(page, websiteId)`, `withVisitCount(html, page, websiteId)`, `withFirstTouch(html)`
 - `apps/web/lib/static-site-pages.ts`: `STATIC_SITE_PAGES`, `type StaticSitePage`, `STATIC_SITE_PAGE_NAMES`
 - `apps/web/lib/stock-label.ts`: `{unitsLabel} from @routeflow/pricing`
+- `apps/web/lib/stock-status.ts`: `type StockState`, `stockState(item)`, `STOCK_BADGE`
 - `apps/web/lib/stop-completion-key.ts`: `stopKey(stopId)`, `releaseStopKey(stopId)`
 - `apps/web/lib/subscription-banner-state.ts`: `type BannerRole`, `type PaymentDueSlot`, `hasCardReminder(due)`, `lockThreatOf(view)`, `paymentDueSlot(strip, due)`, `bannerRoleOf(userRole)`, `interface BannerAction`, `interface BannerDismiss`, `interface BannerState`, `billingMoney(n)`, `readOnlyLine(view, isAdmin)`, `type PayNowOffer`, `payNowOffer(view, isAdmin)`, `isTrialEndedView(view)`, `ASK_ADMIN_TO_PAY`, `ownsBillingBanner(view)`, `subscriptionPollInterval(view)`, `owedAmount(view)`, `payAmountOf(view)`, `isReadOnlyView(view)`, `isSettling(view)`, `subscriptionBannerState(view, role, now)`
 - `apps/web/lib/tenant-cookie.ts`: `setTenantCookie(slug)`, `getTenantCookie()`, `clearTenantCookie()`
@@ -298,11 +307,13 @@
 - `apps/web/lib/use-counter-device-pref.ts`: `useOpenCounterPref()`, `useCounterLanding(i)`
 - `apps/web/lib/use-dismiss-on-leave.ts`: `useDismissOnLeave(setOpen)`
 - `apps/web/lib/use-duplicate-invoice-action.ts`: `useDuplicateInvoiceAction()`
+- `apps/web/lib/use-escape-closes-inner.ts`: `useEscapeClosesInner(isOpen, closeRef)`
 - `apps/web/lib/use-generate-template-order-action.tsx`: `useGenerateTemplateOrderAction()`
 - `apps/web/lib/use-grid-nav.ts`: `interface GridCell`, `interface GridKey`, `interface GridShape`, `type GridKeyAction`, `gridKeyTarget(k, at, grid)`, `gridCell(row, col)`, `interface GridNavProps`, `useGridNav()`
 - `apps/web/lib/use-guarded-router.ts`: `useGuardedRouter()`
 - `apps/web/lib/use-invoice-tax-split.ts`: `useInvoiceTaxSplit(invoice, enabled)`, `useOrderCharges(lines, enabled)`
 - `apps/web/lib/use-listbox-nav.ts`: `interface UseListboxNavOptions`, `useListboxNav({…})`
+- `apps/web/lib/use-main-scroll-padding.ts`: `useMainScrollPadding(heightPx, opts?)`
 - `apps/web/lib/use-no-shell-scroll.ts`: `useNoShellScroll(ref)`
 - `apps/web/lib/use-order-line-order.ts`: `LINE_ORDER_BUSY`, `LINE_ORDER_CLOSED`, `LINE_ORDER_CHANGED`, `useOrderLineOrder({…})`
 - `apps/web/lib/use-payment-status-check.ts`: `useHolderUnknown(holder, isOpen)`, `usePaymentStatusCheck(holder, onRecorded?, isOpen)`, `type PaymentStatusCheck`
@@ -310,6 +321,7 @@
 - `apps/web/lib/use-reset-on-open.ts`: `useResetOnOpen(open, today, reset)`
 - `apps/web/lib/use-restriction-warning-retry.tsx`: `useRestrictionWarningRetry()`
 - `apps/web/lib/use-sale-attempt-key.ts`: `useSaleAttemptKey()`
+- `apps/web/lib/use-shell-left.ts`: `interface ShellInsets`, `useShellInsets(active)`, `useShellLeft(active)`
 - `apps/web/lib/use-sortable-data.ts`: `type SortDirection`, `interface UseSortableDataOptions`, `interface UseSortableDataResult`, `useSortableData(items, opts)`
 - `apps/web/lib/use-waiting-discards.ts`: `useWaitingDiscards()`
 - `apps/web/lib/useCustomerLinePricing.ts`: `type SpecialLine`, `useCustomerLinePricing(customerId, tierForProductId)`
