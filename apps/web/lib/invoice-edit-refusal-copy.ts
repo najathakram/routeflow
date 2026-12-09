@@ -17,7 +17,7 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
     "The customer has an online payment open. You can edit once they pay, it's cancelled, or it expires.",
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit note instead.",
-  CREDIT: "A credit memo or return covers this invoice, so it can't be changed.",
+  CREDIT: "A credit memo or return covers part of this invoice, so that part can't change.",
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice is in a tax month that was already filed.",
@@ -28,6 +28,19 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   UNIT_LINE: "A sent invoice with a line sold by a unit can't change its lines yet.",
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };
+
+/**
+ * W-1722: the server's CREDIT reason means two things. A save refused for one credited line says the per-line sentence
+ * above; a screen that says the whole invoice can't be edited (the edit page's lock screen, the toast after a memo, the
+ * saved page's disabled Edit) says this one.
+ */
+export const INVOICE_LOCKED_BY_CREDIT =
+  "A credit memo or return covers this invoice, so it can't be changed.";
+
+/** The sentence for a whole-invoice lock: CREDIT gets the whole-invoice wording, every other reason its fixed copy. */
+export function invoiceLockedCopy(reason: string | null | undefined): string {
+  return reason === "CREDIT" ? INVOICE_LOCKED_BY_CREDIT : invoiceEditRefusalCopy(reason);
+}
 
 /** The copy for a reason the server sent; an unknown future reason gets a safe sentence, never the server's message. */
 export function invoiceEditRefusalCopy(reason: string | null | undefined): string {
@@ -53,7 +66,7 @@ export function voidDisabledReason(status: string): string | null {
 export function invoiceEditHint(reason: string | null | undefined, status: string): string {
   if (reason === "PART_OF_ORDER" && status === "PAID")
     return "This invoice covers only part of its order. Give credit instead.";
-  return invoiceEditRefusalCopy(reason);
+  return invoiceLockedCopy(reason);
 }
 
 /** W-1761: the visible line under a disabled Void item (so it reads on touch too); undefined while Void is on. */

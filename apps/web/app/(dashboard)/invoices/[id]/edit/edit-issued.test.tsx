@@ -1,7 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
-import { INVOICE_EDIT_REFUSAL_COPY } from "@/lib/invoice-edit-refusal-copy";
+import { INVOICE_LOCKED_BY_CREDIT } from "@/lib/invoice-edit-refusal-copy";
 import EditInvoicePage from "./page";
 
 /** IF-2.13: the editor opens an issued invoice, shows the server's "What changes" before any write, and saves from it. */
@@ -97,7 +97,7 @@ describe("IF-2.13 editing an issued invoice", () => {
   it("W-1722 landing: an invoice locked by credit says the credit reason, not 'Only draft invoices'", () => {
     mockInvoice = invoice({ editAction: null, editBlocked: { reason: "CREDIT" } });
     renderWithProviders(<EditInvoicePage />);
-    expect(screen.getByText(INVOICE_EDIT_REFUSAL_COPY.CREDIT)).toBeInTheDocument();
+    expect(screen.getByText(INVOICE_LOCKED_BY_CREDIT)).toBeInTheDocument();
     expect(screen.queryByText("Only draft invoices can be edited.")).toBeNull();
     expect(screen.getByRole("link", { name: /back to invoice/i })).toBeInTheDocument();
   });
@@ -241,7 +241,9 @@ describe("IF-2.13 editing an issued invoice", () => {
     );
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    expect(screen.getByRole("alert").textContent).toMatch(/credit memo or return/i);
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /covers part of this invoice, so that part can't change/i,
+    );
     expect(JSON.stringify(toast.mock.calls)).not.toContain("SENTINEL");
     expect(document.body.textContent).not.toContain("SENTINEL");
     expect(toast).not.toHaveBeenCalled();

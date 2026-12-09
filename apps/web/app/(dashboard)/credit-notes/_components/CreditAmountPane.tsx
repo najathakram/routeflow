@@ -58,7 +58,9 @@ export function CreditAmountPane({
     forInvoiceId?: string | null,
   ) => void;
   /** W-1722: a line under the success toast, from the created memo (the saved `invoiceId`, not the form's state). */
-  describeCreated?: (cn: { invoiceId?: string | null }) => string | undefined;
+  describeCreated?: (cn: {
+    invoiceId?: string | null;
+  }) => string | undefined | Promise<string | undefined>;
   /** R-1616: the one line under Save when "Automatically apply credits" is on; null/absent = nothing to say. */
   autoApplyLine?: string | null;
   /** W-1722: the server's figure to open on, shown as given (editable); absent = an empty amount. */
@@ -184,14 +186,22 @@ export function CreditAmountPane({
       },
       {
         onSuccess: (cn) => {
-          toast({
-            title: cn.creditNoteNumber
-              ? `Credit memo ${cn.creditNoteNumber} created`
-              : "Credit memo created",
-            description: describeCreated?.(cn),
-            variant: "success",
-          });
-          onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId);
+          const finish = (description?: string) => {
+            toast({
+              title: cn.creditNoteNumber
+                ? `Credit memo ${cn.creditNoteNumber} created`
+                : "Credit memo created",
+              description,
+              variant: "success",
+            });
+            onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId);
+          };
+          // W-1722: a host's line may need the server's answer after the create, so it is awaited (a failed read says
+          // nothing); with no host line the toast stays synchronous as before.
+          if (!describeCreated) return finish();
+          Promise.resolve(describeCreated(cn))
+            .catch(() => undefined)
+            .then(finish);
         },
         onError: (err) => {
           setConfirming(false);

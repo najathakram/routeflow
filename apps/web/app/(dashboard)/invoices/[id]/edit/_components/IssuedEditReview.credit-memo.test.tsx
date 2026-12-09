@@ -1,7 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
-import { INVOICE_EDIT_REFUSAL_COPY } from "@/lib/invoice-edit-refusal-copy";
+import { INVOICE_LOCKED_BY_CREDIT } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
 
 /**
@@ -9,10 +9,11 @@ import { IssuedEditReview } from "./IssuedEditReview";
  * Only the api client and the form's read hooks are mocked; the real create hook and the real memo form run.
  */
 const mockPost = jest.fn();
+const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     post: (...a: unknown[]) => mockPost(...a),
-    get: jest.fn().mockResolvedValue({ data: {} }),
+    get: (...a: unknown[]) => mockGet(...a),
   },
 }));
 const mockPush = jest.fn();
@@ -111,6 +112,7 @@ const BUTTON = /make a credit memo for the difference/i;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockGet.mockResolvedValue({ data: {} });
   mockPost.mockResolvedValue({
     data: { id: "cn-1", creditNoteNumber: "CN-1", customerId: "cust-1", invoiceId: "inv-1" },
   });
@@ -163,27 +165,46 @@ describe("W-1722 PR B: the credit memo button", () => {
     expect(why).not.toMatch(/3 boxes/);
   });
 
-  it("W-1722 landing: a memo saved for THIS invoice goes to the invoice with ONE toast naming it and the credit reason", async () => {
+  // W-1722 landing: the lock is the server's answer after the create (the invoice read), never inferred from the memo.
+  const LOCKED = { data: { editAction: null, editBlocked: { reason: "CREDIT" } } };
+  const EDITABLE = { data: { editAction: "EDIT", editBlocked: null } };
+
+  it("landing: the server says the invoice is now locked for credit: one toast with the whole-lock sentence, then the invoice", async () => {
+    mockGet.mockResolvedValue(LOCKED);
     show(preview());
     const user = userEvent.setup();
     await openAndGive(user);
-    // No Done click: the invoice refetch can unmount this form before the clerk reaches Done.
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
+    expect(mockGet.mock.calls[0][0]).toBe("/invoices/inv-1");
     await waitFor(() => expect(toastTitles()).toHaveLength(1));
-    expect(screen.getByText(INVOICE_EDIT_REFUSAL_COPY.CREDIT)).toBeTruthy();
+    expect(screen.getByText(INVOICE_LOCKED_BY_CREDIT)).toBeTruthy();
   });
 
-  it("W-1722 landing: a memo saved for another invoice (or none) stays on the edit page, one plain toast, no lock reason", async () => {
+  it("landing: a memo on this invoice that cites lines leaves it editable: plain toast, no lock sentence, no push, Done closes", async () => {
+    mockGet.mockResolvedValue(EDITABLE);
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
+    expect(screen.queryByText(INVOICE_LOCKED_BY_CREDIT)).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("landing: a memo saved for another invoice or none stays on the edit page: plain toast, Done closes", async () => {
     mockPost.mockResolvedValue({
       data: { id: "cn-2", creditNoteNumber: "CN-2", customerId: "cust-1", invoiceId: null },
     });
+    mockGet.mockResolvedValue(EDITABLE); // the server's answer for THIS invoice: not locked
     show(preview());
     const user = userEvent.setup();
     await openAndGive(user);
     await waitFor(() => expect(toastTitles()).toHaveLength(1));
-    expect(screen.queryByText(INVOICE_EDIT_REFUSAL_COPY.CREDIT)).toBeNull();
+    expect(screen.queryByText(INVOICE_LOCKED_BY_CREDIT)).toBeNull();
     const done = screen.queryByRole("button", { name: "Done" });
     if (done) await user.click(done);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mockPush).not.toHaveBeenCalled();
   });
 

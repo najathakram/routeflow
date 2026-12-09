@@ -1,6 +1,6 @@
 import { Button } from "@routeflow/ui/web";
 import type { InvoiceEditBlockReason } from "@routeflow/types";
-import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
+import { invoiceLockedCopy } from "@/lib/invoice-edit-refusal-copy";
 
 /**
  * W-1722: what the edit page says for an invoice that is not a draft and has no edit to offer. When the server sent a
@@ -17,7 +17,7 @@ export function InvoiceNotEditable({
   return (
     <div className="flex flex-col items-center gap-4 p-12 text-center">
       <p className="text-base font-medium text-navy">
-        {reason ? invoiceEditRefusalCopy(reason) : "Only draft invoices can be edited."}
+        {reason ? invoiceLockedCopy(reason) : "Only draft invoices can be edited."}
       </p>
       <Button variant="secondary" href={`/invoices/${invoiceId}`}>
         Back to invoice

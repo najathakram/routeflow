@@ -4,7 +4,8 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { InvoiceEditPreview } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
-import { INVOICE_EDIT_REFUSAL_COPY } from "@/lib/invoice-edit-refusal-copy";
+import { apiClient } from "@/lib/api-client";
+import { INVOICE_LOCKED_BY_CREDIT } from "@/lib/invoice-edit-refusal-copy";
 import {
   CreditMemoForm,
   type MemoInvoice,
@@ -55,7 +56,7 @@ export function CreditMemoForDifference({
   onExcessRefused?: () => void;
 }) {
   const router = useRouter();
-  const forThis = React.useRef(false);
+  const locked = React.useRef(false);
   const [open, setOpen] = React.useState(false);
   const own = React.useRef<MemoHold>({});
   const held = hold ?? own.current;
@@ -85,18 +86,24 @@ export function CreditMemoForDifference({
         open={open}
         onClose={() => setOpen(false)}
         onSuccess={() => {
-          if (forThis.current) router.push(`/invoices/${invoice.id}`);
+          setOpen(false); // Done closes the dialog; an invoice the memo locked was already landed on.
         }}
-        describeCreated={(cn) =>
-          cn.invoiceId === invoice.id ? INVOICE_EDIT_REFUSAL_COPY.CREDIT : undefined
-        }
-        onMemoCreated={(_id, number, forInvoiceId) => {
+        describeCreated={async () => {
+          // Not inferred from the memo (a memo that cites lines leaves the invoice editable): ask the server, which
+          // answers with the edit policy. Locked for CREDIT = the whole-invoice sentence and the landing.
+          const fresh = await apiClient
+            .get<{ editAction?: string | null; editBlocked?: { reason?: string } | null }>(
+              `/invoices/${invoice.id}`,
+            )
+            .then((r) => r.data)
+            .catch(() => null);
+          locked.current = !!fresh && !fresh.editAction && fresh.editBlocked?.reason === "CREDIT";
+          return locked.current ? INVOICE_LOCKED_BY_CREDIT : undefined;
+        }}
+        onMemoCreated={(_id, number) => {
           held.made = { excess, number };
           redraw();
-          // "For invoice" can be changed in the form, so only a memo the server saved for THIS invoice locks it: land on
-          // the invoice (the toast already names the memo and the reason). Any other memo stays on the edit page.
-          forThis.current = forInvoiceId === invoice.id;
-          if (forThis.current) router.push(`/invoices/${invoice.id}`);
+          if (locked.current) router.push(`/invoices/${invoice.id}`);
         }}
         customer={customer}
         invoice={invoice}

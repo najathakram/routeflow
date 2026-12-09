@@ -138,7 +138,9 @@ export function CreditMemoForm({
     forInvoiceId?: string | null,
   ) => void;
   /** W-1722: a line under the success toast, from the created memo. */
-  describeCreated?: (cn: { invoiceId?: string | null }) => string | undefined;
+  describeCreated?: (cn: {
+    invoiceId?: string | null;
+  }) => string | undefined | Promise<string | undefined>;
 }) {
   const modes = useCreditMemoModes();
   const [picked, setPicked] = React.useState<MemoCustomer | null>(customer ?? null);
