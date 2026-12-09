@@ -7,22 +7,25 @@ import { Badge, Card, EmptyState, Table } from "@routeflow/ui/web";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
 import type { DashboardWidgetCtx } from "./ctx";
-import { useTenantTimeZone } from "@/lib/tenant-timezone";
+import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { POLL } from "./use-dashboard-queries";
 
 const ROUTE_RUNS_MIN_H = "min-h-[455px]";
 
-/** A start instant as the business's own clock time (W-1497 B2); UTC while the zone is unset or unknown. */
-function startTimeInZone(iso: string, zone: string | undefined): string {
+/**
+ * A start instant as the business's own clock time (W-1497 B2); UTC while the zone is unset or unknown. `zone: null`
+ * means /settings failed: the browser's own zone is the best guess left (R-2858).
+ */
+function startTimeInZone(iso: string, zone: string | null | undefined): string {
   return new Date(iso).toLocaleTimeString("en-US", {
     hour: "2-digit",
     minute: "2-digit",
-    timeZone: zone ?? "UTC",
+    timeZone: zone === null ? undefined : (zone ?? "UTC"),
   });
 }
 
 // Built once per zone (see RouteRunsSlot), so the table's column refs stay stable.
-const routeColumnsFor = (zone: string | undefined): ColumnDef<RouteRun, unknown>[] => [
+const routeColumnsFor = (zone: string | null | undefined): ColumnDef<RouteRun, unknown>[] => [
   {
     accessorKey: "route.name",
     header: "Route",
@@ -80,7 +83,8 @@ const routeColumnsFor = (zone: string | undefined): ColumnDef<RouteRun, unknown>
 export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const router = useRouter();
   const { routesAccess } = ctx;
-  const zone = useTenantTimeZone(ready && routesAccess);
+  const zoneQ = useTenantTimeZoneQuery(ready && routesAccess);
+  const zone = zoneQ.isError ? null : zoneQ.zone;
   const columns = React.useMemo(() => routeColumnsFor(zone), [zone]);
   const { data, isLoading } = useRouteRuns(
     { status: "SCHEDULED" },

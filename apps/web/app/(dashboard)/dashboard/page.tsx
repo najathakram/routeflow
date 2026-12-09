@@ -12,7 +12,11 @@ import { useAuth } from "@/lib/auth-context";
 import { useShipSlotReserve } from "@/lib/ship-caps-hint";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useTenantFeatures } from "@/lib/tenant-features";
-import { TIME_ZONE_SETTINGS_HREF, isZoneUnset, useTenantTimeZone } from "@/lib/tenant-timezone";
+import {
+  TIME_ZONE_SETTINGS_HREF,
+  isZoneUnset,
+  useTenantTimeZoneQuery,
+} from "@/lib/tenant-timezone";
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
 import { isUnsetCapabilities, useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
@@ -151,7 +155,7 @@ export default function DashboardPage() {
     enabled: isOperator,
   });
 
-  const greeting = useGreeting(useTenantTimeZone(isOperator));
+  const greeting = useGreeting(useTenantTimeZoneQuery(isOperator));
 
   const ownerName = settingsData?.ownerName;
   const businessName = settingsData?.businessName;
@@ -271,8 +275,16 @@ export default function DashboardPage() {
       {isOperator && (
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div>
-            <h2 className="display text-[25px] leading-tight text-navy">
-              {greeting}
+            {/* R-2858: until the zone is known the line keeps its size but shows no word, so nothing flips */}
+            <h2
+              data-testid="dashboard-greeting"
+              aria-hidden={greeting ? undefined : true}
+              className={cn(
+                "display text-[25px] leading-tight text-navy",
+                !greeting && "invisible",
+              )}
+            >
+              {greeting ?? "Good afternoon"}
               {ownerName ? `, ${ownerName}` : ""}.
             </h2>
             <p className="mt-0.5 min-h-5 text-sm text-navy/70">

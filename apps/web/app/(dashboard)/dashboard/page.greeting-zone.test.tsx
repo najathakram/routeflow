@@ -116,4 +116,25 @@ describe("Dashboard: the business's zone, not the browser's", () => {
     renderWithProviders(<DashboardPage />);
     expect(await screen.findByText(/^01:00/)).toBeInTheDocument();
   });
+
+  // R-2858 (seat B): a cold load must not print a UTC word and then flip to the business's word.
+  it("before /settings answers, no greeting word shows (a same-size placeholder holds the line)", async () => {
+    const base = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url: string) =>
+      url === "/settings" ? new Promise(() => {}) : base(url),
+    );
+    renderWithProviders(<DashboardPage />);
+    expect(await screen.findByTestId("dashboard-greeting")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByRole("heading", { name: /Good (morning|afternoon|evening)/ })).toBeNull();
+  });
+
+  it("when /settings fails, the greeting uses the browser's hour, not UTC", async () => {
+    jest.spyOn(Date.prototype, "getHours").mockReturnValue(8); // the browser reads 08:00; UTC reads 16:00
+    const base = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url: string) =>
+      url === "/settings" ? Promise.reject(new Error("settings down")) : base(url),
+    );
+    renderWithProviders(<DashboardPage />);
+    expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+  });
 });
