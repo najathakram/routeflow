@@ -226,6 +226,15 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
     expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
   });
 
+  it("a blank sale line's aids row is empty and hidden below md (no stray gap)", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    const row = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!.children[1];
+    expect(row).toBeEmptyDOMElement();
+    expect(cls(row)).toContain("max-md:empty:hidden");
+  });
+
   it("Alt+H from the Rate input still opens the history (the scope is the whole Rate cell)", async () => {
     await lineAfterScan(/new sale/i);
     fireEvent.keyDown(screen.getByLabelText("Unit price"), {

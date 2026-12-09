@@ -17,7 +17,7 @@ const aids = {
 } as unknown as EditLineAidsState;
 
 describe("EditPriceAids polish (W-1870)", () => {
-  it("shows the cost figure at body size and the eye with a name", () => {
+  it("keeps the default cue size (the 90px Rate column) and the eye still has its name", () => {
     renderWithProviders(
       <EditPriceAids
         aids={aids}
@@ -27,6 +27,9 @@ describe("EditPriceAids polish (W-1870)", () => {
         onPatch={jest.fn()}
       />,
     );
-    expect(screen.getByTestId("cost-eye")).toHaveAttribute("aria-label", "Show cost & margin");
+    expect(screen.getByRole("button", { name: "Show cost & margin" })).toBe(
+      screen.getByTestId("cost-eye"),
+    );
+    expect(screen.getByTestId("cost-eye")).not.toHaveAttribute("aria-label");
   });
 });

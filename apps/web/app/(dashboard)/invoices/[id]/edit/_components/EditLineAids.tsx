@@ -187,7 +187,6 @@ export function EditPriceAids({
         onSetToFloor={setPrice}
         onSellAnyway={(k) => aids.setFloorAcked((prev) => new Set(prev).add(k))}
         onDemand
-        cueSize="body"
       />
     </>
   );

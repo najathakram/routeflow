@@ -2609,7 +2609,7 @@ export default function NewInvoicePage() {
                         />
                         <StruckRegularPrice item={item} />
                       </div>
-                      <div className={isSale ? "max-md:col-span-4" : undefined}>
+                      <div className={isSale ? "max-md:col-span-4 max-md:empty:hidden" : undefined}>
                         <InvoiceLineAids
                           scopeSelector="[data-rate-cell]"
                           item={item}
