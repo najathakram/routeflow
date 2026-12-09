@@ -29,15 +29,17 @@ describe("stockFilterParams — the Inactive chip asks the server for isActive=f
   it("Out of Stock also pins isActive=true: the server's filter is isActive=false OR stock<=0, so without it inactive products leak in under the Inactive badge", () => {
     expect(stockFilterParams("OUT_OF_STOCK").isActive).toBe(true);
   });
-  it("a stock chip -> { stockStatus }, and All -> {}", () => {
+  // OB-9 F030 (W-1882): the default list is active products only; inactive ones sit behind the Inactive chip.
+  it("a stock chip -> { stockStatus }, and the default (Active) -> { isActive: true }", () => {
     expect(stockFilterParams("LOW")).toEqual({ stockStatus: "LOW" });
     expect(stockFilterParams("OUT_OF_STOCK")).toEqual({
       stockStatus: "OUT_OF_STOCK",
       isActive: true,
     });
-    expect(stockFilterParams("")).toEqual({});
+    expect(stockFilterParams("")).toEqual({ isActive: true });
   });
-  it("every chip has a distinct value and All is first", () => {
+  it("every chip has a distinct value and Active is first", () => {
+    expect(STOCK_FILTER_CHIPS[0].label).toBe("Active");
     expect(STOCK_FILTER_CHIPS.map((c) => c.value)).toEqual([
       "",
       "IN_STOCK",
@@ -51,28 +53,28 @@ describe("stockFilterParams — the Inactive chip asks the server for isActive=f
 describe("ProductStatusBadge", () => {
   it.each([
     ["INACTIVE", "Inactive"],
-    ["LOW", "Low Stock"],
-    ["IN_STOCK", "In Stock"],
+    ["LOW", "Low stock"],
+    ["IN_STOCK", "In stock"],
   ] as const)("%s renders %s", (status, label) => {
     render(<ProductStatusBadge status={status} currentStock={3} />);
     expect(screen.getByText(label)).toBeInTheDocument();
   });
 
-  // Row 330b (owner ruling): an empty product shows the real count in amber, never "Out of Stock" in red.
-  it("OUT_OF_STOCK renders the real count in the warning tone, not the danger one", () => {
+  // owner ruling 2026-12-08: Switch to red, overturns Row 330b (F029): an empty product reads "Out of stock" in red.
+  it("OUT_OF_STOCK renders 'Out of stock' in the danger tone, not the warning one", () => {
     render(<ProductStatusBadge status="OUT_OF_STOCK" currentStock={0} />);
-    const badge = screen.getByText("0 in stock").closest("span")!;
-    expect(badge.className).toContain("bg-warning-bg");
-    expect(badge.className).not.toContain("danger");
-    expect(screen.queryByText(/out of stock/i)).toBeNull();
+    const badge = screen.getByText("Out of stock").closest("span")!;
+    expect(badge.className).toContain("bg-danger-bg");
+    expect(badge.className).not.toContain("warning");
+    expect(screen.queryByText(/0 in stock/i)).toBeNull();
   });
 
-  // UX CHANGE (330b follow-up): a negative count never shows as "-2 in stock": it clamps to 0 and says how many
-  // were sold past it, in the same amber (the product stays sellable).
-  it("clamps a negative count: -2 reads '0 in stock · 2 oversold'", () => {
+  // owner ruling 2026-12-08: Switch to red, overturns Row 330b: a negative count still never shows "-2"; it keeps
+  // "· N oversold" next to the red label.
+  it("keeps the oversold count: -2 reads 'Out of stock · 2 oversold'", () => {
     render(<ProductStatusBadge status="OUT_OF_STOCK" currentStock={-2} />);
-    const badge = screen.getByText("0 in stock · 2 oversold").closest("span")!;
-    expect(badge.className).toContain("bg-warning-bg");
+    const badge = screen.getByText("Out of stock · 2 oversold").closest("span")!;
+    expect(badge.className).toContain("bg-danger-bg");
     expect(screen.queryByText(/-\d/)).toBeNull();
   });
 
