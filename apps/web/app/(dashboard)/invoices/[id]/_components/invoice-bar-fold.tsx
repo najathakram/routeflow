@@ -46,7 +46,12 @@ export function useAdjustFromMenu(panelOpen: boolean) {
       if (!chosen.current) return;
       chosen.current = false;
       e.preventDefault();
-      document.getElementById(ADJUST_PANEL_ID)?.scrollIntoView?.({ block: "nearest" });
+      const panel = document.getElementById(ADJUST_PANEL_ID);
+      panel?.scrollIntoView?.({ block: "nearest" });
+      // The menu's focus trap pulled focus back while it was still mounted; once it is gone put it on the first price.
+      panel
+        ?.querySelector<HTMLInputElement>('input[type="number"]')
+        ?.focus({ preventScroll: true });
     },
   };
 }

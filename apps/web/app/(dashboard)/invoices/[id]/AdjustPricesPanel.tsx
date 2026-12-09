@@ -6,6 +6,7 @@ import { isWholeCents, roundMoney } from "@routeflow/pricing";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import {
   priceAdjustmentFailure,
   type PriceAdjustmentFailure,
@@ -49,7 +50,7 @@ function subCentPrice(raw: string | undefined): number | null {
  */
 export function AdjustPricesPanel({
   invoice,
-  onClose,
+  onClose: closePanel,
   onCreditRefused,
 }: {
   invoice: Invoice;
@@ -62,6 +63,28 @@ export function AdjustPricesPanel({
   // W-1870 PR-8: the panel mounts at the foot of the invoice, below the fold. Bring it into view (house pattern:
   // block "nearest") and put focus on the first price field, so the keyboard and a screen reader land inside it.
   const rootRef = React.useRef<HTMLDivElement>(null);
+  // W-1870 feel: Escape and Cancel close the panel and hand focus back to the control that opened it (More actions
+  // when that control is gone, e.g. the panel was chosen from the menu).
+  const focusReturn = useFocusReturn(() =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
+    ),
+  );
+  const onClose = () => {
+    closePanel();
+    focusReturn.onCloseAutoFocus(new Event("focus", { cancelable: true }));
+  };
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+  React.useEffect(() => {
+    const root = rootRef.current;
+    focusReturn.onOpenAutoFocus(); // before the first field takes focus
+    const onKey = (e: KeyboardEvent) =>
+      e.key === "Escape" && !e.defaultPrevented && onCloseRef.current();
+    root?.addEventListener("keydown", onKey);
+    return () => root?.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   React.useEffect(() => {
     const root = rootRef.current;
     root?.scrollIntoView?.({ block: "nearest" });

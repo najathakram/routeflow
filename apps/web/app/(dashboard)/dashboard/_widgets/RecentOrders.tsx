@@ -7,7 +7,7 @@ import { CUSTOMER_NOT_LINKED_COPY, isCustomerNotLinked } from "@/lib/customer-no
 import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { useOrders, type Order } from "@/lib/api/orders";
 import type { DashboardWidgetCtx } from "./ctx";
-import { POLL } from "./use-dashboard-queries";
+import { POLL, RECENT_ORDERS_PARAMS } from "./use-dashboard-queries";
 
 // Stable column refs, defined outside the component.
 const orderColumns: ColumnDef<Order, unknown>[] = [
@@ -58,10 +58,10 @@ function ErrorBanner({ message }: { message: string }) {
 
 /** Recent orders (not for a DRIVER: /orders is OPERATOR+CUSTOMER only, #2254). A CUSTOMER sees its own. */
 export function RecentOrdersSlot({ ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
-  const { data, isLoading, isError, error } = useOrders(
-    { page: 1, limit: 5 },
-    { ...POLL, enabled: ready },
-  );
+  const { data, isLoading, isError, error } = useOrders(RECENT_ORDERS_PARAMS, {
+    ...POLL,
+    enabled: ready,
+  });
   return (
     <Card>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

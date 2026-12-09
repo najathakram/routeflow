@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { INVOICE_LOCKED_BY_CREDIT } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
 
 /**
@@ -8,10 +9,11 @@ import { IssuedEditReview } from "./IssuedEditReview";
  * Only the api client and the form's read hooks are mocked; the real create hook and the real memo form run.
  */
 const mockPost = jest.fn();
+const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     post: (...a: unknown[]) => mockPost(...a),
-    get: jest.fn().mockResolvedValue({ data: {} }),
+    get: (...a: unknown[]) => mockGet(...a),
   },
 }));
 const mockPush = jest.fn();
@@ -99,10 +101,18 @@ const show = (p: any, creditMemo: any = MEMO) =>
       creditMemo={creditMemo ?? undefined}
     />,
   );
+// Each toast is one li in the viewport (the radix title is announced twice, so text queries over-count).
+const toastTitles = () =>
+  Array.from(document.querySelectorAll("li[data-state]"))
+    .map((li) => li.textContent ?? "")
+    .filter((t) => /^Credit memo CN-[0-9]+ created/.test(t));
+const memoLine = () =>
+  screen.queryAllByText("Credit memo CN-1 created").find((e) => e.tagName === "P");
 const BUTTON = /make a credit memo for the difference/i;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockGet.mockResolvedValue({ data: {} });
   mockPost.mockResolvedValue({
     data: { id: "cn-1", creditNoteNumber: "CN-1", customerId: "cust-1", invoiceId: "inv-1" },
   });
@@ -155,12 +165,63 @@ describe("W-1722 PR B: the credit memo button", () => {
     expect(why).not.toMatch(/3 boxes/);
   });
 
-  it("on success the router goes to the invoice page", async () => {
+  // W-1722 landing: the lock is the server's answer after the create (the invoice read), never inferred from the memo.
+  const LOCKED = { data: { editAction: null, editBlocked: { reason: "CREDIT" } } };
+  const EDITABLE = { data: { editAction: "EDIT", editBlocked: null } };
+
+  it("landing: the server says the invoice is now locked for credit: one toast with the whole-lock sentence, then the invoice", async () => {
+    mockGet.mockResolvedValue(LOCKED);
     show(preview());
     const user = userEvent.setup();
     await openAndGive(user);
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
+    expect(mockGet.mock.calls[0][0]).toBe("/invoices/inv-1");
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
+    expect(screen.getByText(INVOICE_LOCKED_BY_CREDIT)).toBeTruthy();
+  });
+
+  it("landing: a second click on Give credit while the invoice re-read is out shows no second toast", async () => {
+    let release!: (v: unknown) => void;
+    mockGet.mockReturnValue(new Promise((r) => (release = r)));
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    const give = screen.getByRole("button", { name: "Give credit" });
+    expect((give as HTMLButtonElement).disabled).toBe(true);
+    await user.click(give);
+    release(LOCKED);
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("landing: a memo on this invoice that cites lines leaves it editable: plain toast, no lock sentence, no push, Done closes", async () => {
+    mockGet.mockResolvedValue(EDITABLE);
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
+    expect(screen.queryByText(INVOICE_LOCKED_BY_CREDIT)).toBeNull();
     await user.click(await screen.findByRole("button", { name: "Done" }));
-    expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("landing: a memo saved for another invoice or none stays on the edit page: plain toast, Done closes", async () => {
+    mockPost.mockResolvedValue({
+      data: { id: "cn-2", creditNoteNumber: "CN-2", customerId: "cust-1", invoiceId: null },
+    });
+    mockGet.mockResolvedValue(EDITABLE); // the server's answer for THIS invoice: not locked
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
+    expect(screen.queryByText(INVOICE_LOCKED_BY_CREDIT)).toBeNull();
+    const done = screen.queryByRole("button", { name: "Done" });
+    if (done) await user.click(done);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it("an in_place preview shows no button", () => {
@@ -187,7 +248,7 @@ describe("W-1722 fix round: one memo per review, capped, version-checked", () =>
     await openAndGive(user);
     await screen.findByRole("button", { name: "Done" });
     await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.getByText("Credit memo CN-1 created")).toBeTruthy();
+    expect(memoLine()).toBeTruthy();
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
@@ -451,7 +512,7 @@ describe("W-1722 fix round 2: the prompt survives Back and Review", () => {
     await user.click(screen.getByRole("button", { name: /back to editing/i }));
     await user.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
-    expect(screen.getByText("Credit memo CN-1 created")).toBeTruthy();
+    expect(memoLine()).toBeTruthy();
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
 

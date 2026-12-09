@@ -138,3 +138,16 @@ describe("Record payment returns focus", () => {
     await waitFor(() => expect(opener).toHaveFocus());
   });
 });
+
+/** W-1870 feel: Record payment opens on its first field, not on the Close X. */
+describe("Record payment opens on its first field", () => {
+  it("focus is inside the form, not on Close", async () => {
+    renderWithProviders(<InvoiceDetailPage />);
+    const u = user();
+    await u.click(screen.getByRole("button", { name: "Record payment" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Close" }));
+    expect(document.activeElement?.closest("form")).not.toBeNull();
+  });
+});
