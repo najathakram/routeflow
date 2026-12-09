@@ -16,7 +16,6 @@ const ROW_DELETE_EXCEPTIONS = new Map<string, string>([
     "stage/document-upsert.ts",
     "deleteOwnedRows (W-1437 PR-9): the one delete, hands a row that carries another batch's part to that batch first",
   ],
-  ["stage/stage-runner.ts", "finish(FAILED): a failed batch discards its rows"],
   [
     "stage/stage-writer.ts",
     "failFile, the stageFile re-run clear, the same-batch DUPLICATE_KEY_CONFLICT delete",

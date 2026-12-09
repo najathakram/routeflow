@@ -26,6 +26,7 @@ import { STAGE_ISSUE_CODES, type FileSummary } from "./stage-types";
 import { dateOnly } from "./stage-rows";
 import type { DateOrder } from "../parse/parse-date";
 import { issueCsvHeaderLine, issueCsvLine } from "./issues-csv";
+import { contributedBy } from "./document-upsert";
 import {
   deleteStagedRowsGuarded,
   documentKeptForOthers,
@@ -408,7 +409,7 @@ export class LegacyBatchService {
           "This import holds opening balances. They are posted from opening items, not confirmed here.",
       });
     }
-    const stored = await t.legacySalesDocument.count({ where: { batchId } });
+    const stored = await t.legacySalesDocument.count({ where: contributedBy(batchId) });
     if (stored === 0) {
       throw new ConflictException({
         code: API_ERROR_CODES.LEGACY_IMPORT_NOTHING_STAGED,
@@ -439,7 +440,7 @@ export class LegacyBatchService {
     for (;;) {
       // eslint-disable-next-line no-await-in-loop
       const docs = await t.legacySalesDocument.findMany({
-        where: { batchId },
+        where: contributedBy(batchId),
         select: { id: true, sourceKey: true },
         orderBy: { id: "asc" },
         take: 1000,

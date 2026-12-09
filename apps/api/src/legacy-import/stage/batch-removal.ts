@@ -31,7 +31,7 @@ async function* documentPages<T extends { id: string }>(
   for (;;) {
     // eslint-disable-next-line no-await-in-loop
     const rows: T[] = await tx.legacySalesDocument.findMany({
-      where: { batchId },
+      where: { OR: [{ batchId }, { openingBatchId: batchId }] },
       select: { id: true, ...select },
       orderBy: { id: "asc" },
       take: PAGE,
@@ -115,7 +115,13 @@ export async function documentKeptForOthers(
   batchId: string,
 ): Promise<KeptForOthers | null> {
   // an import with no staged rows holds no document, so no skip can depend on it (master removed it)
-  if ((await tx.legacySalesDocument.count({ where: { batchId } })) === 0) return null;
+  if (
+    (await tx.legacySalesDocument.count({
+      where: { OR: [{ batchId }, { openingBatchId: batchId }] },
+    })) === 0
+  ) {
+    return null;
+  }
   const where = {
     tenantId,
     code: { in: [...DEFER_TO_HELD_DOCUMENT_CODES] },

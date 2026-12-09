@@ -13,7 +13,7 @@ export async function summarizeBatchFiles(
   batchId: string,
 ): Promise<FileSummary[]> {
   const t = db.forTenant();
-  const [files, perDate] = await Promise.all([
+  const [files, perDate, merged] = await Promise.all([
     t.legacyImportFile.findMany({
       where: { batchId },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -25,9 +25,18 @@ export async function summarizeBatchFiles(
       _count: { _all: true },
       _sum: { linesTotal: true },
     }),
+    // documents of another batch's row that carry this batch's lines (PR-9): they count in the batch's own first file
+    t.legacySalesDocument.groupBy({
+      by: ["docDate"],
+      where: { batchId: { not: batchId }, lines: { some: { batchId } } },
+      _count: { _all: true },
+      _sum: { linesTotal: true },
+    }),
   ]);
   const byFile = new Map<string, { years: Set<number>; documents: number; cents: number }>();
-  for (const g of perDate) {
+  const home = files[0]?.id;
+  const groups = [...perDate, ...(home ? merged.map((g) => ({ ...g, fileId: home })) : [])];
+  for (const g of groups) {
     const acc = byFile.get(g.fileId) ?? { years: new Set<number>(), documents: 0, cents: 0 };
     acc.years.add(g.docDate.getUTCFullYear());
     acc.documents += g._count._all;

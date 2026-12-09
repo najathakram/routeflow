@@ -15,7 +15,7 @@ import {
   type StageIssueInput,
 } from "./stage-types";
 import { LEGACY_SOURCE } from "./stage-constants";
-import { deleteOwnedRows } from "./document-upsert";
+import { deleteOwnedRows, lockBusiness } from "./document-upsert";
 import { StageWriter } from "./stage-writer";
 
 const refused = () =>
@@ -226,6 +226,7 @@ export class StageRunner {
     counts: object,
   ): Promise<unknown> {
     return this.prisma.tenantTransaction(async (tx: any) => {
+      if (status === "FAILED") await lockBusiness(tx, tenantId); // business lock, then the batch row
       const flipped = await tx.legacyImportBatch.updateMany({
         where: { id, status: "PARSING" },
         data: { status, counts, progress: status === "STAGED" ? 100 : 0, jobTokenHash: null },

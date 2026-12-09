@@ -1,4 +1,8 @@
+import { ConflictException } from "@nestjs/common";
 import type { MigrationSource } from "@prisma/client";
+import { roundMoney } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { advisoryXactLock } from "../../common/db-locks";
 import { normalizeCustomerName } from "../bind/customer-score";
 import type { StagePlacement } from "./stage-rows";
 
@@ -24,8 +28,28 @@ export interface UpsertContext {
 }
 
 export type UpsertVerdict =
-  { kind: "attached" } | { kind: "duplicate" } | { kind: "conflict"; message: string };
+  | { kind: "attached" }
+  | { kind: "duplicate" }
+  | { kind: "conflict"; message: string; code?: string };
 
+/** The documents a batch has a part in: rows it owns, and rows of another batch that carry its lines. */
+export const contributedBy = (batchId: string) => ({
+  OR: [{ batchId }, { lines: { some: { batchId } } }],
+});
+
+/** The business `opening-items` lock (R-2567 B2): every write onto another batch's row, and every removal, holds it. */
+export const lockBusiness = (tx: any, tenantId: string) =>
+  advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
+
+const handoverMissing = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE,
+    message:
+      "This import holds part of a document that another import needs, and that import's file is gone, so it cannot be removed.",
+  });
+
+/** A credit history stored as NEGATIVE_UNKNOWN and an open item typed CREDIT_MEMO: withdrawing the open item restores it. */
+const UNTYPED_CREDIT = { kind: "CREDIT_MEMO", sourceKey: { startsWith: "untyped-:" } };
 const CLEAR_OPENING = { sourceBalance: null, dueDate: null, total: null, openingBatchId: null };
 
 const immediate = (tx: any) =>
@@ -97,21 +121,30 @@ export async function attachHistoryLines(
   const txn = txnPatch(ctx, staged, doc.sourceTxn?.space ?? null, doc.sourceTxn?.id ?? null);
   if (txn.clash) return txnClash(staged.sourceNumber);
   await immediate(tx);
-  await tx.legacySalesLine.deleteMany({
-    where: { documentId: staged.id, batchId: ctx.at.batchId },
-  });
   const others = await tx.legacySalesLine.findMany({
     where: { documentId: staged.id },
-    select: { total: true },
+    select: { total: true, batchId: true },
   });
   if (others.length > 0) {
     const sum = others.reduce((s: number, l: any) => s + Number(l.total ?? 0), 0);
-    const same = others.length === lines.length && Math.abs(sum - row.linesTotal) < 0.005;
-    return same
-      ? { kind: "duplicate" }
-      : conflict(
-          `Document ${staged.sourceNumber ?? ""} already has other lines from another import.`,
-        );
+    if (others.length === lines.length && roundMoney(sum) === roundMoney(row.linesTotal)) {
+      return { kind: "duplicate" };
+    }
+    if (!others.some((l: any) => l.batchId === ctx.at.batchId)) {
+      return conflict(
+        `Document ${staged.sourceNumber ?? ""} already has other lines from another import.`,
+      );
+    }
+    // two files of ONE batch, one key, two contents: neither is trusted (T16), the earlier lines go too
+    await tx.legacySalesLine.deleteMany({
+      where: { documentId: staged.id, batchId: ctx.at.batchId },
+    });
+    await tx.legacySalesDocument.update({ where: { id: staged.id }, data: { linesTotal: 0 } });
+    return {
+      kind: "conflict",
+      message: `Two files of this import carry document ${staged.sourceNumber ?? ""} with different content. Neither was stored.`,
+      code: "DUPLICATE_KEY_CONFLICT",
+    };
   }
   await tx.legacySalesLine.createMany({
     data: lines.map((l) => ({
@@ -146,12 +179,19 @@ export async function attachOpeningBalance(
       `Document ${staged.sourceNumber ?? ""} already carries an open balance from another import.`,
     );
   }
+  // the open item's kind carries the sign (a history credit is stored NEGATIVE_UNKNOWN); a real disagreement never merges
+  if (staged.kind !== row.kind && staged.kind !== "NEGATIVE_UNKNOWN") {
+    return conflict(
+      `Document ${staged.sourceNumber ?? ""} is a different kind of document in the two imports.`,
+    );
+  }
   const txn = txnPatch(ctx, staged, row.sourceTxnSpace, row.sourceTxnId);
   if (txn.clash) return txnClash(staged.sourceNumber);
   await immediate(tx);
   await tx.legacySalesDocument.update({
     where: { id: staged.id },
     data: {
+      kind: row.kind,
       sourceBalance: row.sourceBalance,
       dueDate: row.dueDate,
       total: row.total,
@@ -176,6 +216,10 @@ export async function deleteOwnedRows(
   await immediate(tx);
   const owned = { tenantId, batchId: X, ...(scope.fileId ? { fileId: scope.fileId } : {}) };
   if (!scope.fileId) {
+    await tx.legacySalesDocument.updateMany({
+      where: { tenantId, openingBatchId: X, batchId: { not: X }, ...UNTYPED_CREDIT },
+      data: { kind: "NEGATIVE_UNKNOWN" },
+    });
     await tx.legacySalesDocument.updateMany({
       where: { tenantId, openingBatchId: X, batchId: { not: X } },
       data: CLEAR_OPENING,
@@ -205,7 +249,7 @@ export async function deleteOwnedRows(
       where: { batchId: r.openingBatchId, kind: "OPEN_ITEMS" },
       select: { id: true },
     });
-    if (!file) continue;
+    if (!file) throw handoverMissing();
     // eslint-disable-next-line no-await-in-loop
     await tx.legacySalesLine.deleteMany({ where: { documentId: r.id } });
     // eslint-disable-next-line no-await-in-loop
@@ -228,7 +272,12 @@ export async function deleteOwnedRows(
       orderBy: { createdAt: "asc" },
       select: { id: true },
     });
-    if (!file) continue;
+    if (!file) throw handoverMissing();
+    // eslint-disable-next-line no-await-in-loop
+    await tx.legacySalesDocument.updateMany({
+      where: { id: c.documentId, ...UNTYPED_CREDIT },
+      data: { kind: "NEGATIVE_UNKNOWN" },
+    });
     // eslint-disable-next-line no-await-in-loop
     await tx.legacySalesDocument.update({
       where: { id: c.documentId },

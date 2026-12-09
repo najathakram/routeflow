@@ -20,6 +20,8 @@ import { hashJobToken } from "./stage-job";
 import { StageRunner } from "./stage-runner";
 import { StageWriter } from "./stage-writer";
 import { OpeningItemsService } from "../opening-balance/opening-items.service";
+import * as dbLocks from "../../common/db-locks";
+import { summarizeBatchFiles } from "./stage-summary";
 
 /** IF-3a: a MigrationSource other than the history stage's own QUICKBOOKS. */
 const OTHER_SOURCE = "CSV";
@@ -284,6 +286,10 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
           },
         ),
       );
+    const openingView = (batchId: string) =>
+      new OpeningItemsService(h.svc, { getEffectiveMode: async () => "on" } as any).summary(
+        batchId,
+      );
     const history = async (T: string, number = "1001") => {
       const batchId = await h.seedBatch(T, { status: "PARSING" });
       const fileId = await h.seedFile(T, batchId);
@@ -396,6 +402,95 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
           openingBatchId: again.batchId,
         },
       ]);
+    });
+
+    /** Stages `rows` as one file into `into` (a new STAGED-able history batch when omitted). */
+    const stageRows = async (T: string, rows: string[][], into?: string) => {
+      const batchId = into ?? (await h.seedBatch(T, { status: "PARSING" }));
+      const fileId = await h.seedFile(T, batchId);
+      const read = await readRows(rows);
+      await h.as(T, () => writer.stageFile(stageInput({ tenantId: T, batchId, fileId }, read)));
+      return batchId;
+    };
+    const settle = (T: string, id: string) =>
+      h.as(T, () =>
+        h.svc.tenantTransaction((tx: any) =>
+          tx.legacyImportBatch.update({ where: { id }, data: { status: "STAGED" } }),
+        ),
+      );
+    const credit = (n: string, total = "25.00") =>
+      acmeRow(n, "Acme Foods", "9/15/2026", "Widget", "-1", total, `-${total}`);
+
+    it("PR-9 a credit memo reconciles whichever file comes first", async () => {
+      const A = await h.tenant("pr9-cm-ho");
+      await stageRows(A, [credit("CM-1")]);
+      const ho = await openItems(A, "QUICKBOOKS", "CM-1", { balance: "-25.00" });
+      expect(ho.reconcile.overall.matches).toBe(true);
+      expect(ho.reconcile.overall.staged.net).toBe(-25);
+      const B = await h.tenant("pr9-cm-oh");
+      const oh = await openItems(B, "QUICKBOOKS", "CM-1", { balance: "-25.00" });
+      await stageRows(B, [credit("CM-1")]);
+      const again = await h.as(B, () => openingView(oh.batchId));
+      expect(again.reconcile.overall.staged.net).toBe(-25);
+      const kinds = await h.prisma.legacySalesDocument.findMany({
+        where: { tenantId: { in: [A, B] }, sourceNumber: "CM-1" },
+        select: { kind: true },
+      });
+      expect(kinds.map((k) => k.kind)).toEqual(["CREDIT_MEMO", "CREDIT_MEMO"]);
+    });
+
+    it("PR-9 open items first, then history, then the open-items batch goes: the row and its lines stay with history", async () => {
+      const T = await h.tenant("pr9-ohr");
+      const view = await openItems(T, "QUICKBOOKS");
+      const hist = await history(T);
+      await settle(T, hist);
+      await h.as(T, () => batches.remove(view.batchId));
+      expect(await rowsOf(T)).toEqual([
+        { lines: 1, sourceBalance: null, linesTotal: "75", batchId: hist, openingBatchId: null },
+      ]);
+    });
+
+    it("PR-9 a history batch sees and confirms the documents it merged into an open-items row", async () => {
+      const T = await h.tenant("pr9-conf");
+      await openItems(T, "QUICKBOOKS");
+      const hist = await history(T);
+      await settle(T, hist);
+      const files = await h.as(T, () => summarizeBatchFiles(h.svc, hist));
+      expect(files.map((f) => [f.documents, f.total])).toEqual([[1, 75]]);
+      await expect(h.as(T, () => batches.confirm(hist))).resolves.toMatchObject({
+        status: "CONFIRMED",
+      });
+    });
+
+    it("PR-9 two files of one history batch with the same document never let the last one win", async () => {
+      const T = await h.tenant("pr9-two");
+      await openItems(T, "QUICKBOOKS");
+      const row = (qty: string, total: string) =>
+        acmeRow("1001", "Acme Foods", "9/15/2026", "Widget", qty, "5.00", total);
+      const hist = await stageRows(T, [row("15", "75.00")]);
+      await stageRows(T, [row("10", "50.00")], hist);
+      expect(await rowsOf(T)).toEqual([
+        expect.objectContaining({ lines: 0, linesTotal: "0", sourceBalance: "75" }),
+      ]);
+      expect((await issueCodes(hist)).map((i) => i[1])).toContain("DUPLICATE_KEY_CONFLICT");
+      // the same content twice is stored once
+      const U = await h.tenant("pr9-two-same");
+      await openItems(U, "QUICKBOOKS");
+      const same = await stageRows(U, [row("15", "75.00")]);
+      await stageRows(U, [row("15", "75.00")], same);
+      expect((await rowsOf(U))[0]).toMatchObject({ lines: 1, linesTotal: "75" });
+    });
+
+    it("PR-9 a history chunk that attaches to another batch's row takes the business lock", async () => {
+      const T = await h.tenant("pr9-lock");
+      await openItems(T, "QUICKBOOKS");
+      const spy = jest.spyOn(dbLocks, "advisoryXactLock");
+      try {
+        await history(T);
+        expect(spy.mock.calls.map((c) => c[2])).toContain(`opening-items:${T}`);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it("a later history file under another source carries A's invoice 1001: an ERROR and 0 new rows", async () => {

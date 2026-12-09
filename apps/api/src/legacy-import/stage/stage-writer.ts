@@ -19,6 +19,7 @@ import {
   attachHistoryLines,
   deleteOwnedRows,
   insertDocuments,
+  lockBusiness,
   type UpsertContext,
 } from "./document-upsert";
 import {
@@ -121,6 +122,7 @@ export class StageWriter {
 
     // 1. this file's own earlier rows go (a re-run), then the parser's and the grouper's issues are written
     await this.prisma.tenantTransaction(async (tx: any) => {
+      await this.lockIfRows(tx, at); // the holder order: business lock, then the batch row
       await this.touch(tx, at, input.heartbeat);
       const file = await tx.legacyImportFile.findFirst({
         where: { id: at.fileId, batchId: at.batchId },
@@ -265,6 +267,7 @@ export class StageWriter {
    */
   private async failFile(at: Placement, heartbeat: boolean | undefined): Promise<StageFileOutcome> {
     await this.prisma.tenantTransaction(async (tx: any) => {
+      await this.lockIfRows(tx, at);
       await this.touch(tx, at, heartbeat);
       await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId });
       await this.writeIssues(tx, at, [
@@ -288,6 +291,13 @@ export class StageWriter {
    * "still alive") and matches only while the batch is PARSING; the row lock it takes serialises it with a removal, so a
    * removed batch gets no late write: the statement matches nothing, the transaction rolls back, the job stops.
    */
+  /** A file with rows already (a re-run) clears them under the business lock: they may carry another batch's part. */
+  private async lockIfRows(tx: any, at: Placement): Promise<void> {
+    if ((await tx.legacySalesDocument.count({ where: { fileId: at.fileId } })) > 0) {
+      await lockBusiness(tx, at.tenantId);
+    }
+  }
+
   private async touch(tx: any, at: Placement, heartbeat: boolean | undefined): Promise<void> {
     if (!heartbeat) return;
     const r = await tx.legacyImportBatch.updateMany({
@@ -397,6 +407,8 @@ export class StageWriter {
         continue;
       }
       if (staged?.file?.kind === "OPEN_ITEMS" && staged.batchId !== at.batchId) {
+        // R-2567 B2: a write onto another batch's row never races that batch's removal; redo the chunk under the lock
+        if (!locked) throw new ChunkNeedsLock();
         // eslint-disable-next-line no-await-in-loop
         const v = await attachHistoryLines(tx, upsert, staged, d, row, toLineRows(d, row));
         if (v.kind === "attached") {
@@ -416,7 +428,13 @@ export class StageWriter {
         } else {
           outcome.held += 1;
           issues.push(
-            this.docIssue(at.fileId, d, "ERROR", STAGE_ISSUE_CODES.OPENING_ITEM_MATCH, v.message),
+            this.docIssue(
+              at.fileId,
+              d,
+              "ERROR",
+              v.code ?? STAGE_ISSUE_CODES.OPENING_ITEM_MATCH,
+              v.message,
+            ),
           );
         }
         continue;
