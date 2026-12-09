@@ -2,8 +2,11 @@ import { HttpException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { UserRole } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { SURFACE_LAYOUT_RESET_DOC } from "@routeflow/types";
 import {
   assertMayWriteOwnLayout,
+  LAYOUT_RESET_DOC,
+  pickLayoutRow,
   SurfaceLayoutStore,
   type LayoutWriter,
 } from "./surface-layout-store";
@@ -115,6 +118,15 @@ const code = async (p: Promise<unknown>): Promise<unknown> => {
     return (e as HttpException).getResponse();
   }
 };
+const message = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+    return "resolved";
+  } catch (e) {
+    const r = (e as HttpException).getResponse() as { message?: string } | string;
+    return typeof r === "string" ? r : (r.message ?? "");
+  }
+};
 const status = async (p: Promise<unknown>): Promise<number | string> => {
   try {
     await p;
@@ -208,6 +220,7 @@ describe("SurfaceLayoutStore (W-1497 PR-A)", () => {
     expect(f.audits).toHaveLength(1);
     expect(f.audits[0]).toMatchObject({
       action: "layout.dashboard.update",
+      entityType: "SurfaceLayout",
       userId: "u-op1",
       impersonatedBy: "sa-support1",
     });
@@ -286,5 +299,86 @@ describe("SurfaceLayoutStore (W-1497 PR-A)", () => {
     }
     expect(await status(store.saveOwnDashboard(op, { expectedVersion: 0 }))).toBe(400); // no doc at all
     expect(f.rows).toHaveLength(0);
+  });
+  it("G4: write() is generic: a ROLE key gets version 1, the tombstone reset, the replay-200, the 409 and one audit row", async () => {
+    const role = {
+      tenantId: "acme",
+      surface: "DASHBOARD" as const,
+      scope: "ROLE" as const,
+      scopeId: "builtin:OPERATOR",
+      actor: { userId: "u-adm1" },
+      audit: { update: "layout.dashboard.update", reset: "layout.dashboard.reset" } as const,
+    };
+    const w = (doc: unknown, expectedVersion: number) =>
+      store.write({ ...role, doc, expectedVersion });
+    expect(await w(docA, 0)).toMatchObject({ scopeId: "builtin:OPERATOR", version: 1 });
+    expect(f.rows[0]).toMatchObject({ scope: "ROLE", scopeId: "builtin:OPERATOR" });
+    expect(await code(w(docB, 0))).toMatchObject({ code: "LAYOUT_VERSION_CONFLICT" });
+    expect(await w(null, 1)).toMatchObject({ doc: { reset: true }, version: 2 });
+    expect(await w(null, 1)).toMatchObject({ version: 2 }); // the lost-response retry
+    expect(f.rows).toHaveLength(1);
+    expect(f.audits.map((a) => a.action)).toEqual([
+      "layout.dashboard.update",
+      "layout.dashboard.reset",
+    ]);
+    expect(f.audits[0]).toMatchObject({ userId: "u-adm1", entityType: "SurfaceLayout" });
+  });
+
+  it("the picker passes over a reset (tombstone) row: GET after a USER reset names the next source", async () => {
+    expect(pickLayoutRow({ doc: LAYOUT_RESET_DOC }, { doc: docB }, null).source).toBe("ROLE");
+    expect(pickLayoutRow({ doc: LAYOUT_RESET_DOC }, null, null)).toEqual({
+      source: "BUILT_IN",
+      row: null,
+    });
+    await save(docA, 0);
+    await save(null, 1); // reset: the row stays (version 2) but no longer wins
+    expect(await store.readDashboard(op)).toMatchObject({
+      source: "BUILT_IN",
+      user: { version: 2, doc: { reset: true } },
+    });
+    f.rows.push({
+      id: "r-role",
+      tenantId: "acme",
+      surface: "DASHBOARD",
+      scope: "ROLE",
+      scopeId: "builtin:OPERATOR",
+      doc: docB,
+      version: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    expect((await store.readDashboard(op)).source).toBe("ROLE");
+  });
+
+  it("the API's reset marker literal equals the shared-types copy", () => {
+    expect(LAYOUT_RESET_DOC).toEqual(SURFACE_LAYOUT_RESET_DOC);
+    expect(JSON.stringify(LAYOUT_RESET_DOC)).toBe('{"reset":true}');
+  });
+
+  describe("G6 doc limits: 4096 bytes, 32 widget ids, 64 characters an id (each a 400, nothing written)", () => {
+    const ids = (n: number, len = 8) =>
+      Array.from({ length: n }, (_, i) => `w${i}`.padEnd(len, "x"));
+    it("more than 4096 bytes serialized", async () => {
+      expect(await status(save({ note: "x".repeat(4096) }, 0))).toBe(400);
+      expect(await message(save({ note: "x".repeat(4096) }, 0))).toMatch(/4096 bytes/);
+      expect(f.rows).toHaveLength(0);
+    });
+    it("more than 32 widget ids across the lists", async () => {
+      const over = { widgets: ids(17), hidden: ids(16) }; // 33
+      expect(await status(save(over, 0))).toBe(400);
+      expect(await message(save(over, 0))).toMatch(/at most 32/);
+      expect(f.rows).toHaveLength(0);
+    });
+    it("an id longer than 64 characters", async () => {
+      const long = { widgets: ["x".repeat(65)], hidden: [] };
+      expect(await status(save(long, 0))).toBe(400);
+      expect(await message(save(long, 0))).toMatch(/64 characters/);
+      expect(f.rows).toHaveLength(0);
+    });
+    it("the limits themselves are accepted: 32 ids of 64 characters, under 4096 bytes", async () => {
+      const edge = { widgets: ids(20, 64), hidden: ids(12, 64) };
+      expect(Buffer.byteLength(JSON.stringify(edge))).toBeLessThanOrEqual(4096);
+      expect(await save(edge, 0)).toMatchObject({ version: 1 });
+    });
   });
 });

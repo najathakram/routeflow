@@ -8,7 +8,11 @@
 import { randomUUID } from "crypto";
 import { HttpException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
-import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import {
+  describeDb,
+  requireLocalDatabaseUrl,
+  waitForBlockedSession,
+} from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { SurfaceLayoutStore, type LayoutWriter } from "./surface-layout-store";
@@ -110,11 +114,28 @@ describeDb("SurfaceLayoutStore — real Postgres (W-1497 PR-A)", () => {
     await save(who, DOC_B, 1);
     await save(who, DOC_A, 2); // version 3
     const before = (await audits(who.userId)).length;
-    const codes = await Promise.all([
+    // Hold the row's lock so both saves read version 3, then both queue on it: the overlap is real, not assumed.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const held = new Promise<void>((r) => (locked = r));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "SurfaceLayout" WHERE "tenantId" = ${tenantId} AND "scopeId" = ${who.userId} FOR UPDATE`;
+        locked();
+        await gate;
+      },
+      { timeout: 60_000 },
+    );
+    await held;
+    const racers = Promise.all([
       status(save(who, { widgets: ["pipeline"], hidden: [] }, 3)),
       status(save(who, { widgets: ["route-runs"], hidden: [] }, 3)),
     ]);
-    expect(codes.sort()).toEqual([200, 409]);
+    await waitForBlockedSession(prisma);
+    release();
+    await holder;
+    expect((await racers).sort()).toEqual([200, 409]);
     expect((await audits(who.userId)).length - before).toBe(1);
   });
 

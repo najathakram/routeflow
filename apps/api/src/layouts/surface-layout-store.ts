@@ -33,6 +33,18 @@ export interface LayoutWriter extends LayoutReader {
   impersonatedBy?: string | null;
 }
 
+/** G4: the generic compare-and-set write, keyed by owner (surface + scope + scopeId). Red stub: the build replaces the body. */
+export interface LayoutWrite {
+  tenantId: string;
+  surface: SurfaceKind;
+  scope: SurfaceScope;
+  scopeId: string;
+  doc?: unknown;
+  expectedVersion: number;
+  actor: { userId: string | null; impersonatedBy?: string | null };
+  audit: { update: "layout.dashboard.update"; reset: "layout.dashboard.reset" };
+}
+
 type Row = {
   scopeId: string;
   doc: Prisma.JsonValue;
@@ -148,6 +160,10 @@ export class SurfaceLayoutStore {
       user: user && view(user),
       role: role && view(role),
     };
+  }
+
+  write(_w: LayoutWrite): Promise<SurfaceLayoutRowView> {
+    return Promise.reject(new Error("W-1497 PR-A fix round: write() not built yet"));
   }
 
   /** A7: the person's StaffRole id when that role exists in this business, else `builtin:<role>`. */
