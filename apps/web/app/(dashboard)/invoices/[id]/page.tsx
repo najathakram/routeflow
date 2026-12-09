@@ -130,6 +130,7 @@ import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPi
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useModalReturnFocus } from "@/lib/use-modal-return-focus";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
@@ -1108,23 +1109,13 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
-  // W-1870 PR-8: opened by a handler, so there is no Radix trigger to return focus to; same capture/restore as LiftRuleDialog.
-  const returnFocusTo = React.useRef<HTMLElement | null>(null);
+  // W-1870 PR-8: opened by a handler, so there is no Radix trigger to return focus to.
+  const returnFocus = useModalReturnFocus();
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
-      onOpenAutoFocus={() => {
-        returnFocusTo.current = document.activeElement as HTMLElement | null;
-      }}
-      onCloseAutoFocus={(e) => {
-        const el = returnFocusTo.current;
-        returnFocusTo.current = null;
-        if (el && el.isConnected && el !== document.body) {
-          e.preventDefault();
-          el.focus();
-        }
-      }}
+      {...returnFocus}
       title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
       description={
         sendFailed
