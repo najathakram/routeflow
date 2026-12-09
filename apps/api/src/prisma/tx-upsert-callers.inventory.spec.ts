@@ -146,6 +146,8 @@ const EXPECTED: Record<string, number> = {
   // hygiene C1b: moved to invoice-payments.ts: writeInvoicePayment's counter upsert (was 2 in the service; 1 + 1)
   "invoices/invoice-payments.ts :: paymentCounter :: id-is-tenantId": 1,
   "invoices/invoices.service.ts :: paymentCounter :: id-is-tenantId": 1,
+  // W-1437 PR-12: the item review alias write, keyed on the tenant_source_sourceItemKey compound unique, tenantId included
+  "legacy-import/review/item-review.service.ts :: sourceItemAlias :: compound-with-tenantId": 1,
   "platform-admin/platform-admin.service.ts :: tenantSubscription :: tenantId": 3,
   "system-config/tenant-timezone.writer.ts :: tenantConfig :: tenantId": 1,
 };
