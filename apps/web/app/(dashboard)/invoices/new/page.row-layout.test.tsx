@@ -240,3 +240,57 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
     expect(cls(lineRow().querySelector("[data-qty-cell]")!)).toContain("max-md:col-span-2");
   });
 });
+
+describe("W-1870 PR-7: page rows", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("P1: the action bar carries the page's one Total; the card totals and the summary say none", async () => {
+    await lineAfterScan(/new sale/i);
+    expect(screen.queryAllByText(/^Total$/)).toHaveLength(0);
+    expect(
+      within(screen.getByTestId("invoice-action-bar")).getByText("Total amount"),
+    ).toBeVisible();
+  });
+
+  it("P1: Total quantity shows once, in the totals under the lines; the summary card is large screens only", async () => {
+    await lineAfterScan(/new sale/i);
+    const qty = screen.getByText("Total quantity");
+    expect(qty.closest("[data-testid=invoice-summary]")).toBeNull();
+    const summary = screen.getByTestId("invoice-summary");
+    expect(cls(summary)).toEqual(expect.arrayContaining(["hidden", "xl:block"]));
+  });
+
+  it.each([
+    ["open", 240],
+    ["collapsed", 64],
+  ])(
+    "P2: with the sidebar %s the action bar starts at the page (left %ipx), not under the rail",
+    async (_state, left) => {
+      const main = document.createElement("main");
+      main.id = "main-content";
+      main.getBoundingClientRect = () => ({ left }) as DOMRect;
+      document.body.appendChild(main);
+      try {
+        await lineAfterScan(/new sale/i);
+        expect(screen.getByTestId("invoice-action-bar").style.left).toBe(`${left}px`);
+      } finally {
+        main.remove();
+      }
+    },
+  );
+
+  it("P3: Reference / PO and Subject are one column at 390 and two from sm", async () => {
+    await lineAfterScan(/new sale/i);
+    const grid = screen.getByPlaceholderText(/e\.g\. PO-1234/).parentElement!.parentElement!;
+    expect(cls(grid)).toEqual(expect.arrayContaining(["grid-cols-1", "sm:grid-cols-2"]));
+    expect(cls(grid)).not.toContain("grid-cols-2");
+  });
+
+  it("P4: the sale date chip is field-shaped here, with a one-line helper", async () => {
+    await lineAfterScan(/new sale/i);
+    const chip = screen.getByTestId("counter-date-chip");
+    expect(cls(chip)).toContain("rounded-lg");
+    expect(cls(chip)).not.toContain("rounded-full");
+    expect(screen.getByText("Defaults to today.")).toBeVisible();
+  });
+});

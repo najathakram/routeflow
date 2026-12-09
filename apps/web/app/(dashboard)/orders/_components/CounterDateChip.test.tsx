@@ -871,3 +871,14 @@ describe("noun='sale' (the New sale invoice) words every control as a sale date"
     expect(screen.getByRole("button", { name: "Order date: today. Change" })).toBeInTheDocument();
   });
 });
+
+describe("W-1870 PR-7 P4: the chip's shape", () => {
+  it("is a pill by default (the till), and field-shaped when asked", () => {
+    const { rerender } = render(<CounterDateChip value="" today={TODAY} onChange={jest.fn()} />);
+    expect(screen.getByTestId("counter-date-chip").className).toContain("rounded-full");
+    rerender(<CounterDateChip value="" today={TODAY} onChange={jest.fn()} shape="field" />);
+    const cls = screen.getByTestId("counter-date-chip").className;
+    expect(cls).toContain("rounded-lg");
+    expect(cls).not.toContain("rounded-full");
+  });
+});

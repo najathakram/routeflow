@@ -98,9 +98,10 @@ function saved(body: CreateSaleDto, isTaxExempt: boolean) {
   );
 }
 
-/** Every "Total" figure the composer shows (the line-items footer and the summary card). */
+/** The one Total the composer shows (W-1870 PR-7: the action bar's; the footer and the summary card carry none). */
 function totalsOnScreen(): string[] {
-  return screen.getAllByText(/^Total$/).map((el) => el.nextElementSibling?.textContent ?? "");
+  expect(screen.queryAllByText(/^Total$/)).toHaveLength(0);
+  return [screen.getByText("Total amount").nextElementSibling?.textContent ?? ""];
 }
 
 /** The summary card's tax figure; a zero-tax footer shows no tax row at all. */
