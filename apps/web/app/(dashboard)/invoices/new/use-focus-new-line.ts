@@ -49,16 +49,9 @@ export function focusRowInputNextFrame(
   });
 }
 
-/**
- * W-1870: when the banner's Dismiss button leaves, focus goes to the first line's product field, or to the customer search
- * when there is no customer and no line has content. A plain notice's Dismiss does the same: the button is gone either way.
- */
-export function focusFirstFieldNextFrame(
-  rowRefs: React.RefObject<Map<string, HTMLDivElement>>,
-  items: ReadonlyArray<{ key: string; productId?: string; description: string }>,
-  hasCustomer: boolean,
-): void {
-  if (items[0] && (hasCustomer || items.some((l) => l.productId || l.description.trim())))
-    focusRowInputNextFrame(rowRefs, items[0].key);
-  else focusSkipTargetNextFrame();
+/** W-1870: when the banner's Dismiss button leaves, the page heading takes focus (never a field: that opens a list). */
+export function focusPageHeadingNextFrame(): void {
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLElement>("h1[data-page-heading]")?.focus(),
+  );
 }

@@ -65,7 +65,7 @@ test.describe("saved invoice keyboard path (W-1870)", () => {
 });
 
 test.describe("new sale draft restore (W-1870)", () => {
-  test("Restore focuses Dismiss, and Dismiss hands focus to the first line", async ({ page }) => {
+  test("Restore focuses Dismiss, and Dismiss hands focus to the page heading", async ({ page }) => {
     const customer = "E2E Fixture Deli Three";
     const product = "E2E Fixture Case Default";
     await page.goto("/invoices/new");
@@ -97,9 +97,19 @@ test.describe("new sale draft restore (W-1870)", () => {
       await page.waitForTimeout(wait);
       expect(await dismissHasFocus(), `focus is not on Dismiss at ${at} ms`).toBe(true);
     }
-    // Dismiss hands focus to the first line's product field.
+    // Dismiss hands focus to the page heading: never a field, so no list opens and no keyboard rises.
     await page.keyboard.press("Enter");
-    const firstLineProduct = page.getByPlaceholder("Description / product…").first();
-    await expect(firstLineProduct).toBeFocused();
+    const heading = page.getByRole("heading", { level: 1 });
+    for (const [wait, at] of [
+      [50, 50],
+      [250, 300],
+      [700, 1000],
+    ] as const) {
+      await page.waitForTimeout(wait);
+      await expect(heading, `focus is not on the heading at ${at} ms`).toBeFocused();
+      await expect(
+        page.locator('[aria-expanded="true"][role="combobox"], [role="listbox"]:visible'),
+      ).toHaveCount(0);
+    }
   });
 });

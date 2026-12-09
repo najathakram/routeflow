@@ -25,7 +25,7 @@ import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import {
   focusAddLineNextFrame,
-  focusFirstFieldNextFrame,
+  focusPageHeadingNextFrame,
   focusRowInputNextFrame,
   focusSkipTargetNextFrame,
   useFocusNewLine,
@@ -819,7 +819,7 @@ export default function NewInvoicePage() {
       onDismissNotice={() => {
         setDraftNotice(null);
         setDraftRestored(false);
-        focusFirstFieldNextFrame(rowRefs, items, !!customer); // W-1870: the Dismiss button is leaving
+        focusPageHeadingNextFrame(); // W-1870: the Dismiss button is leaving
       }}
     />
   );
@@ -1756,7 +1756,9 @@ export default function NewInvoicePage() {
           {saleStart && isSale ? "Bill an existing order / Other charge" : "Change"}
         </button>
 
-        <h1 className="text-2xl font-bold text-navy">{isSale ? "New sale" : "Other charge"}</h1>
+        <h1 tabIndex={-1} data-page-heading className="text-2xl font-bold text-navy outline-none">
+          {isSale ? "New sale" : "Other charge"}
+        </h1>
 
         {isSale ? (
           <div className="flex flex-col gap-3 rounded-xl border border-surface-border bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
