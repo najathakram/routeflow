@@ -10,7 +10,7 @@ import { ShieldCheck } from "lucide-react";
 import { Button, cn, useToast } from "@routeflow/ui/web";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
-import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { creditNoteErrorCopy, isExcessBoundRefusal } from "@/lib/credit-note-error-copy";
 import { isInvoiceStale } from "@/lib/invoice-stale";
 import { memoPlanGateLine } from "./memo-plan-gate";
 import { useInvoice } from "@/lib/api/invoices";
@@ -38,6 +38,7 @@ export function CreditAmountPane({
   initialReason,
   idempotencyKey,
   excessBound,
+  onExcessRefused,
   expectedInvoiceUpdatedAt,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
@@ -68,6 +69,8 @@ export function CreditAmountPane({
    * applies with an invoice; absent = no cap.
    */
   excessBound?: { max: number; overTotal: number };
+  /** W-1884: told when the server refused the amount as more than the uncredited excess, so the host can re-run its preview. */
+  onExcessRefused?: () => void;
   /** W-1722: the invoice's `updatedAt` as the caller saw it; sent only with an invoice (the server needs both). */
   expectedInvoiceUpdatedAt?: string;
 }) {
@@ -186,6 +189,7 @@ export function CreditAmountPane({
         },
         onError: (err) => {
           setConfirming(false);
+          if (bound && isExcessBoundRefusal(err)) onExcessRefused?.();
           setRefusal(
             memoPlanGateLine(err) ??
               (isInvoiceStale(err)

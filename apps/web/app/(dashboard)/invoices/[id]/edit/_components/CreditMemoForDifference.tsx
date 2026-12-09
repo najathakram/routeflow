@@ -39,6 +39,7 @@ export function CreditMemoForDifference({
   invoice,
   invoiceUpdatedAt,
   hold,
+  onExcessRefused,
 }: {
   excess: number;
   /** The invoice total the review showed (`totalAfter`): with `excess` it is the one bound, sent to the server as well. */
@@ -49,6 +50,8 @@ export function CreditMemoForDifference({
   invoiceUpdatedAt?: string;
   /** The page's holder; without one this component keeps its own (lost when it unmounts). */
   hold?: MemoHold;
+  /** W-1884: the server refused the amount as more than the uncredited excess; the review re-runs its preview. */
+  onExcessRefused?: () => void;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -56,6 +59,8 @@ export function CreditMemoForDifference({
   const held = hold ?? own.current;
   const [, redraw] = React.useReducer((n: number) => n + 1, 0);
   if (held.key && held.key.excess !== excess) held.key = undefined;
+  // A re-run preview can change `excess` while the form is open: that is a new difference, so a new key, never none.
+  if (open) held.key ??= { excess, value: newKey() };
   const memoMade = held.made?.excess === excess ? held.made : null;
   return (
     <>
@@ -88,6 +93,7 @@ export function CreditMemoForDifference({
         initialReason={reductionMemoText(invoice.invoiceNumber, reductionLines)}
         idempotencyKey={held.key?.value}
         excessBound={{ max: excess, overTotal }}
+        onExcessRefused={onExcessRefused}
         expectedInvoiceUpdatedAt={invoiceUpdatedAt}
       />
     </>

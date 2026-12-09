@@ -11,6 +11,7 @@ import {
   REFUND_PAID_WITH_STORE_CREDIT_COPY,
   UNCONFIRMED_COPY,
   creditNoteErrorCopy,
+  isExcessBoundRefusal,
   refundErrorMessage,
 } from "./credit-note-error-copy";
 
@@ -234,5 +235,13 @@ describe("W-1884: an excess-bound credit memo refusal says how much is left", ()
     expect(creditNoteErrorCopy(excess(undefined), "generic")).toBe(
       CREDIT_NOTE_ERROR_COPY.CREDIT_NOTE_OVER_HEADROOM,
     );
+  });
+
+  it("isExcessBoundRefusal is true only for that refusal, so the screen re-runs its preview on it alone", () => {
+    expect(isExcessBoundRefusal(excess(5))).toBe(true);
+    expect(isExcessBoundRefusal(excess(undefined))).toBe(false);
+    expect(isExcessBoundRefusal(apiError({ code: "CREDIT_NOTE_OVER_HEADROOM" }))).toBe(false);
+    expect(isExcessBoundRefusal(apiError({ code: "INVOICE_STALE" }))).toBe(false);
+    expect(isExcessBoundRefusal(new Error("network"))).toBe(false);
   });
 });

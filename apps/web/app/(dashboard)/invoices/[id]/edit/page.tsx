@@ -1070,6 +1070,14 @@ export default function EditInvoicePage() {
           setConsent(null);
           void reloadStale();
         }}
+        onRerunPreview={() => {
+          // W-1884: the server said less is left to credit than the review showed; ask the same preview again on the same body.
+          const dto = review.dto;
+          previewEdit.mutate(dto, {
+            onSuccess: (p) => setReview({ dto, preview: p }),
+            onError: (err: any) => issuedError(err),
+          });
+        }}
         onSave={(reason, shippedLines) =>
           saveDto({
             ...review.dto,

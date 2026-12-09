@@ -294,14 +294,17 @@ describe("W-1884: the screen cap and the server bound travel together", () => {
   it("room 0 with an earlier memo: one sentence names the earlier credit and there is no button", () => {
     show(preview({ excess: 0, creditedBefore: 30 }));
     expect(
-      screen.getByText("This invoice already has $30.00 credited for the difference."),
+      screen.getByText(
+        "Earlier credit memos from this invoice: $30.00. Nothing more can be credited here.",
+      ),
     ).toBeTruthy();
+    expect(screen.queryByText(/credited for the difference/i)).toBeNull();
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
   });
 
   it("room 0 and nothing credited before says no earlier-credit sentence", () => {
     show(preview({ excess: 0, creditedBefore: 0 }));
-    expect(screen.queryByText(/already has/i)).toBeNull();
+    expect(screen.queryByText(/earlier credit memos/i)).toBeNull();
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
   });
 
@@ -319,6 +322,105 @@ describe("W-1884: the screen cap and the server bound travel together", () => {
     show(preview(), { ...MEMO, nonCashPaid: 0 });
     expect(screen.queryByText(/applied to this invoice/i)).toBeNull();
     expect(screen.getByRole("button", { name: BUTTON })).toBeTruthy();
+  });
+
+  it("the money sentence with an earlier memo names it, and its figures sum to the server's excess", () => {
+    // paid 100, new total 70, earlier memo 20: the server's excess is 100 - 20 - 70 = 10
+    show(preview({ paid: 100, totalAfter: 70, creditedBefore: 20, excess: 10 }));
+    const line = screen.getByTestId("credit-memo-sums").textContent!;
+    expect(line).toBe(
+      "Paid $100.00. New total $70.00. Earlier credit memos $20.00. You can credit up to $10.00.",
+    );
+    const [paid, total, earlier, excess] = [...line.matchAll(/\$([\d.]+)/g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(Math.round((paid - earlier - total) * 100)).toBe(Math.round(excess * 100));
+    expect(line).not.toMatch(/less than that/);
+  });
+
+  it("with applied credit or an advance too, the sentence names it so the figures still sum", () => {
+    // paid 100 (cash 60 + applied 15), total 70, earlier memo 5: excess = 60 - 5 - 70 would be <0, so use total 40: 60 - 5 - 40 = 15
+    show(preview({ paid: 100, totalAfter: 40, creditedBefore: 5, excess: 15 }), {
+      ...MEMO,
+      nonCashPaid: 40,
+    });
+    expect(screen.getByTestId("credit-memo-sums").textContent).toBe(
+      "Paid $100.00. New total $40.00. Applied credit or advance $40.00. Earlier credit memos $5.00. You can credit up to $15.00.",
+    );
+  });
+
+  it("with no earlier memo and all cash, the short form stays and still sums", () => {
+    show(preview({ paid: 100, totalAfter: 80, creditedBefore: 0, excess: 20 }));
+    expect(screen.getByTestId("credit-memo-sums").textContent).toBe(
+      "Paid $100.00. The new total $80.00 is $20.00 less than that. Add a credit memo for the difference instead.",
+    );
+  });
+
+  it("the non-cash sentence shows only at room 0, never beside the button", () => {
+    show(preview({ excess: 20, creditedBefore: 0 }), { ...MEMO, nonCashPaid: 40 });
+    expect(screen.queryByText(/Take that back off the invoice/i)).toBeNull();
+    expect(screen.getByRole("button", { name: BUTTON })).toBeTruthy();
+  });
+
+  it("room 0 with an earlier memo AND applied credit: exactly one of the two sentences, the earlier memo", () => {
+    show(preview({ excess: 0, creditedBefore: 30 }), { ...MEMO, nonCashPaid: 40 });
+    expect(screen.getByText(/Earlier credit memos from this invoice: \$30\.00/)).toBeTruthy();
+    expect(screen.queryByText(/Take that back off the invoice/i)).toBeNull();
+  });
+
+  it("room 0 shows no 'less than that' sentence", () => {
+    show(preview({ excess: 0, creditedBefore: 30 }));
+    expect(screen.queryByTestId("credit-memo-sums")).toBeNull();
+    expect(screen.queryByText(/less than that/i)).toBeNull();
+  });
+});
+
+describe("W-1884 r2: a refusal re-runs the preview, so the screen cap is the server's figure again", () => {
+  function Rerun({ rerun }: { rerun: () => void }) {
+    const [p, setP] = React.useState(preview({ excess: 20, creditedBefore: 0 }));
+    return (
+      <IssuedEditReview
+        preview={p}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+        onRerunPreview={() => {
+          rerun();
+          setP(preview({ excess: 5, creditedBefore: 15, paid: 100, totalAfter: 80 }));
+        }}
+      />
+    );
+  }
+
+  it("after 'Already credited, $5.00 left' the preview is re-run and an amount over 5 is stopped on screen", async () => {
+    mockPost.mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: { code: "CREDIT_NOTE_OVER_HEADROOM", excessBound: true, remaining: 5 },
+      },
+    });
+    const rerun = jest.fn();
+    renderWithProviders(<Rerun rerun={rerun} />);
+    const user = userEvent.setup();
+    await openAndGive(user);
+    expect(await screen.findByText("Already credited, $5.00 left")).toBeTruthy();
+    expect(rerun).toHaveBeenCalledTimes(1);
+    const f = screen.getByPlaceholderText("0.00");
+    await user.clear(f);
+    await user.type(f, "15");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText("The most you can credit here is $5.00.")).toBeTruthy();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refusal that is not the excess bound does not re-run the preview", async () => {
+    mockPost.mockRejectedValueOnce({ response: { status: 409, data: { code: "INVOICE_STALE" } } });
+    const rerun = jest.fn();
+    renderWithProviders(<Rerun rerun={rerun} />);
+    await openAndGive(userEvent.setup());
+    await screen.findByText(/changed after you opened/i);
+    expect(rerun).not.toHaveBeenCalled();
   });
 });
 

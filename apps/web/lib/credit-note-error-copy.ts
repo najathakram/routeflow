@@ -77,6 +77,18 @@ export function excessBoundCopy(data: unknown): string | null {
   return `Already credited, ${formatMoney(d.remaining)} left`;
 }
 
+/**
+ * W-1884: true for the 400 that says the amount is more than the uncredited excess (`excessBound`, `remaining` a number). The
+ * caller re-runs the edit preview then, so its screen cap is the server's figure again.
+ */
+export function isExcessBoundRefusal(err: unknown): boolean {
+  const data = (err as { response?: { data?: unknown } } | null | undefined)?.response?.data;
+  return (
+    (data as { code?: unknown } | undefined)?.code === API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM &&
+    excessBoundCopy(data) !== null
+  );
+}
+
 /** Shown when the request got no response at all (a timeout or a dropped connection): it may have committed. */
 export const UNCONFIRMED_COPY =
   "We couldn't confirm whether this went through. Refresh and check before trying again.";

@@ -106,6 +106,7 @@ export function CreditMemoForm({
   initialReason,
   idempotencyKey,
   excessBound,
+  onExcessRefused,
   expectedInvoiceUpdatedAt,
   onMemoCreated,
 }: {
@@ -125,6 +126,8 @@ export function CreditMemoForm({
    * prop so neither goes without the other. Applies only while "For invoice" is still the opened invoice; absent = no cap.
    */
   excessBound?: { max: number; overTotal: number };
+  /** W-1884: told when the server refuses the amount as more than the uncredited excess (the host re-runs its preview). */
+  onExcessRefused?: () => void;
   /** W-1722: the opened invoice's `updatedAt`; sent with the create only while "For invoice" is still that invoice. */
   expectedInvoiceUpdatedAt?: string;
   /** W-1722: told when an amount memo is saved (before the done screen), with its number. */
@@ -683,6 +686,7 @@ export function CreditMemoForm({
                   initialReason={initialReason}
                   idempotencyKey={idempotencyKey}
                   excessBound={invoice && invoiceId === invoice.id ? excessBound : undefined}
+                  onExcessRefused={onExcessRefused}
                   expectedInvoiceUpdatedAt={
                     invoice && invoiceId === invoice.id ? expectedInvoiceUpdatedAt : undefined
                   }

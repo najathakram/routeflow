@@ -174,7 +174,7 @@ describe("IF-2.13 editing an issued invoice", () => {
   it("cut below what was paid: no save, back to editing", async () => {
     await review(preview({ route: "credit_note", totalAfter: 80, excess: 20 }));
     expect(
-      screen.getByText(/Paid 100\.00\. The new total 80\.00 is 20\.00 less than that/),
+      screen.getByText(/Paid \$100\.00\. The new total \$80\.00 is \$20\.00 less than that/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: /back to editing/i }));
@@ -246,7 +246,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
     expect(
-      screen.getByText(/Paid 100\.00\. The new total 80\.00 is 20\.00 less than that/),
+      screen.getByText(/Paid \$100\.00\. The new total \$80\.00 is \$20\.00 less than that/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
