@@ -6,7 +6,7 @@ import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download, Check } from "lucide-react";
-import { Button, Card, Input, useToast, cn } from "@routeflow/ui/web";
+import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
@@ -45,7 +45,6 @@ import {
   saleLineMovedOffSpecial,
   saleLineNeedsReason,
   saleLinePricing,
-  type SaleLinePricing,
 } from "@/lib/sale-line-pricing";
 import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
@@ -77,7 +76,6 @@ import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import {
   computeInvoiceLineTotal,
-  computeInvoiceTotals,
   type InvoiceTotalsLine,
   customerLinePrice,
   customerTierFor,
@@ -88,7 +86,6 @@ import {
   saleTotals,
   taxRowLabel,
   unitWords,
-  type CustomerLayerUnit,
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
@@ -97,10 +94,9 @@ import { saleLinesOf } from "@/lib/sale-lines";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
-import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
 import { PendingUnitStatus } from "@/components/LineItemRow";
 import { useDefaultUnitResolver } from "@/lib/hooks/useDefaultUnitResolver";
-import { productUnitsKey, useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
+import { productUnitsKey, useUnitsEnabled } from "@/lib/api/product-units";
 import {
   UNITS_LOADING_SCAN_MESSAGE,
   isPendingDefaultUnit,
@@ -116,8 +112,6 @@ import {
   mergeIntoPackLine,
   mergeResolvedInvoiceLines,
   hasPackSnapshot,
-  pickerLayerFor,
-  pickerLineOf,
   saleUnitPriceField,
   toUnitLine,
   unitPayload,
@@ -2832,7 +2826,7 @@ export default function NewInvoicePage() {
               </>
             )}
             {firstBadLine && (
-              <span className="flex items-center gap-2 text-xs font-medium text-danger">
+              <span className="flex items-center gap-2 text-xs font-medium text-danger max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:justify-end max-md:border-t max-md:border-surface-border max-md:bg-white max-md:px-4">
                 <span className="max-md:sr-only">{SALE_BLOCKED_COPY}</span>
                 <button
                   type="button"
