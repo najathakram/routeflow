@@ -21,7 +21,7 @@ export function orderEditSavedToast(
   order?: { invoices?: ReadonlyArray<{ id: string; status: string }> },
 ) {
   const out = saved?.invoiceOutOfStep;
-  const restated = saved?.invoicesRestated;
+  const restated = saved?.invoicesRestated?.filter((r) => r.totalBefore !== r.totalAfter); // the total changed
   if (!out && restated && restated.length > 0) {
     const first = restated[0];
     return {

@@ -137,4 +137,12 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
       });
     }
   });
+
+  it("a status-only entry (same total) is today's success toast, never 'from $41.50 to $41.50'", () => {
+    const same = { ...one, toStatus: "OVERDUE", totalAfter: 41.5 };
+    expect(orderEditSavedToast("Order updated", { invoicesRestated: [same] }, { push })).toEqual({
+      title: "Order updated",
+      variant: "success",
+    });
+  });
 });

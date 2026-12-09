@@ -198,6 +198,19 @@ describe("W-1763: an edit that restates an issued invoice reports it", () => {
     expect(withEditNotices({ id: "ord-1" }, res)).toEqual({ id: "ord-1" });
   });
 
+  it("(f) a status-only change (SENT -> OVERDUE, total unchanged) adds no field: the customer's total is the same", async () => {
+    const d = deps([row({ status: "OVERDUE", total: 41.5 })], { id: "inv-1" });
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      postDelivery,
+      null,
+      false,
+    );
+    expect(res.invoicesRestated).toBeUndefined();
+    expect(withEditNotices({ id: "ord-1" }, res)).toEqual({ id: "ord-1" });
+  });
+
   it("(e) a row with no restatedFrom tag (an open draft) adds no field", async () => {
     const d = deps([{ id: "inv-1", invoiceNumber: null, status: "DRAFT", total: 44.5 }], {
       id: "inv-1",

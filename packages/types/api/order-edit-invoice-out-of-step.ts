@@ -27,6 +27,6 @@ export interface InvoiceRestated {
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */
 export interface OrderEditInvoiceOutOfStep {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
-  /** W-1763: present (non-empty) only when the edit changed the total or status of an issued invoice. */
+  /** W-1763: present (non-empty) only when the edit changed the total of an issued invoice. */
   invoicesRestated?: InvoiceRestated[] | null;
 }
