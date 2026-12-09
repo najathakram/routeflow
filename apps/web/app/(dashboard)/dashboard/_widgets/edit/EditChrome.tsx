@@ -49,9 +49,20 @@ export function EditChrome({
   const [adding, setAdding] = React.useState(false);
   const editRef = React.useRef<HTMLButtonElement>(null);
   const wasEditing = React.useRef(false);
-  // The prompt hands focus to Done. While the save runs Done is disabled and cannot take it, so it waits (never body).
+  // The prompt hands focus to Done. While the save runs Done is disabled and cannot take it, so focus parks on the bar
+  // (never body) and moves to Done once it is enabled. Radix runs the close handler after the exit animation, so it
+  // may fire after the person has already moved on (re-entered edit mode): it only acts while focus is truly free.
   const doneWanted = React.useRef(false);
   const wasEditingForDone = React.useRef(false);
+  const focusFree = (inBar: boolean) => {
+    const at = document.activeElement;
+    return (
+      !at ||
+      at === document.body ||
+      !!at.closest('[role="dialog"]') ||
+      (inBar && at.id === "edit-bar")
+    );
+  };
   const focusDone = () => {
     const done = document.getElementById("edit-done") as HTMLButtonElement | null;
     if (done && !done.disabled) done.focus();
@@ -61,8 +72,9 @@ export function EditChrome({
     // entering or leaving edit mode drops any armed wait
     if (edit.editing !== wasEditingForDone.current) doneWanted.current = false;
     wasEditingForDone.current = edit.editing;
-    if (!edit.editing) doneWanted.current = false;
-    else if (doneWanted.current && focusDone()) doneWanted.current = false;
+    if (!doneWanted.current) return;
+    if (!edit.editing || !focusFree(true)) doneWanted.current = false;
+    else if (focusDone()) doneWanted.current = false;
   }, [edit.saving, edit.editing]);
   React.useEffect(() => {
     if (wasEditing.current && !edit.editing) editRef.current?.focus();
@@ -171,8 +183,12 @@ export function EditChrome({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          // armed only while Done exists: with no Done (edit mode ended) there is nothing to wait for
-          doneWanted.current = !focusDone() && !!document.getElementById("edit-done");
+          if (!focusFree(false) || focusDone()) return;
+          // Done exists but is disabled (saving): hold focus on the bar until it is back
+          if (document.getElementById("edit-done")) {
+            doneWanted.current = true;
+            document.getElementById("edit-bar")?.focus();
+          }
         }}
         onClose={edit.dismissConflict}
         title="Your dashboard changed in another window."

@@ -25,6 +25,8 @@ export function EditBar({
 }) {
   return (
     <div
+      id="edit-bar"
+      tabIndex={-1}
       role="toolbar"
       aria-label="Edit dashboard"
       className={cn(

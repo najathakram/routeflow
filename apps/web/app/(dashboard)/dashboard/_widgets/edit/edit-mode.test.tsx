@@ -804,5 +804,19 @@ describe("edit mode: second Beta 2 round", () => {
       const keep = await screen.findByRole("button", { name: "Keep mine" });
       await waitFor(() => expect(document.activeElement).toBe(keep));
     });
+
+    it("while a Keep mine save is pending, focus is parked on the bar, not body", async () => {
+      mockPut.mockRejectedValueOnce({
+        response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
+      });
+      mockPut.mockImplementation(() => new Promise(() => {}));
+      renderWithProviders(<DashboardPage />);
+      const bar = await openEditor();
+      fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+      fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Keep mine" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(bar));
+    });
   });
 });
