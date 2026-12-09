@@ -346,3 +346,18 @@ export interface InvoiceRevisionEntry {
   before: InvoiceRevisionFigures | null;
   after: InvoiceRevisionFigures | null;
 }
+
+/**
+ * W-1723 IF-2h: one address frozen on an invoice (`Invoice.billTo` / `Invoice.shipTo`, nullable Json). Mirrors the fields
+ * of CustomerAddress at the moment it was stamped; null on the invoice means "no address was stamped". No writer or
+ * reader until W-1723 PR 3, which adds the one helper that builds and reads it.
+ */
+export interface InvoiceAddressSnapshot {
+  /** Display name on the address block (the customer's name unless edited on this invoice). */
+  name?: string | null;
+  line1: string;
+  line2?: string | null;
+  city: string;
+  state: string;
+  zip: string;
+}

@@ -281,6 +281,11 @@ model Invoice {
   // stored order). Written only in an invoice.create literal, through seedLineGrouping; no edit, restatement or PATCH writes it.
   // DISPLAY ONLY: never money. Null for every invoice that exists before the switch.
   lineGrouping           String?
+  // W-1723 IF-2h PR 1: the bill-to and ship-to address FROZEN on the invoice (shape: InvoiceAddressSnapshot in
+  // packages/types/api/invoices.ts). Nullable Json, no default, no backfill: null on every existing invoice (and for a
+  // walk-in or counter customer with no address). No writer or reader until W-1723 PR 3; the backfill is PR 2's gated script.
+  billTo                 Json?
+  shipTo                 Json?
 
   customer           Customer               @relation(fields: [customerId], references: [id])
   tenant             Tenant?                @relation(fields: [tenantId], references: [id])
