@@ -82,15 +82,20 @@ describe("LayoutsController through the real RolesGuard (W-1497)", () => {
   );
 
   it.each([UserRole.DRIVER, UserRole.CUSTOMER])(
-    "%s: PUT /me gets the coded refusal, not a bare 403, and nothing is written",
+    "%s: PUT /me is refused by the guard (plain 403) and nothing is written",
     async (role) => {
-      expect(await call("put", user(role))).toMatchObject({
-        status: 403,
-        body: { code: "LAYOUT_ROLE_NOT_ALLOWED" },
-      });
+      expect(await call("put", user(role))).toBe("bare-403");
       expect(store.saveOwnDashboard).not.toHaveBeenCalled();
     },
   );
+
+  it("SUPER_ADMIN in a business: PUT /me passes the guard and the store's own rule decides", async () => {
+    expect(await call("put", user(UserRole.SUPER_ADMIN))).toMatchObject({
+      status: 403,
+      body: { code: "LAYOUT_ROLE_NOT_ALLOWED" },
+    });
+    expect(store.saveOwnDashboard).not.toHaveBeenCalled();
+  });
 
   it("a platform admin with no business: coded LAYOUT_NO_TENANT on both routes, not a bare 403", async () => {
     tenant = null;

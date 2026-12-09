@@ -18,20 +18,15 @@ import {
 /**
  * W-1497 PR-A. Any signed-in role in a business may READ its layout (a driver or buyer gets the built-in default); only an
  * operator or a business admin may SAVE their own, and a platform admin with no business is refused (A5, same rule as the
- * sidebar writer). Every role is declared on purpose: RolesGuard fails closed on a route with no @Roles (a bare 403 for
- * everyone), and the coded refusals (LAYOUT_ROLE_NOT_ALLOWED, LAYOUT_NO_TENANT) are the store's rules, so a driver, a
- * buyer or a platform admin must get past the guard to hear them. The save rule itself stays in assertMayWriteOwnLayout.
+ * sidebar writer). RolesGuard fails closed on a route with no @Roles (a bare 403 for everyone), so each route names its
+ * roles: GET every role (a driver or buyer gets the default); PUT /me only OPERATOR, TENANT_ADMIN and SUPER_ADMIN. A
+ * driver or buyer PUT is refused by the guard's plain 403 (no one has a dashboard editor for them); SUPER_ADMIN passes so
+ * the store's coded LAYOUT_NO_TENANT / LAYOUT_ROLE_NOT_ALLOWED reaches a platform admin. The save rule stays in
+ * assertMayWriteOwnLayout.
  */
 @Controller("layouts")
 @UseGuards(JwtAuthGuard, RolesGuard)
 @PermissionBase("a layout is the signed-in person's own, not an operator feature group (W-1497)")
-@Roles(
-  UserRole.OPERATOR,
-  UserRole.TENANT_ADMIN,
-  UserRole.DRIVER,
-  UserRole.CUSTOMER,
-  UserRole.SUPER_ADMIN,
-)
 export class LayoutsController {
   constructor(
     private readonly store: SurfaceLayoutStore,
@@ -39,6 +34,13 @@ export class LayoutsController {
   ) {}
 
   @Get("dashboard")
+  @Roles(
+    UserRole.OPERATOR,
+    UserRole.TENANT_ADMIN,
+    UserRole.DRIVER,
+    UserRole.CUSTOMER,
+    UserRole.SUPER_ADMIN,
+  )
   async getDashboard(@CurrentUser() user: JwtPayload): Promise<SurfaceLayoutGetResponse> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw layoutNoTenant();
@@ -47,6 +49,7 @@ export class LayoutsController {
 
   /** Body `{ doc, expectedVersion }`; `doc: null` resets. Under impersonation this is the impersonated person's row. */
   @Put("dashboard/me")
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN, UserRole.SUPER_ADMIN)
   async saveDashboardMe(
     @Body() dto: SaveSurfaceLayoutDto,
     @CurrentUser() user: JwtPayload,
