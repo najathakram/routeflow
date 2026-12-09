@@ -42,8 +42,11 @@ it("Urgent orders shows its failed line, not All clear, and keeps it after Retry
   expect(screen.queryByText("All clear")).not.toBeInTheDocument();
   const calls = mockFetch.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: /retry/i }));
-  await waitFor(() => expect(mockFetch.mock.calls.length).toBeGreaterThan(calls));
-  expect(await screen.findByText(/Couldn.t load urgent orders/)).toBeInTheDocument();
+  await waitFor(() => {
+    expect(mockFetch.mock.calls.length).toBeGreaterThan(calls);
+    expect(screen.getByRole("button", { name: /retry/i })).toHaveAttribute("aria-busy", "false");
+  });
+  expect(screen.getByText(/Couldn.t load urgent orders/)).toBeInTheDocument();
   expect(screen.queryByText("All clear")).not.toBeInTheDocument();
 });
 

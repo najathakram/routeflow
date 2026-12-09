@@ -10,23 +10,31 @@ const DRIVER_STATUS_MIN_H = "min-h-[116px]";
 /** Driver status list (operator, routes add-on): one page of 20; the exact active count is a key figure. */
 export function DriverStatusSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const { routesAccess } = ctx;
-  const { data, isLoading, isError, refetch } = useDrivers(DRIVER_LIST_PARAMS, {
-    ...POLL,
-    enabled: ready && routesAccess,
-  });
+  const { data, isLoading, isError, isFetching, errorUpdateCount, refetch } = useDrivers(
+    DRIVER_LIST_PARAMS,
+    {
+      ...POLL,
+      enabled: ready && routesAccess,
+    },
+  );
   const drivers = data?.data ?? [];
-  const waiting = !ready || !routesAccess || isLoading;
+  const failed = !data && (isError || errorUpdateCount > 0);
+  const waiting = !ready || !routesAccess || (isLoading && !failed);
   return (
     <Card title="Driver status" className={waiting ? DRIVER_STATUS_MIN_H : undefined}>
       {waiting ? (
         <div key="drivers-skeleton" className="-mx-6 -mb-6 animate-pulse px-6 py-4">
           <div className="h-5 w-32 rounded bg-navy/10" />
         </div>
+      ) : failed ? (
+        <PanelLoadError
+          message="Couldn't load driver status."
+          onRetry={() => void refetch()}
+          busy={isFetching}
+        />
       ) : (
         <ul key="drivers-loaded" className="-mx-6 -mb-6 divide-y divide-surface-border">
-          {isError && !data ? (
-            <PanelLoadError message="Couldn't load driver status." onRetry={() => void refetch()} />
-          ) : drivers.length === 0 ? (
+          {drivers.length === 0 ? (
             <li className="px-6 py-4 text-sm text-navy/70">No drivers found</li>
           ) : (
             drivers.map((driver: Driver) => (
