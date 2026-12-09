@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useShipSlotReserve } from "@/lib/ship-caps-hint";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useTenantFeatures } from "@/lib/tenant-features";
-import { TIME_ZONE_SETTINGS_HREF, isZoneUnset } from "@/lib/tenant-timezone";
+import { TIME_ZONE_SETTINGS_HREF, isZoneUnset, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
 import { isUnsetCapabilities, useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
@@ -34,6 +34,7 @@ import type { DashboardGateCtx, DashboardWidgetCtx } from "./_widgets/ctx";
 import { MODE_STORAGE_KEY, ModeSwitcher, type ViewMode } from "./_widgets/ModeSwitcher";
 import { tileState, widgetDrawn, type PermsState } from "./_widgets/registry";
 import { WidgetArea } from "./_widgets/WidgetArea";
+import { useGreeting } from "./_widgets/greeting";
 import { useDashboardCtxData } from "./_widgets/use-dashboard-queries";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -150,12 +151,7 @@ export default function DashboardPage() {
     enabled: isOperator,
   });
 
-  const greeting = React.useMemo(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) return "Good morning";
-    if (hour < 17) return "Good afternoon";
-    return "Good evening";
-  }, []);
+  const greeting = useGreeting(useTenantTimeZone(isOperator));
 
   const ownerName = settingsData?.ownerName;
   const businessName = settingsData?.businessName;

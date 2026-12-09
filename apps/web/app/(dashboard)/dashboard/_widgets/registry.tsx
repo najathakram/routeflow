@@ -15,6 +15,8 @@ import { RecentOrdersSlot } from "./RecentOrders";
 import { RouteRunsSlot } from "./RouteRuns";
 import { StatCardsSlot } from "./StatCards";
 import { UrgentOrdersSlot } from "./UrgentOrders";
+import { WidgetFrame } from "./WidgetFrame";
+import { AR_AGING_MIN_H, LOW_STOCK_MIN_H, OVERDUE_PANEL_MIN_H } from "./shared";
 
 /** The ids come from the shared list (packages/types/api/dashboard-layout.ts); a test pins the rows below to it. */
 export type DashboardWidgetId = DashboardLayoutWidgetId;
@@ -48,6 +50,10 @@ export interface DashboardWidget {
   mayUse: (principal: SurfacePrincipal) => boolean;
   /** The loading flag the tile's own skeleton reads; set while the operator's groups are unknown, so the space is reserved. */
   loadingPatch?: Partial<DashboardWidgetCtx>;
+  /** Try again for a widget fed by a shared read (the others own their query and refetch on remount). */
+  retry?: (ctx: DashboardWidgetCtx) => void;
+  /** Reserved height class for the widget's error line. */
+  minH?: string;
 }
 
 /** Every dashboard widget, in the order the page renders them. */
@@ -75,6 +81,8 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     component: ArAgingSlot,
     mayUse: (p) => tileMayUse(p, "ar-aging"),
     loadingPatch: { financeLoading: true },
+    retry: (c) => c.onRetryFinance(),
+    minH: AR_AGING_MIN_H,
   },
   {
     id: "overdue-invoices",
@@ -84,6 +92,8 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     component: OverdueInvoicesSlot,
     mayUse: (p) => tileMayUse(p, "overdue-invoices"),
     loadingPatch: { overdueLoading: true },
+    retry: (c) => c.onRetryOverdue(),
+    minH: OVERDUE_PANEL_MIN_H,
   },
   {
     id: "urgent-orders",
@@ -117,6 +127,8 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     component: LowStockSlot,
     mayUse: (p) => tileMayUse(p, "low-stock"),
     loadingPatch: { lowStockLoading: true },
+    retry: (c) => c.onRetryLowStock(),
+    minH: LOW_STOCK_MIN_H,
   },
   {
     id: "recent-orders",
@@ -192,10 +204,15 @@ export function DashboardWidgetSlot({
     );
   }
   const Component = widget.component;
+  const wctx = state === "loading" ? { ...ctx, ...widget.loadingPatch } : ctx;
   return (
-    <Component
-      ctx={state === "loading" ? { ...ctx, ...widget.loadingPatch } : ctx}
-      ready={state === "show"}
-    />
+    <WidgetFrame
+      title={widget.title}
+      busy={state === "loading"}
+      onRetry={widget.retry ? () => widget.retry?.(ctx) : undefined}
+      minH={widget.minH}
+    >
+      <Component ctx={wctx} ready={state === "show"} />
+    </WidgetFrame>
   );
 }

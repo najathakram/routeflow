@@ -34,7 +34,7 @@ const ctx = {
 
 describe("StatCards: unknown figures", () => {
   it("an unknown figure carries screen-reader text 'Not loaded'", () => {
-    renderWithProviders(<StatCardsSlot ctx={ctx} ready />);
+    renderWithProviders(<StatCardsSlot ctx={ctx} />);
     expect(screen.getAllByText("Not loaded").length).toBeGreaterThan(0);
     // the dash stays visible but is hidden from assistive tech; it is never a zero
     expect(screen.queryByText("$0.00")).not.toBeInTheDocument();

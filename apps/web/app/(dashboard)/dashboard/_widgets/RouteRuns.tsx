@@ -7,12 +7,22 @@ import { Badge, Card, EmptyState, Table } from "@routeflow/ui/web";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { useRouteRuns, type RouteRun } from "@/lib/api/routes";
 import type { DashboardWidgetCtx } from "./ctx";
+import { useTenantTimeZone } from "@/lib/tenant-timezone";
 import { POLL } from "./use-dashboard-queries";
 
 const ROUTE_RUNS_MIN_H = "min-h-[455px]";
 
-// Stable column refs, defined outside the component.
-const routeColumns: ColumnDef<RouteRun, unknown>[] = [
+/** A start instant as the business's own clock time (W-1497 B2); UTC while the zone is unset or unknown. */
+function startTimeInZone(iso: string, zone: string | undefined): string {
+  return new Date(iso).toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: zone ?? "UTC",
+  });
+}
+
+// Built once per zone (see RouteRunsSlot), so the table's column refs stay stable.
+const routeColumnsFor = (zone: string | undefined): ColumnDef<RouteRun, unknown>[] => [
   {
     accessorKey: "route.name",
     header: "Route",
@@ -54,10 +64,7 @@ const routeColumns: ColumnDef<RouteRun, unknown>[] = [
     cell: ({ row }) => (
       <span className="text-navy/70">
         {row.original.startedAt
-          ? new Date(row.original.startedAt).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })
+          ? startTimeInZone(row.original.startedAt, zone)
           : row.original.scheduledDate
             ? fmtCalendarDate(row.original.scheduledDate)
             : "—"}
@@ -73,6 +80,8 @@ const routeColumns: ColumnDef<RouteRun, unknown>[] = [
 export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const router = useRouter();
   const { routesAccess } = ctx;
+  const zone = useTenantTimeZone(ready && routesAccess);
+  const columns = React.useMemo(() => routeColumnsFor(zone), [zone]);
   const { data, isLoading } = useRouteRuns(
     { status: "SCHEDULED" },
     { ...POLL, enabled: ready && routesAccess },
@@ -99,7 +108,7 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
         <div key="runs-loaded" className="-mx-6 -mb-6">
           <Table
             data={data?.data ?? []}
-            columns={routeColumns}
+            columns={columns}
             onRowClick={(row) => router.push(`/routes/${row.original.id}`)}
             emptyState={
               <EmptyState
