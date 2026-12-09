@@ -11,6 +11,8 @@ import EditInvoicePage from "./page";
  */
 
 let mockInvoice: Record<string, unknown> | undefined;
+let mockLoading = false;
+let mockError = false;
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -18,7 +20,7 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/api/drafts", () => ({ useDrafts: () => ({ data: [] }) }));
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useInvoice: () => ({ data: mockInvoice, isLoading: mockLoading, isError: mockError }),
   useUpdateInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/customers", () => ({
@@ -65,6 +67,31 @@ const draft = () => ({
 describe("edit page heading (W-1870 PR-8)", () => {
   beforeEach(() => {
     mockInvoice = draft();
+    mockLoading = false;
+    mockError = false;
+  });
+
+  function renderPage() {
+    renderWithProviders(
+      <PageTitleProvider>
+        <PageTitleHeading />
+        <EditInvoicePage />
+      </PageTitleProvider>,
+    );
+  }
+
+  it("while the invoice loads, the top bar's h1 is the one heading", () => {
+    mockInvoice = undefined;
+    mockLoading = true;
+    renderPage();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("when the invoice is not found, the top bar's h1 is the one heading", () => {
+    mockInvoice = undefined;
+    mockError = true;
+    renderPage();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
   it("exposes exactly one h1: the page's own, with no second one from the top bar", () => {
