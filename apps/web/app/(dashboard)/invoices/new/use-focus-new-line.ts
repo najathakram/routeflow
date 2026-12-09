@@ -23,5 +23,10 @@ export function useFocusNewLine(
 
 /** W-1870 F01: after the chooser pick, the form's first field (marked `data-skip-target`) takes focus on the next frame. */
 export function focusSkipTargetNextFrame(): void {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-skip-target]")?.focus());
+  requestAnimationFrame(() => {
+    // Someone already started typing in a field: never pull the caret out from under them.
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+    document.querySelector<HTMLElement>("[data-skip-target]")?.focus();
+  });
 }
