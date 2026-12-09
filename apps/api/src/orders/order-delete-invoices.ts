@@ -11,7 +11,7 @@ export interface OrderInvoiceTeardownDeps {
   ledger: Pick<RegulatedLedgerService, "settleRegulatedLedger">;
   commissionEngine: Pick<CommissionEngineService, "removeInvoiceCommission">;
   /** Read per invoice, exactly as the inline loop read `this.prisma.getTenantId()`. */
-  getTenantId: () => string;
+  getTenantId: () => string | null;
 }
 
 /**
