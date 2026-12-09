@@ -68,6 +68,12 @@ on:
       - "scripts/pr-size.mjs"
       - "scripts/lib/pr-size.mjs"
       - "scripts/lib/check-git-hooks.mjs"
+      # beta harness-state.test.mjs source-pins e2e-seed.js (-> railway-db-url.mjs) and run-next.mjs
+      # (-> leak-check.mjs -> leak-patterns.mjs) (W-1860, W-1859).
+      - "apps/api/scripts/e2e-seed.js"
+      - "apps/api/scripts/lib/railway-db-url.mjs"
+      - "scripts/leak-check.mjs"
+      - "scripts/lib/leak-patterns.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
       # scripts/fleet/session-tree.test.mjs -> session-tree.mjs -> the install floor it shares with tree-install.
       - "scripts/lib/install-floor.mjs"
