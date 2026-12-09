@@ -1090,7 +1090,9 @@ export default function EditInvoicePage() {
       className="space-y-5 p-6"
       style={{ paddingBottom: saveBarH ? saveBarH + 24 : undefined }}
     >
-      <h1 className="text-2xl font-bold text-navy">Edit invoice</h1>
+      <h1 className="text-2xl font-bold text-navy">
+        {invoice?.invoiceNumber ? `Edit invoice ${invoice.invoiceNumber}` : "Edit invoice"}
+      </h1>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-4">
         {/* ── Left column (3/4, from xl) ── */}

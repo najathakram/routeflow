@@ -119,4 +119,29 @@ describe("W-1870 r2 invoice edit: Save stays in reach", () => {
       screen.getByRole("button", { name: "Review changes" }),
     );
   });
+
+  it("the heading carries the invoice number once", () => {
+    renderWithProviders(<EditInvoicePage />);
+    const h1s = screen.getAllByRole("heading", { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]).toHaveTextContent("Edit invoice INV-0001");
+  });
+
+  it.each([
+    [240, "sidebar open"],
+    [64, "sidebar collapsed"],
+  ])("the bar starts at the shell's left edge (%i px, %s)", (left) => {
+    const main = document.createElement("main");
+    main.id = "main-content";
+    main.getBoundingClientRect = () => ({ left, x: left }) as DOMRect;
+    document.body.appendChild(main);
+    try {
+      renderWithProviders(<EditInvoicePage />);
+      const bar = screen.getByTestId("edit-save-bar");
+      expect(bar.style.left).toBe(`${left}px`);
+      expect(bar.className.split(/s+/)).not.toContain("inset-x-0");
+    } finally {
+      main.remove();
+    }
+  });
 });

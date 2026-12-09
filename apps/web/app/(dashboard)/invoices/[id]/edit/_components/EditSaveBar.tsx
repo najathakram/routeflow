@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Button } from "@routeflow/ui/web";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { useShellLeft } from "@/lib/use-shell-left";
 
 export interface EditSaveBarProps {
   /** Already-formatted running total (the page's `fmt.format(total)`). */
@@ -26,11 +27,13 @@ export interface EditSaveBarProps {
  * Add line item); flex-row-reverse keeps it on the right.
  */
 export function EditSaveBar(p: EditSaveBarProps) {
+  const shellLeft = useShellLeft();
   return (
     <div
       data-testid="edit-save-bar"
       ref={p.barRef}
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
+      style={{ left: shellLeft }}
+      className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
     >
       <div className="mx-auto flex max-w-7xl flex-col gap-2">
         {p.notices}

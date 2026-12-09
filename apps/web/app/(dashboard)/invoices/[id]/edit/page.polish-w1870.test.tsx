@@ -145,7 +145,9 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
       screen.getAllByRole("link").filter((l) => l.getAttribute("href") === "/invoices/inv-1"),
     ).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/invoices/inv-1");
-    expect(screen.getByRole("heading", { level: 1, name: "Edit invoice" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Edit invoice INV-0001" }),
+    ).toBeInTheDocument();
     expect(mockSetTitle).toHaveBeenCalledWith("INV-0001");
   });
 
