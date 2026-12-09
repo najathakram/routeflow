@@ -117,7 +117,7 @@ import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
-import { AdjustPricesPanel } from "./AdjustPricesPanel";
+import { ADJUST_PANEL_ID, AdjustPricesPanel } from "./AdjustPricesPanel";
 import {
   type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
@@ -1259,6 +1259,9 @@ export default function InvoiceDetailPage() {
     null,
   );
   const [showAdjustPanel, setShowAdjustPanel] = React.useState(false);
+  // W-1870 PR-8: set when Adjust prices is chosen from the More menu, so the menu's own focus return stands down
+  // (it would pull focus back to "More actions" after the panel took it).
+  const adjustChosenFromMenu = React.useRef(false);
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isReopenOpen, setIsReopenOpen] = React.useState(false);
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
@@ -2164,6 +2167,12 @@ export default function InvoiceDetailPage() {
 
             {/* More actions (...) */}
             <OrdersMoreMenu
+              onCloseAutoFocus={(e) => {
+                if (!adjustChosenFromMenu.current) return;
+                adjustChosenFromMenu.current = false;
+                e.preventDefault();
+                document.getElementById(ADJUST_PANEL_ID)?.scrollIntoView?.({ block: "nearest" });
+              }}
               items={[
                 ...(folded
                   ? foldedBarItems({
@@ -2185,6 +2194,9 @@ export default function InvoiceDetailPage() {
                       onPdf: handleDownloadPdf,
                       onRevert: () => setIsRevertToDraftOpen(true),
                       onUnvoid: () => setIsUnvoidOpen(true),
+                      onAdjustChosen: () => {
+                        adjustChosenFromMenu.current = true;
+                      },
                       onAdjust: () => setShowAdjustPanel((v) => !v),
                     })
                   : []),

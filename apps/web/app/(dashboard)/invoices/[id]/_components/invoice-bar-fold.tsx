@@ -26,6 +26,8 @@ export interface FoldContext {
   onRevert: () => void;
   onUnvoid: () => void;
   onAdjust: () => void;
+  /** Runs at once when Adjust prices is chosen (before the deferred open), e.g. to tell the menu to leave focus alone. */
+  onAdjustChosen?: () => void;
 }
 
 export function foldedBarItems(c: FoldContext): OrdersMoreMenuItem[] {
@@ -44,7 +46,14 @@ export function foldedBarItems(c: FoldContext): OrdersMoreMenuItem[] {
     });
   if (c.showUnvoid)
     items.push({ label: "Unvoid", onSelect: afterMenuCloses(c.onUnvoid), disabled: c.busy.unvoid });
-  if (c.showAdjust) items.push({ label: "Adjust prices", onSelect: afterMenuCloses(c.onAdjust) });
+  if (c.showAdjust)
+    items.push({
+      label: "Adjust prices",
+      onSelect: () => {
+        c.onAdjustChosen?.();
+        afterMenuCloses(c.onAdjust)();
+      },
+    });
   return items;
 }
 

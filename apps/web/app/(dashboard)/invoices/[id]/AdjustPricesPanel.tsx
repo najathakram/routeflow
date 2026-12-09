@@ -11,6 +11,9 @@ import {
   type PriceAdjustmentFailure,
 } from "@/lib/price-adjustment-failure";
 
+/** The panel's DOM id: the saved page scrolls to it when the More menu's focus return stands down (W-1870 PR-8). */
+export const ADJUST_PANEL_ID = "adjust-prices-panel";
+
 /** B1058: what a bulk run that stopped partway, or was refused as overpaying, tells the operator (fixed copy). */
 function PriceAdjustmentFailureNotice({ failure }: { failure: PriceAdjustmentFailure }) {
   return (
@@ -126,7 +129,7 @@ export function AdjustPricesPanel({
   }
 
   return (
-    <Card ref={rootRef} title="Adjust prices">
+    <Card ref={rootRef} id={ADJUST_PANEL_ID} title="Adjust prices">
       <p className="mb-4 text-sm text-navy/70">
         Override unit prices on this invoice. Totals will be recalculated and an audit note
         appended.
