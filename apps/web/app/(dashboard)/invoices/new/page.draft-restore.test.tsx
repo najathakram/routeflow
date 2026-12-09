@@ -592,7 +592,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
       expect(await screen.findByRole("heading", { name: label })).toBeInTheDocument();
     });
 
-    it("after Restore a polite status line says the draft was restored, without moving focus", async () => {
+    it("after Restore a polite status line says the draft was restored and focus rests on Dismiss", async () => {
       seed();
       const user = userEvent.setup();
       renderWithProviders(<NewInvoicePage />);
@@ -601,7 +601,12 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
       const region = screen.getByRole("region", { name: "Unsaved invoice" });
       expect(within(region).getByRole("status")).toHaveTextContent("Draft restored.");
       expect(within(region).getByRole("status")).toHaveAttribute("aria-live", "polite");
-      expect(region.contains(document.activeElement)).toBe(false);
+      // W-1870: after a Restore the banner takes focus once, onto Dismiss.
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          within(region).getByRole("button", { name: "Dismiss" }),
+        ),
+      );
       await user.click(within(region).getByRole("button", { name: "Dismiss" }));
       expect(screen.queryByRole("region", { name: "Unsaved invoice" })).not.toBeInTheDocument();
     });
@@ -788,24 +793,50 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
 });
 
 describe("W-1870 — focus after Restore", () => {
-  it("lands on the first line's first field, not the body", async () => {
+  it("lands on the banner's Dismiss button, then Dismiss hands focus to the first line's product field", async () => {
     seed({ basis: "newSale" });
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
-    const widget = await screen.findByDisplayValue("Widget");
-    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
-    const row = widget.closest("div[class*='grid']");
-    expect(document.activeElement?.tagName).toBe("INPUT");
-    expect(document.activeElement).toBe(row?.querySelector("input"));
+    const dismiss = await screen.findByRole("button", { name: "Dismiss" });
+    await waitFor(() => expect(document.activeElement).toBe(dismiss));
+    await user.click(dismiss);
+    const product = screen.getAllByPlaceholderText(/scan barcode, or type product name/i)[0];
+    await waitFor(() => expect(document.activeElement).toBe(product));
   });
 
-  it("with no lines in the draft and no customer, lands on the customer field", async () => {
+  it("with no lines in the draft and no customer, Dismiss hands focus to the customer search", async () => {
     seed({ basis: "newSale", lines: [], customer: null });
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
+    const dismiss = await screen.findByRole("button", { name: "Dismiss" });
+    await waitFor(() => expect(document.activeElement).toBe(dismiss));
+    await user.click(dismiss);
     const search = await screen.findByPlaceholderText("Search customers…");
     await waitFor(() => expect(document.activeElement).toBe(search));
+  });
+
+  it("a cancelled Restore moves no focus", async () => {
+    seed({ reference: "ORIGINAL" });
+    let release: (v: { data: unknown }) => void = () => undefined;
+    mockGet.mockImplementation((url: string) =>
+      url === "/products/p-1"
+        ? new Promise((res) => {
+            release = res;
+          })
+        : Promise.resolve({ data: {} }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    const ref = screen.getByPlaceholderText(/PO-1234/);
+    await user.type(ref, "TYPED");
+    await act(async () => {
+      release({ data: { id: "p-1", isActive: true, pricePerUnit: "10" } });
+    });
+    expect(screen.getByText("The form changed, so the restore was cancelled.")).toBeInTheDocument();
+    expect(document.activeElement).toBe(ref);
   });
 });
