@@ -2493,7 +2493,7 @@ export default function NewInvoicePage() {
                     <div
                       data-qty-cell
                       onBlur={() => qtyNote.release(item.key)}
-                      className="min-w-0 max-md:col-span-2 md:block"
+                      className="min-w-0 max-md:col-span-4 md:block"
                     >
                       <span className={MOBILE_FIELD_LABEL}>Qty</span>
                       {item.unitLabel ? (
@@ -2591,18 +2591,9 @@ export default function NewInvoicePage() {
                     </div>
 
                     {/* Unit price */}
-                    <div className="max-md:col-span-2">
+                    {/* W-1870: a full row below md, so the price aids (chips, floor cues) have room */}
+                    <div className="max-md:col-span-4">
                       <span className={MOBILE_FIELD_LABEL}>Rate</span>
-                      {item.isSpecialPrice &&
-                        item.regularPrice !== undefined &&
-                        !isAboveListLine({
-                          unitPrice: item.unitPrice,
-                          originalPrice: item.regularPrice,
-                        }) && (
-                          <p className="text-xs line-through text-navy/70 mb-0.5 text-right">
-                            ${item.regularPrice.toFixed(2)}
-                          </p>
-                        )}
                       <MoneyInput
                         min={0}
                         value={item.unitPrice}
@@ -2612,6 +2603,17 @@ export default function NewInvoicePage() {
                         aria-label="Unit price"
                         className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
                       />
+                      {/* W-1870: after the input, so a struck price never pushes the Rate input off its row-mates */}
+                      {item.isSpecialPrice &&
+                        item.regularPrice !== undefined &&
+                        !isAboveListLine({
+                          unitPrice: item.unitPrice,
+                          originalPrice: item.regularPrice,
+                        }) && (
+                          <p className="text-xs line-through text-navy/70 mt-0.5 text-right">
+                            ${item.regularPrice.toFixed(2)}
+                          </p>
+                        )}
                       <InvoiceLineAids
                         item={item}
                         customer={customer}

@@ -151,6 +151,8 @@ export function MarginHint({
   cueSize?: "body";
 }) {
   const cue = cueSize === "body" ? "text-sm" : "text-[10px]";
+  // W-1870: the cost/margin figure follows the cue size; the eye buttons get a name on the invoice lines only
+  const eyeLabel = (name: string) => (cueSize === "body" ? { "aria-label": name } : {});
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const costRef = React.useRef<HTMLButtonElement>(null);
 
@@ -171,6 +173,7 @@ export function MarginHint({
           type="button"
           onClick={onToggleConcealed}
           title="Show cost & margin"
+          {...eyeLabel("Show cost and margin")}
           className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
           data-testid="cost-eye"
         >
@@ -184,18 +187,19 @@ export function MarginHint({
               type="button"
               onClick={() => setHistoryOpen((o) => !o)}
               title="View cost history"
-              className={`font-mono text-[10px] underline decoration-dotted underline-offset-2 ${color}`}
+              className={`font-mono ${cue} underline decoration-dotted underline-offset-2 ${color}`}
             >
               {costText}
             </button>
           ) : (
-            <span className={`font-mono text-[10px] ${color}`}>{costText}</span>
+            <span className={`font-mono ${cue} ${color}`}>{costText}</span>
           )}
           {onToggleConcealed && (
             <button
               type="button"
               onClick={onToggleConcealed}
               title="Hide cost"
+              {...eyeLabel("Hide cost")}
               className="rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
               data-testid="cost-eye-off"
             >

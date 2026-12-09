@@ -209,3 +209,18 @@ describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () =
     },
   );
 });
+
+describe("W-1870 polish R5: at 390 the price aids get a full row", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("a sale line's Rate and Qty cells span all four columns below md, and stay one cell at md", async () => {
+    await lineAfterScan(/new sale/i);
+    const history = screen.getByRole("button", { name: /history/i });
+    const rateCell = history.parentElement!;
+    expect(rateCell).toContainElement(screen.getByLabelText("Unit price"));
+    expect(cls(rateCell)).toContain("max-md:col-span-4");
+    expect(cls(rateCell)).not.toContain("max-md:col-span-2");
+    const qtyCell = lineRow().querySelector("[data-qty-cell]")!;
+    expect(cls(qtyCell)).toContain("max-md:col-span-4");
+  });
+});

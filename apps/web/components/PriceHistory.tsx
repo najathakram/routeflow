@@ -808,6 +808,16 @@ export function PriceChips({
   const rows = all
     .filter((r) => canUseHistoryPrice(r, unitHint, packHint, unitCount))
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    // W-1870: two sales at one price and unit on one day are one chip (the newest stays)
+    .filter(
+      (r, i, list) =>
+        list.findIndex(
+          (o) =>
+            o.unitPrice === r.unitPrice &&
+            normUnit(o.unitLabel) === normUnit(r.unitLabel) &&
+            fmtDate(o.date) === fmtDate(r.date),
+        ) === i,
+    )
     .slice(0, 3);
   if (rows.length === 0) return null;
   return (
@@ -821,6 +831,8 @@ export function PriceChips({
           type="button"
           aria-label={`Use last price ${fmt(r.unitPrice)} from ${fmtDate(r.date)}${showUnit ? ` (${r.unitLabel.toLowerCase()})` : ""}`}
           onClick={() => onUsePrice(r.unitPrice)}
+          // W-1870 F09: on the invoice lines the chips are click/tap shortcuts; the History popover (Alt+H) lists the same prices for keys
+          tabIndex={labelNewest ? -1 : undefined}
           className={cn(
             "min-h-11 bg-sunken px-1.5 py-0.5 text-[10px] text-navy/70 ring-1 ring-surface-border hover:bg-brand-50 hover:text-brand-700 sm:min-h-0",
             // W-1870: a chip in a narrow price cell wraps inside the cell (the date stays whole), never into the next column
