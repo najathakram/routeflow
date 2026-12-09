@@ -52,4 +52,14 @@ test.describe("saved invoice keyboard path (W-1870)", () => {
     await expect(menu).toBeVisible();
     await expect(menu).toHaveClass(/animate-in/);
   });
+
+  test("Edit is a client-side navigation, not a full page load", async ({ page }) => {
+    await openSavedInvoice(page);
+    const edit = page.getByRole("link", { name: /^Edit/ }).first();
+    if ((await edit.count()) === 0) test.skip(true, "invoice not editable");
+    await page.evaluate(() => ((window as any).__spaMarker = true));
+    await edit.click();
+    await expect(page).toHaveURL(/\/edit|\/orders\//);
+    expect(await page.evaluate(() => (window as any).__spaMarker)).toBe(true);
+  });
 });

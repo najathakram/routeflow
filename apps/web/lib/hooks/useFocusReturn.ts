@@ -10,7 +10,9 @@ function firstControl(container: Element): HTMLElement | null {
     ),
   ).filter(live);
   if (fields[0]) return fields[0];
-  return Array.from(container.querySelectorAll<HTMLElement>("button")).find(live) ?? null;
+  // No field: Cancel is the one safe landing (Enter does nothing). Never a chip or row button that changes the send.
+  const buttons = Array.from(container.querySelectorAll<HTMLElement>("button")).filter(live);
+  return buttons.find((b) => b.textContent?.trim() === "Cancel") ?? buttons[0] ?? null;
 }
 
 /**
@@ -20,7 +22,7 @@ function firstControl(container: Element): HTMLElement | null {
  * handlers to Modal's `onOpenAutoFocus` / `onCloseAutoFocus`.
  *
  * `focusFirst` (W-1870 feel): Radix opens a Modal on its Close X (first in the DOM); with this option focus goes to
- * the dialog's first field instead, or its first button that is not Close when there is no field.
+ * the dialog's first field instead, or its Cancel button (else first non-Close button) when there is no field.
  */
 export function useFocusReturn(
   fallback?: () => HTMLElement | null,
