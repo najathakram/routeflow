@@ -21,6 +21,7 @@ import { legacyImportEnabled } from "../stage/legacy-import-switch";
 import { DEAD_BATCH_STATUSES, LEGACY_SOURCE } from "../stage/stage-constants";
 import type { DateOrder } from "../parse/parse-date";
 import { dateOnly } from "../stage/stage-rows";
+import { attachOpeningBalance, deleteOwnedRows, insertDocuments } from "../stage/document-upsert";
 import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
 import {
   OPEN_ITEM_ISSUE_CODES,
@@ -188,6 +189,8 @@ export class OpeningItemsService {
           })
         ).map((r: any) => [r.sourceKey, r.contentHash]),
       );
+      // this batch's own earlier rows go; its balance on another batch's rows is withdrawn and re-attached below (PR-9)
+      await deleteOwnedRows(tx, tenantId, { batchId: batch.id });
       await tx.legacyImportFile.deleteMany({ where: { tenantId, batchId: batch.id } }); // rows and issues cascade
       const fileId = randomUUID();
       await tx.legacyImportFile.create({
@@ -240,8 +243,23 @@ export class OpeningItemsService {
               ...(txnIds.length ? [{ sourceTxnId: { in: txnIds } }] : []),
             ],
           },
-          select: { sourceKey: true, sourceTxnSpace: true, sourceTxnId: true },
+          select: {
+            id: true,
+            batchId: true,
+            openingBatchId: true,
+            sourceKey: true,
+            sourceNumber: true,
+            sourceCustomerKey: true,
+            sourceTxnSpace: true,
+            sourceTxnId: true,
+            file: { select: { kind: true } },
+          },
         });
+        const upsert = {
+          at: { tenantId, batchId: batch.id, fileId },
+          source,
+          linksKnown: read.items.some((i) => i.txnId !== null),
+        };
         const otherSource = await tx.legacySalesDocument.findMany({
           where: {
             tenantId,
@@ -267,7 +285,19 @@ export class OpeningItemsService {
               normaliseDocNumber(o.sourceNumber ?? "") === normaliseDocNumber(r.item.number) &&
               normalizeCustomerName(o.sourceCustomerKey) === normalizeCustomerName(r.item.customer),
           );
-          if (keyTaken) {
+          // PR-9: a history row of this source and key (same customer) is the one row; the balance attaches to it
+          const held = taken.find(
+            (t: any) => t.sourceKey === r.row.sourceKey && t.file.kind !== "OPEN_ITEMS",
+          );
+          if (keyTaken && held) {
+            // eslint-disable-next-line no-await-in-loop
+            const v = await attachOpeningBalance(tx, upsert, held, r.row);
+            if (v.kind === "conflict") {
+              flag(r, OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_KEY_TAKEN, v.message);
+            } else {
+              hold.add(r.row.id);
+            }
+          } else if (keyTaken) {
             flag(
               r,
               OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_KEY_TAKEN,
@@ -296,7 +326,13 @@ export class OpeningItemsService {
         }
       }
       const kept = rows.filter((r) => !hold.has(r.row.id)).map((r) => r.row);
-      if (kept.length > 0) await tx.legacySalesDocument.createMany({ data: kept });
+      await insertDocuments(
+        tx,
+        { source, linksKnown: read.items.some((i) => i.txnId !== null), part: "OPENING" },
+        kept,
+        [],
+        1,
+      );
       if (issues.length > 0) {
         await tx.legacyImportIssue.createMany({
           data: issues.map((i) => ({
@@ -338,7 +374,7 @@ export class OpeningItemsService {
     }
     const counts = (batch.counts ?? {}) as Partial<OpeningCounts>;
     const staged = await t.legacySalesDocument.findMany({
-      where: { batchId },
+      where: { OR: [{ batchId }, { openingBatchId: batchId }] },
       select: { sourceCustomerKey: true, kind: true, sourceBalance: true },
     });
     const severity = (s: "ERROR" | "WARNING") =>

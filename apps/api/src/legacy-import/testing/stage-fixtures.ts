@@ -34,5 +34,12 @@ export function stageInput(
   result: Pick<SalesFileResult, "documents" | "issues">,
   cutoverDate: string | null = null,
 ): StageFileInput {
-  return { ...at, cutoverDate, documents: result.documents, issues: result.issues };
+  return {
+    ...at,
+    cutoverDate,
+    documents: result.documents,
+    issues: result.issues,
+    source: "QUICKBOOKS",
+    linksKnown: false,
+  };
 }

@@ -1,3 +1,4 @@
+import type { MigrationSource } from "@prisma/client";
 import type { LegacyIssue } from "../parse/legacy-issue";
 import type { GroupedDocument } from "../adapters/group-documents";
 import type { LegacySalesDocumentKindValue } from "@routeflow/types";
@@ -53,6 +54,9 @@ export interface StageFileInput {
   cutoverDate: string | null;
   documents: readonly StageDocument[];
   issues: readonly StageIssueInput[];
+  /** W-1437 PR-9: the source the file is staged under and whether its adapter carries transaction links; both required (L-384). */
+  source: MigrationSource;
+  linksKnown: boolean;
   /**
    * SA-1343 (g): true for the real job. Every writer transaction then touches the batch (`updatedAt`, the heartbeat) and
    * checks in the same statement that it is still PARSING; if not it throws `BatchNotParsingError` and writes nothing.

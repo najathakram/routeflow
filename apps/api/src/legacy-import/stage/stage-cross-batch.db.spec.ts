@@ -266,14 +266,19 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
   });
 
   describe("IF-3a: a history file meets an opening item", () => {
-    const openItems = (T: string, source: string, number = "1001") =>
+    const openItems = (
+      T: string,
+      source: string,
+      number = "1001",
+      o: { customer?: string; balance?: string } = {},
+    ) =>
       h.as(T, () =>
         new OpeningItemsService(h.svc, { getEffectiveMode: async () => "on" } as any).upload(
           "acme-user",
           { cutoverDate: "2026-11-30", source: source as any },
           {
             bytes: Buffer.from(
-              `Customer,Number,Date,Due Date,Open Balance\r\nAcme Foods,${number},9/15/2026,10/15/2026,75.00\r\n`,
+              `Customer,Number,Date,Due Date,Open Balance\r\n${o.customer ?? "Acme Foods"},${number},9/15/2026,10/15/2026,${o.balance ?? "75.00"}\r\n`,
             ),
             fileName: "acme-open-items.csv",
           },
@@ -300,22 +305,96 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       process.env.LEGACY_IMPORT_ENABLED = env;
     });
 
-    it("a later history file under the same source carries invoice 1001: still 1 staged row for 1001", async () => {
-      const T = await h.tenant("oi-same");
-      await openItems(T, "QUICKBOOKS");
-      const batchId = await history(T);
-      expect(
-        await h.count(
-          `SELECT count(*)::int AS n FROM "LegacySalesDocument" WHERE "tenantId" = $1 AND "sourceNumber" = '1001'`,
-          T,
+    /** The staged rows of one number, each with its line count and the contribution columns PR-8 added. */
+    const rowsOf = async (T: string, number = "1001") =>
+      (
+        await h.prisma.legacySalesDocument.findMany({
+          where: { tenantId: T, sourceNumber: number },
+          include: { _count: { select: { lines: true } } },
+        })
+      ).map((r) => ({
+        lines: r._count.lines,
+        sourceBalance: r.sourceBalance === null ? null : r.sourceBalance.toString(),
+        linesTotal: r.linesTotal.toString(),
+        batchId: r.batchId,
+        openingBatchId: r.openingBatchId,
+      }));
+
+    it("PR-9 history then open items is one row with lines and the open balance", async () => {
+      const T = await h.tenant("pr9-ho");
+      const hist = await history(T);
+      const view = await openItems(T, "QUICKBOOKS", "1001", { balance: "10.00" });
+      expect(await rowsOf(T)).toEqual([
+        {
+          lines: 1,
+          sourceBalance: "10",
+          linesTotal: "75",
+          batchId: hist,
+          openingBatchId: view.batchId,
+        },
+      ]);
+      expect(view.errors).toBe(0);
+    });
+
+    it("PR-9 open items then history attaches the lines", async () => {
+      const T = await h.tenant("pr9-oh");
+      const view = await openItems(T, "QUICKBOOKS");
+      const hist = await history(T);
+      expect(await rowsOf(T)).toEqual([
+        {
+          lines: 1,
+          sourceBalance: "75",
+          linesTotal: "75",
+          batchId: view.batchId,
+          openingBatchId: view.batchId,
+        },
+      ]);
+      expect(await issueCodes(hist)).toEqual([]);
+      // a re-export of the same history file changes nothing
+      const again = await history(T);
+      expect((await rowsOf(T))[0]!.lines).toBe(1);
+      expect((await issueCodes(again)).map((i) => i[0])).not.toContain("ERROR");
+    });
+
+    it("PR-9 same number, another customer never merges", async () => {
+      const T = await h.tenant("pr9-cust");
+      const hist = await history(T);
+      const view = await openItems(T, "QUICKBOOKS", "1001", { customer: "Acme Bakery" });
+      expect(await rowsOf(T)).toEqual([
+        { lines: 1, sourceBalance: null, linesTotal: "75", batchId: hist, openingBatchId: null },
+      ]);
+      const issues = await issueCodes(view.batchId);
+      expect(issues).toHaveLength(1);
+      expect(issues[0]![0]).toBe("ERROR");
+      expect(issues[0]![2]).toContain("Acme Foods");
+      expect(issues[0]![2]).toContain("Acme Bakery");
+    });
+
+    it("PR-9 removing one batch keeps the other's contribution", async () => {
+      const T = await h.tenant("pr9-rm");
+      const hist = await history(T);
+      await h.as(T, () =>
+        h.svc.tenantTransaction((tx: any) =>
+          tx.legacyImportBatch.update({ where: { id: hist }, data: { status: "STAGED" } }),
         ),
-      ).toBe(1);
-      expect(await issueCodes(batchId)).toEqual([
-        [
-          "ERROR",
-          "OPENING_ITEM_MATCH",
-          expect.stringContaining("already brought in as an open item"),
-        ],
+      );
+      const view = await openItems(T, "QUICKBOOKS", "1001", { balance: "10.00" });
+      // the opening batch goes: the history row and its lines stay, the balance leaves with it
+      await h.as(T, () => batches.remove(view.batchId));
+      expect(await rowsOf(T)).toEqual([
+        { lines: 1, sourceBalance: null, linesTotal: "75", batchId: hist, openingBatchId: null },
+      ]);
+      // staged again, then the history batch goes: the open balance stays as the opening batch's own row
+      const again = await openItems(T, "QUICKBOOKS", "1001", { balance: "10.00" });
+      await h.as(T, () => batches.remove(hist));
+      expect(await rowsOf(T)).toEqual([
+        {
+          lines: 0,
+          sourceBalance: "10",
+          linesTotal: "0",
+          batchId: again.batchId,
+          openingBatchId: again.batchId,
+        },
       ]);
     });
 

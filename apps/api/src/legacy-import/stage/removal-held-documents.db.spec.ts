@@ -66,12 +66,12 @@ describeDb(
       );
       return batchId;
     }
-    const upload = (T: string, source?: "CSV") =>
+    const upload = (T: string, source?: "CSV", customer = "Acme Foods") =>
       h.as(T, () =>
         opening.upload(
           "acme-user",
           { cutoverDate: "2026-11-30", source },
-          { bytes: csv([OPEN_1001]), fileName: "acme-open-items.csv" },
+          { bytes: csv([[customer, ...OPEN_1001.slice(1)]]), fileName: "acme-open-items.csv" },
         ),
       );
     const issueCodes = async (batchId: string) =>
@@ -88,19 +88,22 @@ describeDb(
       });
     }
 
-    it("F1a: history holds 1001, an opening upload skipped it (OPEN_ITEM_KEY_TAKEN): removing history is refused, 1001 stays", async () => {
+    // PR-9: the same customer merges into one row (stage-cross-batch.db.spec.ts); a different customer is skipped.
+    it("F1a: history holds 1001, an opening upload of another customer skipped it (OPEN_ITEM_KEY_TAKEN): removing history is refused, 1001 stays", async () => {
       const T = await h.tenant("a");
       const H = await history(T, row("1001"));
-      const O = (await upload(T)).batchId;
+      const O = (await upload(T, undefined, "Acme Bakery")).batchId;
       expect(await issueCodes(O)).toContain("OPEN_ITEM_KEY_TAKEN");
       await removeIsRefused(T, H, O);
       expect(await rowsOf(T, "untyped+:1001")).toBe(1);
     });
 
-    it("F1b: the opening batch holds 1001, history skipped it (OPENING_ITEM_MATCH, same source): removing the opening batch is refused", async () => {
+    it("F1b: the opening batch holds 1001, history of another customer skipped it (OPENING_ITEM_MATCH, same source): removing the opening batch is refused", async () => {
       const T = await h.tenant("b");
       const O = (await upload(T)).batchId;
-      const H = await history(T, row("1001"));
+      const H = await history(T, [
+        acmeRow("1001", "Acme Bakery", "1/5/2025", "Widget", "2", "5.00", "10.00"),
+      ]);
       expect(await issueCodes(H)).toContain("OPENING_ITEM_MATCH");
       await removeIsRefused(T, O, H);
       expect(await rowsOf(T, "untyped+:1001")).toBe(1);

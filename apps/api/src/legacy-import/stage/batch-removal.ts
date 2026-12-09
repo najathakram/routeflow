@@ -6,6 +6,7 @@ import {
 import { advisoryXactLock } from "../../common/db-locks";
 import { DEAD_BATCH_STATUSES } from "./stage-constants";
 import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
+import { deleteOwnedRows } from "./document-upsert";
 
 /**
  * W-1437 PR-6 (decision 2026-12-02-quickbooks-finish): when a batch may be removed. The ONE place for both rules, read
@@ -164,7 +165,7 @@ export async function deleteStagedRowsGuarded(
 ): Promise<boolean> {
   await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
   if (await documentKeptForOthers(tx, tenantId, batchId)) return false;
-  await tx.legacySalesDocument.deleteMany({ where: { batchId } });
+  await deleteOwnedRows(tx, tenantId, { batchId });
   await tx.legacyImportIssue.deleteMany({ where: { batchId } });
   return true;
 }

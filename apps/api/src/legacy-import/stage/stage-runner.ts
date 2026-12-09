@@ -14,6 +14,8 @@ import {
   type StageFileOutcome,
   type StageIssueInput,
 } from "./stage-types";
+import { LEGACY_SOURCE } from "./stage-constants";
+import { deleteOwnedRows } from "./document-upsert";
 import { StageWriter } from "./stage-writer";
 
 const refused = () =>
@@ -99,12 +101,12 @@ export class StageRunner {
         );
         return totals;
       }
-      await this.finish(batch.id, "FAILED", { ...totals, error: "UNEXPECTED" });
+      await this.finish(tenantId, batch.id, "FAILED", { ...totals, error: "UNEXPECTED" });
       this.logger.error(`legacy-import batch ${batch.id} failed: ${(e as Error).message}`);
       throw e;
     }
     const status = files.length > 0 && totals.failedFiles === files.length ? "FAILED" : "STAGED";
-    await this.finish(batch.id, status, totals);
+    await this.finish(tenantId, batch.id, status, totals);
     return totals;
   }
 
@@ -131,6 +133,8 @@ export class StageRunner {
         cutoverDate,
         documents: [],
         issues: [issue],
+        source: LEGACY_SOURCE,
+        linksKnown: false,
         heartbeat: true,
       });
       await this.setFile(file.id, { parseStatus: "FAILED" });
@@ -176,6 +180,8 @@ export class StageRunner {
       cutoverDate,
       documents: read.documents,
       issues,
+      source: LEGACY_SOURCE,
+      linksKnown: read.linksKnown,
       heartbeat: true,
     });
     if (outcome.failed) {
@@ -213,14 +219,19 @@ export class StageRunner {
    * write flipped the batch, so a dead batch never keeps a source key that a retry's writer would then read as "already
    * staged". Issues and files stay, so staff can read why it failed and a retry can upload the file again.
    */
-  private finish(id: string, status: "STAGED" | "FAILED", counts: object): Promise<unknown> {
+  private finish(
+    tenantId: string,
+    id: string,
+    status: "STAGED" | "FAILED",
+    counts: object,
+  ): Promise<unknown> {
     return this.prisma.tenantTransaction(async (tx: any) => {
       const flipped = await tx.legacyImportBatch.updateMany({
         where: { id, status: "PARSING" },
         data: { status, counts, progress: status === "STAGED" ? 100 : 0, jobTokenHash: null },
       });
       if (status === "FAILED" && flipped.count === 1) {
-        await tx.legacySalesDocument.deleteMany({ where: { batchId: id } });
+        await deleteOwnedRows(tx, tenantId, { batchId: id });
       }
       return flipped;
     });
