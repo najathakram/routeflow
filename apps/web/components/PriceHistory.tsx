@@ -546,6 +546,7 @@ function Panel({
   onUsePrice,
   excludeOrderId,
   excludeInvoiceId,
+  leaving,
 }: {
   customerId: string;
   customerName?: string | null;
@@ -558,6 +559,8 @@ function Panel({
   onUsePrice: (price: number) => void;
   excludeOrderId?: string | null;
   excludeInvoiceId?: string | null;
+  /** W-1870 PR-10: fading out before it unmounts. */
+  leaving?: boolean;
 }) {
   const [compare, setCompare] = React.useState(false);
   // SA-1067 P4: AnchoredPopover focuses its own shell once placed, so Down and Enter arrive there, not on the panel body.
@@ -598,6 +601,7 @@ function Panel({
       anchor={anchor}
       onClose={(r) => onClose(r ?? "escape")}
       label="Price history"
+      leaving={leaving}
       width={520}
       onKeyDown={(e) => keyRef.current?.(e)}
     >
@@ -699,6 +703,7 @@ export function PriceHistoryButton({
 }) {
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = React.useState(false);
+  const [leaving, setLeaving] = React.useState(false);
   const ready = !!customerId && !!productId;
   const slot = useAutoFetchSlot(customerId, productId);
   usePrefetchPriceHistory(customerId, productId, 25, slot, excludeOrderId, excludeInvoiceId);
@@ -731,7 +736,16 @@ export function PriceHistoryButton({
 
   const close = React.useCallback(
     (reason: CloseReason) => {
-      setOpen(false);
+      if (leaving) return;
+      // The house exit: accelerate, 150 ms; with reduced motion (or no matchMedia) it unmounts at once.
+      const calm = window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches === true;
+      if (calm) {
+        setLeaving(true);
+        setTimeout(() => {
+          setOpen(false);
+          setLeaving(false);
+        }, 150);
+      } else setOpen(false);
       // An outside click leaves focus wherever the user put it (APG): never refocus the trigger.
       if (reason === "outside") return;
       // Deferred a tick: "Use this price" has just changed the line's price, and the price input keeps
@@ -748,7 +762,7 @@ export function PriceHistoryButton({
         (input ?? anchor)?.focus();
       }, 0);
     },
-    [anchor, focusSelector, scopeSelector],
+    [anchor, focusSelector, scopeSelector, leaving],
   );
 
   return (
@@ -795,6 +809,7 @@ export function PriceHistoryButton({
           packHint={packHint}
           anchor={anchor}
           onClose={close}
+          leaving={leaving}
           onUsePrice={onUsePrice}
           excludeOrderId={excludeOrderId}
           excludeInvoiceId={excludeInvoiceId}
