@@ -627,3 +627,64 @@ describe("edit mode: focus, announcements, hint and toasts (Beta 2)", () => {
     expect(screen.queryByText("Low stock hidden")).toBeNull();
   });
 });
+
+describe("edit mode: second Beta 2 round", () => {
+  const live = () => document.querySelector("[id^='DndLiveRegion']")?.textContent ?? "";
+  const press = async (el: HTMLElement, code: string) =>
+    act(async () => {
+      fireEvent.keyDown(el, { code, key: code === "Space" ? " " : code });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+  it("a move back to the starting slot still says 'Moved to position'", async () => {
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    const handle = await screen.findByRole("button", { name: /^Reorder Order pipeline/ });
+    jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const i = Number(this.closest("[data-card-index]")?.getAttribute("data-card-index") ?? 0);
+      const top = i * 100;
+      return {
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        right: 300,
+        bottom: top + 90,
+        width: 300,
+        height: 90,
+        toJSON() {},
+      } as DOMRect;
+    });
+    handle.focus();
+    await press(handle, "Space");
+    expect(live()).toMatch(/Picked up/);
+    await press(handle, "ArrowDown");
+    expect(live()).toMatch(/Moved to position 3 of/);
+    await press(handle, "ArrowUp");
+    expect(live()).toMatch(/Moved to position 2 of/);
+  });
+
+  it("after Keep mine, focus is on Done while the save runs", async () => {
+    mockPut.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "LAYOUT_VERSION_CONFLICT" } },
+    });
+    mockPut.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Done" })),
+    );
+  });
+
+  it("the Edit button sits above the widgets at every width, not last", async () => {
+    renderWithProviders(<DashboardPage />);
+    const edit = await screen.findByRole("button", { name: "Edit dashboard" });
+    expect(edit.parentElement?.className).not.toMatch(/order-last/);
+  });
+});
