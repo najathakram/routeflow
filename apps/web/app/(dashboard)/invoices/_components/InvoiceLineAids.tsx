@@ -241,15 +241,17 @@ export function InvoiceLineCost({
 }) {
   const [shown, setShown] = React.useState(false);
   const wrapRef = React.useRef<HTMLDivElement>(null);
-  // W-1870 PR-10 (F12): when the red cue first appears it scrolls itself clear of the sticky bar (once per appearance).
+  // W-1870 PR-10 (F12): when the red cue first appears BECAUSE the product or price changed (a pick, an edit), it scrolls
+  // itself clear of the sticky bar, once. A load, a restored draft or arriving cost data (also the Edit page) never moves
+  // the page: there the product and price are unchanged since the first render.
   const cueUp = React.useRef(false);
+  const lastLine = React.useRef<string | null>(null);
   React.useEffect(() => {
     const cue = wrapRef.current?.querySelector("[data-floor-cue]");
-    // Only the person's own edit scrolls: focus sits in this line's Rate cell. A load, a restored draft or arriving
-    // cost data (also the Edit page) never moves the page.
-    const scope = wrapRef.current?.closest("[data-rate-cell]") ?? wrapRef.current?.closest("li");
-    const mine = !!scope?.contains(document.activeElement);
-    if (cue && !cueUp.current && mine) wrapRef.current?.scrollIntoView?.({ block: "nearest" });
+    const line = `${item.productId ?? ""}|${item.unitPrice}`;
+    const changed = lastLine.current !== null && lastLine.current !== line;
+    lastLine.current = line;
+    if (cue && !cueUp.current && changed) wrapRef.current?.scrollIntoView?.({ block: "nearest" });
     cueUp.current = !!cue;
   });
   if (!item.productId) return null;

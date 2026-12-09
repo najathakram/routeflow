@@ -176,6 +176,21 @@ describe("W-1870 PR-9: the aid stack on New sale", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("F12: picking a below-floor product scrolls the red cue clear of the bar, once", async () => {
+    mockSearchProducts = [{ ...COLA, averageCost: "1.50" }];
+    const hosts: Element[] = [];
+    window.HTMLElement.prototype.scrollIntoView = function (this: Element) {
+      hosts.push(this);
+    };
+    const user = await openSale();
+    expect(hosts).toHaveLength(0); // nothing scrolls on load
+    await pickCola(user);
+    await screen.findByRole("button", { name: /^Set to floor/ });
+    await waitFor(() =>
+      expect(hosts.filter((h) => h.querySelector("[data-floor-cue]"))).toHaveLength(1),
+    );
+  });
+
   it('there is no per-line cost eye on New sale; "Show cost" reveals cost and margin on every line', async () => {
     mockSearchProducts = [{ ...COLA, averageCost: "1.50" }];
     const user = await openSale();

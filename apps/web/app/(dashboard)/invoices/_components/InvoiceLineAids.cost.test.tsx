@@ -37,35 +37,30 @@ describe("InvoiceLineCost costShown", () => {
     expect(container.firstElementChild!.className).toContain("scroll-mb-[var(--invoice-bar-h");
   });
 
-  it("PR-10 F12: below-floor lines on load or when data arrives never scroll (New sale draft restore, Edit)", () => {
-    const spy = jest.fn();
-    Element.prototype.scrollIntoView = spy;
-    const { rerender } = render(
-      <div data-rate-cell>
-        <input aria-label="Unit price" />
-        <InvoiceLineCost {...props} item={{ ...item, unitPrice: 1 }} costShown />
-      </div>,
-    );
-    rerender(
-      <div data-rate-cell>
-        <input aria-label="Unit price" />
-        <InvoiceLineCost {...props} item={{ ...item, unitPrice: 1, avgCost: 1.6 }} costShown />
-      </div>,
-    );
-    expect(spy).not.toHaveBeenCalled();
-  });
+  it.each([
+    ["New sale (costShown)", { costShown: true }],
+    ["Edit (onDemand)", { onDemand: true }],
+  ])(
+    "PR-10 F12: %s: below-floor lines on load, or cost data arriving later, never scroll",
+    (_n, mode) => {
+      const spy = jest.fn();
+      Element.prototype.scrollIntoView = spy;
+      const ui = (avgCost: number) => (
+        <InvoiceLineCost {...props} item={{ ...item, unitPrice: 1, avgCost }} {...mode} />
+      );
+      const { rerender } = render(ui(1.5));
+      rerender(ui(1.6));
+      expect(spy).not.toHaveBeenCalled();
+    },
+  );
 
-  it("PR-10 F12: the cue scrolls once when the person's own edit in that line's Rate cell makes it appear", () => {
+  it("PR-10 F12: a price edit that makes the cue appear scrolls once, and only once", () => {
     const spy = jest.fn();
     Element.prototype.scrollIntoView = spy;
     const ui = (unitPrice: number) => (
-      <div data-rate-cell>
-        <input aria-label="Unit price" />
-        <InvoiceLineCost {...props} item={{ ...item, unitPrice }} costShown />
-      </div>
+      <InvoiceLineCost {...props} item={{ ...item, unitPrice }} costShown />
     );
-    const { rerender, getByLabelText } = render(ui(30));
-    getByLabelText("Unit price").focus();
+    const { rerender } = render(ui(30));
     rerender(ui(1));
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({ block: "nearest" });
