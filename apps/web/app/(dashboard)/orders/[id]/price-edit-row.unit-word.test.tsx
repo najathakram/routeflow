@@ -12,6 +12,7 @@ function Row({ unitWord }: { unitWord: string }) {
       unitPrice={price}
       unitWord={unitWord}
       onPriceChange={setPrice}
+      onAmountOffRefused={() => {}}
       onReasonChange={() => {}}
     />
   );

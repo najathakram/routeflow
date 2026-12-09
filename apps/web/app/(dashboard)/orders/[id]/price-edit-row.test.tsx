@@ -37,6 +37,7 @@ function Harness({
       unitPrice={price}
       originalUnitPrice={10}
       onPriceChange={setPrice}
+      onAmountOffRefused={() => {}}
       onReasonChange={() => {}}
       isSpecial={isSpecial}
       history={withHistory ? history : undefined}

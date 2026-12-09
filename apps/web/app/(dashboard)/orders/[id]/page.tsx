@@ -169,6 +169,7 @@ import {
   editLineSubtotal,
   CommissionEditModal,
   EditableLineItems,
+  refusedAmountOffTitle,
 } from "./_components/order-line-edit";
 import { REOPEN_CONFIRM_TEXT, statusAfterReopen } from "./order-reopen";
 
@@ -599,11 +600,11 @@ export default function OrderDetailPage() {
   /** SA-388: refuse visibly, sending nothing, a save editing a LOCKED line (both save paths). */
   function refuseLockedUnitLineEdit(): boolean {
     const locked = findLockedUnitLineEdit(editItems, order!.lineItems);
-    if (!locked) return false;
-    toast({
-      title: lockedUnitLineRefusal(locked.productName || "This line", locked.lockedDisplay),
-      variant: "error",
-    });
+    const title = locked
+      ? lockedUnitLineRefusal(locked.productName || "This line", locked.lockedDisplay)
+      : refusedAmountOffTitle(editItems); // W-1764: a refused amount off blocks Save and Publish too
+    if (!title) return false;
+    toast({ title, variant: "error" });
     return true;
   }
 

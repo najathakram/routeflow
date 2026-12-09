@@ -4,6 +4,7 @@ import {
   decideStaffOverride,
   formatReceiptMoney,
   isSpecialTier,
+  resolveAmountOff,
   roundMoney,
 } from "@routeflow/pricing";
 
@@ -110,10 +111,9 @@ export function resolveCounterPriceEdit(
     if (roundMoney(n) !== n) return { ok: false, refused: "PERCENT_PRECISION" };
     wanted = roundMoney(line.tierPrice * (1 - n / 100));
   } else {
-    if (n < 0) return { ok: false, refused: "NEGATIVE" };
-    if (n > line.tierPrice)
-      return { ok: false, refused: "AMOUNT_OVER_PRICE", max: roundMoney(line.tierPrice) };
-    wanted = roundMoney(line.tierPrice - n);
+    const off = resolveAmountOff(n, line.tierPrice); // W-1764: the one amount-off rule
+    if (!off.ok) return off;
+    wanted = off.unitPrice;
   }
   // SA-1067 M3: the server's unitPrice limit, checked on the price Apply would write, in every mode.
   if (wanted > MAX_UNIT_PRICE) return { ok: false, refused: "OVER_LIMIT", max: MAX_UNIT_PRICE };

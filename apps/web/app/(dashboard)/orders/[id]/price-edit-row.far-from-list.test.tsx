@@ -14,6 +14,7 @@ const row = (unitPrice: number, basePrice = 6.99) =>
       unitPrice={unitPrice}
       originalUnitPrice={basePrice}
       onPriceChange={jest.fn()}
+      onAmountOffRefused={() => {}}
       onReasonChange={jest.fn()}
     />,
   );
