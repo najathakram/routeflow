@@ -84,7 +84,10 @@ describeDb("W-1884: the credit memo bounded by the uncredited overpayment: real 
   }, 120_000);
 
   /** A tenant with one customer and one PAID invoice of 100.00 with 100.00 cash on it. */
-  async function seed(label: string) {
+  async function seed(
+    label: string,
+    o: { cash?: number; extra?: Array<{ amount: number; method: string }> } = {},
+  ) {
     seq += 1;
     const slug = assertTestTenant(
       `qa-w1884-${RUN}-${seq}-${label}`,
@@ -111,9 +114,16 @@ describeDb("W-1884: the credit memo bounded by the uncredited overpayment: real 
         total: 100,
       },
     });
-    await prisma.invoicePayment.create({
-      data: { invoiceId: invoice.id, amount: 100, method: "CASH", status: "PAID", tenantId },
-    });
+    for (const p of [{ amount: o.cash ?? 100, method: "CASH" }, ...(o.extra ?? [])])
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: invoice.id,
+          amount: p.amount,
+          method: p.method as any,
+          status: "PAID",
+          tenantId,
+        },
+      });
     const as = (fn: () => Promise<any>): Promise<any> =>
       tenantCtx.run(tenantId, fn) as Promise<any>;
     const notes = () => prisma.creditNote.findMany({ where: { tenantId } });
@@ -173,6 +183,18 @@ describeDb("W-1884: the credit memo bounded by the uncredited overpayment: real 
     reserveNext.mockClear();
     await refusal(s.make(30, 70));
     expect(reserveNext).not.toHaveBeenCalled();
+  });
+
+  it("an applied credit-note payment row is not cash: cash 60 + CN 40, total 80 leaves nothing", async () => {
+    const s = await seed("cn-row", { cash: 60, extra: [{ amount: 40, method: "CREDIT_NOTE" }] });
+    const r = await refusal(s.make(20, 80));
+    expect(r?.status).toBe(400);
+    expect(r?.body).toMatchObject({
+      code: "CREDIT_NOTE_OVER_HEADROOM",
+      excessBound: true,
+      remaining: 0,
+    });
+    expect(await s.notes()).toHaveLength(0);
   });
 
   it("the field without an invoiceId is a 400", async () => {
