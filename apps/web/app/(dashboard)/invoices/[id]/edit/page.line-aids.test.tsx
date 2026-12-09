@@ -118,6 +118,14 @@ const SUMMARY = {
     unitLabel: "Case",
     unitsPerBox: 12,
   },
+  // PR-9: the saved line's own past sale, so its one price chip exists
+  "p-saved": {
+    last3: [
+      { date: "2026-09-20", unitPrice: 4, unitLabel: "Each", unitsPerBox: null, salePack: 1 },
+    ],
+    low: 4,
+    high: 4,
+  },
 };
 
 function respond(url: string, cfg?: { params?: Record<string, unknown> }) {
@@ -244,7 +252,11 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
     await addLine();
     await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("11.00"));
     expect(screen.getAllByTestId("price-source")).toHaveLength(1);
-    expect(screen.getByTestId("price-source")).toHaveTextContent("Last price · Sep 26 · per case");
+    // PR-9: the chip says where the price came from; the source note keeps only the undo link
+    expect(
+      screen.getByRole("button", { name: /^Price history: Last price, Sep 26/ }),
+    ).toHaveTextContent("Last price · Sep 26");
+    expect(screen.getByTestId("price-source")).toHaveTextContent(/^Back to \$/);
     // the saved line is untouched: still its stored price, no source line on it
     expect(unitPriceInputs()[0]!.value).toBe("5.00");
   });

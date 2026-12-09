@@ -161,9 +161,11 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
     const user = await openSale();
     await pickCola(user);
     await waitFor(() => expect(rate()).toContain("17"));
+    // PR-9: the chip says it ("Last price · Sep 26"); the one undo link stays; no struck tier price
+    const chip = screen.getByRole("button", { name: /^Price history: Last price, Sep 26/ });
+    expect(chip).toHaveTextContent("Last price · Sep 26");
     const src = screen.getByTestId("price-source");
-    expect(src.textContent).toMatch(/Last price · Sep 26 · per case/);
-    expect(within(src).getByText("$20.00", { selector: "s" })).toBeVisible();
+    expect(src.querySelector("s")).toBeNull();
     expect(within(src).getByRole("button", { name: "Back to $20.00" })).toBeVisible();
   });
 
@@ -298,16 +300,17 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
     expect(screen.queryByTestId("price-source")).not.toBeInTheDocument();
   });
 
-  it("N7: cost is behind the eye; the below-floor warning still shows", async () => {
+  it("N7: cost is behind the Show cost toggle; the below-floor warning still shows", async () => {
     mockSearchProducts = [{ ...COLA, averageCost: "1.50" }]; // $18 a case, floor 30%: a $17 start is below cost
     const user = await openSale();
     await pickCola(user);
     await waitFor(() => expect(rate()).toContain("17"));
     expect(screen.queryByText(/^cost \$/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Set to floor/ })).toBeVisible();
-    await user.click(screen.getByTestId("cost-eye"));
+    expect(screen.queryByTestId("cost-eye")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show cost" }));
     expect(screen.getByText(/^cost \$18\.00/)).toBeVisible();
-    await user.click(screen.getByTestId("cost-eye-off"));
+    await user.click(screen.getByRole("button", { name: "Hide cost" }));
     expect(screen.queryByText(/^cost \$/)).not.toBeInTheDocument();
   });
 

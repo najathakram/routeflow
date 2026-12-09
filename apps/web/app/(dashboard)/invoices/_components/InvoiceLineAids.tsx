@@ -1,11 +1,16 @@
 "use client";
 
 import * as React from "react";
+import { History } from "lucide-react";
 import { formatDayLabel, useIsoDayLabel } from "@/lib/day-label";
 import { MarginHint } from "@/components/MarginHint";
 import { PriceHistoryButton, lineHistoryHints, usableChipRows } from "@/components/PriceHistory";
 import { isAboveListLine } from "@routeflow/pricing";
-import { usePriceSummary, type PriceSummaryResponse } from "@/lib/api/price-history";
+import {
+  useAutoFetchSlot,
+  usePriceSummary,
+  type PriceSummaryResponse,
+} from "@/lib/api/price-history";
 
 /**
  * I-214 RF-INV-01 / W-1870: the shared price aids of an invoice line (new today, the edit page next), under Rate. A pure view over the
@@ -96,6 +101,9 @@ export function InvoiceLineAids({
   // The Avg. cost line stands wherever the 2xl column would show its figure: with no customer yet, no product, or a
   // locked line the history aids are gone but the figure stays (it is not a history aid).
   const fmtDate = useIsoDayLabel();
+  // The line's fetch slot is held for as long as the aids are live, so the chip going away (no past sales) never frees
+  // its slot for a later line: the mount-time budget stays what it was (AUTO_FETCH_BUDGET).
+  useAutoFetchSlot(locked ? null : customer?.id, item.productId);
   const avgLine = avgCost ? (
     <span
       data-testid="avg-cost-line"
@@ -111,10 +119,9 @@ export function InvoiceLineAids({
   // or on the previous query's placeholder.
   const settled = summary.isSuccess && !summary.isPlaceholderData;
   const failed = !!summary.isError && !summary.isSuccess;
-  const loading = !settled && !failed;
   const newest = usableChipRows(entry, hints.unitHint, hints.packHint, fmtDate)[0];
   const day = started ? formatLastDay(started.lastDay) : null;
-  const none = settled && !newest;
+  const none = settled && !newest && !started;
   // W-1870 PR-9 (owner Q1): ONE chip in the price slot. Its states are its own text, never an extra line; using Last is
   // chip -> Use in the popover (2 taps). The chip's name contains its visible text (WCAG 2.5.3).
   const when = newest ? fmtDate(newest.date) : null;
@@ -122,12 +129,12 @@ export function InvoiceLineAids({
     ? `Last price${day ? ` · ${day}` : ""}`
     : newest
       ? `Last ${fmtMoney(newest.unitPrice)}${when ? ` · ${when}` : ""}`
-      : "Checking prices…";
+      : "Last price";
   const chipName = started
     ? `Price history: Last price${day ? `, ${day}` : ""}`
     : newest
       ? `Price history: Last ${fmtMoney(newest.unitPrice)}${when ? `, ${when}` : ""}`
-      : "Price history: Checking prices";
+      : "Price history";
   return (
     <>
       {started && (
@@ -151,6 +158,17 @@ export function InvoiceLineAids({
         </button>
       ) : none ? (
         <span className="block text-[11px] text-navy/70">No past sales</span>
+      ) : !newest && !started ? (
+        // Still checking: a label only. It mounts no history button, so it fetches nothing and holds no slot
+        <button
+          type="button"
+          disabled
+          aria-label="Price history: Checking prices"
+          className={`${AID_TARGET} inline-flex h-auto w-auto items-center justify-start gap-1 rounded px-1 text-sm font-medium text-navy/70 disabled:cursor-not-allowed disabled:opacity-40`}
+        >
+          <History className="h-3.5 w-3.5" aria-hidden />
+          Checking prices…
+        </button>
       ) : (
         <PriceHistoryButton
           customerId={customer.id}
@@ -163,7 +181,6 @@ export function InvoiceLineAids({
           label={chipText}
           ariaLabel={chipName}
           labelClassName="text-sm font-medium text-navy/70"
-          disabled={loading}
           className={`${AID_TARGET} h-auto w-auto justify-start text-sm`}
           excludeInvoiceId={excludeInvoiceId}
           scopeSelector={scopeSelector}

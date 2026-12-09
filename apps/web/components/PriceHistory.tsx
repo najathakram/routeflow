@@ -668,7 +668,6 @@ export function PriceHistoryButton({
   label,
   ariaLabel,
   labelClassName,
-  disabled,
 }: {
   customerId?: string | null;
   customerName?: string | null;
@@ -680,8 +679,6 @@ export function PriceHistoryButton({
   ariaLabel?: string;
   /** W-1870 PR-9: the label's own classes (default: the 11px quiet label). */
   labelClassName?: string;
-  /** W-1870 PR-9: a chip that is only saying "Checking prices…". */
-  disabled?: boolean;
   /** The unit being entered (case / piece / ...), so history and "Use" never cross units. */
   unitHint?: string | null;
   /** The line's pack size (units per box), so a price from a different pack is never offered. */
@@ -756,7 +753,7 @@ export function PriceHistoryButton({
       <button
         ref={setAnchor}
         type="button"
-        disabled={!ready || disabled}
+        disabled={!ready}
         aria-label={ariaLabel ?? "Price history"}
         aria-haspopup="dialog"
         aria-keyshortcuts="Alt+H"

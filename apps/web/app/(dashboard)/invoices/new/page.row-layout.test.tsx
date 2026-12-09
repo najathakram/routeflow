@@ -26,7 +26,24 @@ jest.mock("@/lib/api-client", () => ({
           ? { id: "prod-1", name: "Gum", pricePerUnit: "5" }
           : url === "/settings"
             ? { taxRate: 0 }
-            : {},
+            : /\/price-summary$/.test(url)
+              ? // PR-9: the price chip only exists once a past sale is known
+                {
+                  "prod-1": {
+                    last3: [
+                      {
+                        date: "2026-09-26T12:00:00.000Z",
+                        unitPrice: 4.5,
+                        unitLabel: "Each",
+                        unitsPerBox: null,
+                        salePack: 1,
+                      },
+                    ],
+                    low: 4.5,
+                    high: 4.5,
+                  },
+                }
+              : {},
       }),
     ),
     post: jest.fn().mockResolvedValue({ data: {} }),
@@ -201,7 +218,7 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
 
   it("a sale line keeps Rate beside Qty (col-span-2) and puts the aids on a col-span-4 row below it", async () => {
     await lineAfterScan(/new sale/i);
-    const history = screen.getByRole("button", { name: /price history/i });
+    const history = await screen.findByRole("button", { name: /^price history: last/i });
     const aidsRow = history.parentElement!;
     const cell = aidsRow.parentElement!;
     const input = screen.getByLabelText("Unit price");
@@ -223,6 +240,7 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
 
   it("Alt+H from the Rate input still opens the history (the scope is the whole Rate cell)", async () => {
     await lineAfterScan(/new sale/i);
+    await screen.findByRole("button", { name: /^price history: last/i });
     fireEvent.keyDown(screen.getByLabelText("Unit price"), {
       key: "h",
       code: "KeyH",
