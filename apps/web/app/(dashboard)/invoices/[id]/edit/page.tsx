@@ -14,6 +14,8 @@ import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
+import type { MemoHold } from "./_components/CreditMemoForDifference";
+import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { useStartCarry } from "./_components/useStartCarry";
 import {
   EditPriceAids,
@@ -462,6 +464,8 @@ export default function EditInvoicePage() {
   const queryClient = useQueryClient();
   // H4: the updatedAt the form was SEEDED from (a background refetch never moves it) and the 409 notice.
   const openedUpdatedAt = React.useRef<string | undefined>(undefined);
+  // W-1722: the credit memo prompt's key and "made" state outlive the review step (Back unmounts it).
+  const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
   const updateInvoice = useUpdateInvoice();
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
@@ -597,7 +601,6 @@ export default function EditInvoicePage() {
   React.useEffect(() => {
     if (invoice && !initialized) {
       openedUpdatedAt.current = invoice.updatedAt;
-      setTitle(invoice.invoiceNumber);
       setIssueDate(
         invoice.issueDate ? invoice.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
       );
@@ -987,6 +990,21 @@ export default function EditInvoicePage() {
     setInitialized(false);
   }
 
+  // W-1870 PR-8 (OB-13): the form below renders its own h1, so the top bar's sr-only one steps aside there; every
+  // other state (loading, refusals) has no h1 of its own and keeps the top bar's.
+  const formHasH1 =
+    !isLoading &&
+    !isError &&
+    !!invoice &&
+    !pendingMirrorOrderId &&
+    (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
+    !hasUnitLine(invoice.items) &&
+    !review;
+  const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
+  React.useEffect(() => {
+    setTitle(invoiceNumber, { pageHasH1: formHasH1 });
+  }, [invoiceNumber, formHasH1, setTitle]);
+
   // ── Guards ────────────────────────────────────────────────────────────────────
 
   if (isLoading) {
@@ -1028,12 +1046,10 @@ export default function EditInvoicePage() {
 
   if (invoice.status !== "DRAFT" && !(invoice.issuedEditOn && invoice.editAction === "EDIT")) {
     return (
-      <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Only draft invoices can be edited.</p>
-        <Button variant="secondary" href={`/invoices/${id}`}>
-          Back to invoice
-        </Button>
-      </div>
+      <InvoiceNotEditable
+        invoiceId={id}
+        reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
+      />
     );
   }
 
@@ -1065,10 +1081,36 @@ export default function EditInvoicePage() {
         saving={updateInvoice.isPending}
         consent={consent}
         stale={stale}
+        creditMemo={
+          invoice.customer
+            ? {
+                customer: { id: invoice.customer.id, businessName: invoice.customer.businessName },
+                invoice: {
+                  id: invoice.id,
+                  invoiceNumber: invoice.invoiceNumber,
+                  orderId: invoice.orderId ?? null,
+                  status: invoice.status,
+                },
+                invoiceUpdatedAt: openedUpdatedAt.current,
+                hold: memoHold.current,
+                nonCashPaid: roundMoney(
+                  Number(invoice.creditApplied ?? 0) + Number(invoice.advanceApplied ?? 0),
+                ),
+              }
+            : undefined
+        }
         onReload={() => {
           setReview(null);
           setConsent(null);
           void reloadStale();
+        }}
+        onRerunPreview={() => {
+          // W-1884: the server said less is left to credit than the review showed; ask the same preview again on the same body.
+          const dto = review.dto;
+          previewEdit.mutate(dto, {
+            onSuccess: (p) => setReview({ dto, preview: p }),
+            onError: (err: any) => issuedError(err),
+          });
         }}
         onSave={(reason, shippedLines) =>
           saveDto({

@@ -3,7 +3,8 @@ import { AlertTriangle, CheckCircle2, Clock } from "lucide-react";
 import { Badge, Button, cn } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
 import type { DashboardWidgetCtx } from "./ctx";
-import { POLL } from "./use-dashboard-queries";
+import { PanelLoadError } from "./shared";
+import { POLL, URGENT_ORDERS_PARAMS } from "./use-dashboard-queries";
 
 /** Loading placeholders reserve the loaded (empty-state) height of each list region (PKG-8). */
 const URGENT_MIN_H = "min-h-[86px]";
@@ -19,9 +20,17 @@ function timeAgo(dateStr: string): string {
 
 /** Urgent orders alert panel (operator only): the five newest urgent orders, or "All clear". */
 export function UrgentOrdersSlot({ ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
-  const { data, isLoading } = useOrders({ urgent: true, limit: 5 }, { ...POLL, enabled: ready });
+  const { data, isLoading, isError, isFetching, errorUpdateCount, refetch } = useOrders(
+    URGENT_ORDERS_PARAMS,
+    {
+      ...POLL,
+      enabled: ready,
+    },
+  );
   const urgentOrders = data?.data ?? [];
-  if (!ready || isLoading) {
+  // A Retry refetch drops isError (the query goes pending), so a past failure keeps the line up.
+  const failed = !data && (isError || errorUpdateCount > 0);
+  if (!ready || (isLoading && !failed)) {
     return (
       <div
         key="urgent-skeleton"
@@ -32,6 +41,20 @@ export function UrgentOrdersSlot({ ready }: { ctx: DashboardWidgetCtx; ready: bo
         )}
       >
         <div className="h-4 w-48 rounded bg-navy/10" />
+      </div>
+    );
+  }
+  if (failed) {
+    return (
+      <div
+        key="urgent-failed"
+        className={cn("rounded-lg border border-surface-border bg-white", URGENT_MIN_H)}
+      >
+        <PanelLoadError
+          message="Couldn't load urgent orders."
+          onRetry={() => void refetch()}
+          busy={isFetching}
+        />
       </div>
     );
   }

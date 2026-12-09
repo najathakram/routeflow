@@ -7,6 +7,8 @@ import { EDIT_LINE_GRID, lineRowGrid } from "./row-grid";
 // template floor and models the card width the pages give it (sidebar lg:w-60 / lg:w-16, p-6 main, p-6
 // Card, gap-5 split that starts at xl); the real-Chromium measurement is in the PR.
 const FLOOR = 140;
+// W-1870 PR-10: a New sale row has room, so its product track floor is wider (names no longer ellipsize at 1280).
+const floorOf = (name: string) => (name.startsWith("sale") ? 204 : FLOOR);
 const SCROLLBAR = 15;
 // The header carries px-1 (8 px) that the rows do not, so its tracks are 8 px narrower than the row's.
 const HEADER_PAD = 8;
@@ -40,9 +42,9 @@ const TEMPLATES: Array<[string, string]> = [
 ];
 
 describe("W-1887 line grid keeps the product column readable", () => {
-  it.each(TEMPLATES)("%s: every product track is minmax(140px,1fr), a real floor", (_n, cls) => {
-    expect(firstTracks(cls)[0]).toBe(`minmax(${FLOOR}px,1fr)`);
-    expect(lastTracks(cls)[0]).toBe(`minmax(${FLOOR}px,1fr)`);
+  it.each(TEMPLATES)("%s: every product track has a real floor (140; a sale row 204)", (n, cls) => {
+    expect(firstTracks(cls)[0]).toBe(`minmax(${floorOf(n)}px,1fr)`);
+    expect(lastTracks(cls)[0]).toBe(`minmax(${floorOf(n)}px,1fr)`);
   });
 
   it("the Avg. cost column exists only from 2xl", () => {
@@ -65,8 +67,8 @@ describe("W-1887 line grid keeps the product column readable", () => {
     (_n, cls, vw, open) => {
       const inner = cardInner(vw as number, open as boolean, _n === "edit" ? 4 : 5);
       const need = needed(tracksAt(cls as string, vw as number), cls as string);
-      expect(inner - need).toBeGreaterThanOrEqual(FLOOR); // the row
-      expect(inner - HEADER_PAD - need).toBeGreaterThanOrEqual(FLOOR); // the header
+      expect(inner - need).toBeGreaterThanOrEqual(floorOf(_n as string)); // the row
+      expect(inner - HEADER_PAD - need).toBeGreaterThanOrEqual(floorOf(_n as string)); // the header
     },
   );
 

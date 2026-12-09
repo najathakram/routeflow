@@ -12,13 +12,16 @@ import { useAuth } from "@/lib/auth-context";
 import { useShipSlotReserve } from "@/lib/ship-caps-hint";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useTenantFeatures } from "@/lib/tenant-features";
-import { TIME_ZONE_SETTINGS_HREF, isZoneUnset } from "@/lib/tenant-timezone";
+import {
+  TIME_ZONE_SETTINGS_HREF,
+  isZoneUnset,
+  useTenantTimeZoneQuery,
+} from "@/lib/tenant-timezone";
 import { useRoutesAccess, useDeliveryAccess } from "@/lib/api/addons";
 import { isUnsetCapabilities, useFulfilmentCaps } from "@/lib/fulfilment-caps";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly, newOrderEntry } from "@/lib/counter-sale";
 import { NewOrderButton } from "../orders/_components/NewOrderButton";
-import { defaultLayoutFor, resolveLayoutDoc } from "@routeflow/types";
 import type { SurfacePrincipal } from "@routeflow/types";
 import { useLastKnownRoutesAccess } from "@/lib/last-known-routes-access";
 import { DRIVER_LANDING } from "@/lib/portal-routing";
@@ -33,7 +36,9 @@ import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import type { DashboardGateCtx, DashboardWidgetCtx } from "./_widgets/ctx";
 import { MODE_STORAGE_KEY, ModeSwitcher, type ViewMode } from "./_widgets/ModeSwitcher";
 import { tileState, widgetDrawn, type PermsState } from "./_widgets/registry";
-import { WidgetArea } from "./_widgets/WidgetArea";
+import { EditChrome } from "./_widgets/edit/EditChrome";
+import { useLayoutEdit } from "./_widgets/use-layout";
+import { useGreeting } from "./_widgets/greeting";
 import { useDashboardCtxData } from "./_widgets/use-dashboard-queries";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -150,12 +155,7 @@ export default function DashboardPage() {
     enabled: isOperator,
   });
 
-  const greeting = React.useMemo(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) return "Good morning";
-    if (hour < 17) return "Good afternoon";
-    return "Good evening";
-  }, []);
+  const greeting = useGreeting(useTenantTimeZoneQuery(isOperator), user?.tenantId);
 
   const ownerName = settingsData?.ownerName;
   const businessName = settingsData?.businessName;
@@ -194,8 +194,8 @@ export default function DashboardPage() {
     routesAccess,
     reserveRoutesSlot,
   };
-  const layout = resolveLayoutDoc(null, defaultLayoutFor(`builtin:${user?.role ?? "OPERATOR"}`));
-  const drawn = layout.widgets.filter((id) => widgetDrawn(id, gate, principal, permsState));
+  const edit = useLayoutEdit({ user, isDriver, gate, principal, permsState });
+  const drawn = edit.drawn;
   const data = useDashboardCtxData({
     drawn: new Set(drawn),
     isOperator,
@@ -275,8 +275,16 @@ export default function DashboardPage() {
       {isOperator && (
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div>
-            <h2 className="display text-[25px] leading-tight text-navy">
-              {greeting}
+            {/* R-2858: until the zone is known the line keeps its size but shows no word, so nothing flips */}
+            <h2
+              data-testid="dashboard-greeting"
+              aria-hidden={greeting ? undefined : true}
+              className={cn(
+                "display text-[25px] leading-tight text-navy",
+                !greeting && "invisible",
+              )}
+            >
+              {greeting ?? "Good afternoon"}
               {ownerName ? `, ${ownerName}` : ""}.
             </h2>
             <p className="mt-0.5 min-h-5 text-sm text-navy/70">
@@ -309,7 +317,7 @@ export default function DashboardPage() {
       )}
 
       {/* ── The widgets: stat cards, pipeline, finance, urgent, routes, drivers, low stock, recent orders ── */}
-      <WidgetArea ids={drawn} ctx={ctx} principal={principal} permsState={permsState} />
+      <EditChrome edit={edit} ctx={ctx} principal={principal} permsState={permsState} />
     </div>
   );
 }

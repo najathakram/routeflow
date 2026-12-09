@@ -84,6 +84,7 @@ import {
   HIDE_OTHER_ACTIONS,
   OtherAction,
   SHOW_OTHER_ACTIONS,
+  useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
@@ -118,6 +119,7 @@ import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
+import { BarEditLink } from "./_components/BarEditLink";
 import {
   type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
@@ -310,10 +312,12 @@ function RecordPaymentModal({
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
-  const focusReturn = useFocusReturn(() =>
-    document.querySelector<HTMLElement>(
-      '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
-    ),
+  const focusReturn = useFocusReturn(
+    () =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
+      ),
+    { focusFirst: true },
   );
   const [form, setForm] = React.useState<PaymentFormState>({
     method: "ACH",
@@ -1108,10 +1112,12 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
+      {...returnFocus}
       title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
       description={
         sendFailed
@@ -1256,6 +1262,7 @@ export default function InvoiceDetailPage() {
     null,
   );
   const [showAdjustPanel, setShowAdjustPanel] = React.useState(false);
+  const adjustMenu = useAdjustFromMenu(showAdjustPanel);
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isReopenOpen, setIsReopenOpen] = React.useState(false);
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
@@ -1278,8 +1285,11 @@ export default function InvoiceDetailPage() {
   const [orderPreviewOpen, setOrderPreviewOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (invoice) setTitle(invoice.invoiceNumber);
-  }, [invoice, setTitle]);
+    // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
+    setTitle(invoice?.invoiceNumber ?? "Invoice", {
+      pageHasH1: !isLoading && !isError && !!invoice,
+    });
+  }, [invoice, isLoading, isError, setTitle]);
 
   // Regulated SEPARATE_SECTION grouping (T1-16#1): lines whose tracked category is
   // treated as SEPARATE_SECTION are pulled out of the flat list and rendered under
@@ -2020,16 +2030,7 @@ export default function InvoiceDetailPage() {
 
             {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Edit is hidden
               and Send is locked with its reason beside it; the note below explains (edit the order). */}
-            {!folded && barEdit && (
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={<Pencil className="h-3.5 w-3.5" />}
-                href={barEdit.href}
-              >
-                {barEdit.label}
-              </Button>
-            )}
+            {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
               <UpdateFromOrderAction invoice={invoice} status={status} />
             </OtherAction>
@@ -2158,6 +2159,7 @@ export default function InvoiceDetailPage() {
 
             {/* More actions (...) */}
             <OrdersMoreMenu
+              onCloseAutoFocus={adjustMenu.onCloseAutoFocus}
               items={[
                 ...(folded
                   ? foldedBarItems({
@@ -2179,6 +2181,7 @@ export default function InvoiceDetailPage() {
                       onPdf: handleDownloadPdf,
                       onRevert: () => setIsRevertToDraftOpen(true),
                       onUnvoid: () => setIsUnvoidOpen(true),
+                      onAdjustChosen: adjustMenu.onAdjustChosen,
                       onAdjust: () => setShowAdjustPanel((v) => !v),
                     })
                   : []),

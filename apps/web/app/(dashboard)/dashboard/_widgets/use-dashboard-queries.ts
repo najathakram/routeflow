@@ -13,6 +13,19 @@ import type { TileState } from "./registry";
 
 export const POLL = { refetchInterval: 30_000 };
 
+/** The list params each dashboard widget reads with, shared by the hook calls and the registry's Retry keys. */
+export const ROUTE_RUNS_PARAMS = { status: "SCHEDULED" };
+export const DRIVER_LIST_PARAMS = { page: 1, limit: 20 };
+export const RECENT_ORDERS_PARAMS = { page: 1, limit: 5 };
+export const URGENT_ORDERS_PARAMS = { urgent: true, limit: 5 };
+export const LOW_STOCK_PARAMS = { isActive: true, stockStatus: "LOW", limit: 5 } as const;
+export const OVERDUE_PARAMS = {
+  isOverdue: true,
+  limit: 5,
+  sortBy: "dueDate",
+  sortOrder: "asc",
+} as const;
+
 /** A placed order's lifecycle status (DRAFT is not an order yet; SA-1101: REFUSED has no tile, a seventh tile changes the
  *  three-by-two phone grid W-1016 pins). Refused orders are reached from the Orders list "Refused" pill. */
 export type PipelineStatus = Exclude<OrderStatusValue, "DRAFT" | "REFUSED">;
@@ -95,35 +108,26 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     enabled: i.readsBusinessData && stat && i.ordersState === "show",
     terminal: false,
   });
-  const routeRuns = useRouteRuns(
-    { status: "SCHEDULED" },
-    { ...POLL, enabled: i.routesAccess && stat },
-  );
+  const routeRuns = useRouteRuns(ROUTE_RUNS_PARAMS, { ...POLL, enabled: i.routesAccess && stat });
   // Exact count of ACTIVE drivers (the driver-status list is one page of 20).
   const activeDrivers = useDrivers(
     { page: 1, limit: 1, status: "ACTIVE" },
     { ...POLL, enabled: i.routesAccess && stat },
   );
-  const low = useProducts(
-    { isActive: true, stockStatus: "LOW", limit: 5 },
-    {
-      ...POLL,
-      enabled: i.isOperator && i.lowStockState === "show" && (stat || i.drawn.has("low-stock")),
-    },
-  );
+  const low = useProducts(LOW_STOCK_PARAMS, {
+    ...POLL,
+    enabled: i.isOperator && i.lowStockState === "show" && (stat || i.drawn.has("low-stock")),
+  });
   const finance = useFinanceDashboard({
     ...POLL,
     enabled: i.isOperator && i.arState === "show" && (stat || i.drawn.has("ar-aging")),
   });
-  const overdue = useInvoices(
-    { isOverdue: true, limit: 5, sortBy: "dueDate", sortOrder: "asc" },
-    {
-      ...POLL,
-      enabled:
-        (i.isOperator && i.overdueState === "show" && (stat || i.drawn.has("overdue-invoices"))) ||
-        (i.isCustomer && stat),
-    },
-  );
+  const overdue = useInvoices(OVERDUE_PARAMS, {
+    ...POLL,
+    enabled:
+      (i.isOperator && i.overdueState === "show" && (stat || i.drawn.has("overdue-invoices"))) ||
+      (i.isCustomer && stat),
+  });
   const revenueRaw = finance.data?.summaryTable?.today?.sales;
   const data: Pick<
     DashboardWidgetCtx,
@@ -134,6 +138,8 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     | "driversLoading"
     | "driversOnRoad"
     | "financeLoading"
+    | "financeFailed"
+    | "onRetryFinance"
     | "showRevenueFigure"
     | "showOverdueFigure"
     | "showLowStockFigure"
@@ -158,6 +164,8 @@ export function useDashboardCtxData(i: DashboardDataInput) {
     driversLoading: activeDrivers.isLoading,
     driversOnRoad: shipCount(activeDrivers),
     financeLoading: finance.isLoading || i.arState === "loading",
+    financeFailed: finance.isError && !finance.data,
+    onRetryFinance: () => void finance.refetch(),
     showRevenueFigure: i.arState === "show" || i.arState === "loading",
     showOverdueFigure: i.overdueState === "show" || i.overdueState === "loading",
     showLowStockFigure: i.lowStockState === "show" || i.lowStockState === "loading",

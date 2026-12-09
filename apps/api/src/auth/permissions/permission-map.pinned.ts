@@ -458,6 +458,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "InvoicesController.voidPayment": "FINANCE",
   "InvoiceVoidSaleController.voidSale": "FINANCE",
   "InvoicesController.writeOff": "FINANCE",
+  "LayoutsController.getDashboard": "BASE",
+  "LayoutsController.saveDashboardMe": "BASE",
   "LegacyImportController.addFile": "ADMIN",
   "LegacyImportController.confirm": "ADMIN",
   "LegacyImportController.create": "ADMIN",

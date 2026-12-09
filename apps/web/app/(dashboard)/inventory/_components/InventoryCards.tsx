@@ -2,11 +2,15 @@
 
 import * as React from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { Badge, Select } from "@routeflow/ui/web";
+import { Select } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
 import { stockState, type StockState } from "@/lib/stock-status";
+import {
+  ProductStatusBadge,
+  getProductStatus,
+} from "@/app/(dashboard)/products/_components/product-status";
 import { InventoryCardMenu, type InventoryCardMenuItem } from "./InventoryCardMenu";
 
 export { stockState, type StockState };
@@ -24,6 +28,8 @@ export interface InventoryCardItem {
   totalValue: number | null;
   unitsPerBox?: number | null;
   trackedCategoryId?: string | null;
+  /** Absent on an older caller: reads as active. */
+  isActive?: boolean;
 }
 
 /** The table's text colour for each state. */
@@ -31,15 +37,6 @@ export const STOCK_TEXT_CLASS: Record<StockState, string> = {
   out: "text-danger",
   low: "text-warning",
   ok: "text-navy",
-};
-
-const STATE_BADGE: Record<
-  StockState,
-  { variant: "danger" | "warning" | "success"; label: string }
-> = {
-  out: { variant: "danger", label: "Out of stock" },
-  low: { variant: "warning", label: "Low stock" },
-  ok: { variant: "success", label: "In stock" },
 };
 
 const ACTION =
@@ -101,7 +98,10 @@ export function InventoryCards({
             }
             badges={
               <>
-                <Badge variant={STATE_BADGE[state].variant}>{STATE_BADGE[state].label}</Badge>
+                <ProductStatusBadge
+                  status={getProductStatus({ ...item, isActive: item.isActive !== false })}
+                  currentStock={item.currentStock}
+                />
                 {item.trackedCategoryId && (
                   <span className="rounded-full border border-brand-200 bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
                     {sectionNameById.get(item.trackedCategoryId) ?? "Type"}

@@ -124,7 +124,7 @@ for (const vp of [
       test.skip(!present, "Products export not present in this web build (pre-deploy)");
 
       await page.getByPlaceholder("Name, SKU or scan barcode…").fill("cola");
-      await expect(exportBtn).toContainText("42 products");
+      await expect(exportBtn).toContainText("Export filtered (42)");
       await exportBtn.click();
       await expect(page.getByTestId("products-export-popover")).toBeVisible();
 

@@ -22,6 +22,7 @@ export function AnchoredPopover({
   label,
   width = 360,
   onKeyDown,
+  leaving,
   children,
 }: {
   anchor: HTMLElement;
@@ -32,6 +33,8 @@ export function AnchoredPopover({
   width?: number;
   /** Extra key handling inside the panel (arrows / Enter); Escape is handled here. */
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  /** W-1870 PR-10: the owner is fading it out (accelerate, 150 ms) before it unmounts. */
+  leaving?: boolean;
   children: React.ReactNode;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
@@ -97,6 +100,7 @@ export function AnchoredPopover({
       ref={ref}
       role="dialog"
       data-anchored-popover=""
+      data-leaving={leaving ? "" : undefined}
       aria-label={label}
       tabIndex={-1}
       onKeyDown={(e) => {
@@ -121,7 +125,7 @@ export function AnchoredPopover({
       {/* Quick fade-in; skipped for reduced motion. (Local style: app/globals.css is byte-pinned.) */}
       <style>
         {
-          "@media (prefers-reduced-motion: no-preference){.ph-pop{animation:ph-fade 120ms ease-out}}@keyframes ph-fade{from{opacity:0}to{opacity:1}}"
+          "@media (prefers-reduced-motion: no-preference){.ph-pop{animation:ph-fade 120ms ease-out}.ph-pop[data-leaving]{animation:ph-out 150ms ease-in forwards}}@keyframes ph-fade{from{opacity:0}to{opacity:1}}@keyframes ph-out{from{opacity:1}to{opacity:0}}"
         }
       </style>
       {children}

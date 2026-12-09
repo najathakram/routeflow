@@ -273,6 +273,12 @@ export const API_ERROR_CODES = {
   // IF-7a 7a-2: `body.code` of the 409 on PATCH /settings/nav-layout when its `undoOf` row is no longer the newest
   // menu save, is itself an undo, or no longer matches the saved menu. Nothing written; reload.
   NAV_LAYOUT_CHANGED: "NAV_LAYOUT_CHANGED",
+  // W-1497 PR-A, /layouts/dashboard. NO_TENANT: a platform admin with no business selected (403). ROLE_NOT_ALLOWED: only
+  // an operator or a business admin keeps their own layout (403). VERSION_CONFLICT: the save named a stale version (409,
+  // nothing written; `currentVersion` rides the body). The client never retries a PUT on its own.
+  LAYOUT_NO_TENANT: "LAYOUT_NO_TENANT",
+  LAYOUT_ROLE_NOT_ALLOWED: "LAYOUT_ROLE_NOT_ALLOWED",
+  LAYOUT_VERSION_CONFLICT: "LAYOUT_VERSION_CONFLICT",
   // IF-1S PR 3: a PATCH /invoices/:id line edit on a sale billed by more than one live invoice (409; `orderId` and the
   // sale editor `path` ride the body). The sibling-group edit lands with IF-1S PR 8.
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",

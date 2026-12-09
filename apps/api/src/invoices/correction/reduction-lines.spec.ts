@@ -102,4 +102,29 @@ describe("reductionLinesOf (W-1722)", () => {
       ),
     ).toEqual([]);
   });
+
+  it("W-1722: rounds with round3 (a 0.5005 cut reads 0.501), not the inline float round that gave 0.5", () => {
+    const rows = reductionLinesOf(
+      [{ id: "f", productId: "p", description: "d", qty: 0.5005 }],
+      [{ rowId: "f", productId: "p", qty: 0 }],
+    );
+    expect(rows[0].qty).toBe(0.501);
+  });
+
+  it("W-1722: a line with no stored pack (null or 1 per box) has null boxes and pieces, so it is labelled in pieces downstream", () => {
+    const rows = reductionLinesOf(
+      [
+        { id: "a", productId: "p", description: "acme bolt", qty: 6 },
+        { id: "b", productId: "q", description: "acme nut", qty: 6, unitsPerBox: 1 },
+      ],
+      [
+        { rowId: "a", productId: "p", qty: 3 },
+        { rowId: "b", productId: "q", qty: 3 },
+      ],
+    );
+    expect(rows.map((r) => [r.boxes, r.pieces])).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+  });
 });

@@ -2,15 +2,21 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Info } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { formatMoney } from "@/lib/format";
-import { unitsLabel } from "@/lib/stock-label";
+import { unitsLabelParts } from "@routeflow/pricing";
+import {
+  ProductStatusBadge,
+  getProductStatus,
+} from "@/app/(dashboard)/products/_components/product-status";
 import { displayProductName } from "@/lib/product-display";
 import type { CostingMethod } from "@/lib/api/products";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { SortableTh } from "@/components/SortableTh";
+import { visibleStockRows } from "./stock-kpis";
 import {
   InventoryCards,
   type InventoryCardItem,
@@ -63,6 +69,8 @@ export function StockTable({
   stockSearch,
   missingCostOnly,
   sectionFilter,
+  showInactive = false,
+  onShowInactive,
   sectionNameById,
   setAdjustPreselectId,
   setShowAdjustModal,
@@ -78,6 +86,10 @@ export function StockTable({
   missingCostOnly: boolean;
   /** Regulated-section filter: "" (all) | "any" | "none" | <sectionId> */
   sectionFilter: string;
+  /** OB-11: the "Inactive" chip. Off (default) hides inactive rows. */
+  showInactive?: boolean;
+  /** Turns the Inactive chip on: the empty state offers it when only inactive products match. */
+  onShowInactive?: () => void;
   sectionNameById: Map<string, string>;
   setAdjustPreselectId: (id: string | undefined) => void;
   setShowAdjustModal: (v: boolean) => void;
@@ -97,21 +109,22 @@ export function StockTable({
   onScrolled?: () => void;
 }) {
   // 1) Filter by search first so sort only operates on visible rows.
-  const filtered = React.useMemo(() => {
-    const q = stockSearch.trim().toLowerCase();
-    let rows = stockItems;
-    if (missingCostOnly) rows = rows.filter((i) => i.averageCost == null);
-    if (sectionFilter === "any") rows = rows.filter((i) => i.trackedCategoryId != null);
-    else if (sectionFilter === "none") rows = rows.filter((i) => i.trackedCategoryId == null);
-    else if (sectionFilter) rows = rows.filter((i) => i.trackedCategoryId === sectionFilter);
-    if (!q) return rows;
-    return rows.filter(
-      (i) =>
-        i.name.toLowerCase().includes(q) ||
-        (i.sku ?? "").toLowerCase().includes(q) ||
-        (i.category ?? "").toLowerCase().includes(q),
-    );
-  }, [stockItems, stockSearch, missingCostOnly, sectionFilter]);
+  const matching = React.useCallback(
+    (includeInactive: boolean) => {
+      const q = stockSearch.trim().toLowerCase();
+      let rows = visibleStockRows(stockItems, includeInactive);
+      if (missingCostOnly) rows = rows.filter((i) => i.averageCost == null);
+      if (sectionFilter === "any") rows = rows.filter((i) => i.trackedCategoryId != null);
+      else if (sectionFilter === "none") rows = rows.filter((i) => i.trackedCategoryId == null);
+      else if (sectionFilter) rows = rows.filter((i) => i.trackedCategoryId === sectionFilter);
+      if (!q) return rows;
+      return rows.filter((i) =>
+        [i.name, i.sku, i.category].some((field) => (field ?? "").toLowerCase().includes(q)),
+      );
+    },
+    [stockItems, stockSearch, missingCostOnly, sectionFilter],
+  );
+  const filtered = React.useMemo(() => matching(showInactive), [matching, showInactive]);
 
   // 2) Sort. Numeric columns get explicit comparators so "100" sorts after
   // "20" (string compare would put it first).
@@ -134,6 +147,7 @@ export function StockTable({
   // `min-width: 768px`, and at a fractional width between the two (zoom, display scaling) neither matches,
   // which would leave the table built and hidden.
   const isPhone = useBelowBreakpoint("md");
+  const router = useRouter();
   const cardsRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -161,6 +175,7 @@ export function StockTable({
 
   if (filtered.length === 0) {
     const q = stockSearch.trim();
+    const inactiveCount = showInactive || !onShowInactive ? 0 : matching(true).length;
     return (
       <div className="bg-white py-10 text-center text-navy/70">
         {q
@@ -168,6 +183,20 @@ export function StockTable({
           : missingCostOnly
             ? "Every product has a cost basis — nothing to fix here."
             : "No products found."}
+        {inactiveCount > 0 && (
+          <p className="mt-2">
+            {inactiveCount === 1
+              ? "1 inactive product matches."
+              : `${inactiveCount} inactive products match.`}{" "}
+            <button
+              type="button"
+              onClick={onShowInactive}
+              className="min-h-11 font-medium text-brand-600 underline md:min-h-0"
+            >
+              Show inactive
+            </button>
+          </p>
+        )}
       </div>
     );
   }
@@ -236,19 +265,21 @@ export function StockTable({
               </SortableTh>
               <SortableTh
                 name="unitsPerBox"
+                align="right"
                 current={sortKey}
                 dir={sortDir}
                 onSort={requestSort}
-                className="px-4 py-3 font-medium"
+                className="whitespace-nowrap px-4 py-3 font-medium"
               >
                 Per Box
               </SortableTh>
               <SortableTh
                 name="averageCost"
+                align="right"
                 current={sortKey}
                 dir={sortDir}
                 onSort={requestSort}
-                className="px-4 py-3 font-medium"
+                className="whitespace-nowrap px-4 py-3 font-medium"
               >
                 <span className="inline-flex items-center gap-1">
                   Unit cost
@@ -259,10 +290,11 @@ export function StockTable({
               </SortableTh>
               <SortableTh
                 name="totalValue"
+                align="right"
                 current={sortKey}
                 dir={sortDir}
                 onSort={requestSort}
-                className="px-4 py-3 font-medium"
+                className="whitespace-nowrap px-4 py-3 font-medium"
               >
                 Total value
               </SortableTh>
@@ -277,8 +309,13 @@ export function StockTable({
                   if (el) rowRefs.current.set(item.id, el);
                   else rowRefs.current.delete(item.id);
                 }}
+                onClick={(e) => {
+                  // F091: the row opens the product; a click on an action or link inside it keeps its own job.
+                  if ((e.target as HTMLElement).closest("a,button")) return;
+                  router.push(`/products/${item.id}`);
+                }}
                 className={cn(
-                  "group transition-colors hover:bg-surface-raised/50",
+                  "group cursor-pointer transition-colors hover:bg-surface-raised/50",
                   item.currentStock <= 0 && "bg-danger-bg/30",
                   flashId === item.id && "bg-brand-50 hover:bg-brand-50",
                 )}
@@ -299,18 +336,40 @@ export function StockTable({
                 <td className="px-4 py-3 font-mono text-navy">{item.sku ?? "—"}</td>
                 <td className="px-4 py-3 text-navy/70">{item.category ?? "—"}</td>
                 <td className="px-4 py-3">
-                  <span className={cn("font-medium", STOCK_TEXT_CLASS[stockState(item)])}>
-                    {/* currentStock is stored in PIECES system-wide, so for a BOXED product
-                      it must never be rendered next to `item.unit` (a box/case noun) —
-                      `unitsLabel` shows the piece count plus a parenthetical box
-                      breakdown, and keeps the product's own unit noun when unboxed. */}
-                    {unitsLabel(Number(item.currentStock), item.unitsPerBox, item.unit)}
-                  </span>
+                  {/* currentStock is stored in PIECES, so a boxed product never wears its box noun:
+                    the piece count leads (bold) and the box breakdown sits under it, muted. */}
+                  {(() => {
+                    const [main, breakdown] = unitsLabelParts(
+                      Number(item.currentStock),
+                      item.unitsPerBox,
+                      item.unit,
+                    );
+                    const state = stockState(item);
+                    return (
+                      <div className="flex flex-col items-start gap-0.5">
+                        <span className={cn("font-semibold tabular-nums", STOCK_TEXT_CLASS[state])}>
+                          {main}
+                        </span>
+                        {breakdown && (
+                          <span className="text-xs tabular-nums text-navy/60">{breakdown}</span>
+                        )}
+                        <ProductStatusBadge
+                          status={getProductStatus(item)}
+                          currentStock={item.currentStock}
+                        />
+                        {item.reorderPoint != null && (
+                          <span className="text-xs tabular-nums text-navy/60">
+                            Reorder at {item.reorderPoint}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </td>
-                <td className="px-4 py-3 text-navy/70">
+                <td className="px-4 py-3 text-right tabular-nums text-navy/70">
                   {item.unitsPerBox != null ? item.unitsPerBox : "—"}
                 </td>
-                <td className="px-4 py-3 text-navy/70">
+                <td className="px-4 py-3 text-right tabular-nums text-navy/70">
                   {item.averageCost != null ? (
                     formatMoney(item.averageCost)
                   ) : (
@@ -324,7 +383,7 @@ export function StockTable({
                     </button>
                   )}
                 </td>
-                <td className="px-4 py-3 text-navy/70">
+                <td className="px-4 py-3 text-right tabular-nums text-navy/70">
                   {item.totalValue != null ? formatMoney(item.totalValue) : "—"}
                 </td>
                 <td className="px-4 py-3">

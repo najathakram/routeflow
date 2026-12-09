@@ -148,7 +148,7 @@ describe("W-1870 r2 edit polish (apple-ux recheck 22.2/28)", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Edit invoice INV-0001" }),
     ).toBeInTheDocument();
-    expect(mockSetTitle).toHaveBeenCalledWith("INV-0001");
+    expect(mockSetTitle).toHaveBeenCalledWith("INV-0001", { pageHasH1: true });
   });
 
   it("row 5: the Summary rail card is sticky from xl, so the Total cannot scroll away; the bar total hides at xl", () => {

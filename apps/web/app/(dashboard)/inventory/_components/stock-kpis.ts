@@ -18,3 +18,12 @@ export function stockKpis(rows: readonly KpiRow[]) {
     stockValue: rows.reduce((sum, r) => sum + (r.totalValue ?? 0), 0),
   };
 }
+
+/** OB-11 (F030): the Stock tab hides inactive rows unless the "Inactive" chip is on. Only the table reads this;
+ *  `stockKpis` always gets every row, so Stock value never moves with the chip. */
+export function visibleStockRows<T extends { isActive: boolean }>(
+  rows: readonly T[],
+  showInactive: boolean,
+): T[] {
+  return showInactive ? [...rows] : rows.filter((r) => r.isActive);
+}

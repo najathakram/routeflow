@@ -21,6 +21,8 @@ const CENSUS: Record<string, { allowedBare: Record<string, number> }> = {
   "app/(dashboard)/inventory/page.tsx": {
     allowedBare: { "p.name": 1, "s.name": 3, "selectedProduct.name": 1 },
   },
+  // OB-11: the stock table joins at zero; every product name it prints goes through the rule.
+  "app/(dashboard)/inventory/_components/StockTable.tsx": { allowedBare: {} },
   "app/(dashboard)/inventory/movements/page.tsx": { allowedBare: { "m.supplier.name": 1 } },
   "app/(dashboard)/inventory/stock-counts/[id]/page.tsx": { allowedBare: {} },
 };

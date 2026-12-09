@@ -34,20 +34,34 @@ export function StatSkeleton({ testId = "stat-skeleton" }: { testId?: string }) 
     </div>
   );
 }
-/** An unknown KPI (failed or unanswered request) reads "—", never a zero that looks like data. */
-export const UNKNOWN_KPI = "—";
+/** An unknown KPI (failed or unanswered request) reads "—" (W-1497 B2: with sr text "Not loaded"), never a zero that looks like data. */
+export const UNKNOWN_KPI = (
+  <>
+    <span aria-hidden="true">—</span>
+    <span className="sr-only">Not loaded</span>
+  </>
+);
 
 export { KPI_TILE } from "@/lib/kpi-tile";
 
 /** A panel whose OWN request failed: fixed copy and a retry, never the good-news empty state. */
-export function PanelLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function PanelLoadError({
+  message,
+  onRetry,
+  busy,
+}: {
+  message: string;
+  onRetry: () => void;
+  /** The retry is reloading: the button shows busy and ignores clicks. */
+  busy?: boolean;
+}) {
   return (
     <div className="flex items-center justify-between gap-3 px-5 py-5" role="alert">
       <div className="flex items-center gap-3">
         <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
         <p className="text-sm font-semibold text-navy">{message}</p>
       </div>
-      <Button size="sm" variant="secondary" onClick={onRetry}>
+      <Button size="sm" variant="secondary" onClick={onRetry} loading={busy}>
         Retry
       </Button>
     </div>

@@ -345,6 +345,9 @@ interface PaginatedResponse<T> {
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
 
+/** The cache key of the list read below, shared with callers that reset it. */
+export const invoicesKey = (params?: unknown) => ["invoices", params] as const;
+
 export function useInvoices(
   params?: {
     customerId?: string;
@@ -382,7 +385,7 @@ export function useInvoices(
   options?: { refetchInterval?: number; enabled?: boolean },
 ) {
   return useQuery<PaginatedResponse<Invoice>>({
-    queryKey: ["invoices", params],
+    queryKey: invoicesKey(params),
     queryFn: () => apiClient.get("/invoices", { params }).then((r) => r.data),
     ...options,
   });

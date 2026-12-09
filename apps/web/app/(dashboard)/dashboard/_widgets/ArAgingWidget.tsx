@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { arAgingLink } from "@/lib/plan-gated-nav";
-import { AR_AGING_MIN_H, fmtMoney } from "./shared";
+import { AR_AGING_MIN_H, PanelLoadError, fmtMoney } from "./shared";
 import type { DashboardWidgetCtx } from "./ctx";
 
 export interface AgingData {
@@ -113,6 +113,10 @@ export function ArAgingSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
     >
       <div className="h-4 w-24 rounded bg-navy/10 mb-4" />
       <div className="h-24 rounded bg-navy/10" />
+    </div>
+  ) : ctx.financeFailed ? (
+    <div className={cn("rounded-lg border border-surface-border bg-white", AR_AGING_MIN_H)}>
+      <PanelLoadError message="Couldn't load AR aging." onRetry={ctx.onRetryFinance} />
     </div>
   ) : ctx.arAging ? (
     <ArAgingWidget aging={ctx.arAging} />

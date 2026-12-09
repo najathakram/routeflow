@@ -98,9 +98,14 @@ function saved(body: CreateSaleDto, isTaxExempt: boolean) {
   );
 }
 
-/** Every "Total" figure the composer shows (the line-items footer and the summary card). */
+/** The Total the composer shows: the action bar's (below xl) and the summary card's (from xl, PR-9); both must be the saved one. */
 function totalsOnScreen(): string[] {
-  return screen.getAllByText(/^Total$/).map((el) => el.nextElementSibling?.textContent ?? "");
+  const card = screen.getByText("Total", { selector: "dt" });
+  expect(screen.queryAllByText(/^Total$/)).toHaveLength(1);
+  return [
+    screen.getByText("Total amount").nextElementSibling?.textContent ?? "",
+    card.nextElementSibling?.textContent ?? "",
+  ];
 }
 
 /** The summary card's tax figure; a zero-tax footer shows no tax row at all. */

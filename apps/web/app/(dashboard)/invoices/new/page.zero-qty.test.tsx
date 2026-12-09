@@ -234,6 +234,17 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
     expect(row.className).toContain("max-md:scroll-mb-60");
   });
 
+  it("PR-10: at 390 the marked-line link sits just above the bar, never in its no-wrap row over the Total", async () => {
+    await twoLineSale("0");
+    const bar = screen.getByTestId("invoice-action-bar");
+    const link = within(bar).getByRole("button", { name: /go to the marked line/i });
+    expect(link.parentElement!.className).toEqual(
+      expect.stringMatching(
+        /max-md:absolute[^"]*max-md:bottom-full|max-md:bottom-full[^"]*max-md:absolute/,
+      ),
+    );
+  });
+
   it("BETA 2: a boxed line's pieces box wraps inside its cell, never under the price cell", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);

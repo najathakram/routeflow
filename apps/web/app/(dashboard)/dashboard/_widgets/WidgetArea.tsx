@@ -22,16 +22,28 @@ export function WidgetArea({
   ctx,
   principal,
   permsState,
+  renderSlot,
 }: {
   /** Widget ids already resolved and drawn. */
   ids: readonly string[];
   ctx: DashboardWidgetCtx;
   principal: SurfacePrincipal;
   permsState: PermsState;
+  /** Draw each slot differently (the editor's reserved slots), keeping this area's own rows and columns. */
+  renderSlot?: (id: string) => React.ReactNode;
 }) {
-  const slot = (id: string) => (
-    <DashboardWidgetSlot key={id} id={id} ctx={ctx} principal={principal} permsState={permsState} />
-  );
+  const slot = (id: string) =>
+    renderSlot ? (
+      <React.Fragment key={id}>{renderSlot(id)}</React.Fragment>
+    ) : (
+      <DashboardWidgetSlot
+        key={id}
+        id={id}
+        ctx={ctx}
+        principal={principal}
+        permsState={permsState}
+      />
+    );
   const rows: Array<{ kind: "full" | "half" | "split"; ids: string[] }> = [];
   for (const id of ids) {
     const band = bandOf(id);
