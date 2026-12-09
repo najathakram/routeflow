@@ -232,6 +232,7 @@ export async function cancelOrderInTx(
     await deps.invoices.voidInvoiceInTx(tx, inv.id, id, {
       actor: auditActorOf(user),
       reason: voidReason ?? null,
+      door: "order-cancel",
     });
   if (cancelReturnsStock) {
     // Mark what this cancel released. Pre-F07 cancels left items untouched

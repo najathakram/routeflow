@@ -1,0 +1,154 @@
+/**
+ * W-1797 test 17: every InvoicePayment write site and every Invoice status write is TAGGED, per file. A new or moved
+ * site changes a count and fails here, so a writer that could un-pay (or restate) a WRITTEN_OFF invoice cannot arrive
+ * unseen. Reads the production sources (spec and testing files excluded). Tags:
+ *   guarded:<assert>  refused on a WRITTEN_OFF invoice by that assert (written-off-rule.ts or the primitive's door)
+ *   adds-money        only adds a payment; an invoice that is not payable is refused (INVOICE_NOT_PAYABLE)
+ *   exempt:<why>      outside the rule, with the reason
+ */
+import { readdirSync, readFileSync } from "fs";
+import { join, relative, sep } from "path";
+
+const SRC = join(__dirname, "..");
+const PAYMENT_WRITE =
+  /\.invoicePayment\s*\.\s*(create|createMany|upsert|update|updateMany|delete|deleteMany)\s*\(/g;
+const INVOICE_WRITE = /\.invoice\s*\.\s*(update|updateMany|upsert)\s*\(/g;
+
+function sources(dir: string, out: string[] = []): string[] {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) {
+      if (e.name !== "node_modules" && e.name !== "testing") sources(p, out);
+    } else if (/\.ts$/.test(e.name) && !/\.(spec|test|d)\.ts$/.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
+/** Counts of payment writes and of invoice writes whose call body names `status`, per file. */
+function scan() {
+  const found: Record<string, { pay: number; invStatus: number }> = {};
+  for (const file of sources(SRC)) {
+    const text = readFileSync(file, "utf8");
+    const pay = [...text.matchAll(PAYMENT_WRITE)].length;
+    let invStatus = 0;
+    for (const m of text.matchAll(INVOICE_WRITE)) {
+      const body = text.slice(m.index!, m.index! + 500);
+      const end = body.search(/\n\s*\}\);/);
+      if (/\bstatus\b/.test(end > 0 ? body.slice(0, end) : body)) invStatus += 1;
+    }
+    if (pay || invStatus) found[relative(SRC, file).split(sep).join("/")] = { pay, invStatus };
+  }
+  return found;
+}
+
+type Tag = string;
+const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
+  "bookkeeping/bookkeeping.service.ts": { pay: 1, invStatus: 1, tag: "adds-money" },
+  "credit-notes/credit-notes.service.ts": {
+    pay: 5,
+    invStatus: 3,
+    tag: "guarded:assertRestoreOpen (restore P-c, P-d); applies are adds-money",
+  },
+  "customers/customers.service.ts": { pay: 1, invStatus: 1, tag: "adds-money" },
+  "import/import.service.ts": {
+    pay: 4,
+    invStatus: 4,
+    tag: "exempt:the importer creates rows (a WRITTEN_OFF import is deliberate)",
+  },
+  "invoices/delivery-payment-writer.ts": { pay: 1, invStatus: 1, tag: "adds-money" },
+  "invoices/invoice-customer-move.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+  },
+  "invoices/invoice-draft-return.ts": {
+    pay: 0,
+    invStatus: 2,
+    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+  },
+  "invoices/invoice-payments.ts": {
+    pay: 4,
+    invStatus: 3,
+    tag: "guarded:assertNotWrittenOff and gateWriteOffGrow (edit, delete via P-b, bounce); the A6 skip is guarded: skip",
+  },
+  "invoices/invoice-void-tx.ts": {
+    pay: 1,
+    invStatus: 1,
+    tag: "guarded:assertNotWrittenOff early read plus the atomic claim (P-a); the delete is the wallet release after it",
+  },
+  "invoices/invoice-write-off.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:the one writer of WRITTEN_OFF",
+  },
+  "invoices/invoices.service.ts": {
+    pay: 0,
+    invStatus: 6,
+    tag: "guarded:unvoid assertNoNetWriteOff; the rest keep WRITTEN_OFF through statusFromPayments or refuse through invoice-edit-policy",
+  },
+  "invoices/issued-invoice-edit.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:refused for WRITTEN_OFF by invoice-edit-policy",
+  },
+  "invoices/locked-invoice-edit.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:refused for WRITTEN_OFF by invoice-edit-policy",
+  },
+  "invoices/order-edit-revert-set.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:WRITTEN_OFF is outside the revert set (B1607)",
+  },
+  "invoices/payment-image.ts": {
+    pay: 4,
+    invStatus: 0,
+    tag: "exempt:receipt image columns only, no money or status",
+  },
+  "invoices/payment-void-tx.ts": {
+    pay: 1,
+    invStatus: 1,
+    tag: "guarded:assertNotWrittenOff and gateWriteOffGrow (P-b)",
+  },
+  "invoices/price-adjustment-ledger.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:refuses WRITTEN_OFF itself",
+  },
+  "invoices/standalone-payment-writer.ts": { pay: 1, invStatus: 0, tag: "adds-money" },
+  "orders/order-lifecycle.ts": {
+    pay: 0,
+    invStatus: 2,
+    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+  },
+  "orders/orders.service.ts": {
+    pay: 1,
+    invStatus: 0,
+    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+  },
+  "system-config/settings.controller.ts": {
+    pay: 1,
+    invStatus: 0,
+    tag: "exempt:tenant wipe deletes the tenant's rows whole",
+  },
+};
+
+describe("W-1797: every InvoicePayment write site and every Invoice status write is tagged", () => {
+  const found = scan();
+
+  it("the registry equals the scan (a new, moved or untagged site fails here)", () => {
+    const registry = Object.fromEntries(
+      Object.entries(SITES).map(([k, v]) => [k, { pay: v.pay, invStatus: v.invStatus }]),
+    );
+    expect(found).toEqual(registry);
+  });
+
+  it("every entry carries a tag from the closed set", () => {
+    for (const [file, site] of Object.entries(SITES))
+      expect({ file, tag: site.tag }).toEqual({
+        file,
+        tag: expect.stringMatching(/^(guarded:.+|adds-money|exempt:.+)$/),
+      });
+  });
+});

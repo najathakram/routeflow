@@ -13,6 +13,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { returnBackingNotesWhere } from "../credit-notes/return-backed-note";
 import { invoiceAuditSnapshot } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
+import { assertNotWrittenOff, writtenOffLocked, type WrittenOffDoor } from "./written-off-rule";
 
 /**
  * W-1504 PR-2: the invoice void core, moved out of InvoicesService (F-18 size ratchet). The collaborators arrive as a
@@ -75,7 +76,12 @@ export async function releaseWalletApplicationsInTx(
 }
 
 /** W-1504 PR-2 (R4): who voids, and why. REQUIRED on every void (no default), so the compiler finds every caller. */
-export type InvoiceVoidWhy = { actor: AuditActor; reason?: string | null };
+export type InvoiceVoidWhy = {
+  actor: AuditActor;
+  reason?: string | null;
+  /** W-1797: REQUIRED. The door a refusal on a WRITTEN_OFF invoice names ("invoice-void" or "order-cancel"). */
+  door: WrittenOffDoor;
+};
 
 /**
  * W-1504 PR-2 (R4; plan-w1504 ruling, option B): the ONE invoice void. Every void, the order cancel's included, runs
@@ -97,10 +103,24 @@ export async function voidInvoiceAndAuditInTx(
   orderId: string | null,
   why: InvoiceVoidWhy,
 ) {
+  // W-1797 P-a: an unlocked early read (no FOR UPDATE here: wallet rows lock first, Invoice last) so a written-off
+  // invoice is refused BEFORE the wallet release writes; the claim below settles a write-off that lands after it.
+  const early = await tx.invoice.findUnique({
+    where: { id },
+    select: { status: true, invoiceNumber: true },
+  });
+  assertNotWrittenOff(early?.status, why.door, early?.invoiceNumber);
   const before = await invoiceAuditSnapshot(tx, id);
   await releaseWalletApplicationsInTx(deps, tx, id);
   const sourcedNotes = await assertNoLiveReturnCreditCut(tx, id);
-  const { invoice, sourced } = await voidInvoiceCoreInTx(deps, tx, id, orderId, sourcedNotes);
+  const { invoice, sourced } = await voidInvoiceCoreInTx(
+    deps,
+    tx,
+    id,
+    orderId,
+    sourcedNotes,
+    why.door,
+  );
   if (before)
     await writeAuditEvent(tx, {
       tenantId: before.tenantId,
@@ -206,12 +226,18 @@ async function voidInvoiceCoreInTx(
   id: string,
   orderId: string | null,
   sourcedNotes: SourcedNote[],
+  door: WrittenOffDoor,
 ) {
   const claimed = await tx.invoice.updateMany({
-    where: { id, status: { not: InvoiceStatus.VOID } },
+    where: { id, status: { notIn: [InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF] } }, // W-1797: never claims a write-off
     data: { status: InvoiceStatus.VOID },
   });
   if (claimed.count === 0) {
+    const now = await tx.invoice.findUnique({
+      where: { id },
+      select: { status: true, invoiceNumber: true },
+    });
+    if (now?.status === InvoiceStatus.WRITTEN_OFF) throw writtenOffLocked(door, now.invoiceNumber);
     throw new ConflictException("Invoice was already voided.");
   }
   await deps.rederiveInvoicedQty(tx, orderId, id); // after the VOID claim above: the derivation leaves this invoice out

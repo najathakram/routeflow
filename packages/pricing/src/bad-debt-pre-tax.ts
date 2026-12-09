@@ -13,3 +13,17 @@ export function badDebtPreTax(amount: unknown, total: unknown, taxAmount: unknow
   if (!Number.isFinite(a) || !Number.isFinite(t) || !Number.isFinite(tax) || !(t > 0)) return 0;
   return roundMoney((a * (t - tax)) / t);
 }
+
+/**
+ * W-1797: the pre-tax share a write-off GROWTH adds. After money comes back on a WRITTEN_OFF invoice the whole new
+ * balance is written off, so the open pre-tax sum must become `badDebtPreTax(newBalance, total, tax)`; this returns that
+ * minus what the events already carry, through `roundMoney`, so the parts never drift a cent from the whole.
+ */
+export function badDebtPreTaxGrowth(
+  newBalance: unknown,
+  total: unknown,
+  taxAmount: unknown,
+  openPreTax: unknown,
+): number {
+  return roundMoney(badDebtPreTax(newBalance, total, taxAmount) - Number(openPreTax ?? 0));
+}

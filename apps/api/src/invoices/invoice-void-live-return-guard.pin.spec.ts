@@ -35,7 +35,7 @@ describe("B1664: voidInvoiceAndAuditInTx checks the live-return credit cut betwe
     expect(SRC.match(/sourcedLiveNotesWhere\(/g)!.length).toBe(2); // declaration, the guard's one read
     expect(SRC.match(/noteVoidOutcome\(/g)!.length).toBeGreaterThanOrEqual(3); // declaration, guard, core
     expect(auditedVoidBody()).toMatch(
-      /const sourcedNotes = await assertNoLiveReturnCreditCut\(tx, id\);[\s\S]*voidInvoiceCoreInTx\(deps, tx, id, orderId, sourcedNotes\)/,
+      /const sourcedNotes = await assertNoLiveReturnCreditCut\(tx, id\);[\s\S]*voidInvoiceCoreInTx\(\s*deps,\s*tx,\s*id,\s*orderId,\s*sourcedNotes[,\s\w.]*\)/,
     );
     const coreAt = SRC.indexOf("async function voidInvoiceCoreInTx(");
     expect(coreAt).toBeGreaterThan(-1);

@@ -409,6 +409,7 @@ describe("CreditNotesService — create() refuses VOID/WRITTEN_OFF source invoic
 const SYSTEM_WHY = {
   actor: { userId: null, impersonatedBy: null, via: "SYSTEM" as const },
   reason: null,
+  door: "order-cancel" as const,
 };
 
 describe("InvoicesService — voidInvoiceInTx caps/voids credit notes it sourced (F09 gate)", () => {

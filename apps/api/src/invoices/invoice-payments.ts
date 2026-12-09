@@ -43,6 +43,8 @@ import type { PrismaService } from "../prisma/prisma.service";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import type { InvoicesService } from "./invoices.service";
+import { assertNotWrittenOff, writtenOffLocked, type WriteOffGrowAck } from "./written-off-rule";
+import { gateWriteOffGrow, growWriteOffInTx } from "./written-off-grow";
 
 /** The service's collaborators the moved bodies read, plus the service itself for calls back through it. */
 export interface InvoicePaymentsDeps {
@@ -184,6 +186,7 @@ export async function updatePayment(
     if (!inv) throw new NotFoundException("Invoice not found");
     if (inv.status === InvoiceStatus.VOID)
       throw new BadRequestException("Cannot edit payment on voided invoice");
+    assertNotWrittenOff(inv.status, "payment-edit", inv.invoiceNumber); // W-1797: both ways, amount and method alike
 
     const payment = inv.payments.find((p) => p.id === paymentId);
     if (!payment) throw new NotFoundException("Payment not found");
@@ -310,6 +313,7 @@ export async function deletePayment(
   invoiceId: string,
   paymentId: string,
   user: TillUser,
+  ack?: WriteOffGrowAck,
 ) {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   const till = await counterPay.voidScope(deps.prisma, invoiceId, user); // SA-750r3 + W-870
@@ -329,7 +333,16 @@ export async function deletePayment(
     await counterPay.assertOpen(tx, till, payment);
     // scan-ok: draft-payment-not-void — a same-row already-VOID no-op, never a sibling sum/capacity check.
     if (payment.status !== "VOID")
-      await deps.svc.voidPaymentInTx(tx, after, invoiceId, paymentId, tz, payAudit.staffVoid(user));
+      await deps.svc.voidPaymentInTx(
+        tx,
+        after,
+        invoiceId,
+        paymentId,
+        tz,
+        payAudit.staffVoid(user),
+        "payment-delete",
+        ack,
+      );
     return tx.invoice.findUnique({
       where: { id: invoiceId },
       include: {
@@ -428,6 +441,25 @@ export async function setCheckStatus(
 
     // ── BOUNCED (NSF) — mirror voidPayment()'s recompute exactly ──────────
     const fee = roundMoney(dto.nsfFeeAmount ?? 0);
+    // W-1797 box 1 (a): on a WRITTEN_OFF invoice the bounce goes only with the staff's acknowledgement, and the returned
+    // money joins the write-off in this transaction. A bank fee is refused there under every answer (box 5).
+    const onInvoice = await tx.invoice.findUnique({
+      where: { id: invoiceId },
+      select: {
+        id: true,
+        tenantId: true,
+        invoiceNumber: true,
+        status: true,
+        total: true,
+        taxAmount: true,
+        payments: { select: { id: true, amount: true, status: true } },
+      },
+    });
+    const { grow } = onInvoice
+      ? await gateWriteOffGrow(tx, onInvoice, payment, "bounce", dto)
+      : { grow: false };
+    if (onInvoice?.status === InvoiceStatus.WRITTEN_OFF && fee > 0)
+      throw writtenOffLocked("bounce-fee", onInvoice.invoiceNumber);
     // Compare-and-swap guard against a concurrent double-bounce: two
     // overlapping requests both read the payment as PAID above, but only the
     // first flips it to VOID. The loser's updateMany matches 0 rows (the row
@@ -449,6 +481,7 @@ export async function setCheckStatus(
       throw new BadRequestException("Payment is voided — its check status can no longer change");
     }
     await payAudit.auditPaymentBounce(tx, deps.prisma.getTenantId(), by, payment, now, fee);
+    if (grow) await growWriteOffInTx({ prisma: deps.prisma }, tx, invoiceId, by.sub ?? null);
 
     // F03/R1: CONFIRMED (PAID) payments only.
     const invoice = await tx.invoice.findUnique({

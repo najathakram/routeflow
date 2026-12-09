@@ -3389,7 +3389,9 @@ describe("InvoicesService", () => {
       prisma.invoice.updateMany.mockImplementation(async (args: any) => {
         const where = args?.where ?? {};
         if (where.id !== "inv-race") return { count: 0 };
-        const excludesVoid = where.status && (where.status as any).not === InvoiceStatus.VOID;
+        const st: any = where.status ?? {};
+        const excludesVoid =
+          st.not === InvoiceStatus.VOID || (st.notIn ?? []).includes(InvoiceStatus.VOID);
         if (excludesVoid && liveStatus === InvoiceStatus.VOID) return { count: 0 };
         liveStatus = (args?.data?.status as string) ?? liveStatus;
         return { count: 1 };
