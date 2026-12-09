@@ -786,3 +786,26 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     expect(within(region).getAllByRole("button")).toHaveLength(2);
   });
 });
+
+describe("W-1870 — focus after Restore", () => {
+  it("lands on the first line's first field, not the body", async () => {
+    seed({ basis: "newSale" });
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    const widget = await screen.findByDisplayValue("Widget");
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    const row = widget.closest("div[class*='grid']");
+    expect(document.activeElement?.tagName).toBe("INPUT");
+    expect(document.activeElement).toBe(row?.querySelector("input"));
+  });
+
+  it("with no lines in the draft and no customer, lands on the customer field", async () => {
+    seed({ basis: "newSale", lines: [], customer: null });
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    const search = await screen.findByPlaceholderText("Search customers…");
+    await waitFor(() => expect(document.activeElement).toBe(search));
+  });
+});
