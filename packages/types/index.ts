@@ -257,6 +257,8 @@ export * from "./payment-terms";
 export * from "./api/surface-access";
 export * from "./api/dashboard-layout";
 export * from "./api/dashboard-tiles";
+export * from "./api/surface-layout";
+export * from "./api/surface-layout-chain";
 
 // ─── Developer mode (hidden dispatch/driver/route addon) ──────────────────────
 
