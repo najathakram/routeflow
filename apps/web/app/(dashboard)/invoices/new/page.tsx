@@ -2689,7 +2689,7 @@ export default function NewInvoicePage() {
                       />
                     </span>
                   </div>
-                  <div className="flex justify-between border-t border-surface-border pt-2 text-xs text-navy/70">
+                  <div className="flex justify-between border-t border-surface-border pt-2 text-sm text-navy">
                     <span>Total quantity</span>
                     <span>{totalQty}</span>
                   </div>
