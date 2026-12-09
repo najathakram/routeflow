@@ -75,7 +75,7 @@ test.describe("new sale draft restore (W-1870)", () => {
     await page.getByPlaceholder(/scan barcode, or type product name/i).fill(product);
     await page
       .getByRole("listbox")
-      .getByRole("button", { name: /E2E-FIX-CASEDEFAULT/i })
+      .getByRole("option", { name: /E2E-FIX-CASEDEFAULT/i })
       .click();
     await expect(page.locator(`input[value="${product}"]`)).toBeVisible();
     // Leave without saving, then come back: the draft is offered.
@@ -99,7 +99,7 @@ test.describe("new sale draft restore (W-1870)", () => {
     }
     // Dismiss hands focus to the page heading: never a field, so no list opens and no keyboard rises.
     await page.keyboard.press("Enter");
-    const heading = page.getByRole("heading", { level: 1 });
+    const heading = page.locator("h1[data-page-heading]");
     for (const [wait, at] of [
       [50, 50],
       [250, 300],
