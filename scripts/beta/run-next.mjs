@@ -10,6 +10,7 @@ import { parseRows, validateRows } from "./rows.mjs";
 import { capture, assertLogin } from "./capture.mjs";
 import { judge } from "./judge.mjs";
 import { runLine, carryLine, post } from "./post.mjs";
+import { runTag } from "./harness-state.mjs";
 import { carryOrRerun } from "./queue.mjs";
 import { runRecord, allowCarry } from "./record.mjs";
 import { mergeCommit } from "./merge-ref.mjs";
@@ -182,6 +183,9 @@ ${t}`)
     ),
     "session-tree",
   );
+  const tag = runTag(n, head);
+  const HARNESS = path.join(ROOT, "scripts/beta/harness-state.mjs");
+  let harnessStarted = false;
   try {
     const slug = "e2e-routeflow";
     const baseUrl = "http://localhost:3001";
@@ -221,6 +225,12 @@ ${t}`)
             cwd: tree,
           });
           if (r.status !== 0) throw new Error(`seed resolve: ${String(r.stderr).trim()}`);
+          // W-1860/W-1859: record this run's starting drafts, restrict the fixture product if a row needs it.
+          harnessStarted = true;
+          must(
+            sh("node", [HARNESS, "begin", outDir, tag, f], { cwd: tree }),
+            "harness state begin",
+          );
           return JSON.parse(r.stdout);
         },
         runner: ({ rows: rs }) => {
@@ -278,6 +288,12 @@ ${t}`)
       builtSha: built.sha,
     };
   } finally {
+    // Undo this run's drafts and restriction while the API is still up. A failure is logged, never fails the tick.
+    if (harnessStarted) {
+      const e = sh("node", [HARNESS, "end", outDir, tag], { cwd: tree });
+      if (e.status !== 0)
+        console.error(`beta: harness state end failed: ${String(e.stderr).trim()}`);
+    }
     sh("npm", ["run", "local:down"], { cwd: tree });
     pruneBuildCache();
     removeTree((a) => sh("git", a, { cwd: ROOT }), tree); // the tree this tick made, only

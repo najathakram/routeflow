@@ -55,5 +55,10 @@
     "search": "E2E-FIX-PO-BILLED",
     "field": "poNumber",
     "searchParam": false
+  },
+  "product.restricted": {
+    "path": "/products",
+    "search": "E2E-FIX-RESTRICTED",
+    "field": "sku"
   }
 }
