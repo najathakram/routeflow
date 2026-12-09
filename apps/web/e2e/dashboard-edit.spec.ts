@@ -111,4 +111,37 @@ test.describe("Dashboard edit mode", () => {
     }
     await expect(page.getByRole("button", { name: "Done" })).toBeFocused({ timeout: 5000 });
   });
+
+  // W-1497 PR-D, real Chromium: a native select with aria-disabled still opens and changes by keyboard, so only a timed read
+  // after real key presses shows the choice never switches and focus stays on the select. Reads and saves are stubbed.
+  test("Edit for: while the draft is dirty a real ArrowDown never switches the target, and focus stays", async ({
+    page,
+  }) => {
+    let roleReads = 0;
+    await page.route("**/layouts/dashboard/roles/**", (route) => {
+      roleReads += 1;
+      return route.fulfill({
+        json: { roleScopeId: "builtin:OPERATOR", role: null, personalCount: 0 },
+      });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/dashboard");
+    await waitForDataLoaded(page);
+    await page.getByRole("button", { name: "Edit dashboard" }).click();
+    const select = page.getByRole("combobox", { name: "Edit for" });
+    await page.getByRole("button", { name: "Hide Low stock" }).click();
+    await select.focus();
+    await expect(select).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("ArrowDown");
+    let waited = 0;
+    for (const ms of [50, 300, 1000]) {
+      await page.waitForTimeout(ms - waited);
+      waited = ms;
+      await expect(select, `focus at ${ms} ms`).toBeFocused();
+      await expect(select).toHaveValue("me");
+    }
+    const reason = await select.getAttribute("aria-describedby");
+    await expect(page.locator(`#${reason}`)).toContainText("Done or Cancel");
+    expect(roleReads).toBe(0);
+  });
 });

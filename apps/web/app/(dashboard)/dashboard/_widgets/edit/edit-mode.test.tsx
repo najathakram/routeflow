@@ -842,3 +842,104 @@ describe("edit mode: second Beta 2 round", () => {
     });
   });
 });
+
+describe("edit mode: role defaults (W-1497 PR-D)", () => {
+  const OPS = "/layouts/dashboard/roles/builtin:OPERATOR";
+  const roleRow = {
+    scopeId: "builtin:OPERATOR",
+    doc: { widgets: ["stat-cards", "pipeline"], hidden: [] },
+    version: 2,
+    updatedAt: "2026-12-01T12:00:00.000Z",
+    changedBySupportAt: null,
+  };
+  const operatorView = (user: unknown, role: unknown) => ({
+    data: { surface: "DASHBOARD", source: "USER", roleScopeId: "builtin:OPERATOR", user, role },
+  });
+  const asAdmin = () => {
+    authUser = { id: "adm1", role: "TENANT_ADMIN", tenantSlug: "acme", tenantId: "t1" };
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === "/layouts/dashboard"
+          ? {
+              data: {
+                surface: "DASHBOARD",
+                source: "BUILT_IN",
+                roleScopeId: "builtin:TENANT_ADMIN",
+                user: null,
+                role: null,
+              },
+            }
+          : url === OPS
+            ? { data: { roleScopeId: "builtin:OPERATOR", role: roleRow, personalCount: 2 } }
+            : { data: {} },
+      ),
+    );
+  };
+  const editFor = () => screen.findByRole("combobox", { name: "Edit for" });
+
+  it("admin adds Low stock to the Operators default -> a personalised operator sees it in place; one who hid it does not", async () => {
+    asAdmin();
+    mockPut.mockImplementation((_url: string, body: { doc: unknown }) =>
+      Promise.resolve({ data: { ...roleRow, doc: body.doc, version: 3 } }),
+    );
+    const admin = renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    fireEvent.change(await editFor(), { target: { value: "builtin:OPERATOR" } });
+    expect(
+      await within(bar).findByText(
+        /2 people use their own layout\. They keep it until they reset\./,
+      ),
+    ).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "Reset the Operators default" })).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Add widget" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Low stock/ }));
+    fireEvent.click(within(bar).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    const [url, sent] = mockPut.mock.calls[0] as [
+      string,
+      { doc: unknown; expectedVersion: number },
+    ];
+    expect(url).toBe(OPS);
+    expect(sent).toEqual({
+      doc: { widgets: ["stat-cards", "pipeline", "low-stock"], hidden: [] },
+      expectedVersion: 2,
+    });
+    admin.unmount();
+
+    // the saved default as an operator reads it: one kept their own list, one hid Low stock
+    authUser = { id: "u1", role: "OPERATOR", tenantSlug: "acme", tenantId: "t1" };
+    const savedRole = { ...roleRow, doc: sent.doc, version: 3 };
+    const mine = { ...row(), doc: { widgets: ["pipeline", "stat-cards"], hidden: [] } };
+    mockGet.mockImplementation(() => Promise.resolve(operatorView(mine, savedRole)));
+    const kept = renderWithProviders(<DashboardPage />);
+    expect(await screen.findByRole("heading", { name: "Low stock" })).toBeTruthy();
+    kept.unmount();
+    window.localStorage.clear();
+    const hid = { ...mine, doc: { widgets: ["pipeline", "stat-cards"], hidden: ["low-stock"] } };
+    mockGet.mockImplementation(() => Promise.resolve(operatorView(hid, savedRole)));
+    renderWithProviders(<DashboardPage />);
+    await screen.findByRole("button", { name: "Edit dashboard" });
+    expect(screen.queryByRole("heading", { name: "Low stock" })).toBeNull();
+  });
+
+  it("Edit for is aria-disabled, with its reason, while the Me draft is dirty", async () => {
+    asAdmin();
+    renderWithProviders(<DashboardPage />);
+    const bar = await openEditor();
+    const select = await editFor();
+    expect(select.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Hide Low stock" }));
+    expect(select.getAttribute("aria-disabled")).toBe("true");
+    const reason = select.getAttribute("aria-describedby");
+    expect(document.getElementById(reason ?? "none")?.textContent).toMatch(/Done or Cancel/);
+    fireEvent.change(select, { target: { value: "builtin:OPERATOR" } });
+    expect(mockGet).not.toHaveBeenCalledWith(OPS);
+    expect(within(bar).getByRole("button", { name: "Done" })).toBeTruthy();
+  });
+
+  it("an operator has no Edit for", async () => {
+    renderWithProviders(<DashboardPage />);
+    await openEditor();
+    expect(screen.queryByRole("combobox", { name: "Edit for" })).toBeNull();
+  });
+});
