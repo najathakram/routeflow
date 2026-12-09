@@ -17,7 +17,7 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
     "The customer has an online payment open. You can edit once they pay, it's cancelled, or it expires.",
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit note instead.",
-  CREDIT: "A credit note or return covers part of this invoice, so that part can't change.",
+  CREDIT: "A credit memo or return covers this invoice, so it can't be changed.",
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice is in a tax month that was already filed.",

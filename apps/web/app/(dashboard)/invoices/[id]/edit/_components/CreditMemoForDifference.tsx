@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { InvoiceEditPreview } from "@routeflow/types";
-import { Button, useToast } from "@routeflow/ui/web";
+import { Button } from "@routeflow/ui/web";
 import { INVOICE_EDIT_REFUSAL_COPY } from "@/lib/invoice-edit-refusal-copy";
 import {
   CreditMemoForm,
@@ -55,7 +55,7 @@ export function CreditMemoForDifference({
   onExcessRefused?: () => void;
 }) {
   const router = useRouter();
-  const { toast } = useToast();
+  const forThis = React.useRef(false);
   const [open, setOpen] = React.useState(false);
   const own = React.useRef<MemoHold>({});
   const held = hold ?? own.current;
@@ -84,18 +84,19 @@ export function CreditMemoForDifference({
       <CreditMemoForm
         open={open}
         onClose={() => setOpen(false)}
-        onSuccess={() => router.push(`/invoices/${invoice.id}`)}
-        onMemoCreated={(_id, number) => {
+        onSuccess={() => {
+          if (forThis.current) router.push(`/invoices/${invoice.id}`);
+        }}
+        describeCreated={(cn) =>
+          cn.invoiceId === invoice.id ? INVOICE_EDIT_REFUSAL_COPY.CREDIT : undefined
+        }
+        onMemoCreated={(_id, number, forInvoiceId) => {
           held.made = { excess, number };
           redraw();
-          // The invoice refetch after the create can swap this screen for the page's refusal and unmount the form before
-          // Done, so the landing happens now: the saved invoice, the memo named, and why it can't be edited any more.
-          toast({
-            title: number ? `Credit memo ${number} made` : "Credit memo made",
-            description: INVOICE_EDIT_REFUSAL_COPY.CREDIT,
-            duration: 8000,
-          });
-          router.push(`/invoices/${invoice.id}`);
+          // "For invoice" can be changed in the form, so only a memo the server saved for THIS invoice locks it: land on
+          // the invoice (the toast already names the memo and the reason). Any other memo stays on the edit page.
+          forThis.current = forInvoiceId === invoice.id;
+          if (forThis.current) router.push(`/invoices/${invoice.id}`);
         }}
         customer={customer}
         invoice={invoice}

@@ -100,6 +100,13 @@ const show = (p: any, creditMemo: any = MEMO) =>
       creditMemo={creditMemo ?? undefined}
     />,
   );
+// Each toast is one li in the viewport (the radix title is announced twice, so text queries over-count).
+const toastTitles = () =>
+  Array.from(document.querySelectorAll("li[data-state]"))
+    .map((li) => li.textContent ?? "")
+    .filter((t) => /^Credit memo CN-[0-9]+ created/.test(t));
+const memoLine = () =>
+  screen.queryAllByText("Credit memo CN-1 created").find((e) => e.tagName === "P");
 const BUTTON = /make a credit memo for the difference/i;
 
 beforeEach(() => {
@@ -156,14 +163,28 @@ describe("W-1722 PR B: the credit memo button", () => {
     expect(why).not.toMatch(/3 boxes/);
   });
 
-  it("W-1722 landing: once the memo is made the router goes to the invoice and the toast names the memo and the credit reason", async () => {
+  it("W-1722 landing: a memo saved for THIS invoice goes to the invoice with ONE toast naming it and the credit reason", async () => {
     show(preview());
     const user = userEvent.setup();
     await openAndGive(user);
     // No Done click: the invoice refetch can unmount this form before the clerk reaches Done.
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
-    expect(await screen.findByText("Credit memo CN-1 made")).toBeTruthy();
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
     expect(screen.getByText(INVOICE_EDIT_REFUSAL_COPY.CREDIT)).toBeTruthy();
+  });
+
+  it("W-1722 landing: a memo saved for another invoice (or none) stays on the edit page, one plain toast, no lock reason", async () => {
+    mockPost.mockResolvedValue({
+      data: { id: "cn-2", creditNoteNumber: "CN-2", customerId: "cust-1", invoiceId: null },
+    });
+    show(preview());
+    const user = userEvent.setup();
+    await openAndGive(user);
+    await waitFor(() => expect(toastTitles()).toHaveLength(1));
+    expect(screen.queryByText(INVOICE_EDIT_REFUSAL_COPY.CREDIT)).toBeNull();
+    const done = screen.queryByRole("button", { name: "Done" });
+    if (done) await user.click(done);
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it("an in_place preview shows no button", () => {
@@ -190,7 +211,7 @@ describe("W-1722 fix round: one memo per review, capped, version-checked", () =>
     await openAndGive(user);
     await screen.findByRole("button", { name: "Done" });
     await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.getByText("Credit memo CN-1 created")).toBeTruthy();
+    expect(memoLine()).toBeTruthy();
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
@@ -454,7 +475,7 @@ describe("W-1722 fix round 2: the prompt survives Back and Review", () => {
     await user.click(screen.getByRole("button", { name: /back to editing/i }));
     await user.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
-    expect(screen.getByText("Credit memo CN-1 created")).toBeTruthy();
+    expect(memoLine()).toBeTruthy();
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
 

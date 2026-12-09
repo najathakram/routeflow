@@ -241,7 +241,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     );
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    expect(screen.getByRole("alert").textContent).toMatch(/credit note or return/i);
+    expect(screen.getByRole("alert").textContent).toMatch(/credit memo or return/i);
     expect(JSON.stringify(toast.mock.calls)).not.toContain("SENTINEL");
     expect(document.body.textContent).not.toContain("SENTINEL");
     expect(toast).not.toHaveBeenCalled();

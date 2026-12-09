@@ -40,6 +40,7 @@ export function CreditAmountPane({
   excessBound,
   onExcessRefused,
   expectedInvoiceUpdatedAt,
+  describeCreated,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
   /** R-1610: the invoice the form's one "For invoice" field holds ("" = none). The pane has no picker of its own. */
@@ -54,7 +55,10 @@ export function CreditAmountPane({
     creditNoteId: string,
     autoApplyResult?: MemoAutoApplyResult,
     creditNoteNumber?: string,
+    forInvoiceId?: string | null,
   ) => void;
+  /** W-1722: a line under the success toast, from the created memo (the saved `invoiceId`, not the form's state). */
+  describeCreated?: (cn: { invoiceId?: string | null }) => string | undefined;
   /** R-1616: the one line under Save when "Automatically apply credits" is on; null/absent = nothing to say. */
   autoApplyLine?: string | null;
   /** W-1722: the server's figure to open on, shown as given (editable); absent = an empty amount. */
@@ -181,11 +185,13 @@ export function CreditAmountPane({
       {
         onSuccess: (cn) => {
           toast({
-            title: "Credit memo created",
-            description: cn.creditNoteNumber,
+            title: cn.creditNoteNumber
+              ? `Credit memo ${cn.creditNoteNumber} created`
+              : "Credit memo created",
+            description: describeCreated?.(cn),
             variant: "success",
           });
-          onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber);
+          onCreated(cn.id, cn.autoApplyResult, cn.creditNoteNumber, cn.invoiceId);
         },
         onError: (err) => {
           setConfirming(false);
