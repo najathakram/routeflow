@@ -44,6 +44,37 @@ function fmt(n?: number) {
   return formatMoney(n);
 }
 
+// F141 F142: the initials circle and a name that truncates with the full name on hover; the card and the row share it.
+function SupplierNameCell({
+  name,
+  contactName,
+  layout,
+}: {
+  name: string;
+  contactName?: string | null;
+  layout: "card" | "row";
+}) {
+  const card = layout === "card";
+  return (
+    <div className={card ? "flex items-start gap-2 min-w-0" : "flex items-center gap-2.5"}>
+      <Avatar name={name} size="sm" className={card ? "mt-0.5" : undefined} />
+      <div className={card ? "min-w-0" : "min-w-0 max-w-[16rem]"}>
+        <p
+          className={
+            card
+              ? "truncate font-semibold text-navy leading-snug"
+              : "truncate font-medium text-navy text-sm"
+          }
+          title={name}
+        >
+          {name}
+        </p>
+        {contactName && <p className="text-xs text-navy/70">{contactName}</p>}
+      </div>
+    </div>
+  );
+}
+
 // F143 F144: an Active badge on every row is noise; only Inactive shows, and says what it means.
 function InactiveBadge() {
   return (
@@ -408,15 +439,7 @@ function SupplierCard({
 
       {/* Header row */}
       <div className={cn("flex items-start justify-between gap-2", selectMode && "pl-6")}>
-        <div className="flex items-start gap-2 min-w-0">
-          <Avatar name={supplier.name} size="sm" className="mt-0.5" />
-          <div className="min-w-0">
-            <p className="truncate font-semibold text-navy leading-snug" title={supplier.name}>
-              {supplier.name}
-            </p>
-            {supplier.contactName && <p className="text-xs text-navy/70">{supplier.contactName}</p>}
-          </div>
-        </div>
+        <SupplierNameCell name={supplier.name} contactName={supplier.contactName} layout="card" />
         <div className="flex shrink-0 items-center gap-1">
           {!supplier.isActive && <InactiveBadge />}
           <button
@@ -613,15 +636,7 @@ function SupplierRow({
 
       {/* Name + contact */}
       <td className="px-4 py-3">
-        <div className="flex items-center gap-2.5">
-          <Avatar name={supplier.name} size="sm" />
-          <div className="min-w-0 max-w-[16rem]">
-            <p className="truncate font-medium text-navy text-sm" title={supplier.name}>
-              {supplier.name}
-            </p>
-            {supplier.contactName && <p className="text-xs text-navy/70">{supplier.contactName}</p>}
-          </div>
-        </div>
+        <SupplierNameCell name={supplier.name} contactName={supplier.contactName} layout="row" />
       </td>
 
       {/* Phone / email */}
