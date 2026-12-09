@@ -16,7 +16,9 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
-  useAuth: () => ({ user: { id: "u1", role: "TENANT_ADMIN", tenantSlug: "acme" } }),
+  useAuth: () => ({
+    user: { id: "u1", role: "TENANT_ADMIN", tenantSlug: "acme", tenantId: "t-acme" },
+  }),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/tenant-features", () => ({
@@ -64,6 +66,7 @@ jest.mock("@/lib/api/drivers", () => ({ useDrivers: () => q() }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => q() }));
 
 beforeEach(() => {
+  window.localStorage.clear();
   zone = "America/Chicago";
   jest.useFakeTimers({
     now: new Date("2026-12-08T16:00:00Z"),
@@ -153,5 +156,32 @@ describe("Dashboard: the business's zone, not the browser's", () => {
     await act(() => new Promise((r) => setTimeout(r, 10))); // let the observers re-render
     expect(screen.getByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
     expect(screen.getByText(/^10:00/)).toBeInTheDocument();
+  });
+
+  // W-1497 follow-up: the last zone this browser saw stands in while /settings is slow; the server's zone always wins.
+  describe("a remembered zone", () => {
+    const KEY = "rf.dashboard.lastZone.t-acme";
+    const slowSettings = () => {
+      const base = mockGet.getMockImplementation()!;
+      mockGet.mockImplementation((url: string) =>
+        url === "/settings" ? new Promise(() => {}) : base(url),
+      );
+    };
+
+    it("greets at once from it while /settings has not answered", async () => {
+      window.localStorage.setItem(KEY, "America/Chicago");
+      slowSettings();
+      renderWithProviders(<DashboardPage />);
+      expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+    });
+
+    it("is replaced by the server's zone once /settings answers", async () => {
+      window.localStorage.setItem(KEY, "Asia/Kolkata"); // 21:30 there: evening
+      zone = "America/Chicago";
+      renderWithProviders(<DashboardPage />);
+      expect(await screen.findByRole("heading", { name: /Good morning/ })).toBeInTheDocument();
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+      expect(window.localStorage.getItem(KEY)).toBe("America/Chicago");
+    });
   });
 });
