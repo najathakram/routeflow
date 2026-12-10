@@ -122,7 +122,7 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     invStatus: 2,
     tag: "exempt:updates only shipping carrier, tracking and shipped-at on non-VOID invoices; it touches no money and no status",
   },
-  "orders/orders.service.ts": {
+  "orders/order-delete-invoices.ts": {
     pay: 1,
     invStatus: 0,
     tag: "guarded:deleteOrder refuses a WRITTEN_OFF invoice that carries outside money up front (door order-cancel), and one with write-off events at assertNoWriteOffHistory, before its payment delete",
