@@ -8,6 +8,7 @@
  *
  * Staff screens only: `number` and `reference` are staff-typed, so a buyer-facing screen never prints them (SA-1208 D2).
  */
+import type { AdvanceUnavailableReason } from "./customers";
 import type { PaymentStatus } from "./enums";
 
 export type ReceiptKind =
@@ -83,10 +84,12 @@ export interface ReceiptApplication {
   advancePaymentId: string | null;
 }
 
-/** Unused credit: the ORIGINAL amount of the advance linked by `sourcePaymentId`. `amount` null = "not recorded". */
+/** Kept as credit: the ORIGINAL advance `amount` (null = not recorded), what of it is `spendable` now, and why not. */
 export interface ReceiptUnapplied {
   amount: number | null;
   advancePaymentId: string | null;
+  spendable: number | null;
+  unavailable: AdvanceUnavailableReason | null;
 }
 
 export interface ReceiptGroupView {

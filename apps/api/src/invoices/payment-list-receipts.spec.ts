@@ -6,6 +6,7 @@
  */
 import { PrismaService } from "../prisma/prisma.service";
 import { listAllPayments } from "./payment-list-query";
+import { readListReceipts } from "./payment-receipt-group";
 
 type Row = Record<string, any>;
 let seq = 0;
@@ -131,5 +132,13 @@ describe("listAllPayments: one receipt tag per office check", () => {
     const { deps, db } = list(rows);
     await listAllPayments(deps, {});
     expect(db.invoicePayment.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("W-1896 9: a list page makes no advance or spendability read for its receipt tags", async () => {
+    const rows = [1, 2].map((i) => pay({ amount: 10, paymentGroupId: `g-adv-${i}` }));
+    const { deps, db } = list(rows);
+    const tags = await readListReceipts(deps.prisma, rows as any);
+    expect(tags.size).toBe(2); // the tags are still built
+    expect(db.advancePayment.findMany).toHaveBeenCalledTimes(0); // red: once per confirmed office group
   });
 });

@@ -915,4 +915,434 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(await auditRows(s)).toBe(0);
     }, 60_000);
   });
+
+  describe("W-1909: a VOID invoice moves to an active customer and stays VOID", () => {
+    const voided = (label: string, o: Parameters<typeof seed>[1] = {}) =>
+      seed(label, { status: "VOID", lines: [PLAIN], ...o });
+    const userOf = async (customerId: string) =>
+      (await prisma.customer.findUniqueOrThrow({ where: { id: customerId } })).userId;
+    const setUserStatus = async (customerId: string, status: "ACTIVE" | "INACTIVE" | "SUSPENDED") =>
+      prisma.user.update({ where: { id: await userOf(customerId) }, data: { status } });
+    const invoiceOf = (s: S) => prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } });
+    const billed = async (s: S) => {
+      const inv = await prisma.invoice.findUniqueOrThrow({
+        where: { id: s.inv.id },
+        include: { items: { orderBy: { id: "asc" } } },
+      });
+      return {
+        figures: [inv.subtotal, inv.taxAmount, inv.discount, inv.shippingFee, inv.total].map(
+          String,
+        ),
+        lines: inv.items.map((i) =>
+          [i.unitPrice, i.taxRate, i.subtotal, i.categoryTaxAmount, i.qty].map(String),
+        ),
+        terms: [inv.terms, inv.notes, inv.paymentTermsLabel, inv.voidedAt, inv.issueDate],
+      };
+    };
+    const ledger = (s: S) =>
+      prisma.regulatedSalesLedger.findMany({
+        where: { invoiceId: s.inv.id },
+        orderBy: { id: "asc" },
+      });
+    /** A regulated SALE row of the invoice in `bucket`, and (optionally) its REVERSAL in `reversalBucket`. */
+    const regulate = async (s: S, bucket: string, reversalBucket?: string) => {
+      const cat = await prisma.trackedCategory.create({
+        data: { tenantId: s.tenantId, name: `tobacco w1909 ${s.tenantId}` },
+      });
+      const row = (entryType: "SALE" | "REVERSAL", periodBucket: string) =>
+        prisma.regulatedSalesLedger.create({
+          data: {
+            tenantId: s.tenantId,
+            trackedCategoryId: cat.id,
+            entryType,
+            invoiceId: s.inv.id,
+            invoiceItemId: s.rows[0].id,
+            qty: entryType === "SALE" ? 2 : -2,
+            netSales: entryType === "SALE" ? 100 : -100,
+            soldAt: new Date(`${periodBucket}-10T12:00:00Z`),
+            periodBucket,
+          },
+        });
+      await row("SALE", bucket);
+      if (reversalBucket) await row("REVERSAL", reversalBucket);
+      return cat;
+    };
+
+    it("T1: moves a VOID order-less invoice; it stays VOID, every billed column unchanged, one audit row", async () => {
+      const s = await voided("t1", {
+        lines: [TAXED],
+        header: { taxAmount: 10, total: 110 },
+      });
+      const b = await customerOf(s);
+      await prisma.invoice.update({
+        where: { id: s.inv.id },
+        data: {
+          pdfUrl: "https://example.com/old.pdf",
+          viewedAt: new Date(),
+          billTo: { name: "acme old" },
+          shipTo: { name: "acme old dock" },
+        },
+      });
+      const before = await billed(s);
+      const out: any = await move(s, b.id, { reason: "wrong account" });
+      expect(out.customerId).toBe(b.id);
+      const after = await invoiceOf(s);
+      expect(after.customerId).toBe(b.id);
+      expect(after.status).toBe("VOID");
+      expect(await billed(s)).toEqual(before);
+      expect([after.pdfUrl, after.viewedAt, after.billTo, after.shipTo]).toEqual([
+        null,
+        null,
+        null,
+        null,
+      ]);
+      expect(await auditRows(s)).toBe(1);
+    });
+
+    it("T2: a VOID invoice of an admitted delivered office order moves with its order and batch; all stay on B, invoice VOID", async () => {
+      const s = await voided("t2", { withOrder: true });
+      const b = await customerOf(s);
+      const batch = await prisma.deliveryBatch.create({
+        data: { tenantId: s.tenantId, customerId: s.customerId },
+      });
+      await prisma.invoice.update({ where: { id: s.inv.id }, data: { deliveryBatchId: batch.id } });
+      await move(s, b.id);
+      expect((await invoiceOf(s)).customerId).toBe(b.id);
+      expect((await invoiceOf(s)).status).toBe("VOID");
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: s.orderId! } })).customerId).toBe(
+        b.id,
+      );
+      expect(
+        (await prisma.deliveryBatch.findUniqueOrThrow({ where: { id: batch.id } })).customerId,
+      ).toBe(b.id);
+    });
+
+    it("T3: a VOID invoice whose order has a live re-issued invoice refuses ORDER_LINKED; nothing written", async () => {
+      const s = await voided("t3", { withOrder: true });
+      await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId,
+          invoiceNumber: `INV-RE-${s.tenantId}`,
+          status: "SENT",
+          subtotal: 100,
+          total: 100,
+        },
+      });
+      await refuses(s, (await customerOf(s)).id, "ORDER_LINKED", { nextStep: "OPEN_ORDER" });
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: s.orderId! } })).customerId).toBe(
+        s.customerId,
+      );
+    });
+
+    it("T4a: a VOID invoice with regulated ledger rows and no filing moves; the rows' ids and count are unchanged", async () => {
+      const s = await voided("t4a");
+      await regulate(s, "2031-07", "2031-08");
+      const b = await customerOf(s);
+      const before = (await ledger(s)).map((r) => r.id);
+      expect(before).toHaveLength(2);
+      await move(s, b.id);
+      const after = await invoiceOf(s);
+      expect([after.customerId, after.status]).toEqual([b.id, "VOID"]);
+      expect((await ledger(s)).map((r) => r.id)).toEqual(before);
+    });
+
+    it("T4b: a VOID invoice whose SALE month has a filing is refused FILED_PERIOD with the void sentence and no step; customer still A", async () => {
+      const s = await voided("t4b");
+      const cat = await regulate(s, "2031-02");
+      await prisma.regulatedFiling.create({
+        data: {
+          tenantId: s.tenantId,
+          trackedCategoryId: cat.id,
+          reportTemplate: "GENERIC",
+          periodKey: "2031-02",
+          periodStart: new Date("2031-02-01T00:00:00Z"),
+          periodEnd: new Date("2031-03-01T00:00:00Z"),
+          status: "GENERATED",
+          rows: [],
+        },
+      });
+      await refuses(s, (await customerOf(s)).id, "FILED_PERIOD", {
+        nextStep: null,
+        message:
+          "This invoice's tax month is already filed, so its customer can't change. Create a new invoice for the right customer.",
+      });
+      expect(await customerIdOf(s)).toBe(s.customerId);
+    });
+
+    it("T4c: a VOID invoice whose REVERSAL month has a tobacco report is refused FILED_PERIOD; customer still A", async () => {
+      const s = await voided("t4c");
+      await regulate(s, "2031-05", "2031-06"); // the sale month is clean; the void's reversal month has a report
+      await prisma.tobaccoReport.create({
+        data: {
+          tenantId: s.tenantId,
+          periodYear: 2031,
+          periodMonth: 6,
+          periodStart: new Date("2031-06-01T00:00:00Z"),
+          periodEnd: new Date("2031-07-01T00:00:00Z"),
+          status: "GENERATED",
+          rows: [],
+        },
+      });
+      await refuses(s, (await customerOf(s)).id, "FILED_PERIOD");
+      expect(await customerIdOf(s)).toBe(s.customerId);
+    });
+
+    it("a VOID invoice still refuses every other cause it refused as a draft (PAYMENT_RECORDED here)", async () => {
+      const s = await voided("t4p");
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: s.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: s.tenantId,
+        } as never,
+      });
+      await refuses(s, (await customerOf(s)).id, "PAYMENT_RECORDED");
+    });
+
+    it("T6: an INACTIVE and a SUSPENDED target are refused TARGET_INACTIVE, on a draft and on a void invoice; customer still A", async () => {
+      for (const [label, make] of [
+        ["draft", draft],
+        ["void", voided],
+      ] as const) {
+        const s = await make(`t6-${label}`);
+        for (const status of ["INACTIVE", "SUSPENDED"] as const) {
+          const b = await customerOf(s);
+          await setUserStatus(b.id, status);
+          await refuses(s, b.id, "TARGET_INACTIVE", {
+            nextStep: null,
+            message: `${b.businessName} is inactive. Pick an active customer.`,
+          });
+        }
+        expect(await customerIdOf(s)).toBe(s.customerId);
+      }
+    });
+
+    it("T7: a move back to the previous customer is not refused TARGET_INACTIVE, even when that customer is now inactive; another inactive one still is", async () => {
+      const s = await voided("t7");
+      const b = await customerOf(s);
+      const c = await customerOf(s);
+      await move(s, b.id);
+      await setUserStatus(s.customerId, "INACTIVE");
+      await setUserStatus(c.id, "INACTIVE");
+      await refuses(s, c.id, "TARGET_INACTIVE");
+      const out: any = await move(s, s.customerId); // the Undo: A is the `before` of the latest move
+      expect(out.customerId).toBe(s.customerId);
+      await refuses(s, c.id, "TARGET_INACTIVE"); // the exemption is that one customer, not every inactive one
+    });
+
+    it("T10: a move clears every line's old restriction stamp (only the mover's survives); unvoid then holds no stale coverage", async () => {
+      const s = await voided("t10", { withOrder: true });
+      const b = await customerOf(s);
+      await prisma.invoiceItem.update({
+        where: { id: s.rows[0].id },
+        data: {
+          restrictionOverrideReason: "approved for A",
+          restrictionOverrideBy: "u1",
+          restrictionOverrideAt: new Date(),
+          restrictionOverrideRuleIds: ["r1:CA"],
+        },
+      });
+      const stamp = jest.fn(async (tx: any, invoiceId: string) => {
+        await tx.invoiceItem.updateMany({
+          where: { invoiceId },
+          data: { restrictionOverrideReason: "mover ack", restrictionOverrideRuleIds: ["r2:NV"] },
+        });
+      });
+      restrictions.assertLinesSellable.mockResolvedValueOnce({ stamp, recheck: jest.fn() });
+      await move(s, b.id);
+      const line = await prisma.invoiceItem.findUniqueOrThrow({ where: { id: s.rows[0].id } });
+      expect([line.restrictionOverrideReason, line.restrictionOverrideRuleIds]).toEqual([
+        "mover ack",
+        ["r2:NV"],
+      ]);
+      // the mover's stamp writes no actor, so the old customer's approver must be gone too
+      expect(line.restrictionOverrideBy).toBeNull();
+      // without a mover acknowledgement nothing is left at all, and unvoid judges the line with no held stamp
+      const s2 = await voided("t10b", { withOrder: true });
+      const b2 = await customerOf(s2);
+      await prisma.invoiceItem.update({
+        where: { id: s2.rows[0].id },
+        data: {
+          restrictionOverrideReason: "approved for A",
+          restrictionOverrideBy: "u1",
+          restrictionOverrideAt: new Date(),
+          restrictionOverrideRuleIds: ["r1:CA"],
+        },
+      });
+      await move(s2, b2.id);
+      const cleared = await prisma.invoiceItem.findUniqueOrThrow({ where: { id: s2.rows[0].id } });
+      expect([
+        cleared.restrictionOverrideReason,
+        cleared.restrictionOverrideBy,
+        cleared.restrictionOverrideAt,
+        cleared.restrictionOverrideRuleIds,
+      ]).toEqual([null, null, null, []]);
+      const gate = (h.ctx.invoicesService as any).sellingRestrictions
+        .assertLinesSellable as jest.Mock;
+      gate.mockClear();
+      await run(s2.tenantId, () =>
+        h.ctx.invoicesService.unvoidInvoice(s2.inv.id, s2.actor("TENANT_ADMIN")),
+      );
+      const call = gate.mock.calls[0][0];
+      expect(call.customerId).toBe(b2.id);
+      expect(
+        call.held.map(
+          (x: { restrictionOverrideRuleIds: string[] }) => x.restrictionOverrideRuleIds,
+        ),
+      ).toEqual([[]]);
+    });
+
+    it("T11: unvoid after a move judges the new customer at the order's kind (the move did too) and re-claims invoicedQty", async () => {
+      const s = await voided("t11", { withOrder: true });
+      const b = await customerOf(s);
+      await prisma.order.update({ where: { id: s.orderId! }, data: { fulfillPath: "PICKUP" } });
+      const item = await prisma.orderItem.create({
+        data: {
+          orderId: s.orderId!,
+          productId: s.product.id,
+          qty: 2,
+          unitPrice: 50,
+          subtotal: 100,
+          invoicedQty: 0,
+          tenantId: s.tenantId,
+        } as never,
+      });
+      await prisma.invoiceItem.update({
+        where: { id: s.rows[0].id },
+        data: { orderItemId: item.id },
+      });
+      restrictions.assertLinesSellable.mockClear();
+      await move(s, b.id);
+      const moveCall = restrictions.assertLinesSellable.mock.calls.at(-1)![0];
+      const gate = (h.ctx.invoicesService as any).sellingRestrictions
+        .assertLinesSellable as jest.Mock;
+      gate.mockClear();
+      const out: any = await run(s.tenantId, () =>
+        h.ctx.invoicesService.unvoidInvoice(s.inv.id, s.actor("TENANT_ADMIN")),
+      );
+      const unvoidCall = gate.mock.calls[0][0];
+      expect(moveCall).toMatchObject({ customerId: b.id, fulfilmentKind: "PICKUP" });
+      expect(unvoidCall).toMatchObject({ customerId: b.id, fulfilmentKind: "PICKUP" });
+      expect(out).toMatchObject({ status: "DRAFT", customerId: b.id });
+      expect(
+        Number((await prisma.orderItem.findUniqueOrThrow({ where: { id: item.id } })).invoicedQty),
+      ).toBe(2);
+    });
+
+    it("T12: a move clears billTo and shipTo, on a draft and on a void invoice", async () => {
+      for (const [label, make] of [
+        ["draft", draft],
+        ["void", voided],
+      ] as const) {
+        const s = await make(`t12-${label}`);
+        await prisma.invoice.update({
+          where: { id: s.inv.id },
+          data: { billTo: { name: "acme old" }, shipTo: { name: "acme old dock" } },
+        });
+        await move(s, (await customerOf(s)).id);
+        const after = await invoiceOf(s);
+        expect([after.billTo, after.shipTo]).toEqual([null, null]);
+      }
+    });
+
+    it("a VOID move writes no commission accrual money (the real sync zero-targets a void invoice)", async () => {
+      const s = await voided("t1c");
+      const b = await customerOf(s);
+      // Seeded so the check can fail: A's agent holds an unclaimed accrual with money on this invoice, and customer B has
+      // an agent with a rate above 0 who would earn on an issued invoice.
+      const effectiveFrom = new Date("2020-01-01T00:00:00Z");
+      const agentA = await prisma.salesAgent.create({
+        data: { tenantId: s.tenantId, name: "acme agent a" },
+      });
+      const agentB = await prisma.salesAgent.create({
+        data: { tenantId: s.tenantId, name: "acme agent b" },
+      });
+      await prisma.salesAgentRate.create({
+        data: { tenantId: s.tenantId, agentId: agentB.id, ratePct: 5, effectiveFrom },
+      });
+      await prisma.agentAssignment.create({
+        data: { tenantId: s.tenantId, customerId: b.id, agentId: agentB.id, effectiveFrom },
+      });
+      await prisma.commissionAccrual.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.inv.id,
+          agentId: agentA.id,
+          customerId: s.customerId,
+          basisDate: new Date(),
+          baseAmount: 100,
+          ratePct: 5,
+          rateSource: "AGENT_DEFAULT",
+          accruedAmount: 5,
+          payableAmount: 5,
+          claimedAmount: 0,
+        },
+      });
+      const before = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
+      expect(before.map((r) => Number(r.accruedAmount))).toEqual([5]);
+      await move(s, b.id, {}, moverReal);
+      const rows = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
+      // The real sync zero-targets a void invoice: A's unclaimed row (nothing claimed, no adjustments) is deleted, and B's
+      // agent earns no new row, so no money is left; any row that does remain carries customer B and zeros.
+      expect(
+        rows.filter((r) => Number(r.accruedAmount) !== 0 || Number(r.payableAmount) !== 0),
+      ).toEqual([]);
+      expect(rows.every((r) => r.customerId === b.id)).toBe(true);
+      expect(rows.some((r) => r.agentId === agentB.id)).toBe(false);
+    });
+  });
+
+  describe("W-1909: unvoid after a move judges the customer it restores", () => {
+    const unvoid = (s: S, invoiceId: string) =>
+      run(s.tenantId, () =>
+        h.ctx.invoicesService.unvoidInvoice(invoiceId, s.actor("TENANT_ADMIN")),
+      );
+    const voidSibling = async (s: S, label: string) => {
+      const sib = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId,
+          invoiceNumber: `INV-SIB-${label}-${s.tenantId}`,
+          status: "VOID",
+          subtotal: 100,
+          total: 100,
+        },
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: sib.id,
+          productId: s.product.id,
+          description: "widget sib",
+          position: 0,
+          qty: 2,
+          unitPrice: 50,
+          subtotal: 100,
+        },
+      });
+      return sib;
+    };
+
+    it("T9: a VOID sibling left with the old customer is refused ORDER_CUSTOMER_CHANGED at unvoid; nothing written", async () => {
+      const s = await draft("t9", { withOrder: true });
+      const b = await customerOf(s);
+      const sib = await voidSibling(s, "t9");
+      await move(s, b.id); // the order, and this invoice, now belong to B
+      await expect(unvoid(s, sib.id)).rejects.toMatchObject({
+        status: 409,
+        response: {
+          code: "ORDER_CUSTOMER_CHANGED",
+          message: expect.stringContaining(b.businessName),
+        },
+      });
+      const after = await prisma.invoice.findUniqueOrThrow({ where: { id: sib.id } });
+      expect(after.status).toBe("VOID");
+      expect(after.customerId).toBe(s.customerId);
+    });
+  });
 });

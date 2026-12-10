@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { InvoiceStatus, Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { InvoiceCustomerMoveRefusal, InvoiceCustomerMoveNextStep } from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
@@ -12,6 +12,7 @@ import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { CLEARED_OVERRIDE_STAMP } from "../common/restriction-override-columns";
 import { withAdvisoryLocks } from "../common/db-locks";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
@@ -20,6 +21,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { findFiledPeriod, findGeneratedTobaccoReport } from "../regulated/filed-periods";
 import { lockReturnCustomer, returnCustomerLockKey } from "../returns/return-customer-lock";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { orderFulfilmentKind } from "../selling-restrictions/sale-fulfilment";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import type { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { editedItemsTotals } from "./invoice-edit-figures";
@@ -101,6 +103,10 @@ export const MOVE_REFUSAL_COPY: Record<
     message: "This customer can't be billed. Pick a different customer.",
     nextStep: null,
   },
+  TARGET_INACTIVE: {
+    message: "This customer is inactive. Pick an active customer.",
+    nextStep: null,
+  },
   TOTALS_WOULD_CHANGE: {
     message:
       "Moving this invoice would change what it bills (tax or currency). Void it and create a new one for this customer.",
@@ -112,6 +118,23 @@ export const MOVE_REFUSAL_COPY: Record<
     nextStep: "VOID_INVOICE",
   },
 };
+
+/**
+ * W-1909: a VOID invoice in a filed tax month. The usual FILED_PERIOD sentence tells the user to void the invoice; a void
+ * one is already void. Pinned equal to `INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY` by the parity spec.
+ */
+export const MOVE_VOID_FILED_PERIOD_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "This invoice's tax month is already filed, so its customer can't change. Create a new invoice for the right customer.",
+  nextStep: null,
+};
+
+/** TARGET_INACTIVE names the customer (the shared `invoiceCustomerMoveInactiveMessage`, pinned by the parity spec). */
+export const moveInactiveMessage = (name: string): string =>
+  `${name} is inactive. Pick an active customer.`;
 
 /**
  * `BuyerPaymentRequest` statuses that hold a customer's pay request open. Mirrors `OPEN_REQUEST_STATUSES`
@@ -198,6 +221,9 @@ export interface CustomerMoveFacts {
     deleted: boolean;
     supplierOnly: boolean;
     walkIn: boolean;
+    /** W-1909: the target's login is not ACTIVE (INACTIVE or SUSPENDED), unless this is the Undo of the last move. */
+    inactive: boolean;
+    name: string;
   };
   /** True when any billed figure would differ at the target (currency, exemption, or the re-total). */
   totalsWouldChange: boolean;
@@ -212,7 +238,8 @@ export interface CustomerMoveFacts {
  */
 export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
   if (new Date(f.expectedUpdatedAt).getTime() !== new Date(f.updatedAt).getTime()) return "STALE";
-  if (f.status !== InvoiceStatus.DRAFT) return "NOT_DRAFT";
+  // W-1909: a VOID invoice moves too (it stays VOID); every other refusal below runs unchanged for both.
+  if (f.status !== InvoiceStatus.DRAFT && f.status !== InvoiceStatus.VOID) return "NOT_DRAFT";
   if (f.orderId && !(f.order && orderAdmits(f.order, f.target.targetExempt))) return "ORDER_LINKED";
   if (!f.orderId && f.deliveryBatchId) return "DELIVERY_BATCH"; // an order's own batch is judged in `orderAdmits`
   if (f.livePayments > 0) return "PAYMENT_RECORDED";
@@ -229,13 +256,21 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   if (f.claimedCommission > 0) return "COMMISSION_CLAIMED";
   if (f.target.sameCustomer || f.target.deleted || f.target.supplierOnly || f.target.walkIn)
     return "TARGET_INVALID";
+  if (f.target.inactive) return "TARGET_INACTIVE";
   if (f.totalsWouldChange) return "TOTALS_WOULD_CHANGE";
   if (f.filedPeriod) return "FILED_PERIOD";
   return null;
 }
 
-function refusalError(reason: InvoiceCustomerMoveRefusal, status: string): never {
-  const { message, nextStep } = MOVE_REFUSAL_COPY[reason];
+function refusalError(
+  reason: InvoiceCustomerMoveRefusal,
+  status: string,
+  targetName?: string,
+): never {
+  let { message, nextStep } = MOVE_REFUSAL_COPY[reason];
+  if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
+    ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
+  if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
   // A sent invoice is returned to draft first; a closed one (paid, void, written off) has no such step: void and re-enter.
   const step =
     reason === "NOT_DRAFT" && !(REVERTABLE_STATUSES as readonly string[]).includes(status)
@@ -273,6 +308,31 @@ function totalsWouldChange(
     same(t.shipping, inv.shippingFee) &&
     same(t.total, inv.total) &&
     rows.every((r, i) => same(catTax(clones[i]), catTax(r)))
+  );
+}
+
+/**
+ * W-1909 Undo: the target is the customer this invoice had before its latest move (that row's `meta.before`). An inactive
+ * old customer stays reachable that way, so Undo after a mistaken move always works.
+ */
+async function isUndoTarget(
+  db: any,
+  tenantId: string,
+  invoiceId: string,
+  targetId: string,
+): Promise<boolean> {
+  const last = await db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "invoice",
+      entityId: invoiceId,
+      action: "invoice.customer-changed",
+    },
+    orderBy: { createdAt: "desc" },
+    select: { meta: true },
+  });
+  return (
+    (last?.meta as { before?: { customerId?: string } } | null)?.before?.customerId === targetId
   );
 }
 
@@ -374,6 +434,8 @@ async function readMoveFacts(
       supplierOnly: true,
       isWalkIn: true,
       deletedAt: true,
+      businessName: true,
+      user: { select: { status: true } },
     },
   });
   if (!target) throw new NotFoundException("Customer not found"); // missing, or another business's: never named
@@ -430,6 +492,9 @@ async function readMoveFacts(
       deleted: target.deletedAt != null,
       supplierOnly: !!target.supplierOnly,
       walkIn: target.isWalkIn === true,
+      inactive:
+        target.user?.status !== "ACTIVE" && !(await isUndoTarget(db, tenantId, id, target.id)),
+      name: target.businessName as string,
     },
     totalsWouldChange: false,
     filedPeriod: false,
@@ -448,11 +513,13 @@ async function readMoveFacts(
 }
 
 /**
- * W-1850 PR-1: moves a DRAFT, order-less invoice to another customer. Nothing money-bearing is written: prices, tax,
- * terms and notes stay as they were set for the old customer (owner Q1) and the move REFUSES when any billed figure
- * would differ at the new customer (`TOTALS_WOULD_CHANGE`). Written: `Invoice.customerId`, the PDF and viewed stamps
- * cleared, each line's MSRP display snapshot re-stamped for the new customer, the commission sync after the write, and
- * one `invoice.customer-changed` audit row, all in one transaction under the invoice's row lock.
+ * W-1850 PR-1: moves a DRAFT, order-less invoice to another customer (W-1909: or a VOID one,
+ * which stays VOID). Nothing money-bearing is written: prices, tax, terms and notes stay as they
+ * were set for the old customer (owner Q1) and the move REFUSES when any billed figure would differ
+ * at the new customer (`TOTALS_WOULD_CHANGE`). Written: `Invoice.customerId`, the PDF and viewed
+ * stamps cleared, each line's MSRP display snapshot re-stamped for the new customer, the commission
+ * sync after the write, and one `invoice.customer-changed` audit row, all in one transaction under
+ * the invoice's row lock.
  */
 @Injectable()
 export class InvoiceCustomerMove {
@@ -468,11 +535,15 @@ export class InvoiceCustomerMove {
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
     const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto);
     const refused = customerMoveRefusal(pre.facts);
-    if (refused) refusalError(refused, pre.inv.status);
+    if (refused) refusalError(refused, pre.inv.status, pre.facts.target.name);
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
-        fulfilmentKind: await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
+        // A VOID invoice of an order is unvoided at the order's kind (unvoidParams), so it is judged there now too.
+        fulfilmentKind:
+          pre.inv.status === InvoiceStatus.VOID && pre.inv.orderId
+            ? await orderFulfilmentKind(this.prisma.forTenant(), pre.inv.orderId)
+            : await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
       }),
       channel: "STAFF",
     });
@@ -519,7 +590,7 @@ export class InvoiceCustomerMove {
           message: "This invoice changed while it was being moved. Reload it and try again.",
         });
       const lockedRefusal = customerMoveRefusal(now.facts);
-      if (lockedRefusal) refusalError(lockedRefusal, now.inv.status);
+      if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts.target.name);
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({
@@ -528,14 +599,28 @@ export class InvoiceCustomerMove {
         });
       }
       const moved = await tx.invoice.update({
-        where: { id, status: InvoiceStatus.DRAFT },
-        data: { customerId: now.targetId, pdfUrl: null, viewedAt: null },
+        where: { id, status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
+        data: {
+          customerId: now.targetId,
+          pdfUrl: null,
+          viewedAt: null,
+          billTo: Prisma.DbNull, // the old customer's address block is not the new one's (W-1909 G)
+          shipTo: Prisma.DbNull,
+        },
         include: { customer: { select: { id: true, businessName: true } } },
       });
       if (now.inv.orderId && now.inv.deliveryBatchId) {
         await tx.deliveryBatch.update({
           where: { id: now.inv.deliveryBatchId },
           data: { customerId: now.targetId },
+        });
+      }
+      // W-1909 D3: a VOID invoice's lines hold stamps judged for the OLD customer, and unvoid counts held stamps as coverage
+      // (sticky). Cleared here, so only the mover's own acknowledgement below survives and unvoid judges the rest live.
+      if (now.inv.status === InvoiceStatus.VOID) {
+        await tx.invoiceItem.updateMany({
+          where: { invoiceId: id },
+          data: { ...CLEARED_OVERRIDE_STAMP },
         });
       }
       await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy

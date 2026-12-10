@@ -41,6 +41,7 @@ import { NumberingService } from "../import/numbering.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { TILL_ADMIN } from "../testing/till-user";
+import { keptCreditOff } from "./testing/kept-credit-off";
 
 const paymentRows = (create: jest.Mock) =>
   create.mock.calls
@@ -53,6 +54,7 @@ describe("H-3 review fixes (R1, R2, M2)", () => {
   const storage = { delete: jest.fn().mockResolvedValue(undefined) };
 
   beforeEach(async () => {
+    keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
     storage.delete.mockClear();
     prisma = createMockPrisma();
     const module: TestingModule = await Test.createTestingModule({
@@ -157,7 +159,7 @@ describe("H-3 review fixes (R1, R2, M2)", () => {
       prisma.advancePayment.findMany.mockResolvedValue([
         { id: "adv-1", amount: 20, balance: 5, reference: "RUN:run-1:STOP:stop-1" },
       ]);
-      const err = await service.deletePayment("inv-1", "pay-1", TILL_ADMIN).catch((e) => e);
+      const err: any = await service.deletePayment("inv-1", "pay-1", TILL_ADMIN).catch((e) => e);
       expect(err.message).toBe(
         "The at-door over-collection advance adv-1 has already been applied. Release its applications first, then try again.",
       );

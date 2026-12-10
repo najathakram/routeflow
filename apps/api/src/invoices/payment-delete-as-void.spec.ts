@@ -38,6 +38,7 @@ import { NumberingService } from "../import/numbering.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { TILL_ADMIN } from "../testing/till-user";
+import { keptCreditOff } from "./testing/kept-credit-off";
 
 const paymentRows = (create: jest.Mock) =>
   create.mock.calls
@@ -50,6 +51,7 @@ describe("deletePayment voids instead of deleting (H-3)", () => {
   const storage = { delete: jest.fn().mockResolvedValue(undefined) };
 
   beforeEach(async () => {
+    keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
     storage.delete.mockClear();
     prisma = createMockPrisma();
     const module: TestingModule = await Test.createTestingModule({

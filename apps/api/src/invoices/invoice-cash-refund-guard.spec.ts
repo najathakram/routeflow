@@ -588,9 +588,16 @@ describe("voiding a PAYMENT on a cash-refunded invoice stays allowed", () => {
   // Source check, not a behavioural run: voidPayment drags withAfterCommit, tenantTimeZone, the ledger, the commission
   // engine and the invoice recompute, so a faithful fake costs more than the property is worth. The guard is only
   // reachable from voidInvoice / the order cancel (pinned above), and voidPayment calls neither.
-  const source = fs.readFileSync(path.join(__dirname, "invoices.service.ts"), "utf8");
-  const start = source.indexOf("  async voidPayment(");
-  const body = source.slice(start, source.indexOf("\n  async ", start + 1));
+  // W-1899: the service method delegates to the one staff void opener (invoice-payments.ts), so both are read.
+  const service = fs.readFileSync(path.join(__dirname, "invoices.service.ts"), "utf8");
+  const opener = fs.readFileSync(path.join(__dirname, "invoice-payments.ts"), "utf8");
+  const start = service.indexOf("  voidPayment(");
+  const body =
+    service.slice(start, service.indexOf("\n  }\n", start + 1)) +
+    opener.slice(
+      opener.indexOf("export async function runStaffVoid"),
+      opener.indexOf("export async function getPaymentVoidImpact"),
+    );
 
   it("voidPayment never reaches the guard or the invoice void, so the invoice keeps its total (balance = total)", () => {
     expect(start).toBeGreaterThan(-1);

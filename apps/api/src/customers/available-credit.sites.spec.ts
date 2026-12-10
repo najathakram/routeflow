@@ -93,6 +93,8 @@ const ADVANCE_BALANCE_CENSUS: Record<string, string> = {
   "customers/customers.service.ts":
     "the delete/merge liability test: any advance balance, any status, by design (SA-1214 A1 A-F4)",
   "invoices/payment-list-query.ts": "the staff payments screen's own advance summary",
+  "invoices/kept-credit-undo.ts":
+    "W-1899: sums the credit kept from one receipt to undo it, never a customer's spendable balance",
 };
 
 describe("SA-1214 A1 sites pin: advance balances are summed in available-credit.ts only", () => {
@@ -128,10 +130,11 @@ const ADVANCE_READERS: Record<string, string> = {
   "customers/customer-statement.ts": "OFFERS: the ledger rows and tiles, via the helper",
   "customers/customers.service.ts":
     "OFFERS: getAdvancePayments and the apply, via filterAvailableAdvances",
-  "invoices/check-bounce.ts": "W-1473 C3: finds the credit kept from a bounced check, to freeze it",
+  "invoices/kept-credit-undo.ts":
+    "W-1473 C3 + W-1899: finds the credit kept from a bounced or voided receipt, to freeze it",
   "invoices/invoices.service.ts": "writers, restores and voids of advances",
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",
-  "invoices/payment-receipt-group.ts": "receipt 'unapplied' line, gated on a confirmed header",
+  "invoices/payment-receipt-group.ts": "receipt kept-credit line, via loadAdvanceSpendability",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
   "payment-review/payment-review-reader.ts":
@@ -149,6 +152,7 @@ const MUST_FILTER: Array<[string, number]> = [
   ["payment-review/payment-review-reader.ts", 1],
   ["customers/account-statement.ts", 1],
   ["customers/customer-statement.ts", 1],
+  ["invoices/payment-receipt-group.ts", 1],
 ];
 
 /**

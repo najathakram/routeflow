@@ -37,12 +37,14 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { fillSparseCasBasis } from "./testing/sparse-line-fixtures";
 import { tillCalls } from "../testing/till-user";
+import { keptCreditOff } from "./testing/kept-credit-off";
 
 describe("InvoicesService: ADVANCE applications give money back only to a live advance", () => {
   let service: InvoicesService;
   let prisma: ReturnType<typeof createMockPrisma>;
 
   beforeEach(async () => {
+    keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
     fillSparseCasBasis();
     prisma = createMockPrisma();
     prisma.orderItem.updateMany.mockResolvedValue({ count: 1 } as any);
@@ -178,6 +180,14 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
     });
 
     it("deletePayment does not re-restore an already-VOID ADVANCE payment (voidPayment already did)", async () => {
+      // W-1899: the staff void opener reads the clicked row itself (before it, the row came off the invoice's list)
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-adv",
+        amount: 40,
+        status: "VOID",
+        method: "ADVANCE",
+        advancePaymentId: "ap-1",
+      });
       prisma.invoice.findUnique.mockResolvedValue({
         id: "inv-1",
         invoiceNumber: "INV-1",

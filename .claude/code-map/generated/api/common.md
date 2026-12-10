@@ -5,7 +5,7 @@
 - `apps/api/src/common/account-mail-queues.module.ts`: `AccountMailQueuesModule`
 - `apps/api/src/common/address-request-queue.ts`: `STAFF_ACCOUNT_MAIL_QUEUE`, `BUYER_ACCOUNT_MAIL_QUEUE`, `SIGNUP_MAIL_QUEUE`, `PASSWORD_RESET_JOB`, `RESEND_VERIFICATION_JOB`, `enqueueAddressRequest(queue, jobName, data, logger)`, `runLoggingFailure(logger, queueName, jobName, jobId, run)`
 - `apps/api/src/common/admin-in-tenant.ts`: `isAdminInTenant(actor, requestTenantId)`
-- `apps/api/src/common/after-commit.ts`: `type Deferred`, `AfterCommit{push(fn), defer(target), reset(), flush()}`, `withAfterCommit(prisma, body)`, `gatewayFor(tx, after, gateway, site)`
+- `apps/api/src/common/after-commit.ts`: `type Deferred`, `AfterCommit{push(fn), defer(target), reset(), flush()}`, `withAfterCommit(prisma, body, options?)`, `gatewayFor(tx, after, gateway, site)`
 - `apps/api/src/common/ai-key-failure.ts`: `AI_BUSINESS_KEY_REFUSED_MESSAGE`, `AI_NOT_AVAILABLE_MESSAGE`, `aiKeyRefusedException(source)`, `aiNotAvailableException()`
 - `apps/api/src/common/ambient-tenant.ts`: `assertAmbientTenant(prisma, tenantId, caller)`
 - `apps/api/src/common/api-error-codes.ts`: `API_ERROR_CODES`, `PLAN_GATE_FLAG_KEYS`, `IDEMPOTENCY_KEY_CONFLICT`

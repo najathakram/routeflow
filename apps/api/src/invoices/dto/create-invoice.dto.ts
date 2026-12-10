@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -271,4 +272,13 @@ export class SetCheckStatusDto {
 /** W-1797 box 1 (a): the confirm flag of a staff payment void or delete on a WRITTEN_OFF invoice. */
 export class WriteOffGrowAckDto {
   @IsOptional() @IsBoolean() ackWriteOffGrow?: boolean;
+}
+
+/**
+ * W-1899: the body of a staff payment void (PATCH .../void and DELETE): the write-off ack plus, for a confirmed payment
+ * whose receipt kept credit, why. Nothing else is accepted from a client. The values equal
+ * `PAYMENT_VOID_CLIENT_REASON_VALUES` in packages/types/api/payment-void-impact.ts (pinned by void-payment.dto.spec.ts).
+ */
+export class VoidPaymentDto extends WriteOffGrowAckDto {
+  @IsOptional() @IsIn(["STAFF_VOID", "MISAPPLIED"]) reason?: "STAFF_VOID" | "MISAPPLIED";
 }

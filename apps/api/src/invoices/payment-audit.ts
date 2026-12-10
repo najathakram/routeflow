@@ -15,6 +15,8 @@ export const PAYMENT_VOID_REASON_VALUES = [
   "BOUNCED",
   "SALE_VOIDED",
   "SOURCE_BOUNCED", // reserved for Q5
+  "SOURCE_VOIDED", // W-1899: a use of the kept credit of a receipt a staff void took back
+  "MISAPPLIED", // W-1899: the money arrived but went on the wrong invoice; the receipt's kept credit stays
 ] as const;
 export type PaymentVoidReason = (typeof PAYMENT_VOID_REASON_VALUES)[number];
 
