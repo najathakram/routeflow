@@ -4,6 +4,7 @@ import * as React from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button, Modal } from "@routeflow/ui/web";
 import { fmt } from "@/lib/formatting";
+import { roundMoney } from "@routeflow/pricing";
 import {
   writtenOffDoorCopy,
   writtenOffGrowConfirmCopy,
@@ -48,7 +49,7 @@ export function MarkBouncedModal({
       title="Mark Check as Bounced?"
       description={
         writtenOffInvoiceNumber
-          ? writtenOffGrowConfirmCopy(writtenOffInvoiceNumber, amount)
+          ? writtenOffGrowConfirmCopy(writtenOffInvoiceNumber, roundMoney(amount))
           : `This check for ${fmt(amount)} will be voided (NSF) and the invoice balance will re-open.`
       }
       footer={

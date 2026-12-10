@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
+import { roundMoney } from "@routeflow/pricing";
 import {
   writtenOffDoorCopy,
   writtenOffGrowConfirmCopy,
@@ -64,7 +65,7 @@ export function writtenOffGrowAsk(err: unknown): string | null {
     !Number.isFinite(data.amount)
   )
     return null;
-  return writtenOffGrowConfirmCopy(data.invoiceNumber, data.amount);
+  return writtenOffGrowConfirmCopy(data.invoiceNumber, roundMoney(data.amount));
 }
 
 /**

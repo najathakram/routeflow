@@ -180,7 +180,7 @@ export default function PaymentDetailPage() {
     // confirm says so and the void is re-sent with the acknowledgement.
     const growsWriteOff = invoice?.status === "WRITTEN_OFF" && !isInternalMove;
     const question = growsWriteOff
-      ? writtenOffGrowConfirmCopy(payment.invoice.invoiceNumber, Number(payment.amount))
+      ? writtenOffGrowConfirmCopy(payment.invoice.invoiceNumber, roundMoney(Number(payment.amount)))
       : "Void this payment? This reverses its effect on the invoice and cannot be undone.";
     if (!confirm(question)) return;
     const run = (ack: boolean) =>
