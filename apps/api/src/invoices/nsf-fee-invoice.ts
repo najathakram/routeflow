@@ -7,11 +7,15 @@ import type { AfterCommit } from "../common/after-commit";
 import { startOfCalendarDay } from "../common/calendar-date";
 import { stampDiscountMode } from "../common/discount-tax-mode"; // discount-source: exempt (builds a NEW document: no source to load, its own createdAt)
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
+import { CHECK_TRANSITIONS } from "../common/check-transitions";
 import { NSF_FEE_VISIBLE_KEY } from "../common/staff-only-fields";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
+import { planCheckBounce } from "./check-bounce";
+import { counterPay, type CounterPaymentScope, type TillUser } from "./counter-payment-guard";
+import { newInvoiceText } from "./default-terms";
 import { BILLABLE_CUSTOMER_SELECT, isBillableCustomer } from "./invoice-customer-move";
 import { stampInvoicePositions } from "./invoice-line-position";
 import type { InvoicesService } from "./invoices.service";
@@ -82,14 +86,19 @@ export interface NsfFeeInvoicePlan {
 
 export interface NsfFeePlanDeps {
   prisma: PrismaService;
-  svc: Pick<InvoicesService, "nextInvoiceNumber" | "resolveDefaultTerms">;
+  svc: Pick<
+    InvoicesService,
+    "nextInvoiceNumber" | "resolveDefaultTerms" | "resolveTenantInvoiceDefaults"
+  >;
 }
 
 /**
  * R3: plan a fee invoice off the transaction (it runs before `runCheckStatusTx`, outside `retryOnTxConflict`). Null unless
  * EVERY condition holds on an unlocked read: a BOUNCED request with a fee above 0 and the staff's acknowledgement, a WRITTEN_OFF
- * invoice, a live CHECK payment, a billable customer and a sound write-off ledger. Only then does it read the header defaults
- * and, LAST, reserve the number (a refusal burns none). A null plan decides nothing: the transaction decides, under the lock.
+ * invoice, a live CHECK payment, a billable customer and a sound write-off ledger. Only then does it run the refusals the
+ * transaction could still raise on a click staff would simply retry (the check's transition, the till's closed window, the
+ * kept credit's plan: the same functions, so no copy), read the header defaults and, LAST, reserve the number. So a refusal
+ * burns none; only a true race after this point does. A null plan decides nothing: the transaction decides, under the lock.
  */
 export async function planNsfFeeInvoice(
   deps: NsfFeePlanDeps,
@@ -102,6 +111,9 @@ export async function planNsfFeeInvoice(
       ackWriteOffGrow?: boolean;
     };
     tz: string | null;
+    /** The till scope and the signed-in user `setCheckStatus` already holds: the pre-checks judge them as the transaction does. */
+    till: CounterPaymentScope | null;
+    by: TillUser;
   },
 ): Promise<NsfFeeInvoicePlan | null> {
   const { dto } = args;
@@ -115,7 +127,13 @@ export async function planNsfFeeInvoice(
   if (!inv || !feeBillsSeparately(inv.status)) return null;
   const pay = await db.invoicePayment.findFirst({
     where: { id: args.paymentId, invoiceId: args.invoiceId },
-    select: { method: true, status: true },
+    select: {
+      method: true,
+      status: true,
+      checkStatus: true,
+      paymentGroupId: true,
+      paidAt: true,
+    },
   });
   if (!pay || pay.method !== "CHECK" || pay.status === "VOID") return null;
   const customer = await db.customer.findFirst({
@@ -124,15 +142,15 @@ export async function planNsfFeeInvoice(
   });
   if (!isBillableCustomer(customer)) return null;
   if (!(await writeOffLedgerSound(db, inv))) return null;
+  // The refusals below would be raised by the transaction too (it stays the authority); asking first means the staff's retry
+  // finds no number burnt. The transition: null here, the transaction names it (400).
+  if (!CHECK_TRANSITIONS[pay.checkStatus ?? "RECORDED"].includes("BOUNCED")) return null;
+  await counterPay.assertOpen(db as never, args.till, pay); // the closed till window: 409 COUNTER_SALE_DAY_CLOSED
+  await planCheckBounce(deps.prisma, args.paymentId, args.by, dto.status); // the kept credit: VOID_SALE on each till invoice, one customer
   const terms = await deps.svc.resolveDefaultTerms(inv.customerId);
-  // the long-form terms text a staff-created invoice copies from the tenant settings (create(): tenantDefaults.terms)
-  const tenantId = deps.prisma.getTenantId();
-  const cfg = tenantId
-    ? await deps.prisma.tenantConfig.findUnique({
-        where: { tenantId },
-        select: { invoiceTerms: true },
-      })
-    : null;
+  // the long-form terms text a staff-created invoice takes from the tenant settings: the helper create() reads, and its
+  // blank rule (newInvoiceText: a blank is no terms, never "" or whitespace)
+  const tenantDefaults = await deps.svc.resolveTenantInvoiceDefaults();
   const issueDate = startOfCalendarDay(new Date(), args.tz);
   const { dueDate, paymentTermsLabel } = orderInvoiceDue(
     undefined,
@@ -149,7 +167,7 @@ export async function planNsfFeeInvoice(
     issueDate,
     dueDate,
     paymentTermsLabel,
-    terms: cfg?.invoiceTerms ?? null,
+    terms: newInvoiceText(tenantDefaults.terms, null),
     stamp: stampDiscountMode(),
   };
 }
@@ -199,6 +217,8 @@ export async function billNsfFeeInvoiceInTx(
       reference?: string | null;
     };
     fee: number;
+    /** The written-off invoice's customer as read under its lock (never the plan's earlier read). */
+    customerId: string;
   },
 ): Promise<{ id: string; invoiceNumber: string }> {
   const lines = stampInvoicePositions([nsfFeeLineData(ctx.payment, ctx.fee)]);
@@ -210,7 +230,7 @@ export async function billNsfFeeInvoiceInTx(
       id: plan.feeInvoiceId, // minted in the plan: the bounce compare-and-swap already linked the payment to it
       invoiceNumber: plan.invoiceNumber,
       createdAt: plan.stamp.createdAt,
-      customerId: plan.customerId,
+      customerId: ctx.customerId,
       status: InvoiceStatus.SENT,
       sentAt: new Date(),
       issueDate: plan.issueDate,

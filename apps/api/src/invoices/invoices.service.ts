@@ -374,7 +374,7 @@ export class InvoicesService {
    * Resolve the tenant's customer-facing invoice Notes and Terms & Conditions defaults,
    * plus its timezone — the calendar day a same-day invoice is dated in.
    */
-  private async resolveTenantInvoiceDefaults(): Promise<{
+  async resolveTenantInvoiceDefaults(): Promise<{
     notes: string | null;
     terms: string | null;
     timezone: string | null;

@@ -8,7 +8,9 @@
  *
  * Runs only under the DB lane; every tenant is a throwaway `qa-w1797-*` slug (assertTestTenant).
  */
+import { Logger } from "@nestjs/common";
 import { describeDb } from "../common/testing/db-spec";
+import { CustomersService } from "../customers/customers.service";
 import { buildWrittenOffWorld } from "../../test/written-off-db-harness";
 
 describeDb("W-1903: the bounce fee invoice's two-way link survives every writer", () => {
@@ -95,6 +97,34 @@ describeDb("W-1903: the bounce fee invoice's two-way link survives every writer"
     await g.s.run(() => w.invoices.revertInvoiceToDraft(g.fee.id, g.s.jwt));
     expect((await w.prisma.invoice.findUnique({ where: { id: g.fee.id } }))?.status).toBe("DRAFT");
     expect(await g.link()).toEqual(INTACT(g));
+  }, 90_000);
+
+  it("guard: a duplicate of the fee invoice carries no feeForPaymentId, its line stays NSF_FEE at tax 0, the link stays", async () => {
+    const f = await linked("dup");
+    const copy: any = await f.s.run(() => w.invoices.duplicate(f.fee.id, f.s.jwt as any));
+    const stored = await w.prisma.invoice.findUnique({
+      where: { id: copy.id },
+      include: { items: true },
+    });
+    expect(stored?.feeForPaymentId).toBeNull();
+    expect(stored?.items.map((i) => [i.systemKind, Number(i.taxRate)])).toEqual([["NSF_FEE", 0]]);
+    expect(await f.link()).toEqual(INTACT(f));
+  }, 60_000);
+
+  it("guard: a customer merge moves the fee invoice with the rest: both invoices on the primary, the link intact", async () => {
+    const f = await linked("merge");
+    const primary = await f.s.newCustomer("merge-primary");
+    const customers: CustomersService = Object.assign(Object.create(CustomersService.prototype), {
+      prisma: w.prisma,
+      logger: new Logger("w1903-links-customers"),
+    });
+    await f.s.run(() => customers.mergeCustomers(primary.id, f.s.customer.id));
+    const rows = await w.prisma.invoice.findMany({
+      where: { id: { in: [f.invoice.id, f.fee.id] } },
+      select: { customerId: true },
+    });
+    expect(rows.map((r) => r.customerId)).toEqual([primary.id, primary.id]);
+    expect(await f.link()).toEqual(INTACT(f));
   }, 90_000);
 
   it("guard: an edit of the bounced payment is 409 PAYMENT_VOID_LOCKED (a bounced check is voided and stays final)", async () => {

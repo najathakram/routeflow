@@ -390,7 +390,7 @@ export async function setCheckStatus(
   // W-1473 C3: a bounce plans its check's kept credit and its uses under the customer lock (null otherwise).
   const args = { paymentId, by, status: dto.status };
   // W-1903 R3: a fee on a written-off invoice bills on its own invoice; its number is reserved here, off the transaction
-  const feePlan = await planNsfFeeInvoice(deps, { invoiceId, paymentId, dto, tz });
+  const feePlan = await planNsfFeeInvoice(deps, { invoiceId, paymentId, dto, tz, till, by });
   return checkBounce.runCheckStatusTx(deps.prisma, args, async (tx, after, bounce) => {
     // PR-2: same Invoice FOR UPDATE lock, taken BEFORE touching the payment row and in the same order as the
     // other payment writers. SA-750r3: a BOUNCED counter payment takes the shared close lock first.
@@ -467,7 +467,10 @@ export async function setCheckStatus(
     const { grow } = onInvoice
       ? await gateWriteOffGrow(tx, onInvoice, payment, "bounce", dto)
       : { grow: false };
-    if (separate && !feePlan) throw feePlanMissing(); // the status moved after the plan: never mint in here (B100)
+    // the status moved after the plan, or a merge moved the invoice to another customer (the plan's terms are that
+    // customer's): never mint in here (B100), the staff retries and the plan is made again
+    if (separate && (!feePlan || feePlan.customerId !== onInvoice!.customerId))
+      throw feePlanMissing();
     // Compare-and-swap guard against a concurrent double-bounce: two
     // overlapping requests both read the payment as PAID above, but only the
     // first flips it to VOID. The loser's updateMany matches 0 rows (the row
@@ -544,7 +547,7 @@ export async function setCheckStatus(
           after,
           { ...deps, tenantId: deps.prisma.getTenantId() },
           feePlan!,
-          { payment, fee },
+          { payment, fee, customerId: onInvoice!.customerId },
         )
       : null;
 

@@ -8,7 +8,11 @@
  *
  * Runs only under the DB lane; every tenant is a throwaway `qa-w1797-*` slug (assertTestTenant).
  */
+import { Logger } from "@nestjs/common";
 import { describeDb } from "../common/testing/db-spec";
+import { CustomersService } from "../customers/customers.service";
+import * as checkBounce from "./check-bounce";
+import { freezeDraftIssueUnits } from "./invoice-display-unit";
 import { buildWrittenOffWorld } from "../../test/written-off-db-harness";
 import {
   OPEN_BALANCE_INVOICE_SELECT,
@@ -406,6 +410,207 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
     expect((await f.payment())?.nsfFeeInvoiceId).toBeNull();
     // the number is reserved outside the transaction, so it is NOT restored: one number consumed, no invoice carries it (a gap)
     expect(await seqOf(f.s.tenantId)).toBeGreaterThan(before);
+  }, 60_000);
+
+  /** Run `hook` after the fee plan has reserved its number and before the bounce's transaction opens (a true race). */
+  const afterPlan = (hook: () => Promise<unknown>) => {
+    const real = checkBounce.runCheckStatusTx;
+    return jest
+      .spyOn(checkBounce, "runCheckStatusTx")
+      .mockImplementationOnce(async (...a: Parameters<typeof real>) => {
+        await hook();
+        return real(...a);
+      });
+  };
+
+  // ── W-1903 round 2: a refusal staff can retry burns no number (only a true race after the pre-check may) ──────────
+  it("3n. a closed till window refused three times leaves the INVOICE number counter where it was", async () => {
+    const f = await fixture("t3n");
+    const { orderId } = (await w.prisma.invoice.findUnique({ where: { id: f.invoice.id } }))!;
+    await w.prisma.order.update({
+      where: { id: orderId! },
+      data: { counterSale: true, fulfillPath: "PICKUP" },
+    });
+    const MIN = 60_000;
+    await w.prisma.invoicePayment.update({
+      where: { id: f.check.id },
+      data: { paidAt: new Date(Date.now() - 120 * MIN) },
+    });
+    await w.prisma.counterDayClose.create({
+      data: {
+        tenantId: f.s.tenantId,
+        registerKey: "main",
+        day: new Date(),
+        zone: "UTC",
+        windowStart: new Date(Date.now() - 180 * MIN),
+        windowEnd: new Date(Date.now() - 60 * MIN),
+        closedAt: new Date(Date.now() - 60 * MIN),
+        expectedCash: 0,
+        countedCash: 0,
+        variance: 0,
+        denominations: [],
+        totals: {},
+      },
+    });
+    const before = await seqOf(f.s.tenantId);
+    for (let i = 0; i < 3; i++) {
+      const r = await f.s.refusal(bounceWithFee(f));
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: "COUNTER_SALE_DAY_CLOSED" });
+    }
+    expect(await seqOf(f.s.tenantId)).toBe(before);
+    expect((await f.payment())?.status).toBe("PAID");
+    expect(await feeInvoices(f.check.id)).toHaveLength(0);
+  }, 60_000);
+
+  it("3o. a kept-credit refusal (the receipt's rows span two customers) burns no number", async () => {
+    const f = await fixture("t3o");
+    const other = await f.s.newCustomer("t3o-other");
+    const elsewhere = await w.prisma.invoice.create({
+      data: {
+        tenantId: f.s.tenantId,
+        customerId: other.id,
+        invoiceNumber: `INV-W1903-3o-${f.s.tenantId.slice(0, 8)}`,
+        status: "SENT",
+        subtotal: 10,
+        taxAmount: 0,
+        total: 10,
+      },
+    });
+    await f.s.pay(elsewhere.id, 10, "CASH", { paymentGroupId: "grp-w1903-3o" });
+    await w.prisma.invoicePayment.update({
+      where: { id: f.check.id },
+      data: { paymentGroupId: "grp-w1903-3o" },
+    });
+    const before = await seqOf(f.s.tenantId);
+    const r = await f.s.refusal(bounceWithFee(f));
+    expect(r.status).toBe(400);
+    expect(String(r.body?.message)).toContain("more than one customer");
+    expect(await seqOf(f.s.tenantId)).toBe(before);
+    expect((await f.payment())?.status).toBe("PAID");
+    expect(await feeInvoices(f.check.id)).toHaveLength(0);
+  }, 60_000);
+
+  it("3p. a check already marked BOUNCED cannot move to BOUNCED, and the refusal burns no number", async () => {
+    const f = await fixture("t3p");
+    await w.prisma.invoicePayment.update({
+      where: { id: f.check.id },
+      data: { checkStatus: "BOUNCED" }, // legacy row: bounced status, payment still PAID
+    });
+    const before = await seqOf(f.s.tenantId);
+    const r = await f.s.refusal(bounceWithFee(f));
+    expect(r.status).toBe(400);
+    expect(String(r.body?.message)).toContain("Cannot move check from BOUNCED to BOUNCED");
+    expect(await seqOf(f.s.tenantId)).toBe(before);
+    expect(await feeInvoices(f.check.id)).toHaveLength(0);
+  }, 60_000);
+
+  it("3q. a customer merge between the plan and the lock refuses cleanly: nothing written, no stale customer billed", async () => {
+    const f = await fixture("t3q");
+    const survivor = await f.s.newCustomer("t3q-survivor");
+    const customers: CustomersService = Object.assign(Object.create(CustomersService.prototype), {
+      prisma: w.prisma,
+      logger: new Logger("w1903-customers"),
+    });
+    const before = await seqOf(f.s.tenantId);
+    const spy = afterPlan(() =>
+      f.s.run(() => customers.mergeCustomers(survivor.id, f.invoice.customerId)),
+    );
+    let r: any;
+    try {
+      r = await f.s.refusal(bounceWithFee(f));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ code: "INVOICE_CHANGED_CONCURRENTLY" });
+    expect(await feeInvoices(f.check.id)).toHaveLength(0);
+    expect((await f.payment())?.status).toBe("PAID");
+    expect((await f.payment())?.nsfFeeInvoiceId).toBeNull();
+    expect(await w.prisma.invoice.count({ where: { tenantId: f.s.tenantId } })).toBe(1);
+    // the plan had reserved its number before the merge: a true race, the one case that burns one (never two)
+    expect(await seqOf(f.s.tenantId)).toBeGreaterThan(before);
+  }, 90_000);
+
+  it("3r. R4(d): the invoice is written off between the plan and the lock: 409 INVOICE_CHANGED_CONCURRENTLY, no number", async () => {
+    const s = await w.seed("t3r");
+    const { invoice } = await s.invoiceWithOrder(100, 0, "PARTIAL");
+    const check = await s.pay(invoice.id, 40, "CHECK");
+    const before = await seqOf(s.tenantId);
+    const spy = afterPlan(() => s.writeOff(invoice.id)); // the plan saw PARTIAL: no number, no plan
+    let r: any;
+    try {
+      r = await s.refusal(
+        s.run(() =>
+          w.invoices.setCheckStatus(
+            invoice.id,
+            check.id,
+            { status: "BOUNCED", nsfFeeAmount: 25, ackWriteOffGrow: true } as any,
+            s.jwt,
+          ),
+        ),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ code: "INVOICE_CHANGED_CONCURRENTLY" });
+    expect((await w.prisma.invoicePayment.findUnique({ where: { id: check.id } }))?.status).toBe(
+      "PAID",
+    );
+    expect(await feeInvoices(check.id)).toHaveLength(0);
+    expect(await seqOf(s.tenantId)).toBe(before);
+  }, 60_000);
+
+  it("3s. R4(g): the invoice leaves WRITTEN_OFF between the plan and the lock: the fee falls to the in-invoice line", async () => {
+    const f = await fixture("t3s");
+    const before = await seqOf(f.s.tenantId);
+    const spy = afterPlan(() =>
+      w.prisma.invoice.update({ where: { id: f.invoice.id }, data: { status: "PARTIAL" } }),
+    );
+    try {
+      await bounceWithFee(f);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await feeInvoices(f.check.id)).toHaveLength(0);
+    const p = await f.payment();
+    expect([p?.status, p?.nsfFeeInvoiceId]).toEqual(["VOID", null]);
+    const inv = await w.prisma.invoice.findUnique({
+      where: { id: f.invoice.id },
+      include: { items: true },
+    });
+    expect(inv?.items.filter((i) => i.systemKind === "NSF_FEE")).toHaveLength(1);
+    expect(Number(inv?.total)).toBe(125);
+    // the number the plan reserved is the accepted gap
+    expect(await seqOf(f.s.tenantId)).toBeGreaterThan(before);
+  }, 60_000);
+
+  it("3t. a blank tenant terms value gives a fee invoice with null terms, as create() stores a blank", async () => {
+    for (const blank of ["", "   "]) {
+      const f = await fixture(`t3t${blank.length}`);
+      await w.prisma.tenantConfig.create({
+        data: { tenantId: f.s.tenantId, invoiceTerms: blank },
+      });
+      await bounceWithFee(f);
+      const [fee] = await feeInvoices(f.check.id);
+      expect(fee.terms).toBeNull();
+    }
+  }, 90_000);
+
+  it("3v. R8: the raw issue needs neither the display-unit freeze nor the base-label write: they write nothing on the fee line", async () => {
+    const f = await fixture("t3v");
+    await bounceWithFee(f);
+    const [fee] = await feeInvoices(f.check.id);
+    const line = (await w.prisma.invoiceItem.findMany({ where: { invoiceId: fee.id } }))[0];
+    expect(line.productId).toBeNull();
+    await freezeDraftIssueUnits(w.prisma, w.prisma, { id: fee.id, tenantId: f.s.tenantId }, null);
+    const after = (await w.prisma.invoiceItem.findMany({ where: { invoiceId: fee.id } }))[0];
+    expect([after.invoiceUnitLabel, after.invoiceUnitFactor, after.baseLabel]).toEqual([
+      null,
+      null,
+      null,
+    ]);
   }, 60_000);
 
   it("3j. a retried transaction reuses the reserved number (one number, not two)", async () => {

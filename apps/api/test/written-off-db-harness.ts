@@ -77,6 +77,7 @@ export async function buildWrittenOffWorld(file: string) {
     for (const tenantId of tenantIds) {
       const where = { where: { tenantId } };
       for (const m of [
+        "counterDayClose",
         "invoiceWriteOffEvent",
         "creditNoteApplyBlock",
         "stockMovement",
@@ -195,6 +196,21 @@ export async function buildWrittenOffWorld(file: string) {
         } as any,
       });
     }
+    /** A second customer of the tenant (a merge survivor, an other-customer payment row). */
+    async function newCustomer(label: string) {
+      n += 1;
+      const u = await prisma.user.create({
+        data: {
+          email: `${slug}-${n}@example.invalid`,
+          username: `${slug}-${n}`,
+          role: "CUSTOMER",
+          tenantId,
+        },
+      });
+      return prisma.customer.create({
+        data: { userId: u.id, businessName: `c ${label}`, contactName: `c ${label}`, tenantId },
+      });
+    }
     const writeOff = (invoiceId: string) =>
       run(() => invoices.writeOff(invoiceId, { reason: "uncollectable" }, user.id));
     const events = async (invoiceId: string) => {
@@ -215,6 +231,7 @@ export async function buildWrittenOffWorld(file: string) {
       jwt,
       run,
       invoiceWithOrder,
+      newCustomer,
       pay,
       writeOff,
       events,
