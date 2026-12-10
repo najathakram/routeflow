@@ -619,7 +619,7 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
     expect(await seqOf(f.s.tenantId)).toBeGreaterThan(before);
   }, 60_000);
 
-  it("3t. a blank tenant terms value gives a fee invoice with null terms, as create() stores a blank", async () => {
+  it("3t. a blank tenant terms value gives a fee invoice with null terms (newInvoiceText, as create() does with a blank terms field)", async () => {
     for (const blank of ["", "   "]) {
       const f = await fixture(`t3t${blank.length}`);
       await w.prisma.tenantConfig.create({

@@ -77,7 +77,7 @@ const ALLOWED: Record<string, string> = {
   "buyer/statement.service.ts":
     "the buyer's monthly statement: the month's payments split by method",
   "invoices/nsf-fee-invoice.ts":
-    "W-1903: the fee invoice writer sets status SENT on one new invoice, and a by-id status read for a page of payments; no balance, no set total",
+    "W-1903: sets SENT on the one fee invoice it creates; reads one invoice's total and payments by id for its ledger check, and fee invoice statuses by id for a page of payments; no set-wide balance read",
 };
 
 /** The size of `ALLOWED`. Lower it when a site moves to the reader; never raise it. */
