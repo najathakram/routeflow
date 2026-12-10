@@ -70,7 +70,10 @@ describe("streamed parser (T2)", () => {
 
   it("fails loud on a malformed quote, never as a silent empty result", async () => {
     await expect(collectLegacyCsv(Buffer.from('a,b\r\n1,"unterminated\r\n'))).rejects.toMatchObject(
-      { code: "CSV_SYNTAX" },
+      {
+        code: "CSV_SYNTAX",
+        message: "This file is damaged or isn't a CSV. Export it again.",
+      },
     );
   });
 
