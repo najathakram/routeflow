@@ -219,6 +219,25 @@ const CHECKS = [
         ) ${t}`,
   },
   {
+    name: "payment-unrecorded",
+    severity: "high",
+    explain:
+      "InvoicePayment with no recordedVia written after the tenant's first row stamped by a live surface (STAFF, DRIVER, COUNTER, BUYER_ONLINE): a writer skipped the one row door (W-1503 K2a, I5); no money moves",
+    // L-436: rows from before the door stay null forever, so only a row created AFTER the tenant's first live-stamped row counts.
+    // Import and seed rows back-date createdAt, and carry IMPORT / SYSTEM once stamped, so they never set the cut.
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, x.method::text AS method
+      FROM "InvoicePayment" x
+      JOIN (
+        SELECT "tenantId", MIN("createdAt") AS first_live
+        FROM "InvoicePayment"
+        WHERE "recordedVia" IN ('STAFF','DRIVER','COUNTER','BUYER_ONLINE')
+        GROUP BY 1
+      ) f ON f."tenantId" = x."tenantId"
+      WHERE x."recordedVia" IS NULL
+        AND x."createdAt" > f.first_live ${t}`,
+  },
+  {
     name: "payment-on-undated-writeoff",
     severity: "high",
     explain:
