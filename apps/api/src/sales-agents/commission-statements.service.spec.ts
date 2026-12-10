@@ -404,7 +404,11 @@ describe("CommissionStatementsService", () => {
       const expenseCategoryModel = (prisma as any).expenseCategory;
       const expenseModel = (prisma as any).expense;
       expenseCategoryModel.createMany = jest.fn().mockResolvedValue({ count: 1 });
-      expenseCategoryModel.findFirst.mockResolvedValue({ id: "cat-new" });
+      // W-1894: the resolver reads by code, then by name, creates, then re-reads by code.
+      expenseCategoryModel.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: "cat-new" });
       expenseModel.create.mockResolvedValue({ id: "exp-2" });
 
       await service.recordPayout("s1", { amount: 20, method: "CASH" as any });

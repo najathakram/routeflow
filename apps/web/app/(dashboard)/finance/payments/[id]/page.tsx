@@ -17,6 +17,7 @@ import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off
 import { writtenOffGrowConfirmCopy } from "@routeflow/types/payment-refusal-copy";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { STATEMENT_COPY } from "@/lib/account-statement-display";
 import { paidInAdvance } from "@/lib/invoice-pending-mirror";
 import { InvoiceStatusBadge } from "@/lib/invoice-status-display";
 import {
@@ -135,6 +136,23 @@ function ReceiptGroupBody({ view }: { view: ReceiptGroupView }) {
       </div>
     </div>
   );
+}
+
+/**
+ * W-1896: the one status line under "Kept as credit". The server decides what can be spent (`spendable`) and why not
+ * (`unavailable`); this only words it. First match wins, never colour alone. Null when all of it can be spent.
+ */
+function keptCreditNote(group: ReceiptGroupView): string | null {
+  const { amount, spendable, unavailable } = group.unapplied;
+  if (unavailable === "pending")
+    return `${STATEMENT_COPY.waitingToClear}. It can be used once the payment clears.`;
+  if (unavailable === "void") {
+    return group.applications.some((a) => a.checkStatus === "BOUNCED")
+      ? "The check was returned, so it can't be used."
+      : "Part of this payment was voided, so it can't be used.";
+  }
+  if (spendable == null || amount == null || spendable >= amount) return null;
+  return spendable > 0 ? `${fmt(spendable)} left to use` : "All used";
 }
 
 export default function PaymentDetailPage() {
@@ -394,23 +412,32 @@ export default function PaymentDetailPage() {
                   <span className="money">{fmt(payment.amount)}</span>
                 </div>
               )}
-              {group?.unapplied.amount != null && group.unapplied.advancePaymentId && (
-                <div
-                  data-testid="kept-as-credit"
-                  className="mt-1.5 flex items-center justify-between gap-3 border-t border-surface-border pt-3 text-[13.5px] text-navy/70"
-                >
-                  <span>
-                    Kept as credit{" "}
-                    <Link
-                      href={`/customers/${group.header?.customerId}?tab=billing`}
-                      className="text-brand-600 hover:underline"
+              {group?.unapplied.amount != null &&
+                group.unapplied.advancePaymentId &&
+                (() => {
+                  const { amount, spendable, unavailable } = group.unapplied;
+                  const note = keptCreditNote(group);
+                  return (
+                    <div
+                      data-testid="kept-as-credit"
+                      className="mt-1.5 flex items-center justify-between gap-3 border-t border-surface-border pt-3 text-[13.5px] text-navy/70"
                     >
-                      See credit
-                    </Link>
-                  </span>
-                  <span className="money text-navy">{fmt(group.unapplied.amount)}</span>
-                </div>
-              )}
+                      <span>
+                        Kept as credit{" "}
+                        <Link
+                          href={`/customers/${group.header?.customerId}?tab=billing`}
+                          className="text-brand-600 hover:underline"
+                        >
+                          See credit
+                        </Link>
+                        {note && <span className="mt-0.5 block text-[12.5px]">{note}</span>}
+                      </span>
+                      <span className={cn("money", unavailable ? "text-navy/50" : "text-navy")}>
+                        {fmt(amount)}
+                      </span>
+                    </div>
+                  );
+                })()}
             </div>
           </div>
         </Card>

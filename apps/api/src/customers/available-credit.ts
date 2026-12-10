@@ -1,5 +1,6 @@
 import type { PaymentStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import type { AdvanceUnavailableReason } from "@routeflow/types";
 import { RETURN_BACKS_ANY_NOTE_WHERE } from "../credit-notes/return-backed-note";
 import {
   LIVE_ADVANCE_USE_WHERE,
@@ -247,10 +248,20 @@ export async function loadAdvanceSourceStatuses(
   return out;
 }
 
+/** Can a source payment in this status still clear? A status this build does not know never promises it. */
+const STILL_CLEARS: Record<PaymentStatus, boolean> = {
+  DRAFT: true,
+  PENDING: true,
+  PAID: false,
+  VOID: false,
+};
+
 /**
  * B1613: the ONE spendability read. Every site that asks "is this advance spendable credit" (the lists, the
  * statements, the apply and the debit) loads its sources here and asks `spendable(a)`; none pairs the status load with
  * `isAdvanceAvailable` by hand. `statusOf` is the source status for a reason line; `statuses` feeds `sumAvailableCredit`.
+ * `reasonOf` (SA-C 7316766137, W-1896) says why an advance is not spendable: `pending` while its source can still clear
+ * (DRAFT/PENDING), `void` otherwise (VOID, a bounce, a gone source); null when spendable.
  * The rule itself stays `isAdvanceAvailable`. It never looks at an amount: an overpay's excess stays credit.
  */
 export async function loadAdvanceSpendability<T extends AdvanceLike>(
@@ -260,7 +271,14 @@ export async function loadAdvanceSpendability<T extends AdvanceLike>(
   const statuses = await loadAdvanceSourceStatuses(db, advances);
   const statusOf = (a: AdvanceLike): string | undefined =>
     a.sourcePaymentId ? statuses.get(a.sourcePaymentId) : undefined;
-  return { statuses, statusOf, spendable: (a: AdvanceLike) => isAdvanceAvailable(a, statusOf(a)) };
+  const spendable = (a: AdvanceLike) => isAdvanceAvailable(a, statusOf(a));
+  const reasonOf = (a: AdvanceLike): AdvanceUnavailableReason | null => {
+    if (spendable(a)) return null;
+    return (STILL_CLEARS as Partial<Record<string, boolean>>)[statusOf(a) ?? ""] === true
+      ? "pending"
+      : "void";
+  };
+  return { statuses, statusOf, spendable, reasonOf };
 }
 
 /**

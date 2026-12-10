@@ -15,6 +15,8 @@ interface Props<C extends PickerCustomer> {
   results: C[];
   /** The debounced search is non-empty, so "No customers found." is a real answer. */
   searched: boolean;
+  /** W-1908: replaces "No customers found." when inactive customers match the search. */
+  emptyText?: string | null;
   /** Escape closes the list but keeps the text (K3). */
   listOpen: boolean;
   onListOpenChange: (open: boolean) => void;
@@ -35,6 +37,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
   onValueChange,
   results,
   searched,
+  emptyText,
   listOpen,
   onListOpenChange,
   onPick,
@@ -87,7 +90,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
         >
           {results.length === 0 && searched && (
             <li role="status" className="px-3 py-2 text-sm text-navy/70">
-              No customers found.
+              {emptyText ?? "No customers found."}
             </li>
           )}
           {results.length === 0 && searched && onCreateNew && (
