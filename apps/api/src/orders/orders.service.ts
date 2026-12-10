@@ -283,7 +283,6 @@ import {
   settleOrderInvoice,
   settledAtShipment,
 } from "./order-status-invoicing";
-import { formatMoney } from "../messaging/messaging.helpers";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import {
   assertNoSourceGoneRestore,
@@ -294,7 +293,11 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
-import { teardownOrderInvoicesInTx } from "./order-delete-invoices";
+import {
+  deleteBlockedByPayments,
+  lockInvoicesForOrderDelete,
+  teardownOrderInvoicesInTx,
+} from "./order-delete-invoices";
 import { sumInlineReturnCredit } from "../returns/inline-return-credit.util";
 
 @Injectable()
@@ -4455,29 +4458,24 @@ export class OrdersService implements OnApplicationBootstrap {
     // advances) still delete and hand the money back (#341), also for the newly-deletable statuses.
     const impact = await this.cancelImpact(id);
     await assertDeleteKeepsOutsideMoney(this.prisma.forTenant(), id, impact); // W-1797: before any write
-    if (impact.blockingPayments.length > 0) {
-      const detail = impact.blockingPayments
-        .map((b) => `${formatMoney(b.amount)} on ${b.invoiceNumber || "an invoice"}`)
-        .join(", ");
-      throw new ConflictException(
-        `This order's invoice has recorded payments (${detail}) — void the invoice first.`,
-      );
-    }
+    if (impact.blockingPayments.length > 0)
+      throw new ConflictException(deleteBlockedByPayments(impact.blockingPayments));
 
     await this.prisma.tenantTransaction(async (tx) => {
       const held = await lockDeleteLines(tx, id); // B284: Order lock first (the cancel's lock order)
+      const locked = await lockInvoicesForOrderDelete(tx, order, this.prisma.getTenantId()); // W-1897
       await assertNoCashRefundOnOrder(tx, id); // 409 on a cash refund, before any write
       // B214 (REG-B214): this loop deletes invoices WITHOUT InvoicesService.deleteInvoice (ledger
       // reversal duplicated below), so it refuses on its own, before any write (L-072, L-081).
       await assertNoUnspentSourcedCredits(
         tx,
-        order.invoices.map((inv) => inv.id),
+        locked.map((inv) => inv.id),
       );
       // B284: the cancel's stock unwind (SALE row, notes DELETE) — Order, then Products, then the releases.
       if (held)
         await this.settleStockForEdit(tx, held.order, held.lines, [], user, { notes: "DELETE" });
       await this.creditNotes.releaseOrderCreditsInTx(tx, id);
-      await teardownOrderInvoicesInTx(tx, order.invoices, {
+      await teardownOrderInvoicesInTx(tx, locked, {
         invoicesService: this.invoicesService,
         ledger: this.ledger,
         commissionEngine: this.commissionEngine,

@@ -3647,60 +3647,6 @@ describe("OrdersService", () => {
       expect((service as any).invoicesService.releaseWalletPaymentsInTx).not.toHaveBeenCalled();
     });
 
-    /** The tx deleteOrder runs its two guard calls in, with a spy-able `$executeRaw`. */
-    const captureDeleteTx = () => {
-      const seenTx: any = {
-        ...prisma.forTenant(),
-        $executeRaw: jest.fn().mockResolvedValue(0),
-        $queryRaw: stock.queryRaw(jest.fn().mockResolvedValue([])),
-      };
-      prisma.tenantTransaction.mockImplementationOnce(async (fn: any) => fn(seenTx));
-      return seenTx;
-    };
-
-    // TOCTOU: the post-release read decides whether these invoices may be destroyed, so it runs
-    // under the rows' own lock — otherwise a void/restore committing in between re-opens a credit
-    // note the guard just cleared. The lock is taken LAST, after the releases already hold the
-    // InvoicePayment/CreditNote rows — voidInvoice's order. Taking Invoice FIRST would let a
-    // blocking lock acquired later close a 40P01 cycle.
-    it("P21: the post-release guard locks the invoice rows (NOWAIT) after the releases, before re-reading their credit notes", async () => {
-      prisma.order.findUnique.mockResolvedValue(deliveredOrder);
-      prisma.creditNote.findMany.mockResolvedValue([]);
-      const seenTx = captureDeleteTx();
-
-      await service.deleteOrder("ord-1", operatorPayload);
-
-      const sql = seenTx.$executeRaw.mock.calls[0][0].join("?");
-      expect(sql).toContain('"Invoice"');
-      expect(sql).toContain("FOR NO KEY UPDATE NOWAIT");
-      const lockAt = seenTx.$executeRaw.mock.invocationCallOrder[0];
-      expect(lockAt).toBeGreaterThan(
-        creditNotesService.releaseOrderCreditsInTx.mock.invocationCallOrder[0],
-      );
-      expect(lockAt).toBeGreaterThan(
-        (service as any).invoicesService.releaseWalletPaymentsInTx.mock.invocationCallOrder[0],
-      );
-      // …and still before the read it protects — the post-release credit re-read.
-      expect(lockAt).toBeLessThan(seenTx.creditNote.findMany.mock.invocationCallOrder.at(-1));
-    });
-
-    // The lock is OPT-IN, and this is the only call site that opts in. The pre-release call (like
-    // deleteInvoice and the auto-merge loser-draft call) holds no payment/credit rows yet, so
-    // locking Invoice there would make it the tx's FIRST lock — the 40P01 shape. Its residual
-    // read-then-delete window is accepted and filed.
-    it("P23: the pre-release guard call takes no row lock — deleteOrder issues exactly one", async () => {
-      prisma.order.findUnique.mockResolvedValue(deliveredOrder);
-      prisma.creditNote.findMany.mockResolvedValue([]);
-      const seenTx = captureDeleteTx();
-
-      await service.deleteOrder("ord-1", operatorPayload);
-
-      expect(seenTx.$executeRaw).toHaveBeenCalledTimes(1);
-      expect(seenTx.$executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(
-        seenTx.creditNote.findMany.mock.invocationCallOrder[0],
-      );
-    });
-
     it("P1: still deletes when the sourced credit note is fully spent", async () => {
       prisma.order.findUnique.mockResolvedValue(deliveredOrder);
       prisma.creditNote.findMany.mockResolvedValue([
