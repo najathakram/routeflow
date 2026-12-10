@@ -43,19 +43,19 @@ function scan() {
 
 type Tag = string;
 const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
-  "bookkeeping/bookkeeping.service.ts": { pay: 1, invStatus: 1, tag: "adds-money" },
+  "bookkeeping/bookkeeping.service.ts": { pay: 0, invStatus: 1, tag: "adds-money" },
   "credit-notes/credit-notes.service.ts": {
-    pay: 5,
+    pay: 4,
     invStatus: 3,
     tag: "guarded:assertRestoreOpen (restore P-c, P-d); applies are adds-money",
   },
-  "customers/customers.service.ts": { pay: 1, invStatus: 1, tag: "adds-money" },
+  "customers/customers.service.ts": { pay: 0, invStatus: 1, tag: "adds-money" },
   "import/import.service.ts": {
-    pay: 4,
+    pay: 1,
     invStatus: 4,
     tag: "exempt:the importer creates rows (a WRITTEN_OFF import is deliberate)",
   },
-  "invoices/delivery-payment-writer.ts": { pay: 1, invStatus: 1, tag: "adds-money" },
+  "invoices/delivery-payment-writer.ts": { pay: 0, invStatus: 1, tag: "adds-money" },
   "invoices/invoice-customer-move.ts": {
     pay: 0,
     invStatus: 1,
@@ -67,7 +67,7 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     tag: "exempt:revert only takes SENT, VIEWED or OVERDUE (REVERTABLE_STATUSES) and reopen only PAID (loadReopenableInvoice), so WRITTEN_OFF is refused by its own status check",
   },
   "invoices/invoice-payments.ts": {
-    pay: 4,
+    pay: 3,
     invStatus: 3,
     tag: "guarded:assertNotWrittenOff and gateWriteOffGrow (edit, delete via P-b, bounce); the A6 skip is guarded: skip",
   },
@@ -116,7 +116,12 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     invStatus: 1,
     tag: "exempt:refuses WRITTEN_OFF itself",
   },
-  "invoices/standalone-payment-writer.ts": { pay: 1, invStatus: 0, tag: "adds-money" },
+  // W-1503 K2a: the one create door; the nine create sites it replaced no longer write directly
+  "invoices/payment-row-writer.ts": {
+    pay: 1,
+    invStatus: 0,
+    tag: "adds-money",
+  },
   "orders/order-lifecycle.ts": {
     pay: 0,
     invStatus: 2,

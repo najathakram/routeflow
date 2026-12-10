@@ -14,6 +14,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import * as fs from "fs";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import * as path from "path";
 import { Test, TestingModule } from "@nestjs/testing";
 import { InvoiceStatus } from "@prisma/client";
@@ -149,7 +150,7 @@ describe("InvoicesService: B1396 a payment never lands on an invoice that is not
         payments: [],
       } as any);
       const err: any = await service
-        .recordPayment("inv-1", { amount: 20, method: "CASH" } as any)
+        .recordPayment("inv-1", { amount: 20, method: "CASH" } as any, { by: TEST_RECORDER })
         .catch((e: unknown) => e);
       expect(err).toEqual(refusedWith(status));
       expect(err.getStatus()).toBe(400);
@@ -178,6 +179,7 @@ describe("InvoicesService: B1396 a payment never lands on an invoice that is not
       invoiceIs(status);
       const err: any = await service
         .recordStandalonePayment(alloc, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
         })
@@ -190,15 +192,19 @@ describe("InvoicesService: B1396 a payment never lands on an invoice that is not
     it("control: STRIPE_SETTLE onto a DRAFT invoice still records PAID (the processor already took the money)", async () => {
       invoiceIs("DRAFT");
       await service.recordStandalonePayment(alloc, {
-        source: "STRIPE_SETTLE",
-        allocationCheck: "SEEN_MATCHES",
-      } as any);
+        ...({
+          source: "STRIPE_SETTLE",
+          allocationCheck: "SEEN_MATCHES",
+        } as any),
+        by: TEST_RECORDER,
+      });
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
 
     it("control: a SENT invoice takes the payment", async () => {
       invoiceIs("SENT");
       await service.recordStandalonePayment(alloc, {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       });
@@ -224,7 +230,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
     const at = body.indexOf("assertPayable(inv.status)");
     expect(at).toBeGreaterThan(-1);
     expect(at).toBeLessThan(body.indexOf("assertOrderReviewed"));
-    expect(at).toBeLessThan(body.indexOf("invoicePayment.create"));
+    expect(at).toBeLessThan(body.indexOf("createPaymentRowInTx("));
   });
 
   it("the standalone writer refuses through assertStandalonePayable, before any write", () => {
@@ -268,7 +274,9 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
       "the delivery writer's ruled issue-first path: it issues a DRAFT to SENT, then pays",
   };
   it("W-1446: every payment create in apps/api/src is behind the one refusal, or on the named allow-list", () => {
-    const CREATE = /\binvoicePayment\s*\.\s*(create|createMany|upsert)\s*\(/g;
+    // W-1503 K2a: a create is a call of the one door (the door's own file holds the raw create; it is pinned by name below)
+    const CREATE =
+      /\binvoicePayment\s*\.\s*(create|createMany|upsert)\s*\(|(?<!function )\bcreatePaymentRowInTx\s*\(/g;
     // a class member, or a top-level function (W-1503 A4's delivery writer); a control keyword is never a declaration
     const METHOD =
       /^(?: {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:for|if|while|switch|catch|return)\b)([A-Za-z0-9_]+)\s*\(|(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\()/gm;
@@ -284,6 +292,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
         if (!/\.ts$/.test(e.name) || /\.spec\.ts$/.test(e.name)) continue;
         const text = fs.readFileSync(p, "utf8");
         const rel = path.relative(apiSrc, p).replace(/\\/g, "/");
+        if (rel === "invoices/payment-row-writer.ts") continue; // pinned by name in the next test
         for (const m of text.matchAll(CREATE)) {
           // the method that holds this create: the last class-member declaration before it
           let start = 0;
@@ -307,6 +316,15 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
     for (const key of Object.keys(UNGUARDED_PAYMENT_CREATES)) expect(seen).toContain(key);
   });
 
+  it("W-1503 K2a: the door's own create is pinned by name: exactly one, after the recorder refusal (its callers are the guarded sites above)", () => {
+    const door = src("invoices/payment-row-writer.ts");
+    const fn = door.slice(door.indexOf("export async function createPaymentRowInTx("));
+    expect(door.match(/\binvoicePayment\s*\.\s*create\s*\(/g)).toHaveLength(1);
+    const refusal = fn.indexOf("assertRecorder(by)");
+    expect(refusal).toBeGreaterThan(-1);
+    expect(refusal).toBeLessThan(fn.indexOf("invoicePayment.create("));
+  });
+
   it("W-1446: the ledger writer refuses through assertPayable on the LOCKED row, before any write, with no copy of its own", () => {
     const bk = src("bookkeeping/bookkeeping.service.ts");
     const body = bk.slice(bk.indexOf("private async writeLedgerPayment("));
@@ -315,7 +333,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
     const at = fn.indexOf("assertPayable(inv.status)");
     expect(at).toBeGreaterThan(fn.indexOf("lockInvoicesForPayment(tx"));
     expect(at).toBeLessThan(fn.indexOf("assertOrderReviewed"));
-    expect(at).toBeLessThan(fn.indexOf("invoicePayment.create"));
+    expect(at).toBeLessThan(fn.indexOf("createPaymentRowInTx("));
     expect(fn).toMatch(/statusFromPayments\(/); // one status rule for every writer
     expect(fn).not.toMatch(/Cannot record a payment on a/);
     expect(fn).not.toMatch(/writeIssueDisplayUnits|writeIssueBaseLabels|resolveIssueDisplayUnits/);
