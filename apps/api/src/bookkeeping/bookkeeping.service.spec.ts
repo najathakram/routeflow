@@ -2260,6 +2260,17 @@ describe("BookkeepingService", () => {
 
   // ─── extractExpenseItems (AI receipt extraction) ──────────────────────────
 
+  describe("ensureInventoryPurchaseCategory with a custom 'Inventory Purchase' (W-1894)", () => {
+    it("reuses the business's own same-name category and never creates a second one", async () => {
+      prisma.expenseCategory.findFirst
+        .mockResolvedValueOnce(null) // no INVENTORY_PURCHASE code row
+        .mockResolvedValueOnce({ id: "custom-ip", code: "OWN_INVENTORY" });
+      await expect(service.ensureInventoryPurchaseCategory()).resolves.toBeUndefined();
+      expect(prisma.expenseCategory.create).not.toHaveBeenCalled();
+      expect(prisma.expenseCategory.createMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe("createExpense — references stay inside the tenant (R5-5)", () => {
     it("rejects a reference from another business (no expense written)", async () => {
       prisma.expenseCategory.findMany.mockResolvedValue([]); // not this tenant's, not global
