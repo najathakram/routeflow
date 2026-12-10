@@ -25,6 +25,7 @@ const CALLER =
   /\b(?:resolveLiveDisplayUnits|withItemDisplayUnits|resolveDraftIssueUnits|itemsWithDisplayUnits|resolveIssueDisplayUnits|writeIssueDisplayUnits|writeIssueBaseLabels|freezeDraftIssueUnits|freezeIssueUnitsFromCatalog|loadStopDisplayUnitCatalog|clearIssueDisplayUnits|clearIssueDisplayUnitsForRows|freezeIssueUnitsFromCatalogForRows|writeIssueBaseLabelsForRows|displayUnit)\b/;
 const CALLER_FILES = [
   "apps/api/src/invoices/invoices.service.ts",
+  "apps/api/src/invoices/invoice-find-one.ts", // W-1898: findOne moved verbatim out of invoices.service.ts (its itemsWithDisplayUnits read)
   // W-1446 (SA-1326): the ledger writer (bookkeeping.service.ts) left this list: a payment never issues a DRAFT, so it no longer
   // writes an issue snapshot, and naming a display helper there is now a new caller (red) like any other file.
   // SA-1508 commit 3: revert and reopen call clearIssueDisplayUnits (a DRAFT renders live), moved with their bodies.
