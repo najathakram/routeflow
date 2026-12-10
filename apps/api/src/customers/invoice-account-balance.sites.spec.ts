@@ -39,7 +39,8 @@ describe("invoice account block sites (SA-1197)", () => {
     expect(calls).toEqual({
       "invoices/invoice-pdf.service.ts": 2, // a download reads for itself; the rows once
       "invoices/invoice-email-payload.ts": 1, // the rows of the handed result
-      "invoices/invoices.service.ts": 2, // the send's ONE read (C4) and the detail read
+      "invoices/invoice-find-one.ts": 1, // the detail read (W-1898: moved verbatim out of invoices.service.ts)
+      "invoices/invoices.service.ts": 1, // the send's ONE read (C4)
     });
   });
 
