@@ -656,33 +656,25 @@ describe("SA-1221 M1 / SA-1225: same-tenant gone source, ledger status, batch gr
 
 describe("W-1896: loadAdvanceSpendability.reasonOf", () => {
   it("DRAFT/PENDING pending, VOID/gone void, spendable null", async () => {
-    const sources = [
-      { id: "s-draft", status: "DRAFT", paymentGroupId: null },
-      { id: "s-pending", status: "PENDING", paymentGroupId: null },
-      { id: "s-void", status: "VOID", paymentGroupId: null },
-      { id: "s-paid", status: "PAID", paymentGroupId: null },
-    ];
+    const status: Record<string, string> = { d: "DRAFT", p: "PENDING", v: "VOID", ok: "PAID" };
     const db = {
       invoicePayment: {
-        findMany: async ({ where }: any) => sources.filter((r) => where.id.in.includes(r.id)),
+        findMany: async ({ where }: any) =>
+          where.id.in
+            .filter((id: string) => status[id])
+            .map((id: string) => ({ id, status: status[id] })),
       },
     };
     const adv = (sourcePaymentId?: string) => ({ balance: 10, sourcePaymentId });
-    const { reasonOf } = await loadAdvanceSpendability(db as any, [
-      adv("s-draft"),
-      adv("s-pending"),
-      adv("s-void"),
-      adv("s-gone"),
-      adv("s-paid"),
-      adv(undefined),
+    const ids = ["d", "p", "v", "gone", "ok", undefined];
+    const { reasonOf } = await loadAdvanceSpendability(db as any, ids.map(adv));
+    expect(ids.map((id) => reasonOf(adv(id)))).toEqual([
+      "pending",
+      "pending",
+      "void",
+      "void",
+      null,
+      null,
     ]);
-    expect([
-      reasonOf(adv("s-draft")),
-      reasonOf(adv("s-pending")),
-      reasonOf(adv("s-void")),
-      reasonOf(adv("s-gone")),
-      reasonOf(adv("s-paid")),
-      reasonOf(adv(undefined)),
-    ]).toEqual(["pending", "pending", "void", "void", null, null]);
   });
 });

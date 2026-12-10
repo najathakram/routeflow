@@ -470,6 +470,7 @@ describe("receipt page: credit kept from the check", () => {
     const link = screen.getByRole("link", { name: "See credit" });
     expect(link).toHaveAttribute("href", "/customers/cust-1?tab=billing");
     expect(link.textContent).not.toMatch(/adv-1|AP-/); // a record id is never part of the sentence
+    expect(within(credit).queryByText(/left to use|All used|Waiting|returned|voided/)).toBeNull(); // all spendable: no line
   });
 
   const kept = (
@@ -530,11 +531,6 @@ describe("receipt page: credit kept from the check", () => {
   it("W5: all used says All used", () => {
     const credit = kept({ spendable: 0, unavailable: null });
     expect(within(credit).getByText("All used")).toBeInTheDocument();
-  });
-
-  it("a fully spendable kept credit adds no status line", () => {
-    const credit = kept({ spendable: 100, unavailable: null });
-    expect(within(credit).queryByText(/left to use|All used|Waiting|returned|voided/)).toBeNull();
   });
 
   it("prints no credit line when the server recorded none (never $0)", () => {

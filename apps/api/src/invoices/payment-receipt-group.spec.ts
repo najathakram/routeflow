@@ -51,7 +51,6 @@ async function reader(payments: Row[], advances: Row[] = []) {
       ),
       // honours the where it is given, so a missing customer filter shows up as extra rows
       findMany: jest.fn(async ({ where }: any) => {
-        // the spendability read (loadAdvanceSourceStatuses): source rows by `id in`, then their groups by `paymentGroupId in`
         if (where.id?.in) return payments.filter((p) => where.id.in.includes(p.id));
         if (where.paymentGroupId?.in)
           return payments.filter((p) => where.paymentGroupId.in.includes(p.paymentGroupId));
@@ -708,7 +707,6 @@ describe("W-1896: the receipt's kept credit says what can be spent, and why not"
     reference: null,
     ...over,
   });
-  // shape name -> [group rows, advance overrides, expected spendable, expected reason]
   const shapes = (): Array<[string, Row[], Row, number, "pending" | "void" | null]> => {
     const mk = (g: string, second: Row | null) => {
       const first = office(g, { amount: 100 });

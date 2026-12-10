@@ -84,11 +84,7 @@ export interface ReceiptApplication {
   advancePaymentId: string | null;
 }
 
-/**
- * Kept as credit: the ORIGINAL amount of the advance linked by `sourcePaymentId` (`amount` null = "not recorded"), plus
- * what of it can be spent now (`spendable`, the same figure "See credit" shows) and why not (`unavailable`). Both are
- * null when `amount` is null.
- */
+/** Kept as credit: the ORIGINAL advance `amount` (null = not recorded), what of it is `spendable` now, and why not. */
 export interface ReceiptUnapplied {
   amount: number | null;
   advancePaymentId: string | null;
