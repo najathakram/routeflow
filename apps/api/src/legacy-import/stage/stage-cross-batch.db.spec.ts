@@ -655,6 +655,149 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       expect(await linesOn(T, "1001", batchId)).toBe(1);
     });
 
+    // W-1890 round 1 pins. Values marked "expected, CI observes" are what master should give; none was observed here.
+    /** Makes every insert of a document row that carries `number` fail with a unique-key error (twice = the file fails). */
+    const failInsertOf = (number: string) => {
+      const p2002 = () =>
+        Object.assign(
+          new Error("Unique constraint failed on the fields: (tenantId,source,sourceKey)"),
+          { code: "P2002" },
+        );
+      const real = h.svc.tenantTransaction.bind(h.svc);
+      return jest.spyOn(h.svc, "tenantTransaction").mockImplementation(((fn: any) =>
+        real((tx: any) =>
+          fn(
+            new Proxy(tx, {
+              get(t, p) {
+                if (p === "legacySalesDocument") {
+                  return new Proxy(t.legacySalesDocument, {
+                    get(dt, dp) {
+                      if (dp === "createMany") {
+                        return async (args: any) => {
+                          if (args.data.some((d: any) => d.sourceNumber === number)) throw p2002();
+                          return dt.createMany(args);
+                        };
+                      }
+                      const v = dt[dp];
+                      return typeof v === "function" ? v.bind(dt) : v;
+                    },
+                  });
+                }
+                const v = t[p];
+                return typeof v === "function" ? v.bind(t) : v;
+              },
+            }),
+          ),
+        )) as any);
+    };
+    /** `first` plus 249 more documents (one chunk), then `last`: a file whose second chunk is the one document `last`. */
+    const twoChunkRows = (first: string, last: string) => [
+      widgetRow(first),
+      ...Array.from({ length: STAGE_DOCUMENT_CHUNK - 1 }, (_, i) =>
+        widgetRow(`4${String(i).padStart(3, "0")}`),
+      ),
+      widgetRow(last),
+    ];
+
+    it("file 2 of a batch with the same key and different content does not replace file 1's lines", async () => {
+      const T = await h.tenant("w1890-last-wins");
+      await openItems(T, "QUICKBOOKS");
+      const batchId = await h.seedBatch(T, { status: "PARSING" });
+      const file1 = await h.seedFile(T, batchId);
+      const file2 = await h.seedFile(T, batchId);
+      const read1 = await readRows([widgetRow("1001")]);
+      const read2 = await readRows([
+        acmeRow("1001", "Acme Foods", "9/15/2026", "Widget", "10", "5.00", "50.00"),
+      ]);
+      await h.as(T, () =>
+        writer.stageFile(stageInput({ tenantId: T, batchId, fileId: file1 }, read1)),
+      );
+      await h.as(T, () =>
+        writer.stageFile(stageInput({ tenantId: T, batchId, fileId: file2 }, read2)),
+      );
+      // same values as "PR-9 two files of one history batch ..." above: neither file's lines are trusted
+      // expected, CI observes (master): lines 0, linesTotal "0", sourceBalance "75", a DUPLICATE_KEY_CONFLICT issue
+      expect(await rowsOf(T)).toEqual([
+        expect.objectContaining({ lines: 0, linesTotal: "0", sourceBalance: "75" }),
+      ]);
+      expect((await issueCodes(batchId)).map((i) => i[1])).toContain("DUPLICATE_KEY_CONFLICT");
+    });
+
+    it("an identical second file that fails leaves file 1's lines", async () => {
+      const T = await h.tenant("w1890-identical-fails");
+      await openItems(T, "QUICKBOOKS");
+      const batchId = await h.seedBatch(T, { status: "PARSING" });
+      const file1 = await h.seedFile(T, batchId);
+      const file2 = await h.seedFile(T, batchId);
+      const read1 = await readRows([widgetRow("1001")]);
+      const read2 = await readRows(twoChunkRows("1001", "9999"));
+      await h.as(T, () =>
+        writer.stageFile(stageInput({ tenantId: T, batchId, fileId: file1 }, read1)),
+      );
+      const spy = failInsertOf("9999");
+      let outcome;
+      try {
+        outcome = await h.as(T, () =>
+          writer.stageFile(stageInput({ tenantId: T, batchId, fileId: file2 }, read2)),
+        );
+      } finally {
+        spy.mockRestore();
+      }
+      expect(outcome).toMatchObject({ failed: true });
+      // expected, CI observes (master): file 1's line and total stay; file 2 withdrew nothing of the identical document
+      expect(await linesOn(T, "1001", batchId)).toBe(1);
+      expect((await rowsOf(T, "1001"))[0]).toMatchObject({ lines: 1, linesTotal: "75" });
+    });
+
+    it("a failed file that inserted lines on another batch's rows withdraws them under the business lock", async () => {
+      const T = await h.tenant("w1890-fail-lock");
+      const numbers = Array.from(
+        { length: STAGE_DOCUMENT_CHUNK },
+        (_, i) => `3${String(i).padStart(3, "0")}`,
+      );
+      await h.as(T, () =>
+        new OpeningItemsService(h.svc, { getEffectiveMode: async () => "on" } as any).upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30", source: "QUICKBOOKS" as any },
+          {
+            bytes: Buffer.from(
+              "Customer,Number,Date,Due Date,Open Balance\r\n" +
+                numbers.map((n) => `Acme Foods,${n},9/15/2026,10/15/2026,75.00\r\n`).join(""),
+            ),
+            fileName: "acme-open-items.csv",
+          },
+        ),
+      );
+      // chunk 1 = exactly the open items' documents (all attach, the file owns no row); chunk 2 = 9999, which fails twice
+      const batchId = await h.seedBatch(T, { status: "PARSING" });
+      const fileId = await h.seedFile(T, batchId);
+      const read = await readRows([...numbers.map(widgetRow), widgetRow("9999")]);
+      const lockSpy = jest.spyOn(dbLocks, "advisoryXactLock");
+      const failSpy = failInsertOf("9999");
+      let outcome;
+      try {
+        outcome = await h.as(T, () =>
+          writer.stageFile(stageInput({ tenantId: T, batchId, fileId }, read)),
+        );
+      } finally {
+        failSpy.mockRestore();
+      }
+      const locks = lockSpy.mock.calls.filter((c) => c[2] === `opening-items:${T}`).length;
+      lockSpy.mockRestore();
+      expect(outcome).toMatchObject({ failed: true });
+      expect(await docsIn(batchId)).toBe(0);
+      // expected, CI observes (master): 1 lock call (the chunk-1 redo only) and 250 lines of this batch left on the rows.
+      // After the fix: 2 (failFile takes the lock too) and 0 lines.
+      expect(locks).toBe(2);
+      expect(
+        await h.count(
+          `SELECT count(*)::int AS n FROM "LegacySalesLine" WHERE "tenantId" = $1 AND "batchId" = $2`,
+          T,
+          batchId,
+        ),
+      ).toBe(0);
+    });
+
     it("a later history file under another source carries A's invoice 1001: an ERROR and 0 new rows", async () => {
       const T = await h.tenant("oi-other");
       await openItems(T, OTHER_SOURCE);
