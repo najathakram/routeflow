@@ -294,6 +294,38 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
     expect(screen.getByRole("button", { name: "Unvoid now" })).toBeEnabled();
   });
 
+  it.each([
+    [
+      "INVOICE_WRITTEN_OFF_LOCKED",
+      { door: "unvoid", invoiceNumber: "INV-1001" },
+      "Invoice INV-1001 was written off before it was voided, so it can't be restored.",
+    ],
+    [
+      "UNVOID_ORDER_CANCELLED",
+      {},
+      "This invoice's order was cancelled, so the invoice can't be restored. Create a new invoice instead.",
+    ],
+  ])(
+    "an unvoid refused with %s shows the sentence the screen owns, not the generic retry line or the server's text",
+    async (code, extra, sentence) => {
+      landMove();
+      const onUnvoid = jest.fn().mockRejectedValue({
+        response: {
+          status: 409,
+          data: { code, ...extra, message: "RAW SERVER TEXT that must never reach the user" },
+        },
+      });
+      openVoid(onUnvoid);
+      await pickNew();
+      fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Unvoid now" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(sentence);
+      expect(alert).not.toHaveTextContent("Could not unvoid. Try again.");
+      expect(alert).not.toHaveTextContent("RAW SERVER TEXT");
+    },
+  );
+
   it("a refused VOID move in a filed tax month shows the void sentence and no step button", async () => {
     refuseWith("FILED_PERIOD");
     openVoid(jest.fn());

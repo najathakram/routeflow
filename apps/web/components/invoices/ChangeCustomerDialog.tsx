@@ -24,6 +24,7 @@ import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { IdWithAck } from "@/lib/api/restriction-warning";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
+import { writtenOffLockedCopy } from "@/lib/written-off-locked";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
 
@@ -54,6 +55,8 @@ function unvoidCodeCopy(e: any): string {
     return "This invoice's order now belongs to another customer. Change this invoice's customer to match, then unvoid.";
   if (code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
     return "This invoice changed while you were working. Reload it, check the customer, then unvoid.";
+  if (code === API_ERROR_CODES.UNVOID_ORDER_CANCELLED)
+    return "This invoice's order was cancelled, so the invoice can't be restored. Create a new invoice instead.";
   return "Could not unvoid. Try again.";
 }
 
@@ -230,7 +233,7 @@ export function ChangeCustomerDialog({
         .catch((e: any) => {
           if (rw.handle(e, run)) return;
           setRefusal({
-            message: unvoidRefusalCopy(e) ?? unvoidCodeCopy(e),
+            message: unvoidRefusalCopy(e) ?? writtenOffLockedCopy(e) ?? unvoidCodeCopy(e),
             nextStep: null,
           });
         })
