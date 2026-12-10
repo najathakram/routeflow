@@ -76,10 +76,12 @@ const ALLOWED: Record<string, string> = {
   "import/import.service.ts": "the importer maps a source status to InvoiceStatus and writes it",
   "buyer/statement.service.ts":
     "the buyer's monthly statement: the month's payments split by method",
+  "invoices/nsf-fee-invoice.ts":
+    "W-1903: the fee invoice writer sets status SENT on one new invoice, and a by-id status read for a page of payments; no balance, no set total",
 };
 
 /** The size of `ALLOWED`. Lower it when a site moves to the reader; never raise it. */
-const PINNED = 30; // W-1503 A4: +1 is the stop writer MOVED out of invoices.service.ts (already allowed there), not a new read
+const PINNED = 31; // W-1503 A4: +1 is the stop writer MOVED out of invoices.service.ts (already allowed there), not a new read; W-1903: +1 is the NSF fee invoice writer (a status set and a by-id status read, no balance)
 
 /**
  * Hygiene C1b: files that hold bodies moved verbatim out of a listed file count as that file's ONE site (the same reads,

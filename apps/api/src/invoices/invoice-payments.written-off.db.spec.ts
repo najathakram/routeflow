@@ -505,9 +505,16 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
     expect(await feeInvoices(f.check.id)).toHaveLength(0);
   }, 60_000);
 
-  it("3q. a customer merge between the plan and the lock refuses cleanly: nothing written, no stale customer billed", async () => {
+  it("3q. a customer merge between the plan and the lock refuses cleanly, and the retry bills the surviving customer", async () => {
     const f = await fixture("t3q");
     const survivor = await f.s.newCustomer("t3q-survivor");
+    await w.prisma.customer.update({
+      where: { id: survivor.id },
+      data: { defaultPaymentTerms: "Net 15" },
+    });
+    await w.prisma.tenantConfig.create({
+      data: { tenantId: f.s.tenantId, invoiceTerms: "Fee terms text" },
+    });
     const customers: CustomersService = Object.assign(Object.create(CustomersService.prototype), {
       prisma: w.prisma,
       logger: new Logger("w1903-customers"),
@@ -529,7 +536,33 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
     expect((await f.payment())?.nsfFeeInvoiceId).toBeNull();
     expect(await w.prisma.invoice.count({ where: { tenantId: f.s.tenantId } })).toBe(1);
     // the plan had reserved its number before the merge: a true race, the one case that burns one (never two)
-    expect(await seqOf(f.s.tenantId)).toBeGreaterThan(before);
+    const afterRace = await seqOf(f.s.tenantId);
+    expect(afterRace).toBeGreaterThan(before);
+    // the staff's retry plans again and bills the SURVIVING customer, on its own terms, with the link set;
+    // the seeded operator's user row was the merged customer's login and went with it, so a fresh operator acts
+    const op = await w.prisma.user.create({
+      data: {
+        email: `t3q-op-${f.s.tenantId}@example.invalid`,
+        username: `t3q-op-${f.s.tenantId}`,
+        role: "OPERATOR",
+        tenantId: f.s.tenantId,
+      },
+    });
+    await f.s.run(() =>
+      w.invoices.setCheckStatus(
+        f.invoice.id,
+        f.check.id,
+        { status: "BOUNCED", nsfFeeAmount: 25, ackWriteOffGrow: true } as any,
+        { ...f.s.jwt, sub: op.id, username: op.username },
+      ),
+    );
+    const fees = await feeInvoices(f.check.id);
+    expect(fees).toHaveLength(1);
+    expect(fees[0].customerId).toBe(survivor.id);
+    expect(fees[0].paymentTermsLabel).toBe("Net 15");
+    expect(fees[0].terms).toBe("Fee terms text");
+    expect((await f.payment())?.nsfFeeInvoiceId).toBe(fees[0].id);
+    expect(await seqOf(f.s.tenantId)).toBe(afterRace + 1); // exactly one more number, the one it bills
   }, 90_000);
 
   it("3r. R4(d): the invoice is written off between the plan and the lock: 409 INVOICE_CHANGED_CONCURRENTLY, no number", async () => {

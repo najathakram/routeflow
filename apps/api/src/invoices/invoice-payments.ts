@@ -508,11 +508,18 @@ export async function setCheckStatus(
     let newTotal = Number(invoice.total);
     const inlineFee = fee > 0 && !separate; // a separate fee never touches this invoice (its total, its write-off events)
     if (inlineFee) {
+      const feeLine = nsfFeeLineData(payment, fee); // W-1903 R2: the one line builder (systemKind is stamped there)
       await tx.invoiceItem.create({
         data: {
           invoiceId,
           position: await nextTailPosition(tx, invoiceId), // W-1187: appended LAST (max + 1)
-          ...nsfFeeLineData(payment, fee), // W-1903 R2: the one line builder (systemKind is stamped there)
+          description: feeLine.description,
+          qty: feeLine.qty,
+          unitPrice: feeLine.unitPrice,
+          discount: feeLine.discount,
+          taxRate: feeLine.taxRate,
+          subtotal: feeLine.subtotal,
+          systemKind: feeLine.systemKind,
         },
       });
       newSubtotal = roundMoney(newSubtotal + fee);
