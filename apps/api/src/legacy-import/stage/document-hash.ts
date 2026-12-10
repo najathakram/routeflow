@@ -114,9 +114,39 @@ export type IncomingLine = Omit<ExistingLine, "batchId" | "sourceItemText" | "de
 export type ExistingLinesVerdict = "present" | "duplicate" | "other-import" | "own-conflict";
 
 /**
+ * Equal at the stored scale: the database rounded the stored value, the incoming one is raw. Within half a unit of the
+ * scale counts as equal, so a tie (1.005) is never rounded here and cannot differ from the database's own rounding.
+ */
+const sameAtScale = (stored: Stored | undefined, raw: Stored | undefined, scale: number) =>
+  stored == null || raw == null
+    ? (stored ?? null) === (raw ?? null)
+    : Math.abs(Number(stored.toString()) - Number(raw.toString())) <= 0.5 * 10 ** -scale + 1e-9;
+
+/** Pairing by `lineNo`: same kind and text (null equals undefined, no trimming) and the same figures at the stored scale. */
+function sameLines(stored: readonly ExistingLine[], incoming: readonly IncomingLine[]): boolean {
+  const byNo = new Map(stored.map((l) => [l.lineNo, l]));
+  if (byNo.size !== incoming.length) return false;
+  const seen = new Set<number>();
+  return incoming.every((n) => {
+    const s = byNo.get(n.lineNo);
+    if (!s || seen.has(n.lineNo)) return false;
+    seen.add(n.lineNo);
+    return (
+      s.kind === n.kind &&
+      (s.sourceItemText ?? null) === (n.sourceItemText ?? null) &&
+      (s.description ?? null) === (n.description ?? null) &&
+      sameAtScale(s.qty, n.qty, 3) &&
+      sameAtScale(s.unitPrice, n.unitPrice, 4) &&
+      sameAtScale(s.total, n.total, 2)
+    );
+  });
+}
+
+/**
  * W-1890: what the lines already stored on a document mean for the lines a file now carries for it (the decision of
  * `attachHistoryLines`, kept pure here so `document-upsert.ts` takes no new import). Equal means the same count and the
- * same rounded sum; a row holding only this batch's lines is then `present`, any other-batch line makes it `duplicate`.
+ * same rounded sum. Another batch's equal lines (any other-batch line among them) are `duplicate`, on that test alone. A
+ * row holding only this batch's lines is `present` only when the lines themselves match (`sameLines`), else `own-conflict`.
  */
 export function existingLinesVerdict(
   others: readonly ExistingLine[],
@@ -126,7 +156,8 @@ export function existingLinesVerdict(
 ): ExistingLinesVerdict {
   const sum = others.reduce((s, l) => s + Number(l.total ?? 0), 0);
   if (others.length === incoming.length && roundMoney(sum) === roundMoney(linesTotal)) {
-    return others.every((l) => l.batchId === batchId) ? "present" : "duplicate";
+    if (!others.every((l) => l.batchId === batchId)) return "duplicate";
+    return sameLines(others, incoming) ? "present" : "own-conflict";
   }
   return others.some((l) => l.batchId === batchId) ? "own-conflict" : "other-import";
 }

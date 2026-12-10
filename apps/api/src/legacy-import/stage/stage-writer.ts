@@ -97,7 +97,8 @@ function issueRow(at: { tenantId: string; batchId: string }, i: PendingIssue) {
  *  - a document the grouper held, one whose key is not final (`keyFinal === false`, SA-1338 guard 2), one missing its
  *    customer or date, and one dated after the batch's cutover (T11);
  *  - a key already staged with other content (T16): held with a diff, the staged row is never changed;
- *  - a key already staged with the same content: not stored again, a warning;
+ *  - a key already staged with the same content: not stored again, a warning (the same batch's own equal lines on an
+ *    open-item row are counted present instead, no warning);
  *  - the same key with different content from two files of ONE batch: both are held and neither is stored (T16);
  *  - a linked document (carries its source transaction id) that matches a staged one fills that row's two id columns and
  *    adds no row (T51, SA-1295 A1 C6 rules 2 to 4); a disagreeing match is held, never inserted and never overwritten.

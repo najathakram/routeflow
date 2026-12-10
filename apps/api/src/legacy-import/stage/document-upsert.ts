@@ -219,8 +219,8 @@ export async function attachOpeningBalance(
 
 /**
  * W-1890 (L-368, one predicate): this batch's lines on rows ANOTHER batch owns. With `keys` (a file's source keys) it is
- * that file's contribution only: within one batch a key belongs to one file (DUPLICATE_KEY_CONFLICT), so no other file's
- * line is named. Without `keys` it is the whole batch's.
+ * that file's contribution only: the keys are the ones this run itself inserted (an `attached` verdict, never a `present`
+ * one), so a line another file of the batch put there is not named. Without `keys` it is the whole batch's.
  */
 const foreignLines = (tenantId: string, X: string, keys?: readonly string[]) => ({
   tenantId,
