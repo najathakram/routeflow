@@ -248,6 +248,22 @@ export async function loadAdvanceSourceStatuses(
 }
 
 /**
+ * B1613: the ONE spendability read. Every site that asks "is this advance spendable credit" (the lists, the
+ * statements, the apply and the debit) loads its sources here and asks `spendable(a)`; none pairs the status load with
+ * `isAdvanceAvailable` by hand. `statusOf` is the source status for a reason line; `statuses` feeds `sumAvailableCredit`.
+ * The rule itself stays `isAdvanceAvailable`. It never looks at an amount: an overpay's excess stays credit.
+ */
+export async function loadAdvanceSpendability<T extends AdvanceLike>(
+  db: Pick<AvailableCreditDb, "invoicePayment">,
+  advances: ReadonlyArray<T>,
+) {
+  const statuses = await loadAdvanceSourceStatuses(db, advances);
+  const statusOf = (a: AdvanceLike): string | undefined =>
+    a.sourcePaymentId ? statuses.get(a.sourcePaymentId) : undefined;
+  return { statuses, statusOf, spendable: (a: AdvanceLike) => isAdvanceAvailable(a, statusOf(a)) };
+}
+
+/**
  * B1385: the ONE filter every "can this advance be offered or spent" site runs: the apply list, the apply write and
  * the Payments tile keep only the rows `isAdvanceAvailable` accepts, so a DRAFT or PENDING group's excess is never
  * offered, applied or summed. One tenant-scoped `id in` read for the source statuses (none when nothing is linked).
@@ -256,10 +272,8 @@ export async function filterAvailableAdvances<T extends AdvanceLike>(
   db: Pick<AvailableCreditDb, "invoicePayment">,
   advances: ReadonlyArray<T>,
 ): Promise<T[]> {
-  const sourceStatuses = await loadAdvanceSourceStatuses(db, advances);
-  return advances.filter((a) =>
-    isAdvanceAvailable(a, a.sourcePaymentId ? sourceStatuses.get(a.sourcePaymentId) : undefined),
-  );
+  const { spendable } = await loadAdvanceSpendability(db, advances);
+  return advances.filter(spendable);
 }
 
 /**
@@ -368,7 +382,7 @@ export async function loadAvailableCreditByCustomer(
       select: { customerId: true, balance: true, sourcePaymentId: true },
     }),
   ]);
-  const sourceStatuses = await loadAdvanceSourceStatuses(db, advances);
+  const { statuses: sourceStatuses } = await loadAdvanceSpendability(db, advances);
   // SA-1225 MED-2: group once, then one pass per customer (never a filter over all rows per customer).
   const notesBy = groupByCustomer(notes);
   const advancesBy = groupByCustomer(advances);

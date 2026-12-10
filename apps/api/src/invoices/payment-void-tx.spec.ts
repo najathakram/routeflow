@@ -5,6 +5,7 @@ import { AfterCommit } from "../common/after-commit";
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
 
 // SA-762r: voidPaymentInTx is the ONE payment-void writer; voidPayment wraps it and the counter-sale void reuses it.
+const DOOR = "payment-void" as const;
 const WHY = {
   reason: "STAFF_VOID" as const,
   actor: { userId: "u-1", impersonatedBy: null, via: "STAFF" as const },
@@ -58,7 +59,7 @@ describe("voidPaymentInTx", () => {
       amount: 50,
     });
     await expect(
-      voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-1", null, WHY),
+      voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-1", null, WHY, DOOR),
     ).resolves.toEqual({
       success: true,
     });
@@ -92,7 +93,7 @@ describe("voidPaymentInTx", () => {
       amount: 30,
       advancePaymentId: "adv-1",
     });
-    await voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-2", null, WHY);
+    await voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-2", null, WHY, DOOR);
     // W-1556: the one conditional write, never onto a reversed advance.
     expect(h.tx.advancePayment.updateMany).toHaveBeenCalledWith({
       where: {
@@ -106,18 +107,54 @@ describe("voidPaymentInTx", () => {
   it("refuses a missing payment (404), an already-void one and an applied credit note (400); writes nothing", async () => {
     const missing = harness(null);
     await expect(
-      voidPaymentInTx(missing.deps, missing.tx, missing.after, "inv-1", "p-x", null, WHY),
+      voidPaymentInTx(missing.deps, missing.tx, missing.after, "inv-1", "p-x", null, WHY, DOOR),
     ).rejects.toBeInstanceOf(NotFoundException);
     const voided = harness({ id: "p", method: "CASH", status: "VOID", amount: 1 });
     await expect(
-      voidPaymentInTx(voided.deps, voided.tx, voided.after, "inv-1", "p", null, WHY),
+      voidPaymentInTx(voided.deps, voided.tx, voided.after, "inv-1", "p", null, WHY, DOOR),
     ).rejects.toBeInstanceOf(BadRequestException);
     const note = harness({ id: "p", method: "CREDIT_NOTE", status: "PAID", amount: 1 });
     await expect(
-      voidPaymentInTx(note.deps, note.tx, note.after, "inv-1", "p", null, WHY),
+      voidPaymentInTx(note.deps, note.tx, note.after, "inv-1", "p", null, WHY, DOOR),
     ).rejects.toBeInstanceOf(BadRequestException);
     for (const h of [missing, voided, note])
       expect(h.tx.invoicePayment.update).not.toHaveBeenCalled();
+  });
+
+  it("1. refuses voiding a payment on a WRITTEN_OFF invoice (W-1797): 409 with the door and number, nothing written", async () => {
+    const h = harness({
+      id: "p-1",
+      invoiceId: "inv-1",
+      method: "CHECK",
+      status: "PAID",
+      amount: 40,
+    });
+    h.tx.invoice.findUnique.mockResolvedValue({
+      id: "inv-1",
+      invoiceNumber: "INV-1042",
+      status: "WRITTEN_OFF",
+      total: 100,
+      payments: [{ id: "p-1", amount: 40, status: "PAID" }],
+    });
+    const err: any = await voidPaymentInTx(
+      h.deps,
+      h.tx,
+      h.after,
+      "inv-1",
+      "p-1",
+      null,
+      WHY,
+      DOOR,
+    ).catch((e: unknown) => e);
+    expect(err.getStatus()).toBe(409);
+    expect(err.getResponse()).toMatchObject({
+      code: "INVOICE_WRITTEN_OFF_LOCKED",
+      door: "payment-void",
+      invoiceNumber: "INV-1042",
+      amount: 40,
+    });
+    expect(h.tx.invoicePayment.update).not.toHaveBeenCalled();
+    expect(h.tx.invoice.update).not.toHaveBeenCalled();
   });
 
   it("structure: voidPayment delegates to it, and no other file writes a payment VOID status through this path", () => {
@@ -125,7 +162,7 @@ describe("voidPaymentInTx", () => {
     const at = svc.indexOf("  async voidPayment(");
     const body = svc.slice(at, svc.indexOf("\n  }\n", at));
     expect(body).toMatch(
-      /this\.voidPaymentInTx\(tx, after, invoiceId, paymentId, tz, payAudit\.staffVoid\(user\)\)/,
+      /this\.voidPaymentInTx\(\s*tx,\s*after,\s*invoiceId,\s*paymentId,\s*tz,\s*payAudit\.staffVoid\(user\),\s*"payment-void"/,
     );
     expect(body).not.toMatch(/invoicePayment\.update/);
   });

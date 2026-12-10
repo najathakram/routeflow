@@ -294,7 +294,7 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit note instead.",
   CREDIT: "This invoice has a credit note or a return against it, so it can't be changed yet.",
   VOID: "This invoice is void. Restore it first, then edit it.",
-  WRITTEN_OFF: "This invoice was written off. It can't be changed yet.",
+  WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice sits in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't be changed on a sent invoice yet.",
   DEPOSIT:

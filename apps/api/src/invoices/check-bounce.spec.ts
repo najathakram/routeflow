@@ -15,7 +15,14 @@ jest.mock("../common/db-locks", () => {
 });
 
 import { counterPay } from "./counter-payment-guard";
-import { lockCheckBounceInTx, runCheckStatusTx, type BouncePlan } from "./check-bounce";
+import {
+  bounceCheckInTx,
+  lockCheckBounceInTx,
+  runCheckStatusTx,
+  type BouncePlan,
+} from "./check-bounce";
+import { voidPaymentInTx } from "./payment-void-tx";
+import { AfterCommit } from "../common/after-commit";
 import { reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
 
 const SET = {
@@ -150,5 +157,71 @@ describe("W-1473 C3 reversal stamp (T10)", () => {
       { refs: [] },
     );
     expect(updateMany.mock.calls[0][0].data.reference).toBe("CHK 1:REVERSED");
+  });
+});
+
+describe("W-1797 test 19: a write-off that commits between the use read and its lock", () => {
+  it("turns the bounce into a 409 with nothing written (the A6 skip stays for a use already read as WRITTEN_OFF)", async () => {
+    const use = {
+      id: "u-1",
+      invoiceId: "inv-c",
+      method: "ADVANCE",
+      status: "PAID",
+      checkStatus: null,
+      paymentGroupId: null,
+      paidAt: null,
+      amount: 20,
+      invoice: { customerId: "cust-1", status: "PAID" }, // the read: not written off yet
+    };
+    const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(0),
+      advancePayment: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: "ap-1", amount: 50, balance: 30, reference: null }),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+      },
+      invoicePayment: {
+        findMany: jest.fn().mockResolvedValue([use]),
+        findFirst: jest.fn().mockResolvedValue({ ...use, advancePaymentId: "ap-1" }),
+        update: jest.fn(),
+      },
+      // under the invoice lock the invoice reads WRITTEN_OFF (a write-off committed in between)
+      invoice: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: "inv-c", status: "WRITTEN_OFF", invoiceNumber: "INV-C" }),
+        update: jest.fn(),
+      },
+      auditLog: { create: jest.fn() },
+    };
+    const vdeps: any = {
+      reverseRunAdvancesInTx: jest.fn(),
+      gateway: { emitInvoiceUpdated: jest.fn() },
+      commissionEngine: { syncInvoiceCommissionSafe: jest.fn() },
+      tenantId: "t-1",
+    };
+    const after = new AfterCommit();
+    const deps = {
+      voidPaymentInTx: (t: any, a: any, inv: string, pay: string, tz: any, why: any, door: any) =>
+        voidPaymentInTx(vdeps, t, a, inv, pay, tz, why, door),
+    };
+    const plan: any = { set: { ...SET, advanceIds: ["ap-1"] }, scopes: new Map() };
+    const err: any = await bounceCheckInTx(deps, tx, after, plan, {
+      by: { sub: "u-9", role: "OPERATOR", tenantId: "t-1" } as any,
+      now: new Date(),
+      tz: null,
+    }).catch((e: unknown) => e);
+    expect(err.getStatus()).toBe(409);
+    expect(err.getResponse()).toMatchObject({
+      code: "INVOICE_WRITTEN_OFF_LOCKED",
+      door: "bounce",
+      invoiceNumber: "INV-C",
+    });
+    expect(tx.invoicePayment.update).not.toHaveBeenCalled();
+    expect(tx.advancePayment.updateMany).not.toHaveBeenCalled();
+    expect(tx.advancePayment.update).not.toHaveBeenCalled();
+    expect(tx.invoice.update).not.toHaveBeenCalled();
   });
 });

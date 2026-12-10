@@ -57,12 +57,16 @@ describe("REG-ROW259: orders.service.ts and order-merge-fold.ts have no bare inv
   // SA-1162: the merge-loser draft delete moved to order-merge-fold.ts; the absence reads BOTH files, or it would pass
   // vacuously for the file the door now lives in.
   const src = fs.readFileSync(path.join(__dirname, "orders.service.ts"), "utf8");
+  // W-1503 K0: deleteOrder's invoice teardown (and its one deleteOrderInvoice call) moved verbatim here
+  const teardown = fs.readFileSync(path.join(__dirname, "order-delete-invoices.ts"), "utf8");
   const fold = fs.readFileSync(path.join(__dirname, "order-merge-fold.ts"), "utf8");
 
   it("REG-ROW259: neither door calls tx.invoice.delete directly; both call deleteOrderInvoice (one per file)", () => {
     expect(src).not.toMatch(/\.invoice\s*\.\s*delete(?:Many)?\s*\(/);
     expect(fold).not.toMatch(/\.invoice\s*\.\s*delete(?:Many)?\s*\(/);
-    expect(src.match(/deleteOrderInvoice\(/g) ?? []).toHaveLength(1);
+    expect(teardown).not.toMatch(/\.invoice\s*\.\s*delete(?:Many)?\s*\(/);
+    expect(src.match(/deleteOrderInvoice\(/g) ?? []).toHaveLength(0);
+    expect(teardown.match(/deleteOrderInvoice\(/g) ?? []).toHaveLength(1);
     expect(fold.match(/deleteOrderInvoice\(/g) ?? []).toHaveLength(1);
   });
 
@@ -92,6 +96,6 @@ describe("REG-ROW259: orders.service.ts and order-merge-fold.ts have no bare inv
       }
     };
     walk(SRC);
-    expect(sites).toEqual(["orders/order-merge-fold.ts", "orders/orders.service.ts"]); // SA-1162: the merge door moved
+    expect(sites).toEqual(["orders/order-delete-invoices.ts", "orders/order-merge-fold.ts"]); // SA-1162: the merge door moved; W-1503 K0: the order-delete door moved
   });
 });

@@ -106,8 +106,10 @@ describe("a restatement rebuild keeps each line's stored category heading", () =
   it("T4: the post-delivery restatement of a sent grouped invoice (rebuildSiblingDrafts, preserveStatus) keeps Beverages", async () => {
     seed("PAID", "DELIVERED");
     cutLineInHalf();
-    await service.resyncOrderInvoicesForEdit("ord-1", undefined, undefined, "user-9");
+    const rows = await service.resyncOrderInvoicesForEdit("ord-1", undefined, undefined, "user-9");
     expect(labels()).toEqual([["oi-1", "Beverages"]]); // restamped "Drinks" without the carry
+    // W-1763: the restated non-DRAFT row carries the non-persisted "before" tag the edit response reads
+    expect(rows![0].restatedFrom).toEqual({ status: "PAID", total: 305.27 });
   });
 
   it("T4: the issued deposit mirror's restatement (reconcileOrderDraftInvoice) keeps Beverages", async () => {

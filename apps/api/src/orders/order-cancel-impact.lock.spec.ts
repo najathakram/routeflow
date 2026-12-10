@@ -1,4 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { cancelBlockedMessage, cancelBlockers, lockOrderForCancel } from "./order-cancel-impact";
 
 // #2255 / SA-404d R1: the order-cancel tx locks Order → Invoices and re-runs the ONE blocking
@@ -57,5 +57,18 @@ describe("order cancel — lock then re-check (SA-404d R1)", () => {
     const t = tx([]);
     await lockOrderForCancel(t, "o1");
     expect(t.log).toEqual(["lock Order", "lock+list Invoices"]);
+  });
+
+  it("11. lockOrderForCancel throws the coded 409 for a WRITTEN_OFF invoice, unpaid or part-paid", async () => {
+    for (const payments of [[], [cash(20)]]) {
+      const t = tx([{ id: "i1", invoiceNumber: "INV-1", status: "WRITTEN_OFF", payments } as any]);
+      const err: any = await lockOrderForCancel(t, "o1").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({
+        code: "INVOICE_WRITTEN_OFF_LOCKED",
+        door: "order-cancel",
+        invoiceNumber: "INV-1",
+      });
+    }
   });
 });

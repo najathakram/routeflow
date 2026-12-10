@@ -5,6 +5,13 @@ import type { AfterCommit } from "../common/after-commit";
 import { statusFromPayments } from "./invoice-status";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { auditPaymentEvent, type PaymentVoidWhy } from "./payment-audit";
+import { assertNotWrittenOff, type WriteOffGrowAck, type WrittenOffDoor } from "./written-off-rule";
+import {
+  gateWriteOffGrow,
+  growWriteOffInTx,
+  isExternalPaymentMethod,
+  GROW_INVOICE_SELECT,
+} from "./written-off-grow";
 
 /** The collaborators the single-payment void needs, bound by the caller (InvoicesService passes its own). */
 export interface PaymentVoidTxDeps {
@@ -36,6 +43,9 @@ export async function voidPaymentInTx(
   paymentId: string,
   tz: string | null,
   why: PaymentVoidWhy,
+  // W-1797: REQUIRED, so a new caller that names no door fails tsc; the refusal's sentence is that door's.
+  door: WrittenOffDoor,
+  ack?: WriteOffGrowAck,
 ) {
   // PR-2 review (routeflow-Lead, 2026-09-16): same Invoice FOR UPDATE lock as
   // updatePayment/recordPayment/deletePayment, taken BEFORE touching the
@@ -47,10 +57,23 @@ export async function voidPaymentInTx(
     where: { id: paymentId, invoiceId },
   });
   if (!payment) throw new NotFoundException("Payment not found");
+  // W-1797: a WRITTEN_OFF invoice is never restated. Internal rows (credit, advance) are always refused; an outside
+  // row (cash, check) comes back only on an acknowledged request, and then joins the write-off (box 1 (a)).
+  const locked = await tx.invoice.findUnique({
+    where: { id: invoiceId },
+    select: GROW_INVOICE_SELECT,
+  });
+  let grow = false;
+  // scan-ok: draft-payment-not-void — a single-row (id-scoped) check of the row being voided, never a sibling sum.
+  if (payment.status !== "VOID" && locked?.status === InvoiceStatus.WRITTEN_OFF) {
+    if (!isExternalPaymentMethod(payment.method))
+      assertNotWrittenOff(locked.status, door, locked.invoiceNumber);
+    grow = (await gateWriteOffGrow(tx, locked, payment, door, ack)).grow;
+  }
   if (payment.status === "VOID") throw new BadRequestException("Payment already voided");
   if ((payment.method as any) === "CREDIT_NOTE") {
     throw new BadRequestException(
-      "This payment is an applied credit note. Un-apply it from the credit note instead (POST /credit-notes/:id/unapply) so the credit's balance is restored.",
+      "This payment is an applied credit note. Un-apply it from the credit note instead so the credit's balance is restored.",
     );
   }
 
@@ -126,6 +149,13 @@ export async function voidPaymentInTx(
     }
   }
 
+  if (grow)
+    await growWriteOffInTx(
+      { prisma: { getTenantId: () => deps.tenantId ?? null } },
+      tx,
+      invoiceId,
+      why.actor?.userId ?? null,
+    );
   const totalPaid = sumConfirmed(invoice.payments.filter((p) => p.id !== paymentId));
   const newStatus = statusFromPayments(
     totalPaid,

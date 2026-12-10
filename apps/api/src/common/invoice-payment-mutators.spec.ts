@@ -150,11 +150,12 @@ const TABLE: Row[] = [
     ],
   },
   {
-    file: "orders/orders.service.ts",
+    file: "orders/order-delete-invoices.ts",
     count: 1,
     mutators: [
       {
-        where: "deleteOrder cascade (deleteMany of every payment row of the order's invoices)",
+        where:
+          "deleteOrder cascade, moved verbatim to teardownOrderInvoicesInTx (W-1503 K0) (deleteMany of every payment row of the order's invoices)",
         class: "non-till",
         reason:
           "runs only after cancelImpact: a live external payment (PAID / PENDING / DRAFT) on a non-VOID invoice refuses the delete, and voidInvoice refuses live external payments, so what is left to delete is VOID-status rows (not tender: isCounterTenderRow needs PAID / PENDING; the close fold drops a VOID invoice's payments) and ADVANCE / CREDIT_NOTE rows",

@@ -20,6 +20,7 @@ import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
 import {
   cancelBlockedMessage,
   cancelBlockers,
+  moneyBlockers,
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
@@ -150,7 +151,7 @@ export async function assertVoidSaleAcceptable(
       payments: { select: { method: true, amount: true, status: true } },
     },
   });
-  const blockers = cancelBlockers(withPayments);
+  const blockers = moneyBlockers(cancelBlockers(withPayments));
   if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
   await assertNoCashRefundOnOrder(reader, orderId);
   judgeVoidSale(

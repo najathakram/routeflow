@@ -62,3 +62,44 @@ describe("written-off-rule", () => {
     expect(log.warn).not.toHaveBeenCalled();
   });
 });
+
+describe("W-1797: the door table and the refusal body", () => {
+  const { readFileSync } = require("fs");
+  const { join } = require("path");
+  const {
+    WRITTEN_OFF_DOORS,
+    WRITTEN_OFF_DOOR_COPY,
+    assertNotWrittenOff,
+    writtenOffRefusal,
+  } = require("./written-off-rule");
+
+  it("18. every door has one sentence that names the invoice number and never says Reinstate, yet or return", () => {
+    expect(WRITTEN_OFF_DOORS).toHaveLength(14);
+    for (const door of WRITTEN_OFF_DOORS) {
+      const sentence: string = WRITTEN_OFF_DOOR_COPY[door].sentence("INV-1042");
+      expect(sentence).toContain("INV-1042");
+      expect(sentence).not.toMatch(/reinstate/i);
+      expect(sentence).not.toMatch(/yet/i);
+      // "return" only as the noun the return-cancel door is about, never as an exit ("record a return")
+      expect(sentence).not.toMatch(/record a return/i);
+      expect(WRITTEN_OFF_DOOR_COPY[door].next).toBe("");
+    }
+  });
+
+  it("18. the CREDIT_NOTE refusal in payment-void-tx names no route", () => {
+    const src = readFileSync(join(__dirname, "payment-void-tx.ts"), "utf8");
+    expect(src).not.toMatch(/POST \/credit-notes/);
+  });
+
+  it("the refusal body is { code, message, door, invoiceNumber } and only WRITTEN_OFF refuses", () => {
+    expect(writtenOffRefusal("bounce", "INV-7")).toEqual({
+      code: "INVOICE_WRITTEN_OFF_LOCKED",
+      message:
+        "Invoice INV-7 was written off, so this check can't be marked bounced here. It stays recorded as received.",
+      door: "bounce",
+      invoiceNumber: "INV-7",
+    });
+    expect(() => assertNotWrittenOff("PAID", "payment-void", "INV-7")).not.toThrow();
+    expect(() => assertNotWrittenOff("WRITTEN_OFF", "payment-void", "INV-7")).toThrow();
+  });
+});

@@ -18,6 +18,7 @@ const read = (f: string) => readFileSync(join(__dirname, f), "utf8");
 const service = read("orders.service.ts");
 const glue = read("delivered-line-correction.ts");
 const judge = read("edit-overpay-judge.ts");
+const voidDraft = read("correction-void-draft.ts");
 
 /** The text of the edit transaction's callback: from `runEditTx(` to the options argument that closes it. */
 const txBody = (() => {
@@ -98,6 +99,7 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
       ...callsOf(txBody, /this\.invoicesService/),
       ...callsOf(glue, /invoicesService!?/),
       ...callsOf(judge, /deps\.invoices/),
+      ...callsOf(voidDraft, /\ba\.invoices/), // W-1726 PR1b: the runner's void call
     ];
     const methods = inTx.map((c) => c.method).sort();
     expect(methods).toEqual(

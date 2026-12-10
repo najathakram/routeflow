@@ -19,6 +19,7 @@ import { retryOnTxConflict } from "../common/tx-retry";
 import { CreditNotesService } from "./credit-notes.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { asReadableConflict, cnBad, cnConflict, codeOf, messageOf } from "./credit-note-errors";
+import { writtenOffLocked } from "../invoices/written-off-rule";
 import { SOURCE_DELETED_MESSAGE, hasSourceDeletedMarker } from "./sourced-credit-guard";
 import {
   noteActor,
@@ -58,6 +59,7 @@ const STATE_CODES = new Set<string>([
   API_ERROR_CODES.CREDIT_NOTE_CREDIT_CONSUMED,
   API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE,
   API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED,
+  API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED, // W-1797: never leaks as a 400 from the reissue
 ]);
 
 /** SA-608c: a note with no source invoice (born standalone, or orphaned by deleteInvoice). */
@@ -162,7 +164,10 @@ export class CreditNoteReissueService {
       old,
       await this.creditNotes.liveCreditPayments(db, id),
     );
-    if (consumed) throw cnConflict(consumed.code, consumed.message);
+    if (consumed)
+      throw consumed.door
+        ? writtenOffLocked(consumed.door, consumed.invoiceNumber)
+        : cnConflict(consumed.code as never, consumed.message);
 
     // #2848: a durable SOURCE_DELETED marker (written by every invoice-destroying door) refuses the
     // note entirely: no reissue, at any amount.

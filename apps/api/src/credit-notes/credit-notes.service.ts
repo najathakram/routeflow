@@ -28,6 +28,13 @@ import { NumberingService } from "../import/numbering.service";
 import { describeUniqueViolation, uniqueViolationOn } from "../common/prisma-unique";
 import { retryCreditTx, retryOnTxConflict, txConflictState } from "../common/tx-retry";
 import { asReadableConflict, cnBad, cnConflict, type CreditNoteCode } from "./credit-note-errors";
+import {
+  assertNotWrittenOff,
+  firstWrittenOff,
+  writtenOffLocked,
+  writtenOffRefusal,
+  type WrittenOffDoor,
+} from "../invoices/written-off-rule";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
@@ -1498,6 +1505,7 @@ export class CreditNotesService {
         restored +
           (await this.restoreCreditFromPaymentInTx(tx, tz, p, "enclosing", undefined, {
             voidingNoteId: creditNoteId,
+            door: "return-cancel",
           })),
       );
     }
@@ -1567,8 +1575,16 @@ export class CreditNotesService {
   async voidWithReversalRefusal(
     db: any,
     cn: { id: string; status: string; amountUsed: unknown },
-    payments: Array<{ amount: unknown }>,
-  ): Promise<{ code: CreditNoteCode; message: string } | null> {
+    payments: Array<{
+      amount: unknown;
+      invoice?: { status?: string; invoiceNumber?: string | null } | null;
+    }>,
+  ): Promise<{
+    code: CreditNoteCode | typeof API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED;
+    message: string;
+    door?: "credit-note-void";
+    invoiceNumber?: string;
+  } | null> {
     if (cn.status === "VOID")
       return {
         code: API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE,
@@ -1582,6 +1598,17 @@ export class CreditNotesService {
       return {
         code: API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED,
         message: `This credit note backs a return${ret.returnNumber ? ` (${ret.returnNumber})` : ""}. Cancel the return instead of voiding its credit.`,
+      };
+    }
+    // W-1797: the credit paid a written-off invoice; taking it back would restore spendable credit the ledger booked as bad debt.
+    const off = firstWrittenOff(payments.map((p) => p.invoice ?? {}));
+    if (off) {
+      const r = writtenOffRefusal("credit-note-void", (off as any).invoiceNumber);
+      return {
+        code: r.code as never,
+        message: r.message,
+        door: r.door as "credit-note-void",
+        invoiceNumber: r.invoiceNumber,
       };
     }
     const onInvoices = roundMoney(payments.reduce((s, p) => s + Number(p.amount), 0));
@@ -1746,12 +1773,16 @@ export class CreditNotesService {
     // Re-read under the locks: the rows the reversal restores are exactly these.
     const payments: any[] = await this.liveCreditPayments(tx, id);
     const refusal = await this.voidWithReversalRefusal(tx, cn, payments);
-    if (refusal) throw cnBad(refusal.code, refusal.message);
+    if (refusal)
+      throw refusal.door
+        ? writtenOffLocked(refusal.door, refusal.invoiceNumber)
+        : cnBad(refusal.code as CreditNoteCode, refusal.message);
 
     const reopened: Array<{ invoiceId: string; invoiceNumber: string; amount: number }> = [];
     for (const p of payments) {
       const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p, "enclosing", undefined, {
         voidingNoteId: id, // the note's OWN void: it ends VOID, nothing becomes spendable
+        door: "credit-note-void",
       });
       const row = reopened.find((r) => r.invoiceId === p.invoiceId);
       if (row) row.amount = roundMoney(row.amount + restored);
@@ -1849,16 +1880,26 @@ export class CreditNotesService {
    * recomputes the invoice's status from its remaining non-VOID payments.
    * Returns the dollars actually restored.
    */
+  /** W-1797: a restore hands money back off an invoice; a WRITTEN_OFF one keeps what it holds (coded 409, tx rolls back). */
+  private async assertRestoreOpen(tx: any, invoiceId: string, door: WrittenOffDoor) {
+    const inv = await tx.invoice.findUnique({
+      where: { id: invoiceId },
+      select: { status: true, invoiceNumber: true },
+    });
+    assertNotWrittenOff(inv?.status, door, inv?.invoiceNumber);
+  }
+
   private async restoreCreditFromPaymentInTx(
     tx: any,
     tz: string | null, // SA-495a: the caller's tenant zone, resolved once — never per row
     payment: { id: string; invoiceId: string; creditNoteId: string | null; amount: unknown },
     // W-1504 PR-3b: the note's own `unapplied` row, or none when the enclosing cancel/void writes the one row
     row: cnAudit.RestoreRow,
-    reduceBy?: number,
+    reduceBy: number | undefined,
     // B949: the note being VOIDED/CANCELLED right now: its OWN payments may be restored (it ends VOID, nothing becomes
     // spendable). No global flag: any other note's marker still refuses.
-    opts: { voidingNoteId?: string } = {},
+    // W-1797 P-c: `door` is REQUIRED, so a caller that names none fails tsc; the refusal says that door's sentence.
+    opts: { voidingNoteId?: string; door: WrittenOffDoor },
   ): Promise<number> {
     if (!payment.creditNoteId) return 0;
     const payAmt = roundMoney(Number(payment.amount));
@@ -1868,6 +1909,7 @@ export class CreditNotesService {
     // CreditNote -> Invoice. Every caller already holds the payment's Order (most also its Invoice, in one sorted pass), so
     // this takes no Order after an Invoice: a no-op or the Invoice alone, and the helper is in order on its own.
     await lockInvoiceForCredit(tx, this.prisma.getTenantId(), payment.invoiceId);
+    await this.assertRestoreOpen(tx, payment.invoiceId, opts.door); // W-1797: before the payment delete or update
     // B949: the backstop of the pre-pass below. A restore would hand a SOURCE_DELETED note's money back as SPENDABLE wallet
     // credit with no provenance; every path that restores refuses, before it writes any RESTORE (an operation such as an order cancel may already have written its own claim in the same transaction; the refusal rolls the whole transaction back).
     if (payment.creditNoteId !== opts.voidingNoteId) await assertNoSourceGoneRestore(tx, [payment]);
@@ -1963,12 +2005,14 @@ export class CreditNotesService {
     tz: string | null, // SA-495a: the caller's tenant zone, resolved once — never per row
     payment: { id: string; invoiceId: string; advancePaymentId: string | null; amount: unknown },
     tenantId: string | null,
-    reduceBy?: number,
+    reduceBy: number | undefined,
+    door: WrittenOffDoor, // W-1797 P-d: REQUIRED
   ): Promise<number> {
     if (!payment.advancePaymentId) return 0;
     const payAmt = roundMoney(Number(payment.amount));
     const restore = roundMoney(Math.min(payAmt, reduceBy ?? payAmt));
     if (!(restore > 0.001)) return 0;
+    await this.assertRestoreOpen(tx, payment.invoiceId, door); // W-1797: before the payment delete or update
 
     if (restore >= payAmt - 0.001) {
       await tx.invoicePayment.delete({ where: { id: payment.id } });
@@ -2123,7 +2167,9 @@ export class CreditNotesService {
     });
     await assertNoSourceGoneRestore(tx, pays); // B949: before the first restore
     for (const p of pays)
-      await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "order-pull-back" });
+      await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "order-pull-back" }, undefined, {
+        door: "order-edit",
+      });
   }
 
   /**
@@ -2187,7 +2233,9 @@ export class CreditNotesService {
     await assertNoSourceGoneRestore(tx, payments); // B949: before the first restore
     const byNote = new Map<string, { creditNoteNumber: string; amount: number }>();
     for (const p of payments) {
-      const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause });
+      const restored = await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause }, undefined, {
+        door: cause === "invoice-void" ? "invoice-void" : "order-cancel",
+      });
       if (!(restored > 0.001) || !p.creditNoteId) continue;
       const prev = byNote.get(p.creditNoteId);
       const number =
@@ -2391,6 +2439,7 @@ export class CreditNotesService {
           p,
           { cause: "order-settle" },
           excess,
+          { door: "order-edit" },
         );
         excess = roundMoney(excess - restored);
         result.unapplied = roundMoney(result.unapplied + restored);
@@ -2423,7 +2472,14 @@ export class CreditNotesService {
           );
         for (const p of advancePays) {
           if (!(excess > 0.001)) break;
-          const restored = await this.restoreAdvanceFromPaymentInTx(tx, tz, p, tenantId, excess);
+          const restored = await this.restoreAdvanceFromPaymentInTx(
+            tx,
+            tz,
+            p,
+            tenantId,
+            excess,
+            "order-edit",
+          );
           excess = roundMoney(excess - restored);
           result.unapplied = roundMoney(result.unapplied + restored);
         }
@@ -2508,7 +2564,17 @@ export class CreditNotesService {
           let restored = 0;
           for (const p of payments) {
             restored = roundMoney(
-              restored + (await this.restoreCreditFromPaymentInTx(tx, tz, p, { cause: "unapply" })),
+              restored +
+                (await this.restoreCreditFromPaymentInTx(
+                  tx,
+                  tz,
+                  p,
+                  { cause: "unapply" },
+                  undefined,
+                  {
+                    door: "remove-credit",
+                  },
+                )),
             );
           }
           // SA-436: remember the removal so neither the sweep nor a settle re-applies this pair.

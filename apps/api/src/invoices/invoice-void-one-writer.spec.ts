@@ -29,7 +29,7 @@ const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\
 
 /** The VOID claim: a status-guarded updateMany that writes VOID. */
 const CLAIM =
-  /updateMany\(\s*\{\s*where:\s*\{\s*id[^}]*status:\s*\{\s*not:\s*InvoiceStatus\.VOID\s*\}\s*\}\s*,\s*data:\s*\{\s*status:\s*InvoiceStatus\.VOID\s*\}/;
+  /updateMany\(\s*\{\s*where:\s*\{\s*id[^}]*status:\s*\{\s*(?:not|notIn):\s*\[?InvoiceStatus\.VOID[^}]*\}\s*\}\s*,\s*data:\s*\{\s*status:\s*InvoiceStatus\.VOID\s*\}/;
 
 /** The files (relative to src) whose code holds the VOID claim. */
 function claimSites(files: Array<{ rel: string; src: string }>): string[] {

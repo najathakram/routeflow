@@ -21,8 +21,7 @@ import { toCollectSummary } from "../invoices/to-collect";
 import { statementDueSoon } from "./statement-due-soon";
 import {
   creditNoteRemaining,
-  isAdvanceAvailable,
-  loadAdvanceSourceStatuses,
+  loadAdvanceSpendability,
   loadAvailableCredit,
 } from "./available-credit";
 
@@ -379,7 +378,7 @@ export async function buildOperatorStatement(
   const ledgerCreditNotes = ledgerCreditNotesRaw.slice(0, LEDGER_CREDIT_NOTE_CAP);
   const ledgerAdvancePayments = ledgerAdvancePaymentsRaw.slice(0, LEDGER_ADVANCE_CAP);
   // SA-1225 MED-1: the ledger row reads the same predicate as the tile, so an unconfirmed advance never shows AVAILABLE.
-  const ledgerAdvanceSources = await loadAdvanceSourceStatuses(
+  const ledgerAdvanceSpend = await loadAdvanceSpendability(
     prisma.forTenant(),
     ledgerAdvancePayments,
   );
@@ -474,7 +473,7 @@ export async function buildOperatorStatement(
       date: a.receivedAt.toISOString(),
       amount: roundMoney(Number(a.amount)),
       runningBalance: roundMoney(Number(a.balance)),
-      status: !isAdvanceAvailable(a, ledgerAdvanceSources.get(a.sourcePaymentId ?? ""))
+      status: !ledgerAdvanceSpend.spendable(a)
         ? "NOT_CONFIRMED"
         : Number(a.balance) > 0
           ? "AVAILABLE"

@@ -133,6 +133,7 @@ describe("counter void: a counter order's pickup hand-over cash is its own tende
       "pay-1",
       "America/Chicago",
       { reason: "SALE_VOIDED", actor: expect.objectContaining({ via: "COUNTER" }) },
+      "counter-void",
     );
   });
 

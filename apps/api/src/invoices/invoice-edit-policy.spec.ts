@@ -664,4 +664,10 @@ describe("REG-B1593: the sale profile (R3)", () => {
     // an order-linked invoice that is not a sale edit is today's ORDER_LINKED
     expect(reasonOf(base({ orderId: "o1" }), seam())).toBe("ORDER_LINKED");
   });
+
+  it("20. WRITTEN_OFF copy promises no exit (W-1797)", () => {
+    expect(INVOICE_EDIT_REFUSAL_MESSAGES.WRITTEN_OFF).toBe(
+      "This invoice was written off, so it can't be changed.",
+    );
+  });
 });

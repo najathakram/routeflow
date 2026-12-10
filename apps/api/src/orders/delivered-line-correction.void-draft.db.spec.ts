@@ -533,7 +533,7 @@ describeDb("W-1726 PR1b: the void of an unsent draft and the line cut, one trans
     it("a counter sale (till or walk-in invoice)", async () => {
       await refused(await shapeA({ orderExtra: { counterSale: true } }), /counter sale/);
     }, 60_000);
-    it("a draft that bills a line other than the one cut (the decider refuses it before the lock; the in-lock link check is the second line)", async () => {
+    it("a draft that also bills a second delivered line", async () => {
       const w = await shapeA();
       const extra = await raw.orderItem.create({
         data: {
@@ -541,7 +541,8 @@ describeDb("W-1726 PR1b: the void of an unsent draft and the line cut, one trans
           orderId: w.o.id,
           productId: w.productId,
           qty: 5,
-          deliveredQty: 0,
+          deliveredQty: 5,
+          invoicedQty: 5,
           unitPrice: "10.00",
           subtotal: "50.00",
         },
@@ -558,12 +559,7 @@ describeDb("W-1726 PR1b: the void of an unsent draft and the line cut, one trans
           subtotal: "50.00",
         },
       });
-      const before = await snapshot(w.o.id, w.productId, w.invs[1].id);
-      await expect(
-        edit(w.o.id, cutDto(w.li.id, 20), { voidDraftId: w.invs[1].id, reason: REASON }),
-      ).rejects.toMatchObject({ status: 409 });
-      expect(await snapshot(w.o.id, w.productId, w.invs[1].id)).toEqual(before);
-      expect((await invoiceOf(w.invs[1].id)).status).toBe("DRAFT");
+      await refused(w, /other than the one cut/);
     }, 60_000);
     it("an order with no other live invoice", async () => {
       const w = await world({

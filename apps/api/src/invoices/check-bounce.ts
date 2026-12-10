@@ -1,3 +1,4 @@
+import type { WrittenOffDoor } from "./written-off-rule";
 import {
   BadRequestException,
   ConflictException,
@@ -227,6 +228,7 @@ export interface CheckBounceDeps {
     paymentId: string,
     tz: string | null,
     why: payAudit.PaymentVoidWhy,
+    door: WrittenOffDoor,
   ): Promise<unknown>;
 }
 
@@ -292,7 +294,7 @@ export async function bounceCheckInTx(
         continue;
       }
       await counterPay.assertOpen(tx, scopeOf(use.invoiceId), use);
-      await deps.voidPaymentInTx(tx, after, use.invoiceId, use.id, ctx.tz, why);
+      await deps.voidPaymentInTx(tx, after, use.invoiceId, use.id, ctx.tz, why, "bounce");
       voidedUseIds.push(use.id);
     }
     const now = await tx.advancePayment.findUnique({ where: { id: advanceId } });

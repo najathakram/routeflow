@@ -205,6 +205,7 @@ describe("CreditNotesService — settleOrderCreditsInTx positive controls (F09 p
     });
     prisma.invoice.findUnique.mockResolvedValueOnce({
       id: "inv-wo-shrink",
+      invoiceNumber: "INV-WO-SHRINK-1",
       total: 60,
       dueDate: null,
       status: "WRITTEN_OFF",
@@ -214,16 +215,20 @@ describe("CreditNotesService — settleOrderCreditsInTx positive controls (F09 p
       ],
     });
 
-    const result = await service.settleOrderCreditsInTx(prisma as any, "order-wo-shrink");
-
-    expect(result.unapplied).toBe(40);
-    expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
-      where: { id: "pay-credit-wo" },
-      data: { amount: 20 },
+    // W-1797 (P-c): the shrink pass still RUNS on the forgiven invoice, but its restore is refused with the coded 409 (a
+    // written-off invoice keeps what it holds); nothing is written and the transaction rolls back.
+    const err: any = await service
+      .settleOrderCreditsInTx(prisma as any, "order-wo-shrink")
+      .catch((e: unknown) => e);
+    expect(err.getStatus()).toBe(409);
+    expect(err.getResponse()).toMatchObject({
+      code: "INVOICE_WRITTEN_OFF_LOCKED",
+      door: "order-edit",
+      invoiceNumber: "INV-WO-SHRINK-1",
     });
+    expect(prisma.invoicePayment.update).not.toHaveBeenCalled();
     expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
-    const cnUpdate = prisma.creditNote.update.mock.calls[0][0];
-    expect(cnUpdate.data.amountUsed).toBe(20);
+    expect(prisma.creditNote.update).not.toHaveBeenCalled();
   });
 
   it("T4 (R1, REG-B67): a SENT invoice with a balance still receives credit — the new exclusion must not over-exclude live invoices", async () => {
