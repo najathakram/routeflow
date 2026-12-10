@@ -9,8 +9,8 @@ import { useScrollAfterSave } from "./use-scroll-after-save";
  * (rects below are the post-collapse layout the browser would hand the layout effect).
  */
 
-const BOX = { top: 64, height: 780 }; // the inner <main>: the page's scroll container, never window
-const ROW = { top: 900, height: 160 }; // the edited row, measured after the collapse
+let BOX = { top: 64, height: 780 }; // the inner <main>: the page's scroll container, never window
+let ROW = { top: 900, height: 160 }; // the edited row, measured after the collapse
 const CARD_TOP = -200; // the card top, measured after the collapse
 const START = 1000; // main.scrollTop when Save is pressed
 
@@ -77,6 +77,8 @@ function mockMedia(reduced: boolean) {
 
 beforeEach(() => {
   scrollTop = START;
+  BOX = { top: 64, height: 780 };
+  ROW = { top: 900, height: 160 };
   layoutSeen = null;
   scrollIntoViewSpy = jest.fn();
   Element.prototype.scrollIntoView =
@@ -121,6 +123,32 @@ describe("useScrollAfterSave (W-671)", () => {
     saveAfterEditing("qty 6");
     expect(layoutSeen).toBe(CENTERED);
     expect(scrollTop).toBe(CENTERED);
+  });
+
+  it("390: ends at scrollTop 1526 with the row top at 374, inside the viewport and above the toast band at 770", () => {
+    saveAfterEditing("qty 6");
+    expect(scrollTop).toBe(1526);
+    const rowTop = ROW.top - (scrollTop - START); // the row's top after the scroll, in viewport px
+    expect(rowTop).toBe(374);
+    expect(rowTop).toBeGreaterThanOrEqual(BOX.top);
+    expect(rowTop + ROW.height).toBeLessThan(770);
+  });
+
+  it("390 with reduced motion: the same end position, instantly", () => {
+    mockMedia(true);
+    saveAfterEditing("qty 6");
+    expect(scrollTop).toBe(1526);
+    expect(layoutSeen).toBe(1526);
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+  });
+
+  it("768: the row stays in view and clear of the toast band at 950", () => {
+    BOX = { top: 64, height: 960 };
+    ROW = { top: 700, height: 61 };
+    saveAfterEditing("qty 6");
+    const rowTop = ROW.top - (scrollTop - START);
+    expect(rowTop).toBeGreaterThanOrEqual(BOX.top);
+    expect(rowTop + ROW.height).toBeLessThan(950);
   });
 
   it("starts no animated scroll: the collapse and the scroll are one movement", () => {
