@@ -223,7 +223,7 @@ import {
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
-import { bailOnWrittenOff } from "./written-off-rule";
+import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
 import { resolvePartialInvoiceTerms } from "./partial-invoice-terms"; // W-1790
@@ -3397,11 +3397,11 @@ export class InvoicesService {
       include: { payments: true },
     });
     if (!inv) throw new NotFoundException("Invoice not found");
+    assertNotWrittenOff(inv.status, "invoice-void", inv.invoiceNumber); // W-1797: the coded 409 comes first
     // #2255 / SA-404: fast pre-tx refusal; the tx re-checks it on the locked row.
     const refusal = voidRefusal(externalPaidOn(inv.payments ?? []));
     if (refusal) throw new BadRequestException(refusal);
-    // Wrap in a transaction so the void + invoicedQty decrements are atomic.
-    // We need to free up the qty on the source order so the operator can
+    // One transaction: the void + invoicedQty decrements are atomic. We free the qty on the source order so the operator can
     // re-split into multiple invoices after void — the user's "after delivering
     // an order, it should be possible to split it into multiple invoices"
     // scenario. The auto-create-on-DELIVERED captured all remaining qty; voiding

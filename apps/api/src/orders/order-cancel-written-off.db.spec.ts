@@ -91,4 +91,58 @@ describeDb("W-1797: office cancel of an order with a WRITTEN_OFF invoice", () =>
       invoice: (await w.prisma.invoice.findUnique({ where: { id: invoice.id } }))?.status,
     }).toEqual({ movements: 0, amountUsed: 30, creditRows: 1, invoice: "WRITTEN_OFF" });
   }, 60_000);
+
+  // R-3011 / R-3012: a written-off invoice blanked the payment list the delete guard reads, so deleteOrder hard-deleted
+  // recorded cash and put the stock back (10 to 12). It now refuses before any write, with the cancel's door.
+  const afterDelete = async (orderId: string, productId: string, invoiceIds: string[]) => ({
+    order: await w.prisma.order.count({ where: { id: orderId } }),
+    stock: Number((await w.prisma.product.findUnique({ where: { id: productId } }))?.currentStock),
+    payments: await w.prisma.invoicePayment.count({
+      where: { invoiceId: { in: invoiceIds }, status: "PAID" },
+    }),
+  });
+
+  it("17. deleteOrder on a legacy WRITTEN_OFF invoice (no events) with 40.00 CHECK: 409, payment kept, stock 10", async () => {
+    const s = await w.seed("t17");
+    const { order, invoice, product } = await s.invoiceWithOrder(100, 0, "WRITTEN_OFF");
+    await s.pay(invoice.id, 40, "CHECK");
+    const r = await s.refusal(s.run(() => w.orders.deleteOrder(order.id, s.jwt as any)));
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({
+      code: LOCKED,
+      door: "order-cancel",
+      invoiceNumber: invoice.invoiceNumber,
+    });
+    expect(await afterDelete(order.id, product.id, [invoice.id])).toEqual({
+      order: 1,
+      stock: 10,
+      payments: 1,
+    });
+  }, 60_000);
+
+  it("17b. deleteOrder with a legacy WRITTEN_OFF invoice and a sibling PARTIAL invoice holding 50.00 CASH: 409, cash kept, stock 10", async () => {
+    const s = await w.seed("t17b");
+    const { order, invoice, product } = await s.invoiceWithOrder(100, 0, "WRITTEN_OFF");
+    const sibling = await w.prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customer.id,
+        orderId: order.id,
+        invoiceNumber: `INV-W1797-sib-${Date.now()}`,
+        status: "PARTIAL",
+        subtotal: 80,
+        taxAmount: 0,
+        total: 80,
+      },
+    });
+    await s.pay(sibling.id, 50, "CASH");
+    const r = await s.refusal(s.run(() => w.orders.deleteOrder(order.id, s.jwt as any)));
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ code: LOCKED, door: "order-cancel" });
+    expect(await afterDelete(order.id, product.id, [invoice.id, sibling.id])).toEqual({
+      order: 1,
+      stock: 10,
+      payments: 1,
+    });
+  }, 60_000);
 });

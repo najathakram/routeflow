@@ -59,12 +59,12 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   "invoices/invoice-customer-move.ts": {
     pay: 0,
     invStatus: 1,
-    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+    tag: "exempt:the write is status-guarded to DRAFT (where status DRAFT) and sets no status, so a WRITTEN_OFF row never matches",
   },
   "invoices/invoice-draft-return.ts": {
     pay: 0,
     invStatus: 2,
-    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+    tag: "exempt:revert only takes SENT, VIEWED or OVERDUE (REVERTABLE_STATUSES) and reopen only PAID (loadReopenableInvoice), so WRITTEN_OFF is refused by its own status check",
   },
   "invoices/invoice-payments.ts": {
     pay: 4,
@@ -120,12 +120,12 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   "orders/order-lifecycle.ts": {
     pay: 0,
     invStatus: 2,
-    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+    tag: "exempt:updates only shipping carrier, tracking and shipped-at on non-VOID invoices; it touches no money and no status",
   },
   "orders/orders.service.ts": {
     pay: 1,
     invStatus: 0,
-    tag: "exempt:not one of the 14 W-1797 doors; not audited here",
+    tag: "guarded:deleteOrder refuses a WRITTEN_OFF invoice that carries outside money up front (door order-cancel), and one with write-off events at assertNoWriteOffHistory, before its payment delete",
   },
   "system-config/settings.controller.ts": {
     pay: 1,

@@ -140,7 +140,7 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
       ),
     );
     expect(r.status).toBe(409);
-    expect(r.body).toMatchObject({ code: LOCKED, door: "bounce" });
+    expect(r.body).toMatchObject({ code: LOCKED, door: "bounce-fee" });
     expect(await f.ledger()).toMatchObject({ events: 60, balance: 60, total: 100 });
     expect((await f.payment())?.status).toBe("PAID");
     expect(await w.prisma.invoiceItem.count({ where: { invoiceId: f.invoice.id } })).toBe(0);

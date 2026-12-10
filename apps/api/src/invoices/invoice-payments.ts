@@ -447,11 +447,11 @@ export async function setCheckStatus(
       where: { id: invoiceId },
       select: GROW_INVOICE_SELECT,
     });
+    if (onInvoice?.status === InvoiceStatus.WRITTEN_OFF && fee > 0)
+      throw writtenOffLocked("bounce-fee", onInvoice.invoiceNumber); // before the ack gate: one confirm covers it
     const { grow } = onInvoice
       ? await gateWriteOffGrow(tx, onInvoice, payment, "bounce", dto)
       : { grow: false };
-    if (onInvoice?.status === InvoiceStatus.WRITTEN_OFF && fee > 0)
-      throw writtenOffLocked("bounce-fee", onInvoice.invoiceNumber);
     // Compare-and-swap guard against a concurrent double-bounce: two
     // overlapping requests both read the payment as PAID above, but only the
     // first flips it to VOID. The loser's updateMany matches 0 rows (the row

@@ -35,6 +35,19 @@ describeDb("W-1797: invoice Void and Unvoid on a WRITTEN_OFF invoice", () => {
     expect(await s.events(invoice.id)).toBe(107);
   }, 60_000);
 
+  it("14a. a part-paid WRITTEN_OFF invoice (30.00 CASH) gets the coded 409, not the refund-first 400", async () => {
+    const s = await w.seed("t14a");
+    const { invoice } = await s.invoiceWithOrder(107, 7, "SENT");
+    await s.pay(invoice.id, 30, "CASH");
+    await s.writeOff(invoice.id);
+    const r = await s.refusal(
+      s.run(() => w.invoices.voidInvoice(invoice.id, s.jwt as any, {} as any)),
+    );
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ code: LOCKED, door: "invoice-void" });
+    expect(await s.events(invoice.id)).toBe(77);
+  }, 60_000);
+
   it("14b. a write-off that lands after the early read is caught by the claim, not 'already voided'", async () => {
     const s = await w.seed("t14b");
     const { invoice, order } = await s.invoiceWithOrder(107, 7, "SENT");
