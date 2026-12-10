@@ -553,7 +553,7 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
         f.invoice.id,
         f.check.id,
         { status: "BOUNCED", nsfFeeAmount: 25, ackWriteOffGrow: true } as any,
-        { ...f.s.jwt, sub: op.id, username: op.username },
+        { ...f.s.jwt, sub: op.id },
       ),
     );
     const fees = await feeInvoices(f.check.id);
