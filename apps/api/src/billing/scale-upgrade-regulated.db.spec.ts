@@ -304,6 +304,9 @@ describeDb(
         {
           tenant: prisma.tenant,
           tenantAddon: prisma.tenantAddon,
+          // The cron reads each tenant's zone first (W-1889): the ambient tenant and its TenantConfig.
+          tenantConfig: prisma.tenantConfig,
+          getTenantId: () => ranTenants[ranTenants.length - 1] ?? null,
           forTenant: () => ({ tobaccoReport: { findFirst: async () => null } }),
         } as any,
         {} as any,
@@ -312,9 +315,34 @@ describeDb(
       );
       const generate = jest.spyOn(reports, "generateForPeriod").mockResolvedValue(undefined as any);
       ranTenants.length = 0;
-      await reports.generateMonthlyReports();
+      // Pin Date only (the pg pool and the DB reads keep their real timers): mid-March 2026, so the
+      // cron's period is the previous month, February 2026.
+      jest.useFakeTimers({
+        now: new Date("2026-03-15T12:00:00Z"),
+        doNotFake: [
+          "hrtime",
+          "nextTick",
+          "performance",
+          "queueMicrotask",
+          "requestAnimationFrame",
+          "cancelAnimationFrame",
+          "requestIdleCallback",
+          "cancelIdleCallback",
+          "setImmediate",
+          "clearImmediate",
+          "setInterval",
+          "clearInterval",
+          "setTimeout",
+          "clearTimeout",
+        ],
+      });
+      try {
+        await reports.generateMonthlyReports();
+      } finally {
+        jest.useRealTimers();
+      }
       expect(ranTenants).toContain(tenantId);
-      expect(generate).toHaveBeenCalled();
+      expect(generate).toHaveBeenCalledWith(2026, 2, { userId: null });
     }, 60_000);
   },
 );
