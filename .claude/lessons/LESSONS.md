@@ -60,6 +60,7 @@
 - **Root cause:** the count was taken on the branch's own base; master had grown through other merges, and the queued window added more.
 - **Lesson:** **A ratchet file's line count is meaningful only on the merge result. The lane gate reports that count from a merge-tree of the branch with current master (no worktree needed), and it is read again when the reads are ordered, with the window's other members added.**
 - **Guard:** the lead's combined check measures it for window members; `size-ratchet.spec.ts` fails the merged tree.
+- **Recurrence (2026-12-10, #5374 x #5383 -> #5388):** `invoices/invoices.service.ts` was 4281 lines; #5374 (+5) and #5383 (+14) were each green on their own base, and their merge left master at 4300 against a 4295 cap, so every master-based push hit the pre-push ratchet. #5388 (W-1898) moved `findOne` out (4190). Same rule: read the ratchet count on the merge result, and re-read it when a second PR touching the same tracked file lands first.
 
 ### L-391 · 2026-11-16 · process · a verbatim move or rename runs the full api jest and a grep of the specs for the old path before the reads (#4321)
 
