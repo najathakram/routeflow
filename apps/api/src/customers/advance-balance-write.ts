@@ -153,6 +153,8 @@ export async function isFrozenByBouncedCheck(
 const NOT_REVERSED = {
   OR: [{ reference: null }, { NOT: { reference: { endsWith: REVERSED_SUFFIX } } }],
 } as const;
+/** W-1899: the same filter for a reader that asks "does this receipt still hold credit" (a read, never a write). */
+export const NOT_REVERSED_ADVANCE_WHERE = NOT_REVERSED;
 
 const changed = (advanceId: string) =>
   new ConflictException({

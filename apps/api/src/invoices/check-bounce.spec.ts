@@ -15,12 +15,8 @@ jest.mock("../common/db-locks", () => {
 });
 
 import { counterPay } from "./counter-payment-guard";
-import {
-  bounceCheckInTx,
-  lockCheckBounceInTx,
-  runCheckStatusTx,
-  type BouncePlan,
-} from "./check-bounce";
+import { bounceCheckInTx, runCheckStatusTx, type BouncePlan } from "./check-bounce";
+import { lockKeptCreditInTx } from "./kept-credit-undo";
 import { voidPaymentInTx } from "./payment-void-tx";
 import { AfterCommit } from "../common/after-commit";
 import { reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
@@ -95,7 +91,7 @@ describe("W-1473 C3 check bounce: lock order (T9)", () => {
     await runCheckStatusTx(
       prisma,
       { paymentId: "p-a", by: {} as any, status: "BOUNCED" },
-      (t, _a, plan) => lockCheckBounceInTx(t, plan as BouncePlan),
+      (t, _a, plan) => lockKeptCreditInTx(t, plan as BouncePlan),
     );
     expect(calls).toEqual([
       "advisory:order-merge:cust-1",
@@ -112,7 +108,7 @@ describe("W-1473 C3 check bounce: lock order (T9)", () => {
 
   it("a set that changed under the locks is a retryable 409, never a silent widen", async () => {
     const plan: BouncePlan = { set: { ...SET, advanceIds: [] }, scopes: new Map() };
-    const err: any = await lockCheckBounceInTx(fakeTx(), plan).catch((e) => e);
+    const err: any = await lockKeptCreditInTx(fakeTx(), plan).catch((e) => e);
     expect(err?.getStatus?.()).toBe(409);
     expect(err.getResponse()).toMatchObject({ code: "ADVANCE_BALANCE_CHANGED" });
   });

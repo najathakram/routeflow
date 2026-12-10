@@ -54,6 +54,7 @@ import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-aut
 import { TILL_ADMIN } from "../testing/till-user";
 
 import * as checkBounce from "./check-bounce";
+import { keptCreditOff } from "./testing/kept-credit-off";
 import { withAfterCommit as openTx } from "../common/after-commit";
 
 // W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
@@ -157,6 +158,7 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
     service = module.get<InvoicesService>(InvoicesService);
   });
   beforeEach(() => {
+    keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
     mockGateway.emitInvoiceUpdated.mockClear();
     mockCommissionEngine.syncInvoiceCommissionSafe.mockClear();
   });
@@ -200,6 +202,7 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
   });
   const paidRow = (over: any = {}) => ({
     id: "pay-1",
+    invoice: { customerId: "c1" },
     amount: 30,
     status: "PAID",
     method: "CASH",

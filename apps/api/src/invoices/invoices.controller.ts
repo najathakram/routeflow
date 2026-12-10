@@ -36,7 +36,7 @@ import {
   CreateInvoiceDto,
   RecordInvoicePaymentDto,
   SetCheckStatusDto,
-  WriteOffGrowAckDto,
+  VoidPaymentDto,
   StandalonePaymentDto,
   UpdatePaymentDto,
   WriteOffDto,
@@ -394,9 +394,15 @@ export class InvoicesController {
     @Param("id") id: string,
     @Param("paymentId") paymentId: string,
     @CurrentUser() user: JwtPayload,
-    @Body() ack?: WriteOffGrowAckDto,
+    @Body() body?: VoidPaymentDto,
   ) {
-    return this.invoicesService.voidPayment(id, paymentId, user, ack);
+    return this.invoicesService.voidPayment(id, paymentId, user, body);
+  }
+
+  /** W-1899: what a staff void of this payment would reopen and whether it needs a reason (read-only). */
+  @Get(":id/payments/:paymentId/void-impact")
+  getPaymentVoidImpact(@Param("id") id: string, @Param("paymentId") paymentId: string) {
+    return this.invoicesService.getPaymentVoidImpact(id, paymentId);
   }
 
   /** P5-12: advance a CHECK payment through Recorded→Deposited→Cleared→Bounced. */
@@ -440,8 +446,8 @@ export class InvoicesController {
     @Param("id") id: string,
     @Param("paymentId") paymentId: string,
     @CurrentUser() user: JwtPayload,
-    @Body() ack?: WriteOffGrowAckDto,
+    @Body() body?: VoidPaymentDto,
   ) {
-    return this.invoicesService.deletePayment(id, paymentId, user, ack);
+    return this.invoicesService.deletePayment(id, paymentId, user, body);
   }
 }

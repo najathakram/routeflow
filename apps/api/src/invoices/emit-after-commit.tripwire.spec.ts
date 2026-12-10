@@ -109,9 +109,11 @@ describe("#2175 tripwire: no gateway.emit* inside a transaction callback", () =>
     const deferRe = /after\.defer\((?:this|deps)\.gateway\)\.emitInvoiceUpdated\(/g;
     expect(invoicesTotal(deferRe)).toBe(7);
     // + voidPayment's wrapper (lock, window check, then voidPaymentInTx on the same `after`)
-    expect(invoicesTotal(/withAfterCommit\((?:this|deps)\.prisma, async \(tx, after\) =>/g)).toBe(
-      4,
-    );
+    // (W-1899: voidPayment and deletePayment now share ONE opener, runStaffVoid, so 4 became 3; its call spans
+    // several lines, so the pattern allows whitespace)
+    expect(
+      invoicesTotal(/withAfterCommit\(\s*(?:this|deps)\.prisma,\s*async \(tx, after\) =>/g),
+    ).toBe(3);
     // + setCheckStatus (W-1473 C3): its transaction is opened by runCheckStatusTx, a TX_OPENER above
     expect(
       invoicesTotal(

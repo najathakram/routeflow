@@ -13,6 +13,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { KEPT_CREDIT_SPEND_SITES } from "../invoices/kept-credit-undo";
 import {
   API_SRC_ROOT,
   codeOnly,
@@ -51,10 +52,10 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
       "the apply: debit, refused (409 ADVANCE_BALANCE_CHANGED) when reversed or drawn below the amount",
   },
   {
-    id: "invoices/check-bounce.ts#bounceCheckInTx",
+    id: "invoices/kept-credit-undo.ts#undoKeptCreditInTx",
     calls: 1,
     reason:
-      "W-1473 C3: a bounced check freezes the credit kept from it (reverse to 0, :REVERSED), refused (409 ADVANCE_BALANCE_CHANGED) when it changed",
+      "W-1473 C3 + W-1899: a bounced check, or a staff void of money that never arrived, freezes the credit kept from the receipt (reverse to 0, :REVERSED), refused (409 ADVANCE_BALANCE_CHANGED) when it changed",
   },
   {
     id: "invoices/payment-void-tx.ts#voidPaymentInTx",
@@ -159,5 +160,12 @@ describe("W-1556 - every writer of AdvancePayment.balance goes through advance-b
     expect(Object.fromEntries(counts)).toEqual(
       Object.fromEntries(ADVANCE_BALANCE_WRITERS.map((w) => [w.id, w.calls])),
     );
+  });
+
+  it("every debit of an advance is a spend the kept-credit set reader knows", () => {
+    const debits = scanSource(/\b(debitAdvanceBalanceInTx)\s*\(/)
+      .filter((s) => s.file !== HELPER)
+      .map(siteId);
+    expect(debits).toEqual([...KEPT_CREDIT_SPEND_SITES]);
   });
 });

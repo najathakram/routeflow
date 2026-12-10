@@ -15,6 +15,7 @@ export const INVOICE_DELETE_SITE_CLASSES: Record<string, InvoiceDeleteClass> = {
   "scripts/sales-facts-timing.ts": "WIPE",
   // IF-2a: DB-spec teardown for its throwaway qa-* tenants, never production.
   "src/invoices/testing/issued-edit-db-harness.ts": "WIPE",
+  "src/invoices/testing/kept-credit-db-fixture.ts": "WIPE",
   "src/invoices/invoices.service.ts": "REFUSE",
   "src/orders/order-invoice-delete.ts": "REFUSE",
   "src/customers/customer-delete-preflight.ts": "DRAFT_ONLY",

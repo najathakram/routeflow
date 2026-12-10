@@ -1,0 +1,59 @@
+/**
+ * W-1899 (panel red team 2): a staff void of a receipt and an apply of the credit it kept, started together, never leave a
+ * live use on a voided source. Both take the customer's order-merge lock, so one runs after the other: either the apply
+ * lands first and the void undoes it, or the void lands first (the credit is frozen) and the apply is refused.
+ * Real Postgres; throwaway `qa-w1899-*` tenants only.
+ */
+import {
+  buildInvoicesService,
+  cleanupTenant,
+  n,
+  seedKeptCredit,
+} from "./testing/kept-credit-db-fixture";
+import { InvoicesService } from "./invoices.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { _resetLockPoolForTests } from "../common/db-locks";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+
+describeDb("W-1899 a staff void and an advance apply race — real Postgres", () => {
+  let tenantCtx: TenantContextService;
+  let prisma: PrismaService;
+  let invoices: InvoicesService;
+  const tenantIds: string[] = [];
+  const commissionSync = jest.fn().mockResolvedValue(undefined);
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    invoices = await buildInvoicesService(prisma, tenantCtx, commissionSync);
+  });
+  afterAll(async () => {
+    for (const id of tenantIds) await cleanupTenant(prisma, id).catch(() => undefined);
+    await prisma?.$disconnect();
+    await _resetLockPoolForTests();
+  });
+
+  it.each([1, 2, 3])(
+    "round %s: never a live use on a voided source",
+    async (round) => {
+      const s = await seedKeptCredit(
+        { prisma, tenantCtx, invoices, tenantIds, commissionSync },
+        `race${round}`,
+      );
+      await Promise.allSettled([
+        s.voidRow(s.invA, s.rowA, "STAFF_VOID"),
+        s.applyCredit(s.invB.id, 50),
+      ]);
+      expect((await s.pay(s.rowA.id)).status).toBe("VOID");
+      const use = await s.useOn(s.invB.id);
+      expect(use == null || use.status === "VOID").toBe(true);
+      // the credit is frozen (balance 0) whichever ran first, and the customer owes both invoices again
+      expect(n((await s.ap()).balance)).toBe(0);
+      expect(await s.owes()).toBe(150);
+    },
+    120_000,
+  );
+});

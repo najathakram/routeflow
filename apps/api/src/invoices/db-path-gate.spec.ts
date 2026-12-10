@@ -33,6 +33,7 @@ const TX_FILES = [
   "apps/api/src/invoices/invoice-draft-return.ts",
   "apps/api/src/invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved here from invoices.service.ts
   "apps/api/src/invoices/invoice-send-snapshot.ts",
+  "apps/api/src/invoices/kept-credit-undo.ts", // W-1899: the kept-credit undo runs in the caller's tx
   "apps/api/src/invoices/invoice-terms-edit.ts",
   "apps/api/src/invoices/invoice-void-tx.ts",
   "apps/api/src/invoices/invoice-write-off-backfill.ts",
