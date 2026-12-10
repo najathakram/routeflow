@@ -203,3 +203,40 @@ describe("W-666 round 1: a unit that is not one lowercase word prints as stored"
     expect(qtyCell()).toHaveTextContent(/^1 bottle$/);
   });
 });
+
+describe("W-666 round 1: a pack product's plain line with no pack of its own, or a blank unit", () => {
+  const noOwnPack = { qty: 3, unitPrice: 30, product: canProduct };
+  const blankUnit = (unit: string | null) => ({
+    qty: 3,
+    unitPrice: 30,
+    unitsPerBox: 12,
+    product: { ...canProduct, unit },
+  });
+
+  it("table: no own pack on the line reads '3 boxes', price cell '/ box'", () => {
+    table(line(noOwnPack));
+    expect(qtyCell()).toHaveTextContent(/^3 boxes$/);
+    expect(screen.getByTestId("line-unit-price-unit")).toHaveTextContent("/ box");
+  });
+
+  it("cards: no own pack on the line reads '3 boxes × $30.00'", () => {
+    cards(line(noOwnPack));
+    expect(screen.getByText("3 boxes × $30.00")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["empty string", ""],
+    ["null", null],
+  ])("table: blank unit (%s)", (_n, unit) => {
+    table(line(blankUnit(unit)));
+    expect(qtyCell()).toHaveTextContent(/^3 boxes$/);
+  });
+
+  it.each([
+    ["empty string", ""],
+    ["null", null],
+  ])("cards: blank unit (%s)", (_n, unit) => {
+    cards(line(blankUnit(unit)));
+    expect(screen.getByText("3 boxes × $30.00")).toBeInTheDocument();
+  });
+});
