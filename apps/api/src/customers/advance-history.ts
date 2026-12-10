@@ -1,9 +1,5 @@
 import type { PaymentStatus } from "@prisma/client";
-import {
-  isAdvanceAvailable,
-  loadAdvanceSourceStatuses,
-  type AvailableCreditDb,
-} from "./available-credit";
+import { loadAdvanceSpendability, type AvailableCreditDb } from "./available-credit";
 
 /**
  * B1397: the staff advance HISTORY lists every advance, spent or not, including one whose source payment is DRAFT,
@@ -37,10 +33,10 @@ export async function loadAdvanceHistory(
     where: { customerId },
     orderBy: { receivedAt: "desc" },
   });
-  const statuses = await loadAdvanceSourceStatuses(db, advances);
+  const { statusOf, spendable } = await loadAdvanceSpendability(db, advances);
   return advances.map((a) => {
-    const status = a.sourcePaymentId ? statuses.get(a.sourcePaymentId) : undefined;
-    const available = isAdvanceAvailable(a, status);
+    const status = statusOf(a);
+    const available = spendable(a);
     return {
       ...a,
       available,

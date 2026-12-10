@@ -4,6 +4,7 @@ import type { AuditRef, AuditVia } from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
 import { requestAuditActor, type AuditActor } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { loadAdvanceSpendability } from "./available-credit";
 
 /**
  * W-1556 (SA-1552): the ONE writer of `AdvancePayment.balance` after the advance is created. Every debit, credit and
@@ -168,6 +169,9 @@ const reversed = (advanceId: string) =>
 /**
  * Draw `amount` from an advance: only while it is not reversed and still holds at least `amount`. Throws a coded 409
  * (ADVANCE_BALANCE_CHANGED) otherwise, so the balance can never go below zero or land on a reversed advance.
+ * B1613: and only while its source is spendable (`loadAdvanceSpendability`, the one read), checked under the row lock
+ * `lockedBalance` takes: a not-spendable source throws a coded 409 (ADVANCE_NOT_AVAILABLE) and the caller's transaction
+ * rolls the draw back. No amount is refused or clamped here (an overpay's excess stays credit).
  * Writes `customer-credit.applied`. Returns the rounded amount drawn.
  */
 export async function debitAdvanceBalanceInTx(
@@ -183,6 +187,16 @@ export async function debitAdvanceBalanceInTx(
     data: { balance: { decrement: amt } },
   });
   if (count !== 1) throw changed(advanceId);
+  const source = await tx.advancePayment.findUnique({
+    where: { id: advanceId },
+    select: { sourcePaymentId: true },
+  });
+  if (source && !(await loadAdvanceSpendability(tx, [source])).spendable(source)) {
+    throw new ConflictException({
+      code: API_ERROR_CODES.ADVANCE_NOT_AVAILABLE,
+      message: `Advance ${advanceId} comes from a payment that is not confirmed, so it cannot be spent. Nothing was applied.`,
+    });
+  }
   await auditAdvance(tx, "customer-credit.applied", advanceId, before, audit);
   return amt;
 }
