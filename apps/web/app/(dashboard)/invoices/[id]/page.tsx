@@ -930,6 +930,12 @@ export default function InvoiceDetailPage() {
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
   const [isEditTermsOpen, setIsEditTermsOpen] = React.useState(false);
   const [isRevertToDraftOpen, setIsRevertToDraftOpen] = React.useState(false);
+  /** Change's "Revert to draft" step: told how the revert ended, so the dialog reopens only after a real revert. */
+  const afterRevertRef = React.useRef<((reverted: boolean) => void) | null>(null);
+  const settleRevert = (reverted: boolean) => {
+    afterRevertRef.current?.(reverted);
+    afterRevertRef.current = null;
+  };
   const [isUnvoidOpen, setIsUnvoidOpen] = React.useState(false);
   // Why the email path is blocked: no usable address on file, or the server refused
   // the send (EMAIL_SEND_FAILED). Either way the operator gets the same recovery
@@ -2049,7 +2055,10 @@ export default function InvoiceDetailPage() {
                   <ChangeCustomerAction
                     invoice={invoice}
                     readOnly={readOnlyGate.readOnly}
-                    onRevert={() => setIsRevertToDraftOpen(true)}
+                    onRevert={(after) => {
+                      afterRevertRef.current = after ?? null;
+                      setIsRevertToDraftOpen(true);
+                    }}
                     onVoid={() => setIsVoidOpen(true)}
                     onUnvoid={(v) => unvoid.mutateAsync(v)} // W-1909: Unvoid now, after a void invoice moved
                   />
@@ -2719,14 +2728,20 @@ export default function InvoiceDetailPage() {
 
       <Modal
         open={isRevertToDraftOpen}
-        onClose={() => setIsRevertToDraftOpen(false)}
+        onClose={() => {
+          setIsRevertToDraftOpen(false);
+          settleRevert(false);
+        }}
         title="Revert to draft?"
         description={`Invoice ${invoice.invoiceNumber} will be moved back to Draft status.`}
         footer={
           <>
             <Button
               variant="secondary"
-              onClick={() => setIsRevertToDraftOpen(false)}
+              onClick={() => {
+                setIsRevertToDraftOpen(false);
+                settleRevert(false);
+              }}
               disabled={revertToDraft.isPending}
             >
               Cancel
@@ -2737,14 +2752,17 @@ export default function InvoiceDetailPage() {
                 revertToDraft.mutate(invoice.id, {
                   onSuccess: () => {
                     setIsRevertToDraftOpen(false);
+                    settleRevert(true);
                     toast({ title: "Invoice reverted to draft", variant: "success" });
                   },
-                  onError: (e: any) =>
+                  onError: (e: any) => {
+                    settleRevert(false);
                     toast({
                       title: "Failed to revert the invoice to draft",
                       description: e?.response?.data?.message ?? "Please try again.",
                       variant: "error",
-                    }),
+                    });
+                  },
                 });
               }}
               loading={revertToDraft.isPending}
@@ -2795,6 +2813,7 @@ export default function InvoiceDetailPage() {
                         setIsUnvoidOpen(false); // the warning dialog owns the screen; "Sell anyway" re-runs this
                         return;
                       }
+                      setIsUnvoidOpen(false); // one message on screen: the refusal, not a dialog behind it
                       toast({
                         title: "Failed to unvoid the invoice",
                         description:

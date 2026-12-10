@@ -33,7 +33,7 @@ export function unvoidFailureCopy(err: unknown): string {
   const res = (err as Refusal | null | undefined)?.response;
   const code = res?.data?.code;
   if (code === API_ERROR_CODES.ORDER_CUSTOMER_CHANGED)
-    return "This invoice's order now belongs to another customer. Change this invoice's customer to match, then unvoid.";
+    return "This invoice's order now belongs to another customer, so this invoice can't be restored under the old one. Open the order to bill it for its current customer.";
   if (code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
     return "This invoice changed while you were working. Reload it, check the customer, then unvoid.";
   if (code === API_ERROR_CODES.ORDER_BILLING_CHANGED)

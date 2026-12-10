@@ -282,6 +282,23 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         nextStep: null,
         externalPayment: true,
       });
+      // A SENT invoice with a cleared cash payment, or a check that has not cleared: no Revert (the server refuses it), no void.
+      const sc = await seed("ext-sent", { status: "SENT", lines: [PLAIN] });
+      await pay(sc, "CASH");
+      await refuses(sc, (await customerOf(sc)).id, "NOT_DRAFT", {
+        message:
+          "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then try again.",
+        nextStep: null,
+        externalPayment: true,
+      });
+      const sk = await seed("ext-sent-check", { status: "SENT", lines: [PLAIN] });
+      await pay(sk, "CHECK", "DRAFT");
+      await refuses(sk, (await customerOf(sk)).id, "NOT_DRAFT", {
+        message:
+          "A payment on this invoice hasn't cleared yet. Clear it or remove it first, then try again.",
+        nextStep: null,
+        paymentUncleared: true,
+      });
       // A paid invoice that holds a credit only keeps the void path (voidInvoice allows it) and says so without "draft".
       const c = await seed("cred-paid", { status: "PAID", lines: [PLAIN] });
       const note = await prisma.creditNote.create({

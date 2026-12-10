@@ -6,6 +6,8 @@ import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
+  INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
+  INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_NOTICE,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
   invoiceCustomerMoveCopy,
@@ -17,7 +19,7 @@ import {
   unvoidAmendedPeriodNote,
   type InvoiceCustomerMoveNextStep,
 } from "@routeflow/types";
-import { useSellableCustomers } from "@/lib/api/sellable-customers";
+import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -44,18 +46,27 @@ interface PickedCustomer {
 interface Refusal {
   message: string;
   nextStep: InvoiceCustomerMoveNextStep | null;
+  /** A void invoice whose order has a live invoice: the link goes to that invoice. */
+  openInvoice?: { id: string; invoiceNumber: string };
 }
 
 /** SENT, VIEWED and OVERDUE: issued with nothing paid, so Revert to draft is the step before a move (PARTIAL has payments). */
 const revertable = (status: string) => isOpenInvoiceStatus(status) && status !== "PARTIAL";
 
 /**
- * Cash, check or card money recorded on the invoice: voidInvoice refuses such an invoice, so no Void step is offered. A page
- * that did not load the payments is treated the same way (a missing Void button costs less than a refused one).
+ * What the recorded payments mean for the next step: voidInvoice refuses cash, check or card money (cleared or not), and
+ * Revert to draft is refused for any payment row. "unknown" = the page did not load the payments (treated as money for a
+ * paid invoice, as none for a sent one: the server still decides).
  */
-const holdsExternalMoney = (payments: Invoice["payments"]): boolean =>
-  !payments ||
-  payments.some((p) => p.status !== "VOID" && p.method !== "CREDIT_NOTE" && p.method !== "ADVANCE");
+type HeldPayments = "unknown" | "none" | "credit" | "external" | "uncleared";
+const heldPayments = (payments: Invoice["payments"]): HeldPayments => {
+  if (!payments) return "unknown";
+  const live = payments.filter((p) => p.status !== "VOID");
+  if (live.length === 0) return "none";
+  const ext = live.filter((p) => p.method !== "CREDIT_NOTE" && p.method !== "ADVANCE");
+  if (ext.length === 0) return "credit";
+  return ext.some((p) => p.status !== "PAID") ? "uncleared" : "external";
+};
 
 function refusalOf(e: any, status?: string, targetName?: string, from?: "order"): Refusal {
   const body = e?.response?.data ?? {};
@@ -70,6 +81,8 @@ function refusalOf(e: any, status?: string, targetName?: string, from?: "order")
           from,
           targetName,
           externalPayment: body.externalPayment === true,
+          paymentUncleared: body.paymentUncleared === true,
+          otherInvoice: body.otherInvoice,
         })
       : undefined;
   return {
@@ -78,6 +91,7 @@ function refusalOf(e: any, status?: string, targetName?: string, from?: "order")
       moveFailureCopy(e, targetName) ??
       "The customer could not be changed. Try again.",
     nextStep: copy?.nextStep ?? null,
+    openInvoice: copy?.openInvoice,
   };
 }
 
@@ -138,7 +152,7 @@ export function ChangeCustomerDialog({
   const isVoid = invoice.status === "VOID";
   const canMove = invoice.status === "DRAFT" || isVoid;
   const oldName = invoice.customer?.businessName ?? "the old customer";
-  const externalMoney = holdsExternalMoney(invoice.payments);
+  const held = heldPayments(invoice.payments);
 
   const debounced = useDebounce(term, 300);
   React.useEffect(() => {
@@ -152,7 +166,7 @@ export function ChangeCustomerDialog({
   }, [open]);
 
   // An inactive customer cannot be billed (W-1909): the one sellable-customers rule, shared with every picker.
-  const { data } = useSellableCustomers(
+  const { data, inactiveMatches, inactiveFirst, pending } = useSellableCustomers(
     { search: debounced || undefined, limit: 50 },
     { enabled: open && canMove },
   );
@@ -273,7 +287,14 @@ export function ChangeCustomerDialog({
         })
         .catch((e: any) => {
           if (rw.handle(e, run)) return;
-          setRefusal({ message: unvoidFailureCopy(e), nextStep: null });
+          setRefusal({
+            message: unvoidFailureCopy(e),
+            // The order now belongs to another customer: the way on is the order, never a customer change that cannot work.
+            nextStep:
+              e?.response?.data?.code === API_ERROR_CODES.ORDER_CUSTOMER_CHANGED
+                ? "OPEN_ORDER"
+                : null,
+          });
         })
         .finally(() => setWorking(false));
     };
@@ -333,28 +354,45 @@ export function ChangeCustomerDialog({
               className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 p-3"
             >
               <p>{refusal.message}</p>
+              {refusal.nextStep === "OPEN_ORDER" && invoice.orderId ? (
+                <a
+                  className="inline-flex items-center text-brand-600 underline"
+                  href={`/orders/${invoice.orderId}`}
+                >
+                  {STEP_LABEL.OPEN_ORDER}
+                </a>
+              ) : null}
             </div>
           )}
         </div>
       ) : !canMove ? (
         <div className="space-y-3 text-sm text-navy">
-          {revertable(invoice.status) ? (
-            <>
-              <p>{invoiceCustomerMoveSentNotice(oldName)}</p>
-              <Button variant="secondary" size="sm" onClick={() => step("REVERT_TO_DRAFT")}>
-                {STEP_LABEL.REVERT_TO_DRAFT}
-              </Button>
-            </>
-          ) : externalMoney ? (
-            <p>{INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY.message}</p>
-          ) : (
-            <>
-              <p>{INVOICE_CUSTOMER_MOVE_PAID_NOTICE}</p>
-              <Button variant="secondary" size="sm" onClick={() => step("VOID_INVOICE")}>
-                {STEP_LABEL.VOID_INVOICE}
-              </Button>
-            </>
-          )}
+          {(() => {
+            const sent = revertable(invoice.status);
+            if (sent && (held === "none" || held === "unknown"))
+              return (
+                <>
+                  <p>{invoiceCustomerMoveSentNotice(oldName)}</p>
+                  <Button variant="secondary" size="sm" onClick={() => step("REVERT_TO_DRAFT")}>
+                    {STEP_LABEL.REVERT_TO_DRAFT}
+                  </Button>
+                </>
+              );
+            if (held === "uncleared" && sent)
+              return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;
+            if (held === "external" && sent)
+              return <p>{INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY.message}</p>;
+            if (held === "external" || held === "uncleared" || held === "unknown")
+              return <p>{INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY.message}</p>;
+            return (
+              <>
+                <p>{INVOICE_CUSTOMER_MOVE_PAID_NOTICE}</p>
+                <Button variant="secondary" size="sm" onClick={() => step("VOID_INVOICE")}>
+                  {STEP_LABEL.VOID_INVOICE}
+                </Button>
+              </>
+            );
+          })()}
         </div>
       ) : (
         <div className="space-y-4 text-sm text-navy">
@@ -388,7 +426,13 @@ export function ChangeCustomerDialog({
               {term && debounced && (
                 <ul className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-surface-border bg-white">
                   {shown.length === 0 && (
-                    <li className="px-3 py-2 text-navy/70">No customers found.</li>
+                    <li className="px-3 py-2 text-navy/70">
+                      {pending
+                        ? "Searching…"
+                        : inactiveMatches === 1 && inactiveFirst?.businessName
+                          ? `${inactiveFirst.businessName} is inactive. Reactivate them in Customers to move this invoice to them.`
+                          : (sellableEmptyText(inactiveMatches) ?? "No customers found.")}
+                    </li>
                   )}
                   {shown.slice(0, 8).map((c) => (
                     <li key={c.id}>
@@ -435,8 +479,15 @@ export function ChangeCustomerDialog({
               className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 p-3"
             >
               <p>{refusal.message}</p>
-              {(refusal.nextStep === "OPEN_ORDER" && invoice.orderId) ||
-              refusal.nextStep === "OPEN_INVOICE" ? (
+              {refusal.openInvoice ? (
+                <a
+                  className="inline-flex items-center text-brand-600 underline"
+                  href={`/invoices/${refusal.openInvoice.id}`}
+                >
+                  {`Open ${refusal.openInvoice.invoiceNumber}`}
+                </a>
+              ) : (refusal.nextStep === "OPEN_ORDER" && invoice.orderId) ||
+                refusal.nextStep === "OPEN_INVOICE" ? (
                 <a
                   className="inline-flex items-center text-brand-600 underline"
                   href={
@@ -478,7 +529,8 @@ export function ChangeCustomerAction({
 }: {
   invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments">;
   readOnly: boolean;
-  onRevert: () => void;
+  /** `after(true)` once the page reverted the invoice, `after(false)` when it was cancelled or refused. */
+  onRevert: (after?: (reverted: boolean) => void) => void;
   onVoid: () => void;
   /** W-1909: the page's unvoid call, for "Unvoid now" after a void invoice moved. */
   onUnvoid?: (v: IdWithAck) => Promise<unknown>;
@@ -512,10 +564,8 @@ export function ChangeCustomerAction({
           onClose={() => setOpen(false)}
           invoice={invoice}
           onNextStep={(s) => {
-            if (s === "REVERT_TO_DRAFT") {
-              setReopen(true);
-              onRevert();
-            } else onVoid();
+            if (s === "REVERT_TO_DRAFT") onRevert((reverted) => setReopen(reverted));
+            else onVoid();
           }}
           onUnvoid={onUnvoid}
         />

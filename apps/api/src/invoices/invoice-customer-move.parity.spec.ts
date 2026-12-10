@@ -7,6 +7,9 @@ import {
   MOVE_REFUSAL_COPY,
   MOVE_CLOSED_MESSAGE,
   MOVE_EXTERNAL_PAYMENT_COPY,
+  MOVE_SENT_PAYMENT_MESSAGE,
+  MOVE_UNCLEARED_MESSAGE,
+  MOVE_WRITTEN_OFF_MESSAGE,
   MOVE_VOID_FILED_PERIOD_COPY,
   moveInactiveMessage,
   OPEN_PAY_REQUEST_STATUSES,
@@ -26,6 +29,9 @@ const shared = require("@routeflow/types") as {
   invoiceCustomerMoveInactiveMessage: (name: string) => string;
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: { message: string; nextStep: string | null };
   INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE: string;
+  INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: { message: string };
 };
 
 describe("invoice customer move: the API's refusal union equals the shared one", () => {
@@ -46,6 +52,9 @@ describe("invoice customer move: the API's refusal union equals the shared one",
   it("W-1909 PR-2: the money-received sentence and the closed-invoice sentence are the shared ones", () => {
     expect(MOVE_EXTERNAL_PAYMENT_COPY).toEqual(shared.INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY);
     expect(MOVE_CLOSED_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE);
+    expect(MOVE_SENT_PAYMENT_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY.message);
+    expect(MOVE_UNCLEARED_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message);
+    expect(MOVE_WRITTEN_OFF_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY.message);
   });
 
   it("W-1909: the void FILED_PERIOD sentence and the named inactive sentence are the shared ones", () => {

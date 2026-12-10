@@ -173,13 +173,63 @@ export const INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: {
   nextStep: null,
 };
 
+/**
+ * A SENT, VIEWED or OVERDUE invoice with a payment row cannot go back to draft (the server refuses it), so the step before
+ * a move is the payment, not Revert to draft. A cleared payment is reversed or refunded; one that has not cleared yet
+ * (a post-dated check, an unconfirmed payment) is cleared or removed.
+ */
+export const INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then try again.",
+  nextStep: null,
+};
+export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment on this invoice hasn't cleared yet. Clear it or remove it first, then try again.",
+  nextStep: null,
+};
+/** A written-off invoice is locked and cannot be voided, so the only way out is a new invoice. */
+export const INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.",
+  nextStep: null,
+};
+
+/**
+ * The refusal body the API sends (`INVOICE_CUSTOMER_MOVE_REFUSED`). Clients choose their words by `reason`, `detail` and
+ * the flags, never by `message` (B986).
+ */
+export interface InvoiceCustomerMoveRefusalBody {
+  code: string;
+  reason: InvoiceCustomerMoveRefusal;
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+  /** ORDER_LINKED: the first rule of the order that refused. */
+  detail?: InvoiceCustomerMoveOrderDetail;
+  /** ORDER_LINKED / OTHER_INVOICE: the order's other live invoice. */
+  otherInvoice?: { id: string; invoiceNumber: string };
+  /** Cash, check or card money is recorded (or still to clear): a void is not the next step. */
+  externalPayment?: boolean;
+  /** NOT_DRAFT of a sent invoice: the recorded payment has not cleared yet. */
+  paymentUncleared?: boolean;
+}
+
 /** A closed invoice with no such money (a credit alone does not stop a void) has no draft step. */
 export const INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE =
   "Only a draft invoice can change customer. Void it and create a new one for the right customer.";
 
 /** Shown on a PAID or PARTIAL invoice: a payment keeps it where it is, and the way out is a new invoice. */
 export const INVOICE_CUSTOMER_MOVE_PAID_NOTICE =
-  "A payment is recorded on this invoice, so it can't move. Void it and create a new one for the right customer.";
+  "A payment or credit is recorded on this invoice, so it can't move. Void it and create a new one for the right customer.";
 
 /** W-1909: the words of the void flow (move a VOID invoice, then unvoid it under the new customer). */
 export const invoiceCustomerMoveVoidNotice = (newName: string): string =>
@@ -241,7 +291,7 @@ const ORDER_DETAIL_COPY: Record<
     fix: "VOID",
   },
   CREDIT_NOTE: {
-    fact: (o) => `A credit note is recorded on ${o}, so its customer can't change here.`,
+    fact: (o) => `A credit memo is recorded on ${o}, so its customer can't change here.`,
     fix: "VOID",
   },
   TRANSACTION: {
@@ -287,6 +337,10 @@ export interface InvoiceCustomerMoveCopyInput {
   targetName?: string;
   /** The refusal body's `externalPayment`: cash, check or card money is recorded, so a void is not the next step. */
   externalPayment?: boolean;
+  /** The refusal body's `paymentUncleared` (NOT_DRAFT of a sent invoice). */
+  paymentUncleared?: boolean;
+  /** The refusal body's `otherInvoice` (ORDER_LINKED / OTHER_INVOICE). */
+  otherInvoice?: { id: string; invoiceNumber: string };
 }
 
 const isOrderDetail = (d: unknown): d is InvoiceCustomerMoveOrderDetail =>
@@ -298,15 +352,49 @@ const isOrderDetail = (d: unknown): d is InvoiceCustomerMoveOrderDetail =>
  * opened from), never by the server's message (B986). Undefined for a reason this client does not know: the caller keeps
  * its own line.
  */
-export function invoiceCustomerMoveCopy(
-  a: InvoiceCustomerMoveCopyInput,
-): { message: string; nextStep: InvoiceCustomerMoveNextStep | null } | undefined {
+export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
+  | {
+      message: string;
+      nextStep: InvoiceCustomerMoveNextStep | null;
+      openInvoice?: { id: string; invoiceNumber: string };
+    }
+  | undefined {
   const reason = a.reason as InvoiceCustomerMoveRefusal;
   if (!Object.prototype.hasOwnProperty.call(INVOICE_CUSTOMER_MOVE_COPY, reason)) return undefined;
   const isVoid = a.status === "VOID";
   const fromOrder = a.from === "order";
   let copy: { message: string; nextStep: InvoiceCustomerMoveNextStep | null } =
     INVOICE_CUSTOMER_MOVE_COPY[reason];
+  if (reason === "NOT_DRAFT" && a.status === "WRITTEN_OFF")
+    return INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY;
+  if (
+    reason === "NOT_DRAFT" &&
+    (a.status === "PAID" || a.status === "PARTIAL") &&
+    !a.externalPayment
+  )
+    return { message: INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE, nextStep: "VOID_INVOICE" };
+  if (reason === "NOT_DRAFT" && a.externalPayment === true)
+    return a.paymentUncleared === true
+      ? INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY
+      : a.status === "PAID" || a.status === "PARTIAL"
+        ? INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY
+        : INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY;
+  if (reason === "ORDER_LINKED" && a.detail === "OTHER_INVOICE" && isVoid) {
+    // The order's live invoice is the one to change; this void one stays as a record (never "void the extra invoice").
+    const o = a.otherInvoice;
+    return {
+      message: `This order already has a live invoice${o ? ` (${o.invoiceNumber})` : ""}. Change the customer on that invoice instead. This void invoice stays as a record.`,
+      nextStep: o ? null : fromOrder ? "OPEN_INVOICE" : "OPEN_ORDER",
+      ...(o ? { openInvoice: o } : {}),
+    };
+  }
+  // An order that is not delivered refuses a void invoice's move whatever is done to the order (cancelling it too), so the
+  // only step that works is a new invoice.
+  if (reason === "ORDER_LINKED" && a.detail === "ORDER_STATUS" && isVoid)
+    return {
+      message: `${ORDER_DETAIL_COPY.ORDER_STATUS.fact(fromOrder ? "this order" : "this invoice's order")} ${CREATE_NEW}`,
+      nextStep: null,
+    };
   if (reason === "ORDER_LINKED" && isOrderDetail(a.detail)) {
     const d = ORDER_DETAIL_COPY[a.detail];
     const fact = d.fact(fromOrder ? "this order" : "this invoice's order");

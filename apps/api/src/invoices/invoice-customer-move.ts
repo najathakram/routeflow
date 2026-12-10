@@ -150,6 +150,14 @@ export const MOVE_EXTERNAL_PAYMENT_COPY: {
   nextStep: null,
 };
 
+/** Pinned equal to the shared `INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY` / `_UNCLEARED_COPY` / `_WRITTEN_OFF_COPY`. */
+export const MOVE_SENT_PAYMENT_MESSAGE =
+  "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then try again.";
+export const MOVE_UNCLEARED_MESSAGE =
+  "A payment on this invoice hasn't cleared yet. Clear it or remove it first, then try again.";
+export const MOVE_WRITTEN_OFF_MESSAGE =
+  "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";
+
 /** A closed invoice (paid, part-paid, void) has no draft step; a credit alone does not stop a void. */
 export const MOVE_CLOSED_MESSAGE =
   "Only a draft invoice can change customer. Void it and create a new one for the right customer.";
@@ -181,6 +189,8 @@ export interface MoveOrderFacts {
   taxRateSource: string | null;
   /** Non-VOID invoices of the order other than this one. */
   otherLiveInvoices: number;
+  /** The first of them, named in the sentence a void invoice gets. */
+  otherInvoice?: { id: string; invoiceNumber: string } | null;
   /** Return rows of ANY status by `orderId`, or whose items name this order as their source. */
   returns: number;
   orderCreditNotes: number;
@@ -233,6 +243,8 @@ export interface CustomerMoveFacts {
   livePayments: number;
   /** W-1909 PR-2: cash, check and card money on the invoice (`externalPaidOn`), the amount voidInvoice refuses on. */
   externalPaid?: number;
+  /** W-1909 PR-2: some of that cash/check/card money has not cleared (a post-dated check, an unconfirmed payment). */
+  externalPending?: boolean;
   /** Non-VOID credit notes by `invoiceId` or `appliedToInvoiceId`, plus every CreditNoteApplyBlock row. */
   creditMemoLinks: number;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
@@ -297,35 +309,49 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
 const orderDetailOf = (f: CustomerMoveFacts) =>
   f.order ? orderRefusalDetail(f.order, f.target.targetExempt) : null;
 
-function refusalError(
+export function refusalError(
   reason: InvoiceCustomerMoveRefusal,
   status: string,
-  targetName?: string,
-  detail?: InvoiceCustomerMoveOrderDetail | null,
-  externalPaid = 0,
+  f: CustomerMoveFacts,
 ): never {
+  const targetName = f.target.name;
+  const detail = orderDetailOf(f);
+  const external = (f.externalPaid ?? 0) > 0.001;
   let { message, nextStep } = MOVE_REFUSAL_COPY[reason];
   if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
     ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
   if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
-  // A sent invoice is returned to draft first; a closed one (paid, void, written off) has no such step: void and re-enter.
-  const step =
-    reason === "NOT_DRAFT" && !(REVERTABLE_STATUSES as readonly string[]).includes(status)
-      ? "VOID_INVOICE"
-      : nextStep;
-  const closed = reason === "NOT_DRAFT" && step === "VOID_INVOICE";
-  if (closed) message = MOVE_CLOSED_MESSAGE;
+  let step: InvoiceCustomerMoveNextStep | null = nextStep;
+  if (reason === "NOT_DRAFT") {
+    // Revert to draft is the step only for a sent invoice with no payment row (revertRefusal refuses any); a closed one
+    // is voided and re-entered, except where voidInvoice refuses it too (money received, written off).
+    const sent = (REVERTABLE_STATUSES as readonly string[]).includes(status);
+    if (status === InvoiceStatus.WRITTEN_OFF)
+      ({ message, step } = { message: MOVE_WRITTEN_OFF_MESSAGE, step: null });
+    else if (sent && f.livePayments === 0) step = "REVERT_TO_DRAFT";
+    else if (external && sent)
+      ({ message, step } = {
+        message: f.externalPending ? MOVE_UNCLEARED_MESSAGE : MOVE_SENT_PAYMENT_MESSAGE,
+        step: null,
+      });
+    else ({ message, step } = { message: MOVE_CLOSED_MESSAGE, step: "VOID_INVOICE" });
+  }
   // Never say "void it" while money that blocks the void is on the invoice (voidInvoice would refuse the next step).
-  const externalMoney =
-    externalPaid > 0.001 && (reason === "PAYMENT_RECORDED" || step === "VOID_INVOICE");
-  if (externalMoney) message = MOVE_EXTERNAL_PAYMENT_COPY.message;
+  if (external && (reason === "PAYMENT_RECORDED" || step === "VOID_INVOICE")) {
+    message = MOVE_EXTERNAL_PAYMENT_COPY.message;
+    step = MOVE_EXTERNAL_PAYMENT_COPY.nextStep;
+  }
   const body = {
     code: API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED,
     reason,
     message,
-    nextStep: externalMoney ? MOVE_EXTERNAL_PAYMENT_COPY.nextStep : step,
-    ...(externalMoney ? { externalPayment: true } : {}),
+    nextStep: step,
+    ...(external ? { externalPayment: true } : {}),
+    ...(external && f.externalPending && reason === "NOT_DRAFT" ? { paymentUncleared: true } : {}),
     ...(reason === "ORDER_LINKED" && detail ? { detail } : {}), // W-1909 PR-2: which rule of the order refused
+    ...(reason === "ORDER_LINKED" && detail === "OTHER_INVOICE" && f.order?.otherInvoice
+      ? { otherInvoice: f.order.otherInvoice }
+      : {}),
   };
   throw reason === "TARGET_INVALID" ? new BadRequestException(body) : new ConflictException(body);
 }
@@ -434,6 +460,11 @@ async function readOrderFacts(
     otherLiveInvoices: n(
       await db.invoice.count({ where: { orderId, id: { not: inv.id }, status: { not: "VOID" } } }),
     ),
+    otherInvoice: await db.invoice.findFirst({
+      where: { orderId, id: { not: inv.id }, status: { not: "VOID" } },
+      select: { id: true, invoiceNumber: true },
+      orderBy: { createdAt: "asc" },
+    }),
     returns: n(
       await db.return.count({
         where: { OR: [{ orderId }, { items: { some: { sourceOrderId: orderId } } }] },
@@ -503,6 +534,7 @@ async function readMoveFacts(
     deliveryBatchId: inv.deliveryBatchId ?? null,
     livePayments: payments.length,
     externalPaid: externalPaidOn(payments),
+    externalPending: externalPaidOn(payments.filter((p) => p.status !== "PAID")) > 0.001,
     creditMemoLinks:
       count(
         await db.creditNote.count({
@@ -584,14 +616,7 @@ export class InvoiceCustomerMove {
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
     const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto);
     const refused = customerMoveRefusal(pre.facts);
-    if (refused)
-      refusalError(
-        refused,
-        pre.inv.status,
-        pre.facts.target.name,
-        orderDetailOf(pre.facts),
-        pre.facts.externalPaid,
-      );
+    if (refused) refusalError(refused, pre.inv.status, pre.facts);
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
@@ -646,14 +671,7 @@ export class InvoiceCustomerMove {
           message: "This invoice changed while it was being moved. Reload it and try again.",
         });
       const lockedRefusal = customerMoveRefusal(now.facts);
-      if (lockedRefusal)
-        refusalError(
-          lockedRefusal,
-          now.inv.status,
-          now.facts.target.name,
-          orderDetailOf(now.facts),
-          now.facts.externalPaid,
-        );
+      if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts);
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({

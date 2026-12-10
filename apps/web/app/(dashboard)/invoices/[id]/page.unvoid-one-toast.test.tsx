@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import {
   expectOnlyThePageToasted,
@@ -119,6 +119,21 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
       title: "Failed to unvoid the invoice",
       description: copy,
     });
+  });
+
+  it("F9: the confirm dialog closes with the refusal, so one message is on screen", async () => {
+    mockPost.mockRejectedValue(
+      refusal(409, { code: API_ERROR_CODES.ORDER_BILLING_CHANGED, reason: "OTHER_INVOICE" }),
+    );
+    renderWithProviders(<InvoiceDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    expect(screen.getByText("Unvoid invoice?")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "Unvoid" });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Unvoid invoice?")).toBeNull());
   });
 
   it("a refusal with no reason keeps the server's message on the page's one toast", async () => {
