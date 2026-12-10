@@ -16,6 +16,7 @@ jest.mock("../../storage/compress.util", () => ({ compressDocument: jest.fn() })
 jest.mock("../../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
+import { roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "../invoices.service";
 import { InvoicePdfService } from "../invoice-pdf.service";
@@ -120,6 +121,8 @@ async function seedRow(
 
 export async function cleanupTenant(prisma: PrismaService, tenantId: string): Promise<void> {
   await prisma.auditLog.deleteMany({ where: { tenantId } });
+  // SA-1050 A-1 WIPE: the write-off events go before the invoices they point at (ON DELETE RESTRICT).
+  await prisma.invoiceWriteOffEvent.deleteMany({ where: { tenantId } });
   await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
   await prisma.advancePayment.deleteMany({ where: { tenantId } });
   await prisma.creditNote.deleteMany({ where: { tenantId } });
@@ -245,14 +248,13 @@ export async function seedKeptCredit(
       where: { tenantId, status: { notIn: ["VOID", "WRITTEN_OFF"] as any } },
       include: { payments: { where: { status: "PAID" } } },
     });
-    const cents = rows.reduce(
+    return rows.reduce(
       (s, i) =>
-        s +
-        Math.round(n(i.total) * 100) -
-        i.payments.reduce((p, r) => p + Math.round(n(r.amount) * 100), 0),
+        roundMoney(
+          s + roundMoney(n(i.total)) - i.payments.reduce((p, r) => roundMoney(p + n(r.amount)), 0),
+        ),
       0,
     );
-    return cents / 100;
   };
   return {
     tenantId,

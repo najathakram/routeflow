@@ -619,21 +619,28 @@ export async function runStaffVoid<T>(
             if (!reason)
               throw new ConflictException({
                 code: API_ERROR_CODES.VOID_REASON_REQUIRED,
-                message: `This payment left ${impact.credit.toFixed(2)} of credit. Say whether the money never arrived or went on the wrong invoice.`,
+                message: `This payment left $${roundMoney(impact.credit).toFixed(2)} of credit. Say whether the money never arrived or went on the wrong invoice. On the phone, void it on the web instead.`,
                 impact,
               });
             if (reason === "STAFF_VOID") {
-              if (!impact.reconciled)
+              if (!impact.reconciled) {
+                // The one reconciliation, summed: credit less its live uses is what should be left unspent.
+                const expectedCredit = roundMoney(
+                  impact.credit - impact.uses.reduce((t, u) => roundMoney(t + u.amount), 0),
+                );
+                const foundCredit = impact.unspent;
                 throw new ConflictException({
                   code: API_ERROR_CODES.KEPT_CREDIT_UNRECONCILED,
-                  message:
-                    "The credit this payment left does not add up to what it paid since (it may have been paid back). Nothing was changed.",
+                  message: `The credit this payment left should have $${roundMoney(expectedCredit).toFixed(2)} unspent, but the account shows $${roundMoney(foundCredit).toFixed(2)} (it may have been paid back). Nothing was changed. Check the customer's credit and refunds, fix the difference, then void again.`,
+                  expectedCredit,
+                  foundCredit,
                   impact,
                 });
+              }
               if (impact.tooWide)
                 throw new ConflictException({
                   code: API_ERROR_CODES.KEPT_CREDIT_TOO_WIDE,
-                  message: `This credit paid ${impact.useCount} invoices, more than one void can reopen (${impact.maxUses}). Remove the credit from some invoices first. Nothing was changed.`,
+                  message: `This credit was used ${impact.useCount} times, more than one void can reopen (${impact.maxUses}). Remove the credit from some invoices first. Nothing was changed.`,
                   useCount: impact.useCount,
                   maxUses: impact.maxUses,
                 });

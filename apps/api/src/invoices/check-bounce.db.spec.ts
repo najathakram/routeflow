@@ -617,10 +617,18 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
     });
     // W-1899 (B306 slice): voiding an ADVANCE use never touches the stop's door advance, so a spent RUN advance no
     // longer blocks the bounce (before: 400 "already been applied" from the door-advance reversal).
+    const use = await s.useOn(s.invC.id);
     await s.bounce(s.invA, s.rowA);
-    expect(
-      n((await prisma.advancePayment.findUniqueOrThrow({ where: { id: runAdvance.id } })).balance),
-    ).toBe(10);
+    const runAfter = await prisma.advancePayment.findUniqueOrThrow({
+      where: { id: runAdvance.id },
+    });
+    expect(n(runAfter.balance)).toBe(10);
+    expect(runAfter.reference ?? "").not.toMatch(/:REVERSED$/);
+    // The use is voided, its invoice is reopened, and the receipt's kept credit is frozen.
+    expect((await s.pay(use!.id)).status).toBe("VOID");
+    expect((await s.inv(s.invC.id)).status).not.toBe("PAID");
+    expect(n((await s.ap()).balance)).toBe(0);
+    expect((await s.ap()).reference ?? "").toMatch(/:REVERSED$/);
   }, 60_000);
 
   it("T16 a use on a WRITTEN_OFF invoice is left in place and listed; the advance still freezes", async () => {

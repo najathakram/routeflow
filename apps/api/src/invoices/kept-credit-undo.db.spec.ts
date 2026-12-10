@@ -103,6 +103,8 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
       status: 409,
       response: { code: "VOID_REASON_REQUIRED", impact: { useCount: 1 } },
     });
+    // The phone sends no reason, so the sentence sends its user to the web (owner box 1).
+    expect((refused!.response as any).message).toMatch(/\$50\.00 of credit.*on the web/);
     expect((await s.pay(s.rowA.id)).status).toBe("PAID");
     expect((await s.useOn(s.invB.id))?.status).toBe("PAID");
   }, 60_000);
@@ -134,10 +136,75 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     const refused = await s.refused(() => s.voidRow(s.invA, s.rowA, "STAFF_VOID"));
     expect(refused).toMatchObject({
       status: 409,
-      response: { code: "KEPT_CREDIT_UNRECONCILED" },
+      response: { code: "KEPT_CREDIT_UNRECONCILED", expectedCredit: 50, foundCredit: 0 },
     });
+    // Both figures in the sentence, then one plain next step (decision red 1(b), owner box 2).
+    const message = (refused!.response as any).message as string;
+    expect(message).toContain("$50.00");
+    expect(message).toContain("$0.00");
+    expect(message).toMatch(/Nothing was changed\. Check the customer's credit and refunds/);
     expect((await s.pay(s.rowA.id)).status).toBe("PAID");
     expect(await s.owes()).toBe(50);
+  }, 60_000);
+
+  it("a refusal raised after the undo voided uses rolls everything back (door advance already spent)", async () => {
+    const s = await seed("rollback");
+    const route = await prisma.route.create({ data: { tenantId: s.tenantId, name: "w1899 rb" } });
+    const stop = await prisma.routeStop.create({
+      data: { tenantId: s.tenantId, routeId: route.id, customerId: s.customer.id, stopNumber: 1 },
+    });
+    const run = await prisma.routeRun.create({
+      data: {
+        tenantId: s.tenantId,
+        routeId: route.id,
+        scheduledDate: new Date("2026-11-20T12:00:00Z"),
+      },
+    });
+    const runStop = await prisma.routeRunStop.create({
+      data: { tenantId: s.tenantId, routeRunId: run.id, routeStopId: stop.id, stopNumber: 1 },
+    });
+    const order = await prisma.order.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customer.id,
+        status: "DELIVERED" as any,
+        total: 100,
+        routeRunId: run.id,
+        routeRunStopId: runStop.id,
+      } as any,
+    });
+    await prisma.invoice.update({ where: { id: s.invA.id }, data: { orderId: order.id } });
+    // The stop's door advance was already spent (balance below amount): reversing it is refused.
+    const runAdvance = await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customer.id,
+        amount: 20,
+        balance: 10,
+        method: "CASH",
+        reference: `RUN:${run.id}:STOP:${runStop.id}`,
+        receivedAt: new Date("2026-11-20T18:00:00Z"),
+      } as any,
+    });
+    await s.applyCredit(s.invB.id, 50);
+    const snapshot = async () => ({
+      rowA: (await s.pay(s.rowA.id)).status,
+      useB: (await s.useOn(s.invB.id))?.status,
+      invB: (await s.inv(s.invB.id)).status,
+      kept: { ...(await s.ap()) },
+      run: await prisma.advancePayment.findUniqueOrThrow({ where: { id: runAdvance.id } }),
+      audits: await prisma.auditLog.count({ where: { tenantId: s.tenantId } }),
+      owes: await s.owes(),
+    });
+    const before = await snapshot();
+    const refused = await s.refused(() => s.voidRow(s.invA, s.rowA, "STAFF_VOID"));
+    expect(refused).toMatchObject({
+      status: 400,
+      response: { code: "RUN_ADVANCE_ALREADY_APPLIED" },
+    });
+    // The use was voided inside the transaction before the refusal; all of it came back.
+    expect(await snapshot()).toEqual(before);
+    expect((await s.useOn(s.invB.id))?.status).toBe("PAID");
   }, 60_000);
 
   /** `count` live uses of 0.01 on `count` open invoices, written straight (the cap tests need many). */
@@ -183,6 +250,10 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
       status: 409,
       response: { code: "KEPT_CREDIT_TOO_WIDE", useCount: KEPT_CREDIT_UNDO_MAX_USES + 1 },
     });
+    // The count is uses, not invoices: say "used N times".
+    expect((refused!.response as any).message).toContain(
+      `used ${KEPT_CREDIT_UNDO_MAX_USES + 1} times`,
+    );
     expect((await s.pay(s.rowA.id)).status).toBe("PAID");
   }, 120_000);
 
