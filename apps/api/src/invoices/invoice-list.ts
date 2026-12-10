@@ -35,6 +35,8 @@ export async function listInvoices(
   deps: InvoiceListDeps,
   query: ListInvoicesDto,
   user?: JwtPayload,
+  /** W-1901: ids the buyer boundary hides (a draft voided before it was issued); never a query param. */
+  opts?: { excludeIds?: string[] },
 ) {
   const { customerId, sortBy, sortOrder, page = 1, limit = 20 } = query;
   const skip = (page - 1) * limit;
@@ -61,6 +63,7 @@ export async function listInvoices(
   } else if (customerId) {
     where.customerId = customerId;
   }
+  if (opts?.excludeIds?.length) where.id = { notIn: opts.excludeIds };
   applyInvoiceSearchAndDateFilters(where, query);
   // SA-770: overdue = past due AND a balance is owed (the one SQL predicate); no tenant, no list.
   if (!(await applyOverdueBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))

@@ -82,7 +82,8 @@ async function boot() {
         provide: PrismaService,
         useValue: {
           forTenant: () => ({
-            invoice: { update: jest.fn() },
+            invoice: { update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) }, // W-1901: no never-issued void
+            auditLog: { findMany: jest.fn().mockResolvedValue([]) },
             product: { findMany: jest.fn().mockResolvedValue([]) }, // B1386: the create cap reads each pack
             orderTemplate: { findFirst: jest.fn().mockResolvedValue({ customerId: "c-mine" }) },
           }),
