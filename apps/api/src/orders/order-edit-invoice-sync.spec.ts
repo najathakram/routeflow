@@ -90,3 +90,138 @@ describe("syncInvoicesAfterEdit: a null resync on a post-delivery edit is report
     expect(d.invoices.resyncOrderInvoicesForEdit).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * W-1763: an order edit that restates a SENT or PAID invoice says so in its response (`invoicesRestated`), so staff can
+ * tell the customer and resend. Read from the rebuilt rows' non-persisted `restatedFrom` tag; stored numbers only.
+ */
+describe("W-1763: an edit that restates an issued invoice reports it", () => {
+  const row = (over: Record<string, unknown>) => ({
+    id: "inv-1",
+    invoiceNumber: "INV-1",
+    status: "SENT",
+    total: 44.5,
+    restatedFrom: { status: "SENT", total: 41.5 },
+    ...over,
+  });
+
+  it("(a) a post-delivery resync of a SENT invoice 41.5 -> 44.5 returns invoicesRestated", async () => {
+    const d = deps([row({})], { id: "inv-1" });
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      postDelivery,
+      null,
+      false,
+      {
+        db: d.db,
+        logger: d.logger,
+      },
+    );
+    const restated = [
+      {
+        invoiceId: "inv-1",
+        invoiceNumber: "INV-1",
+        fromStatus: "SENT",
+        toStatus: "SENT",
+        totalBefore: 41.5,
+        totalAfter: 44.5,
+      },
+    ];
+    expect(res.invoicesRestated).toEqual(restated);
+    expect(withEditNotices({ id: "ord-1" }, res)).toEqual({
+      id: "ord-1",
+      invoicesRestated: restated,
+    });
+  });
+
+  it("(b) a PAID invoice that becomes PARTIAL reports toStatus PARTIAL", async () => {
+    const d = deps([row({ status: "PARTIAL", restatedFrom: { status: "PAID", total: 41.5 } })], {
+      id: "inv-1",
+    });
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      postDelivery,
+      null,
+      false,
+    );
+    expect(res.invoicesRestated).toEqual([
+      {
+        invoiceId: "inv-1",
+        invoiceNumber: "INV-1",
+        fromStatus: "PAID",
+        toStatus: "PARTIAL",
+        totalBefore: 41.5,
+        totalAfter: 44.5,
+      },
+    ]);
+  });
+
+  it("(c) the in-tx restatement (restatedInTx + restatedRows) reports the same notice", async () => {
+    const d = deps(null, null);
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      {
+        postDeliveryEdit: true,
+        skipInPlaceResync: false,
+        restatedInTx: true,
+        restatedRows: [row({})],
+      },
+      null,
+      false,
+    );
+    expect(d.invoices.resyncOrderInvoicesForEdit).not.toHaveBeenCalled();
+    expect(res.invoicesRestated).toEqual([
+      {
+        invoiceId: "inv-1",
+        invoiceNumber: "INV-1",
+        fromStatus: "SENT",
+        toStatus: "SENT",
+        totalBefore: 41.5,
+        totalAfter: 44.5,
+      },
+    ]);
+  });
+
+  it("(d) a row whose total and status did not change adds no field", async () => {
+    const d = deps([row({ total: 41.5 })], { id: "inv-1" });
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      postDelivery,
+      null,
+      false,
+    );
+    expect(res).toEqual({ issuedPartialsUnchanged: [] });
+    expect(withEditNotices({ id: "ord-1" }, res)).toEqual({ id: "ord-1" });
+  });
+
+  it("(f) a status-only change (SENT -> OVERDUE, total unchanged) adds no field: the customer's total is the same", async () => {
+    const d = deps([row({ status: "OVERDUE", total: 41.5 })], { id: "inv-1" });
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      postDelivery,
+      null,
+      false,
+    );
+    expect(res.invoicesRestated).toBeUndefined();
+    expect(withEditNotices({ id: "ord-1" }, res)).toEqual({ id: "ord-1" });
+  });
+
+  it("(e) a row with no restatedFrom tag (an open draft) adds no field", async () => {
+    const d = deps([{ id: "inv-1", invoiceNumber: null, status: "DRAFT", total: 44.5 }], {
+      id: "inv-1",
+    });
+    const res = await syncInvoicesAfterEdit(
+      d.invoices as never,
+      "ord-1",
+      postDelivery,
+      null,
+      false,
+    );
+    expect(res.invoicesRestated).toBeUndefined();
+  });
+});

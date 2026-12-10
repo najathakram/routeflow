@@ -162,6 +162,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
   "orders/edit-overpay-judge.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "orders/merge-lock-recheck.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "orders/order-cancel-impact.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "orders/order-edit-invoice-sync.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
   "orders/order-edit-restrictions.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",

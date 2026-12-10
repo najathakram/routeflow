@@ -2030,7 +2030,12 @@ export class InvoicesService {
         },
         include: { items: true },
       });
-      updated.push(inv);
+      // W-1763: a restated NON-DRAFT row carries its "before" (never written to the DB) for the edit response's notice.
+      updated.push(
+        pd.draft.status !== InvoiceStatus.DRAFT
+          ? { ...inv, restatedFrom: { status: pd.draft.status, total: Number(pd.draft.total) } }
+          : inv,
+      );
       // SA-763r P-3: a restated NON-DRAFT invoice is audited ("Revised"), and an overpay is recorded.
       if (pd.draft.status !== InvoiceStatus.DRAFT)
         await auditRestatement(db, {

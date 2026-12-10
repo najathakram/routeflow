@@ -3443,7 +3443,7 @@ export class OrdersService implements OnApplicationBootstrap {
       orderId,
       order.customerId,
       isStaffCreditEdit ? dto.appliedCreditNotes : undefined,
-      { postDeliveryEdit, skipInPlaceResync, restatedInTx: dl.restatedInTx() }, // SA-1544 (ar)
+      { postDeliveryEdit, skipInPlaceResync, ...dl.restatement() }, // SA-1544 (ar); W-1763
       user?.sub ?? null,
       isStaffCreditEdit,
     );
@@ -3485,7 +3485,7 @@ export class OrdersService implements OnApplicationBootstrap {
     orderId: string,
     customerId: string,
     appliedCreditNotes: AppliedCreditNoteDto[] | undefined,
-    routing: { postDeliveryEdit: boolean; skipInPlaceResync: boolean; restatedInTx?: boolean },
+    routing: Parameters<typeof syncInvoicesAfterEdit>[2],
     actor: string | null = null, // SA-763r P-3: the editing user, for the revision audit rows
     staffEdit = false, // SA-760 Q-760-1: only a staff edit re-prices DRAFT partials
   ): ReturnType<typeof syncInvoicesAfterEdit> {
