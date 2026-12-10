@@ -45,7 +45,7 @@ function Harness({ editing }: { editing: boolean }) {
       <div ref={cardRef} data-testid="card" tabIndex={-1}>
         {editing ? (
           <>
-            <div data-line-id="l1">
+            <div data-line-id="l1" data-testid="body1">
               <input aria-label="qty 1" />
             </div>
             <div data-line-id="l6">
@@ -99,6 +99,15 @@ beforeEach(() => {
     },
   });
   mockMedia(false);
+  // jsdom has no scroll-margin-top: the card reports the 64 px its `scroll-mt-16` class gives it.
+  const realComputed = window.getComputedStyle.bind(window);
+  jest.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+    const cs = realComputed(el);
+    if (el.getAttribute("data-testid") !== "card") return cs;
+    return new Proxy(cs, {
+      get: (t, k) => (k === "scrollMarginTop" ? "64px" : (t as never)[k as never]),
+    });
+  });
 });
 
 afterEach(() => {
@@ -108,7 +117,7 @@ afterEach(() => {
 });
 
 const CENTERED = START + (ROW.top - BOX.top) - (BOX.height - ROW.height) / 2; // 1526, mid-screen
-const CARD_TOP_IN_VIEW = START + (CARD_TOP - BOX.top); // 736
+const CARD_TOP_IN_VIEW = START + (CARD_TOP - BOX.top) - 64; // 672: the card's scroll-mt-16 is honoured
 
 function saveAfterEditing(touch?: string) {
   const view = render(<Harness editing />);
@@ -176,6 +185,24 @@ describe("useScrollAfterSave (W-671)", () => {
   it("a save that touched no row brings the card top into view, as before", () => {
     saveAfterEditing();
     expect(layoutSeen).toBe(CARD_TOP_IN_VIEW);
+  });
+
+  it("a plain tap on another line's body after editing does not move the target (the edited row wins)", () => {
+    const view = render(<Harness editing />);
+    fireEvent.input(view.getByLabelText("qty 6"), { target: { value: "2" } });
+    fireEvent.click(view.getByTestId("body1")); // line 1's card body, not a control
+    act(() => api.markSaved());
+    view.rerender(<Harness editing={false} />);
+    expect(layoutSeen).toBe(CENTERED);
+    expect(scrollTop).toBe(1526);
+  });
+
+  it("takes the tabindex back off the row when focus leaves it", () => {
+    const view = saveAfterEditing("qty 6");
+    const row = view.getByTestId("row6");
+    expect(row.getAttribute("tabindex")).toBe("-1");
+    act(() => row.blur());
+    expect(row.hasAttribute("tabindex")).toBe(false);
   });
 
   it("moves focus to the edited row so it is not lost to the page body", () => {

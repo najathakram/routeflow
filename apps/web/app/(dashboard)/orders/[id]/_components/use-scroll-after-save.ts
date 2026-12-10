@@ -19,6 +19,7 @@ import * as React from "react";
  * (the dashboard's inner `<main>`), never `window`.
  */
 const WIDE = "(min-width: 1024px)";
+const CONTROL = "button, input, select, textarea, [role='button'], [contenteditable]";
 
 function matches(query: string): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia(query).matches;
@@ -44,7 +45,10 @@ function visibleRow(card: HTMLElement, lineId: string): HTMLElement | null {
 
 function focusQuietly(el: HTMLElement) {
   if (document.activeElement && document.activeElement !== document.body) return;
-  if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+  if (!el.hasAttribute("tabindex")) {
+    el.setAttribute("tabindex", "-1");
+    el.addEventListener("blur", () => el.removeAttribute("tabindex"), { once: true });
+  }
   el.focus({ preventScroll: true });
 }
 
@@ -59,8 +63,10 @@ export function useScrollAfterSave(isEditing: boolean) {
     if (!isEditing || !card) return;
     lastLine.current = null;
     const note = (e: Event) => {
+      // A tap on a row's plain body (to close the keyboard, say) is not an edit: only a control counts.
       const el = e.target as Element | null;
-      const id = el?.closest?.("[data-line-id]")?.getAttribute("data-line-id");
+      if (!el?.closest?.(CONTROL)) return;
+      const id = el.closest("[data-line-id]")?.getAttribute("data-line-id");
       if (id) lastLine.current = id;
     };
     const events = ["input", "change", "click"] as const;
@@ -80,7 +86,9 @@ export function useScrollAfterSave(isEditing: boolean) {
       const b = box.getBoundingClientRect();
       const t = target.getBoundingClientRect();
       // The card top goes to the container's top; a row lands mid-screen, which keeps it clear of the toast.
-      const gap = row ? Math.max(0, (b.height - t.height) / 2) : 0;
+      // The card top honours the card's own scroll-margin-top (scroll-mt-16), as scrollIntoView did.
+      const margin = parseFloat(getComputedStyle(card).scrollMarginTop) || 0;
+      const gap = row ? Math.max(0, (b.height - t.height) / 2) : margin;
       const delta = t.top - b.top - gap;
       box.scrollTop = Math.max(0, box.scrollTop + delta);
     } else {
