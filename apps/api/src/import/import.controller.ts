@@ -55,21 +55,22 @@ export class ImportController {
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor("file", { limits: uploadLimits(MB(50)) }))
   importInvoices(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: JwtPayload) {
-    if (!file) throw new BadRequestException("No file uploaded");
-    return this.importService.importInvoices(
-      file.buffer,
-      user.sub,
-      recorderOf(user, "IMPORT"),
-      user.impersonatedBy,
-    );
+    const { buffer, by } = this.paymentUpload(file, user);
+    return this.importService.importInvoices(buffer, user.sub, by, user.impersonatedBy);
   }
 
   @Post("payments")
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor("file", { limits: uploadLimits(MB(10)) }))
   importPayments(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: JwtPayload) {
+    const { buffer, by } = this.paymentUpload(file, user);
+    return this.importService.importPayments(buffer, user.sub, by);
+  }
+
+  /** The shared front of the two payment-writing imports: the file check, then the IMPORT recorder (K2a). */
+  private paymentUpload(file: Express.Multer.File | undefined, user: JwtPayload) {
     if (!file) throw new BadRequestException("No file uploaded");
-    return this.importService.importPayments(file.buffer, user.sub, recorderOf(user, "IMPORT"));
+    return { buffer: file.buffer, by: recorderOf(user, "IMPORT") };
   }
 
   @Post("expenses")
