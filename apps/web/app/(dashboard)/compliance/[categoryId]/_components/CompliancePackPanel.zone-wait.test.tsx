@@ -18,6 +18,7 @@ const mockSales = jest.fn();
 jest.mock("@/lib/tenant-timezone", () => ({
   useTenantTimeZoneQuery: () => ({ ...mockZone, retry: mockRetry }),
   useTenantTimeZone: () => mockZone.zone,
+  useTenantToday: () => mockDay,
   useOnTenantToday: (apply: (day: string) => void) => {
     React.useEffect(() => {
       if (mockDay) apply(mockDay);

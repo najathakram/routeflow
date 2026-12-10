@@ -17,6 +17,8 @@ import {
 import { Badge, Button, Card, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { fmt } from "@/lib/formatting";
+import { monthsOfTenantDay } from "@/lib/calendar-date";
+import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   useTrackedCategory,
   useTrackedSubcategories,
@@ -56,19 +58,22 @@ export default function RegulatedSectionPage() {
   }, [setTitle, category.data?.name]);
 
   // Year-to-date ledger (net sales + tax by month) for this section. `to` is
-  // left unbounded so today's sales (after 00:00 UTC) are included — the endpoint
-  // treats `to` as an inclusive date, which would otherwise clip the current day.
-  // Amounts arrive as numbers.
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const currentMonth = now.getUTCMonth() + 1; // 1-12
+  // left unbounded so today's sales are included — the endpoint treats `to` as an
+  // inclusive date, which would otherwise clip the current day. Amounts arrive as numbers.
+  // The month is the tenant's own (never the browser's or UTC's); the ledger waits for it.
+  const today = useTenantToday();
+  const monthKey = today ? monthsOfTenantDay(today).current : "";
+  const year = monthKey.slice(0, 4);
+  const currentMonth = monthKey ? Number(monthKey.slice(5)) : 0; // 1-12, 0 until known
   const from = `${year}-01-01`;
-  const ledger = useRegulatedLedger({ category: categoryId, from }, { enabled: packEnabled });
+  const ledger = useRegulatedLedger(
+    { category: categoryId, from },
+    { enabled: packEnabled && !!monthKey },
+  );
 
   // Read the query's own array reference (stable across renders) so the memo
   // below doesn't recompute every render on a fresh `?? []`.
   const ledgerRows = ledger.data?.rows;
-  const monthKey = `${year}-${String(currentMonth).padStart(2, "0")}`;
   const thisMonth = ledgerRows?.find((r) => r.periodBucket === monthKey);
 
   const chartData = React.useMemo(() => {
@@ -174,7 +179,7 @@ export default function RegulatedSectionPage() {
                 <Receipt className="h-4 w-4" /> Net Sales (this month)
               </div>
               <p className="mt-1 text-2xl font-bold text-navy">
-                {ledger.isLoading ? "…" : fmt(thisMonth?.netSales ?? 0)}
+                {!monthKey ? "—" : ledger.isLoading ? "…" : fmt(thisMonth?.netSales ?? 0)}
               </p>
             </Card>
             <Card>
@@ -182,7 +187,7 @@ export default function RegulatedSectionPage() {
                 <Receipt className="h-4 w-4" /> Tax (this month)
               </div>
               <p className="mt-1 text-2xl font-bold text-navy">
-                {ledger.isLoading ? "…" : fmt(thisMonth?.categoryTax ?? 0)}
+                {!monthKey ? "—" : ledger.isLoading ? "…" : fmt(thisMonth?.categoryTax ?? 0)}
               </p>
               <p className="mt-0.5 text-[11px] text-navy/50">
                 Snapshot pending the tax engine · net sales are live
@@ -214,7 +219,7 @@ export default function RegulatedSectionPage() {
 
       {packEnabled && (
         /* Monthly trend */
-        <Card title={`Monthly Net Sales vs Tax (${year})`}>
+        <Card title={`Monthly Net Sales vs Tax (${year || "—"})`}>
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={chartData} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
