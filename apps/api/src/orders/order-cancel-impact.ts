@@ -1,7 +1,11 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
-import { assertNotWrittenOff, writtenOffRefusal } from "../invoices/written-off-rule";
+import {
+  assertNotWrittenOff,
+  writtenOffLocked,
+  writtenOffRefusal,
+} from "../invoices/written-off-rule";
 import { formatMoney } from "../messaging/messaging.helpers";
 import { isBlockingPayment, roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
@@ -231,4 +235,30 @@ export function assertCancelImpactAllows(impact: Awaited<ReturnType<typeof cance
     throw new BadRequestException(cancelBlockedMessage(impact.blockingPayments));
   assertQuantitiesKnown(impact); // B692: legacy delivered row, no quantity recorded
   throw new BadRequestException(deliveredUnitsBlockedMessage(impact.deliveredUnits));
+}
+
+/**
+ * W-1797: a written-off invoice blanks `blockingPayments`, the list `deleteOrder` reads, so cash or a check on the order
+ * would be deleted with it. Refuse that before any write, with the cancel's door (coded 409). A written-off invoice with
+ * write-off events keeps its own later refusal (INVOICE_HAS_WRITE_OFF_HISTORY, SA-1050); one with no outside money still
+ * deletes.
+ */
+export async function assertDeleteKeepsOutsideMoney(
+  db: any,
+  orderId: string,
+  impact: Awaited<ReturnType<typeof cancelImpact>>,
+): Promise<void> {
+  if (!impact.writtenOff) return;
+  const [history, outside] = await Promise.all([
+    db.invoiceWriteOffEvent.count({ where: { invoice: { orderId } } }),
+    db.invoicePayment.count({
+      where: {
+        invoice: { orderId },
+        status: { not: "VOID" },
+        method: { notIn: ["CREDIT_NOTE", "ADVANCE"] },
+      },
+    }),
+  ]);
+  if (history === 0 && outside > 0)
+    throw writtenOffLocked("order-cancel", impact.writtenOff.invoiceNumber);
 }

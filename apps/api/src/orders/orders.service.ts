@@ -146,8 +146,11 @@ import { buyerEditClosed } from "./edit-window";
 import { linePositionAllocator, replaceSlotPlanner, settleReplaceSlots } from "./line-position";
 import { reorderOrderLines } from "./order-line-order";
 import type { ReorderLinesDto } from "./dto/reorder-lines.dto";
-import { assertCancelImpactAllows, cancelImpact } from "./order-cancel-impact";
-import { writtenOffLocked } from "../invoices/written-off-rule";
+import {
+  assertCancelImpactAllows,
+  assertDeleteKeepsOutsideMoney,
+  cancelImpact,
+} from "./order-cancel-impact";
 import { cancelOrderInTx, lockDeleteLines, type CancelOrderTxOptions } from "./order-cancel-tx";
 import { claimReopenInTx } from "./order-reopen-claim";
 import { judgeUnlessDraft, reopenTarget } from "./offline/reopen-target";
@@ -4449,32 +4452,12 @@ export class OrdersService implements OnApplicationBootstrap {
       );
     }
 
-    // Deleting used to hard-delete every InvoicePayment below, including applied
-    // credit notes — the credit stayed consumed with nothing left pointing at it,
-    // so the customer's money vanished with no audit trail. Give wallet money back
-    // first; external payments block the delete for the same reason they block a
-    // cancel (software can't un-take cash). Wallet-only invoices (credit notes,
-    // advances) still delete and hand the money back — that is #341's behaviour
-    // and it is preserved for the newly-deletable statuses too.
+    // Deleting used to hard-delete every InvoicePayment below, including applied credit notes: the credit stayed consumed
+    // with nothing pointing at it and the money vanished with no audit trail. Give wallet money back first; external
+    // payments block the delete as they block a cancel (software can't un-take cash). Wallet-only invoices (credit notes,
+    // advances) still delete and hand the money back (#341), also for the newly-deletable statuses.
     const impact = await this.cancelImpact(id);
-    // W-1797: a written-off invoice blanks the payment list the guard below reads, so cash or a check on this order would
-    // be deleted with it. Refuse that here, before any write (the cancel's door). A written-off invoice with write-off
-    // events keeps its own refusal later (INVOICE_HAS_WRITE_OFF_HISTORY, SA-1050); one with no outside money still deletes.
-    if (impact.writtenOff) {
-      const db = this.prisma.forTenant();
-      const [history, outside] = await Promise.all([
-        db.invoiceWriteOffEvent.count({ where: { invoice: { orderId: id } } }),
-        db.invoicePayment.count({
-          where: {
-            invoice: { orderId: id },
-            status: { not: "VOID" },
-            method: { notIn: ["CREDIT_NOTE", "ADVANCE"] },
-          },
-        }),
-      ]);
-      if (history === 0 && outside > 0)
-        throw writtenOffLocked("order-cancel", impact.writtenOff.invoiceNumber);
-    }
+    await assertDeleteKeepsOutsideMoney(this.prisma.forTenant(), id, impact); // W-1797: before any write
     if (impact.blockingPayments.length > 0) {
       const detail = impact.blockingPayments
         .map((b) => `${formatMoney(b.amount)} on ${b.invoiceNumber || "an invoice"}`)
