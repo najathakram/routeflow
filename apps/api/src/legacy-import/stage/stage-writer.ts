@@ -5,6 +5,11 @@ import { advisoryXactLock } from "../../common/db-locks";
 import { DEFER_TO_HELD_DOCUMENT_CODES } from "./skip-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
+import {
+  afterStartDateMessage,
+  DUPLICATE_DOCUMENT_MESSAGE,
+  LINKED_IN_OTHER_IMPORT_MESSAGE,
+} from "../parse/staff-wording";
 import { describeChange, documentLinesTotal } from "./document-hash";
 import { normalizeCustomerName } from "../bind/customer-score";
 import { docNumberProbe, normaliseDocNumber } from "../adapters/sign-class";
@@ -163,7 +168,7 @@ export class StageWriter {
             d,
             "ERROR",
             STAGE_ISSUE_CODES.AFTER_CUTOVER,
-            `The document is dated ${d.issueDate}, after the cutover date ${input.cutoverDate}, so it was not stored.`,
+            afterStartDateMessage(input.cutoverDate),
           ),
         );
       } else if (Math.abs(documentLinesTotal(d)) >= MONEY_TOTAL_LIMIT) {
@@ -422,7 +427,7 @@ export class StageWriter {
               d,
               "WARNING",
               STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT,
-              "The same document is already staged, so it was not stored again.",
+              DUPLICATE_DOCUMENT_MESSAGE,
             ),
           );
         } else {
@@ -461,7 +466,7 @@ export class StageWriter {
             d,
             "WARNING",
             STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT,
-            "The same document is already staged, so it was not stored again.",
+            DUPLICATE_DOCUMENT_MESSAGE,
           ),
         );
       } else if (staged.batchId === at.batchId) {
@@ -586,7 +591,7 @@ export class StageWriter {
             d,
             "WARNING",
             STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT,
-            "This transaction id is already staged, so it was not stored again.",
+            DUPLICATE_DOCUMENT_MESSAGE,
           ),
         );
       } else {
@@ -607,7 +612,7 @@ export class StageWriter {
           d,
           "WARNING",
           STAGE_ISSUE_CODES.LINKED_MATCH_IN_OTHER_BATCH,
-          "This file's transaction ids belong to a document in another import; upload both files in one import to link them.",
+          LINKED_IN_OTHER_IMPORT_MESSAGE,
         ),
       );
       return "done";

@@ -1,0 +1,23 @@
+/**
+ * W-1437 staff wording: the sentences a person reads that more than one file of the import says. One source each, so a
+ * sentence never drifts between the history import and the opening balances. Text only: no code, status or control flow
+ * lives here. Each line says what is wrong and what to do next.
+ */
+
+/** A file with no content, or no header row: it holds nothing to read. */
+export const EMPTY_FILE_MESSAGE = "This file is empty. Export the report again and upload it.";
+
+/** A row (history) or an open item with no document number. */
+export const BLANK_DOCUMENT_NUMBER_MESSAGE =
+  "No invoice number. Add one in QuickBooks and export again.";
+
+/** A document the business already holds, so it was not stored again. */
+export const DUPLICATE_DOCUMENT_MESSAGE = "Already imported. Skipped.";
+
+/** A linked file whose document sits in another import. */
+export const LINKED_IN_OTHER_IMPORT_MESSAGE =
+  "Its payment is in another import. Upload both files together.";
+
+/** A document dated after the business's start (cutover) day, `startDay` as written (YYYY-MM-DD). */
+export const afterStartDateMessage = (startDay: string): string =>
+  `Dated after your start date (${startDay}). Skipped: enter it in RouteFlow.`;

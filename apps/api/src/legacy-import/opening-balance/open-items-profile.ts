@@ -4,6 +4,11 @@ import { normalizeCustomerName } from "../bind/customer-score";
 import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
 import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
+import {
+  afterStartDateMessage,
+  BLANK_DOCUMENT_NUMBER_MESSAGE,
+  EMPTY_FILE_MESSAGE,
+} from "../parse/staff-wording";
 import { dateOrderQuestion, parseDate, type DateOrder } from "../parse/parse-date";
 import { parseMoney } from "../parse/parse-money";
 import { signedCents } from "./open-items-reconcile";
@@ -244,7 +249,7 @@ export async function readOpenItems(
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.BLANK_DOCUMENT_NUMBER,
-          "The row names no document number.",
+          BLANK_DOCUMENT_NUMBER_MESSAGE,
           at,
         );
         continue;
@@ -300,7 +305,7 @@ export async function readOpenItems(
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.AFTER_CUTOVER,
-          `Document ${number} is dated ${docDate}, after the cutover day ${opts.cutoverDate}, so it was not staged.`,
+          afterStartDateMessage(opts.cutoverDate),
           at,
           number,
         );
@@ -339,7 +344,7 @@ export async function readOpenItems(
       });
     }
   }
-  if (!col) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
+  if (!col) throw new LegacyParseError("EMPTY_FILE", EMPTY_FILE_MESSAGE);
   const question = dateOrderQuestion(OPEN_ITEMS_DATE_ORDER, dateCells, opts.dateOrder);
   if (question) throw new LegacyParseError(question.code, question.message);
 

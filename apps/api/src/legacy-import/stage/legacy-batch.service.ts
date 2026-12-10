@@ -22,6 +22,7 @@ import {
 import { hashJobToken, newJobToken } from "./stage-job";
 import { StageJobService } from "./stage-job.service";
 import { summarizeBatchFiles } from "./stage-summary";
+import { EMPTY_FILE_MESSAGE } from "../parse/staff-wording";
 import { STAGE_ISSUE_CODES, type FileSummary } from "./stage-types";
 import { dateOnly } from "./stage-rows";
 import type { DateOrder } from "../parse/parse-date";
@@ -41,6 +42,10 @@ const notFound = () =>
     code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_NOT_FOUND,
     message: "Import not found.",
   });
+
+/** W-1437 staff wording: one source per sentence this service says twice. Text only; the codes are unchanged. */
+const ADD_AFTER_START_MESSAGE = "This import has started. To add files, start a new import.";
+const NOT_STAGED_MESSAGE = "This import isn't ready to confirm yet.";
 
 const wrongState = (message: string) =>
   new ConflictException({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE, message });
@@ -91,7 +96,7 @@ export async function assertNoLiveHolder(
   if (held) {
     throw new ConflictException({
       code: API_ERROR_CODES.LEGACY_IMPORT_DUPLICATE_FILE,
-      message: "This file is already in a current import. Remove that import first.",
+      message: "You've already uploaded this file. Open that import instead.",
       batchId: held.batchId,
     });
   }
@@ -207,12 +212,12 @@ export class LegacyBatchService {
     const tenantId = this.requireTenant();
     const batch = await this.batchOrThrow(batchId);
     if (batch.status !== "UPLOADED") {
-      throw wrongState("Files can only be added before the import is started.");
+      throw wrongState(ADD_AFTER_START_MESSAGE);
     }
     if (!file.size) {
       throw new BadRequestException({
         code: API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
-        message: "The file is empty.",
+        message: EMPTY_FILE_MESSAGE,
       });
     }
     const sha = await hashFileOnDisk(file.path);
@@ -228,14 +233,14 @@ export class LegacyBatchService {
         data: { updatedAt: new Date() },
       });
       if (held0.count !== 1) {
-        throw wrongState("Files can only be added before the import is started.");
+        throw wrongState(ADD_AFTER_START_MESSAGE);
       }
       await assertNoLiveHolder(tx, sha);
       const count = await tx.legacyImportFile.count({ where: { batchId } });
       if (count >= MAX_FILES_PER_BATCH) {
         throw new BadRequestException({
           code: API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
-          message: `An import holds at most ${MAX_FILES_PER_BATCH} files.`,
+          message: `An import can hold up to ${MAX_FILES_PER_BATCH} files. Start a new import for the rest.`,
         });
       }
       await tx.legacyImportFile.create({
@@ -400,20 +405,19 @@ export class LegacyBatchService {
    */
   async confirm(batchId: string): Promise<BatchView> {
     const batch = await this.batchOrThrow(batchId);
-    if (batch.status !== "STAGED") throw wrongState("Only a staged import can be confirmed.");
+    if (batch.status !== "STAGED") throw wrongState(NOT_STAGED_MESSAGE);
     const t = this.prisma.forTenant();
     if ((await t.legacyImportFile.count({ where: { batchId, kind: "OPEN_ITEMS" } })) > 0) {
       throw new ConflictException({
         code: API_ERROR_CODES.LEGACY_IMPORT_OPENING_BATCH,
-        message:
-          "This import holds opening balances. They are posted from opening items, not confirmed here.",
+        message: "Opening balances are posted from the Balances step, not here.",
       });
     }
     const stored = await t.legacySalesDocument.count({ where: contributedBy(batchId) });
     if (stored === 0) {
       throw new ConflictException({
         code: API_ERROR_CODES.LEGACY_IMPORT_NOTHING_STAGED,
-        message: "Nothing was staged, so there is nothing to confirm.",
+        message: "Nothing in this import can be brought in. Check the held items.",
       });
     }
     // C5: a duplicate this batch skipped is stored in the OTHER batch, not here, so it counts once and the confirm
@@ -425,7 +429,7 @@ export class LegacyBatchService {
         data: { status: "CONFIRMED", confirmedAt: new Date(), jobTokenHash: null },
       }),
     );
-    if (claimed.count !== 1) throw wrongState("Only a staged import can be confirmed.");
+    if (claimed.count !== 1) throw wrongState(NOT_STAGED_MESSAGE);
     return this.view(batchId);
   }
 
@@ -461,7 +465,7 @@ export class LegacyBatchService {
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_COMMITTED_REF,
           message:
-            "Some documents of this import were already imported and confirmed earlier, so this import cannot be confirmed.",
+            "Some of these invoices were imported before, so this import can't be confirmed. Remove them from the file and upload it again.",
         });
       }
       after = docs[docs.length - 1]!.id;
@@ -485,7 +489,7 @@ export class LegacyBatchService {
       // the poster's own lock (L-301): a post and a removal of the same business never interleave.
       await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
       if (!(await nothingPosted(tx, tenantId, batchId))) {
-        throw wrongState("Part of this import is already posted, so it cannot be removed.");
+        throw wrongState("Some of this import is already in your books, so it can't be removed.");
       }
       const keptFor = await documentKeptForOthers(tx, tenantId, batchId);
       if (keptFor) {
