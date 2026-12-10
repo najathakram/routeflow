@@ -34,6 +34,7 @@ import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-at
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
+import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { priceAdjustmentFailure } from "../price-adjustment-failure";
@@ -970,11 +971,20 @@ export function useRecordPaymentStandalone() {
 
 export function useVoidPayment() {
   const qc = useQueryClient();
-  return useMutation<{ success: boolean }, Error, { invoiceId: string; paymentId: string }>({
-    mutationFn: ({ invoiceId, paymentId }) =>
-      apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}/void`).then((r) => r.data),
-    // Row 348: both void surfaces toast a closed-day refusal themselves; the global toast stays quiet for it.
-    meta: { localErrorToast: isDayClosedRefusal },
+  return useMutation<
+    { success: boolean },
+    Error,
+    { invoiceId: string; paymentId: string; ackWriteOffGrow?: boolean }
+  >({
+    mutationFn: ({ invoiceId, paymentId, ackWriteOffGrow }) => {
+      const url = `/invoices/${invoiceId}/payments/${paymentId}/void`;
+      // W-1797: the body is sent only with the staff confirm that the amount joins a written-off invoice's write-off.
+      return (
+        ackWriteOffGrow ? apiClient.patch(url, { ackWriteOffGrow: true }) : apiClient.patch(url)
+      ).then((r) => r.data);
+    },
+    // Row 348 and W-1797: both void surfaces toast a closed-day or written-off refusal themselves; the global toast stays quiet for it.
+    meta: { localErrorToast: (e: unknown) => isDayClosedRefusal(e) || isWrittenOffLocked(e) },
     onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
@@ -995,7 +1005,7 @@ export function useSetCheckStatus() {
       apiClient
         .patch(`/invoices/${invoiceId}/payments/${paymentId}/check-status`, data)
         .then((r) => r.data),
-    meta: { localErrorToast: isDayClosedRefusal },
+    meta: { localErrorToast: (e: unknown) => isDayClosedRefusal(e) || isWrittenOffLocked(e) },
     onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });

@@ -6,7 +6,7 @@
  *
  * Staff press "Send" on the invoice page, so the DRAFT sentence says "Send".
  */
-import { API_ERROR_CODES } from "./api/error-codes";
+import { API_ERROR_CODES, type WrittenOffDoor } from "./api/error-codes";
 import type { InvoiceStatus } from "./api/enums";
 
 /** INVOICE_NOT_PAYABLE: one sentence per body `reason` (DRAFT, VOID, WRITTEN_OFF). */
@@ -32,11 +32,71 @@ export const DRAFT_PAYMENT_HAS_EXCESS_COPY =
 export const ADVANCE_NOT_AVAILABLE_COPY =
   "This advance comes from a payment that isn't confirmed yet, so it can't be applied. Once that payment is confirmed, you can apply it.";
 
+/**
+ * W-1797: INVOICE_WRITTEN_OFF_LOCKED. One sentence per door (owner box 2, approved as written; word for word the server's
+ * WRITTEN_OFF_DOOR_COPY in apps/api/src/invoices/written-off-rule.ts). Staff see these by code and door, never the body's
+ * `message`.
+ */
+export const WRITTEN_OFF_DOOR_SENTENCE: Record<WrittenOffDoor, (invoiceNumber: string) => string> =
+  {
+    "invoice-void": (n) => `Invoice ${n} was written off, so it can't be voided.`,
+    "payment-void": (n) =>
+      `This payment is on invoice ${n}, which was written off, so it can't be voided. The payment stays as recorded.`,
+    "payment-delete": (n) =>
+      `This payment is on invoice ${n}, which was written off, so it can't be removed. The payment stays as recorded.`,
+    "payment-edit": (n) => `Invoice ${n} was written off, so its payments can't be changed.`,
+    bounce: (n) =>
+      `Invoice ${n} was written off, so this check can't be marked bounced here. It stays recorded as received.`,
+    "bounce-fee": (n) => `Invoice ${n} was written off, so a bank fee can't be added to it.`,
+    "remove-credit": (n) =>
+      `Invoice ${n} was written off, so its credit stays on it and can't be removed.`,
+    "credit-note-void": (n) =>
+      `This credit paid invoice ${n}, which was written off, so the credit note can't be voided.`,
+    "order-cancel": (n) =>
+      `Invoice ${n} was written off, so this order can't be cancelled. Add anything missed on a new order.`,
+    "reopen-stop": (n) =>
+      `Invoice ${n} for this stop was written off, so the stop can't be reopened. Add anything missed on a new order.`,
+    "counter-void": (n) =>
+      `Sale ${n} was written off, so it can't be voided. Ring up anything new as a new sale.`,
+    "return-cancel": (n) =>
+      `This return's credit paid invoice ${n}, which was written off, so the return can't be cancelled.`,
+    unvoid: (n) => `Invoice ${n} was written off before it was voided, so it can't be restored.`,
+    "order-edit": (n) =>
+      `Invoice ${n} was written off, so this order is closed. Add anything missed on a new order.`,
+  };
+
+/** INVOICE_WRITTEN_OFF_LOCKED with no known door or no invoice number: no claim about which action was refused. */
+export const WRITTEN_OFF_LOCKED_DEFAULT_COPY =
+  "This invoice was written off, so it can't be changed.";
+
+/** The confirm line before a staff click that grows the write-off (owner box 1, answer a): the amount joins it. */
+export function writtenOffGrowConfirmCopy(invoiceNumber: string, amount: number): string {
+  const shown = (Math.round(amount * 100) / 100).toFixed(2);
+  return `Invoice ${invoiceNumber} is written off, so the ${shown} goes onto its write-off. The customer will not owe it again.`;
+}
+
+/** The sentence for a door and an invoice number, or the generic one when either is missing or unknown. */
+export function writtenOffDoorCopy(door: unknown, invoiceNumber: unknown): string {
+  return typeof door === "string" &&
+    Object.prototype.hasOwnProperty.call(WRITTEN_OFF_DOOR_SENTENCE, door) &&
+    typeof invoiceNumber === "string" &&
+    invoiceNumber.length > 0
+    ? WRITTEN_OFF_DOOR_SENTENCE[door as WrittenOffDoor](invoiceNumber)
+    : WRITTEN_OFF_LOCKED_DEFAULT_COPY;
+}
+
 /** The fixed sentence for a payment refusal in `err`'s response body (`code`, and `reason` for INVOICE_NOT_PAYABLE), or null. */
 export function paymentRefusalCopy(err: unknown): string | null {
   const data = (err as { response?: { data?: unknown } } | null | undefined)?.response?.data;
   if (!data || typeof data !== "object") return null;
-  const { code, reason } = data as { code?: unknown; reason?: unknown };
+  const { code, reason, door, invoiceNumber } = data as {
+    code?: unknown;
+    reason?: unknown;
+    door?: unknown;
+    invoiceNumber?: unknown;
+  };
+  if (code === API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED)
+    return writtenOffDoorCopy(door, invoiceNumber);
   if (code === API_ERROR_CODES.INVOICE_NOT_PAYABLE) {
     return typeof reason === "string" &&
       Object.prototype.hasOwnProperty.call(INVOICE_NOT_PAYABLE_COPY, reason)

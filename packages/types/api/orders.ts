@@ -27,6 +27,8 @@ export interface CancelImpact {
   deliveredUnits: number;
   /** B692: delivered / partly delivered with no quantity recorded (legacy rows) — refuses the cancel (409 ORDER_DELIVERY_QUANTITIES_MISSING). */
   deliveryQuantitiesMissing?: boolean;
+  /** W-1797: the order has a WRITTEN_OFF invoice (first by id), so the cancel is refused. Absent on an older server. */
+  writtenOff?: { invoiceNumber: string; message: string };
   canCancel: boolean;
 }
 

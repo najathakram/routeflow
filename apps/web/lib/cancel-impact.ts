@@ -1,3 +1,5 @@
+import { writtenOffDoorCopy } from "@routeflow/types/payment-refusal-copy";
+
 /**
  * Turns the server's cancel-impact preview into the sentences an operator reads
  * before they commit. Pure so both the phrasing and the plurals are testable —
@@ -20,6 +22,11 @@ export interface CancelImpactLike {
   deliveredUnits?: number;
   /** B692: delivered / partly delivered with no quantity recorded (legacy rows): the server refuses the cancel. */
   deliveryQuantitiesMissing?: boolean;
+  /**
+   * W-1797: the order has a WRITTEN_OFF invoice, so the cancel is refused (and no refund loop is offered). OPTIONAL: an old
+   * server omits it and the honest fallback below shows. The sentence is built from the number, never from `message`.
+   */
+  writtenOff?: { invoiceNumber: string; message?: string };
 }
 
 const money = (n: number) => `$${Number(n).toFixed(2)}`;
@@ -47,6 +54,14 @@ export function describeCancelImpact(impact: CancelImpactLike | undefined): Canc
   }
 
   if (!impact.canCancel) {
+    if (impact.writtenOff) {
+      return {
+        title: "Can't cancel",
+        lines: [],
+        blockedReason: writtenOffDoorCopy("order-cancel", impact.writtenOff.invoiceNumber),
+        confirmLabel: null,
+      };
+    }
     if (impact.blockingPayments.length > 0) {
       const detail = impact.blockingPayments
         .map((b) => `${money(b.amount)} on ${b.invoiceNumber || "an invoice"}`)

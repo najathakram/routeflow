@@ -13,6 +13,8 @@ import {
 } from "@/lib/api/invoices";
 import { Badge, Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { writtenOffLockedCopy } from "@/lib/written-off-locked";
+import { writtenOffGrowConfirmCopy } from "@routeflow/types/payment-refusal-copy";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import { paidInAdvance } from "@/lib/invoice-pending-mirror";
@@ -169,20 +171,30 @@ export default function PaymentDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payment?.id, payment?.imageKey]);
 
+  // A credit or advance row is an internal move: a written-off invoice refuses it under every answer, so it has no Void card there.
+  const isInternalMove = payment?.method === "CREDIT_NOTE" || payment?.method === "ADVANCE";
+
   const handleVoid = async () => {
     if (!payment) return;
-    if (
-      !confirm("Void this payment? This reverses its effect on the invoice and cannot be undone.")
-    )
-      return;
+    // W-1797 (owner box 1): voiding cash or a check on a written-off invoice adds the amount to its write-off, so the
+    // confirm says so and the void is re-sent with the acknowledgement.
+    const growsWriteOff = invoice?.status === "WRITTEN_OFF" && !isInternalMove;
+    const question = growsWriteOff
+      ? writtenOffGrowConfirmCopy(payment.invoice.invoiceNumber, Number(payment.amount))
+      : "Void this payment? This reverses its effect on the invoice and cannot be undone.";
+    if (!confirm(question)) return;
     try {
-      await voidPayment.mutateAsync({ invoiceId: payment.invoice.id, paymentId: payment.id });
+      await voidPayment.mutateAsync({
+        invoiceId: payment.invoice.id,
+        paymentId: payment.id,
+        ...(growsWriteOff ? { ackWriteOffGrow: true } : {}),
+      });
       toast({ title: "Payment voided", variant: "success" });
     } catch (err: unknown) {
       // The global toast is quiet for a closed-day refusal (the hook's meta): this one says why, once.
       toast({
         title: "Failed to void payment",
-        description: dayClosedCopy(err) ?? undefined,
+        description: dayClosedCopy(err) ?? writtenOffLockedCopy(err) ?? undefined,
         variant: "error",
       });
     }
@@ -468,7 +480,7 @@ export default function PaymentDetailPage() {
           {/* W-1504 PR1: this payment's History (edit, void, bounce). A 403 (no FINANCE group) renders nothing. */}
           <AuditHistoryPanel entityType="payment" entityId={payment.id} />
 
-          {status !== "VOID" && (
+          {status !== "VOID" && !(invoice?.status === "WRITTEN_OFF" && isInternalMove) && (
             <Card className="border border-danger-bg">
               <h3 className="mb-2 text-base font-semibold text-danger">Void</h3>
               <p className="text-[12.5px] leading-relaxed text-navy/70">
