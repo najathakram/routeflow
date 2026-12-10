@@ -31,6 +31,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-1850: writes only InvoiceItem.msrp (a display snapshot for the new customer) - no qty, price or composition column",
   },
+  "invoices/invoice-customer-move.ts::writeMove": {
+    kind: "exempt",
+    reason:
+      "W-1909: a VOID move clears only the four restrictionOverride* stamp columns (CLEARED_OVERRIDE_STAMP) so unvoid judges the new customer live - no qty, price or composition column",
+  },
   "orders/backorder-marker-writes.ts::writeValues": {
     kind: "exempt",
     reason:

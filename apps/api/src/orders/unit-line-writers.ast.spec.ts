@@ -120,6 +120,11 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "InvoiceItem.msrp only (a display snapshot, never billed); never a factor, quantity, price or tax",
   },
+  // W-1909: a VOID move clears the old customer's restriction-override stamp before unvoid judges the new customer.
+  "invoices/invoice-customer-move.ts::InvoiceCustomerMove.writeMove": {
+    kind: "FIELD_ONLY",
+    why: "the four restrictionOverride* stamp columns only (CLEARED_OVERRIDE_STAMP, VOID invoices); never a factor, quantity, price or tax",
+  },
   // B297 row 355: re-allocates a split product's BUY_N_GET_M free units across its lines after an edit.
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": {
     kind: "FIELD_ONLY",
