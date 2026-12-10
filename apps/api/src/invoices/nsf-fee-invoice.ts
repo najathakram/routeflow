@@ -70,6 +70,15 @@ export function nsfFeeLineData(
   };
 }
 
+/** The payment facts the plan judges: the check's own state, and the tender shape `counterPay.assertOpen` reads. */
+const PLAN_PAYMENT_SELECT = {
+  method: true,
+  status: true,
+  checkStatus: true,
+  paymentGroupId: true,
+  paidAt: true,
+} as const;
+
 /** What the unlocked plan reserved and read before the bounce's transaction opens (R3). A retry reuses it. */
 export interface NsfFeeInvoicePlan {
   /** The fee invoice's id, minted here so the bounce's compare-and-swap writes the payment's link in its own data (no second update). */
@@ -127,13 +136,7 @@ export async function planNsfFeeInvoice(
   if (!inv || !feeBillsSeparately(inv.status)) return null;
   const pay = await db.invoicePayment.findFirst({
     where: { id: args.paymentId, invoiceId: args.invoiceId },
-    select: {
-      method: true,
-      status: true,
-      checkStatus: true,
-      paymentGroupId: true,
-      paidAt: true,
-    },
+    select: PLAN_PAYMENT_SELECT,
   });
   if (!pay || pay.method !== "CHECK" || pay.status === "VOID") return null;
   const customer = await db.customer.findFirst({
