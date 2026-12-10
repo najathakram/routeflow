@@ -7,6 +7,7 @@
  * Real-Postgres atomicity/void-serialization proof: import-payments-tx.db.spec.ts (F2 lane).
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { ImportService } from "./import.service";
@@ -133,7 +134,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
     const csv =
       "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
       "INV-8801,Acme Corp,2026-09-15,100.00,0,Paid\n";
-    await service.importInvoices(Buffer.from(csv), "user-1");
+    await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
     expectPaymentsWithTheirInvoice();
   });
 
@@ -151,7 +152,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
     const csv =
       "Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
       "zoho-77,Acme Corp,2026-09-15,100.00,0,Paid\n";
-    await service.importInvoices(Buffer.from(csv), "user-1");
+    await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
     expectPaymentsWithTheirInvoice();
   });
 
@@ -171,7 +172,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
     prisma.invoicePayment.findMany.mockResolvedValue([]);
     prisma.invoice.findMany.mockResolvedValue([]); // the end-of-run sweep is not under test here
     const csv = "Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-3001,40,Cash,2026-01-01\n";
-    const result = await service.importPayments(Buffer.from(csv), "user-1");
+    const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
     expect(result.imported).toBe(1);
     expectPaymentsWithTheirInvoice();
   });
@@ -192,7 +193,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
       throw new Error("insert failed");
     });
     const csv = "Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-3001,40,Cash,2026-01-01\n";
-    const result = await service.importPayments(Buffer.from(csv), "user-1");
+    const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
     expect(result.errors.join(" ")).toMatch(/Payment for INV-3001/); // pushRowError sanitizes the cause
     // SA-424 N3: the failed insert was attempted INSIDE the per-row tx (pre-fix it ran on the pool,
     // tx null) and nothing was written to the invoice in that tx — so the rollback takes all of it.
@@ -215,7 +216,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
     prisma.invoicePayment.findMany.mockResolvedValue([]);
     prisma.invoice.findMany.mockResolvedValue([]);
     const csv = "Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-3001,40,Cash,2026-01-01\n";
-    const result = await service.importPayments(Buffer.from(csv), "user-1");
+    const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
     expect(result.imported).toBe(0);
     expect(result.skipped).toBe(1);
     expect(result.errors).toEqual(["Payment for INV-3001: invoice is voided"]);
@@ -239,7 +240,7 @@ describe("#2262 import writes payments + the Invoice row in one transaction (SA-
       Promise.all(ops),
     );
     const csv = "Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-X,40,Cash,2026-01-01\n";
-    await service.importPayments(Buffer.from(csv), "user-1");
+    await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
     expect(prisma.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "inv-9", status: InvoiceStatus.SENT } }),
     );

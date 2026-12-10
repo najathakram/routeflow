@@ -16,6 +16,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { ConflictException, Logger } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { InvoicesService } from "./invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
@@ -62,7 +63,7 @@ describe("W-1471 A2: the standalone writer refuses an allocation made against a 
   ) =>
     service.recordStandalonePayment(
       { customerId: "cust-1", totalAmount, method: "CASH", allocations } as any,
-      { source: "STAFF_ALLOCATION", allocationCheck, actor: "op-1" },
+      { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck, actor: "op-1" },
     );
   const created = () => (prisma as any).invoicePayment.create.mock.calls.length;
   const advances = () => (prisma as any).advancePayment.create.mock.calls.length;

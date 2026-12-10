@@ -56,6 +56,7 @@ jest.mock("../invoices/invoice-pdf.service", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 
 import { CreditNotesService } from "./credit-notes.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -155,7 +156,11 @@ describe("CreditNotesService — settleOrderCreditsInTx positive controls (F09 p
       ],
     });
 
-    const result = await service.settleOrderCreditsInTx(prisma as any, "order-paid-shrink");
+    const result = await service.settleOrderCreditsInTx(
+      prisma as any,
+      "order-paid-shrink",
+      TEST_RECORDER,
+    );
 
     expect(result.unapplied).toBe(40);
     expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
@@ -218,7 +223,7 @@ describe("CreditNotesService — settleOrderCreditsInTx positive controls (F09 p
     // W-1797 (P-c): the shrink pass still RUNS on the forgiven invoice, but its restore is refused with the coded 409 (a
     // written-off invoice keeps what it holds); nothing is written and the transaction rolls back.
     const err: any = await service
-      .settleOrderCreditsInTx(prisma as any, "order-wo-shrink")
+      .settleOrderCreditsInTx(prisma as any, "order-wo-shrink", TEST_RECORDER)
       .catch((e: unknown) => e);
     expect(err.getStatus()).toBe(409);
     expect(err.getResponse()).toMatchObject({
@@ -275,7 +280,11 @@ describe("CreditNotesService — settleOrderCreditsInTx positive controls (F09 p
       payments: [],
     });
 
-    const result = await service.settleOrderCreditsInTx(prisma as any, "order-sent-pc");
+    const result = await service.settleOrderCreditsInTx(
+      prisma as any,
+      "order-sent-pc",
+      TEST_RECORDER,
+    );
 
     expect(result.applied).toBe(40);
     expect(prisma.invoicePayment.create).toHaveBeenCalledWith(

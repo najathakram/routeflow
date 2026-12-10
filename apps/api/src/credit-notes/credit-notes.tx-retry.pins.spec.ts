@@ -8,6 +8,7 @@
  * - behaviour: a P2034 on attempt 1 re-runs the transaction, and an HttpException never does.
  */
 import { readFileSync } from "fs";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { join } from "path";
 import { Test } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
@@ -36,7 +37,7 @@ function methodSource(name: string, source = SOURCE): string {
 
 type Site = [string, (s: CreditNotesService) => Promise<unknown>];
 const SITES: Site[] = [
-  ["applyToInvoice", (s) => s.applyToInvoice("cn-1", "inv-1")],
+  ["applyToInvoice", (s) => s.applyToInvoice("cn-1", "inv-1", TEST_RECORDER)],
   ["voidWithReversal", (s) => s.voidWithReversal("cn-1", null)],
   ["unapplyFromInvoice", (s) => s.unapplyFromInvoice("cn-1", "inv-1")],
 ];

@@ -23,6 +23,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoiceItemSystemKind } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
@@ -234,7 +235,9 @@ describeDb(
         },
       });
       await tenantCtx.run(tenantId, () =>
-        invoices.recordPayment(invoice.id, { amount: 20, method: "CHECK" } as any),
+        invoices.recordPayment(invoice.id, { amount: 20, method: "CHECK" } as any, {
+          by: TEST_RECORDER,
+        }),
       );
       const check = await prisma.invoicePayment.findFirstOrThrow({
         where: { invoiceId: invoice.id, method: "CHECK" },

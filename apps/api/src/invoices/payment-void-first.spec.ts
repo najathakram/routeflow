@@ -30,6 +30,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { NotFoundException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test, TestingModule } from "@nestjs/testing";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -183,6 +184,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       payments: [],
     } as any);
     await service.recordStandalonePayment(standalone(), {
+      by: TEST_RECORDER,
       source: "STAFF_ALLOCATION",
       allocationCheck: "SEEN_MATCHES",
     }); // no seenBalance: the row is unchecked, as before
@@ -205,6 +207,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       // totals check and pass for the wrong reason.
       await expect(
         service.recordStandalonePayment(standalone(), {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
         }),
@@ -265,6 +268,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
         "CASH",
         null,
         null,
+        TEST_RECORDER,
       );
       const b = booked();
       expect(b.invoices).not.toContain("inv-a");
@@ -285,6 +289,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
         "CASH",
         null,
         null,
+        TEST_RECORDER,
       );
       const b = booked();
       expect(b.invoices).toEqual(["inv-a", "inv-b"]);
@@ -308,6 +313,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
         payments: [],
       } as any);
       await service.recordStandalonePayment(standalone(), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       });
@@ -331,6 +337,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
         payments: [],
       } as any);
       const result = await service.recordStandalonePayment(standalone(), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       });
@@ -348,7 +355,9 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
         payments: [],
       } as any);
       await expect(
-        service.recordPayment("inv-1", { amount: 20, method: "CASH" } as any),
+        service.recordPayment("inv-1", { amount: 20, method: "CASH" } as any, {
+          by: TEST_RECORDER,
+        }),
       ).rejects.toThrow(/written-off/);
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     });
@@ -362,7 +371,9 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
         payments: [],
       } as any);
       await expect(
-        service.recordPayment("inv-1", { amount: 20, method: "CASH" } as any),
+        service.recordPayment("inv-1", { amount: 20, method: "CASH" } as any, {
+          by: TEST_RECORDER,
+        }),
       ).rejects.toThrow("Cannot record payment on voided invoice");
     });
 

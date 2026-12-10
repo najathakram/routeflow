@@ -1,4 +1,5 @@
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import {
@@ -1486,7 +1487,7 @@ describe("CustomersService", () => {
     // B808: the apply path checks the advance's customer against the invoice's and the route's.
     const apOf = (balance: number) => ({ id: "ap-1", balance, customerId: "cust-1" });
     const applyAdv = (invoiceId: string) =>
-      service.applyAdvancePaymentToInvoice("ap-1", { invoiceId }, "cust-1");
+      service.applyAdvancePaymentToInvoice("ap-1", { invoiceId }, "cust-1", TEST_RECORDER);
     // W-1556: the apply debits through one conditional write; here it matches (not reversed, enough balance).
     beforeEach(() => prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 }));
 
@@ -1669,8 +1670,18 @@ describe("CustomersService", () => {
       // landed, sees balance=0, and correctly REJECTS ("no remaining balance") instead of
       // silently overdrawing the wallet.
       const results = await Promise.allSettled([
-        service.applyAdvancePaymentToInvoice("ap-1", { invoiceId: "inv-a" }, customerId),
-        service.applyAdvancePaymentToInvoice("ap-1", { invoiceId: "inv-b" }, customerId),
+        service.applyAdvancePaymentToInvoice(
+          "ap-1",
+          { invoiceId: "inv-a" },
+          customerId,
+          TEST_RECORDER,
+        ),
+        service.applyAdvancePaymentToInvoice(
+          "ap-1",
+          { invoiceId: "inv-b" },
+          customerId,
+          TEST_RECORDER,
+        ),
       ]);
 
       expect(balance).toBeGreaterThanOrEqual(0);

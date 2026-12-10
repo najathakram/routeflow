@@ -4,6 +4,7 @@
  * row never aborts the batch and never half-writes; good rows in the same file still import.
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ImportService } from "./import.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
@@ -134,6 +135,7 @@ describe("ImportService — formula-led customer names (B956)", () => {
         "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total\nINV-1,=EVIL(1),2026-09-15,Open,10\n",
       ),
       "user-1",
+      TEST_RECORDER,
     );
 
     expect(res.errors.some((e: string) => e.endsWith(MSG))).toBe(true);

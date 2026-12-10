@@ -19,6 +19,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { InvoicesService } from "../invoices/invoices.service";
@@ -298,7 +299,7 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
       creditNotes.create({ customerId, amount, invoiceId: fromInvoiceId } as any),
     );
     const applied = await tenantCtx.run(tenantId, () =>
-      creditNotes.autoApplyMemoAcrossInvoices(cn.id),
+      creditNotes.autoApplyMemoAcrossInvoices(cn.id, TEST_RECORDER),
     );
     return { id: cn.id as string, applied };
   }
@@ -489,7 +490,7 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
       data: { tenantId, creditNoteId: cn.id, invoiceId: old, reason: "UNAPPLIED" },
     });
     const applied = await tenantCtx.run(tenantId, () =>
-      creditNotes.autoApplyMemoAcrossInvoices(cn.id),
+      creditNotes.autoApplyMemoAcrossInvoices(cn.id, TEST_RECORDER),
     );
 
     expect(await owed(old)).toEqual({ status: "SENT", balance: 30 }); // the block held
@@ -515,7 +516,7 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
       data: { tenantId, creditNoteId: cn.id, invoiceId: blockedInv, reason: "UNAPPLIED" },
     });
     const applied = await tenantCtx.run(tenantId, () =>
-      creditNotes.autoApplyMemoAcrossInvoices(cn.id),
+      creditNotes.autoApplyMemoAcrossInvoices(cn.id, TEST_RECORDER),
     );
 
     expect(applied.applications).toEqual([]);
@@ -557,7 +558,9 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
         creditNoteId: cn.id,
       },
     });
-    const res = await tenantCtx.run(tenantId, () => creditNotes.autoApplyMemoAcrossInvoices(cn.id));
+    const res = await tenantCtx.run(tenantId, () =>
+      creditNotes.autoApplyMemoAcrossInvoices(cn.id, TEST_RECORDER),
+    );
     expect(res.applications).toEqual([]);
     expect((await owed(invoiceId)).balance).toBe(30);
     expect(await noteState(cn.id)).toEqual({ used: 0, status: "ISSUED" });
@@ -570,7 +573,9 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
       creditNotes.create({ customerId, amount: 40 } as any),
     );
     await prisma.creditNote.update({ where: { id: cn.id }, data: { autoApplyExcluded: true } });
-    const res = await tenantCtx.run(tenantId, () => creditNotes.autoApplyMemoAcrossInvoices(cn.id));
+    const res = await tenantCtx.run(tenantId, () =>
+      creditNotes.autoApplyMemoAcrossInvoices(cn.id, TEST_RECORDER),
+    );
     expect(res.applications).toEqual([]);
     expect((await owed(invoiceId)).balance).toBe(30);
   }, 30_000);

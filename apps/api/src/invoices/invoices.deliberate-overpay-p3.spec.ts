@@ -18,6 +18,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { BadRequestException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { InvoicesService } from "./invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
@@ -53,7 +54,12 @@ describe("SA-763r P-3: deliberate standalone overpayment + no dunning on an over
         method: "CASH",
         allocations: [{ invoiceId: "inv-1", amount }],
       } as any,
-      { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES", actor: "op-1" },
+      {
+        by: TEST_RECORDER,
+        source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
+        actor: "op-1",
+      },
     );
   const auditCalls = () => (prisma as any).auditLog.create.mock.calls.map((c: any[]) => c[0].data);
   const invoiceStatusWritten = () =>

@@ -34,6 +34,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -240,7 +241,9 @@ describeDb("B269 payment numbering — green regression pins (T2d)", () => {
     const invoiceA = await seedInvoice(tenantA.id, custA.id, 100);
 
     const paid = await tenantCtx.run(tenantA.id, () =>
-      invoicesService.recordPayment(invoiceA.id, { amount: 10, method: "CASH" } as any),
+      invoicesService.recordPayment(invoiceA.id, { amount: 10, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      }),
     );
 
     const payment = (paid as any).payments.find(

@@ -7,6 +7,7 @@
  * SAFETY: throwaway `qa-w1899-*` tenants only; afterAll deletes what it made.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import {
   buildInvoicesService,
   cleanupTenant,
@@ -395,6 +396,7 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
               "CASH",
               null,
               null,
+              TEST_RECORDER,
               stop,
             ),
           ),
@@ -405,6 +407,7 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
             advanceId,
             { invoiceId, amount },
             customer.id,
+            TEST_RECORDER,
           ),
         );
       const owes = async (invoiceId: string) => {

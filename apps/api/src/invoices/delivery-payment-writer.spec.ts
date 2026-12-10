@@ -10,6 +10,7 @@
  *   2+ customers          -> no group and no advance
  */
 import { Prisma } from "@prisma/client";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { AfterCommit } from "../common/after-commit";
 import { recordDeliveryPayment, type DeliveryPaymentDeps } from "./delivery-payment-writer";
 
@@ -69,7 +70,18 @@ const deps = (): DeliveryPaymentDeps => ({
 });
 
 const run = (tx: any, amount: number, orderIds = ["ord-1"], ctx: any = RUN) =>
-  recordDeliveryPayment(deps(), tx, new AfterCommit(), orderIds, amount, "CASH", null, null, ctx);
+  recordDeliveryPayment(
+    deps(),
+    tx,
+    new AfterCommit(),
+    orderIds,
+    amount,
+    "CASH",
+    null,
+    null,
+    TEST_RECORDER,
+    ctx,
+  );
 
 const groupIds = (tx: any) =>
   tx.invoicePayment.create.mock.calls.map((c: any[]) => c[0].data.paymentGroupId ?? null);

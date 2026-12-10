@@ -13,6 +13,7 @@
  * Collected only by `jest.db.config.js`. Throwaway `qa-w1897-*` tenant through `assertTestTenant`.
  */
 import { Pool } from "pg";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
 import { writeInvoicePayment } from "../invoices/invoice-payments";
@@ -366,7 +367,10 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
               customers.applyAdvancePaymentToInvoiceLocked(ap.id, { invoiceId, amount: 15 }, null),
             ),
           void: () => w.inTenant(() => w.orders.invoicesService.voidInvoice(invoiceId, w.jwt)),
-          credit: () => w.inTenant(() => w.orders.creditNotes.applyToInvoice(cn.id, invoiceId, 10)),
+          credit: () =>
+            w.inTenant(() =>
+              w.orders.creditNotes.applyToInvoice(cn.id, invoiceId, TEST_RECORDER, 10),
+            ),
         }[kind];
 
         // the racer starts 0, 15, 30, 45 or 60 ms after the delete, so the two sides meet at different steps

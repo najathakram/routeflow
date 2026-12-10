@@ -27,6 +27,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../orders/orders.service", () => ({ OrdersService: class OrdersService {} }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Logger } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { Client } from "pg";
@@ -261,11 +262,15 @@ describeDb(
       amount = 30,
     ) =>
       tenantCtx.run(tenantId, () =>
-        invoices.recordPayment(invoiceId, {
-          amount,
-          method,
-          paidAt: new Date(Date.now() - minAgo * MIN).toISOString(),
-        } as any),
+        invoices.recordPayment(
+          invoiceId,
+          {
+            amount,
+            method,
+            paidAt: new Date(Date.now() - minAgo * MIN).toISOString(),
+          } as any,
+          { by: TEST_RECORDER },
+        ),
       );
 
     const closeJson = async (id: string) =>
@@ -325,11 +330,15 @@ describeDb(
 
           await expect(
             tenantCtx.run(s.tenantId, () =>
-              invoices.recordPayment(s.invoiceId, {
-                amount: 20,
-                method,
-                paidAt: new Date(Date.now() - 25 * MIN).toISOString(),
-              } as any),
+              invoices.recordPayment(
+                s.invoiceId,
+                {
+                  amount: 20,
+                  method,
+                  paidAt: new Date(Date.now() - 25 * MIN).toISOString(),
+                } as any,
+                { by: TEST_RECORDER },
+              ),
             ),
           ).rejects.toMatchObject({ response: { code: "COUNTER_SALE_DAY_CLOSED" } });
 
@@ -343,11 +352,15 @@ describeDb(
         const s = await closedDay("ach-closed");
         const when = Date.now() - 25 * MIN;
         await tenantCtx.run(s.tenantId, () =>
-          invoices.recordPayment(s.invoiceId, {
-            amount: 20,
-            method: "ACH",
-            paidAt: new Date(when).toISOString(),
-          } as any),
+          invoices.recordPayment(
+            s.invoiceId,
+            {
+              amount: 20,
+              method: "ACH",
+              paidAt: new Date(when).toISOString(),
+            } as any,
+            { by: TEST_RECORDER },
+          ),
         );
         const ach = (await stored(s.invoiceId)).find((p) => p.method === "ACH")!;
         expect(ach.paidAt.getTime()).toBe(when);

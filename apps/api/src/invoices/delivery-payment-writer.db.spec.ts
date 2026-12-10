@@ -15,6 +15,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { AfterCommit } from "../common/after-commit";
 import { InvoicesService } from "./invoices.service";
@@ -250,6 +251,7 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
             method,
             null,
             null,
+            TEST_RECORDER,
             stop,
           ),
         ),

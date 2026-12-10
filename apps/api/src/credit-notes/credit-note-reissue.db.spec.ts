@@ -31,6 +31,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { ConflictException } from "@nestjs/common";
 import { InvoicesService } from "../invoices/invoices.service";
@@ -381,7 +382,9 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
     const invSrc = await seedSentInvoice(tenantId, customerId, 50);
     const invPay = await seedSentInvoice(tenantId, customerId, 40);
     const old = await seedSourcedCredit(tenantId, customerId, invSrc, 30);
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(old.id, invPay, 30));
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(old.id, invPay, TEST_RECORDER, 30),
+    );
     expect((await prisma.invoice.findUnique({ where: { id: invPay } }))?.status).toBe("PARTIAL");
     mockLedger.reverseCreditNoteEntries.mockClear();
     const actor = randomUUID();
@@ -469,7 +472,9 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
     const invSrc = await seedSentInvoice(tenantId, customerId, 50);
     const invPay = await seedSentInvoice(tenantId, customerId, 40);
     const old = await seedSourcedCredit(tenantId, customerId, invSrc, 30);
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(old.id, invPay, 30));
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(old.id, invPay, TEST_RECORDER, 30),
+    );
     const notesBefore = await prisma.creditNote.count({ where: { tenantId } });
 
     jest

@@ -11,6 +11,7 @@
  * Runs only under `npm run local:test:db`. Throwaway `qa-b1660-<run>-<n>` tenants (assertTestTenant); acme placeholders.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import { Pool } from "pg";
 import { PrismaService } from "../prisma/prisma.service";
@@ -524,7 +525,7 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
     const s = await seed("used", { status: "PAID", paid: 100, otherInvoice: true });
     const id = await returnFour(s);
     const note = (await noteOf(id))!;
-    await as(s, () => creditNotes.applyToInvoice(note.id, s.otherInvoiceId, 25));
+    await as(s, () => creditNotes.applyToInvoice(note.id, s.otherInvoiceId, TEST_RECORDER, 25));
     expect(await balanceOf(s, s.otherInvoiceId)).toBe(0);
     await undo(s, id);
     expect(await balanceOf(s, s.otherInvoiceId)).toBe(25);

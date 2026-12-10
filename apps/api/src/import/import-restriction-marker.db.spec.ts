@@ -13,6 +13,7 @@
  * Collected only by jest.db.config.js. One throwaway `qa-r510-<run>` tenant (assertTestTenant), purged in afterAll.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -58,7 +59,9 @@ describeDb(
           `${invNo},${customer},2026-09-15,Open,30,30,Water,${skuOf.clean},1,10\n`,
       );
     const run = (buf: Buffer) =>
-      tenantCtx.run(w.tenantId, () => importService.importInvoices(buf, w.operatorId));
+      tenantCtx.run(w.tenantId, () =>
+        importService.importInvoices(buf, w.operatorId, TEST_RECORDER),
+      );
     const audits = (invoiceId: string) =>
       raw.auditLog.findMany({
         where: {

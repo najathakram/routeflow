@@ -21,6 +21,7 @@ jest.mock("../../../storage/compress.util", () => ({ compressDocument: jest.fn()
 jest.mock("../../orders.service", () => ({ OrdersService: class OrdersService {} }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../../../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { AfterCommit } from "../../../common/after-commit";
 import { InvoicesService } from "../../../invoices/invoices.service";
@@ -207,11 +208,15 @@ describeDb("driver cash vs the day close totals, real Postgres (row 342)", () =>
     // the counter sale's till cash ($30), the way the counter tender records it (ungrouped)
     const counter = await mkOrder({ counterSale: true, fulfillPath: "PICKUP" });
     await tenantCtx.run(tenantId, () =>
-      invoices.recordPayment(counter.invoiceId, {
-        amount: 30,
-        method: "CASH",
-        paidAt: paidAt(30).toISOString(),
-      } as never),
+      invoices.recordPayment(
+        counter.invoiceId,
+        {
+          amount: 30,
+          method: "CASH",
+          paidAt: paidAt(30).toISOString(),
+        } as never,
+        { by: TEST_RECORDER },
+      ),
     );
     // a POS pickup hand-over's own cash ($20): the order's deterministic pickup group id, on a non-counter order
     const pickup = await mkOrder({ counterSale: false, fulfillPath: "PICKUP" });
@@ -238,6 +243,7 @@ describeDb("driver cash vs the day close totals, real Postgres (row 342)", () =>
           "CASH",
           null,
           null,
+          TEST_RECORDER,
         ),
       ),
     );

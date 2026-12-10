@@ -13,6 +13,7 @@
  * Runs only under `npm run local:test:db`. Throwaway `qa-b1664-<run>-<n>` tenants (assertTestTenant); acme placeholders.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { spawnSync } from "child_process";
 import path from "path";
 import { Logger } from "@nestjs/common";
@@ -418,7 +419,7 @@ describeDb("B1664: a void or an order cancel never cuts a live return's credit m
     const s = await seed("r2", { advance: true, otherInvoice: true });
     const id = await returnFour(s);
     const note = await noteOf(id);
-    await as(s, () => creditNotes.applyToInvoice(note.id, s.otherInvoiceId, 25));
+    await as(s, () => creditNotes.applyToInvoice(note.id, s.otherInvoiceId, TEST_RECORDER, 25));
     const used = await noteOf(id);
     expect([String(used.amount), String(used.amountUsed)]).toEqual(["40", "25"]);
     await expectRefused(s, id, () => voidInv(s));
@@ -507,7 +508,7 @@ describeDb("B1664: a void or an order cancel never cuts a live return's credit m
     const s = await seed("ga", { advance: true, otherInvoice: true });
     const id = await returnFour(s);
     const note = await noteOf(id);
-    await as(s, () => creditNotes.applyToInvoice(note.id, s.otherInvoiceId, 25));
+    await as(s, () => creditNotes.applyToInvoice(note.id, s.otherInvoiceId, TEST_RECORDER, 25));
     // Spend the rest too, so the core's cap is a no-op (hand-set: INV-B is $25, so the remaining $15 is set directly).
     await prisma.creditNote.update({
       where: { id: note.id },
