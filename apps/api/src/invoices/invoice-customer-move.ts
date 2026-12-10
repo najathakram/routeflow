@@ -513,11 +513,13 @@ async function readMoveFacts(
 }
 
 /**
- * W-1850 PR-1: moves a DRAFT, order-less invoice to another customer (W-1909: or a VOID one, which stays VOID). Nothing money-bearing is written: prices, tax,
- * terms and notes stay as they were set for the old customer (owner Q1) and the move REFUSES when any billed figure
- * would differ at the new customer (`TOTALS_WOULD_CHANGE`). Written: `Invoice.customerId`, the PDF and viewed stamps
- * cleared, each line's MSRP display snapshot re-stamped for the new customer, the commission sync after the write, and
- * one `invoice.customer-changed` audit row, all in one transaction under the invoice's row lock.
+ * W-1850 PR-1: moves a DRAFT, order-less invoice to another customer (W-1909: or a VOID one,
+ * which stays VOID). Nothing money-bearing is written: prices, tax, terms and notes stay as they
+ * were set for the old customer (owner Q1) and the move REFUSES when any billed figure would differ
+ * at the new customer (`TOTALS_WOULD_CHANGE`). Written: `Invoice.customerId`, the PDF and viewed
+ * stamps cleared, each line's MSRP display snapshot re-stamped for the new customer, the commission
+ * sync after the write, and one `invoice.customer-changed` audit row, all in one transaction under
+ * the invoice's row lock.
  */
 @Injectable()
 export class InvoiceCustomerMove {

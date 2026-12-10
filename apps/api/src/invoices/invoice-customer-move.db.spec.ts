@@ -1159,6 +1159,8 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         "mover ack",
         ["r2:NV"],
       ]);
+      // the mover's stamp writes no actor, so the old customer's approver must be gone too
+      expect(line.restrictionOverrideBy).toBeNull();
       // without a mover acknowledgement nothing is left at all, and unvoid judges the line with no held stamp
       const s2 = await voided("t10b", { withOrder: true });
       const b2 = await customerOf(s2);
@@ -1250,11 +1252,47 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     it("a VOID move writes no commission accrual money (the real sync zero-targets a void invoice)", async () => {
       const s = await voided("t1c");
       const b = await customerOf(s);
+      // Seeded so the check can fail: A's agent holds an unclaimed accrual with money on this invoice, and customer B has
+      // an agent with a rate above 0 who would earn on an issued invoice.
+      const effectiveFrom = new Date("2020-01-01T00:00:00Z");
+      const agentA = await prisma.salesAgent.create({
+        data: { tenantId: s.tenantId, name: "acme agent a" },
+      });
+      const agentB = await prisma.salesAgent.create({
+        data: { tenantId: s.tenantId, name: "acme agent b" },
+      });
+      await prisma.salesAgentRate.create({
+        data: { tenantId: s.tenantId, agentId: agentB.id, ratePct: 5, effectiveFrom },
+      });
+      await prisma.agentAssignment.create({
+        data: { tenantId: s.tenantId, customerId: b.id, agentId: agentB.id, effectiveFrom },
+      });
+      await prisma.commissionAccrual.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.inv.id,
+          agentId: agentA.id,
+          customerId: s.customerId,
+          basisDate: new Date(),
+          baseAmount: 100,
+          ratePct: 5,
+          rateSource: "AGENT_DEFAULT",
+          accruedAmount: 5,
+          payableAmount: 5,
+          claimedAmount: 0,
+        },
+      });
+      const before = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
+      expect(before.map((r) => Number(r.accruedAmount))).toEqual([5]);
       await move(s, b.id, {}, moverReal);
       const rows = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
+      // The real sync zero-targets a void invoice: A's unclaimed row (nothing claimed, no adjustments) is deleted, and B's
+      // agent earns no new row, so no money is left; any row that does remain carries customer B and zeros.
       expect(
-        rows.every((r) => Number(r.accruedAmount) === 0 && Number(r.payableAmount) === 0),
-      ).toBe(true);
+        rows.filter((r) => Number(r.accruedAmount) !== 0 || Number(r.payableAmount) !== 0),
+      ).toEqual([]);
+      expect(rows.every((r) => r.customerId === b.id)).toBe(true);
+      expect(rows.some((r) => r.agentId === agentB.id)).toBe(false);
     });
   });
 
