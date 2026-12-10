@@ -723,6 +723,34 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       expect((await issueCodes(batchId)).map((i) => i[1])).toContain("DUPLICATE_KEY_CONFLICT");
     });
 
+    it("file 2 of a batch with the same key, same count and total but different lines is not stored", async () => {
+      const T = await h.tenant("w1890-same-sum");
+      await openItems(T, "QUICKBOOKS");
+      const batchId = await h.seedBatch(T, { status: "PARSING" });
+      const file1 = await h.seedFile(T, batchId);
+      const file2 = await h.seedFile(T, batchId);
+      const read1 = await readRows([widgetRow("1001")]);
+      // one line, 75.00, item B: same count and total as file 1's one line of item A
+      const read2 = await readRows([
+        acmeRow("1001", "Acme Foods", "9/15/2026", "Gadget", "15", "5.00", "75.00"),
+      ]);
+      const out1 = await h.as(T, () =>
+        writer.stageFile(stageInput({ tenantId: T, batchId, fileId: file1 }, read1)),
+      );
+      const out2 = await h.as(T, () =>
+        writer.stageFile(stageInput({ tenantId: T, batchId, fileId: file2 }, read2)),
+      );
+      expect(out1).toMatchObject({ stored: 1, lines: 1 });
+      // expected, CI observes (master): stored 1 and no issue (count and sum matched, so file 2 was counted present)
+      expect(out2).toMatchObject({ stored: 0, lines: 0 });
+      expect((await issueCodes(batchId)).map((i) => i[1])).toContain("DUPLICATE_KEY_CONFLICT");
+      // same values as the neighbouring case: neither file's lines are trusted, the open item's own figures remain
+      expect(await linesOn(T, "1001", batchId)).toBe(0);
+      expect(await rowsOf(T)).toEqual([
+        expect.objectContaining({ lines: 0, linesTotal: "0", sourceBalance: "75" }),
+      ]);
+    });
+
     it("an identical second file that fails leaves file 1's lines", async () => {
       const T = await h.tenant("w1890-identical-fails");
       await openItems(T, "QUICKBOOKS");

@@ -1,4 +1,10 @@
-import { documentContentHash, storedRowContentHash } from "./document-hash";
+import {
+  documentContentHash,
+  existingLinesVerdict,
+  storedRowContentHash,
+  type ExistingLine,
+  type IncomingLine,
+} from "./document-hash";
 import { toDocumentRow, toLineRows } from "./stage-rows";
 import type { StageDocument } from "./stage-types";
 
@@ -67,5 +73,127 @@ describe("storedRowContentHash (W-1890 rule D)", () => {
       .map((l) => ({ ...l, qty: decimal(l.qty ?? 0), total: decimal(l.total ?? 0) }))
       .reverse();
     expect(storedRowContentHash(row, lines)).toBe(documentContentHash(doc));
+  });
+});
+
+describe("existingLinesVerdict (W-1890 fix round 2: compare the lines, not only count and sum)", () => {
+  const OWN = "acme-batch";
+  const OTHER = "acme-other-batch";
+  // a stored line: Decimal-like columns, as the database hands them back
+  const stored = (over: Partial<ExistingLine> = {}): ExistingLine => ({
+    lineNo: 1,
+    kind: "PRODUCT",
+    sourceItemText: "Widget A",
+    description: "Acme Widget",
+    qty: "15.000",
+    unitPrice: "5.0000",
+    total: "75.00",
+    batchId: OWN,
+    ...over,
+  });
+  // an incoming line: the raw createMany data
+  const incoming = (over: Partial<IncomingLine> = {}): IncomingLine => ({
+    lineNo: 1,
+    kind: "PRODUCT",
+    sourceItemText: "Widget A",
+    description: "Acme Widget",
+    qty: 15,
+    unitPrice: 5,
+    total: 75,
+    ...over,
+  });
+
+  it("own lines, same count and sum, different item text -> own-conflict", () => {
+    expect(
+      existingLinesVerdict([stored()], [incoming({ sourceItemText: "Widget B" })], 75, OWN),
+    ).toBe("own-conflict");
+  });
+
+  it("own lines, same count and total, a different qty and unit price split -> own-conflict", () => {
+    expect(existingLinesVerdict([stored()], [incoming({ qty: 25, unitPrice: 3 })], 75, OWN)).toBe(
+      "own-conflict",
+    );
+  });
+
+  it("own lines, identical -> present", () => {
+    expect(existingLinesVerdict([stored()], [incoming()], 75, OWN)).toBe("present");
+  });
+
+  it("own lines, incoming carries decimals that round to the stored values -> present", () => {
+    const raw = incoming({ qty: 15.0004, unitPrice: 5.00004, total: 75.004 });
+    expect(existingLinesVerdict([stored()], [raw], 75, OWN)).toBe("present");
+  });
+
+  it("own lines, a tie at the stored scale matches either stored side -> present", () => {
+    for (const total of ["1.01", "1.00"]) {
+      expect(
+        existingLinesVerdict(
+          [stored({ qty: "1.000", unitPrice: "1.0000", total })],
+          [incoming({ qty: 1, unitPrice: 1, total: 1.005 })],
+          Number(total), // the row's linesTotal is what the sum test compares with the stored sum
+          OWN,
+        ),
+      ).toBe("present");
+    }
+  });
+
+  it("own lines, nothing but null versus undefined text differs -> present", () => {
+    expect(
+      existingLinesVerdict(
+        [stored({ description: null })],
+        [incoming({ description: undefined })],
+        75,
+        OWN,
+      ),
+    ).toBe("present");
+  });
+
+  it("own lines, a qty off by more than half a unit of its scale is a different line -> own-conflict", () => {
+    expect(existingLinesVerdict([stored()], [incoming({ qty: 15.0006 })], 75, OWN)).toBe(
+      "own-conflict",
+    );
+  });
+
+  it("another batch's equal lines -> duplicate", () => {
+    expect(existingLinesVerdict([stored({ batchId: OTHER })], [incoming()], 75, OWN)).toBe(
+      "duplicate",
+    );
+  });
+
+  it("another batch's equal lines with a different item text are still duplicate (count plus sum, unchanged)", () => {
+    expect(
+      existingLinesVerdict(
+        [stored({ batchId: OTHER })],
+        [incoming({ sourceItemText: "Widget B" })],
+        75,
+        OWN,
+      ),
+    ).toBe("duplicate");
+  });
+
+  it("own and other lines mixed, equal count and sum -> duplicate", () => {
+    const two = [
+      stored({ batchId: OWN, total: "40.00" }),
+      stored({ lineNo: 2, batchId: OTHER, total: "35.00" }),
+    ];
+    const lines = [incoming({ total: 40 }), incoming({ lineNo: 2, total: 35 })];
+    expect(existingLinesVerdict(two, lines, 75, OWN)).toBe("duplicate");
+  });
+
+  it("another batch's unequal lines, none of them own -> other-import", () => {
+    expect(
+      existingLinesVerdict([stored({ batchId: OTHER, total: "50.00" })], [incoming()], 75, OWN),
+    ).toBe("other-import");
+  });
+
+  it("own lines with a different count -> own-conflict", () => {
+    expect(
+      existingLinesVerdict(
+        [stored()],
+        [incoming({ total: 35 }), incoming({ lineNo: 2, total: 40 })],
+        75,
+        OWN,
+      ),
+    ).toBe("own-conflict");
   });
 });
