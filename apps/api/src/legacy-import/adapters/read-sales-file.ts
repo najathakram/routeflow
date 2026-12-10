@@ -8,6 +8,7 @@ import {
 } from "../parse/parse-date";
 import { assertAdapter } from "./adapter-types";
 import { LegacyParseError, type LegacyIssue, type LegacyIssueCode } from "../parse/legacy-issue";
+import { EMPTY_FILE_MESSAGE } from "../parse/staff-wording";
 import {
   defaultAdapterRegistry,
   type AdapterRegistry,
@@ -90,7 +91,7 @@ export async function readSalesFile(
       if (line) lines.push(line);
     }
   }
-  if (!adapter) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
+  if (!adapter) throw new LegacyParseError("EMPTY_FILE", EMPTY_FILE_MESSAGE);
 
   const question = dateOrderQuestion(adapter.dateOrder, dateCells, opts.dateOrder);
   if (question) {

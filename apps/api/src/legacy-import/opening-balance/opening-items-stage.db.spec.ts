@@ -169,7 +169,9 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
       "Acme Foods",
       "Acme Market",
     ]);
-    expect(out.notice).toBe("Staged, not posted: customers do not see this yet");
+    expect(out.notice).toBe(
+      "Ready to review. Nothing is in your books yet. Check the held items, then confirm.",
+    );
     // read back later: the stored source totals give the same reconcile
     const again = await h.as(T, () => svc.summary(out.batchId));
     expect(again.reconcile).toEqual(out.reconcile);

@@ -4,6 +4,11 @@ import { normalizeCustomerName } from "../bind/customer-score";
 import { parseLegacyCsv, type CsvEvent } from "../parse/parse-legacy-csv";
 import { FILE_ENCODING_MESSAGE, readWithEncodingFallback } from "../parse/decode-bytes";
 import { LegacyParseError } from "../parse/legacy-issue";
+import {
+  afterStartDateMessage,
+  BLANK_DOCUMENT_NUMBER_MESSAGE,
+  EMPTY_FILE_MESSAGE,
+} from "../parse/staff-wording";
 import { dateOrderQuestion, parseDate, type DateOrder } from "../parse/parse-date";
 import { parseMoney } from "../parse/parse-money";
 import { signedCents } from "./open-items-reconcile";
@@ -73,6 +78,14 @@ const COLUMNS = {
   txnId: ["transaction id", "txn id"],
 } as const;
 const REQUIRED = ["customer", "number", "date", "due", "balance"] as const;
+/** The column names a person reads in the report, by key. */
+const COLUMN_LABELS: Record<(typeof REQUIRED)[number], string> = {
+  customer: "Customer",
+  number: "Number",
+  date: "Date",
+  due: "Due Date",
+  balance: "Open Balance",
+};
 
 /** The one declared order of an open-items file. */
 export const OPEN_ITEMS_DATE_ORDER: DateOrder = "MDY";
@@ -149,7 +162,7 @@ export async function readOpenItems(
       if (missing.length > 0) {
         throw new LegacyParseError(
           "UNKNOWN_SHAPE",
-          `An open-items file needs the columns Customer, Number, Date, Due Date and Open Balance (missing: ${missing.join(", ")}).`,
+          `This report needs the columns Customer, Number, Date, Due Date and Open Balance. Missing: ${missing.map((k) => COLUMN_LABELS[k]).join(", ")}.`,
           1,
         );
       }
@@ -244,7 +257,7 @@ export async function readOpenItems(
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.BLANK_DOCUMENT_NUMBER,
-          "The row names no document number.",
+          BLANK_DOCUMENT_NUMBER_MESSAGE,
           at,
         );
         continue;
@@ -300,7 +313,7 @@ export async function readOpenItems(
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.AFTER_CUTOVER,
-          `Document ${number} is dated ${docDate}, after the cutover day ${opts.cutoverDate}, so it was not staged.`,
+          afterStartDateMessage(opts.cutoverDate),
           at,
           number,
         );
@@ -339,7 +352,7 @@ export async function readOpenItems(
       });
     }
   }
-  if (!col) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
+  if (!col) throw new LegacyParseError("EMPTY_FILE", EMPTY_FILE_MESSAGE);
   const question = dateOrderQuestion(OPEN_ITEMS_DATE_ORDER, dateCells, opts.dateOrder);
   if (question) throw new LegacyParseError(question.code, question.message);
 

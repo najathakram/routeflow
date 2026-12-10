@@ -49,11 +49,10 @@ export function allowedDateOrder(v: unknown): DateOrder | undefined {
 
 /** A file that is day-first in some rows and month-first in others: no choice can fix it. */
 export const DATE_ORDER_CONFLICT_MESSAGE =
-  "The dates contradict each other: some can only be day-first and others only month-first; check the file. Nothing of this file was stored.";
+  "Some dates in this file are day first and some are month first. Fix them in QuickBooks, then upload again.";
 
 /** Why a file the data cannot settle is not read: the one sentence a staff member answers. */
-export const DATE_ORDER_ASK =
-  "The dates could be day-first or month-first; choose the order. Nothing of this file was stored.";
+export const DATE_ORDER_ASK = "How are dates written in this file?";
 
 /**
  * File-level check of the order against the file's own dates. A first part above 12 can only be a
@@ -88,7 +87,10 @@ export function dateOrderQuestion(
     return {
       code: "DATE_ORDER",
       declared,
-      message: `This file's dates are written ${order === "MDY" ? "day first" : "month first"}, not ${order === "MDY" ? "month first" : "day first"} as expected, so none were read. Confirm the date order.`,
+      message:
+        order === "MDY"
+          ? "These dates are written day first. Choose Day first to read them."
+          : "These dates are written month first. Choose Month first to read them.",
     };
   }
   if (!chosen && agrees === 0 && either > 0) {

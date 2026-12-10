@@ -98,7 +98,7 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     expect(calls[0].issues).toEqual([
       expect.objectContaining({
         code: STAGE_ISSUE_CODES.FILE_REFUSED,
-        message: expect.stringContaining("NUL"),
+        message: `INVALID_UTF8: We can't read this file. Save it as CSV from QuickBooks, then upload it again.`,
       }),
     ]);
     expect(h.downloadStream).toHaveBeenCalledTimes(1);
@@ -111,7 +111,9 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     const calls = h.stageFile.mock.calls.map((c) => c[0] as any);
     expect(calls[0].documents).toEqual([]);
     expect(calls[0].issues[0]).toMatchObject({ code: STAGE_ISSUE_CODES.FILE_REFUSED });
-    expect(calls[0].issues[0].message).toContain("NUL");
+    expect(calls[0].issues[0].message).toBe(
+      "INVALID_UTF8: We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
+    );
   });
 
   it("a NUL byte after the first bad byte of a windows-1252 file is still refused (the re-read checks the whole file)", async () => {
@@ -248,10 +250,12 @@ describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing gue
     expect(check(input).physicalLine).toBe(2);
   });
 
-  it("an ASCII-only UTF-16 file without a BOM is refused with the NUL message", async () => {
+  it("an ASCII-only UTF-16 file without a BOM is refused with the plain save-as-CSV message", async () => {
     const h = harness(Buffer.from("a,b\r\n1,2\r\n", "utf16le"));
     expect((await h.run()).failedFiles).toBe(1);
-    expect((h.stageFile.mock.calls[0]![0] as any).issues[0].message).toContain("NUL");
+    expect((h.stageFile.mock.calls[0]![0] as any).issues[0].message).toContain(
+      "Save it as CSV from QuickBooks",
+    );
   });
 
   it("with a BOM, line numbers are right past a quoted CRLF field and a valid C2 A0 / E2 80 A0 is left alone", async () => {
