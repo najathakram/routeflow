@@ -72,8 +72,13 @@ const TABLE: Record<string, Row> = {
     "free function; InvoicesService.sendReminder via InvoicesController",
     "REQUEST",
   ),
+  "invoices/invoice-find-one.ts": R(
+    1,
+    "InvoicesService.findOne (W-1898: moved verbatim) via InvoicesController and the buyer routes",
+    "REQUEST",
+  ),
   "invoices/invoices.service.ts": R(
-    3,
+    2,
     "InvoicesController; the recurring-invoice cron runs generateInvoiceFromTemplate inside tenantCtx.run",
     "REQUEST",
     "CTX",

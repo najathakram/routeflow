@@ -15,6 +15,7 @@ const READS_LINES = /\b(?:inv|invoice|snapshot)\??\.items\b/;
 
 /** The copies a person reads. Each calls the helper; the number is how many times. */
 const SHOWN: Record<string, number> = {
+  "invoices/invoice-find-one.ts": 1, // W-1898: findOne, the screen and the buyer's copy (moved verbatim out of invoices.service.ts)
   "invoices/invoice-pdf.service.ts": 1, // the PDF and every emailed copy of it
   "invoices/invoice-email-payload.ts": 2, // the send email's table and the reminder's
   "orders/packing-slip-data.ts": 1, // IF-6a: a slip printed from an invoice (R-893)
@@ -41,7 +42,8 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/invoice-order-match.ts":
     "reads line links and quantities to judge whether a write reaches them (B1659); shows no list",
   "invoices/invoice-pdf-template.tsx": "renders the array the PDF service hands it",
-  "invoices/invoices.service.ts": "writers and guards; findOne is pinned below",
+  "invoices/invoices.service.ts":
+    "writers and guards; findOne (now invoice-find-one.ts) is pinned below",
   "invoices/invoice-customer-move.ts":
     "W-1850: reads the invoice lines to re-total and to re-stamp MSRP for the new customer; shows no list",
   "invoices/nsf-line.ts": "a comment names the read",
@@ -96,10 +98,10 @@ describe("invoice line order inventory (SA-1058)", () => {
   });
 
   it("findOne, the screen and the buyer's copy, returns the helper's order", () => {
-    const src = stripComments(read("invoices/invoices.service.ts"));
-    const start = src.indexOf("async findOne(id: string, user?: JwtPayload)");
+    const src = stripComments(read("invoices/invoice-find-one.ts"));
+    const start = src.indexOf("export async function findInvoiceOne(");
     expect(start).toBeGreaterThan(-1);
-    const body = src.slice(start, src.indexOf("\n  }\n", start));
+    const body = src.slice(start);
     expect(calls(body)).toBe(1);
   });
 
