@@ -53,4 +53,15 @@ describe("Reports tab month default (W-1891)", () => {
     renderWithProviders(<CompliancePackPanel categoryId="tobacco" />);
     expect(generateButton()).toBeDisabled();
   });
+
+  it("keeps Generate shut when the zone read failed, even after a month is typed", async () => {
+    mockDay = undefined;
+    renderWithProviders(<CompliancePackPanel categoryId="tobacco" />);
+    const month = document.querySelector<HTMLInputElement>('input[type="month"]')!;
+    expect(month).toBeDisabled();
+    await userEvent.type(month, "2026-12");
+    expect(generateButton()).toBeDisabled();
+    await userEvent.click(generateButton());
+    expect(mockGenerate).not.toHaveBeenCalled();
+  });
 });

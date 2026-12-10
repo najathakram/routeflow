@@ -179,7 +179,7 @@ export default function RegulatedSectionPage() {
                 <Receipt className="h-4 w-4" /> Net Sales (this month)
               </div>
               <p className="mt-1 text-2xl font-bold text-navy">
-                {ledger.isLoading ? "…" : fmt(thisMonth?.netSales ?? 0)}
+                {!monthKey ? "—" : ledger.isLoading ? "…" : fmt(thisMonth?.netSales ?? 0)}
               </p>
             </Card>
             <Card>
@@ -187,7 +187,7 @@ export default function RegulatedSectionPage() {
                 <Receipt className="h-4 w-4" /> Tax (this month)
               </div>
               <p className="mt-1 text-2xl font-bold text-navy">
-                {ledger.isLoading ? "…" : fmt(thisMonth?.categoryTax ?? 0)}
+                {!monthKey ? "—" : ledger.isLoading ? "…" : fmt(thisMonth?.categoryTax ?? 0)}
               </p>
               <p className="mt-0.5 text-[11px] text-navy/50">
                 Snapshot pending the tax engine · net sales are live
@@ -219,7 +219,7 @@ export default function RegulatedSectionPage() {
 
       {packEnabled && (
         /* Monthly trend */
-        <Card title={`Monthly Net Sales vs Tax (${year})`}>
+        <Card title={`Monthly Net Sales vs Tax (${year || "—"})`}>
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={chartData} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />

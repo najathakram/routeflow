@@ -135,6 +135,7 @@ function ReportsTab() {
             type="month"
             value={period}
             max={lastCompleted}
+            disabled={!today}
             onChange={(e) => setPicked(e.target.value)}
             className="h-9 w-36 rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
@@ -143,7 +144,7 @@ function ReportsTab() {
           size="sm"
           leftIcon={<RefreshCcw className="h-4 w-4" />}
           onClick={handleGenerate}
-          disabled={!period}
+          disabled={!today || !period}
           loading={generate.isPending}
         >
           Generate / Regenerate
