@@ -1,6 +1,7 @@
 import { Logger } from "@nestjs/common";
 import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { invoiceAllocationTarget, planAllocation, roundMoney } from "@routeflow/pricing";
+import { randomUUID } from "crypto";
 import type { AfterCommit } from "../common/after-commit";
 import * as advWrite from "../customers/advance-balance-write"; // the one advance writer (W-1556)
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -51,10 +52,14 @@ const NOTHING: DeliveryPaymentResult = {
  *    at each invoice's balance: the same order as every payment screen. No grant, preview or `seenBalance`: the server
  *    plans and writes under one lock, so nothing it reads can be stale.
  * 4. Each row is written the canonical way (an InvoicePayment row, status from the CONFIRMED sum; a DRAFT pending
- *    mirror is finalized to SENT and its display units frozen, SA-827 / SA-1029).
+ *    mirror is finalized to SENT and its display units frozen, SA-827 / SA-1029). When the stop's invoices belong to
+ *    exactly one customer and the plan writes 2 or more rows, the rows share one random `paymentGroupId`, like an
+ *    office receipt (W-1899 D2): one tender over several invoices. A one-row collection, or a stop with more than one
+ *    customer, writes no group (a group never spans customers).
  * 5. The residual over-collection becomes an AdvancePayment when the orders resolve to exactly one customer, linked
- *    to the stop's first written payment row (SA-879 / B839), or unlinked when no invoice took money. A multi-customer
- *    stop books none; the caller warns on the returned `excess`.
+ *    (`sourcePaymentId`) to the stop's first written payment row (SA-879 / B839; W-1899 D2: always, so a void or a
+ *    bounce of the receipt finds and takes back the credit it kept), or unlinked when no invoice took money. A
+ *    multi-customer stop books none; the caller warns on the returned `excess`.
  *
  * @param context optional `{ runId, stopId }`, only to tag the advance's `reference` (`RUN:<runId>:STOP:<stopId>`).
  */
@@ -140,6 +145,11 @@ export async function recordDeliveryPayment(
   const byId = new Map(locked.map((inv) => [inv.id as string, inv]));
   const invoiceIds: string[] = [];
   const paymentIds: string[] = [];
+  // W-1899 D2: one receipt = one group id, only when one customer's stop takes money on 2+ invoices.
+  const paymentGroupId =
+    plan.rows.length >= 2 && new Set(candidates.map((c) => c.customerId)).size === 1
+      ? randomUUID()
+      : null;
   for (const row of plan.rows) {
     const inv = byId.get(row.id)!;
     const total = Number(inv.total);
@@ -159,6 +169,7 @@ export async function recordDeliveryPayment(
         status: "PAID" as any,
         paymentNumber,
         checkStatus: method === "CHECK" ? CheckStatus.RECORDED : null,
+        ...(paymentGroupId ? { paymentGroupId } : {}),
       },
     });
     // W-769 (W-707 folded): the confirmed basis and the spill stay; the displaced unconfirmed rows are flagged
@@ -225,7 +236,7 @@ export async function recordDeliveryPayment(
           method: method as any,
           receivedAt: new Date(),
           reference: context?.runId ? `RUN:${context.runId}:STOP:${context.stopId}` : null,
-          // sourcePaymentId: unlinked until BF-2 gives the stop's rows a group (A4 Lens 12-03).
+          sourcePaymentId: paymentIds[0] ?? null, // W-1899 D2: the first written row; null when no invoice took money
           notes: `Driver at-door over-collection — collected ${amount}, applied ${plan.allocated} to invoice(s) ${invoiceIds.join(",")}; orders ${orderIds.join(",")}.`,
         },
         advWrite.doorAdvanceAudit(invoiceIds, context), // W-1504 PR-3a: the customer-credit.created row
