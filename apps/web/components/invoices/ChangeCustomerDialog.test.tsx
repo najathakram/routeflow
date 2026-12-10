@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import {
+  invoiceCustomerMoveCopy,
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY,
 } from "@routeflow/types";
@@ -733,7 +734,7 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
 
   describe("W-1909 PR-2 beta F2 and F8", () => {
     it("F2: a void invoice from an order that is not delivered: no 'cancel the order' (it is refused anyway), the new-invoice step", async () => {
-      refused("ORDER_LINKED", { detail: "ORDER_STATUS" });
+      refused("ORDER_LINKED", { detail: "ORDER_STATUS", orderStatus: "CANCELLED" });
       openOn({ ...(invoice as object), status: "VOID", orderId: "o-1" });
       await submitMove();
       const alert = screen.getByRole("alert");
@@ -742,6 +743,35 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       );
       expect(alert).not.toHaveTextContent("Finish or cancel the order");
       expect(screen.queryByRole("link", { name: "Open the order" })).toBeNull();
+    });
+
+    it("F2: while the order is still open the order is the step, not a new invoice", async () => {
+      refused("ORDER_LINKED", { detail: "ORDER_STATUS", orderStatus: "CONFIRMED" });
+      openOn({ ...(invoice as object), status: "VOID", orderId: "o-1" });
+      await submitMove();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "This invoice belongs to an order that is still open, so it can't move on its own. Open the order to change it.",
+      );
+      expect(screen.getByRole("link", { name: "Open the order" })).toHaveAttribute(
+        "href",
+        "/orders/o-1",
+      );
+    });
+
+    it("a sent invoice holding only a credit gets the void step from the shared copy, not Revert to draft", () => {
+      const c = invoiceCustomerMoveCopy({ reason: "NOT_DRAFT", status: "SENT", creditOnly: true });
+      expect(c?.nextStep).toBe("VOID_INVOICE");
+      expect(invoiceCustomerMoveCopy({ reason: "NOT_DRAFT", status: "SENT" })?.nextStep).toBe(
+        "REVERT_TO_DRAFT",
+      );
+    });
+
+    it("a PAID or PARTIAL invoice with cash, check or card money names the real control, Void payment, and offers no Void button", () => {
+      for (const status of ["PAID", "PARTIAL"]) {
+        const c = invoiceCustomerMoveCopy({ reason: "NOT_DRAFT", status, externalPayment: true });
+        expect(c?.message).toContain("Void payment");
+        expect(c?.nextStep).toBeNull();
+      }
     });
 
     it("F8: a customer who exists but is inactive is named, with the step", async () => {
@@ -827,7 +857,7 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
 
   // The W-1913 panel's User advocate found this dead end: voidInvoice refuses cash, check and card money.
   const EXTERNAL =
-    "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then void the invoice and create a new one for the right customer.";
+    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.";
   it.each(["PAID", "PARTIAL"])(
     "%s with cash, check or card money recorded: the real next step, and no Void button",
     (status) => {

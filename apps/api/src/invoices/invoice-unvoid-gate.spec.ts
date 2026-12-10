@@ -236,7 +236,7 @@ describe("W-1909 assertUnvoidCustomerParity (D1 + D2)", () => {
       response: {
         code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED,
         message:
-          "This invoice's order now belongs to Acme Two. Change this invoice's customer to match, then unvoid.",
+          "This invoice's order now belongs to another customer, so this invoice can't be restored under the old one. Open the order to bill it for its current customer.",
       },
     });
   });

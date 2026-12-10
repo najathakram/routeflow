@@ -254,7 +254,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
 
     it("W-1909 PR-2 dead end (W-1913 panel User advocate): money received never sends the user to a void that voidInvoice refuses", async () => {
       const ext =
-        "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then void the invoice and create a new one for the right customer.";
+        "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.";
       const pay = (s: S, method: string, status = "PAID", creditNoteId?: string) =>
         prisma.invoicePayment.create({
           data: {
@@ -287,7 +287,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await pay(sc, "CASH");
       await refuses(sc, (await customerOf(sc)).id, "NOT_DRAFT", {
         message:
-          "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then try again.",
+          "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.",
         nextStep: null,
         externalPayment: true,
       });
@@ -295,7 +295,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await pay(sk, "CHECK", "DRAFT");
       await refuses(sk, (await customerOf(sk)).id, "NOT_DRAFT", {
         message:
-          "A payment on this invoice hasn't cleared yet. Clear it or remove it first, then try again.",
+          "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.",
         nextStep: null,
         paymentUncleared: true,
       });
@@ -1428,7 +1428,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: 409,
         response: {
           code: "ORDER_CUSTOMER_CHANGED",
-          message: expect.stringContaining(b.businessName),
+          message: expect.stringContaining("Open the order"),
         },
       });
       const after = await prisma.invoice.findUniqueOrThrow({ where: { id: sib.id } });

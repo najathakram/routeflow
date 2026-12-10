@@ -98,12 +98,9 @@ export async function assertUnvoidCustomerParity(
     select: { customerId: true },
   });
   if (!order || order.customerId === locked.customerId) return;
-  const owner = await tx.customer.findUnique({
-    where: { id: order.customerId },
-    select: { businessName: true },
-  });
   throw new ConflictException({
     code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED,
-    message: `This invoice's order now belongs to ${owner?.businessName ?? "another customer"}. Change this invoice's customer to match, then unvoid.`,
+    message:
+      "This invoice's order now belongs to another customer, so this invoice can't be restored under the old one. Open the order to bill it for its current customer.",
   });
 }

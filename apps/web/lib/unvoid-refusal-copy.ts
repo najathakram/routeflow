@@ -22,6 +22,29 @@ export function unvoidRefusalCopy(err: unknown): string | null {
   return null;
 }
 
+/** The order now belongs to another customer: the page's Unvoid offers "Open the order" with the sentence. */
+export const isUnvoidOrderMoved = (err: unknown): boolean =>
+  (err as Refusal | null | undefined)?.response?.data?.code ===
+  API_ERROR_CODES.ORDER_CUSTOMER_CHANGED;
+
+/** The toast fields for a failed unvoid: the order-moved sentence gets an "Open the order" action. */
+export function unvoidToastFields(
+  err: unknown,
+  orderId: string | null | undefined,
+  open: (href: string) => void,
+) {
+  const description = isUnvoidOrderMoved(err)
+    ? unvoidFailureCopy(err)
+    : (unvoidRefusalCopy(err) ??
+      (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+      "Please try again.");
+  const action =
+    isUnvoidOrderMoved(err) && orderId
+      ? { label: "Open the order", onClick: () => open(`/orders/${orderId}`) }
+      : undefined;
+  return { description, ...(action ? { action } : {}) };
+}
+
 /**
  * W-1909 PR-2: the sentence for ANY failed unvoid, by status and code, never the server's text (B986). Every refusal
  * names a step the user can take; the retry line is only for a failure where trying again can work (no code, a 5xx, a

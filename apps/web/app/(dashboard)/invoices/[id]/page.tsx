@@ -163,7 +163,7 @@ import {
 } from "@/lib/written-off-locked";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
-import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
+import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
@@ -2816,8 +2816,7 @@ export default function InvoiceDetailPage() {
                       setIsUnvoidOpen(false); // one message on screen: the refusal, not a dialog behind it
                       toast({
                         title: "Failed to unvoid the invoice",
-                        description:
-                          unvoidRefusalCopy(e) ?? e?.response?.data?.message ?? "Please try again.",
+                        ...unvoidToastFields(e, invoice.orderId, (href) => router.push(href)),
                         variant: "error",
                       });
                     },

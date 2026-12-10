@@ -10,6 +10,7 @@ import type {
   InvoiceCustomerMoveRefusal,
   InvoiceCustomerMoveNextStep,
   InvoiceCustomerMoveOrderDetail,
+  InvoiceCustomerMoveRefusalBody,
 } from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
@@ -146,15 +147,15 @@ export const MOVE_EXTERNAL_PAYMENT_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then void the invoice and create a new one for the right customer.",
+    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.",
   nextStep: null,
 };
 
 /** Pinned equal to the shared `INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY` / `_UNCLEARED_COPY` / `_WRITTEN_OFF_COPY`. */
 export const MOVE_SENT_PAYMENT_MESSAGE =
-  "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then try again.";
+  "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.";
 export const MOVE_UNCLEARED_MESSAGE =
-  "A payment on this invoice hasn't cleared yet. Clear it or remove it first, then try again.";
+  "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.";
 export const MOVE_WRITTEN_OFF_MESSAGE =
   "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";
 
@@ -322,6 +323,7 @@ export function refusalError(
     ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
   if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
   let step: InvoiceCustomerMoveNextStep | null = nextStep;
+  let creditOnly = false;
   if (reason === "NOT_DRAFT") {
     // Revert to draft is the step only for a sent invoice with no payment row (revertRefusal refuses any); a closed one
     // is voided and re-entered, except where voidInvoice refuses it too (money received, written off).
@@ -335,20 +337,25 @@ export function refusalError(
         step: null,
       });
     else ({ message, step } = { message: MOVE_CLOSED_MESSAGE, step: "VOID_INVOICE" });
+    creditOnly = sent && f.livePayments > 0 && !external;
   }
   // Never say "void it" while money that blocks the void is on the invoice (voidInvoice would refuse the next step).
   if (external && (reason === "PAYMENT_RECORDED" || step === "VOID_INVOICE")) {
     message = MOVE_EXTERNAL_PAYMENT_COPY.message;
     step = MOVE_EXTERNAL_PAYMENT_COPY.nextStep;
   }
-  const body = {
+  const body: InvoiceCustomerMoveRefusalBody = {
     code: API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED,
     reason,
     message,
     nextStep: step,
     ...(external ? { externalPayment: true } : {}),
     ...(external && f.externalPending && reason === "NOT_DRAFT" ? { paymentUncleared: true } : {}),
+    ...(creditOnly ? { creditOnly: true } : {}), // a sent invoice holding only a credit: the void step, not Revert
     ...(reason === "ORDER_LINKED" && detail ? { detail } : {}), // W-1909 PR-2: which rule of the order refused
+    ...(reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && f.order
+      ? { orderStatus: f.order.status }
+      : {}),
     ...(reason === "ORDER_LINKED" && detail === "OTHER_INVOICE" && f.order?.otherInvoice
       ? { otherInvoice: f.order.otherInvoice }
       : {}),

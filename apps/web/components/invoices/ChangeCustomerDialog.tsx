@@ -18,6 +18,7 @@ import {
   invoiceCustomerMoveVoidReopened,
   unvoidAmendedPeriodNote,
   type InvoiceCustomerMoveNextStep,
+  type InvoiceCustomerMoveRefusalBody,
 } from "@routeflow/types";
 import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
@@ -69,7 +70,7 @@ const heldPayments = (payments: Invoice["payments"]): HeldPayments => {
 };
 
 function refusalOf(e: any, status?: string, targetName?: string, from?: "order"): Refusal {
-  const body = e?.response?.data ?? {};
+  const body: Partial<InvoiceCustomerMoveRefusalBody> = e?.response?.data ?? {};
   // The words come from the shared copy function keyed by the refusal reason and detail, never from the server's raw
   // message (B986); a failure that is not a refusal has its own sentence, and the retry line is for the rest.
   const copy =
@@ -82,6 +83,8 @@ function refusalOf(e: any, status?: string, targetName?: string, from?: "order")
           targetName,
           externalPayment: body.externalPayment === true,
           paymentUncleared: body.paymentUncleared === true,
+          creditOnly: body.creditOnly === true,
+          orderStatus: body.orderStatus,
           otherInvoice: body.otherInvoice,
         })
       : undefined;

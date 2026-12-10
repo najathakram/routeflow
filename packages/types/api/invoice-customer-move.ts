@@ -169,7 +169,7 @@ export const INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then void the invoice and create a new one for the right customer.",
+    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.",
   nextStep: null,
 };
 
@@ -183,7 +183,7 @@ export const INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then try again.",
+    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.",
   nextStep: null,
 };
 export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
@@ -191,7 +191,7 @@ export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment on this invoice hasn't cleared yet. Clear it or remove it first, then try again.",
+    "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.",
   nextStep: null,
 };
 /** A written-off invoice is locked and cannot be voided, so the only way out is a new invoice. */
@@ -221,6 +221,10 @@ export interface InvoiceCustomerMoveRefusalBody {
   externalPayment?: boolean;
   /** NOT_DRAFT of a sent invoice: the recorded payment has not cleared yet. */
   paymentUncleared?: boolean;
+  /** NOT_DRAFT of a sent invoice that holds a credit only: the step is a void (voidInvoice allows it), not Revert. */
+  creditOnly?: boolean;
+  /** ORDER_LINKED / ORDER_STATUS: the order's own status (a cancelled or refused order is never going to be delivered). */
+  orderStatus?: string;
 }
 
 /** A closed invoice with no such money (a credit alone does not stop a void) has no draft step. */
@@ -341,6 +345,9 @@ export interface InvoiceCustomerMoveCopyInput {
   paymentUncleared?: boolean;
   /** The refusal body's `otherInvoice` (ORDER_LINKED / OTHER_INVOICE). */
   otherInvoice?: { id: string; invoiceNumber: string };
+  /** The refusal body's `creditOnly` and `orderStatus`. */
+  creditOnly?: boolean;
+  orderStatus?: string;
 }
 
 const isOrderDetail = (d: unknown): d is InvoiceCustomerMoveOrderDetail =>
@@ -369,8 +376,8 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
     return INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY;
   if (
     reason === "NOT_DRAFT" &&
-    (a.status === "PAID" || a.status === "PARTIAL") &&
-    !a.externalPayment
+    !a.externalPayment &&
+    (a.status === "PAID" || a.status === "PARTIAL" || a.creditOnly === true)
   )
     return { message: INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE, nextStep: "VOID_INVOICE" };
   if (reason === "NOT_DRAFT" && a.externalPayment === true)
@@ -391,10 +398,17 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
   // An order that is not delivered refuses a void invoice's move whatever is done to the order (cancelling it too), so the
   // only step that works is a new invoice.
   if (reason === "ORDER_LINKED" && a.detail === "ORDER_STATUS" && isVoid)
-    return {
-      message: `${ORDER_DETAIL_COPY.ORDER_STATUS.fact(fromOrder ? "this order" : "this invoice's order")} ${CREATE_NEW}`,
-      nextStep: null,
-    };
+    // A new invoice is the step only when the order is over; while it is still open the order is where to go.
+    return a.orderStatus === "CANCELLED" || a.orderStatus === "REFUSED"
+      ? {
+          message: `${ORDER_DETAIL_COPY.ORDER_STATUS.fact("this invoice's order")} ${CREATE_NEW}`,
+          nextStep: null,
+        }
+      : {
+          message:
+            "This invoice belongs to an order that is still open, so it can't move on its own. Open the order to change it.",
+          nextStep: "OPEN_ORDER",
+        };
   if (reason === "ORDER_LINKED" && isOrderDetail(a.detail)) {
     const d = ORDER_DETAIL_COPY[a.detail];
     const fact = d.fact(fromOrder ? "this order" : "this invoice's order");

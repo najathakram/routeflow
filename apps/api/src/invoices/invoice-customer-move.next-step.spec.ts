@@ -79,7 +79,11 @@ describe("a refusal never names a step the server refuses", () => {
       "SENT",
       facts({ livePayments: 1, externalPaid: externalPaidOn(rows) }),
     );
-    expect(b).toMatchObject({ message: MOVE_CLOSED_MESSAGE, nextStep: "VOID_INVOICE" });
+    expect(b).toMatchObject({
+      message: MOVE_CLOSED_MESSAGE,
+      nextStep: "VOID_INVOICE",
+      creditOnly: true,
+    });
     expect(voidRefusal(externalPaidOn(rows))).toBeNull();
   });
 
@@ -110,5 +114,11 @@ describe("a refusal never names a step the server refuses", () => {
       detail: "OTHER_INVOICE",
       otherInvoice: { id: "inv-live", invoiceNumber: "INV-0042" },
     });
+  });
+
+  it("ORDER_STATUS carries the order's own status, so a client can tell an open order from a cancelled one", () => {
+    const order = { status: "CONFIRMED", otherLiveInvoices: 0 };
+    const b = body("ORDER_LINKED" as never, "VOID", facts({ order: order as never }));
+    expect(b).toMatchObject({ detail: "ORDER_STATUS", orderStatus: "CONFIRMED" });
   });
 });
