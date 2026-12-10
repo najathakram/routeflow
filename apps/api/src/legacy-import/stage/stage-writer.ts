@@ -18,7 +18,6 @@ import { toDocumentRow, toLineRows } from "./stage-rows";
 import {
   attachHistoryLines,
   deleteOwnedRows,
-  hasForeignLines,
   insertDocuments,
   lockBusiness,
   type UpsertContext,
@@ -121,14 +120,9 @@ export class StageWriter {
     };
     const outcome: StageFileOutcome = { stored: 0, lines: 0, duplicates: 0, held: 0, matched: 0 };
 
-    // W-1890: the documents this file could have stored; its lines on another batch's rows are named by these keys
-    const keys = [
-      ...new Set(input.documents.filter((d) => !d.held && d.keyFinal).map((d) => d.sourceKey)),
-    ];
-
     // 1. this file's own earlier rows go (a re-run), then the parser's and the grouper's issues are written
     await this.prisma.tenantTransaction(async (tx: any) => {
-      await this.lockIfRows(tx, at, keys); // the holder order: business lock, then the batch row
+      await this.lockIfRows(tx, at); // the holder order: business lock, then the batch row
       await this.touch(tx, at, input.heartbeat);
       const file = await tx.legacyImportFile.findFirst({
         where: { id: at.fileId, batchId: at.batchId },
@@ -136,7 +130,7 @@ export class StageWriter {
       });
       if (!file) throw refused();
       await tx.legacyImportIssue.deleteMany({ where: { fileId: at.fileId } });
-      await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId, keys });
+      await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId });
       await this.writeIssues(
         tx,
         at,
@@ -201,7 +195,7 @@ export class StageWriter {
       // eslint-disable-next-line no-await-in-loop
       if (!(await this.storeChunk(at, chunk, input.heartbeat, outcome))) {
         // eslint-disable-next-line no-await-in-loop
-        return this.failFile(at, input.heartbeat, keys);
+        return this.failFile(at, input.heartbeat);
       }
     }
     return outcome;
@@ -271,15 +265,11 @@ export class StageWriter {
    * `StageFileOutcome` promises), one coded ERROR issue says why, and the outcome carries `failed` so the job counts the
    * file in `failedFiles`. The batch still ends STAGED, or FAILED only when every file failed.
    */
-  private async failFile(
-    at: Placement,
-    heartbeat: boolean | undefined,
-    keys: readonly string[],
-  ): Promise<StageFileOutcome> {
+  private async failFile(at: Placement, heartbeat: boolean | undefined): Promise<StageFileOutcome> {
     await this.prisma.tenantTransaction(async (tx: any) => {
-      await this.lockIfRows(tx, at, keys);
+      await this.lockIfRows(tx, at);
       await this.touch(tx, at, heartbeat);
-      await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId, keys });
+      await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId });
       await this.writeIssues(tx, at, [
         {
           fileId: at.fileId,
@@ -301,15 +291,9 @@ export class StageWriter {
    * "still alive") and matches only while the batch is PARSING; the row lock it takes serialises it with a removal, so a
    * removed batch gets no late write: the statement matches nothing, the transaction rolls back, the job stops.
    */
-  /**
-   * A file with rows already (a re-run) clears them under the business lock: they may carry another batch's part. So does
-   * a file whose documents all attached to ANOTHER batch's rows (it owns none, W-1890): the clear withdraws its lines there.
-   */
-  private async lockIfRows(tx: any, at: Placement, keys: readonly string[]): Promise<void> {
-    if (
-      (await tx.legacySalesDocument.count({ where: { fileId: at.fileId } })) > 0 ||
-      (await hasForeignLines(tx, at.tenantId, at.batchId, keys))
-    ) {
+  /** A file with rows already (a re-run) clears them under the business lock: they may carry another batch's part. */
+  private async lockIfRows(tx: any, at: Placement): Promise<void> {
+    if ((await tx.legacySalesDocument.count({ where: { fileId: at.fileId } })) > 0) {
       await lockBusiness(tx, at.tenantId);
     }
   }
