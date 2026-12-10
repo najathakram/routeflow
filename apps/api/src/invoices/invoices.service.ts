@@ -1254,7 +1254,7 @@ export class InvoicesService {
     if (!runId) return 0;
 
     const advances = await tx.advancePayment.findMany({
-      where: { reference: `RUN:${runId}:STOP:${stopId}` },
+      where: { reference: `RUN:${runId}:STOP:${stopId}`, sourcePaymentId: null }, // W-1899: a linked advance follows its rows
     });
     // R-1311: typed, so the screen says it in plain words; the status stays 400.
     const applied = (id: string) =>

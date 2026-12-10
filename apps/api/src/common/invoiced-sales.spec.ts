@@ -11,6 +11,7 @@ import {
   fetchAccrualNetSales,
   fetchAccrualNetSalesByCustomer,
   fetchBadDebtExpense,
+  fetchBadDebtTotals,
   fetchCostIndex,
   fetchInvoicedSaleLines,
   fetchProductCostFacts,
@@ -719,5 +720,73 @@ describe("knownPieceCostAt (W-1498 T3: no current-average fallback)", () => {
 
   it("no snapshot and no facts -> unknown", () => {
     expect(knownPieceCostAt(none, "p1", at, undefined)).toBeNull();
+  });
+});
+
+// ─── 662 S1: fetchBadDebtTotals, the one formula behind the Bad Debts report figures ──────────────────────────
+describe("fetchBadDebtTotals (662 S1)", () => {
+  const win = { gte: new Date("2026-03-01"), lte: new Date("2026-03-31") };
+
+  /** A ledger stub that answers each aggregate by its `kind` filter, like the real table would. */
+  const ledgerDb = (rows: { writeOff?: any; reinstate?: any; preTax?: any; invoices?: any[] }) => {
+    const db = stubDb({ invoices: rows.invoices ?? [] });
+    db.invoiceWriteOffEvent.aggregate = jest.fn().mockImplementation(async (args: any) => {
+      const kind = args?.where?.kind;
+      if (args?._sum?.preTax) return { _sum: { preTax: rows.preTax ?? null } };
+      if (kind === "WRITE_OFF") return { _sum: { amount: rows.writeOff ?? null } };
+      if (kind === "REINSTATE") return { _sum: { amount: rows.reinstate ?? null } };
+      return { _sum: {} };
+    });
+    return db;
+  };
+
+  it("T1 fetchBadDebtTotals: one 107.00 (tax 7.00) write-off in the window", async () => {
+    const db = ledgerDb({ writeOff: D("107.00"), preTax: D("100.00") });
+
+    expect(await fetchBadDebtTotals(db, "tenant-1", win)).toEqual({
+      writtenOff: 107,
+      reinstated: 0,
+      net: 107,
+      preTax: 100,
+      salesTax: 7,
+    });
+  });
+
+  it("T2 the March of the SA-1050 recovery run", async () => {
+    const db = ledgerDb({ writeOff: D("53.50"), reinstate: D("-107.00"), preTax: D("-50.00") });
+
+    expect(await fetchBadDebtTotals(db, "tenant-1", win)).toEqual({
+      writtenOff: 53.5,
+      reinstated: 107,
+      net: -53.5,
+      preTax: -50,
+      salesTax: -3.5,
+    });
+    expect(await fetchBadDebtExpense(db, "tenant-1", win)).toBe(-50);
+  });
+
+  it("T3 an un-evented legacy write-off counts its tax", async () => {
+    const db = ledgerDb({
+      invoices: [{ total: D("10.70"), taxAmount: D("0.70"), payments: [{ amount: D("0.03") }] }],
+    });
+
+    expect(await fetchBadDebtTotals(db, "tenant-1", win)).toMatchObject({
+      writtenOff: 10.67,
+      preTax: 9.97,
+      salesTax: 0.7,
+    });
+  });
+
+  it("T4 every query is tenant-scoped", async () => {
+    const db = ledgerDb({ writeOff: D("1.00"), preTax: D("1.00") });
+
+    await fetchBadDebtTotals(db, "tenant-1", win);
+
+    const calls = [
+      ...db.invoiceWriteOffEvent.aggregate.mock.calls,
+      ...db.invoice.findMany.mock.calls,
+    ];
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    for (const [args] of calls) expect(args.where.tenantId).toBe("tenant-1");
   });
 });
