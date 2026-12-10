@@ -124,6 +124,7 @@ export async function voidDraftInTx(tx: any, a: VoidDraftArgs): Promise<void> {
   await a.invoices.voidInvoiceInTx(tx, id, a.orderId, {
     actor: auditActorOf(a.user),
     reason: a.reason,
+    door: "order-edit",
   });
 }
 
